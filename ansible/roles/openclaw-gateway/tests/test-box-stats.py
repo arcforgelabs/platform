@@ -59,6 +59,10 @@ class Render(unittest.TestCase):
 
 class Install(unittest.TestCase):
     TASKS = [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'plugins'}}]
+    SEARCH_INSTALL = [
+        'plugins', 'install', 'npm:@openclaw/parallel-plugin@2026.11.2',
+        '--force', '--pin', '--no-enable', '--accept-capabilities',
+    ]
 
     def installs(self, box_stats):
         result, calls = audit_repair.run(self.TASKS, [], extra={
@@ -68,12 +72,12 @@ class Install(unittest.TestCase):
         return [c for c in calls if c[:2] == ['plugins', 'install']]
 
     def test_installs_the_plugin_at_the_running_version_when_on(self):
-        self.assertEqual(self.installs(True), [[
+        self.assertEqual(self.installs(True), [self.SEARCH_INSTALL, [
             'plugins', 'install', 'npm:@openclaw/diagnostics-otel@2026.11.2',
             '--force', '--pin', '--no-enable', '--accept-capabilities']])
 
-    def test_installs_nothing_when_off(self):
-        self.assertEqual(self.installs(False), [])
+    def test_disabling_box_stats_still_installs_the_search_provider(self):
+        self.assertEqual(self.installs(False), [self.SEARCH_INSTALL])
 
 
 if __name__ == '__main__':

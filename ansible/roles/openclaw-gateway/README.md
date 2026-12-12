@@ -65,6 +65,23 @@ Members cannot change any setting: a config write needs `operator.admin`,
 which only owners and administrators have. An owner or administrator may
 change a safe default and takes that risk.
 
+## Web search and the sandbox browser
+
+New Gateways use the official Parallel plugin's `parallel-free` provider for
+`web_search`. It needs no API key. Parallel receives the search objective and
+queries and applies its free service limits. Box administrators can select
+another provider or set `tools.web.search.enabled: false`.
+
+Sandboxed chats can open public pages through the `browser` tool. The Gateway
+starts a separate headless Chromium container on the session's first turn. The
+agent shell keeps its no-network setting, and sandboxed browser calls cannot
+control the host browser. `sandbox-browser.yml` builds the image from checked
+upstream inputs before the config is applied. Box administrators can turn it
+off under `agents.defaults.sandbox.browser` or remove `browser` from
+`tools.sandbox.tools.alsoAllow`. Existing boxes keep their saved browser and
+search settings. The Arc pilot at `b2ka0z` adds the tool once when the role
+first provisions its isolated browser.
+
 ## Memory: Knowledge and Lossless on every box
 
 Every box, customer and internal, gets the same memory setup (Samuel, 17

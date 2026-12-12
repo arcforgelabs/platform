@@ -94,7 +94,7 @@
   ansible.builtin.import_tasks: config-repair.yml
   tags: [config]
 
-- name: Memory plugins (Knowledge is bundled; Lossless is installed)
+- name: Install the managed Gateway plugins
   ansible.builtin.import_tasks: plugins.yml
   tags: [config]
 

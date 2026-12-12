@@ -56,12 +56,18 @@
     'workspaceAccess': 'rw',
     'sessionToolsVisibility': 'all',
     'docker': {'network': 'none', 'image': openclaw_gateway_sandbox_image},
+    'browser': {
+      'enabled': true, 'image': openclaw_gateway_sandbox_browser_image,
+      'allowHostControl': false, 'headless': true, 'noVncEnabled': false, 'binds': [],
+    },
   }}},
   'tools': {
     'elevated': {'enabled': false},
     'sessions': {'visibility': 'agent'},
+    'web': {'search': {'provider': 'parallel-free'}},
     'sandbox': {'tools': {'alsoAllow': [
       'group:web', 'group:memory', 'group:plugins', 'automations', 'group:messaging', 'skill_workshop',
+      'browser',
     ]}},
   },
   'session': {'dmScope': 'per-channel-peer'},
@@ -71,6 +77,7 @@
       'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
       'knowledge': {'enabled': true, 'config': {'maintenance': {'timezone': openclaw_gateway_dreaming_timezone}}},
       'memory-core': {'enabled': false},
+      'parallel': {'enabled': true},
       'skill-workshop': {'config': {'autonomous': {'mode': 'off'}}},
     },
   },

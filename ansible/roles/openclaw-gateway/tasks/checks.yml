@@ -257,13 +257,17 @@
   vars:
     explain: "{{ openclaw_gateway_sandbox.stdout | from_json }}"
     box: "{{ explain.sandbox }}"
+    saved: "{{ openclaw_gateway_memory_scope_raw.content | b64decode | from_json }}"
+    browser: "{{ saved.agents.defaults.sandbox.browser | default({}) }}"
   ansible.builtin.set_fact:
     openclaw_gateway_sandbox_differs: >-
       {{ not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session'
               and box.backend == 'docker' and box.workspaceAccess == 'rw'
               and not explain.elevated.enabled and 'exec' in box.tools.allow
               and ['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0
-              and 'gateway' not in box.tools.allow and 'browser' in box.tools.deny) }}
+              and 'gateway' not in box.tools.allow
+              and ('browser' not in box.tools.allow or
+                   (browser.enabled | default(false) | bool and not (browser.allowHostControl | default(false) | bool)))) }}
     openclaw_gateway_sandbox_summary: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, elevated {{ explain.elevated.enabled }}, allow {{ box.tools.allow }}, deny {{ box.tools.deny }}"
   when:
     - not (openclaw_gateway_limited_access | bool)

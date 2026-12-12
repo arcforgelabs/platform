@@ -29,6 +29,10 @@ HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.o
 HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
   "${openclaw[@]}" plugins install "npm:@openclaw/diagnostics-otel@$version" \
   --force --pin --no-enable --accept-capabilities >/dev/null
+# The key-free web search provider is part of the official Parallel package.
+HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
+  "${openclaw[@]}" plugins install "npm:@openclaw/parallel-plugin@$version" \
+  --force --pin --no-enable --accept-capabilities >/dev/null
 
 # Put the rendered setup on top of the installed plugin, as the real merge
 # keeps the installer's records.
@@ -66,6 +70,10 @@ assert config['plugins']['slots'] == {'contextEngine': 'lossless-claw', 'memory'
 assert config['memory']['search'] == {'sources': ['memory'], 'rememberAcrossConversations': False}, config['memory']
 # Box stats: the stock plugin is on, metrics only, to Alloy on the box.
 assert plugins['diagnostics-otel']['enabled'], plugins.get('diagnostics-otel')
+assert plugins['parallel']['enabled'], plugins.get('parallel')
+assert config['tools']['web']['search']['provider'] == 'parallel-free'
+browser = config['agents']['defaults']['sandbox']['browser']
+assert browser['enabled'] and not browser['allowHostControl'] and browser['binds'] == [], browser
 otel = config['diagnostics']['otel']
 assert (otel['metrics'], otel['traces'], otel['logs'], otel['captureContent']) == (True, False, False, False), otel
 assert otel['metricsEndpoint'] == 'http://127.0.0.1:4318/v1/metrics', otel
@@ -101,7 +109,7 @@ for openai in false true; do
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
     node -e '
       const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sandbox;
-      const need = ["memory_search", "web_search", "automations", "skill_workshop"];
+      const need = ["browser", "memory_search", "web_search", "automations", "skill_workshop"];
       const miss = need.filter((t) => !p.tools.allow.includes(t) || p.tools.deny.includes(t));
       const gateway = p.tools.allow.includes("gateway");
       if (!p.sessionIsSandboxed || p.workspaceAccess !== "rw" || miss.length || gateway) {

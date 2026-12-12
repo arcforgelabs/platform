@@ -57,6 +57,16 @@
     - openclaw_gateway_profile == 'customer'
     - openclaw_gateway_name_pending.stat.exists
 
+# Stock onboarding has token auth. A build retried before our first config
+# write also needs first-setup defaults.
+- name: Note whether this is the box's first setup
+  vars:
+    now: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
+  ansible.builtin.set_fact:
+    openclaw_gateway_first_setup: >-
+      {{ openclaw_gateway_new_box | default(false) | bool
+         or now.gateway.auth.mode | default('') != 'trusted-proxy' }}
+
 # Box settings (defaults/main.yml, openclaw_gateway_enforced_settings): only
 # the enforced settings are set on every run; every other recommended setting
 # is written once, when the box does not have it, and is the box's own after
@@ -77,7 +87,9 @@
            {'limited_access': openclaw_gateway_limited_access | default(false) | bool,
             'model_plan': (openclaw_gateway_customer | default({})).model_default | default('own') == 'plan',
             'internal': openclaw_gateway_profile != 'customer'},
-           openclaw_gateway_seed_whole, openclaw_gateway_removed_settings) }}
+           openclaw_gateway_seed_whole, openclaw_gateway_removed_settings)
+         | box_browser_defaults(now, openclaw_gateway_first_setup | bool,
+           openclaw_gateway_seed_existing_sandbox_browser | default(false) | bool) }}
 
 - name: Take the merged config
   ansible.builtin.set_fact:
@@ -88,18 +100,6 @@
 - name: Enforced settings put back
   ansible.builtin.debug:
     msg: "{{ openclaw_gateway_box_settings.reset if openclaw_gateway_box_settings.reset | length > 0 else 'none' }}"
-
-# The first setup of a box: this run onboarded it, or our setup was never
-# written (stock onboarding saves token auth; ours is trusted-proxy). The
-# second case covers a first build that stopped after onboarding and ran
-# again. Only a first setup gets the first defaults below that an existing
-# box keeps as its own, and checks.yml holds a first setup to what stock
-# onboarding promises.
-- name: Note whether this is the box's first setup
-  ansible.builtin.set_fact:
-    openclaw_gateway_first_setup: >-
-      {{ openclaw_gateway_new_box | default(false) | bool
-         or ((openclaw_gateway_config_now.gateway | default({})).auth | default({})).mode | default('') != 'trusted-proxy' }}
 
 # Browser Relay auth v2 only on a first setup (Samuel 26 Nov 2026: no legacy
 # systems on future gateways). Stock OpenClaw still accepts the old Bearer,
@@ -306,6 +306,14 @@
 
 # Upstream: a config write can restart the Gateway, so the whole change is
 # one write with the Gateway stopped.
+- name: Prepare the isolated browser image before publishing its settings
+  ansible.builtin.import_tasks: sandbox-browser.yml
+  vars:
+    browser: "{{ openclaw_gateway_config_want.agents.defaults.sandbox.browser | default({}) }}"
+  when:
+    - browser.enabled | default(false) | bool
+    - browser.image | default('') == openclaw_gateway_sandbox_browser_image
+
 - name: Stop the Gateway for the one config write
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['gateway', 'stop', '--force'] }}"
