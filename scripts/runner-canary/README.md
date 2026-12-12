@@ -49,3 +49,17 @@ label, region, size and state lineage from the approved plan record. The
 writer only does a provider read and a state pull. It holds when no box
 is visible, multiple records are visible, or state and provider disagree.
 An absent state entry needs the separately reviewed adoption step.
+
+The supplied systemd unit starts `service.py` as a dedicated writer
+account. Install the reviewed Python files under
+`/opt/arcforge/runner-canary`. Keep the initialized workspace and approved
+saved plan under `/var/lib/arcforge-runner-canary`. Supply the approval,
+OpenTofu inputs, writer database connection, and provider read credential
+through the named systemd credentials. The service derives the workspace
+from the approved slot and keeps the database environment separate from
+the OpenTofu environment.
+
+Keep the unit stopped until the pilot deployment provisions the distinct
+writer and runner users, restricts SSH to the bridge, verifies the
+installed gateway exclusion, and admits the exact plan. The unit does
+not create accounts, credentials, the state bucket or a grant.

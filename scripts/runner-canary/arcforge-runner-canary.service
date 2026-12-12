@@ -1,0 +1,24 @@
+[Unit]
+Description=Arc Forge one-box canary writer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=runner-canary-writer
+Group=runner-canary-socket
+ExecStart=/usr/bin/python3 -E -s /opt/arcforge/runner-canary/service.py
+RuntimeDirectory=arcforge-runner-canary
+RuntimeDirectoryMode=0750
+StateDirectory=arcforge-runner-canary
+StateDirectoryMode=0700
+UMask=0007
+LoadCredential=approval.json:/etc/arcforge/runner-canary/approval.json
+LoadCredential=tofu-environment.json:/etc/arcforge/runner-canary/tofu-environment.json
+LoadCredential=pg-service:/etc/arcforge/runner-canary/pg-service
+LoadCredential=pg-pass:/etc/arcforge/runner-canary/pg-pass
+LoadCredential=linode-read-token:/etc/arcforge/runner-canary/linode-read-token
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+KillMode=control-group
