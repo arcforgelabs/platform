@@ -114,7 +114,7 @@ sign-in keeps its current listener and client.
 Pass the OpenBao flag as the boolean `true` in the reviewed inventory.
 
 The support client uses the Staff passkey-only browser flow and the exact
-OpenBao CLI loopback callback. Its dedicated OpenBao role must bind the
+direct callback on the five OpenBao voters. Its dedicated OpenBao role must bind the
 approver's Staff subject and the support client's audience. Give this role
 only the permissions needed to approve the waiting request and end its own
 session. Place the client credential through the approved secret handoff.

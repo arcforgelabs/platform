@@ -55,7 +55,7 @@ UID = 0
 CHANNEL = "PLATFORM_JOB_CONTEXT"
 SHA = re.compile(r"[0-9a-f]{40}")
 SHELF = re.compile(r"/opt/platform-tools/releases/[0-9a-f]{40}/(?:sbin|libexec/platform-runner)/[^/]+")
-OWNERS = frozenset({"platform-ordinary-provider", "platform-order-runner", "platform-customer-gateway", "platform-reviewed-apply", "platform-clawrouter",
+OWNERS = frozenset({"platform-ordinary-provider", "platform-order-runner", "platform-customer-gateway", "platform-reviewed-apply", "platform-clawrouter", "platform-role-direct",
                     "platform-retire-worker", "platform-order-setup", "platform-gateway-widgets",
                     "platform-workstation", "platform-keycloak", "platform-console", "platform-openbao",
                     "platform-island", "platform-octopool", "platform-wazuh", "platform-testbox",
@@ -428,6 +428,13 @@ class Job:
     def _policy(self, args, env):
         """Installed owner identity selects policy; an env selector never does."""
         owner, mode = os.path.basename(self.owner), args[0]
+        if owner == "platform-role-direct" or mode == "reef-support-apply":
+            if (owner != "platform-role-direct" or mode != "reef-support-apply" or args != self.owner_args
+                    or len(args) != 4 or args[1] != self.sha
+                    or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", args[2])
+                    or not re.fullmatch(r"[0-9a-f]{64}", args[3])):
+                raise ValueError("Reef apply differs from its exact direct owner wire")
+            return
         if self.authority.get("kind") == "console-release":
             commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
                         ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
@@ -741,6 +748,9 @@ class Job:
             # Native UID/trust revocation or SSH loss also invalidates a child
             # that queued behind a state/role lock before credential admission.
             load(self.owner, "native_live_owner").native_admission(self.owner_args)
+        elif os.path.basename(self.owner) == "platform-role-direct":
+            native = load(sibling("platform-ordinary-provider", "sbin"), "native_live_direct_owner")
+            native.native_admission(self.owner_args, direct_role=True)
 
     def _match(self, entry):
         if entry.get("script"):
@@ -844,7 +854,7 @@ class Job:
                 self._nested_match(entry) if entry.get("provider") else self._match(entry)
                 # Only an admitted SHA-bearing top-level mode fetches source.
                 if (entry["tool"] != sibling("platform-tofu", "sbin")
-                        or entry["args"][0] not in ("apply", "destroy-target", "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile")
+                        or entry["args"][0] not in ("apply", "destroy-target", "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile", "reef-support-apply")
                         or self.sha not in entry["args"] or row["cwd"] != entry["cwd"]):
                     raise ValueError("tofu shell did not own this fetch")
                 nested = dict(pid=pid, ticks=row["ticks"], parent=row["parent"], tool=tool,
@@ -906,7 +916,7 @@ class Job:
                 raise ValueError("tofu cwd is not the job's bound source")
             if not argv[1:] or argv[1] not in ("tofu", "output", "roboforge-binding-input", "roboforge-provider-id",
                                               "roboforge-build-transport", "c0test-health-inputs", "c0test-reset-internal", "c0test-retire-internal", "apply", "destroy-target",
-                                              "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile"):
+                                              "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile", "reef-support-apply"):
                 raise ValueError("not a bounded provider child mode")
         elif not (keycloak or haven) and (len(argv) < 3 or argv[1] != self.sha or not os.path.isabs(argv[2])):
             raise ValueError("source child differs from the job's source SHA")

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 
@@ -308,6 +309,159 @@ sandbox() {
             self.assertEqual(changed.returncode, 1)
             self.assertEqual(changed.stdout, "")
             self.assertIn("shared state changed", changed.stderr)
+
+    def test_retained_apply_requires_exact_live_proof_and_uses_only_saved_bytes(self):
+        shell_file = FILES / "platform-tofu"
+        source = shell_file.read_text()
+        apply = source[source.index("reef_support_apply() {"):source.index("# One installed target")]
+        script = r"""
+set -euo pipefail
+umask 077
+workspace=""
+SELF="$CASE/installed"
+LIBEXEC="$CASE"
+REEF_SAVED_DIR="$CASE/saved"
+APPLIED_DIR="$CASE"
+tmp="$CASE/tmp"
+die() { echo "$*" >&2; exit 1; }
+usage() { die "bad arguments"; }
+trusted() { :; }
+root_dir() { :; }
+root_only() { [ "$ADMISSION" = installed ]; }
+main_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+lock() { [ "$*" = customers ]; locked=true; }
+job_check() {
+  [ "$locked" = true ] && [ "$PWD" = "$CASE" ] && [ "$BASHPID" = "$$" ] &&
+    { [ "$SCENARIO" != owner-lost ] || [ ! -e "$CASE/synced" ]; }
+}
+main_source() {
+  [ "$*" = "$1 tofu/customers strict-main" ] && [ "$locked" = true ]
+  src="$CASE/source"
+  cd "$src/tree"
+}
+load_env() {
+  [ "$2" = customers ] && [ "$locked" = true ]
+  if [ "$1" = apply ]; then [ -f "$CASE/saved/$PLAN_ID/apply-attempt.json" ]; fi
+  if [ "$1" = plan ]; then [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; fi
+  printf 'CLOUDFLARE_API_TOKEN=%s\n' "$1" >"$tmp/provider.env"
+  export CLOUDFLARE_API_TOKEN="$1"
+  credentials="$1"
+  echo "credentials:$1" >>"$CASE/operations"
+  [ "$1:$SCENARIO" != apply:credential-failed ]
+}
+applied_commit() { printf '%s\n' "$1" >"$CASE/floor"; }
+sync() { touch "$CASE/synced"; }
+date() {
+  if [ "$SCENARIO" = expired-after-sync ] && [ -e "$CASE/synced" ]; then
+    echo $(($(command date +%s) + 600))
+  else
+    command date "$@"
+  fi
+}
+tofu() {
+  printf '%s\n' "$*" >>"$CASE/operations"
+  case "$*" in
+    'init -input=false -lockfile=readonly -no-color') [ "$credentials" = plan ] ;;
+    "show -no-color -plan=$CASE/saved/$PLAN_ID/plan")
+      [ "$credentials" = plan ] && cat "$CASE/display" ;;
+    'state pull')
+      [ "$credentials" = plan ]
+      if [ -e "$CASE/floor" ]; then cat "$CASE/after"; else cat "$CASE/state"; fi ;;
+    "apply -input=false -no-color $CASE/saved/$PLAN_ID/plan")
+      [ "$credentials" = apply ] && [ -e "$CASE/floor" ] &&
+        [ -f "$CASE/saved/$PLAN_ID/apply-attempt.json" ]
+      [ "$SCENARIO" != provider-failed ] ;;
+    *) die "unexpected OpenTofu invocation" ;;
+  esac
+}
+""" + apply + '\nreef_support_apply "$@"'
+        for scenario in ("apply", "no-admission", "wrong-journal", "expired", "stale-state",
+                         "bad-roster", "credential-failed", "expired-after-sync", "owner-lost",
+                         "provider-failed", "wrong-output"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                tool = fixture_guard(root)
+                module = runpy.run_path(str(tool))
+                checkout = root / "source" / "tree"
+                for scope in module["REEF_PATHS"]:
+                    (checkout / scope).mkdir(parents=True, exist_ok=True)
+                move = checkout / "tofu/customers/retired-c0test-move.tf"
+                move.write_text("fixture move")
+                scope = module["source_digest"](checkout, scopes=module["REEF_PATHS"])
+                tool.write_text(tool.read_text().replace(module["REEF_APPLY_SOURCE_DIGEST"], scope))
+                names = checkout / "ansible/roles/gateway-runner/files"
+                names.mkdir(parents=True)
+                (names / tool.name).write_bytes(tool.read_bytes())
+                (names / shell_file.name).write_bytes(shell_file.read_bytes())
+                (root / "installed").write_bytes(shell_file.read_bytes())
+                (root / "tmp").mkdir()
+                (root / "display").write_text(plan_display())
+                state = root / "state"
+                state.write_text(json.dumps(current_state()))
+                digest = module["state_fingerprint"](state)[1]
+                output_box = "b2ka0z" if scenario == "wrong-output" else "cw42km"
+                after = current_state({"support_ssh_lookup": {
+                    "sensitive": True, "value": {output_box: {"hostname": HOST, "token": "a" * 64}},
+                }})
+                after["serial"] += 1
+                (root / "after").write_text(json.dumps(after))
+                if scenario == "stale-state":
+                    state.write_text(json.dumps(after))
+                ciphertext = b'{"encryption_version":"v0","meta":{},"encrypted_data":"fixture"}'
+                ident = hashlib.sha256(ciphertext).hexdigest()
+                saved = root / "saved" / ident
+                saved.mkdir(parents=True)
+                receipt = dict(box="cw42km", source=module["REEF_SOURCE"], tools="b" * 40,
+                               state_sha256=digest, plan_sha256=ident, create=sorted(module["RESOURCES"]),
+                               approved=False, applied=False, update=0, delete=0)
+                (saved / "plan").write_bytes(ciphertext)
+                (saved / "receipt.json").write_text(json.dumps(receipt))
+                for path in saved.iterdir():
+                    path.chmod(0o600)
+                sha, journal = "c" * 40, "reef-001"
+                proof = dict(operation="reef-support-apply", box="cw42km", source=sha,
+                             journal="reef-other" if scenario == "wrong-journal" else journal,
+                             plan_sha256=ident, state_sha256=digest, plan_source=receipt["source"],
+                             tools=receipt["tools"], request_sha256="d" * 64,
+                             expires_at=int(time.time()) + (-1 if scenario == "expired" else 240))
+                env = dict(os.environ, CASE=str(root), PLAN_ID=ident, SCENARIO=scenario,
+                           ADMISSION="" if scenario == "no-admission" else "installed",
+                           TF_VAR_support_ssh_members="[]" if scenario == "bad-roster" else FIXTURE_ROSTER)
+                command = ["bash", "-c", script, "apply", sha, journal, ident]
+                result = subprocess.run(command, input=json.dumps(proof), env=env, cwd=root,
+                                        capture_output=True, text=True)
+                spent = (saved / "apply-attempt.json").exists()
+                operations = (root / "operations").read_text().splitlines() if (root / "operations").exists() else []
+                if scenario in ("apply", "credential-failed", "expired-after-sync", "owner-lost",
+                                "provider-failed", "wrong-output"):
+                    self.assertTrue(spent, result.stderr)
+                    apply_command = f"apply -input=false -no-color {saved / 'plan'}"
+                    self.assertEqual(operations.count(apply_command),
+                                     int(scenario not in ("credential-failed", "expired-after-sync", "owner-lost")))
+                    self.assertIn("credentials:apply", operations)
+                    self.assertNotIn("fixture", result.stdout)
+                    if scenario == "apply":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(json.loads(result.stdout)["result"], "applied")
+                        self.assertTrue((saved / "apply-result.json").exists())
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse((saved / "apply-result.json").exists())
+                    read_only = subprocess.run([sys.executable, "-I", tool, "--verify-retained", saved, ident],
+                                               env=env, capture_output=True, text=True)
+                    self.assertEqual(read_only.returncode, 1)
+                    self.assertEqual(read_only.stdout, "")
+                    self.assertIn("already has an apply attempt", read_only.stderr)
+                    retry = subprocess.run(command, input=json.dumps(proof), env=env, cwd=root,
+                                           capture_output=True, text=True)
+                    self.assertNotEqual(retry.returncode, 0)
+                    self.assertEqual((root / "operations").read_text().splitlines(), operations)
+                    self.assertEqual((saved / "plan").read_bytes(), ciphertext)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(spent)
+                    self.assertNotIn("credentials:apply", operations)
+                    self.assertEqual(result.stdout, "")
 
     def test_sandbox_checks_the_projection_and_only_runs_read_only_commands(self):
         with tempfile.TemporaryDirectory() as folder:

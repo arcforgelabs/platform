@@ -142,8 +142,10 @@ fi
 if [[ "$mode" = reef-support-* ]]; then
   [ "${PLAN_REFRESH:-}" != false ] || { echo 'Reef plan needs live refresh' >&2; exit 1; }
   guard="$(dirname -- "$(readlink -f -- "$0")")/platform-reef-plan-check"
+  match_source=--match-source
+  if [ "$mode" = reef-support-state ]; then match_source=--match-state-source; fi
   reviewed_source=false
-  if python3 -I "$guard" --match-source "$work" >/dev/null 2>&1; then
+  if python3 -I "$guard" "$match_source" "$work" >/dev/null 2>&1; then
     reviewed_source=true
   fi
   if [ "$mode" != reef-support-plan ] && [ "$reviewed_source" != true ]; then
