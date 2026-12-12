@@ -23,6 +23,13 @@
   loop: "{{ platform_deploy_keys }}"
   loop_control:
     label: "{{ item.name }}"
+  register: platform_deploy_key_creation
+
+- name: Select deploy keys available for inspection
+  ansible.builtin.set_fact:
+    platform_deploy_keys_available: >-
+      {{ platform_deploy_key_creation.results | rejectattr('changed') | map(attribute='item') | list
+         if ansible_check_mode else platform_deploy_keys }}
 
 - name: Keep each private key root-only
   ansible.builtin.file:
@@ -30,14 +37,14 @@
     owner: "{{ platform_deploy_key_owner }}"
     group: "{{ platform_deploy_key_group }}"
     mode: "0600"
-  loop: "{{ platform_deploy_keys }}"
+  loop: "{{ platform_deploy_keys_available }}"
   loop_control:
     label: "{{ item.name }}"
 
 - name: Read each public half
   ansible.builtin.slurp:
     src: "{{ platform_deploy_key_dir }}/{{ item.name }}.pub"
-  loop: "{{ platform_deploy_keys }}"
+  loop: "{{ platform_deploy_keys_available }}"
   loop_control:
     label: "{{ item.name }}"
   register: platform_deploy_key_pubs
@@ -86,12 +93,25 @@
   loop_control:
     label: "{{ item.1 }}"
 
+- name: Verify the reviewed Sure host key format
+  ansible.builtin.assert:
+    that:
+      - platform_sure_ssh_host_key is match('^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$')
+  when: platform_sure_ssh_host_key | length > 0
+
+- name: Pin the verified Sure host key
+  ansible.builtin.known_hosts:
+    path: "{{ platform_deploy_key_dir }}/known_hosts"
+    name: sure-1
+    key: "sure-1 {{ platform_sure_ssh_host_key }}"
+  when: platform_sure_ssh_host_key | length > 0
+
 # Only into files that exist: an env file starts with its R2 keys
 # (mint-token), and this role never makes one.
 - name: Look for each stack's plan and apply files
   ansible.builtin.stat:
     path: "{{ platform_secrets_dir }}/{{ item.1 }}/{{ item.0.stack }}.env"
-  loop: "{{ platform_deploy_keys | selectattr('stack', 'defined') | product(['plan', 'apply']) | list }}"
+  loop: "{{ platform_deploy_keys_available | selectattr('stack', 'defined') | product(['plan', 'apply']) | list }}"
   loop_control:
     label: "{{ item.1 }}/{{ item.0.stack }}.env"
   register: platform_deploy_key_envs

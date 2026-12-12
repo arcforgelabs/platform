@@ -81,6 +81,13 @@ servers:
     job: Chatwoot Community edition, the Arc Forge support desk (no inbound; staff reach it through its Cloudflare tunnel and Access, the gateway reaches SSH over the tailnet). Not applied yet.
     issue: 1698
 
+  sure-1:
+    vendor: vultr
+    state: code
+    stack: tofu/sure-host
+    job: Dedicated Sure personal finance host behind Arc Forge sign-in.
+    issue: 2250
+
   # Built by code, not yet applied. Listed so that the plan knows them the
   # day they appear.
   prod-forge-gateway:

@@ -157,12 +157,15 @@ class Job(unittest.TestCase):
         text = (FILES.parents[3] / "tofu/vultr-identities/variables.tf").read_text()
         for identity, env_file in (("customers-read", "plan/customers.env"), ("customers", "apply/customers.env"),
                                    ("chatwoot-host-read", "plan/chatwoot-host.env"),
-                                   ("chatwoot-host", "apply/chatwoot-host.env")):
+                                   ("chatwoot-host", "apply/chatwoot-host.env"),
+                                   ("sure-host-read", "plan/sure-host.env"),
+                                   ("sure-host", "apply/sure-host.env")):
             block = re.search(r"\n    " + re.escape(identity) + r" = \{(.*?)\n    \}", text, re.DOTALL)
             self.assertIsNotNone(block, identity)
             self.assertIn('"' + env_file + '"', block[1])
         self.assertEqual(m.VULTR_IDENTITIES, {"vultr-keys": ("customers-read", "customers"),
-                                              "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host")})
+                                              "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host"),
+                                              "vultr-keys-sure-host": ("sure-host-read", "sure-host")})
 
     def test_the_chatwoot_mode_places_only_the_chatwoot_keys_dry_run_first(self):
         ran = []

@@ -167,7 +167,7 @@ class Inputs(unittest.TestCase):
 
     def test_the_table_holds_fixed_groups_and_the_register_row_exists(self):
         self.assertEqual(sorted(m.STACKS), sorted([STACK, "chatwoot-host", "clawrouter-router", "ci-runner",
-                                                  "keycloak-rehearsal", "website"]))
+                                                  "keycloak-rehearsal", "sure-host", "website"]))
         for stack, kinds in m.STACKS.items():
             self.assertLessEqual({"apply", "plan"}, set(kinds))
             self.assertLessEqual(set(kinds), {"apply", "plan", "zone", "github", "upload", "ttl"})

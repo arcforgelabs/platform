@@ -66,8 +66,8 @@ def _owner_wire(tool, args):
                  **{"prod-forge-openbao" + part: "openbao" + part for part in ("", "-2", "-3", "-4", "-5", "-unseal")}}
         if len(raw) == 3 and raw[0] == "agents" and raw[1] in hosts and re.fullmatch(sha, raw[2]):
             return "wazuh-agent-" + hosts[raw[1]] + suffix + " " + raw[2]
-    if tool == "platform-keycloak" and len(args) == 2 and args[0] in ("playbook", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "staff-status", "staff-invite") and re.fullmatch(sha, args[1]):
-        prefix = "1191 " if args[0] in ("mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff") else "1212 " if args[0] == "console-handoff" else "1166 " if args[0] == "staff-invite" else ""
+    if tool == "platform-keycloak" and len(args) == 2 and args[0] in ("playbook", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "sure-activate", "staff-status", "staff-invite") and re.fullmatch(sha, args[1]):
+        prefix = "1191 " if args[0] in ("mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff") else "1212 " if args[0] in ("console-handoff", "sure-activate") else "1166 " if args[0] == "staff-invite" else ""
         return prefix + "keycloak-" + args[0] + " " + args[1]
     if (tool == "platform-keycloak" and len(args) == 2
             and args[0] in ("connector-install", "connector-failover", "connector-token-check", "connector-token-sync") and re.fullmatch(sha, args[1])):
@@ -87,7 +87,7 @@ def _owner_wire(tool, args):
         return "1645 island-" + " ".join(args)
     if tool == "platform-order-setup" and len(args) == 2 and args[0] in ("place-key", "replace-key") and args[1] == "vultr-owner":
         return "1166 order-" + args[0] + "-vultr-owner"
-    if tool == "platform-order-setup" and len(args) == 2 and args[0] in ("vultr-keys", "vultr-keys-chatwoot-host") and re.fullmatch(sha, args[1]):
+    if tool == "platform-order-setup" and len(args) == 2 and args[0] in ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host") and re.fullmatch(sha, args[1]):
         return "1166 order-" + " ".join(args)
     if tool == "platform-retire-worker" and len(args) == 2 and re.fullmatch(sha, args[1]):
         return "1047 retire-worker-" + " ".join(args)

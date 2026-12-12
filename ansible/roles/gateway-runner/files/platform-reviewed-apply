@@ -153,7 +153,7 @@ PLAN = "reviewed.tfplan"
 # (c0test) keep their hosts, tunnels and buckets out of this job.
 STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
           "tofu/clawrouter-router", "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities",
-          "tofu/ci-runner", "tofu/chatwoot-host", "tofu/tailscale", "tofu/website", "tofu/edge-rules", "tofu/github",
+          "tofu/ci-runner", "tofu/chatwoot-host", "tofu/sure-host", "tofu/tailscale", "tofu/website", "tofu/edge-rules", "tofu/github",
           "tofu/customers")
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 # #1534: one existing own state, one existing SSH app; never the UI or host.
@@ -256,21 +256,11 @@ MOVES: dict = {
 EXACT: dict = {
     "tofu/vultr-identities": {
         "create": (
-            # #1319: the CI runner box's plan and apply users.
-            'random_password.user["ci-runner-read"]', 'vultr_user.service["ci-runner-read"]',
-            'random_password.user["ci-runner"]', 'vultr_user.service["ci-runner"]',
-            # #1705: the Chatwoot support desk's plan and apply users.
-            'random_password.user["chatwoot-host-read"]', 'vultr_user.service["chatwoot-host-read"]',
-            'random_password.user["chatwoot-host"]', 'vultr_user.service["chatwoot-host"]',
+            # #2250: the Sure host's plan and apply users.
+            'random_password.user["sure-host-read"]', 'vultr_user.service["sure-host-read"]',
+            'random_password.user["sure-host"]', 'vultr_user.service["sure-host"]',
         ),
-        # #1694: svc-customers gains firewall for the team-cloud build.
-        # 27 Nov 2026 (Samuel's card): the live user also holds "registry",
-        # a console grant that no code uses; the apply removes it. Each pair
-        # is one reviewed (added, removed) ACL change; firewall may already
-        # be held from the 24 Nov console grant.
-        "acl": {'vultr_user.service["customers"]': (
-            (("firewall",), ()), (("firewall",), ("registry",)), ((), ("registry",)),
-        )},
+        "acl": {},
     },
 }
 
@@ -2361,7 +2351,7 @@ def exact_counts(plan: dict, stack: str, got: tuple[int, int, bool]) -> tuple[in
     """Print each reviewed line before any write, and count a listed ACL update
     that the plan does not hold (the user already has it) as done.
 
-    So the journal names the full list (here 8 add, 1 change), and the
+    So the journal names the full list, and the
     apply passes whether or not a console grant came first. Every listed
     create must be in the plan: a partial plan stops the run.
     """

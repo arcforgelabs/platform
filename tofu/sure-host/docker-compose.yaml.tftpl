@@ -1,0 +1,57 @@
+# Sure on sure-1 (tofu/sure-host). Every image
+# by digest. Only Rails is published, and only on 127.0.0.1:3000, where
+# cloudflared takes it. PostgreSQL and Redis have no published port. The
+# env files are root only. The gateway installs the OIDC secret separately.
+name: sure
+
+x-sure: &sure
+  image: ${sure_image}
+  env_file:
+    - /etc/sure/sure.env
+    - /etc/sure/oidc.env
+  volumes:
+    - storage:/rails/storage
+    - /etc/sure/bind-owner.rb:/opt/sure/bind-owner.rb:ro
+  restart: on-failure
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_started
+
+services:
+  web:
+    <<: *sure
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  worker:
+    <<: *sure
+    command: ["bundle", "exec", "sidekiq"]
+
+  postgres:
+    image: ${postgres_image}
+    restart: always
+    env_file: /etc/sure/postgres.env
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sure_user", "-d", "sure_production"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: ${redis_image}
+    restart: always
+    env_file: /etc/sure/redis.env
+    # $$ is one $ to compose: the shell in the container reads the password
+    # from its environment, so it is never in this file.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redis:/data
+
+volumes:
+  storage:
+  postgres:
+  redis:
