@@ -341,6 +341,7 @@ WINDOW_JOBS = {
     "stack-keys-clawrouter-router": ("platform-stack-setup", ("keys", "clawrouter-router")),
     "stack-keys-website": ("platform-stack-setup", ("keys", "website")),
     "stack-keys-chatwoot-host": ("platform-stack-setup", ("keys", "chatwoot-host")),
+    "stack-keys-sure-host": ("platform-stack-setup", ("keys", "sure-host")),
     "clawrouter-rotate-admin-token": ("platform-clawrouter", ("rotate-admin-token",)),
 }
 # Accept root-owned shelf tools and the fixed repair owners. The role owner

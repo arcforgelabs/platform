@@ -133,8 +133,16 @@ class BoxSettings(unittest.TestCase):
         out = self.merge({})
         self.assertEqual(out['want'].get('agents', {}).get('defaults', {}).pop('decisionModel'),
                          'clawrouter/openai/gpt-6-luna')
+        self.assertEqual(get(out['want'], 'tools.sessions.visibility'), 'agent')
         self.assertEqual(out['want'], out['recommended'])
         self.assertEqual(out['reset'], [])
+
+    def test_session_visibility_fills_missing_values_and_keeps_explicit_values(self):
+        for saved, expected in (({}, 'agent'), ({'visibility': 'self'}, 'self')):
+            with self.subTest(saved=saved):
+                out = self.merge({'tools': {'sessions': saved}})
+                self.assertEqual(get(out['want'], 'tools.sessions.visibility'), expected)
+                self.assertNotIn('tools.sessions.visibility', out['reset'])
 
     def check_changed_box(self, switches, **kwargs):
         recommended = self.merge({}, **kwargs)['recommended']

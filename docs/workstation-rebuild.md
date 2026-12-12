@@ -1,5 +1,7 @@
 # Recommended workstation: wipe and rebuild
 
+For the Windows/WSL2 Local agent pilot, see [Cato's Inkling recovery kit](cato-inkling-recovery.md).
+
 Asked by Samuel, 26 Oct 2026: if a workstation crashes, its hardware dies or it is compromised, we wipe it and build it again from code. Every workstation follows one standard. The hardware sets only the differences.
 
 Status: **plan and code, not run on a real machine.** Every live step below needs Samuel's go.

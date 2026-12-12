@@ -15,6 +15,12 @@ ok() { pass=$((pass + 1)); echo "PASS: $*"; }
 bad() { fail=$((fail + 1)); echo "FAIL: $*"; }
 
 mkdir -p "$work/bin" "$work/kv" "$work/run" "$work/log"
+cat >"$work/bin/ssh" <<'B'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$LOG/sure-ssh.argv"
+cat >"$LOG/sure-ssh.stdin"
+echo "Sure healthy on loopback"
+B
 # bao: a kv-v2 store in files. Logs every argv, so the test can check that
 # no value ever reaches argv.
 cat >"$work/bin/bao" <<'B'
@@ -285,6 +291,16 @@ mv "$work/kv/mail.aside" "$work/kv/keycloak-customer_mail"
 # console-handoff: the console's two admin keys from state outputs into
 # OpenBao, once, check-and-set 0; same values kept; other values never
 # overwritten; nothing written when an output is missing.
+echo '{"sure_finance_activation":{"value":{"client_secret":"malformed","owner_subject":"not-a-subject"}}}' >"$work/log/out-keycloak.json"
+if out="$(run sure-activate)"; then bad "Sure activation accepted malformed credentials"; else ok "Sure activation rejects malformed credentials"; fi
+[ ! -e "$work/log/sure-ssh.argv" ] && ok "invalid state does not open SSH" || bad "Sure opened SSH for invalid state"
+echo '{"sure_finance_activation":{"value":{"client_secret":"synthetic-only-secret","owner_subject":"12345678-1234-1234-1234-123456789012","owner_email":"sure-owner@example.invalid"}}}' >"$work/log/out-keycloak.json"
+out="$(run sure-activate)" && ok "Sure activation reads its state output" || bad "Sure activation failed"
+grep -Fxq -- '-T -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=sure-1 -o ConnectTimeout=10 root@sure-1 /usr/local/sbin/sure-activate' "$work/log/sure-ssh.argv" &&
+  ok "Sure activation uses the fixed pinned host and remote command" || bad "Sure activation has the wrong SSH invocation"
+printf '%s\n' synthetic-only-secret 12345678-1234-1234-1234-123456789012 sure-owner@example.invalid |
+  cmp -s - "$work/log/sure-ssh.stdin" && ok "the Sure credential and subject travel over stdin" || bad "wrong Sure activation payload"
+grep -q synthetic-only-secret <<<"$out" && bad "Sure activation printed its credential" || ok "Sure activation reports only health"
 echo '{"console_accounts_client":{"sensitive":true,"value":null}}' >"$work/log/out-keycloak.json"
 echo '{"admin_api_service_token":{"sensitive":true,"value":{"client_id":"ACCESS-ID.access","client_secret":"ACCESS-SECRET"}}}' >"$work/log/out-host.json"
 if out="$(run console-handoff)"; then bad "handoff ran with no console_accounts_client output"; else ok "handoff stops when tofu/keycloak has no client output"; fi
@@ -366,6 +382,7 @@ grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$ad
 [ "$(wc -l <"$work/log/revoked")" -ge 12 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
 
 bash "$here/test-master-emergency-admin.sh"
+python3 -I "$here/test-local-postgres.py"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

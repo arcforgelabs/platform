@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Scope and sandbox checks for the first shared Reef plan."""
 
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -19,6 +21,15 @@ GUARD = FILES / "platform-reef-plan-check"
 HOST = "support-ssh-auth.arcforge.space"
 WORKER = "arcforge-customer-support-ssh"
 ACCOUNT = "fdc03af65091401927c0557d895df743"
+FIXTURE_ROSTER = '["synthetic-operator@example.test"]'
+
+
+def fixture_guard(directory):
+    approved = runpy.run_path(str(GUARD))["PILOT_ROSTER_DIGEST"]
+    fixture_digest = hashlib.sha256(FIXTURE_ROSTER.encode()).hexdigest()
+    target = directory / GUARD.name
+    target.write_text(GUARD.read_text().replace(approved, fixture_digest))
+    return target
 
 
 def plan():
@@ -56,6 +67,35 @@ def check(value):
     return subprocess.run(
         [sys.executable, "-I", GUARD], input=json.dumps(value), text=True, capture_output=True,
     )
+
+
+def plan_events():
+    return [
+        {"type": "version", "tofu": "1.13.1", "ui": "1.2"},
+        *[
+            {"type": "planned_change", "change": {"resource": {"addr": resource["address"]}, "action": "create"}}
+            for resource in plan()["resource_changes"]
+        ],
+        {"type": "change_summary",
+         "changes": {"add": 4, "change": 0, "import": 0, "remove": 0, "forget": 0, "operation": "plan"}},
+        {"type": "outputs", "outputs": {"support_ssh_lookup": {"action": "update", "sensitive": True}}},
+        {"type": "diagnostic",
+         "diagnostic": {"severity": "warning", "summary": "Resource targeting is in effect", "detail": "private"}},
+    ]
+
+
+def plan_display():
+    lines = []
+    for resource in plan()["resource_changes"]:
+        lines.append(f'  # {resource["address"]} will be created\n')
+        for name, value in resource["change"]["after"].items():
+            lines.append(f"      + {name} = {json.dumps(value)}\n")
+        lines.append("    }\n")
+    return "".join(lines)
+
+
+def current_state(outputs=None):
+    return {"version": 4, "serial": 23, "lineage": "fixture", "outputs": outputs or {}}
 
 
 class ReefPlan(unittest.TestCase):
@@ -97,6 +137,123 @@ class ReefPlan(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
 
+    def test_action_summary_refuses_extra_work_and_never_covers_an_apply(self):
+        for case in ("clean", "move", "import", "drift", "extra", "forget", "output", "warning", "missing"):
+            with self.subTest(case=case):
+                events = plan_events()
+                if case == "move":
+                    events[1]["change"]["previous_resource"] = {"addr": "another_box"}
+                elif case == "import":
+                    events[1]["change"]["importing"] = {"id": "private"}
+                elif case == "drift":
+                    events.insert(1, {"type": "resource_drift"})
+                elif case == "extra":
+                    events[1]["change"]["resource"]["addr"] = "another_box"
+                elif case == "forget":
+                    events[-3]["changes"]["forget"] = 1
+                elif case == "output":
+                    events[-2]["outputs"]["gateways"] = {"action": "update"}
+                elif case == "warning":
+                    events[-1]["diagnostic"]["summary"] = "Check block assertion failed"
+                elif case == "missing":
+                    events.pop(-2)
+                result = subprocess.run(
+                    [sys.executable, "-I", GUARD, "--actions-only"],
+                    input="".join(json.dumps(e) + "\n" for e in events), text=True, capture_output=True,
+                )
+                if case == "clean":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    receipt = json.loads(result.stdout)
+                    self.assertEqual(receipt["evidence"], "actions-only")
+                    self.assertEqual(len(receipt["create"]), 4)
+                    self.assertFalse(receipt["apply_ready"])
+                    self.assertFalse(receipt["applied"])
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, "")
+                self.assertNotIn("private", result.stdout + result.stderr)
+
+    def test_saved_review_checks_values_and_retains_only_the_exact_ciphertext(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            events = root / "events"
+            display = root / "display"
+            state = root / "state"
+            after = root / "after"
+            saved = root / "plan"
+            bundle = root / "bundle"
+            output = root / "retained"
+            output.mkdir(mode=0o700)
+            events.write_text("".join(json.dumps(event) + "\n" for event in plan_events()))
+            display.write_text(plan_display())
+            state.write_text(json.dumps(current_state()))
+            after.write_bytes(state.read_bytes())
+            saved.write_text(json.dumps({"encryption_version": "v0", "meta": {}, "encrypted_data": "fixture"}))
+            env = dict(os.environ, TF_VAR_support_ssh_members=FIXTURE_ROSTER)
+            command = [sys.executable, "-I", fixture_guard(root), "--saved-evidence",
+                       events, display, state, after, saved]
+            result = subprocess.run(command, env=env, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle.write_bytes(result.stdout)
+            keep = [sys.executable, "-I", GUARD, "--retain-evidence", bundle, output, "a" * 40]
+            result = subprocess.run(keep, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual((output / "plan").read_bytes(), saved.read_bytes())
+            receipt = json.loads((output / "receipt.json").read_text())
+            self.assertFalse(receipt["approved"])
+            self.assertFalse(receipt["applied"])
+            self.assertEqual(len(receipt["create"]), 4)
+
+            bundle.write_bytes(bundle.read_bytes() + b"changed")
+            self.assertNotEqual(subprocess.run(keep, capture_output=True).returncode, 0)
+            for case in ("other-domain", "existing-lookup", "other-roster", "other-box-list"):
+                with self.subTest(case=case):
+                    display.write_text(plan_display())
+                    state.write_text(json.dumps(current_state()))
+                    fail_env = env.copy()
+                    if case == "other-domain":
+                        display.write_text(display.read_text().replace(HOST, "other.example"))
+                    elif case == "existing-lookup":
+                        state.write_text(json.dumps(current_state({"support_ssh_lookup": {
+                            "value": {"another-box": "private"}, "sensitive": True,
+                        }})))
+                    elif case == "other-roster":
+                        fail_env["TF_VAR_support_ssh_members"] = '["other@example.test"]'
+                    else:
+                        fail_env["TF_VAR_support_ssh_roster_file"] = "other-boxes.json"
+                    after.write_bytes(state.read_bytes())
+                    result = subprocess.run(command, env=fail_env, capture_output=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertNotIn(b"private", result.stderr)
+
+    def test_state_fingerprint_ignores_only_check_order(self):
+        fingerprint = runpy.run_path(str(GUARD))["state_fingerprint"]
+        with tempfile.TemporaryDirectory() as directory:
+            initial = dict(current_state(), check_results=[
+                {"object_kind": "resource", "config_addr": "a", "objects": [
+                    {"object_addr": "first", "status": "pass"},
+                    {"object_addr": "second", "status": "pass"},
+                ]},
+                {"object_kind": "check", "config_addr": "b", "objects": []},
+            ])
+            initial["resources"] = [{"field": [1, 2]}]
+            state = Path(directory) / "state"
+            state.write_text(json.dumps(initial))
+            digest = fingerprint(state)[1]
+            initial["check_results"].reverse()
+            initial["check_results"][1]["objects"].reverse()
+            state.write_text(json.dumps(initial, sort_keys=True))
+            self.assertEqual(fingerprint(state)[1], digest)
+            initial["check_results"][1]["objects"][0]["status"] = "fail"
+            state.write_text(json.dumps(initial))
+            self.assertNotEqual(fingerprint(state)[1], digest)
+            initial["check_results"][1]["objects"][0]["status"] = "pass"
+            initial["resources"][0]["field"].reverse()
+            state.write_text(json.dumps(initial))
+            self.assertNotEqual(fingerprint(state)[1], digest)
+
     def test_sandbox_checks_the_projection_and_only_runs_read_only_commands(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
@@ -104,7 +261,7 @@ class ReefPlan(unittest.TestCase):
             credentials.mkdir()
             (credentials / "provider").write_text("")
             (credentials / "state-passphrase").write_text("not-a-secret")
-            (base / GUARD.name).write_bytes(GUARD.read_bytes())
+            guard_script = fixture_guard(base)
             script = base / "sandbox"
             script.write_text((FILES / "platform-tofu-sandbox").read_text().replace(
                 "export PATH=/opt/platform-tools/bin:/usr/bin:/bin", f'export PATH="{base}:/usr/bin:/bin"',
@@ -118,19 +275,41 @@ class ReefPlan(unittest.TestCase):
                 "with open(os.environ['COMMANDS'], 'a') as out: out.write(json.dumps(args) + '\\n')\n"
                 "assert not Path('retired-c0test-move.tf').exists()\n"
                 "assert Path('retired-c0test.tf').is_file()\n"
-                "assert args[0] in {'init', 'plan', 'show'}\n"
+                "assert args[0] in {'init', 'plan', 'show', 'state'}\n"
                 "if args[0] == os.environ.get('FAIL_STAGE'):\n"
                 "    if os.environ.get('FAIL_MOVE'):\n"
-                "        print('Error: Moved resource instances excluded by targeting', file=sys.stderr)\n"
+                "        print(json.dumps({'diagnostic': {'summary': 'Moved resource instances excluded by targeting'}}, separators=(',', ':')))\n"
                 "    print('private provider diagnostic', file=sys.stderr)\n"
                 "    sys.exit(1)\n"
-                "if args[0] == 'show': print(Path(os.environ['FIXTURE']).read_text())\n"
+                "if args == ['state', 'pull']:\n"
+                "    state = json.loads(Path(os.environ['STATE']).read_text())\n"
+                "    if Path(os.environ['COMMANDS']).read_text().count('[\"state\", \"pull\"]') > 1:\n"
+                "        if os.environ.get('DRIFT'): state['serial'] += 1\n"
+                "        if os.environ.get('PULL_ERROR'): sys.exit(1)\n"
+                "    print(json.dumps(state))\n"
+                "if args[0] == 'plan':\n"
+                "    filename = next(arg[5:] for arg in args if arg.startswith('-out='))\n"
+                "    Path(filename).write_text(Path(os.environ['ENCRYPTED']).read_text())\n"
+                "    print(Path(os.environ['EVENTS']).read_text(), end='')\n"
+                "if args[0] == 'show':\n"
+                "    fixture = 'DISPLAY' if args[1] == '-no-color' else 'FIXTURE'\n"
+                "    print(Path(os.environ[fixture]).read_text(), end='')\n"
             )
             tofu.chmod(0o755)
             fixture = base / "fixture.json"
             fixture.write_text(json.dumps(plan()))
+            events = base / "events.jsonl"
+            events.write_text("".join(json.dumps(event) + "\n" for event in plan_events()))
             commands = base / "commands.jsonl"
-            env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials), COMMANDS=str(commands), FIXTURE=str(fixture))
+            state = base / "state.json"
+            state.write_text(json.dumps(current_state()))
+            display = base / "display"
+            display.write_text(plan_display())
+            encrypted = base / "encrypted"
+            encrypted.write_text(json.dumps({"encryption_version": "v0", "meta": {}, "encrypted_data": "fixture"}))
+            env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials), COMMANDS=str(commands),
+                       FIXTURE=str(fixture), EVENTS=str(events), STATE=str(state), DISPLAY=str(display),
+                       ENCRYPTED=str(encrypted), TF_VAR_support_ssh_members=FIXTURE_ROSTER)
             for tamper in (False, True):
                 archive = io.BytesIO()
                 with tarfile.open(fileobj=archive, mode="w") as writer:
@@ -176,6 +355,46 @@ class ReefPlan(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, b"")
                     self.assertEqual(result.stderr.decode(), f"Reef plan: {reason}\n")
+            reviewed = base / "reviewed"
+            reviewed.mkdir()
+            with tarfile.open(fileobj=io.BytesIO(reviewed_archive)) as archive:
+                archive.extractall(reviewed, filter="data")
+            guard = runpy.run_path(str(guard_script))
+            fixture_digest = guard["source_digest"](reviewed)
+            guard_script.write_text(guard_script.read_text().replace(guard["REEF_SOURCE_DIGEST"], fixture_digest))
+            result = subprocess.run(
+                ["bash", script, "reef-support-plan", "tofu/customers"],
+                input=reviewed_archive, capture_output=True, env=dict(env, FAIL_STAGE="show"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(json.loads(result.stdout)["apply_ready"])
+            self.assertEqual(result.stderr, b"")
+            for scenario in ("unchanged", "drift", "reread-failed"):
+                with self.subTest(scenario=scenario):
+                    commands.write_text("")
+                    result = subprocess.run(
+                        ["bash", script, "reef-support-save", "tofu/customers"],
+                        input=reviewed_archive, capture_output=True,
+                        env=dict(env, DRIFT="1" if scenario == "drift" else "",
+                                 PULL_ERROR="1" if scenario == "reread-failed" else ""),
+                    )
+                    calls = [json.loads(line)[0] for line in commands.read_text().splitlines()]
+                    if scenario == "drift":
+                        self.assertEqual(result.returncode, 1)
+                        self.assertEqual(result.stdout, b"")
+                        self.assertIn(b"shared state changed", result.stderr)
+                        self.assertEqual(calls, ["init", "state", "plan", "state", "show"])
+                    elif scenario == "reread-failed":
+                        self.assertEqual(result.returncode, 1)
+                        self.assertEqual(result.stdout, b"")
+                        self.assertIn(b"could not reread the shared state", result.stderr)
+                        self.assertEqual(calls, ["init", "state", "plan", "state"])
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        receipt, _, ciphertext = result.stdout.partition(b"\n")
+                        self.assertEqual(len(json.loads(receipt)["create"]), 4)
+                        self.assertEqual(ciphertext, encrypted.read_bytes())
+                        self.assertEqual(calls, ["init", "state", "plan", "state", "show"])
 
 
 class KeycloakTargetPreview(unittest.TestCase):

@@ -515,3 +515,43 @@ run "half_an_smtp_key_is_refused" {
 
   expect_failures = [terraform_data.mail_relay_guard]
 }
+run "sure_finance_uses_a_dedicated_confidential_client" {
+  command = plan
+
+  variables {
+    sure_owner_email = "sure-owner@example.invalid"
+  }
+
+  override_data {
+    target = data.keycloak_user.sure_owner[0]
+    values = {
+      id             = "12345678-1234-1234-1234-123456789012"
+      email          = "sure-owner@example.invalid"
+      enabled        = true
+      email_verified = true
+    }
+  }
+
+  assert {
+    condition = (
+      keycloak_openid_client.sure_finance.client_id == "sure-finance" &&
+      keycloak_openid_client.sure_finance.access_type == "CONFIDENTIAL" &&
+      keycloak_openid_client.sure_finance.pkce_code_challenge_method == "S256" &&
+      keycloak_openid_client.sure_finance.standard_flow_enabled &&
+      !keycloak_openid_client.sure_finance.implicit_flow_enabled &&
+      !keycloak_openid_client.sure_finance.direct_access_grants_enabled &&
+      !keycloak_openid_client.sure_finance.service_accounts_enabled &&
+      !keycloak_openid_client.sure_finance.full_scope_allowed &&
+      one(keycloak_openid_client.sure_finance.valid_redirect_uris) == "https://money.arcforge.au/auth/openid_connect/callback"
+    )
+    error_message = "Sure must use its own authorization-code client and exact callback."
+  }
+
+  assert {
+    condition = (
+      toset(keycloak_openid_client_default_scopes.sure_finance.default_scopes) == toset(["basic", "profile", "email"]) &&
+      length(keycloak_openid_client_optional_scopes.sure_finance.optional_scopes) == 0
+    )
+    error_message = "Sure only needs identity scopes."
+  }
+}

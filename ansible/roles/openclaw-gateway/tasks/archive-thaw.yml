@@ -1,0 +1,9 @@
+---
+- name: Return the worktree filesystem and its boot mount to their original mode
+  ansible.builtin.command:
+    argv: [/usr/local/bin/openclaw-restore-test, --thaw-archive-worktrees,
+           --namespace, "{{ openclaw_gateway_archive_namespace }}"]
+  become: true
+  become_user: root
+  register: archive_thaw
+  changed_when: archive_thaw.rc == 0 and (archive_thaw.stdout | from_json).changed

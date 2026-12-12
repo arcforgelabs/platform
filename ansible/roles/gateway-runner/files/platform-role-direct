@@ -22,20 +22,102 @@ NETWORKS = tuple(map(ipaddress.ip_network, ("100.64.0.0/10", "fd7a:115c:a1e0::/4
 SHA = re.compile(r"[0-9a-f]{40}")
 JOURNAL = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")
 ARCHIVE_JOURNAL = re.compile(r"archive-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")
+ARCHIVE_PHASE = re.compile(
+    r"\[(request|customer-file|restore-readiness|source-plan|capture|backup-check|"
+    r"verify-record|customer-update|provider|backup-recheck|restore|result)\] (.*)"
+)
 ARCHIVE_STOPS = {
+    "the archive request must come from an account Owner": "owner-check-failed",
+    "Keycloak request failed; nothing deployed": "owner-lookup-unavailable",
+    "Keycloak member groups have an invalid shape": "owner-lookup-unavailable",
+    "OpenBao has no console-accounts client": "owner-lookup-unavailable",
+    "Keycloak gave no token": "owner-lookup-unavailable",
+    "another lifecycle change is pending for this box": "another-lifecycle-change",
+    "the archive does not have a paid order revision": "paid-order-missing",
+    "the archive has no exact verified backup and source compute ID": "verified-point-missing",
     "replacement backup credentials cannot be issued by the standing minter": "backup-minter-disabled",
     "the standing minter could not preview a replacement backup key": "backup-minter-preview-failed",
     "Archive requires this account's paid team-server in the customer file": "customer-file-order-mismatch",
     "the customer file names a different recovery point": "customer-file-point-mismatch",
+    "the customer file does not contain exactly one box heading": "customer-file-invalid",
+    "the archive would change another customer setting": "customer-file-invalid",
+    "archive source changed before verification": "archive-source-changed",
+    "unattended candidate code import is forbidden": "approved-reader-refused",
+    "GitHub could not record this archive operation": "tracking-issue-unavailable",
+    "more than one journal names this order": "duplicate-tracking-issue",
+    "GitHub did not give a list of issues": "tracking-issue-unavailable",
     "the archive plan has drift, unresolved checks or deferred changes": "plan-unresolved",
     "the source server has pending infrastructure changes": "source-plan-has-changes",
     "the archive plan does not retain the box's edge and backup bucket": "edge-or-bucket-mismatch",
     "the archive plan has no distinct expected bare-metal server": "provider-server-mismatch",
+    "the archive plan does not name the same box's bare-metal host": "provider-server-mismatch",
+    "the archive plan changes more than the box's compute": "plan-has-extra-changes",
+    "the archive plan did not converge": "plan-did-not-converge",
     "the exact archive has no verified Knowledge and Lossless receipt": "receipt-verification-failed",
+    "the exact archive has no verified worktree receipt": "worktree-receipt-verification-failed",
     "the final recovery point changed while compute removal was pending": "recovery-point-changed",
+    "could not place the replacement's scoped backup key": "replacement-backup-key-failed",
     "FileNotFoundError": "required-file-missing",
+    "PermissionError": "required-path-denied",
     "ValueError": "invalid-job-input",
+    "Unsupported": "unsupported-customer-file",
     "KeyError": "required-job-field-missing",
+    "TypeError": "unexpected-job-data-type",
+    "HTTPError": "archive-service-request-failed",
+    "URLError": "archive-service-connection-failed",
+    "TimeoutError": "archive-service-timeout",
+    "OSError": "archive-system-error",
+}
+ARCHIVE_CAPTURE_STOPS = (
+    (r"mount and verify the separate worktree filesystem", "archive-worktree-mount-unverified"),
+    (r"save and verify the separate worktree filesystem", "archive-worktree-backup-required"),
+    (r"the worktree filesystem contains a separate nested mount", "archive-worktree-nested-mount"),
+    (r"the worktree filesystem (?:is not in the required read/write mode|could not be remounted)",
+     "archive-worktree-mount-mode"),
+    (r"the worktree root differs from the provisioned permissions", "archive-worktree-root-unsupported"),
+    (r"the worktree filesystem contains a file that cannot be restored", "archive-worktree-file-unsupported"),
+    (r"the worktree filesystem could not be saved in archive scratch", "archive-worktree-scratch-failed"),
+    (r"the offsite copy (?:is missing the worktree payload|differs from the stopped worktree filesystem)",
+     "archive-worktree-mismatch"),
+    (r"the worktree archive (?:contains an unsupported entry|has a hardlink without its original file|could not be read)|"
+     r"the archived worktree payload is not a regular file", "archive-worktree-payload-invalid"),
+    (r"the backup omits or changes stopped Knowledge or Lossless data", "archive-knowledge-lossless-mismatch"),
+    (r"the Knowledge registry|the Knowledge vault|a Knowledge store|Knowledge SQLite|"
+     r"a restored Lossless file has the wrong size|Lossless SQLite", "archive-knowledge-lossless-invalid"),
+    (r"the backup omits or changes stopped workspace or other agent state", "archive-workspace-mismatch"),
+    (r"the archive has external state or a different service home|a recovery path is outside the archived state|"
+     r"a recoverable agent path uses a link outside its archived state", "archive-external-state"),
+    (r"the archive filesystem could not be synced", "archive-filesystem-sync-failed"),
+    (r"the Gateway service is not inactive and disabled|the Gateway did not stop", "archive-service-stop-failed"),
+    (r"the original Gateway service could not be resumed", "archive-service-resume-failed"),
+    (r"openclaw backup create exited [1-9][0-9]*", "archive-backup-create-failed"),
+    (r"openclaw backup (restore|list) exited [1-9][0-9]*", "archive-backup-read-failed"),
+    (r"offsite backup did not report a verified key", "archive-backup-key-unverified"),
+    (r"files disappeared during the final archive capture", "archive-source-files-changed"),
+    (r"the offsite recovery inspection could not finish", "archive-backup-inspection-incomplete"),
+    (r"the previous archive receipt needs reconciliation", "archive-receipt-needs-reconciliation"),
+    (r"Host key verification failed|Permission denied \(publickey\)", "archive-host-ssh-refused"),
+    (r"UNREACHABLE!", "archive-host-unreachable"),
+    (r"missing; mint the scoped backup key|OpenBao scoped backup writer is missing", "archive-backup-credentials-unavailable"),
+    (r"Keycloak request failed; nothing deployed|Keycloak gave no token", "archive-host-access-lookup-unavailable"),
+    (r"roboforge_instance\.stdout == roboforge_server_id|roboforge_hostname\.stdout == inventory_hostname",
+     "archive-host-identity-mismatch"),
+)
+ARCHIVE_CAPTURE_TASKS = {
+    "Read the static hostname": "archive-host-identity-read-failed",
+    "Read the provisioned instance ID": "archive-host-identity-read-failed",
+    "Require the exact hostname and instance ID": "archive-host-identity-mismatch",
+    "Install the archive recovery checker": "archive-checker-install-failed",
+    "Stop the Gateway and verify the final offsite recovery point": "archive-host-capture-incomplete",
+    "Save the original service state and stop the Gateway": "archive-service-stop-failed",
+    "Freeze the worktree filesystem and its boot mount": "archive-worktree-freeze-failed",
+    "Capture and verify the final offsite recovery point": "archive-host-capture-incomplete",
+    "Require the verified archive receipt": "archive-receipt-rejected",
+    "Retain the verified receipt on the provisioning gateway": "archive-receipt-save-failed",
+}
+ARCHIVE_CLEANUP_TASKS = {
+    "Resume the Gateway after the disk is writable": "archive-service-resume-failed",
+    "Return the worktree filesystem and its boot mount to their original mode": "archive-worktree-thaw-failed",
 }
 GRAFANA_WRITE = "grafana-key-dates"
 GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
@@ -106,33 +188,114 @@ def private_journal(path, trusted):
             raise ValueError("direct journal is not private")
 
 
+def archive_journal(journalctl, *filters):
+    return subprocess.run([
+        journalctl, "--quiet", "--no-pager", "--since=-30 days", "--case-sensitive=yes",
+        "_SYSTEMD_UNIT=platform-archive-runner.service", *filters,
+    ], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}, timeout=8)
+
+
+def archive_capture_stop(journalctl, invocation):
+    fallback = "gateway-archive-capture-failed"
+    if not isinstance(invocation, str) or not re.fullmatch(r"[0-9a-f]{32}", invocation):
+        return fallback
+    try:
+        # A tick returns on a completed capture or on a failing step; an
+        # approval wait can move on to another row before any host job starts.
+        # The invocation of a capture stop contains that one host job.
+        result = archive_journal(
+            journalctl, "--lines=40", "--reverse", "--output=cat",
+            r"--grep=^(TASK \[|fatal:|failed:|\[ERROR\]:|platform-customer-gateway: refused:)",
+            f"_SYSTEMD_INVOCATION_ID={invocation}",
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return fallback
+    if result.returncode:
+        return fallback
+    cleanup_finished = False
+    details = None
+    summary = None
+    for line in result.stdout.split("\n"):
+        if line.startswith("TASK ["):
+            match = re.fullmatch(r"TASK \[(?:openclaw-gateway : )?([^\]]+)\] +\*+", line)
+            if not match:
+                return fallback
+            task = match[1]
+            if task == "Stop the Archive job after capture or recheck fails":
+                cleanup_finished = True
+                summary, details = details, None
+                continue
+            if task in ARCHIVE_CLEANUP_TASKS:
+                if not cleanup_finished:
+                    return ARCHIVE_CLEANUP_TASKS[task]
+                details = None
+                continue
+            return details or summary or ARCHIVE_CAPTURE_TASKS.get(task, fallback)
+        if details is not None:
+            continue
+        if line.startswith(("fatal:", "failed:")):
+            header, _, payload = line.partition(" => ")
+            try:
+                failure = json.loads(payload)
+            except ValueError:
+                failure = None
+            messages = [failure.get("msg"), failure.get("assertion")] if isinstance(failure, dict) else []
+            messages.append(header if "UNREACHABLE!" in header else None)
+        elif line.startswith(("[ERROR]: Task failed:", "platform-customer-gateway: refused:")):
+            messages = [line]
+        else:
+            continue
+        for message in messages:
+            if not isinstance(message, str):
+                continue
+            details = next((code for pattern, code in ARCHIVE_CAPTURE_STOPS if re.search(pattern, message)), None)
+            if details is not None:
+                break
+    return details or summary or fallback
+
+
 def archive_stop_status(native, request_id):
     # Only a fixed service and one exact request. Never reflect journal text
     # or make it available for another service through this reader.
     marker = f"platform-order-runner: archive {request_id} stopped: "
     try:
         journalctl = str(native.root_file(Path("/usr/bin/journalctl")))
-        result = subprocess.run([
-            journalctl, "--quiet", "--no-pager",
-            "--since=-30 days", "--case-sensitive=yes", "--lines=1", "--output=cat",
-            f"--grep=^{marker}", "_SYSTEMD_UNIT=platform-archive-runner.service",
-        ], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}, timeout=8)
+        result = archive_journal(
+            journalctl, "--lines=1", "--output=json", "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID",
+            f"--grep=^{marker}",
+        )
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return "journal-unavailable"
     if result.returncode == 1 and not (result.stdout or result.stderr):
         return "no-stop-in-last-30-days"
     if result.returncode:
         return "journal-unavailable"
-    reason = result.stdout.removesuffix("\n").removeprefix(marker) if result.stdout.startswith(marker) else ""
+    try:
+        stopped = json.loads(result.stdout)
+    except ValueError:
+        return "journal-unavailable"
+    message = stopped.get("MESSAGE") if isinstance(stopped, dict) else None
+    reason = message.removeprefix(marker) if isinstance(message, str) and message.startswith(marker) else ""
     if not reason:
         return "no-stop-in-last-30-days"
-    if re.fullmatch(r"platform-customer-gateway archive-(capture|cancel|restore) exited [1-9][0-9]*", reason):
+    phase = ARCHIVE_PHASE.fullmatch(reason)
+    if phase:
+        reason = phase[2]
+    if re.fullmatch(r"platform-customer-gateway archive-capture exited [1-9][0-9]*", reason):
+        return archive_capture_stop(journalctl, stopped.get("_SYSTEMD_INVOCATION_ID"))
+    if re.fullmatch(r"platform-customer-gateway archive-(cancel|restore) exited [1-9][0-9]*", reason):
         return "gateway-" + reason.split()[1] + "-failed"
     match = re.fullmatch(r"tofu (init|plan|show|apply) in tofu/customers@box-[bc][0-9a-hjkmnp-tv-z]{5} exited [1-9][0-9]*", reason)
     if match:
         return "provider-" + match[1] + "-failed"
-    return ARCHIVE_STOPS.get(reason, "unclassified-stop")
+    if re.fullmatch(r"the tofu/customers@box-[bc][0-9a-hjkmnp-tv-z]{5} plan cannot be read", reason):
+        return "provider-plan-unreadable"
+    if reason.startswith("unsupported code and data pair: "):
+        return "unsupported-customer-file"
+    if re.fullmatch(r"no single enabled Keycloak Organization for c[0-9a-hjkmnp-tv-z]{5}", reason):
+        return "owner-lookup-unavailable"
+    return ARCHIVE_STOPS.get(reason, f"archive-{phase[1]}-failed" if phase else "unclassified-stop")
 
 
 class Approval:

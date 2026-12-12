@@ -5,6 +5,8 @@
 #                                             checkout
 #   platform-tofu plan tofu/customers --reef-support-only
 #                                             preview the four Reef additions
+#   platform-tofu plan tofu/customers --reef-support-save
+#                                             check and retain one exact encrypted Reef plan
 #   platform-tofu plan tofu/keycloak-host --keycloak-tunnel-only
 #   platform-tofu plan tofu/keycloak-host --keycloak-production-peer-only
 #   platform-tofu retire-state              root-only saved retirement read;
@@ -290,6 +292,7 @@ plan() {
     [ $# -eq 2 ] && [ -z "$workspace" ] || usage
     case "$stack:$2" in
       tofu/customers:--reef-support-only) what=reef-support-plan ;;
+      tofu/customers:--reef-support-save) what=reef-support-save ;;
       tofu/keycloak-host:--keycloak-tunnel-only) what=keycloak-tunnel-plan ;;
       tofu/keycloak-host:--keycloak-production-peer-only) what=keycloak-peer-plan ;;
       *) usage ;;
@@ -297,10 +300,46 @@ plan() {
   fi
   name="$(stack_name "$stack")"
   src="$(pwd -P)"
-  role_shared # plans share a stack, but never overlap a role run
+  if [ "$what" = reef-support-save ]; then
+    [ "${SUDO_USER:-}" = samuel ] || die "the Reef saved plan needs Samuel's gateway account"
+    lock "$name"
+  else
+    role_shared # plans share a stack, but never overlap a role run
+  fi
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
-  sandbox "$what" "$stack" "$name" "$src"
+  if [ "$what" = reef-support-save ]; then
+    save_reef_plan "$stack" "$name" "$src"
+  else
+    sandbox "$what" "$stack" "$name" "$src"
+  fi
+}
+
+save_reef_plan() { # verified encrypted provider plan; root custody only
+  local root=/var/lib/platform-tofu-reef tools guard
+  tools="${TOOLS#/opt/platform-tools/releases/}"
+  [[ "$tools" =~ ^[0-9a-f]{40}$ ]] || die "the Reef save needs a reviewed gateway tool shelf"
+  guard="$LIBEXEC/platform-reef-plan-check"
+  trusted "$guard"
+  mkdir -p -m 0700 "$root"
+  root_dir "$root"
+  [ "$(find "$root" -mindepth 1 -maxdepth 1 | wc -l)" -lt 8 ] || die "Reef saved plan custody is full"
+  # The unprivileged unit returns only its checked receipt and encrypted
+  # plan. The operator receives the public receipt, never the binary.
+  sandbox reef-support-save "$@" >"$tmp/reef.capture" || die "Reef saved plan was refused"
+  (
+    set -e
+    pending="$(mktemp -d "$root/.pending.XXXXXX")"
+    trap 'rm -rf -- "$pending"' EXIT
+    /usr/bin/python3 -I "$guard" --retain-evidence "$tmp/reef.capture" "$pending" "$tools" ||
+      die "Reef plan custody refused"
+    ident="$(jq -er '.plan_sha256 | select(test("^[0-9a-f]{64}$"))' "$pending/receipt.json")"
+    [ ! -e "$root/$ident" ] || die "Reef saved plan is already retained"
+    sync -f "$pending"
+    mv -T -- "$pending" "$root/$ident"
+    sync -f "$root"
+    cat "$root/$ident/receipt.json"
+  )
 }
 
 # One installed target, with read-only plan keys. No caller stack or target.
@@ -377,7 +416,7 @@ reviewed_apply_ok=0
 reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed command
   local stack="$1" plan='reviewed\.tfplan'
   shift
-  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/tailscale | tofu/website | tofu/edge-rules | tofu/github) ;;
+  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/sure-host | tofu/tailscale | tofu/website | tofu/edge-rules | tofu/github) ;;
     # Shared Access rows (#1439), the fixed c235hc SSH support job (#1534), or
     # the hooks apply of one box's own state (#1722); platform-reviewed-apply
     # checks each row of that saved plan before it applies it.

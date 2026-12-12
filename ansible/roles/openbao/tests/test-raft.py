@@ -148,6 +148,20 @@ class RaftTest(unittest.TestCase):
         self.assertIn('oifname "tailscale0" ip daddr 100.64.23.7 tcp dport 8200 return', drill)
         self.assertIn("    reject\n", drill)
 
+    def test_support_approval_route_requires_explicit_boolean_opt_in(self):
+        guard = ENV.from_string((ROLE / "templates/openbao-guard.nft.j2").read_text())
+        values = self.values()
+        self.assertNotIn("support_oidc_backchannel", guard.render(values))
+        values["openbao_support_oidc_backchannel_enabled"] = "true"
+        self.assertNotIn("support_oidc_backchannel", guard.render(values))
+        values["openbao_support_oidc_backchannel_enabled"] = True
+        enabled = guard.render(values)
+        self.assertIn(
+            'meta skuid "openbao" ip daddr 100.125.65.33 tcp dport 8443 dnat ip to 100.125.65.33:8445',
+            enabled,
+        )
+        self.assertIn('tcp dport 8445 meta skuid != "openbao" reject', enabled)
+
     def test_snapshot_only_leader_uploads_and_unknown_state_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

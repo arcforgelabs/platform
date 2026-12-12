@@ -27,13 +27,19 @@ loader.exec_module(rt)
 
 FAKE = textwrap.dedent("""\
     from contextlib import closing
-    import json, os, sqlite3, sys, time
+    import json, os, shutil, sqlite3, sys, time
     home, seen = os.environ["FAKE_HOME"], os.environ["FAKE_SEEN"]
     a = sys.argv[1:]
+    namespace = a[a.index("--namespace") + 1] if "--namespace" in a else "other"
+    worktree_name = f".arcforge-{namespace}-worktrees.tar"
+    offsite_worktrees = os.path.join(seen, worktree_name)
     def log(*x):
         with open(seen + "/calls", "a") as f: f.write(" ".join(x) + "\\n")
     if a[:2] == ["backup", "create"]:
         log(*a)
+        worktrees = os.path.join(home, ".openclaw", worktree_name)
+        if os.path.isfile(worktrees) and not os.environ.get("FAKE_OMIT_WORKTREES"):
+            shutil.copyfile(worktrees, offsite_worktrees)
         if "--json" in a:
             print(json.dumps({"verified": True, "location": {
                 "namespace": a[a.index("--namespace") + 1], "name": "offsite",
@@ -56,6 +62,8 @@ FAKE = textwrap.dedent("""\
         root = "2026-11-04T12-00-00.000Z-openclaw-backup"
         state = os.path.join(root, "payload", "posix", source.lstrip("/"))
         os.makedirs(os.path.join(target, state, "workspace"))
+        if os.path.isfile(offsite_worktrees):
+            shutil.copyfile(offsite_worktrees, os.path.join(target, state, worktree_name))
         agents = json.loads(os.environ.get("FAKE_AGENTS", '{"acme": {}}'))
         cfg = {"agents": {"entries": agents, "defaults": {"workspace": source + "/workspace"}},
                "secrets": {"providers": {"main": {"path": "~/.arcforge/secrets.json"}}},
@@ -292,7 +300,12 @@ class ArchiveCaptureAndStageTests(Fixture):
         self.service_calls = []
         self.epoch = "123"
         self.worktrees = rt.Path(self.home) / "worktrees"
-        self.worktrees.mkdir()
+        self.worktrees.mkdir(mode=0o700)
+        self.mountinfo = rt.Path(self.home) / "mountinfo"
+        self.mountinfo_patch = mock.patch.object(rt, "MOUNTINFO", self.mountinfo)
+        self.mountinfo_patch.start()
+        self.addCleanup(self.mountinfo_patch.stop)
+        self.mount_mode(writable=True)
         worktrees_patch = mock.patch.object(rt, "WORKTREES", self.worktrees)
         worktrees_patch.start()
         self.addCleanup(worktrees_patch.stop)
@@ -317,65 +330,184 @@ class ArchiveCaptureAndStageTests(Fixture):
             response = f"ActiveState=inactive\nUnitFileState=disabled\nActiveEnterTimestampMonotonic={self.epoch}"
         return mock.Mock(returncode=0, stdout=response)
 
+    def mount_mode(self, *, writable):
+        mode = "rw" if writable else "ro"
+        self.mountinfo.write_text(f"41 38 0:32 / {self.worktrees} {mode},noatime - btrfs /dev/loop7 {mode}\n")
+
+    def capture(self):
+        prepared = rt.prepare_archive(self.NAMESPACE)
+        self.mount_mode(writable=False)
+        try:
+            return rt.capture_archive(self.NAMESPACE, rt.CLI)
+        except BaseException:
+            if not prepared["verified"]:
+                self.mount_mode(writable=True)
+                rt.resume_after_archive(self.NAMESPACE)
+            raise
+
+    def stage(self, digest, storage, point=POINT):
+        self.mount_mode(writable=True)
+        return rt.stage_archive(self.NAMESPACE, point, digest, rt.CLI, storage)
+
     def test_capture_stops_then_verifies_one_exact_backup_and_reuses_it_on_retry(self):
-        result = rt.capture_archive(self.NAMESPACE, rt.CLI)
+        result = self.capture()
         self.assertEqual((result["namespace"], result["point"]), (self.NAMESPACE, self.POINT))
         self.assertIn(("disable", "--now"), self.service_calls)
         self.assertEqual(self.calls(), [
             f"backup create --to offsite --namespace {self.NAMESPACE} --verify --json",
             f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}",
         ])
-        self.assertEqual(rt.capture_archive(self.NAMESPACE, rt.CLI), result)
+        self.assertEqual(self.capture(), result)
         self.assertEqual(self.calls()[-2:], [
             f"backup list --from offsite --namespace {self.NAMESPACE} --json",
             f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}",
         ])
         with mock.patch.dict(os.environ, FAKE_ARCHIVE_MISSING="1"):
             with self.assertRaisesRegex(rt.Failed, "archive is missing"):
-                rt.capture_archive(self.NAMESPACE, rt.CLI)
+                self.capture()
         self.epoch = "124"
         with self.assertRaisesRegex(rt.Failed, "reconciliation"):
-            rt.capture_archive(self.NAMESPACE, rt.CLI)
+            self.capture()
         self.assertEqual(len(self.calls()), 5)
 
-    def test_worktree_data_blocks_capture_and_reconfirmation(self):
+    def test_new_worktree_data_blocks_reconfirmation_of_an_empty_archive(self):
         worktree = self.worktrees / "unarchived-worktree"
+        self.capture()
         worktree.mkdir()
-        with self.assertRaisesRegex(rt.Failed, "separate worktree filesystem"):
-            rt.capture_archive(self.NAMESPACE, rt.CLI)
-        self.assertEqual(self.service_calls, [])
-        worktree.rmdir()
-        rt.capture_archive(self.NAMESPACE, rt.CLI)
+        with self.assertRaisesRegex(rt.Failed, "missing the worktree payload"):
+            self.capture()
+
+    def test_exact_offsite_point_restores_worktrees_with_agent_state(self):
+        worktree = self.worktrees / "git tree"
         worktree.mkdir()
-        with self.assertRaisesRegex(rt.Failed, "separate worktree filesystem"):
-            rt.capture_archive(self.NAMESPACE, rt.CLI)
+        file = worktree / ".git"
+        file.write_bytes(b"gitdir: something\n")
+        file.chmod(0o750)
+        os.setxattr(file, "user.test", b"retained")
+        os.link(file, worktree / "-hardlink")
+        (worktree / "link").symlink_to(".git")
+        with (worktree / "sparse").open("wb") as stream:
+            stream.seek(2 * 1024**2)
+            stream.write(b"end")
+        archive = self.capture()
+        self.assertEqual(archive["worktree_entries"], 5)
+        self.assertFalse(rt.worktree_payload_path(self.source, self.NAMESPACE).exists())
+        self.assertEqual(self.capture(), archive)
+        file.write_bytes(b"changed after verification")
+        with self.assertRaisesRegex(rt.Failed, "differs from the stopped worktree"):
+            self.capture()
+
+        shutil.rmtree(self.source)
+        shutil.rmtree(worktree)
+        storage = os.path.join(self.home, "storage.json")
+        evidence = self.stage(archive["sha256"], storage)
+        self.assertTrue(evidence["staged"])
+        self.assertEqual(file.read_bytes(), b"gitdir: something\n")
+        self.assertEqual(file.stat().st_mode & 0o777, 0o750)
+        self.assertEqual(os.getxattr(file, "user.test"), b"retained")
+        self.assertTrue((worktree / "-hardlink").samefile(file))
+        self.assertEqual(os.readlink(worktree / "link"), ".git")
+        with (worktree / "sparse").open("rb") as stream:
+            stream.seek(2 * 1024**2)
+            self.assertEqual(stream.read(), b"end")
+        self.assertFalse(rt.worktree_payload_path(self.source, self.NAMESPACE).exists())
+        self.assertFalse((self.worktrees / rt.WORKTREE_STAGE).exists())
+        self.assertFalse(self.stage(archive["sha256"], storage)["staged"])
+
+    def test_missing_worktree_payload_resumes_service_and_writes_no_receipt(self):
+        (self.worktrees / "notes").write_text("must be in the backup")
+        with mock.patch.dict(os.environ, FAKE_OMIT_WORKTREES="1"):
+            with self.assertRaisesRegex(rt.Failed, "missing the worktree payload"):
+                self.capture()
+        self.assertIn(("enable", "--now"), self.service_calls)
+        self.assertFalse(rt.worktree_payload_path(self.source, self.NAMESPACE).exists())
+        self.assertFalse((self.source.parent / ".arcforge" / (self.NAMESPACE + ".json")).exists())
+
+    def test_worktree_restore_retries_a_partial_promotion_from_the_same_point(self):
+        (self.worktrees / "one").write_text("first")
+        (self.worktrees / "two").write_text("second")
+        archive = self.capture()
+        shutil.rmtree(self.source)
+        for path in self.worktrees.iterdir():
+            path.unlink()
+
+        rename = rt.Path.rename
+        def interrupt_second(path, dest):
+            if dest == self.worktrees / "two":
+                raise OSError("interrupted after the first rename")
+            return rename(path, dest)
+
+        with mock.patch.object(rt.Path, "rename", interrupt_second):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                self.stage(archive["sha256"], self.home)
+        self.assertEqual((self.worktrees / "one").read_text(), "first")
+        self.assertFalse(self.source.exists())
+
+        self.stage(archive["sha256"], self.home)
+        self.assertEqual((self.worktrees / "two").read_text(), "second")
+        self.assertFalse((self.worktrees / rt.WORKTREE_STAGE).exists())
 
     def test_an_empty_but_unmounted_worktree_directory_cannot_pass_archive(self):
         self.mount_verified.return_value = False
         with self.assertRaisesRegex(rt.Failed, "mount and verify"):
-            rt.capture_archive(self.NAMESPACE, rt.CLI)
+            self.capture()
         self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
         self.assertEqual(self.service_calls, [])
 
-    def check_mount_loss_from_cli(self, probes):
-        self.mount_verified.side_effect = probes
+    def test_a_writable_worktree_mount_cannot_capture_a_removal_receipt(self):
+        rt.prepare_archive(self.NAMESPACE)
+        with self.assertRaisesRegex(rt.Failed, "required read/write mode"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
+
+    def test_freeze_locks_the_boot_and_live_mount_until_exact_archive_thaws_it(self):
+        fstab = self.worktrees.parent / "fstab"
+        entry = f"{rt.WORKTREE_IMAGE} {self.worktrees} btrfs loop,noatime 0 0 # leave the rest of fstab alone\n"
+        unrelated = "UUID=root / ext4 defaults 0 1\n"
+        fstab.write_text(unrelated + entry)
+        record = self.worktrees.parent / "freeze.json"
+        def mount(args, **kwargs):
+            self.assertEqual(args[-1], str(self.worktrees))
+            self.mount_mode(writable=args[2] == "remount,rw")
+            return mock.Mock(returncode=0)
+
+        with (mock.patch.object(rt, "FSTAB", fstab), mock.patch.object(rt, "WORKTREE_FREEZE_RECORD", record),
+              mock.patch.object(rt.os, "geteuid", return_value=0), mock.patch.object(rt, "sync_filesystem"),
+              mock.patch.object(rt.subprocess, "run", side_effect=mount)):
+            rt.set_worktree_freeze(self.NAMESPACE, freeze=True)
+            self.assertEqual(fstab.read_text(), unrelated + entry.replace("loop,noatime", "loop,noatime,ro"))
+            rt.check_archive_worktree_mount(writable=False)
+            with self.assertRaisesRegex(rt.Failed, "different archive"):
+                rt.set_worktree_freeze("archive-other", freeze=False)
+            rt.set_worktree_freeze(self.NAMESPACE, freeze=True)
+            rt.set_worktree_freeze(self.NAMESPACE, freeze=False)
+            self.assertEqual(fstab.read_text(), unrelated + entry)
+            rt.check_archive_worktree_mount(writable=True)
+            self.assertFalse(record.exists())
+
+    def check_mount_loss_from_cli(self, *, after_upload):
+        rt.prepare_archive(self.NAMESPACE)
+        self.mount_mode(writable=False)
+        self.mount_verified.side_effect = [True, False] if after_upload else [False]
         out = []
         with mock.patch("builtins.print", lambda line: out.append(json.loads(line))):
             with mock.patch.object(rt, "write_archive_record", wraps=rt.write_archive_record) as writes:
                 rc = rt.main(["--namespace", self.NAMESPACE, "--capture-archive"])
+        self.mount_verified.side_effect = None
+        self.mount_mode(writable=True)
+        rt.resume_after_archive(self.NAMESPACE)
         self.assertEqual((rc, out[-1]["result"]), (1, "failed"))
         self.assertIn("mount and verify", out[-1]["reason"])
         self.assertIn(("disable", "--now"), self.service_calls)
         self.assertIn(("enable", "--now"), self.service_calls)
-        self.assertEqual([entry.args[0].name for entry in writes.call_args_list],
-                         [f"{self.NAMESPACE}.pending.json"])
+        writes.assert_not_called()
 
     def test_archive_refuses_a_mount_lost_at_shutdown_before_creating_a_backup(self):
-        self.check_mount_loss_from_cli([True, False])
+        self.check_mount_loss_from_cli(after_upload=False)
         self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
 
     def test_archive_refuses_a_mount_lost_after_backup_before_publishing_a_receipt(self):
-        self.check_mount_loss_from_cli([True, True, False])
+        self.check_mount_loss_from_cli(after_upload=True)
         self.assertEqual(self.calls(), [
             f"backup create --to offsite --namespace {self.NAMESPACE} --verify --json",
             f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}",
@@ -433,7 +565,7 @@ class ArchiveCaptureAndStageTests(Fixture):
     def test_bad_knowledge_snapshot_recovers_service_and_writes_no_receipt(self):
         os.environ["FAKE_KNOWLEDGE"] = "different-publication"
         with self.assertRaisesRegex(rt.Failed, "publication do not match"):
-            rt.capture_archive(self.NAMESPACE, rt.CLI)
+            self.capture()
         self.assertIn(("enable", "--now"), self.service_calls)
         self.assertFalse(os.path.exists(os.path.join(self.home, ".arcforge", self.NAMESPACE + ".json")))
 
@@ -441,11 +573,12 @@ class ArchiveCaptureAndStageTests(Fixture):
         private, = self.source.glob("knowledge/stores/*/vault/private")
         (private / "latest.md").write_text("missing from the restored copy")
         with self.assertRaisesRegex(rt.Failed, "backup omits or changes stopped Knowledge"):
-            rt.capture_archive(self.NAMESPACE, rt.CLI)
+            self.capture()
         self.assertIn(("enable", "--now"), self.service_calls)
 
     def test_cancel_resumes_the_original_service_when_the_backup_is_missing(self):
-        rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.capture()
+        self.mount_mode(writable=True)
         with mock.patch.dict(os.environ, FAKE_ARCHIVE_MISSING="1"):
             self.assertEqual(rt.resume_after_archive(self.NAMESPACE)["result"], "ok")
         self.assertIn(("enable", "--now"), self.service_calls)
@@ -454,7 +587,7 @@ class ArchiveCaptureAndStageTests(Fixture):
     def test_missing_ordinary_agent_state_blocks_capture(self):
         (self.source / "ordinary.md").write_text("workspace data omitted from the backup")
         with self.assertRaisesRegex(rt.Failed, "backup omits or changes stopped workspace"):
-            rt.capture_archive(self.NAMESPACE, rt.CLI)
+            self.capture()
         self.assertIn(("enable", "--now"), self.service_calls)
 
     def test_sqlite_snapshot_compaction_preserves_the_durable_comparison(self):
@@ -466,7 +599,7 @@ class ArchiveCaptureAndStageTests(Fixture):
         finally:
             db.close()
         self.assertNotEqual(path.read_bytes(), before)
-        self.assertEqual(rt.capture_archive(self.NAMESPACE, rt.CLI)["result"], "ok")
+        self.assertEqual(self.capture()["result"], "ok")
 
     def test_configured_workspace_is_not_treated_as_runtime_scratch(self):
         config = self.source / "openclaw.json"
@@ -500,14 +633,14 @@ class ArchiveCaptureAndStageTests(Fixture):
         with open(storage, "w") as stream:
             stream.write("{}")
         with self.assertRaisesRegex(rt.Failed, "differs from the verified archive"):
-            rt.stage_archive(self.NAMESPACE, self.POINT, "a" * 64, rt.CLI, storage)
-        evidence = rt.stage_archive(self.NAMESPACE, self.POINT, self.digest, rt.CLI, storage)
+            self.stage("a" * 64, storage)
+        evidence = self.stage(self.digest, storage)
         self.assertTrue(evidence["staged"])
         self.assertEqual(self.calls(), [f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}"] * 2)
         self.assertFalse(os.path.exists(os.path.join(self.seen, "gateway.json")))
-        self.assertFalse(rt.stage_archive(self.NAMESPACE, self.POINT, self.digest, rt.CLI, storage)["staged"])
+        self.assertFalse(self.stage(self.digest, storage)["staged"])
         with self.assertRaisesRegex(rt.Failed, "different agent state"):
-            rt.stage_archive(self.NAMESPACE, "20261117T060001Z-a1b2c3d4.tar.gz", self.digest, rt.CLI, storage)
+            self.stage(self.digest, storage, point="20261117T060001Z-a1b2c3d4.tar.gz")
 
 
 class RestoreSwitchTests(Fixture):

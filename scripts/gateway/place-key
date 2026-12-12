@@ -146,6 +146,7 @@ NAMES = (
     # password, placed by scripts/aws/ses-mail smtp-key. Only
     # plan/keycloak.env and apply/keycloak.env accept them.
     "TF_VAR_ses_smtp_username", "TF_VAR_ses_smtp_password",
+    "TF_VAR_sure_owner_email",
     # tofu/ci-runner (#1316): the runner App's id (not secret) and its
     # private key (base64 of the PEM, one line). Only apply/ci-runner.env
     # accepts them: a plan runs without them.
@@ -251,6 +252,8 @@ KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_password"] = re.compile(r"^[A-Za-z0-9+/]{44}$"
 VALUE_RES["TF_VAR_ses_smtp_username"] = KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_username"]
 VALUE_RES["TF_VAR_ses_smtp_password"] = KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_password"]
 KEYCLOAK_ENV_FILES = ("plan/keycloak.env", "apply/keycloak.env")
+SURE_OWNER_ENV_FILES = KEYCLOAK_ENV_FILES + ("plan/sure-host.env", "apply/sure-host.env")
+VALUE_RES["TF_VAR_sure_owner_email"] = re.compile(r"^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username", "TF_VAR_sentry_read_token")
 CI_RUNNER_NAMES = ("TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key")
 # Chatwoot makes it as a secure token: 24 letters and digits.
@@ -449,6 +452,8 @@ def check_name(target: str, name: str) -> None:
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
     if name in KEYCLOAK_IDP_RES and target not in KEYCLOAK_ENV_FILES:
         die(f"{name} goes only in {' or '.join(KEYCLOAK_ENV_FILES)}")
+    if name == "TF_VAR_sure_owner_email" and target not in SURE_OWNER_ENV_FILES:
+        die(f"{name} goes only in the Sure and Keycloak stack inputs")
     if name in GRAFANA_ONLY_NAMES and target not in GRAFANA_ENV_FILES:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
     if name in CI_RUNNER_NAMES and target != "apply/ci-runner.env":

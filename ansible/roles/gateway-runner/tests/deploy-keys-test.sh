@@ -30,8 +30,14 @@ run() {
     ansible-playbook "$work/play.yml" \
     -e "platform_deploy_key_dir=$work/ssh" -e "platform_secrets_dir=$work/secrets" \
     -e "platform_deploy_key_owner=$(id -un)" -e "platform_deploy_key_group=$(id -gn)" \
-    -e "platform_repo_root=$ROLE/../../.." -e "playbook_dir=$ROLE/../../playbooks"
+    -e "platform_repo_root=$ROLE/../../.." -e "playbook_dir=$ROLE/../../playbooks" "$@"
 }
+
+mkdir -m 0700 "$work/ssh"
+run --check >"$work/check.log" || { cat "$work/check.log"; fail "check with new keys"; }
+grep -Eq 'changed=[1-9][0-9]* ' "$work/check.log" || fail "check did not predict key creation"
+[ -z "$(ls -A "$work/ssh")" ] || fail "check wrote key material or SSH config"
+! grep -q '^TF_VAR_gateway_ssh_public_key=' "$work/secrets/plan/wazuh-host.env" || fail "check wrote a public key"
 
 run >"$work/first.log" || { cat "$work/first.log"; fail "first run"; }
 key="$work/ssh/wazuh-deploy"

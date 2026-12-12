@@ -1,0 +1,310 @@
+#cloud-config
+# First boot only. Joins the tailnet as tag:sure (no Tailscale SSH),
+# installs Docker and cloudflared, generates local secrets and starts the
+# tunnel. Sure starts when the reviewed gateway job installs its OIDC secret.
+# Nothing secret is in this file except the one-off join key and the
+# tunnel token; both go to root-only files and leave /run.
+hostname: ${hostname}
+preserve_hostname: false
+package_update: true
+packages:
+  - jq
+  - nftables
+  - unattended-upgrades
+  - openssl
+  - gpg
+users:
+  - name: root
+    ssh_authorized_keys:
+      - ${gateway_ssh_public_key}
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-sure.conf
+    permissions: "0644"
+    content: |
+      # Key only, from prod-forge-gateway over the tailnet. nftables drops
+      # port 22 on every other interface.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      AllowUsers root
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+  - path: /etc/apt/apt.conf.d/51sure-hold
+    permissions: "0644"
+    content: |
+      // Security upgrades only. Tailscale moves by pull request
+      // (variables.tf), never by itself. Sure's images are pinned.
+      Unattended-Upgrade::Package-Blacklist { "tailscale"; };
+  - path: /etc/nftables.conf
+    permissions: "0644"
+    content: |
+      #!/usr/sbin/nft -f
+      # Inbound: loopback, replies, and on tailscale0 only SSH (gateway).
+      # The tunnel connects out, so no web port is open. The Vultr
+      # firewall group already drops all internet traffic; this is the
+      # second wall. Only this table is replaced, so Docker's own tables
+      # stay.
+      table inet sure_guard
+      delete table inet sure_guard
+      table inet sure_guard {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          iif lo accept
+          ct state established,related accept
+          ct state invalid drop
+          iifname "tailscale0" tcp dport 22 accept
+          iifname "tailscale0" icmp type echo-request accept
+          udp dport 41641 accept comment "Tailscale direct connections"
+        }
+        # A container may not reach the cloud metadata service (it holds
+        # the user data), the tailnet or a private network. And no new
+        # connection from outside reaches a container through a Docker
+        # published port (Docker forwards those past the input chain).
+        chain forward {
+          type filter hook forward priority -10; policy accept;
+          ip daddr { 169.254.0.0/16, 100.64.0.0/10, 10.0.0.0/8 } ct state new drop
+          ct state new ct status dnat drop
+        }
+        # On the host, only root may read the metadata service.
+        chain output {
+          type filter hook output priority 0; policy accept;
+          ip daddr 169.254.169.254 meta skuid != 0 drop
+        }
+      }
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {"log-driver": "local", "log-opts": {"max-size": "20m", "max-file": "5"}}
+  - path: /run/tailscale-join.key
+    permissions: "0600"
+    content: ${authkey}
+  - path: /run/cloudflared.token
+    permissions: "0600"
+    content: "${tunnel_token}"
+  - path: /etc/sure/docker-compose.yaml
+    permissions: "0644"
+    content: |
+      ${indent(6, compose)}
+  - path: /etc/sure/bind-owner.rb
+    permissions: "0644"
+    content: |
+      ${indent(6, bind_owner)}
+  - path: /usr/local/sbin/sure-activate
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      umask 077
+      exec 9>/run/lock/sure-activate.lock
+      flock -n 9
+      new="$(mktemp /etc/sure/.oidc.XXXXXX)"
+      trap 'rm -f "$new"' EXIT
+      IFS= read -r secret
+      IFS= read -r subject
+      IFS= read -r email
+      if IFS= read -r extra || [[ -n "$extra" ]]; then
+        echo "Unexpected activation data" >&2
+        exit 1
+      fi
+      [[ "$secret" =~ ^[A-Za-z0-9._-]{16,256}$ ]]
+      [[ "$subject" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]]
+      grep -Fqx -- "SURE_OWNER_EMAIL=$email" /etc/sure/sure.env
+      printf 'OIDC_CLIENT_SECRET=%s\nSURE_OWNER_SUBJECT=%s\n' "$secret" "$subject" >"$new"
+      unset secret subject email
+      if [[ -e /etc/sure/oidc.env ]]; then
+        cmp -s "$new" /etc/sure/oidc.env || {
+          echo "Existing Sure identity or credential differs. Use the reviewed rotation procedure." >&2
+          exit 1
+        }
+      else
+        mv -T "$new" /etc/sure/oidc.env
+      fi
+      systemctl start sure.service
+      for attempt in $(seq 30); do
+        status="$(curl --silent --max-time 2 --output /dev/null --write-out '%%{http_code}' --header 'X-Forwarded-Proto: https' http://127.0.0.1:3000/up)" || status=""
+        if [[ "$status" == 200 ]]; then
+          echo "Sure healthy on loopback"
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "Sure did not pass its health check" >&2
+      exit 1
+  - path: /etc/systemd/system/sure.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Sure personal finance
+      Requires=docker.service
+      After=docker.service network-online.target
+      Wants=network-online.target
+      ConditionFileNotEmpty=/etc/sure/oidc.env
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      WorkingDirectory=/etc/sure
+      ExecStartPre=/usr/bin/docker compose up -d --wait postgres redis
+      ExecStartPre=/usr/bin/docker compose run --rm --no-deps web ./bin/rails db:prepare
+      ExecStartPre=/usr/bin/docker compose run --rm --no-deps web ./bin/rails runner /opt/sure/bind-owner.rb
+      ExecStart=/usr/bin/docker compose up -d
+      ExecStop=/usr/bin/docker compose stop
+      TimeoutStartSec=600
+      [Install]
+      WantedBy=multi-user.target
+  # The token is read from the file, so it never shows in the process list.
+  # The ingress rule lives in Cloudflare (tofu/sure-host edge.tf).
+  - path: /etc/systemd/system/cloudflared.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Cloudflare Tunnel connector for ${public_url}
+      After=network-online.target docker.service
+      Wants=network-online.target
+      [Service]
+      ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/token
+      Restart=on-failure
+      RestartSec=5
+      [Install]
+      WantedBy=multi-user.target
+  - path: /usr/local/sbin/sure-firstboot
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      # Stops at the first error. If an apt key is not the expected one,
+      # nothing from that repo is installed and the host never joins. The
+      # two secrets never stay in /run, also on a failure. After a failure
+      # past the tailnet join the gateway can run it again over SSH; the
+      # tunnel token must then be put back first (README, First boot).
+      set -euo pipefail
+      umask 077
+      trap 'rm -f /run/tailscale-join.key /run/cloudflared.token' EXIT
+      # Vultr shows the first root password in its control panel and its
+      # web console accepts it. Lock it: the only way in is the gateway's
+      # SSH key over the tailnet.
+      passwd -l root
+      systemctl enable nftables
+      nft -f /etc/nftables.conf
+      systemctl try-restart ssh.service || true
+
+      # Ubuntu's first-boot apt jobs hold the dpkg lock for minutes (wazuh-1,
+      # 27 Oct 2026). Stop them until the install is done, and wait until no
+      # apt or dpkg process is left (15 minutes at most).
+      systemctl stop apt-daily.timer apt-daily-upgrade.timer
+      systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true
+      for _ in $(seq 180); do
+        pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null || break
+        sleep 5
+      done
+      if pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null; then
+        echo "apt or dpkg still running after 15 minutes; nothing installed" >&2
+        rm -f /run/tailscale-join.key /run/cloudflared.token
+        exit 1
+      fi
+
+      # trust_key <url> <fingerprint> <keyring>
+      trust_key() {
+        local key=/run/apt-key.gpg pubs got
+        curl -fsSL --proto '=https' "$1" -o "$key"
+        GNUPGHOME="$(mktemp -d)"
+        export GNUPGHOME
+        pubs="$(gpg --show-keys --with-colons "$key" | grep -c '^pub:')"
+        got="$(gpg --show-keys --with-colons "$key" | awk -F: '/^fpr:/ {print $10; exit}')"
+        rm -rf "$GNUPGHOME"
+        unset GNUPGHOME
+        if [ "$pubs" != 1 ] || [ "$got" != "$2" ]; then
+          echo "apt key mismatch for $1: got $got ($pubs keys), want $2" >&2
+          rm -f "$key" /run/tailscale-join.key /run/cloudflared.token
+          exit 1
+        fi
+        gpg --dearmor <"$key" >"$3" 2>/dev/null || install -m 0644 "$key" "$3"
+        chmod 0644 "$3"
+        rm -f "$key"
+      }
+
+      trust_key https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg \
+        ${tailscale_apt_key_fpr} /usr/share/keyrings/tailscale-archive-keyring.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
+        >/etc/apt/sources.list.d/tailscale.list
+      trust_key https://pkg.cloudflare.com/cloudflare-public-v2.gpg \
+        ${cloudflare_apt_key_fpr} /usr/share/keyrings/cloudflare-public-v2.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared any main' \
+        >/etc/apt/sources.list.d/cloudflared.list
+
+      apt-get update
+      apt-get install -y "tailscale=${tailscale_version}" cloudflared docker.io
+      # Ubuntu names the Compose v2 plugin docker-compose-v2 up to 24.04.
+      apt-get install -y docker-compose-v2 || apt-get install -y docker-compose
+      docker compose version >/dev/null
+      apt-mark hold tailscale
+      # No --ssh: Tailscale SSH stays off (security#11).
+      if [ "$(tailscale status --json 2>/dev/null | jq -r '.BackendState' || true)" != Running ]; then
+        tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
+          --advertise-tags=tag:sure
+      fi
+      rm -f /run/tailscale-join.key
+
+      # The gateway reaches this exact name. If the tailnet gave another name
+      # (a "-1" suffix after a rebuild), stop: remove the old device first.
+      name="$(tailscale status --json | jq -r '.Self.DNSName' | sed 's/\.$//')"
+      if [ "$name" != "${fqdn}" ]; then
+        echo "tailnet name is $name, want ${fqdn}: remove the old device and rebuild" >&2
+        rm -f /run/cloudflared.token
+        exit 1
+      fi
+
+      install -d -m 0700 /etc/cloudflared
+      if [ -s /run/cloudflared.token ]; then
+        install -m 0600 /run/cloudflared.token /etc/cloudflared/token
+      fi
+      rm -f /run/cloudflared.token
+      test -s /etc/cloudflared/token
+
+      # Sure's secrets, made here once. They never leave the host.
+      cd /etc/sure
+      chmod 0700 /etc/sure
+      if [ ! -f sure.env ]; then
+        staging="$(mktemp -d /etc/sure/.env.XXXXXX)"
+        pg="$(openssl rand -hex 32)"
+        redis="$(openssl rand -hex 32)"
+        cat >"$staging/sure.env" <<ENV
+      SECRET_KEY_BASE=$(openssl rand -hex 64)
+      SELF_HOSTED=true
+      RAILS_ENV=production
+      RAILS_LOG_TO_STDOUT=true
+      RAILS_ASSUME_SSL=true
+      AUTH_LOCAL_LOGIN_ENABLED=false
+      AUTH_LOCAL_ADMIN_OVERRIDE_ENABLED=false
+      AUTH_PASSKEY_LOGIN_ENABLED=false
+      AUTH_JIT_MODE=link_only
+      OIDC_BUTTON_LABEL=Sign in with Arc Forge
+      OIDC_ISSUER=https://accounts.arcforge.au/realms/arcforge
+      OIDC_CLIENT_ID=sure-finance
+      SURE_OWNER_EMAIL=${owner_email}
+      OIDC_REDIRECT_URI=${public_url}/auth/openid_connect/callback
+      DB_HOST=postgres
+      POSTGRES_USER=sure_user
+      POSTGRES_DB=sure_production
+      POSTGRES_PASSWORD=$pg
+      REDIS_URL=redis://:$redis@redis:6379/1
+      ONBOARDING_STATE=closed
+      WEBAUTHN_ALLOWED_ORIGINS=${public_url}
+      ENV
+        printf 'POSTGRES_DB=sure_production\nPOSTGRES_USER=sure_user\nPOSTGRES_PASSWORD=%s\n' "$pg" >"$staging/postgres.env"
+        printf 'REDIS_PASSWORD=%s\n' "$redis" >"$staging/redis.env"
+        mv "$staging/postgres.env" postgres.env
+        mv "$staging/redis.env" redis.env
+        mv "$staging/sure.env" sure.env
+        rmdir "$staging"
+        unset pg redis
+      fi
+      test -s sure.env && test -s postgres.env && test -s redis.env || exit 1
+
+      systemctl enable --now docker
+      systemctl daemon-reload
+      systemctl enable --now cloudflared.service sure.service
+      systemctl start apt-daily.timer apt-daily-upgrade.timer
+runcmd:
+  - [/usr/local/sbin/sure-firstboot]

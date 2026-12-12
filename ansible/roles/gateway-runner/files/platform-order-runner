@@ -2897,6 +2897,13 @@ def archive_apply(deps, dest, row, label, operation, original, code, *, before_a
             wait_for_archive_approval(deps, row, binding)
         if before_apply:
             before_apply()
+        if operation == "delete":
+            current = next((item for item in deps["api"].archives()
+                            if isinstance(item, dict) and item.get("id") == row["id"]), {})
+            fields = ("account_id", "box_id", "state", "backup_key", "backup_sha256", "source_server_id")
+            if (current.get("cancel_by") or current.get("resize") or current.get("removal")
+                    or any(current.get(field) != row[field] for field in fields)):
+                raise Wait("the Archive request changed while its backup was checked")
         deps["tofu"](dest, stack, "apply", "-input=false", "-no-color", planfile)
     _, after = saved_plan(deps["tofu"], dest, stack, f'archive-{row["id"]}-after', deps["state"])
     server, remains = archive_host_plan(after, row["box_id"], row["account_id"], label, operation, original)
@@ -3185,6 +3192,8 @@ def read_archive_receipt(box, namespace, server):
             or set(lossless) != {"conversations", "messages", "summaries", "files"}
             or any(type(count) is not int or count < 0 for count in lossless.values())):
         raise Refused("the exact archive has no verified Knowledge and Lossless receipt")
+    if type(evidence.get("worktree_entries")) is not int or evidence["worktree_entries"] < 0:
+        raise Refused("the exact archive has no verified worktree receipt")
     return point, digest
 
 
@@ -3222,7 +3231,7 @@ def close_pending_archive_pr(gh, archive_id):
             raise Refused("the Archive customer-file change is still open")
 
 
-def archive_step(row, deps, main_sha):
+def archive_step(row, deps, main_sha, at_phase=lambda phase: None):
     state = row["state"]
     archive_id, account, box = row["id"], row["account_id"], row["box_id"]
     restoring = state in ("archived", "restoring")
@@ -3244,6 +3253,7 @@ def archive_step(row, deps, main_sha):
     report = api.report_archive
     # A lifecycle operation uses the active, successfully installed gateway
     # source. The separate promoted cut may predate Archive.
+    at_phase("customer-file")
     code = deps["archive_source"]()
     namespace = "archive-" + archive_id
     journal = archive_journal(deps["gh"], row)
@@ -3267,30 +3277,39 @@ def archive_step(row, deps, main_sha):
         elif state == "requested":
             if rendered == existing:
                 raise Refused("archive source changed before verification")
+            at_phase("restore-readiness")
             deps["archive_ready"](box)
+            at_phase("source-plan")
             _, _, server, _ = archive_cut_plan(deps, dest, row, label, "capture")
+            at_phase("capture")
             deps["archive_gateway"]("archive-capture", box, code, main_sha, namespace)
+            at_phase("backup-check")
             point, digest = read_archive_receipt(box, namespace, server)
+            at_phase("verify-record")
             report(archive_id, state, "verified", point=point, sha256=digest, source_server_id=server)
-            comment(deps["gh"], journal, "The final archive passed Knowledge and Lossless storage verification.")
+            comment(deps["gh"], journal, "The final archive passed Knowledge, Lossless and worktree storage verification.")
             return
 
     if state == "archived":
+        at_phase("result")
         report(archive_id, state, "restoring", point=point)
         return
 
     data_sha = main_sha
     if rendered != existing:
+        at_phase("customer-update")
         verb = "abort-archive" if cancelling else "unarchive" if restoring else "archive"
         branch = f"{verb}-{archive_id}"
         data_sha = pull_request(deps["gh"], {"order_id": branch, "account_id": account},
                                 box, path, rendered, main_sha, title=f"feat(customers): {verb} box {box}")
 
     if cancelling:
+        at_phase("provider")
         with deps["checkout"](code, data_sha) as dest:
             if deps["archive_server"](dest, row, label) != server:
                 raise Refused("the archive cancellation would not resume the original host")
         deps["archive_gateway"]("archive-cancel", box, code, data_sha, f"{namespace}:{server}")
+        at_phase("result")
         report(archive_id, state, "cancelled", point=point)
         comment(deps["gh"], journal, "Archive was cancelled while the original host was still present.")
         return
@@ -3298,17 +3317,22 @@ def archive_step(row, deps, main_sha):
     operation = "create" if restoring else "delete"
 
     def reconfirm():
+        at_phase("backup-recheck")
         deps["archive_ready"](box)
         deps["archive_gateway"]("archive-capture", box, code, data_sha, namespace)
         if read_archive_receipt(box, namespace, server) != (point, digest):
             raise Refused("the final recovery point changed while compute removal was pending")
+        at_phase("provider")
 
+    at_phase("provider")
     with deps["checkout"](code, data_sha) as dest:
         archive_apply(deps, dest, row, label, operation, server, code,
                       before_apply=None if restoring else reconfirm)
     if restoring:
+        at_phase("restore")
         deps["archive_key"](box, code)
         deps["archive_gateway"]("archive-restore", box, code, data_sha, f"{namespace}:{point}:{digest}")
+    at_phase("result")
     report(archive_id, state, "restored" if restoring else "archived", point=point)
     comment(deps["gh"], journal, "The replacement is running from the pinned archive." if restoring
             else "The original compute is gone. The box's edge and backup bucket remain.")
@@ -3334,8 +3358,14 @@ def archive_tick(deps, main_sha):
         lock = deps["lease"](f'order-account-{row["account_id"]}')
         if lock is None:
             continue
+        phase = "request"
+
+        def at_phase(value):
+            nonlocal phase
+            phase = value
+
         try:
-            archive_step(row, deps, main_sha)
+            archive_step(row, deps, main_sha, at_phase)
             return 0
         except Wait:
             if deps["archive_role_waiting"]() or archive_halted(api):
@@ -3343,7 +3373,7 @@ def archive_tick(deps, main_sha):
             continue
         except Exception as error:
             message = str(error) if isinstance(error, Refused) else type(error).__name__
-            print(f'platform-order-runner: archive {row["id"]} stopped: {message}', file=sys.stderr)
+            print(f'platform-order-runner: archive {row["id"]} stopped: [{phase}] {message}', file=sys.stderr)
             try:
                 api.report_archive(row["id"], row["state"], "blocked", retry_at=row.get("retry_at"))
             except HTTPError as report_error:

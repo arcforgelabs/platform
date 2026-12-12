@@ -6,6 +6,10 @@ const methodPrefix = "robo-local-browser.";
 const turnLifetime = 15 * 60_000;
 const pollTimeout = 20_000;
 const actionTimeout = 10_000;
+const handoffTimeout = 5 * 60_000;
+const handoffEvent = "plugin.arcforgelabs-robo-local-browser.handoff";
+const handoffReasons = ["sign-in", "verification", "other"];
+const handoffView = "browser-handoff";
 
 function record(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -20,6 +24,11 @@ function parseAction(input) {
   switch (value?.kind) {
     case "inspect":
       return { kind: "inspect" };
+    case "handoff":
+      if (handoffReasons.includes(value.reason)) {
+        return { kind: "handoff", reason: value.reason };
+      }
+      throw new Error("Choose sign-in, verification, or other for the browser handoff.");
     case "click":
       if (Number.isFinite(value.x) && value.x >= 0 && Number.isFinite(value.y) && value.y >= 0) {
         return { kind: "click", x: value.x, y: value.y };
@@ -31,7 +40,7 @@ function parseAction(input) {
       }
       throw new Error("Type needs between 1 and 4,000 characters.");
     default:
-      throw new Error("Choose inspect, click, or type.");
+      throw new Error("Choose inspect, click, type, or handoff.");
   }
 }
 
@@ -51,10 +60,20 @@ export default definePluginEntry({
   name: "Linux Desktop Browser",
   description: "Use the visible Linux desktop WebKit tab in an admitted chat turn.",
   register(api) {
+    api.session.controls.registerControlUiDescriptor({
+      id: handoffView,
+      surface: "inline",
+      label: "Browser handoff",
+      requiredScopes: ["operator.read"],
+      version: 1,
+    });
     const runKey = randomBytes(32);
     const turns = new Map();
+    const handoffs = new Map();
+    const completedByConnection = new WeakMap();
+    const inspectionByConnection = new WeakMap();
 
-    function close(turn, message) {
+    function close(turn, message, handoffOutcome = "cancelled") {
       if (turn.closed) {
         return;
       }
@@ -62,12 +81,16 @@ export default definePluginEntry({
       turn.connection.signal.removeEventListener("abort", turn.disconnect);
       turn.poll?.(null);
       turn.pending?.finish(null, new Error(message));
+      if (handoffs.get(turn.tabId)?.turn === turn) {
+        handoffs.get(turn.tabId).finish(handoffOutcome);
+      }
     }
 
     function activeTurn(id, client) {
       const connection = requestContext(client);
       const turn = turns.get(id);
-      if (!turn || turn.closed || turn.connection.id !== connection.id) {
+      if (!turn || turn.closed || turn.connection.id !== connection.id ||
+          turn.connection.signal !== connection.signal) {
         throw new Error("This desktop browser turn is closed.");
       }
       return turn;
@@ -75,7 +98,7 @@ export default definePluginEntry({
 
     api.registerGatewayMethod(
       methodPrefix + "send",
-      async ({ client, params, respond }) => {
+      async ({ client, context, params, respond }) => {
         const connection = requestContext(client);
         const chat = record(params.chat);
         const tabId = params.tabId;
@@ -107,11 +130,15 @@ export default definePluginEntry({
           connection,
           sessionKey: chat.sessionKey,
           tabId,
+          needsInspection: handoffs.has(tabId),
           disconnect,
           closed: false,
+          expiresAt: Date.now() + turnLifetime,
+          publishHandoff: (notice) =>
+            context.broadcastToConnIds(handoffEvent, notice, new Set([connection.id])),
         };
         setTimeout(() => {
-          close(turn, "The desktop browser turn expired.");
+          close(turn, "The desktop browser turn expired.", "expired");
           turns.delete(id);
         }, turnLifetime).unref();
         turns.set(id, turn);
@@ -203,6 +230,94 @@ export default definePluginEntry({
     );
 
     api.registerGatewayMethod(
+      methodPrefix + "handoff.list",
+      ({ client }) => {
+        const connection = requestContext(client);
+        let completed = completedByConnection.get(connection.signal);
+        if (!completed) {
+          completed = new Map();
+          completedByConnection.set(connection.signal, completed);
+        }
+        return [
+          ...completed.values(),
+          ...[...handoffs.values()]
+            .filter(({ turn }) => turn.connection.id === connection.id &&
+              turn.connection.signal === connection.signal)
+            .map(({ notice }) => notice),
+        ];
+      },
+      { scope: "operator.write" },
+    );
+
+    api.registerGatewayMethod(
+      methodPrefix + "handoff.resolve",
+      ({ client, params }) => {
+        const turn = activeTurn(params.runId, client);
+        const handoff = handoffs.get(turn.tabId);
+        if (handoff?.turn !== turn || handoff.notice.id !== params.id ||
+            !["completed", "skipped"].includes(params.outcome)) {
+          throw new Error("This browser handoff is no longer pending.");
+        }
+        if (Date.now() >= handoff.notice.deadline) {
+          handoff.finish("expired");
+          throw new Error("This browser handoff expired.");
+        }
+        handoff.finish(params.outcome);
+        return { ok: true };
+      },
+      { scope: "operator.write" },
+    );
+
+    function requestHandoff(turn, toolCallId, reason, signal) {
+      const completed = completedByConnection.get(turn.connection.signal);
+      if (!completed) {
+        turn.manualOnly = true;
+        throw new Error("The desktop handoff card is unavailable. Ask the user to finish in the browser and send a new message.");
+      }
+      const boundTurns = [...turns.values()].filter(other => !other.closed && other.tabId === turn.tabId);
+      if (boundTurns.some(other => other.pending)) {
+        throw new Error("Wait for the current local browser action before handing over this tab.");
+      }
+      for (const bound of boundTurns) bound.needsInspection = true;
+      let tabs = inspectionByConnection.get(turn.connection.signal);
+      if (!tabs) {
+        tabs = new Set();
+        inspectionByConnection.set(turn.connection.signal, tabs);
+      }
+      tabs.add(turn.tabId);
+      return new Promise((resolve) => {
+        const deadline = Math.min(Date.now() + handoffTimeout, turn.expiresAt);
+        const notice = {
+          id: randomUUID(), runId: turn.id, sessionKey: turn.sessionKey,
+          tabId: turn.tabId, toolCallId, reason, deadline,
+        };
+        function finish(outcome) {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", aborted);
+          handoffs.delete(turn.tabId);
+          turn.manualOnly = outcome !== "completed";
+          const response = result({ status: outcome, ...(outcome === "completed" && { inspectBeforeActing: true }) });
+          if (outcome === "completed") {
+            completed.set(notice.id, { ...notice, state: "completed" });
+            if (completed.size > 64) completed.delete(completed.keys().next().value);
+            const view = api.inlineView(handoffView, { id: notice.id }, {
+              version: 1, summary: "Browser control returned",
+            });
+            Object.assign(response.details, view.details);
+          }
+          resolve(response);
+          turn.publishHandoff({ id: notice.id, outcome });
+        }
+        const aborted = () => finish("cancelled");
+        const timer = setTimeout(() => finish("expired"), deadline - Date.now());
+        timer.unref();
+        handoffs.set(turn.tabId, { turn, notice, finish });
+        signal?.addEventListener("abort", aborted, { once: true });
+        turn.publishHandoff(notice);
+      });
+    }
+
+    api.registerGatewayMethod(
       methodPrefix + "close",
       ({ client, params }) => {
         const turn = activeTurn(params.runId, client);
@@ -215,19 +330,20 @@ export default definePluginEntry({
     api.registerTool(
       (ctx) => ({
         name: "local_browser",
-        description: "Inspect, click, or type in the visible WebKit tab bound to this desktop chat turn. Use inspect first and use its coordinates. Use the regular browser tool for VPS browsing.",
+        description: "Inspect, click, or type in the visible WebKit tab bound to this desktop chat turn. Inspect first and use its coordinates. Use handoff for sign-in, verification, or any step the user must perform. It waits for the user to return control. Inspect again after a completed handoff. If it is skipped, cancelled, or expires, stop using the local tab and wait for the user. Use the regular browser tool for VPS browsing.",
         parameters: {
           type: "object",
           additionalProperties: false,
           required: ["kind"],
           properties: {
-            kind: { type: "string", enum: ["inspect", "click", "type"] },
+            kind: { type: "string", enum: ["inspect", "click", "type", "handoff"] },
+            reason: { type: "string", enum: handoffReasons, description: "Required for handoff." },
             x: { type: "number", minimum: 0 },
             y: { type: "number", minimum: 0 },
             text: { type: "string", maxLength: 4000 },
           },
         },
-        async execute(_callId, input, signal) {
+        async execute(callId, input, signal) {
           const action = parseAction(input);
           ctx.assertInvocationCurrent?.();
           const turn = turns.get(ctx.runId);
@@ -235,6 +351,19 @@ export default definePluginEntry({
             throw new Error("This turn has no local browser tab. Open the tab in the Linux desktop chat and send a new message.");
           }
           signal?.throwIfAborted();
+          if (turn.manualOnly) {
+            throw new Error("This tab is with the user. Wait for them to send a new message.");
+          }
+          if (handoffs.has(turn.tabId)) {
+            throw new Error("The user has control of this browser tab.");
+          }
+          if (action.kind === "handoff") {
+            return requestHandoff(turn, callId, action.reason, signal);
+          }
+          const inspectionTabs = inspectionByConnection.get(turn.connection.signal);
+          if ((turn.needsInspection || inspectionTabs?.has(turn.tabId)) && action.kind !== "inspect") {
+            throw new Error("Inspect the tab after the user returns control.");
+          }
           if (turn.pending) {
             throw new Error("Wait for the current local browser action to finish.");
           }
@@ -264,6 +393,10 @@ export default definePluginEntry({
           });
           if (reply?.ok !== true) {
             throw new Error(typeof reply?.error === "string" ? reply.error : "The local browser action failed.");
+          }
+          if (action.kind === "inspect") {
+            turn.needsInspection = false;
+            inspectionTabs?.delete(turn.tabId);
           }
           return result(action.kind === "inspect" ? { page: reply.page } : { ok: true });
         },

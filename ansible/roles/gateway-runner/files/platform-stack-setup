@@ -114,6 +114,13 @@ STACKS = {
                   "Access: Organizations, Identity Providers, and Groups Read"),
         "zone": ("arcforge.au", {"plan": ("DNS Read",), "apply": ("DNS Write",)}),
     },
+    "sure-host": {
+        "plan": ("Cloudflare Tunnel Read", "Access: Apps and Policies Read",
+                 "Access: Organizations, Identity Providers, and Groups Read"),
+        "apply": ("Cloudflare Tunnel Write", "Access: Apps and Policies Write",
+                  "Access: Organizations, Identity Providers, and Groups Read"),
+        "zone": ("arcforge.au", {"plan": ("DNS Read",), "apply": ("DNS Write",)}),
+    },
     "keycloak-rehearsal": {
         "plan": ("Cloudflare Tunnel Read",),
         "apply": ("Cloudflare Tunnel Write",),

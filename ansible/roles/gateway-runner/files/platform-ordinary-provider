@@ -149,7 +149,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
     if keycloak and (fergus or replacement or org_actions or direct_role or len(argv) != 2
-            or not re.fullmatch(r"postgres-(intake|grant|prepare|cutover|recover|verify)", argv[0])
+            or not re.fullmatch(r"postgres-(intake|grant|prepare|cutover|recover|verify|retire)", argv[0])
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise ValueError("invalid fixed native Keycloak operation")
     if direct_role:

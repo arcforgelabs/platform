@@ -164,11 +164,9 @@
             state: stopped
           when: keycloak_failover_timer is succeeded
 
-    - name: Confirm the old database is stopped with the original container preserved
-      ansible.builtin.shell:
-        cmd: |
-          set -eu
-          db_id="$(cat /var/lib/keycloak-cutover/db-id)"
-          test "$(docker inspect --format='{{ "{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" }}' "$db_id")" = 'false no'
+    - name: Confirm the original local database is stopped or retired
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../../scripts/keycloak/local-postgres.py check"
+        executable: /usr/bin/python3
       changed_when: false
       delegate_to: prod-keycloak

@@ -61,6 +61,7 @@
     // Cloudflare tunnel, not the tailnet; only the gateway reaches SSH. It
     // reaches nothing.
     "tag:chatwoot": ["autogroup:owner"],
+    "tag:sure": ["autogroup:owner"],
     // The OpenBao box (platform#193) and the customer Keycloak box
     // (tofu/keycloak-host, #215 step 5.1). Both send Wazuh agent events
     // from first boot; their own grants are below.
@@ -349,7 +350,7 @@
       // prod-forge-gateway runs Chatwoot upgrades and checks on chatwoot-1
       // over normal SSH (not Tailscale SSH).
       "src": ["tag:gateway"],
-      "dst": ["tag:chatwoot"],
+      "dst": ["tag:chatwoot", "tag:sure"],
       "ip": ["tcp:22"],
     },
   ],
@@ -533,7 +534,7 @@
       // Voters reach each other's API and Raft port, never another host's SSH.
       "src": "tag:openbao",
       "accept": ["tag:openbao:8200", "tag:openbao:8201"],
-      "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
+      "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:staff-keycloak:8445", "tag:workstation:22"],
     },
     {
       "src": "tag:customer",
@@ -542,7 +543,7 @@
     {
       "src": "tag:openbao-drill",
       "accept": ["tag:openbao-unseal:8200"],
-      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-unseal:8201", "tag:gateway:22", "tag:gateway:2222"],
+      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-unseal:8201", "tag:gateway:22", "tag:gateway:2222", "tag:staff-keycloak:8445"],
     },
     {
       "src": "tag:openbao",
@@ -654,16 +655,16 @@
     {
       // Only the gateway reaches chatwoot-1, and only SSH; it reaches nothing.
       "src": "tag:gateway",
-      "accept": ["tag:chatwoot:22"],
-      "deny": ["tag:chatwoot:3000", "tag:chatwoot:5432", "tag:chatwoot:6379"],
+      "accept": ["tag:chatwoot:22", "tag:sure:22"],
+      "deny": ["tag:chatwoot:3000", "tag:chatwoot:5432", "tag:chatwoot:6379", "tag:sure:3000", "tag:sure:5432", "tag:sure:6379"],
     },
     {
       "src": "group:operators",
-      "deny": ["tag:chatwoot:22", "tag:chatwoot:3000"],
+      "deny": ["tag:chatwoot:22", "tag:chatwoot:3000", "tag:sure:22", "tag:sure:3000"],
     },
     {
       "src": "tag:customer",
-      "deny": ["tag:chatwoot:22", "tag:chatwoot:3000"],
+      "deny": ["tag:chatwoot:22", "tag:chatwoot:3000", "tag:sure:22", "tag:sure:3000"],
     },
     {
       "src": "tag:chatwoot",
