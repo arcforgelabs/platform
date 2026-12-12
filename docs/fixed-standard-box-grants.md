@@ -56,3 +56,34 @@ for the next attempt and `journalctl -u platform-fixed-grant@UUID-BOX.service`
 for runner outcomes. Timer activation alone is not provisioning success.
 Remove the pair from the reviewed list and apply the role to stop future
 attempts. Withdrawal does not interrupt an operation already in progress.
+
+## Signed runner handoff
+
+A reviewed Staff grant can set `"runner_handoff": true` to require the
+gateway's root-only `platform-order-runner claim-grant` entry point. The
+ordinary grant timer cannot run that grant. Installing this code does not
+enroll a caller, expose a remote command, or create an active lease.
+
+The entry point reads a bounded JSON object from stdin. The object has
+base64 `body` and `signature` fields. The signature is an OpenSSH Ed25519
+signature over the exact body bytes in namespace `arcforge-staff-grant-v1`.
+The body has `audience` (`prod-forge-gateway`), `runner`, `grant_id`, `box`,
+`source` (reviewed commit), `changes_sha256` (reviewed quote digest),
+`generation`, `not_before`, and `expires`. Times are Unix seconds. The
+lease lasts at most five minutes. Expiry is exclusive.
+
+The gateway checks the current lease and pinned public key from a root-owned
+private record at `/etc/arcforge/platform/staff-runner-claims/<grant UUID>.json`.
+The record has a `claim` object matching the signed body and a `public_key`
+string of the form `ssh-ed25519 <base64>`. The lease publisher must use
+monotonically increasing generations. It replaces or withdraws the record
+under an exclusive lock on
+`/var/lib/platform-order-runner/staff-runner-claim-<grant UUID>.lock`.
+The gateway holds that same lock during admission to a write and while the
+admitted call runs. A call already in progress can finish. The next write
+requires a current lease. If a claim expires after reservation, the gateway
+holds the original effect for reconciliation.
+
+The reviewed grant, quote, Owner, one-slot plan and provider reservations
+still apply. The publisher and the transport allowed to call this entry
+point need production owner review and a separate Deploy before use.

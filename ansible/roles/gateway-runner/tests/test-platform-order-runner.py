@@ -2076,6 +2076,63 @@ class StopErrorLines(unittest.TestCase):
             self.assertEqual(r.gateway_run(["/bin/true"], {}, "apply"), 0)
 
 
+class StaffClaim(unittest.TestCase):
+    def test_signature_expiry_takeover_and_unsigned_fallback(self):
+        import base64
+        import io
+        import shutil
+        import subprocess
+
+        ssh_keygen = shutil.which("ssh-keygen")
+        self.assertIsNotNone(ssh_keygen)
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(r, "STAFF_CLAIM_SSH_KEYGEN", ssh_keygen):
+            root = Path(temp)
+
+            def signed(runner, generation, key):
+                claim = dict(audience="prod-forge-gateway", runner=runner, grant_id=ORDER_B, box="b11111",
+                             source="a" * 40, changes_sha256="b" * 64, generation=generation,
+                             not_before=100, expires=200)
+                path = root / runner
+                body = json.dumps(claim).encode()
+                path.write_bytes(body)
+                subprocess.run([ssh_keygen, "-Y", "sign", "-f", str(key), "-n", r.STAFF_CLAIM_NAMESPACE, str(path)],
+                               check=True, capture_output=True)
+                signature = path.with_suffix(".sig").read_bytes()
+                envelope = json.dumps({field: base64.b64encode(value).decode()
+                                       for field, value in (("body", body), ("signature", signature))}).encode()
+                return r.read_staff_claim(io.BytesIO(envelope))
+
+            a, b = root / "key-a", root / "key-b"
+            for key in (a, b):
+                subprocess.run([ssh_keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
+                               check=True, capture_output=True)
+            old, new = signed("worker-a", 1, a), signed("worker-b", 2, b)
+            pinned_key = lambda key: " ".join(key.with_suffix(".pub").read_text().split()[:2])
+            with mock.patch.object(r, "staff_claim_record", return_value={
+                    "claim": old[0], "public_key": pinned_key(a)}) as record:
+                with r.staff_claim_guard(root, ORDER_B, old, now=lambda: 150):
+                    pass
+                with self.assertRaisesRegex(r.Refused, "expired|superseded"):
+                    with r.staff_claim_guard(root, ORDER_B, old, now=lambda: 200):
+                        self.fail("an expired runner entered the effect boundary")
+                with self.assertRaisesRegex(r.Refused, "signed handoff"):
+                    with r.staff_claim_guard(root, ORDER_B, None):
+                        self.fail("the unsigned gateway timer entered the claimed slot")
+                record.return_value = {"claim": new[0], "public_key": pinned_key(b)}
+                with self.assertRaisesRegex(r.Refused, "superseded"):
+                    with r.staff_claim_guard(root, ORDER_B, old, now=lambda: 150):
+                        self.fail("a superseded runner entered the effect boundary")
+                with self.assertRaisesRegex(r.Refused, "signature refused"):
+                    with r.staff_claim_guard(root, ORDER_B, (new[0], new[1], old[2]), now=lambda: 150):
+                        self.fail("the old runner signed for the replacement")
+                now = iter((199, 200))
+                with self.assertRaisesRegex(r.Refused, "expired during verification"):
+                    with r.staff_claim_guard(root, ORDER_B, new, now=lambda: next(now)):
+                        self.fail("a claim expired while signature verification ran")
+                with r.staff_claim_guard(root, ORDER_B, new, now=lambda: 150):
+                    pass
+
+
 class FixedGrant(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -2269,6 +2326,24 @@ class FixedGrant(unittest.TestCase):
         self.deps["admit"] = None
         with self.assertRaisesRegex(Refused, "already reserved for another slot"):
             self.provision("b22222")
+        self.assertEqual(self.writes, [])
+
+    def test_claim_refusal_after_reservation_never_calls_provider(self):
+        entered = 0
+
+        @contextlib.contextmanager
+        def guard():
+            nonlocal entered
+            entered += 1
+            if entered > 1:
+                raise Refused("runner claim expired")
+            yield
+
+        self.deps["effect_guard"] = guard
+        with self.assertRaisesRegex(Refused, "expired"):
+            self.provision()
+        with self.assertRaises(r.UncertainGrant):
+            self.provision()
         self.assertEqual(self.writes, [])
 
     def test_replay_budget_and_retirement(self):

@@ -3,6 +3,7 @@
 
     platform-order-runner preflight|run|archive|status|halt
     platform-order-runner resume <order id|console|orders|manual>
+    platform-order-runner claim-grant  (signed request on stdin)
 
 Samuel's rule (design review Q1, 11 November 2026): one fixed gateway job may
 build a paid box and sync its users with no operator, as the one named
@@ -695,8 +696,116 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     return box, emit(account, boxes, removed=removed), True
 
 
+STAFF_CLAIMS = "/etc/arcforge/platform/staff-runner-claims"
+STAFF_CLAIM_NAMESPACE = "arcforge-staff-grant-v1"
+STAFF_CLAIM_LIMIT = 8192
+STAFF_CLAIM_SSH_KEYGEN = "/usr/bin/ssh-keygen"
+
+
+def parse_staff_claim(raw):
+    """The signature covers these bytes, including a single gateway audience."""
+    claim = json.loads(raw)
+    if not isinstance(claim, dict) or set(claim) != {
+            "audience", "runner", "grant_id", "box", "source", "changes_sha256",
+            "generation", "not_before", "expires"}:
+        raise Refused("invalid runner claim")
+    for field, pattern in (
+            ("runner", r"[a-z][a-z0-9-]{0,47}"), ("grant_id", UUID),
+            ("box", BOX_ID), ("source", r"[0-9a-f]{40}"), ("changes_sha256", r"[0-9a-f]{64}")):
+        if not isinstance(claim[field], str) or not re.fullmatch(pattern, claim[field]):
+            raise Refused("invalid runner claim")
+    if (claim["audience"] != "prod-forge-gateway"
+            or any(type(claim[key]) is not int for key in ("generation", "not_before", "expires"))
+            or claim["generation"] < 1 or not 0 < claim["expires"] - claim["not_before"] <= 300):
+        raise Refused("invalid runner claim")
+    return claim
+
+
+def read_staff_claim(stream):
+    import base64
+
+    try:
+        raw = stream.read(STAFF_CLAIM_LIMIT + 1)
+        envelope = json.loads(raw)
+        if len(raw) > STAFF_CLAIM_LIMIT or not isinstance(envelope, dict) or set(envelope) != {"body", "signature"}:
+            raise Refused("invalid signed runner request")
+        body, signature = (base64.b64decode(envelope[key], validate=True) for key in ("body", "signature"))
+        return parse_staff_claim(body), body, signature
+    except (ValueError, TypeError):
+        raise Refused("invalid signed runner request") from None
+
+
+def staff_claim_record(grant_id):
+    """Only the gateway owner can publish or withdraw an enrolled lease."""
+    try:
+        directory = os.open(STAFF_CLAIMS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        parent = os.fstat(directory)
+        if parent.st_uid != 0 or parent.st_mode & 0o077:
+            raise Refused("unsafe runner claim directory")
+        try:
+            fd = os.open(grant_id + ".json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        except FileNotFoundError:
+            return None
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise Refused("unsafe runner claim record")
+        raw = handle.read(STAFF_CLAIM_LIMIT + 1)
+    if len(raw) > STAFF_CLAIM_LIMIT:
+        raise Refused("invalid runner claim record")
+    return json.loads(raw)
+
+
+def verify_staff_claim(body, signature, runner, public_key):
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    if not isinstance(public_key, str) or not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", public_key):
+        raise Refused("invalid enrolled runner key")
+    with tempfile.TemporaryDirectory(prefix="staff-claim-") as temp:
+        keys, sig = (Path(temp) / name for name in ("allowed", "signature"))
+        keys.write_text(runner + " " + public_key + "\n", encoding="ascii")
+        sig.write_bytes(signature)
+        result = subprocess.run(
+            [STAFF_CLAIM_SSH_KEYGEN, "-Y", "verify", "-f", str(keys), "-I", runner,
+             "-n", STAFF_CLAIM_NAMESPACE, "-s", str(sig)],
+            input=body, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+        )
+    if result.returncode:
+        raise Refused("runner claim signature refused")
+
+
+@contextlib.contextmanager
+def staff_claim_guard(state, grant_id, signed, *, now=time.time):
+    import fcntl
+
+    # The gateway lease publisher must hold this lock exclusively when replacing
+    # the record. An already-started provider call owns the lock until it returns.
+    with open(os.path.join(state, f"staff-runner-claim-{grant_id}.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        record = staff_claim_record(grant_id)
+        if signed is None:
+            if record is not None:
+                raise Refused("Staff grant has a runner claim and requires a signed handoff")
+        else:
+            claim, body, signature = signed
+            if (not isinstance(record, dict) or record.get("claim") != claim
+                    or not claim["not_before"] <= now() < claim["expires"]):
+                raise Refused("runner claim expired, withdrawn or superseded")
+            verify_staff_claim(body, signature, claim["runner"], record.get("public_key"))
+            if now() >= claim["expires"]:
+                raise Refused("runner claim expired during verification")
+        yield
+
+
 def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply,
-                    setup=(), admit=None, source_sha=None):
+                    setup=(), admit=None, source_sha=None, effect_guard=contextlib.nullcontext):
     """Offline adapter: reviewed() reads approved source, prepare() returns an
     immutable saved plan plus its monthly USD-cent quote. The operator entry point supplies those dependencies.
     An interrupted apply retains its reservation until independently reconciled.
@@ -788,25 +897,30 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
                 # Keep the budget lock until the local reservation commits.
                 admit()
                 current()
-            db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
-            if staff_request:
-                changes_sha256 = hashlib.sha256(json.dumps(
-                    plan["resource_changes"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-                state_scope = box_state(box)
-                host_address = hosts[0]["address"]
-                identity = [grant_id, account, box, source_sha, changes_sha256, state_scope, host_address]
-                effect_id = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
-                db.execute("INSERT INTO staff_grant_effects VALUES(?,?,?,?,?,?,?)",
-                           (grant_id, box, effect_id, source_sha, changes_sha256, state_scope, host_address))
-            db.commit()
-            apply(handle)
+            with effect_guard():
+                db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
+                if staff_request:
+                    changes_sha256 = hashlib.sha256(json.dumps(
+                        plan["resource_changes"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                    state_scope = box_state(box)
+                    host_address = hosts[0]["address"]
+                    identity = [grant_id, account, box, source_sha, changes_sha256, state_scope, host_address]
+                    effect_id = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+                    db.execute("INSERT INTO staff_grant_effects VALUES(?,?,?,?,?,?,?)",
+                               (grant_id, box, effect_id, source_sha, changes_sha256, state_scope, host_address))
+                db.commit()
+            # Recheck after the reservation commit. If this fails, the effect
+            # remains held so a concurrent retry cannot spend it again.
+            with effect_guard():
+                apply(handle)
             db.execute("UPDATE reservations SET done=2 WHERE box=?", (box,))
             db.commit()
         for i, step in enumerate(setup):
             if prior and prior[1] > 2 + i:
                 continue
             current()
-            step()
+            with effect_guard():
+                step()
             db.execute("UPDATE reservations SET done=? WHERE box=?", (3 + i, box))
             db.commit()
         db.execute("UPDATE reservations SET done=1 WHERE box=?", (box,))
@@ -3733,7 +3847,7 @@ def load_module(name: str, path: str):
     return module
 
 
-def run_fixed_grant(req, dest, sha, deps):
+def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
     """Use only grant terms and inventory already reviewed onto main.
 
     A per-slot full change-set digest binds the operator's total monthly
@@ -3760,10 +3874,22 @@ def run_fixed_grant(req, dest, sha, deps):
     staff_request = grant.get("staff_request", False)
     if type(staff_request) is not bool or (staff_request and set(grant["slots"]) != {box}):
         raise Refused("a Staff request must review exactly one box")
+    handoff = grant.get("runner_handoff", False)
+    if type(handoff) is not bool or handoff != (signed_claim is not None):
+        raise Refused("grant requires its reviewed runner entry point")
+    if signed_claim is not None:
+        claim = signed_claim[0]
+        if (staff_request is not True or claim["grant_id"] != gid or claim["box"] != box
+                or claim["source"] != sha or claim["changes_sha256"] != grant["quotes"][box]["changes_sha256"]):
+            raise Refused("runner claim does not match the reviewed grant and plan")
+    guard = lambda: staff_claim_guard(deps["state"], gid, signed_claim)
+    with guard():
+        pass
     staff_api = None
 
     def report(api, status):
-        api.report_staff_box(gid, grant["account"], grant["recipient"], grant["slots"][box], box, status)
+        with guard():
+            api.report_staff_box(gid, grant["account"], grant["recipient"], grant["slots"][box], box, status)
 
     def admit():
         nonlocal staff_api
@@ -3782,7 +3908,15 @@ def run_fixed_grant(req, dest, sha, deps):
                     re.search(rf"^  {box}:", other.read_text(), re.M)):
                 raise Refused("duplicate inventory slot")
         return existing, used_box_ids(folder)
-    tofu, stack = deps["tofu"], box_state(box)
+    stack = box_state(box)
+
+    def tofu(tree, selected_stack, command, *args, **kwargs):
+        # Shared stack setup can wait on its own lock before reaching apply.
+        # Check here as well so that wait cannot age an admitted claim into a write.
+        check = guard if command == "apply" else contextlib.nullcontext
+        with check():
+            return deps["tofu"](tree, selected_stack, command, *args, **kwargs)
+
     def prepare(account, slot, rendered):
         tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
         name, plan = saved_plan(tofu, dest, stack, f"grant-{gid}-{box}", deps["state"])
@@ -3814,14 +3948,16 @@ def run_fixed_grant(req, dest, sha, deps):
                 still = (lambda: deps["console_applied"]() == code) if "console_applied" in deps else (lambda: True)
                 list_box(tofu, code_tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"], still)
     def gateway(mode):
-        if deps["gateway"](mode, box, sha):
-            raise Refused("grant gateway build or restore test failed")
+        with guard():
+            if deps["gateway"](mode, box, sha):
+                raise Refused("grant gateway build or restore test failed")
+    grafana_deps = dict(deps, tofu=tofu)
     setup = (verify_host, list_current,
              lambda: deps["keycloak_new_box"](grant["account"], box, grant["recipient"]),
              lambda: deps["backup_key"](box, sha),
              # One step with the role apply: the ledger saves step positions,
              # so a new step must not move the later ones.
-             lambda: (grafana_step(deps, f"grant-{gid}-{box}", box), gateway("apply")),
+             lambda: (grafana_step(grafana_deps, f"grant-{gid}-{box}", box), gateway("apply")),
              lambda: gateway("restore-test"),
              lambda: comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed."))
     result = tick({"report_uncertain": (lambda: report(deps["staff_api"](), "needs_attention")) if staff_request else None,
@@ -3829,7 +3965,7 @@ def run_fixed_grant(req, dest, sha, deps):
                                reviewed=reviewed, owner=lambda account: grant["recipient"]
                                if deps["owner"](account, grant["recipient"]) is True else None,
                                inventory=inventory, clock=time.time, prepare=prepare, apply=apply, setup=setup,
-                               source_sha=sha,
+                               source_sha=sha, effect_guard=guard,
                                ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
                 dest, sha, grant_request=req)
     if staff_api is not None:
@@ -3837,7 +3973,7 @@ def run_fixed_grant(req, dest, sha, deps):
     return result
 
 
-def run_once(grant_request=None, *, archive_only=False) -> int:
+def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> int:
     """One worker's tick on prod-forge-gateway, once every gate holds (main)."""
     import secrets
     import subprocess
@@ -4072,7 +4208,7 @@ def run_once(grant_request=None, *, archive_only=False) -> int:
                 return tree[0]
 
             if grant_request is not None:
-                return run_fixed_grant(grant_request, root(), main_sha, deps)
+                return run_fixed_grant(grant_request, root(), main_sha, deps, signed_claim=signed_claim)
             if archive_only:
                 return archive_tick(deps, main_sha)
             done = tick(deps, root, main_sha)
@@ -4137,8 +4273,9 @@ def main(argv: list) -> int:
             return 1
         return 0
     grant = len(argv) == 4 and argv[1] == "grant" and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
+    claimed_grant = len(argv) == 2 and argv[1] == "claim-grant"
     resuming = len(argv) == 3 and argv[1] == "resume" and (argv[2] in HALT_TAGS or UUID.fullmatch(argv[2]))
-    if not grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt")):
+    if not grant and not claimed_grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt")):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     if os.geteuid() != 0:
@@ -4182,7 +4319,7 @@ def main(argv: list) -> int:
             print(f"platform-order-runner: resume refused: {error}", file=sys.stderr)
             return 1
         return 0
-    blocked = preflight(grant=True) if grant else preflight()
+    blocked = preflight(grant=True) if grant or claimed_grant else preflight()
     for reason in blocked:
         print("blocked: " + reason)
     if blocked:
@@ -4190,6 +4327,16 @@ def main(argv: list) -> int:
     print("preflight: every gate holds")
     if mode == "preflight":
         return 0
+    if claimed_grant:
+        try:
+            signed = read_staff_claim(sys.stdin.buffer)
+            claim = signed[0]
+            with staff_claim_guard(STATE, claim["grant_id"], signed):
+                pass
+        except (Refused, OSError, ValueError):
+            print("platform-order-runner: signed runner request refused", file=sys.stderr)
+            return 1
+        return run_once({"grant_id": claim["grant_id"], "box": claim["box"]}, signed_claim=signed)
     if grant:
         return run_once({"grant_id": argv[2], "box": argv[3]})
     return run_once(archive_only=mode == "archive")
