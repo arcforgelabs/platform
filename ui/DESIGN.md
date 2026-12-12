@@ -16,6 +16,7 @@
 - Agents show as cards or a list (the person picks; the choice stays on the
   device). Compact controls show current status, agent type, the link, and
   backup status where available. Tooltips appear on hover, focus, or tap.
+  On touch screens, tap the visible link control again to copy the URL.
 - Shell, as the OpenClaw Enterprise console: one account menu at the bottom
   of the sidebar, no top-bar avatar.
 - Sidebar head, as the Blacksmith console (study of 17 November 2026): the

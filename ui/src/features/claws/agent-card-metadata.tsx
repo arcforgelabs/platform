@@ -27,37 +27,53 @@ function CardTooltip({
   children,
   content,
   className,
-  toggleOnClick = false,
+  onAction,
 }: {
   children: ReactElement
-  content: ReactNode
+  content: ReactNode | ((touchPreview: boolean) => ReactNode)
   className?: string
-  toggleOnClick?: boolean
+  onAction?: () => void
 }) {
-  const [open, setOpen] = useState(false)
-  const openBeforePress = useRef<boolean | undefined>(undefined)
+  const [mode, setMode] = useState<'standard' | 'touch' | null>(null)
+  const press = useRef<{ mode: typeof mode; touch: boolean } | null>(null)
+  const open = mode !== null
   return (
-    <Tooltip open={open} onOpenChange={setOpen}>
+    <Tooltip
+      open={open}
+      onOpenChange={(shown) => setMode(shown ? 'standard' : null)}
+    >
       <TooltipTrigger
         asChild
         onPointerDown={(event) => {
           const touch = event.pointerType === 'touch'
-          openBeforePress.current = touch || toggleOnClick ? open : undefined
+          press.current = { mode, touch }
           // Let the tap toggle the tooltip instead of dismissing it on press.
           if (touch) event.preventDefault()
         }}
         onClick={(event) => {
-          const wasOpen =
-            event.detail === 0 && toggleOnClick ? open : openBeforePress.current
-          openBeforePress.current = undefined
-          if (wasOpen === undefined) return
+          const pointer = event.detail === 0 ? null : press.current
+          press.current = null
+          const priorMode = pointer ? pointer.mode : mode
+          if (onAction) {
+            if (!pointer?.touch) {
+              onAction()
+              return
+            }
+            // Only a touch preview arms the next tap to copy.
+            event.preventDefault()
+            if (priorMode === 'touch') onAction()
+            setMode(priorMode === 'touch' ? null : 'touch')
+            return
+          }
           event.preventDefault()
-          setOpen(!wasOpen)
+          setMode(priorMode === null ? 'standard' : null)
         }}
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent className={className}>{content}</TooltipContent>
+      <TooltipContent className={className}>
+        {typeof content === 'function' ? content(mode === 'touch') : content}
+      </TooltipContent>
     </Tooltip>
   )
 }
@@ -75,7 +91,6 @@ export function MetadataIcon({
 }) {
   return (
     <CardTooltip
-      toggleOnClick
       content={
         <>
           {label}
@@ -177,13 +192,16 @@ export function CopyAgentUrl({ url, label }: { url: string; label: string }) {
   return (
     <>
       <CardTooltip
+        onAction={copy}
         className='max-w-[min(24rem,calc(100vw-2rem))] text-start wrap-anywhere'
-        content={
+        content={(touchPreview) => (
           <>
-            <div>{message || 'Copy link'}</div>
+            <div>
+              {touchPreview ? 'Tap again to copy' : message || 'Copy link'}
+            </div>
             <div className='mt-0.5 text-muted-foreground'>{url}</div>
           </>
-        }
+        )}
       >
         <Button
           type='button'
@@ -191,7 +209,6 @@ export function CopyAgentUrl({ url, label }: { url: string; label: string }) {
           variant='ghost'
           aria-label={`Copy URL for ${label}`}
           className='size-8 cursor-pointer text-muted-foreground any-pointer-coarse:size-11'
-          onClick={copy}
         >
           <Icon
             aria-hidden
