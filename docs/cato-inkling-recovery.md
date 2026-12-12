@@ -104,21 +104,41 @@ Keep the clean install's Gateway config, device identity and sign-in state.
 Review any recovered instructions before copying them. Pair the desktop app and
 enroll the replacement host afresh if it needs to appear in the fleet.
 
+The agent database contains visible sessions and their transcripts. Before
+copying it out of staging, confirm that its provider auth tables are empty.
+Set `staged_agent_db` to the extracted `agents/main/agent/openclaw-agent.sqlite`
+path and run this read-only check as the Cato service user.
+
+```bash
+python3 - "$staged_agent_db" <<'PY'
+from pathlib import Path
+import sqlite3
+import sys
+
+uri = Path(sys.argv[1]).resolve().as_uri() + "?mode=ro"
+with sqlite3.connect(uri, uri=True) as db:
+    count = db.execute("""
+        SELECT (SELECT count(*) FROM auth_profile_store)
+             + (SELECT count(*) FROM auth_profile_state)
+    """).fetchone()[0]
+if count:
+    raise SystemExit("Provider auth records present. Keep this database in staging.")
+print("Provider auth tables are empty.")
+PY
+```
+
+If the check reports provider auth records, leave that database in staging and
+recover chats through OpenClaw's session import. Keep the new machine's
+`state/openclaw.sqlite` and client credential database.
+
 While the Gateway is stopped, recover these two databases as the Cato service
 user. Preserve the fresh files and their `-wal` and `-shm` sidecars in private
 rollback storage before placing either database. Install both with mode `0600`.
 
 | From the verified backup | Destination under `/home/arcforge-local-pilot/.openclaw` |
 | --- | --- |
-| `agents/main/agent/openclaw-agent.sqlite` in the extracted state tree | `agents/main/agent/openclaw-agent.sqlite` |
+| `agents/main/agent/openclaw-agent.sqlite` in the extracted state tree, after the provider auth check passes | `agents/main/agent/openclaw-agent.sqlite` |
 | Standalone `lcm.sqlite` beside the encrypted bundle's extracted `SHA256SUMS` | `lcm.db` |
-
-The agent database contains the visible sessions and their transcripts. The
-pilot uses the local Ollama provider and its agent database has empty
-`auth_profile_store` and `auth_profile_state` tables. If a later backup has
-provider auth records in either table, leave that database in staging and
-recover chats through OpenClaw's session import. Keep the new machine's
-`state/openclaw.sqlite` and client credential database.
 
 Start the Gateway. Check Cato's identity, send a normal reply and open a known
 previous conversation in the UI. Check that its earlier messages appear. If a
