@@ -895,6 +895,22 @@ class MintTokenTest(unittest.TestCase):
                        "permission_groups": [{"id": "g-routes-write"}]}, body["policies"])
         self.assertEqual(self.deleted(), ["tok-cf"])
 
+    def test_console_zone_bootstrap_rotates_its_state_pair_together(self):
+        tokens, _, _ = self.configure_zone_rotation()
+        text = read(self.plan).replace("a" * 32, mt.ZONES["arcforge.space"]).replace(
+            'permissions = ["Workers Routes Write"] }',
+            'permissions = ["Workers Routes Write"], allow_new_zone = true }')
+        with open(self.plan, "w") as stream:
+            stream.write(text)
+        with open(self.console, "a") as stream:
+            stream.write("AWS_ACCESS_KEY_ID=tok-cf\nAWS_SECRET_ACCESS_KEY=fixture-state-key\n")
+        self.existing(tokens)
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assert_no_secret_leak(out + err)
+        rotated = json.loads(out)["rotated"][0]
+        self.assertIn(f"AWS_ACCESS_KEY_ID={rotated['id']}\n", read(self.console))
+        self.assertEqual(self.deleted(), ["tok-cf"])
+
     def test_rotate_leaves_a_token_with_the_exact_zone_permission(self):
         tokens, token, zone = self.configure_zone_rotation()
         token["policies"].append(

@@ -83,29 +83,32 @@ describe('Agents page', () => {
   })
 
   it('uses an account-scoped browser launch only for a ready Local agent', async () => {
+    let refetchUnavailable = false
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
-        Response.json(
-          url.endsWith('/local-gateways')
-            ? [
-                {
-                  id: 'shared',
-                  name: 'Acme assistant',
-                  paired_at: 1,
-                  remote: {
-                    status: 'ready',
-                    lastSeen: null,
-                    canOpen: true,
-                    canManage: true,
-                    enabled: true,
-                    revision: 1,
-                    readyForMs: 2_000,
-                  },
-                },
-              ]
-            : []
-        )
+        refetchUnavailable && url.endsWith('/local-gateways')
+          ? Response.json({ error: 'temporary failure' }, { status: 503 })
+          : Response.json(
+              url.endsWith('/local-gateways')
+                ? [
+                    {
+                      id: 'shared',
+                      name: 'Acme assistant',
+                      paired_at: 1,
+                      remote: {
+                        status: 'ready',
+                        lastSeen: null,
+                        canOpen: true,
+                        canManage: true,
+                        enabled: true,
+                        revision: 1,
+                        readyForMs: 45_000,
+                      },
+                    },
+                  ]
+                : []
+            )
       )
     )
     const page = await renderRoute('/agents', {
@@ -134,12 +137,16 @@ describe('Agents page', () => {
         .getByRole('heading', { name: 'Acme assistant', exact: true })
         .elements()
     ).toHaveLength(2)
+    refetchUnavailable = true
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    document.dispatchEvent(new Event('visibilitychange'))
     await expect.element(page.getByText('Remote unavailable')).toBeVisible()
     await expect
       .element(page.getByRole('link', { name: 'Open in browser' }))
       .not.toBeInTheDocument()
     await page.getByRole('button', { name: 'Offline 1' }).click()
     await expect.element(page.getByText('Remote unavailable')).toBeVisible()
+    clock.mockRestore()
   })
 
   it('reveals only the hovered card’s Open label in Cards and List', async () => {
