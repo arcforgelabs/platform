@@ -14,7 +14,9 @@
   20px surfaces), so a family such as CRT can square them.
 - People see "Agents" (the OpenClaw word). Code, routes and data keep `claw`.
 - Agents show as cards or a list (the person picks; the choice stays on the
-  device): label, host in mono, status, version, Open.
+  device). Compact controls show current status, agent type, the link, and
+  backup status where available. Tooltips appear on hover, focus, or tap.
+  On touch screens, tap the visible link control again to copy the URL.
 - Shell, as the OpenClaw Enterprise console: one account menu at the bottom
   of the sidebar, no top-bar avatar.
 - Sidebar head, as the Blacksmith console (study of 17 November 2026): the

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Server } from 'lucide-react'
-import { ago } from '@/lib/format'
+import { since } from '@/lib/format'
 import {
   localGatewayRequest,
   localGatewaysPath,
@@ -8,15 +8,15 @@ import {
   type SelfHostedGateway,
 } from '@/lib/local-gateways-api'
 import { cn } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { AgentKind, AgentStatus } from './agent-card-metadata'
 
-const stateLabels = {
-  disabled: 'Paired',
-  paused: 'Remote access paused',
-  unavailable: 'Remote unavailable',
-  ready: 'Ready',
+const states = {
+  disabled: { label: 'Paired', state: 'off' },
+  paused: { label: 'Remote access paused', state: 'paused' },
+  unavailable: { label: 'Remote unavailable', state: 'down' },
+  ready: { label: 'Ready', state: 'ok' },
 } as const
 
 export function SelfHostedCard({
@@ -25,13 +25,17 @@ export function SelfHostedCard({
   row = false,
 }: {
   gateway: SelfHostedGateway
-  status: keyof typeof stateLabels
+  status: keyof typeof states
   row?: boolean
 }) {
   const { account, name, id, remote } = gateway
   const path = `${localGatewaysPath(account)}/${encodeURIComponent(id)}`
   const client = useQueryClient()
   const canOpen = status === 'ready' && remote?.canOpen
+  const lastSeen =
+    remote?.lastSeen != null
+      ? `Last seen ${since(new Date(remote.lastSeen).toISOString())}`
+      : undefined
   const change = useMutation({
     mutationFn: (settings: { enabled: boolean; revision: number }) =>
       localGatewayRequest(`${path}/remote`, 'PUT', settings),
@@ -57,17 +61,10 @@ export function SelfHostedCard({
             {gateway.accountName}
           </p>
         </div>
-        <div className='flex flex-wrap items-center gap-2'>
-          <Badge variant='outline'>Local</Badge>
-          <span className='text-xs text-muted-foreground'>
-            {stateLabels[status]}
-          </span>
+        <div className='flex flex-wrap items-center gap-1'>
+          <AgentStatus {...states[status]} detail={lastSeen} />
+          <AgentKind local />
         </div>
-        {remote?.lastSeen != null && (
-          <p className='text-xs text-muted-foreground'>
-            Last seen {ago(new Date(remote.lastSeen).toISOString())} ago
-          </p>
-        )}
         {remote && (canOpen || remote.canManage) && (
           <div className='flex flex-wrap gap-2'>
             {canOpen && (

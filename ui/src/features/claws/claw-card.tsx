@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   CircleAlert,
+  DatabaseBackup,
   Ellipsis,
   LifeBuoy,
   LoaderCircle,
@@ -18,12 +19,16 @@ import {
   useAgentPicture,
   useBlobMotion,
 } from '@/lib/agent-picture'
-import { lineColor } from '@/lib/agent-status'
-import { type Check, CHECKS_MAX, type Claw, demo, useMe } from '@/lib/api'
-import { useBackups, useBoxRemoval, useBoxResizes } from '@/lib/console-api'
-import { ago } from '@/lib/format'
+import { lastState, lineColor } from '@/lib/agent-status'
+import { CHECKS_MAX, type Claw, demo, useMe } from '@/lib/api'
+import {
+  type ClawBackups,
+  useBackups,
+  useBoxRemoval,
+  useBoxResizes,
+} from '@/lib/console-api'
+import { since } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -39,6 +44,12 @@ import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { ContactSupport } from '@/features/support/new-request'
+import {
+  AgentKind,
+  AgentStatus,
+  CopyAgentUrl,
+  MetadataIcon,
+} from './agent-card-metadata'
 import { AgentNameInput } from './agent-name'
 import { ArchiveBox } from './archive-box'
 import { DeleteBox } from './delete-box'
@@ -54,11 +65,11 @@ import { useRename } from './use-agent-rename'
 // checks yet shows its single status, if any.
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
   if (claw.archive && claw.archive !== 'available') return null
-  const checks: Check[] =
+  const checks =
     claw.checks && claw.checks.length > 0
       ? claw.checks.slice(-CHECKS_MAX)
       : claw.status
-        ? [{ at: '', state: claw.status === 'online' ? 'ok' : 'down' }]
+        ? [{ at: '', state: lastState(claw) }]
         : []
   if (checks.length === 0) return null
   const empty = CHECKS_MAX - checks.length
@@ -90,23 +101,34 @@ function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
   )
 }
 
-// The last backup of this agent, as "2 h", or undefined.
-function useLastBackup(name: string) {
-  const { data } = useBackups()
-  const times = data
-    ?.find((b) => b.claw === name)
-    ?.points.map((p) => p.at)
-    .sort()
-  const last = times?.[times.length - 1]
-  return last ? ago(last) : undefined
-}
-
-// Whether the person manages this agent (an Owner or
-// Admin: the Backups list holds only those agents).
-function useUpdateState(name: string) {
-  const { data } = useBackups()
-  const box = data?.find((b) => b.claw === name)
-  return { managed: Boolean(box) }
+function BackupStatus({
+  backup,
+  pending,
+}: {
+  backup?: ClawBackups
+  pending: boolean
+}) {
+  const last = backup?.points.reduce(
+    (latest, point) => (point.at > latest ? point.at : latest),
+    ''
+  )
+  const lastBackup = last ? `Last backup ${since(last)}` : undefined
+  const label = pending
+    ? 'Loading backup status'
+    : !backup
+      ? 'Backup status unavailable'
+      : backup.state === 'off'
+        ? 'Scheduled backups off'
+        : (lastBackup ?? 'No backup yet')
+  return (
+    <MetadataIcon
+      label={label}
+      detail={backup?.state === 'off' ? lastBackup : undefined}
+      className={cn(backup?.state === 'on' && (last ? 'text-ok' : 'text-warn'))}
+    >
+      <DatabaseBackup aria-hidden />
+    </MetadataIcon>
+  )
 }
 
 // The card picture, as Settings, Appearance sets it. ASCII art and the pixel
@@ -179,10 +201,8 @@ function CardPicture({
 
 // The agent card: generated ASCII art from the agent's name on a faint accent
 // band (Samuel, 24 Nov 2026: one consistent style, the Lobsterdex art moves to
-// a small avatar beside the name), with the status tag;
-// a dashed live strip under the band; then the name, address, version, last
-// backup, and Open. Picked by Samuel on
-// 17 Nov 2026 from three drafts.
+// a small avatar beside the name), with a dashed live strip under the band,
+// an Open control, and tooltip icons for the agent's metadata.
 export function ClawCard({
   claw,
   layout = 'poster',
@@ -200,7 +220,9 @@ export function ClawCard({
         account.id === claw.account &&
         (account.role === 'owner' || account.role === 'admin')
     ) === true
-  const last = useLastBackup(claw.name)
+  const { data: backups, isPending: backupsPending } = useBackups()
+  // The backups list includes only agents this owner or admin can manage.
+  const backup = backups?.find((item) => item.claw === claw.name)
   const rename = useRename(claw)
   const [editingName, setEditingName] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
@@ -211,6 +233,7 @@ export function ClawCard({
     <ClawActions
       claw={claw}
       split={!row}
+      managed={Boolean(backup)}
       menuButton={menuButton}
       renamePending={rename.isPending || editingName}
       onRename={canRename ? () => setEditingName(true) : undefined}
@@ -309,7 +332,6 @@ export function ClawCard({
                 {claw.label}
               </h3>
             )}
-            {row && <ClawStatus claw={claw} />}
           </div>
           {claw.nameUpdate && (
             <p
@@ -335,42 +357,85 @@ export function ClawCard({
               </span>
             </p>
           )}
-          <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
-            {new URL(claw.url).host}
-            {claw.version && ` · v${claw.version}`}
-          </p>
-          <p className='mt-1 text-xs text-muted-foreground'>
-            {last ? `Last backup ${last} ago` : 'No backup yet'}
-          </p>
         </div>
         <div
           className={cn(
-            'flex max-w-full flex-wrap items-center gap-2',
-            row ? 'w-full sm:w-auto' : 'mt-4'
+            'flex max-w-full flex-wrap items-center gap-1',
+            row ? 'w-full sm:w-auto' : 'mt-3'
           )}
         >
+          <StatusIcon claw={claw} />
+          <AgentKind />
+          <CopyAgentUrl key={claw.url} url={claw.url} label={claw.label} />
+          <BackupStatus backup={backup} pending={backupsPending} />
           {row && actions}
-          <Badge variant='outline'>Cloud</Badge>
-          {(!row || (claw.archive && claw.archive !== 'available')) && (
-            <ClawStatus claw={claw} />
-          )}
         </div>
       </div>
     </Card>
   )
 }
 
-// A small tag, as Blacksmith's "Peak" and "Coming soon" tags.
+const archiveLabel = {
+  archiving: 'Archiving',
+  archived: 'Archived',
+  unarchiving: 'Unarchiving',
+  'archive-blocked': 'Archive interrupted',
+  'archive-cancelling': 'Cancelling archive',
+  'archive-cancel-blocked': 'Archive cancellation interrupted',
+  'restore-blocked': 'Unarchive interrupted',
+} as const
+
+const healthLabel = {
+  ok: 'Online',
+  unknown: 'Status unknown',
+  down: 'Offline',
+  off: 'Off',
+} as const
+
+function StatusIcon({ claw }: { claw: Claw }) {
+  const detail = claw.version ? `Version ${claw.version}` : undefined
+  const archive = claw.archive
+  if (archive && archive !== 'available') {
+    const blocked = archive.endsWith('-blocked')
+    const Icon = blocked
+      ? CircleAlert
+      : archive === 'archived'
+        ? Archive
+        : LoaderCircle
+    return (
+      <MetadataIcon
+        label={archiveLabel[archive]}
+        detail={detail}
+        className={
+          blocked
+            ? 'text-destructive'
+            : archive === 'archived'
+              ? undefined
+              : 'text-warn'
+        }
+      >
+        <Icon
+          aria-hidden
+          className={
+            Icon === LoaderCircle ? 'motion-safe:animate-spin' : undefined
+          }
+        />
+      </MetadataIcon>
+    )
+  }
+  const state =
+    claw.status === 'online'
+      ? 'ok'
+      : claw.status === 'offline'
+        ? 'down'
+        : lastState(claw)
+  return (
+    <AgentStatus label={healthLabel[state]} detail={detail} state={state} />
+  )
+}
+
+// A small tag for Home, as Blacksmith's "Peak" and "Coming soon" tags.
 export function ClawStatus({ claw }: { claw: Claw }) {
-  const archiveLabel = {
-    archiving: 'Archiving',
-    archived: 'Archived',
-    unarchiving: 'Unarchiving',
-    'archive-blocked': 'Archive interrupted',
-    'archive-cancelling': 'Cancelling archive',
-    'archive-cancel-blocked': 'Archive cancellation interrupted',
-    'restore-blocked': 'Unarchive interrupted',
-  } as const
   if (claw.archive && claw.archive !== 'available')
     return (
       <span className='rounded-md border px-2 py-0.5 text-xs'>
@@ -421,17 +486,18 @@ function Corner({
 function ClawActions({
   claw,
   split,
+  managed,
   menuButton,
   renamePending,
   onRename,
 }: {
   claw: Claw
   split: boolean
+  managed: boolean
   menuButton: RefObject<HTMLButtonElement | null>
   renamePending: boolean
   onRename?: () => void
 }) {
-  const { managed } = useUpdateState(claw.name)
   const { data: me } = useMe()
   const owner =
     Boolean(claw.account) &&

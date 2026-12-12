@@ -1,0 +1,1 @@
+import{_ as e}from"./index-BeiZFqoa.js";var t=e;export{t as component};
