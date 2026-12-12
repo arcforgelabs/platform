@@ -22,3 +22,13 @@ table. Only the writer has provider write access.
 Run `test-admission.sql` only in a disposable PostgreSQL database after
 `admission.sql`. It uses synthetic logins and grant data. Production
 transport, credentials, deployment and provider calls are separate work.
+
+`writer.py` is the saved-plan entry point for the service. Give it only a
+trusted approval and private, initialized execution directory. Build the
+saved plan there with the dedicated backend from the state PR. Use the
+approved HTTPS state endpoint and a private environment. Pass the runner
+identity from the authenticated transport, never from the request payload.
+The writer checks the backend and plan digest before it asks Postgres for
+the permit. It only submits the checked saved plan. A refused permit
+holds the job, and any uncertain apply result needs readback before a
+receipt can be recorded.
