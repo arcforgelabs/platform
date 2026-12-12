@@ -305,7 +305,8 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: 'error',
+      // Workers supports manual redirects. A 3xx fails the status check below.
+      redirect: 'manual',
       signal: AbortSignal.timeout(15_000),
     })
     if (response.status === 429)

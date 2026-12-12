@@ -67,7 +67,19 @@ describe('Chatwoot conversation reader', () => {
     expect(new Headers(options?.headers).get('Authorization')).toBe(
       'Bearer fixture-token'
     )
-    expect(options?.redirect).toBe('error')
+    expect(options?.redirect).toBe('manual')
+  })
+
+  it('rejects a redirect without following it', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.redirect('https://elsewhere.example', 307))
+    const reader = createChatwootReader(config, fetcher)
+    await expect(reader.conversation(ref)).rejects.toMatchObject({ status: 307 })
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      new URL('https://chatwoot.example/api/v1/accounts/42/conversations/113'),
+      expect.objectContaining({ redirect: 'manual' })
+    )
   })
 
   it('returns no identity assertion for an unverified or missing HMAC flag', async () => {
