@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Bot } from 'lucide-react'
+import { ApiError } from '@/lib/api'
 import { since } from '@/lib/format'
 import {
   type Ticket,
@@ -52,68 +54,100 @@ export function StateBadge({
 }
 
 // One ticket in a side sheet: the messages, a reply box, close or open.
+type TicketRef = Pick<Ticket, 'id' | 'account'>
+
 export function TicketSheet({
   ticket,
   staff = false,
   onClose,
 }: {
-  ticket: Ticket | null
+  ticket: TicketRef | null
   staff?: boolean
   onClose: () => void
 }) {
   return (
     <Sheet open={!!ticket} onOpenChange={(o) => !o && onClose()}>
       <SheetContent className='w-full overflow-y-auto sm:max-w-lg'>
-        {ticket && <TicketBody ticket={ticket} staff={staff} />}
+        {ticket && (
+          <TicketBody
+            key={`${ticket.account}/${ticket.id}`}
+            ticket={ticket}
+            staff={staff}
+          />
+        )}
       </SheetContent>
     </Sheet>
   )
 }
 
-function TicketBody({ ticket, staff }: { ticket: Ticket; staff: boolean }) {
-  const thread = useTicket(ticket, staff)
+function TicketBody({
+  ticket: ref,
+  staff,
+}: {
+  ticket: TicketRef
+  staff: boolean
+}) {
+  const thread = useTicket(ref, staff)
+  const unavailable =
+    thread.error instanceof ApiError && [403, 404].includes(thread.error.status)
+  const ticket = unavailable ? undefined : thread.data?.ticket
   return (
     <>
       <SheetHeader>
-        <SheetTitle>{ticket.title}</SheetTitle>
-        <SheetDescription>
-          {staff ? `Account ${ticket.account} · ` : ''}
-          {ticket.box ? `Agent ${ticket.box} · ` : ''}
-          Opened by {ticket.openedName}
-          {ticket.source === 'agent' ? ' (agent)' : ''} ·{' '}
-          {since(ticket.created)}
-        </SheetDescription>
+        <SheetTitle>{ticket?.title ?? 'Support request'}</SheetTitle>
+        {ticket && (
+          <SheetDescription>
+            {staff ? `Account ${ticket.account} · ` : ''}
+            {ticket.box ? `Agent ${ticket.box} · ` : ''}
+            Opened by {ticket.openedName}
+            {ticket.source === 'agent' ? ' (agent)' : ''} ·{' '}
+            {since(ticket.created)}
+          </SheetDescription>
+        )}
       </SheetHeader>
       <div className='space-y-4 px-4 pb-4'>
-        <QueryView query={thread} what='This ticket'>
-          {({ ticket: live, messages }) => (
-            <>
-              <StateBadge state={live.state} staff={staff} />
-              <ol className='space-y-3'>
-                {messages.map((m) => (
-                  <li
-                    key={m.id}
-                    className={cn(
-                      'rounded-lg border p-3 text-sm',
-                      m.kind === 'staff' && 'bg-muted'
-                    )}
-                  >
-                    <div className='mb-1 text-xs text-muted-foreground'>
-                      {m.kind === 'staff'
-                        ? `Arc Forge support · ${m.author}`
-                        : m.kind === 'agent'
-                          ? `Agent · ${m.author}`
-                          : m.author}{' '}
-                      · {since(m.at)}
-                    </div>
-                    <p className='whitespace-pre-wrap'>{m.body}</p>
-                  </li>
-                ))}
-              </ol>
-              <ReplyForm ticket={live} staff={staff} />
-            </>
-          )}
-        </QueryView>
+        {unavailable ? (
+          <p role='alert' className='text-sm text-muted-foreground'>
+            This support request is unavailable.
+          </p>
+        ) : (
+          <QueryView query={thread} what='This ticket'>
+            {({ ticket: live, messages }) => (
+              <>
+                <StateBadge state={live.state} staff={staff} />
+                <ol className='space-y-3'>
+                  {messages.map((m) => (
+                    <li
+                      key={m.id}
+                      className={cn(
+                        'rounded-lg border p-3 text-sm',
+                        m.kind === 'staff' && 'bg-muted'
+                      )}
+                    >
+                      <div className='mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground'>
+                        {m.kind === 'agent' && (
+                          <Badge variant='outline'>
+                            <Bot aria-hidden='true' />
+                            Sent by OpenClaw
+                          </Badge>
+                        )}
+                        <span>
+                          {m.kind === 'staff'
+                            ? `Arc Forge support · ${m.author}`
+                            : m.author}
+                          {m.originBox && ` · Box ${m.originBox}`} ·{' '}
+                          {since(m.at)}
+                        </span>
+                      </div>
+                      <p className='whitespace-pre-wrap'>{m.body}</p>
+                    </li>
+                  ))}
+                </ol>
+                <ReplyForm ticket={live} staff={staff} />
+              </>
+            )}
+          </QueryView>
+        )}
       </div>
     </>
   )

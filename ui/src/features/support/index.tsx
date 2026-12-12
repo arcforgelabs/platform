@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { getRouteApi } from '@tanstack/react-router'
 import { since } from '@/lib/format'
 import { matches } from '@/lib/search'
 import { type Ticket, useTickets } from '@/lib/support-api'
@@ -17,20 +18,33 @@ import { Page, QueryView } from '@/components/page'
 import { NewRequest } from './new-request'
 import { StateBadge, TicketSheet } from './ticket'
 
+const route = getRouteApi('/_authenticated/support')
+
 export function Support() {
-  const query = useTickets()
+  const { account, ticket } = route.useSearch()
+  const navigate = route.useNavigate()
+  const query = useTickets(account)
   const [search, setSearch] = useState('')
+  const open = (t: Ticket) => {
+    void navigate({ search: { account: t.account, ticket: t.id } })
+  }
   return (
     <Page title='Support'>
       <CollectionToolbar
         search={search}
         onSearch={setSearch}
         label='Search requests'
-        action={<NewRequest />}
+        action={<NewRequest account={account} />}
       />
       <QueryView query={query} what='The support list'>
-        {(tickets) => <SupportView tickets={tickets} search={search} />}
+        {(tickets) => (
+          <SupportView tickets={tickets} search={search} onOpen={open} />
+        )}
       </QueryView>
+      <TicketSheet
+        ticket={account && ticket ? { account, id: ticket } : null}
+        onClose={() => void navigate({ search: { account }, replace: true })}
+      />
     </Page>
   )
 }
@@ -40,11 +54,12 @@ export function Support() {
 function SupportView({
   tickets,
   search,
+  onOpen,
 }: {
   tickets: Ticket[]
   search: string
+  onOpen: (t: Ticket) => void
 }) {
-  const [shown, setShown] = useState<Ticket | null>(null)
   const found = tickets.filter((t) =>
     matches(search, t.title, t.box ?? '', t.openedName)
   )
@@ -59,14 +74,13 @@ function SupportView({
           Use New request, or ask your agent to open one.
         </EmptyState>
       ) : (
-        <TicketTable tickets={open} onOpen={setShown} />
+        <TicketTable tickets={open} onOpen={onOpen} />
       )}
       {closed.length > 0 && (
         <More label={`Closed (${closed.length})`}>
-          <TicketTable tickets={closed} onOpen={setShown} />
+          <TicketTable tickets={closed} onOpen={onOpen} />
         </More>
       )}
-      <TicketSheet ticket={shown} onClose={() => setShown(null)} />
     </div>
   )
 }

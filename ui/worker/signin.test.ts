@@ -123,8 +123,8 @@ async function callback(
 }
 
 // A whole sign-in: the session cookie it sets.
-async function signedIn(claims: Claims = {}) {
-  const { to, flow } = await start()
+async function signedIn(claims: Claims = {}, query?: string) {
+  const { to, flow } = await start(query)
   const token = await idToken({
     nonce: to.searchParams.get('nonce'),
     ...claims,
@@ -633,6 +633,18 @@ describe('the API and the pages', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('returns to the same ticket link after sign-in', async () => {
+    const link = '/support?account=cqrs00&ticket=sa00000000'
+    const gate = await worker.fetch(
+      new Request(`${ORIGIN}${link}`, { headers: { accept: 'text/html' } }),
+      env
+    )
+    expect(gate.status).toBe(302)
+    const target = new URL(gate.headers.get('location')!, ORIGIN)
+    const { res } = await signedIn({}, target.search.slice(1))
+    expect(res.headers.get('location')).toBe(link)
   })
 
   it('sends the sign-out trip on when the session already ended', async () => {

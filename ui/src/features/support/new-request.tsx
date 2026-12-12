@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 
-export function NewRequest() {
+export function NewRequest({ account }: { account?: string }) {
   const [open, setOpen] = useState(false)
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -24,7 +24,7 @@ export function NewRequest() {
           <Plus /> New request
         </Button>
       </SheetTrigger>
-      <RequestSheet open={open} done={() => setOpen(false)} />
+      <RequestSheet open={open} account={account} done={() => setOpen(false)} />
     </Sheet>
   )
 }
@@ -59,11 +59,13 @@ export function ContactSupport({
 function RequestSheet({
   open,
   agent,
+  account,
   done,
   onCloseAutoFocus,
 }: {
   open: boolean
   agent?: Claw
+  account?: string
   done: () => void
   onCloseAutoFocus?: (e: Event) => void
 }) {
@@ -82,13 +84,21 @@ function RequestSheet({
         </SheetDescription>
       </SheetHeader>
       <div className='px-4 pb-4'>
-        {open && <RequestForm agent={agent} done={done} />}
+        {open && <RequestForm agent={agent} account={account} done={done} />}
       </div>
     </SheetContent>
   )
 }
 
-function RequestForm({ agent, done }: { agent?: Claw; done: () => void }) {
+function RequestForm({
+  agent,
+  account,
+  done,
+}: {
+  agent?: Claw
+  account?: string
+  done: () => void
+}) {
   const claws = useClaws()
   const create = useCreateTicket()
   const [title, setTitle] = useState(agent ? `Help with ${agent.label}` : '')
@@ -110,7 +120,7 @@ function RequestForm({ agent, done }: { agent?: Claw; done: () => void }) {
               ? `${body.trim()}\n\nAgent: ${agent.name} (${new URL(agent.url).host})`
               : body.trim(),
             box: legacy ? null : box || null,
-            account: agent?.account,
+            account: agent?.account ?? account,
           },
           { onSuccess: done }
         )
@@ -153,11 +163,13 @@ function RequestForm({ agent, done }: { agent?: Claw; done: () => void }) {
             onChange={(e) => setBox(e.target.value)}
           >
             <option value=''>Not about one agent</option>
-            {(claws.data ?? []).map((c) => (
-              <option key={c.name} value={c.name}>
-                {c.label}
-              </option>
-            ))}
+            {(claws.data ?? [])
+              .filter((c) => !account || c.account === account)
+              .map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.label}
+                </option>
+              ))}
           </select>
         </div>
       )}

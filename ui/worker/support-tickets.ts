@@ -31,6 +31,7 @@ export type TicketMessage = {
   id: number
   author: string
   kind: AuthorKind
+  originBox?: string
   body: string
   at: string
 }
@@ -223,27 +224,43 @@ export async function getTicket(
 
 export async function ticketMessages(
   db: ConsoleDb,
-  id: string
+  id: string,
+  maySeeOrigin?: (box: string) => boolean | Promise<boolean>
 ): Promise<TicketMessage[]> {
   const rows = await db
     .prepare(
-      'SELECT id, author_name, author_kind, body, at FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?'
+      'SELECT id, author_uid, author_name, author_kind, body, at FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?'
     )
     .bind(id, MESSAGES_MAX)
     .all<{
       id: number
+      author_uid: string
       author_name: string
       author_kind: AuthorKind
       body: string
       at: number
     }>()
-  return rows.results.map((m) => ({
-    id: m.id,
-    author: m.author_name,
-    kind: m.author_kind,
-    body: m.body,
-    at: new Date(m.at).toISOString(),
-  }))
+  return Promise.all(
+    rows.results.map(async (m) => {
+      const message: TicketMessage = {
+        id: m.id,
+        author: m.author_name,
+        kind: m.author_kind,
+        body: m.body,
+        at: new Date(m.at).toISOString(),
+      }
+      // Connector writes stamp the authenticated sender on each message.
+      // The ticket's affected box and original sender can both differ.
+      const origin = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/.exec(
+        m.author_uid
+      )?.[1]
+      if (m.author_kind === 'agent' && origin && maySeeOrigin) {
+        if (await maySeeOrigin(origin)) message.originBox = origin
+        else message.author = 'OpenClaw'
+      }
+      return message
+    })
+  )
 }
 
 // Adds a reply and sets the ticket's new state in one batch.
