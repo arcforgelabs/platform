@@ -526,6 +526,14 @@ that both channels reach the support seat.
 [SMS setup](https://app.chatwoot.com/hc/user-guide/articles/1677846958-how-to-setup-an-sms-channel)
 [Twilio Voice setup](https://app.chatwoot.com/hc/user-guide/articles/1779871614-connecting-twilio-voice-channel)
 
+Leave **Lock to single conversation** off for the Twilio SMS inbox. After
+staff resolve an SMS conversation, a new text starts a new conversation.
+Send a fresh link code in that conversation if the customer wants the new
+request in Platform Support. To continue a closed request, the customer can
+reply inside the existing Platform ticket. Staff can also reopen the original
+Chatwoot conversation before the customer texts again.
+[Chatwoot inbox settings](https://app.chatwoot.com/hc/user-guide/articles/1677492191-adding-inboxes)
+
 On the inbox's **Calls** tab, set **Ring one agent at a time** and set the
 missed-call wait to 30 seconds. Leave wrap-up off for launch. If hours are
 configured, turn on **Apply business hours to calls** and set the after-hours
@@ -535,6 +543,7 @@ message. Use the Chatwoot agent for every live call at launch.
 | Live check | Expected result |
 | --- | --- |
 | Send an SMS and reply from Chatwoot | Each message arrives at the other end. The customer can link and see the request in Platform Support. |
+| Resolve the SMS conversation, then text again from the same test phone | Chatwoot creates a separate conversation. The earlier Platform ticket stays closed. The new conversation can be linked with a fresh code. |
 | Call from a first test phone | The seat can answer in Chatwoot and the call appears in its conversation. |
 | Dial from a second phone while the seat is busy, then end the first call before 30 seconds | The second caller hears hold music. Chatwoot rings the seat as soon as it is free. |
 | Dial again while the seat stays busy for 30 seconds | The second caller hears the missed-call message. Staff can call back from Chatwoot and reach that phone. |
