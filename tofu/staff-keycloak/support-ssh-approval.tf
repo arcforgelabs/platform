@@ -21,9 +21,12 @@ resource "keycloak_openid_client" "support_ssh_approval" {
   service_accounts_enabled                  = false
   oauth2_device_authorization_grant_enabled = false
   pkce_code_challenge_method                = "S256"
-  valid_redirect_uris                       = ["http://localhost:8250/oidc/callback"]
-  full_scope_allowed                        = false
-  access_token_lifespan                     = "300"
+  valid_redirect_uris = [
+    for suffix in ["", "-2", "-3", "-4", "-5"] :
+    "https://prod-forge-openbao${suffix}.tail652898.ts.net:8200/v1/auth/oidc-support-ssh/oidc/callback"
+  ]
+  full_scope_allowed    = false
+  access_token_lifespan = "300"
 
   authentication_flow_binding_overrides {
     browser_id = keycloak_authentication_flow.openbao_browser.id

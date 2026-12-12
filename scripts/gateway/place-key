@@ -161,6 +161,8 @@ NAMES = (
     "TF_VAR_box_status_read",
     # First production Archive pilot. This Console apply input is public.
     "TF_VAR_box_archive_ids",
+    # One approved Local Gateway pilot, scoped to the console stack.
+    "TF_VAR_self_hosted_pilot",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -222,6 +224,10 @@ VALUE_RES["TF_VAR_box_archive_ids"] = re.compile(r'^\[(?:"c235hc")?\]$')
 CONSOLE_ACCOUNT_NAMES = ("TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_id",
                          "TF_VAR_keycloak_access_client_secret", "TF_VAR_keycloak_admin_origin")
 CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
+VALUE_RES["TF_VAR_self_hosted_pilot"] = re.compile(
+    r'\A(?:null|\{"account":"c[0-9a-hjkmnp-tv-z]{5}","id":' + _UUID
+    + r',"owner":"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}"\})\Z'
+)
 # tofu/stripe is the live stack: a restricted live key only.
 VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
@@ -461,7 +467,7 @@ def check_name(target: str, name: str) -> None:
     if name == "TF_VAR_sendgrid_api_key" and target not in WEBSITE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(WEBSITE_ENV_FILES)}")
     if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_portal_configuration",
-                "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
+                "TF_VAR_metronome_config", "TF_VAR_self_hosted_pilot") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if name == "TF_VAR_credit_packs" and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
@@ -515,6 +521,8 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
 def remove_env(secrets: str, target: str, name: str) -> str:
     """Take one allowed name's line out of an env file. Nothing is read from
     stdin and nothing is printed but the name."""
+    if name == "TF_VAR_self_hosted_pilot":
+        check_name(target, name)
     if not ENV_FILE_RE.match(target):
         die("the target must be plan/<stack>.env or apply/<stack>.env")
     if name not in NAMES:
@@ -540,6 +548,8 @@ def remove_env(secrets: str, target: str, name: str) -> str:
 
 def read_env_value(secrets: str, source: str, name: str) -> str:
     """The value of one allowed name in another env file, never printed."""
+    if name == "TF_VAR_self_hosted_pilot":
+        check_name(source, name)
     if not ENV_FILE_RE.match(source):
         die("the source must be plan/<stack>.env or apply/<stack>.env")
     if name not in NAMES:

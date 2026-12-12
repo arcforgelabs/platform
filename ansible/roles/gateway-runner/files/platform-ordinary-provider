@@ -157,6 +157,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         journal = r"[a-z0-9][a-z0-9-]{2,63}"
         expected_forms = ((digest + "|status|archive-migrate-status", journal),
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile", digest, journal),
+                          ("reef-support-apply", digest, journal, r"[0-9a-f]{64}"),
                           ("recover", digest, journal, journal))
         if fergus or replacement or org_actions or not any(
                 len(argv) == len(form) and all(re.fullmatch(pattern, arg) for pattern, arg in zip(form, argv))

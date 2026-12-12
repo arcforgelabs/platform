@@ -121,4 +121,16 @@ GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_
   UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
 `,
   },
+  {
+    version: 4,
+    d1: ['0028'],
+    sql: `
+ALTER TABLE local_gateways ADD COLUMN remote_owner TEXT;
+ALTER TABLE local_gateways ADD COLUMN remote_revision BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE local_gateways ADD COLUMN remote_changed_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN rpc_seen_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN tunnel_seen_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN remote_seen_at BIGINT;
+`,
+  },
 ]

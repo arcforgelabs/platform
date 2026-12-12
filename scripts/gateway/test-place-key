@@ -817,6 +817,35 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(stream.read().splitlines(),
                              ["AWS_ACCESS_KEY_ID=preserved", f"{field}=[]"])
 
+    def test_local_gateway_pilot_input_is_one_enrollment_in_the_console_stack(self):
+        field = "TF_VAR_self_hosted_pilot"
+        pilot = {"account": "c0test", "id": "d4dcd7ca-3b9a-469b-a280-791ab85e9c3b",
+                 "owner": "owner@example.net"}
+        value = json.dumps(pilot, separators=(",", ":"))
+        for target in ("plan/console.env", "apply/console.env"):
+            env = os.path.join(self.dir, target)
+            os.makedirs(os.path.dirname(env), mode=0o700, exist_ok=True)
+            with open(env, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(env, 0o600)
+            code, out, err = self.run_main([target, field], value)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(pilot["owner"], out + err)
+            for invalid in (value.replace('c0test', 'other'),
+                            value[:-1] + ',"zone_name":"local.example.net"}',
+                            value[:-1] + ',"owner":"another@example.net"}',
+                            "[" + value + "]"):
+                self.assertEqual(self.run_main([target, field, "--replace"], invalid)[0], 1)
+            self.assertIn(f"{field}={value}", self.read(env))
+            self.assertEqual(self.run_main([target, field, "--replace"], "null")[0], 0)
+            self.assertEqual(self.read(env).splitlines(),
+                             ["AWS_ACCESS_KEY_ID=preserved", f"{field}=null"])
+        self.assertEqual(self.run_main(["apply/tailscale.env", field], value)[0], 1)
+        with open(self.env, 'a') as stream:
+            stream.write(f"{field}={value}\n")
+        self.assertEqual(self.run_main(["--remove", "apply/tailscale.env", field], "")[0], 1)
+        self.assertEqual(self.run_main(["--copy", "apply/tailscale.env", "apply/console.env", field], "")[0], 1)
+
     def test_the_website_stack_takes_only_a_sendgrid_key(self):
         for env in ("plan", "apply", "plan"):
             target = os.path.join(self.dir, env, "website.env")

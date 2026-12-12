@@ -19,6 +19,7 @@ import { type Check, CHECKS_MAX, type Claw, useMe } from '@/lib/api'
 import { useBackups, useBoxRemoval, useBoxResizes } from '@/lib/console-api'
 import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -284,6 +285,7 @@ export function ClawCard({
           )}
         >
           {row && <ClawActions claw={claw} />}
+          <Badge variant='outline'>Cloud</Badge>
           {(!row || (claw.archive && claw.archive !== 'available')) && (
             <ClawStatus claw={claw} />
           )}

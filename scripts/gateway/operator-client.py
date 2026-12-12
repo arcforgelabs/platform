@@ -131,7 +131,15 @@ REFUSAL = re.compile(r"platform-order-setup (refused: [A-Za-z0-9 ,;:./_()-]{1,30
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 
 
+LOCAL_PILOT_SLOTS = ("local-pilot-plan", "local-pilot-apply")
+LOCAL_PILOT_BINDING = (
+    r'null|\{"account":"c[0-9a-hjkmnp-tv-z]{5}",'
+    r'"id":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",'
+    r'"owner":"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}"\}'
+)
+
 KEY_SLOTS = {
+    **dict.fromkeys(LOCAL_PILOT_SLOTS, LOCAL_PILOT_BINDING),
     # slot -> the form place-key takes for it on the gateway (scripts/gateway/place-key).
     "stripe-plan": r"rk_live_[A-Za-z0-9]{20,200}",
     "stripe-apply": r"rk_live_[A-Za-z0-9]{20,200}",
@@ -258,6 +266,8 @@ def request(command, config, data=None):
     check = re.fullmatch(r"customer-check c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
     order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key|pg-restore-test-[0-9]{8}T[0-9]{6}Z|pg-restore-[0-9]{8}T[0-9]{6}Z)|order-(vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
+    pilot_handoff = r"1580 console-local-pilot-handoff [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} [0-9a-f]{40}"
+    order = order or re.fullmatch(pilot_handoff, command_checked)
     # Console-made keys of the order: one key on the input for one fixed slot; never a detached job.
     keyed = re.fullmatch(KEYED, command_checked)
     if keyed and started:
@@ -282,9 +292,15 @@ def request(command, config, data=None):
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
+    if identity != "prod-arc-haven" and any(
+            match and match[2] in LOCAL_PILOT_SLOTS
+            for match in (re.fullmatch(KEYED, wire) for wire in (command_checked, *wires))):
+        raise Refused("Console Local pilot binding is Arc/Haven only")
     if identity != "prod-arc-haven" and (command_checked.startswith("console-list-b2ka0z ")
             or any(wire.startswith("console-list-b2ka0z ") for wire in wires)):
         raise Refused("Console listing is Arc/Haven only")
+    if identity != "prod-arc-haven" and any(re.fullmatch(pilot_handoff, wire) for wire in (command_checked, *wires)):
+        raise Refused("Console Local pilot handoff is Arc/Haven only")
     if "2117 grafana-key-dates" in command_checked and identity != "prod-arc-haven":
         raise Refused("key-date repair is Arc/Haven only")
     if ("leak-guard-environment-" in command_checked or "public-guard-" in command_checked) and identity != "prod-arc-haven":

@@ -23,3 +23,17 @@ run "console_copies_are_deleted_only_after_their_lock" {
     error_message = "The console copies' delete rule must come after their lock ends."
   }
 }
+
+run "runner_canary_state_is_separate" {
+  command = plan
+
+  assert {
+    condition     = cloudflare_r2_bucket.state["runner-canary"].name == "arcforge-platform-tfstate-runner-canary"
+    error_message = "The canary needs its own state bucket for a bucket-scoped credential."
+  }
+
+  assert {
+    condition     = cloudflare_r2_bucket.state["customers"].name == "arcforge-platform-tfstate-customers"
+    error_message = "The existing customer state bucket must keep its address and name."
+  }
+}

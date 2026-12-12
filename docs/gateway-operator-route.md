@@ -627,6 +627,7 @@ empty input, but the key input job.
 |---|---|---|
 | `1166 console-migrate SHA` | `platform-console migrate SHA` | Applies the reviewed order database migrations in their pinned order |
 | `1166 console-stripe-values SHA` | `platform-console stripe-values SHA` | Root reads tofu/stripe's outputs and places the webhook secret, price IDs, credit packs and coupons in the console env files |
+| `1580 console-local-pilot-handoff PAIRING SHA` | `platform-console local-pilot-handoff PAIRING SHA` | Arc/Haven only. One exact YubiKey approval, then root seals the selected Local pairing's Console output to the registered keychain YubiKey |
 | `1166 console-runner-token SHA` | `platform-console runner-token SHA` | Root reads tofu/console's order runner token and places it as `order-runner/runner-api-token.json` |
 | `1166 console-account-values SHA` | `platform-console account-values SHA` | Root reads the console-accounts client secret and the Keycloak admin API service token from OpenBao (the gateway's certificate sign-in), and the admin API address from tofu/keycloak-host's outputs, and places the four values in `apply/console.env` |
 | `1166 console-metronome-values SHA` | `platform-console metronome-values SHA` | Root reads the console Metronome key in `apply/console.env`, finds or makes (by fixed name) the `router_usage` metric, the products AI use, Prepaid credit and Plan AI allowance, and the AUD rate card with AI use at our cost (`catalogue/router.json` `router_aud_per_usd`), and places the five IDs as `TF_VAR_metronome_config` in both console env files |

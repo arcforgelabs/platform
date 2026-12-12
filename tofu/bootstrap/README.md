@@ -82,6 +82,27 @@ Copy the `encryption` block and the `state_passphrase` variable from this
 stack. With `enforced = true`, OpenTofu refuses to write state or a plan
 without encryption.
 
+### Gatewayless runner canary
+
+The gatewayless runner canary uses
+`arcforge-platform-tfstate-runner-canary` for its encrypted per-box state
+and lock. Keep the pilot writer on an object credential for this bucket
+only. Issue its encryption input separately from the customers state.
+The bootstrap plan for this addition should create only the new state
+bucket. Writer admission, credentials and canary apply follow their
+reviewed routes.
+
+The independent writer initializes the customers stack in a clean
+execution directory with
+`-backend-config=runner-canary.s3.tfbackend` and selects the reviewed
+`box-<id>` workspace before planning. The lock must be in the same
+pilot bucket at the workspace state key plus `.tflock`. Plan, recovery and
+cleanup use the same backend and workspace.
+
+After deleting the test box, verify the pilot state contains no resources
+and revoke the writer's access. Removing the protected bucket itself
+requires a separately reviewed retirement after state reconciliation.
+
 ## Credentials
 
 Names only. Each file is `root:root 0600` on prod-forge-gateway in
