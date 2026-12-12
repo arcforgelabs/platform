@@ -82,6 +82,10 @@ export type Deps = {
 type AccessSession = { uid: string; session: string }
 type ArchiveSession = AccessSession & { box: string }
 
+export function archiveMfa(amr?: string[]): boolean {
+  return amr?.includes('hwk') === true || amr?.includes('otp') === true
+}
+
 type Flow = {
   state: string
   nonce: string
@@ -160,13 +164,14 @@ export async function archiveFresh(
   if (!archiveAccessOn(env)) return false
   const access = await archiveAccessSession(request, uid)
   if (!access) return false
-  const cookie = await open<ArchiveSession & { exp: number }>(
+  const cookie = await open<ArchiveSession & { exp: number; mfa?: true }>(
     await keyOf(env, 'archive'),
     cookieOf(request, ARCHIVE_COOKIE),
     now
   )
   return (
-    cookie?.uid === uid &&
+    cookie?.mfa === true &&
+    cookie.uid === uid &&
     cookie.box === box &&
     cookie.session === access.session
   )
@@ -410,10 +415,15 @@ export async function handleSignIn(
     return failed([clearFlow])
   if (flow.archive) {
     const authTime = claims.authTime ?? 0
-    if (claims.uid !== flow.archive.uid || authTime > now / 1000 + 30)
+    if (
+      claims.uid !== flow.archive.uid ||
+      authTime > now / 1000 + 30 ||
+      !archiveMfa(claims.amr)
+    )
       return failed([clearFlow])
     const grant = {
       ...flow.archive,
+      mfa: true,
       exp: (authTime + ARCHIVE_FRESH_SECONDS) * 1000,
     }
     const headers = new Headers({

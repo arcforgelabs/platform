@@ -427,6 +427,17 @@ async function openOrders(db: ConsoleDb) {
 // Stripe and Keycloak again itself. Nothing here is the authority.
 
 async function queuedArchives(db: ConsoleDb) {
+  // Claim due captures before returning them. This serializes handing the job
+  // to the runner with the immediate cancel update, even across Worker instances.
+  await db
+    .prepare(
+      `UPDATE box_archives SET capture_claimed_at = ?1
+        WHERE state = 'requested' AND capture_claimed_at IS NULL
+          AND cancel_by IS NULL AND start_after <= ?1
+          AND (blocked_at IS NULL OR retry_at > blocked_at)`
+    )
+    .bind(Date.now())
+    .run()
   const { results } = await db
     .prepare(
       `
@@ -439,6 +450,8 @@ async function queuedArchives(db: ConsoleDb) {
      WHERE (a.state IN ('requested', 'verified', 'restoring')
             OR (a.state = 'archived' AND a.restore_requested_at IS NOT NULL))
        AND (a.blocked_at IS NULL OR a.retry_at > a.blocked_at)
+       AND (a.state <> 'requested' OR a.start_after IS NULL
+            OR a.capture_claimed_at IS NOT NULL OR a.cancel_by IS NOT NULL)
      ORDER BY a.requested_at ASC, a.id ASC
   `
     )
@@ -454,7 +467,8 @@ async function reportArchive(
   const row = await db
     .prepare(
       `
-    SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
+    SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by,
+           start_after, capture_claimed_at FROM box_archives WHERE id = ?
   `
     )
     .bind(id)
@@ -465,12 +479,18 @@ async function reportArchive(
       source_server_id: string | null
       restore_requested_at: number | null
       cancel_by: string | null
+      start_after: number | null
+      capture_claimed_at: number | null
     }>()
   if (!row) return json({ error: 'not found' }, 404)
   if (
     value.from !== row.state ||
     row.state === 'restored' ||
-    row.state === 'cancelled'
+    row.state === 'cancelled' ||
+    (row.state === 'requested' &&
+      row.start_after !== null &&
+      row.capture_claimed_at === null &&
+      row.cancel_by === null)
   )
     return json({ error: 'This archive has already advanced.' }, 409)
   const now = Date.now()
@@ -520,7 +540,8 @@ async function reportArchive(
     write = db
       .prepare(
         `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
-                          source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
+                          source_server_id = ?3, blocked_at = NULL
+           WHERE id = ?4 AND state = 'requested' AND cancel_by IS NULL`
       )
       .bind(value.point, value.sha256, value.source_server_id, id)
   } else {

@@ -8,6 +8,7 @@ import { freshSignIn } from './removals'
 
 const OWNER = '11111111-1111-4111-8111-111111111111'
 const ADMIN = '22222222-2222-4222-8222-222222222222'
+const STAFF_OPERATOR = '33333333-3333-4333-8333-333333333333'
 const ORIGIN = 'https://platform.example'
 const ORDER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
@@ -64,7 +65,11 @@ beforeEach(async () => {
 const roles: Record<string, Role> = { [OWNER]: 'owner', [ADMIN]: 'admin' }
 const dir = {
   roleOf: async (account: string, uid: string) =>
-    account === 'cqrs00' ? (roles[uid] ?? null) : null,
+    account === 'cqrs00'
+      ? (roles[uid] ?? null)
+      : account === 'cstaff' && uid === STAFF_OPERATOR
+        ? 'owner'
+        : null,
   inGroup: async () => false,
   accountsOf: async (uid: string) =>
     roles[uid] ? [{ id: 'cqrs00', name: 'Quarry', role: roles[uid] }] : [],
@@ -407,7 +412,11 @@ describe('archive and unarchive', () => {
       302
     )
   })
-  const archiveAsk = (verb: string, who = person(OWNER), confirm = 'cqrs00') =>
+  const archiveAsk = (
+    verb: string,
+    who: Identity = { ...person(OWNER), amr: ['hwk'] },
+    confirm = 'cqrs00'
+  ) =>
     call(
       'POST',
       `/api/high/claws/cqrs00/${verb}`,
@@ -437,6 +446,22 @@ describe('archive and unarchive', () => {
       { verify: async () => undefined as never }
     )
   }
+  const runnerArchiveQueue = async () => {
+    const response = await handleRunner(
+      new Request(`${ORIGIN}/api/runner/archives`),
+      archiveEnv(),
+      { verify: async () => undefined as never }
+    )
+    expect(response.status).toBe(200)
+    return (await response.json()) as { archives: { id: string }[] }
+  }
+  const makeArchiveDue = async (id: string) => {
+    await db
+      .prepare('UPDATE box_archives SET start_after = ? WHERE id = ?')
+      .bind(Date.now() - 1, id)
+      .run()
+    expect((await runnerArchiveQueue()).archives).toMatchObject([{ id }])
+  }
   const point = '20261117T060000Z-a1b2c3d4.tar.gz'
   const server = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
   const sha256 = 'a'.repeat(64)
@@ -444,9 +469,18 @@ describe('archive and unarchive', () => {
   it('requires the owner, a fresh sign-in and the exact agent ID', async () => {
     expect((await archiveAsk('archive', person(ADMIN))).status).toBe(403)
     expect((await archiveAsk('archive', person(OWNER, 610))).status).toBe(401)
-    expect((await archiveAsk('archive', person(OWNER), 'another')).status).toBe(
-      400
-    )
+    expect(
+      (await archiveAsk('archive', { ...person(OWNER), amr: ['pwd'] })).status
+    ).toBe(401)
+    expect(
+      (
+        await archiveAsk(
+          'archive',
+          { ...person(OWNER), amr: ['hwk'] },
+          'another'
+        )
+      ).status
+    ).toBe(400)
     expect(await read()).toBeNull()
     expect((await archiveAsk('archive')).status).toBe(202)
     expect((await archiveAsk('archive')).status).toBe(409)
@@ -457,6 +491,7 @@ describe('archive and unarchive', () => {
   it('keeps one pinned backup through every provider transition and a restore retry', async () => {
     expect((await archiveAsk('archive')).status).toBe(202)
     const { id } = (await read())!
+    await makeArchiveDue(id)
     const report = (from: string, effect: string, other = {}) =>
       runnerArchive(id, { from, effect, ...other })
     expect((await report('requested', 'archived', { point })).status).toBe(409)
@@ -490,9 +525,41 @@ describe('archive and unarchive', () => {
     expect(await read()).toEqual({ id, state: 'restored', backup_key: point })
   })
 
-  it('lets the Owner cancel before compute removal and archive again', async () => {
+  it('keeps the request out of the capture queue for 30 minutes and cancels instantly', async () => {
+    const askedAt = Date.now()
+    const queued = await archiveAsk('archive')
+    expect(queued.status).toBe(202)
+    const result = (await queued.json()) as {
+      archiveStartsAt: number
+      archiveId: string
+    }
+    expect(result.archiveStartsAt).toBeGreaterThanOrEqual(askedAt + 30 * 60_000)
+    expect((await runnerArchiveQueue()).archives).toEqual([])
+    const { id } = (await read())!
+    expect(result.archiveId).toBe(id)
+    expect(
+      (
+        await runnerArchive(id, {
+          from: 'requested',
+          effect: 'verified',
+          point,
+          sha256,
+          source_server_id: server,
+        })
+      ).status
+    ).toBe(409)
+    const cancelled = await archiveAsk('cancel-archive')
+    expect(cancelled.status).toBe(202)
+    expect(await cancelled.json()).toEqual({ status: 'available' })
+    expect(await read()).toEqual({ id, state: 'cancelled', backup_key: null })
+    expect((await runnerArchiveQueue()).archives).toEqual([])
+    expect((await archiveAsk('archive')).status).toBe(202)
+  })
+
+  it('lets the Owner cancel after the capture job is claimed', async () => {
     expect((await archiveAsk('archive')).status).toBe(202)
     const { id } = (await read())!
+    await makeArchiveDue(id)
     expect((await archiveAsk('cancel-archive')).status).toBe(202)
     expect(
       (await runnerArchive(id, { from: 'requested', effect: 'blocked' })).status
@@ -502,5 +569,72 @@ describe('archive and unarchive', () => {
         .status
     ).toBe(200)
     expect((await archiveAsk('archive')).status).toBe(202)
+  })
+
+  it('lets the owner cancel a due request instantly until the runner claims it', async () => {
+    expect((await archiveAsk('archive')).status).toBe(202)
+    const { id } = (await read())!
+    await db
+      .prepare('UPDATE box_archives SET start_after = ? WHERE id = ?')
+      .bind(Date.now() - 1, id)
+      .run()
+    const cancelled = await archiveAsk('cancel-archive')
+    expect(await cancelled.json()).toEqual({ status: 'available' })
+    expect((await runnerArchiveQueue()).archives).toEqual([])
+    expect((await archiveAsk('archive')).status).toBe(202)
+    expect(
+      (
+        await call(
+          'POST',
+          '/api/high/claws/cqrs00/cancel-archive',
+          { ...person(OWNER), amr: ['hwk'] },
+          { confirm: 'cqrs00', archiveId: id },
+          archiveEnv()
+        )
+      ).status
+    ).toBe(409)
+    expect((await runnerArchiveQueue()).archives).toEqual([])
+  })
+
+  it('lets fresh staff fast-track only the named request and still requires verification', async () => {
+    const staffEnv = {
+      ...archiveEnv(),
+      STAFF_ACCOUNT_ID: 'cstaff',
+      STEP_UP_AUD: 'staff-high',
+    }
+    expect((await archiveAsk('archive')).status).toBe(202)
+    const { id } = (await read())!
+    const route = `/api/staff/high/accounts/cqrs00/claws/cqrs00/archives/${id}/fast-track`
+    const staff = { ...person(STAFF_OPERATOR), amr: ['hwk'] }
+    expect(
+      (await call('POST', route, person(OWNER), {}, staffEnv)).status
+    ).toBe(404)
+    expect(
+      (await call('POST', route, person(STAFF_OPERATOR), {}, staffEnv)).status
+    ).toBe(403)
+    const wrongAccount = route.replace('/accounts/cqrs00/', '/accounts/cstaff/')
+    expect((await call('POST', wrongAccount, staff, {}, staffEnv)).status).toBe(
+      409
+    )
+    expect((await runnerArchiveQueue()).archives).toEqual([])
+    expect((await call('POST', route, staff, {}, staffEnv)).status).toBe(202)
+    expect((await call('POST', route, staff, {}, staffEnv)).status).toBe(409)
+    expect((await runnerArchiveQueue()).archives).toMatchObject([{ id }])
+    expect(await read()).toEqual({ id, state: 'requested', backup_key: null })
+    expect(
+      (
+        await runnerArchive(id, {
+          from: 'requested',
+          effect: 'archived',
+          point,
+        })
+      ).status
+    ).toBe(409)
+    const audit = await db
+      .prepare(
+        "SELECT actor_uid, target FROM account_audit WHERE action = 'staff.box.archive.fast-track'"
+      )
+      .first()
+    expect(audit).toEqual({ actor_uid: STAFF_OPERATOR, target: `cqrs00 ${id}` })
   })
 })

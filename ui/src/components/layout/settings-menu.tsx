@@ -10,7 +10,7 @@ import {
   Settings,
   Sun,
 } from 'lucide-react'
-import { useMe } from '@/lib/api'
+import { useClaws, useMe } from '@/lib/api'
 import { type ThemeMode } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { useTheme } from '@/context/theme-provider'
@@ -119,16 +119,56 @@ export function SettingsMenu({ active }: { active: boolean }) {
   )
 }
 
-// The bell under Settings, as the Blacksmith console. No notification
-// system yet: hover says there is nothing new, and a click does nothing
-// (Samuel, 25 Nov 2026: the click popover was confusing).
 export function NotificationsButton() {
+  const { data: me } = useMe()
+  const { data: claws } = useClaws()
+  const archives = claws?.filter(
+    (claw) =>
+      claw.archiveId &&
+      (claw.archive === 'archiving' ||
+        claw.archive === 'archive-blocked' ||
+        claw.archive === 'archive-cancel-blocked' ||
+        claw.archive === 'archived' ||
+        claw.archive === 'restore-blocked') &&
+      me?.accounts?.some(
+        (account) => account.id === claw.account && account.role === 'owner'
+      )
+  )
+  if (!archives?.length)
+    return (
+      <SidebarMenuItem>
+        <SidebarMenuButton tooltip='No new notifications'>
+          <Bell />
+          <span>Notifications</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    )
+
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton tooltip='No new notifications'>
-        <Bell />
-        <span>Notifications</span>
-      </SidebarMenuButton>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <SidebarMenuButton
+            aria-label={`Notifications (${archives.length})`}
+            tooltip='Notifications'
+          >
+            <Bell />
+            <span>Notifications ({archives.length})</span>
+          </SidebarMenuButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side='right' align='start'>
+          {archives.map((claw) => (
+            <DropdownMenuItem key={claw.archiveId} asChild>
+              <Link to='/agents' search={{ undo: claw.archiveId }}>
+                {claw.archive === 'archived' ||
+                claw.archive === 'restore-blocked'
+                  ? `Unarchive ${claw.label}`
+                  : `Cancel archive for ${claw.label}`}
+              </Link>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </SidebarMenuItem>
   )
 }

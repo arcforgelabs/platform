@@ -121,4 +121,14 @@ GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_
   UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
 `,
   },
+  {
+    version: 4,
+    d1: ['0028'],
+    sql: `
+ALTER TABLE box_archives ADD COLUMN start_after BIGINT;
+ALTER TABLE box_archives ADD COLUMN capture_claimed_at BIGINT;
+ALTER TABLE box_archives ADD COLUMN fast_tracked_by TEXT;
+GRANT INSERT (start_after) ON box_archives TO console_app;
+`,
+  },
 ]

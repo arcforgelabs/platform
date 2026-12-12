@@ -52,8 +52,10 @@ import { handleAppearance } from './routes/appearance'
 import {
   archiveBoxOnPath,
   archiveBoxes,
+  archivePendingCapture,
   archiveStatus,
   authorizeArchiveSignIn,
+  handleArchiveFastTrack,
   handleArchives,
   openArchives,
 } from './routes/archives'
@@ -189,6 +191,7 @@ const routes: Route[] = [
   handleAccountName,
   handleRemovals,
   handleArchives,
+  handleArchiveFastTrack,
   handleResizes,
 ]
 
@@ -505,11 +508,20 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const claws = clawsFor(identity.email, records, on)
       if (ctx.data && claws.some((claw) => claw.account)) {
         const archived = await openArchives(ctx.data.system())
+        const now = Date.now()
         for (const claw of claws) {
           if (!claw.account) continue
           const row = archived.get(claw.name)
           if (row || ctx.archiveBoxes?.has(claw.name))
             claw.archive = row ? archiveStatus(row) : 'available'
+          if (row) {
+            claw.archiveId = row.id
+            if (archivePendingCapture(row)) {
+              claw.archiveUnclaimed = true
+              if (row.start_after !== null && row.start_after > now)
+                claw.archiveStartsAt = row.start_after
+            }
+          }
         }
       }
       // The online light from each box's own status series (box-status.ts).

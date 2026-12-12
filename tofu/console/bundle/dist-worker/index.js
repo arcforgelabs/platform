@@ -27551,6 +27551,16 @@ GRANT SELECT, INSERT, UPDATE ON box_archives TO console_system;
 GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_at),
   UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
 `
+  },
+  {
+    version: 4,
+    d1: ["0028"],
+    sql: `
+ALTER TABLE box_archives ADD COLUMN start_after BIGINT;
+ALTER TABLE box_archives ADD COLUMN capture_claimed_at BIGINT;
+ALTER TABLE box_archives ADD COLUMN fast_tracked_by TEXT;
+GRANT INSERT (start_after) ON box_archives TO console_app;
+`
   }
 ];
 
@@ -28349,6 +28359,7 @@ var MATRIX2 = {
   "staff.boxes.requests.read": { roles: ["admin"], stepUp: false },
   "staff.boxes.requests.create": { roles: ["admin"], stepUp: false },
   "staff.boxes.build": { roles: ["admin"], stepUp: true },
+  "staff.boxes.archive.fast-track": { roles: ["admin"], stepUp: true },
   "staff.grants": { roles: ["admin"], stepUp: true },
   // Read and answer every account's support tickets (routes/tickets.ts).
   "staff.tickets": { roles: ["admin", "support"], stepUp: false }
@@ -28998,6 +29009,10 @@ var UID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var BOX2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var AMR2 = ["pwd", "otp", "hwk"];
 var BACK = /^\/(?![/\\])[A-Za-z0-9/_.~%?=&-]{0,300}$/;
+function archiveMfa(amr) {
+  return amr?.includes("hwk") === true || amr?.includes("otp") === true;
+}
+__name(archiveMfa, "archiveMfa");
 function signInOn(env) {
   return !!(env.CONSOLE_SIGNIN === "on" && env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET);
 }
@@ -29030,7 +29045,7 @@ async function archiveFresh(request, env, uid2, box3, now = Date.now()) {
     cookieOf(request, ARCHIVE_COOKIE),
     now
   );
-  return cookie?.uid === uid2 && cookie.box === box3 && cookie.session === access.session;
+  return cookie?.mfa === true && cookie.uid === uid2 && cookie.box === box3 && cookie.session === access.session;
 }
 __name(archiveFresh, "archiveFresh");
 var issuerOf = /* @__PURE__ */ __name((env) => env.KEYCLOAK_ISSUER.replace(/\/+$/, ""), "issuerOf");
@@ -29214,10 +29229,11 @@ async function handleSignIn(request, env, deps = {}, access) {
     return failed([clearFlow]);
   if (flow.archive) {
     const authTime = claims.authTime ?? 0;
-    if (claims.uid !== flow.archive.uid || authTime > now / 1e3 + 30)
+    if (claims.uid !== flow.archive.uid || authTime > now / 1e3 + 30 || !archiveMfa(claims.amr))
       return failed([clearFlow]);
     const grant = {
       ...flow.archive,
+      mfa: true,
       exp: (authTime + ARCHIVE_FRESH_SECONDS) * 1e3
     };
     const headers3 = new Headers({
@@ -29336,10 +29352,19 @@ var ASK = new RegExp(
   `^/api/high/claws/(${BOX3})/(archive|unarchive|cancel-archive)$`
 );
 var READY = new RegExp(`^/api/high/claws/(${BOX3})/archive-ready$`);
+var ARCHIVE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+var FAST_TRACK = new RegExp(
+  `^/api/staff/high/accounts/(c[0-9a-hjkmnp-tv-z]{5})/claws/(${BOX3})/archives/([a-f0-9-]+)/fast-track$`
+);
+var ARCHIVE_UNDO_MS = 30 * 60 * 1e3;
 function archiveBoxOnPath(path) {
   return (ASK.exec(path) ?? READY.exec(path))?.[1];
 }
 __name(archiveBoxOnPath, "archiveBoxOnPath");
+function archivePendingCapture(row) {
+  return row.state === "requested" && row.cancel_by == null && row.blocked_at == null && row.capture_claimed_at == null && row.start_after != null;
+}
+__name(archivePendingCapture, "archivePendingCapture");
 function archiveBoxes(value) {
   const valid = new RegExp(`^${BOX3}$`);
   return new Set((value ?? "").split(",").filter((box3) => valid.test(box3)));
@@ -29357,7 +29382,7 @@ function archiveStatus(row) {
 __name(archiveStatus, "archiveStatus");
 async function openArchives(db) {
   const { results } = await db.prepare(
-    `SELECT id, box_id, state, restore_requested_at, retry_at, blocked_at, cancel_by
+    `SELECT id, box_id, state, start_after, capture_claimed_at, restore_requested_at, retry_at, blocked_at, cancel_by
                 FROM box_archives WHERE state NOT IN ('restored', 'cancelled')`
   ).all();
   return new Map(results.map((row) => [row.box_id, row]));
@@ -29388,6 +29413,33 @@ async function authorizeArchiveSignIn(ctx, box3) {
     throw new HttpError(404, "not found");
 }
 __name(authorizeArchiveSignIn, "authorizeArchiveSignIn");
+var handleArchiveFastTrack = /* @__PURE__ */ __name(async (request, ctx) => {
+  const match = FAST_TRACK.exec(ctx.url.pathname);
+  if (!match) return null;
+  if (!ctx.data) return json({ error: "not found" }, 404);
+  const [, account2, box3, id] = match;
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    "staff.boxes.archive.fast-track"
+  );
+  if (!ARCHIVE_ID.test(id) || !ctx.archiveBoxes?.has(box3))
+    return json({ error: "not found" }, 404);
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const now = Date.now();
+  const result = await ctx.data.system().prepare(
+    `UPDATE box_archives SET start_after = ?1, fast_tracked_by = ?2
+       WHERE id = ?3 AND account_id = ?4 AND box_id = ?5 AND state = 'requested'
+         AND cancel_by IS NULL AND blocked_at IS NULL AND capture_claimed_at IS NULL
+         AND start_after > ?1`
+  ).bind(now, ctx.identity.uid, id, account2, box3).run();
+  if (!result.meta.changes)
+    return json({ error: "This archive is no longer waiting." }, 409);
+  await audit(ctx, account2, "staff.box.archive.fast-track", `${box3} ${id}`);
+  return json({ status: "archiving" }, 202);
+}, "handleArchiveFastTrack");
 var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const ready = READY.exec(path);
@@ -29399,10 +29451,11 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
     return json({ error: "method not allowed" }, 405);
   if (ready) {
     await authorizeArchiveSignIn(ctx, box3);
+    const undo = ctx.url.searchParams.get("undo");
     const query2 = new URLSearchParams({
       archive: box3,
       fresh: "1",
-      to: "/agents"
+      to: undo && ARCHIVE_ID.test(undo) ? `/agents?undo=${undo}` : "/agents"
     });
     return new Response(null, {
       status: 302,
@@ -29410,8 +29463,11 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
     });
   }
   const account2 = await archiveAccount(ctx, box3);
-  if (!ctx.identity.fresh)
-    return json({ error: "Sign in again to continue.", reason: "fresh" }, 401);
+  if (!ctx.identity.fresh || ctx.consoleSignIn && !archiveMfa(ctx.identity.amr))
+    return json(
+      { error: "Sign in with a passkey or a two-step code.", reason: "fresh" },
+      401
+    );
   const content = await request.json().catch(() => null);
   if (content?.confirm !== box3)
     return json({ error: `Type the agent ID ${box3} to continue.` }, 400);
@@ -29419,23 +29475,38 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
   const current2 = (await openArchives(db)).get(box3);
   const status2 = current2 ? archiveStatus(current2) : null;
   const now = Date.now();
+  if (content.archiveId !== void 0 && content.archiveId !== current2?.id)
+    return json({ error: "This archive request has ended." }, 409);
+  let cancelled = false;
+  let newArchiveId;
   if (current2) {
     if (verb === "cancel-archive" && (status2 === "archiving" || status2 === "archive-blocked" || status2 === "archive-cancel-blocked")) {
-      const cancellation = await db.prepare(
-        `UPDATE box_archives SET cancel_by = ?1, retry_by = ?1, retry_at = ?2
+      if (current2.start_after !== null && current2.capture_claimed_at === null) {
+        const instant = await ctx.data.system().prepare(
+          `UPDATE box_archives SET state = 'cancelled', cancel_by = ?1
+               WHERE id = ?2 AND state = 'requested' AND cancel_by IS NULL
+                 AND blocked_at IS NULL AND capture_claimed_at IS NULL AND start_after IS NOT NULL
+                 AND account_id = ?3 AND box_id = ?4`
+        ).bind(ctx.identity.uid, current2.id, account2, box3).run();
+        cancelled = instant.meta.changes > 0;
+      }
+      if (!cancelled) {
+        const cancellation = await db.prepare(
+          `UPDATE box_archives SET cancel_by = ?1, retry_by = ?1, retry_at = ?2
           WHERE id = ?3 AND state IN ('requested', 'verified')
             AND (blocked_at = ?4 OR (blocked_at IS NULL AND ?4 IS NULL))`
-      ).bind(
-        ctx.identity.uid,
-        Math.max(now, (current2.blocked_at ?? 0) + 1),
-        current2.id,
-        current2.blocked_at
-      ).run();
-      if (!cancellation.meta.changes)
-        return json(
-          { error: "The archive state changed. Refresh and try again." },
-          409
-        );
+        ).bind(
+          ctx.identity.uid,
+          Math.max(now, (current2.blocked_at ?? 0) + 1),
+          current2.id,
+          current2.blocked_at
+        ).run();
+        if (!cancellation.meta.changes)
+          return json(
+            { error: "The archive state changed. Refresh and try again." },
+            409
+          );
+      }
     } else if (status2 === "archive-blocked" && verb === "archive" || status2 === "restore-blocked" && verb === "unarchive") {
       await db.prepare(
         `UPDATE box_archives SET retry_at = ?1, retry_by = ?4
@@ -29462,11 +29533,12 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
     if (verb !== "archive")
       return json({ error: "This agent has no archive." }, 409);
     if (!ctx.archiveBoxes?.has(box3)) return json({ error: "not found" }, 404);
+    newArchiveId = crypto.randomUUID();
     try {
       const queued = await db.prepare(
         `
-      INSERT INTO box_archives (id, account_id, box_id, order_id, requested_by, requested_at)
-      SELECT ?1, o.account_id, r.box_id, o.id, ?2, ?3
+      INSERT INTO box_archives (id, account_id, box_id, order_id, requested_by, requested_at, start_after)
+      SELECT ?1, o.account_id, r.box_id, o.id, ?2, ?3, ?6
         FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
        WHERE r.box_id = ?4 AND o.account_id = ?5 AND r.state = 'built'
          AND o.paid_at IS NOT NULL AND o.sku = 'team-server'
@@ -29474,7 +29546,14 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
          AND NOT EXISTS (SELECT 1 FROM box_resizes WHERE box_id = r.box_id AND state <> 'resized')
       ON CONFLICT DO NOTHING
     `
-      ).bind(crypto.randomUUID(), ctx.identity.uid, now, box3, account2).run();
+      ).bind(
+        newArchiveId,
+        ctx.identity.uid,
+        now,
+        box3,
+        account2,
+        now + ARCHIVE_UNDO_MS
+      ).run();
       if (!queued.meta.changes)
         return json(
           {
@@ -29491,7 +29570,8 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
   await audit(ctx, account2, `box.${verb}`, box3);
   return json(
     {
-      status: verb === "cancel-archive" ? "archive-cancelling" : verb === "archive" ? "archiving" : "unarchiving"
+      status: verb === "cancel-archive" ? cancelled ? "available" : "archive-cancelling" : verb === "archive" ? "archiving" : "unarchiving",
+      ...newArchiveId ? { archiveId: newArchiveId, archiveStartsAt: now + ARCHIVE_UNDO_MS } : {}
     },
     202
   );
@@ -32875,6 +32955,12 @@ async function openOrders(db) {
 }
 __name(openOrders, "openOrders");
 async function queuedArchives(db) {
+  await db.prepare(
+    `UPDATE box_archives SET capture_claimed_at = ?1
+        WHERE state = 'requested' AND capture_claimed_at IS NULL
+          AND cancel_by IS NULL AND start_after <= ?1
+          AND (blocked_at IS NULL OR retry_at > blocked_at)`
+  ).bind(Date.now()).run();
   const { results } = await db.prepare(
     `
     SELECT a.id, a.account_id, a.box_id, a.order_id, a.state, a.backup_key,
@@ -32886,6 +32972,8 @@ async function queuedArchives(db) {
      WHERE (a.state IN ('requested', 'verified', 'restoring')
             OR (a.state = 'archived' AND a.restore_requested_at IS NOT NULL))
        AND (a.blocked_at IS NULL OR a.retry_at > a.blocked_at)
+       AND (a.state <> 'requested' OR a.start_after IS NULL
+            OR a.capture_claimed_at IS NOT NULL OR a.cancel_by IS NOT NULL)
      ORDER BY a.requested_at ASC, a.id ASC
   `
   ).all();
@@ -32895,11 +32983,12 @@ __name(queuedArchives, "queuedArchives");
 async function reportArchive(db, id, value) {
   const row = await db.prepare(
     `
-    SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
+    SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by,
+           start_after, capture_claimed_at FROM box_archives WHERE id = ?
   `
   ).bind(id).first();
   if (!row) return json({ error: "not found" }, 404);
-  if (value.from !== row.state || row.state === "restored" || row.state === "cancelled")
+  if (value.from !== row.state || row.state === "restored" || row.state === "cancelled" || row.state === "requested" && row.start_after !== null && row.capture_claimed_at === null && row.cancel_by === null)
     return json({ error: "This archive has already advanced." }, 409);
   const now = Date.now();
   let write2;
@@ -32924,7 +33013,8 @@ async function reportArchive(db, id, value) {
       );
     write2 = db.prepare(
       `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
-                          source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
+                          source_server_id = ?3, blocked_at = NULL
+           WHERE id = ?4 AND state = 'requested' AND cancel_by IS NULL`
     ).bind(value.point, value.sha256, value.source_server_id, id);
   } else {
     const next = row.state === "verified" ? "archived" : row.state === "archived" && row.restore_requested_at != null ? "restoring" : row.state === "restoring" ? "restored" : null;
@@ -33534,6 +33624,7 @@ var routes = [
   handleAccountName,
   handleRemovals,
   handleArchives,
+  handleArchiveFastTrack,
   handleResizes
 ];
 var MAX_BODY3 = 8 * 1024;
@@ -33764,11 +33855,20 @@ async function builtIn(url, env, ctx) {
       const claws = clawsFor(identity.email, records, on);
       if (ctx.data && claws.some((claw) => claw.account)) {
         const archived = await openArchives(ctx.data.system());
+        const now = Date.now();
         for (const claw of claws) {
           if (!claw.account) continue;
           const row = archived.get(claw.name);
           if (row || ctx.archiveBoxes?.has(claw.name))
             claw.archive = row ? archiveStatus(row) : "available";
+          if (row) {
+            claw.archiveId = row.id;
+            if (archivePendingCapture(row)) {
+              claw.archiveUnclaimed = true;
+              if (row.start_after !== null && row.start_after > now)
+                claw.archiveStartsAt = row.start_after;
+            }
+          }
         }
       }
       const live = await boxStatuses(

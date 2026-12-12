@@ -46,7 +46,8 @@ import { ResizeBox } from './resize-box'
 // takes the right-hand mark and the older ones step left. An agent with no
 // checks yet shows its single status, if any.
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
-  if (claw.archive && claw.archive !== 'available') return null
+  if (claw.archive && claw.archive !== 'available' && !claw.archiveUnclaimed)
+    return null
   const checks: Check[] =
     claw.checks && claw.checks.length > 0
       ? claw.checks.slice(-CHECKS_MAX)
@@ -245,7 +246,9 @@ export function ClawCard({
             {/* Only this button opens the agent; the card does not
                 (Samuel, 25 Nov 2026). At rest the grey OpenClaw mark; on
                 card hover, keyboard focus, or touch it says Open. */}
-            {(!claw.archive || claw.archive === 'available') && (
+            {(!claw.archive ||
+              claw.archive === 'available' ||
+              claw.archiveUnclaimed) && (
               <a
                 href={claw.url}
                 target='_blank'
@@ -307,7 +310,9 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   if (claw.archive && claw.archive !== 'available')
     return (
       <span className='rounded-md border px-2 py-0.5 text-xs'>
-        {archiveLabel[claw.archive]}
+        {claw.archiveStartsAt && claw.archive === 'archiving'
+          ? `Undo window ends at ${new Date(claw.archiveStartsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+          : archiveLabel[claw.archive]}
       </span>
     )
   if (!claw.status) return null
@@ -495,6 +500,7 @@ export function ClawActions({
       )}
       {archiveOpen && (
         <ArchiveBox
+          key={unarchive ? 'unarchive' : 'archive'}
           claw={claw}
           open={archiveOpen}
           onOpenChange={setArchiveOpen}

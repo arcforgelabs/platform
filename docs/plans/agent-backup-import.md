@@ -71,6 +71,24 @@ confirm that the Platform action pins a verified recovery point, removes
 only the named compute, and leaves the edge and the backup accessible.
 Archive leaves subscription billing to the existing account flows.
 
+An account Owner signs in with a passkey or a two-step code to request
+Archive. On a new request, the agent stays up for 30 minutes. The
+notification in Platform opens Cancel archive for that exact request.
+Until the runner claims the request, cancellation takes effect at once.
+Once the box is archived, the same link offers Unarchive.
+
+For a named pilot test, an Arc Forge staff admin can start the backup early
+after a fresh security-key sign-in. The staff API accepts
+`POST /api/staff/high/accounts/<account>/claws/<box>/archives/<id>/fast-track`.
+It records who skipped the wait for that request. The same backup checks
+and the pilot's separate removal approval still apply.
+
+The customer rollout also needs an email to the requester and the
+responsible account owners, with the same authenticated undo link. It needs
+a download of the verified archive that works even after the host is gone.
+For routine customer requests, the approved service flow will start after the
+wait and remove the server only after it verifies the exact recovery point.
+
 For a named archive, the runner stops and disables the source Gateway, captures
 without applying retention in a dedicated namespace, and inspects that same
 object. It records the backup key and the source provider ID before planning
@@ -84,9 +102,9 @@ checks the source identity, and restores the pinned backup in scratch to
 compare its contents with the stopped agent again. Provider removal requires
 both the plan approval and that recovery check.
 
-Cancel Archive closes any pending customer-file change and verifies the
-original server before resuming it. Cloudflare and the archive object stay
-available throughout.
+After the runner claims a request, Cancel archive closes any pending
+customer-file change and verifies the original server before resuming it.
+Cloudflare and the archive object stay available throughout.
 
 Unarchive creates compute in the same box state and issues an IP-scoped storage
 key for the new provider ID. It stages the pinned object and rechecks its

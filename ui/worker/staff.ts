@@ -26,6 +26,7 @@ export type StaffAction =
   | 'staff.remove'
   | 'staff.accounts.create'
   | 'staff.boxes.build'
+  | 'staff.boxes.archive.fast-track'
   | 'staff.boxes.requests.read'
   | 'staff.boxes.requests.create'
   | 'staff.grants'
@@ -66,6 +67,7 @@ const MATRIX: Record<
   'staff.boxes.requests.read': { roles: ['admin'], stepUp: false },
   'staff.boxes.requests.create': { roles: ['admin'], stepUp: false },
   'staff.boxes.build': { roles: ['admin'], stepUp: true },
+  'staff.boxes.archive.fast-track': { roles: ['admin'], stepUp: true },
   'staff.grants': { roles: ['admin'], stepUp: true },
   // Read and answer every account's support tickets (routes/tickets.ts).
   'staff.tickets': { roles: ['admin', 'support'], stepUp: false },
