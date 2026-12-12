@@ -10,6 +10,11 @@ version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+-arcforge\\.[
 tag=$(jq -er '.upstreamTag | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$component/release.json")
 upstream=$(jq -er '.upstreamCommit | select(test("^[a-f0-9]{40}$"))' "$component/release.json")
 [[ "$version" == "${tag#v}"-arcforge.* ]]
+track=${2:-linux-native}
+case "$track" in
+  linux-native|wsl) ;;
+  *) echo "Usage: $0 OUTPUT [linux-native|wsl]" >&2; exit 2 ;;
+esac
 out=$(mkdir -p -- "$1" && cd -- "$1" && pwd)
 work=$(realpath "$(mktemp -d)")
 trap 'rm -rf -- "$work"' EXIT
@@ -28,6 +33,7 @@ git -C "$source" apply "$component/gateway-switch-fixture.patch"
 git -C "$source" apply "$component/wsl-attachments.patch"
 git -C "$source" apply "$component/wsl-window-and-attachments.patch"
 git -C "$source" apply "$component/resize-background.patch"
+git -C "$source" apply "$component/wsl-file-pickers.patch"
 
 # Retarget the upstream DEB's manual update action and suppress its automatic
 # update check. Arc Forge publishes a versioned DEB with no AppImage update feed.
@@ -91,7 +97,15 @@ df -h "$work"
 cd apps/linux/src-tauri
 export ARCFORGE_DESKTOP_DEB=1 ARCFORGE_DESKTOP_RUNTIME_VERSION="${tag#v}"
 app_id=au.arcforge.openclaw.desktop
-config=$(jq -cn --arg version "$version" --arg appId "$app_id" '{
+desktop_exec=openclaw-arcforge-desktop
+unset ARCFORGE_WSL_DESKTOP
+if [[ "$track" == wsl ]]; then
+  export ARCFORGE_WSL_DESKTOP=1
+  desktop_exec='openclaw-arcforge-wsl --open'
+  cargo test --locked --release --features tauri/custom-protocol \
+    --bin openclaw-desktop wsl_file_pickers::tests
+fi
+config=$(jq -cn --arg version "$version" --arg appId "$app_id" --arg track "$track" '{
   version: $version,
   productName: "Arc Forge OpenClaw",
   mainBinaryName: "openclaw-arcforge-desktop",
@@ -105,16 +119,17 @@ config=$(jq -cn --arg version "$version" --arg appId "$app_id" '{
         depends: ["gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad",
                   "at-spi2-core", "dbus", "libglib2.0-bin", "gnome-keyring", "python3", "python3-gi"],
         files: {
-          "/usr/bin/openclaw-arcforge-wsl": "target/arcforge/openclaw-arcforge-wsl",
           "/usr/share/applications/openclaw-arcforge-desktop.desktop": "target/arcforge/openclaw.desktop",
           "/usr/share/doc/arc-forge-openclaw/LICENSE": "../../../LICENSE"
-        }
+        } + (if $track == "wsl" then {
+          "/usr/bin/openclaw-arcforge-wsl": "target/arcforge/openclaw-arcforge-wsl"
+        } else {} end)
       }
     }
   }
 }')
 install -Dm755 "$component/openclaw-arcforge-wsl" target/arcforge/openclaw-arcforge-wsl
-install -Dm644 "$component/openclaw.desktop" target/arcforge/openclaw.desktop
+sed "s|^Exec=.*|Exec=$desktop_exec|" "$component/openclaw.desktop" > target/arcforge/openclaw.desktop
 # Keep Tauri's product-name entry hidden. WSLg looks up the running window by its app ID
 # and names the Windows shortcut from Name. Use a different Name from the old entry
 # so WSLg can remove that shortcut without deleting the new one on upgrade.
@@ -124,7 +139,7 @@ pnpm --store-dir "$work/pnpm-store" dlx @tauri-apps/cli@2.11.4 build --bundles d
 shopt -s nullglob
 packages=(target/release/bundle/deb/*.deb)
 [[ "${#packages[@]}" -eq 1 ]]
-package="$out/arc-forge-openclaw_${version}_amd64.deb"
+package="$out/arc-forge-openclaw-${track}_${version}_amd64.deb"
 install -m644 "${packages[0]}" "$package"
 [[ "$(dpkg-deb -f "$package" Version)" == "$version" ]]
 [[ "$(dpkg-deb -f "$package" Architecture)" == amd64 ]]
@@ -133,18 +148,25 @@ install -m644 "${packages[0]}" "$package"
 dpkg-deb -x "$package" "$work/package"
 launcher="$work/package/usr/bin/openclaw-arcforge-wsl"
 test -x "$work/package/usr/bin/openclaw-arcforge-desktop"
-test -x "$launcher"
-cmp "$component/openclaw-arcforge-wsl" "$launcher"
+if [[ "$track" == wsl ]]; then
+  test -x "$launcher"
+  cmp "$component/openclaw-arcforge-wsl" "$launcher"
+else
+  test ! -e "$launcher"
+fi
 cmp ../../../LICENSE "$work/package/usr/share/doc/arc-forge-openclaw/LICENSE"
 sudo apt-get install -y --reinstall -- "$package"
 cmp "$work/package/usr/bin/openclaw-arcforge-desktop" /usr/bin/openclaw-arcforge-desktop
-cmp "$launcher" /usr/bin/openclaw-arcforge-wsl
-openclaw-arcforge-wsl --help >/dev/null
-cmp "$component/openclaw.desktop" "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
+if [[ "$track" == wsl ]]; then
+  cmp "$launcher" /usr/bin/openclaw-arcforge-wsl
+  openclaw-arcforge-wsl --help >/dev/null
+  /usr/bin/python3 "$component/test-wsl-launcher.py" /usr/bin/openclaw-arcforge-wsl
+fi
+cmp target/arcforge/openclaw.desktop "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
+grep -Fx "Exec=$desktop_exec" "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
 grep -Fx 'Name=Arc Forge OpenClaw Desktop' "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
 grep -Fx 'NoDisplay=true' "$work/package/usr/share/applications/Arc Forge OpenClaw.desktop"
 test -s "$work/package/usr/share/icons/hicolor/32x32/apps/openclaw-arcforge-desktop.png"
-/usr/bin/python3 "$component/test-wsl-launcher.py" /usr/bin/openclaw-arcforge-wsl
 
 mkdir -p "$out/proof"
 xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- \
@@ -156,8 +178,8 @@ OPENCLAW_TEST_APP_ID="$app_id" xvfb-run -a -s '-screen 0 1440x1080x24' dbus-run-
 
 cd -- "$out"
 sha256sum -- "${package##*/}" > SHA256SUMS
-jq -n --arg version "$version" --arg tag "$tag" --arg upstream "$upstream" \
+jq -n --arg version "$version" --arg tag "$tag" --arg upstream "$upstream" --arg track "$track" \
   --arg platform "$platform_commit" \
   --arg package "${package##*/}" --arg sha256 "$(cut -d ' ' -f1 SHA256SUMS)" \
-  '{version:$version, upstreamTag:$tag, upstreamCommit:$upstream, platformCommit:$platform,
+  '{version:$version, track:$track, upstreamTag:$tag, upstreamCommit:$upstream, platformCommit:$platform,
     package:$package, sha256:$sha256}' > build.json
