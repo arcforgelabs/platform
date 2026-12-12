@@ -27,10 +27,13 @@ the named resources for the intended step.
 1. Install the reviewed gateway source with the encrypted Sure state key.
    From a staff gateway session run
    `sudo -n /usr/local/sbin/platform-order-setup sure-state-bucket FULL_MAIN_SHA`.
-   Approve the temporary R2 token mint and revoke. The job targets only the
+   Approve the temporary R2 token mint and revoke using the private Staff
+   links the gateway displays in Samuel's enrolled SSH terminal. The job targets only the
    Sure state bucket, applies its saved create plan, then checks for an empty
-   targeted plan. Mint the stack's Cloudflare credentials and place the
-   dedicated Vultr plan and apply keys on the gateway.
+   targeted plan. Run
+   `sudo -n /usr/local/sbin/platform-stack-setup keys sure-host FULL_MAIN_SHA`
+   from the same kind of session and approve the listed Cloudflare credential
+   steps. Place the dedicated Vultr plan and apply keys on the gateway.
 2. Apply the Tailscale policy and place the dedicated join credentials.
    Place the approved owner's address from the private order as
    `TF_VAR_sure_owner_email` in both the plan and apply inputs for
