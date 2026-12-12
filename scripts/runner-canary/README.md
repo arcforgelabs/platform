@@ -134,3 +134,35 @@ their hosts.
    must follow its reviewed scope and recorded approval. Require matching
    provider and state evidence and a fresh plan with no changes before
    completion. Close the writer's access after verified cleanup.
+
+### Native approval on the independent writer
+
+Install `staff_approval.py` and the reviewed
+`ansible/roles/gateway-runner/files/platform-reef-native-approval` helper
+in the writer's root-owned program directory. The verifier uses the same
+native direct callback and control-group unwrap as Reef. Reef keeps its
+existing client, role and request path. The canary needs a separately
+reviewed `openbao-runner-canary` Staff client, `oidc-runner-canary` mount and
+`runner-canary-approver` role, with a single pinned Staff entity and fresh
+passkey authentication. Keep the approver token limited to authorization
+and self-revoke. Qualify the voter with OpenBao 2.7.3's single-use unwrap
+behavior before enrolling the writer.
+
+Bind the short-lived writer requester to create and controlled read at
+`runner-canary/data/jobs/<exact grant UUID>/*`, metadata deletion at the
+matching prefix, and control-group request inspection. Give it no
+approval, general secrets, or provider rights. The control group needs
+one member of the pilot-only Staff group and forbids self-approval. The
+root-only settings file supplies the pinned entity and OpenBao voter.
+The requester token stays in the root-only runtime file. No token enters
+the receipt or the runner service environment.
+
+With the exact saved plan available, the authorized operator runs the
+verifier in an attended private terminal and checks the proposed terms.
+It opens a fresh private Staff link and retains one approval only after
+the native one-use response matches the waiting request. Only then may the
+approved database owner commit the exact admission row. A prior proof,
+changed plan or failed request holds the operation for reconciliation.
+This draft supplies the writer-side verifier. Its Staff client, policy,
+requester enrollment and installed browser flow still need review and
+qualification before production.

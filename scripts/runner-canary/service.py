@@ -13,6 +13,7 @@ from recovery import Recovery
 from reply_drop import DropReceipt, Relay, listen
 from transport import WriterSocket
 from writer import Approval, PostgresPermit, Refused, Writer
+from staff_approval import OPERATION, SCOPE_FIELDS
 
 
 STATE_ROOT = Path("/var/lib/arcforge-runner-canary")
@@ -23,11 +24,8 @@ def configuration(credentials: Path, state_root=STATE_ROOT):
     manifest = json.loads((credentials / "approval.json").read_bytes())
     staff_proof = (credentials / "staff-approval.json").read_bytes()
     scope = json.loads(staff_proof)
-    fields = ("grant", "account", "slot", "plan_sha256", "effect", "monthly_quote_cents",
-              "monthly_cap_cents", "state_endpoint", "state_lineage", "expires_at",
-              "linode_label", "linode_region", "linode_size", "writer", "source")
-    if (scope["operation"] != "runner-canary-create" or scope["writer"] != socket.gethostname()
-            or any(scope[field] != manifest[field] for field in fields)):
+    if (scope["operation"] != OPERATION or scope["writer"] != socket.gethostname()
+            or any(scope[field] != manifest[field] for field in SCOPE_FIELDS)):
         raise Refused("Staff approval is for a different canary")
     approval = Approval(UUID(manifest["grant"]), manifest["account"], manifest["slot"],
                         manifest["plan_sha256"], UUID(manifest["effect"]), manifest["monthly_quote_cents"],
