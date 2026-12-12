@@ -179,6 +179,7 @@ class ReefPlan(unittest.TestCase):
             events = root / "events"
             display = root / "display"
             state = root / "state"
+            after = root / "after"
             saved = root / "plan"
             bundle = root / "bundle"
             output = root / "retained"
@@ -186,9 +187,11 @@ class ReefPlan(unittest.TestCase):
             events.write_text("".join(json.dumps(event) + "\n" for event in plan_events()))
             display.write_text(plan_display())
             state.write_text(json.dumps(current_state()))
+            after.write_bytes(state.read_bytes())
             saved.write_text(json.dumps({"encryption_version": "v0", "meta": {}, "encrypted_data": "fixture"}))
             env = dict(os.environ, TF_VAR_support_ssh_members=FIXTURE_ROSTER)
-            command = [sys.executable, "-I", fixture_guard(root), "--saved-evidence", events, display, state, saved]
+            command = [sys.executable, "-I", fixture_guard(root), "--saved-evidence",
+                       events, display, state, after, saved]
             result = subprocess.run(command, env=env, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             bundle.write_bytes(result.stdout)
@@ -219,10 +222,37 @@ class ReefPlan(unittest.TestCase):
                         fail_env["TF_VAR_support_ssh_members"] = '["other@example.test"]'
                     else:
                         fail_env["TF_VAR_support_ssh_roster_file"] = "other-boxes.json"
+                    after.write_bytes(state.read_bytes())
                     result = subprocess.run(command, env=fail_env, capture_output=True)
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, b"")
                     self.assertNotIn(b"private", result.stderr)
+
+    def test_state_fingerprint_ignores_only_check_order(self):
+        fingerprint = runpy.run_path(str(GUARD))["state_fingerprint"]
+        with tempfile.TemporaryDirectory() as directory:
+            initial = dict(current_state(), check_results=[
+                {"object_kind": "resource", "config_addr": "a", "objects": [
+                    {"object_addr": "first", "status": "pass"},
+                    {"object_addr": "second", "status": "pass"},
+                ]},
+                {"object_kind": "check", "config_addr": "b", "objects": []},
+            ])
+            initial["resources"] = [{"field": [1, 2]}]
+            state = Path(directory) / "state"
+            state.write_text(json.dumps(initial))
+            digest = fingerprint(state)[1]
+            initial["check_results"].reverse()
+            initial["check_results"][1]["objects"].reverse()
+            state.write_text(json.dumps(initial, sort_keys=True))
+            self.assertEqual(fingerprint(state)[1], digest)
+            initial["check_results"][1]["objects"][0]["status"] = "fail"
+            state.write_text(json.dumps(initial))
+            self.assertNotEqual(fingerprint(state)[1], digest)
+            initial["check_results"][1]["objects"][0]["status"] = "pass"
+            initial["resources"][0]["field"].reverse()
+            state.write_text(json.dumps(initial))
+            self.assertNotEqual(fingerprint(state)[1], digest)
 
     def test_sandbox_checks_the_projection_and_only_runs_read_only_commands(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -253,8 +283,9 @@ class ReefPlan(unittest.TestCase):
                 "    sys.exit(1)\n"
                 "if args == ['state', 'pull']:\n"
                 "    state = json.loads(Path(os.environ['STATE']).read_text())\n"
-                "    if Path(os.environ['COMMANDS']).read_text().count('[\"state\", \"pull\"]') > 1 and os.environ.get('DRIFT'):\n"
-                "        state['serial'] += 1\n"
+                "    if Path(os.environ['COMMANDS']).read_text().count('[\"state\", \"pull\"]') > 1:\n"
+                "        if os.environ.get('DRIFT'): state['serial'] += 1\n"
+                "        if os.environ.get('PULL_ERROR'): sys.exit(1)\n"
                 "    print(json.dumps(state))\n"
                 "if args[0] == 'plan':\n"
                 "    filename = next(arg[5:] for arg in args if arg.startswith('-out='))\n"
@@ -338,18 +369,25 @@ class ReefPlan(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(json.loads(result.stdout)["apply_ready"])
             self.assertEqual(result.stderr, b"")
-            for drift in (False, True):
-                with self.subTest(drift=drift):
+            for scenario in ("unchanged", "drift", "reread-failed"):
+                with self.subTest(scenario=scenario):
                     commands.write_text("")
                     result = subprocess.run(
                         ["bash", script, "reef-support-save", "tofu/customers"],
-                        input=reviewed_archive, capture_output=True, env=dict(env, DRIFT="1" if drift else ""),
+                        input=reviewed_archive, capture_output=True,
+                        env=dict(env, DRIFT="1" if scenario == "drift" else "",
+                                 PULL_ERROR="1" if scenario == "reread-failed" else ""),
                     )
                     calls = [json.loads(line)[0] for line in commands.read_text().splitlines()]
-                    if drift:
+                    if scenario == "drift":
                         self.assertEqual(result.returncode, 1)
                         self.assertEqual(result.stdout, b"")
                         self.assertIn(b"shared state changed", result.stderr)
+                        self.assertEqual(calls, ["init", "state", "plan", "state", "show"])
+                    elif scenario == "reread-failed":
+                        self.assertEqual(result.returncode, 1)
+                        self.assertEqual(result.stdout, b"")
+                        self.assertIn(b"could not reread the shared state", result.stderr)
                         self.assertEqual(calls, ["init", "state", "plan", "state"])
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)

@@ -183,15 +183,16 @@ if [[ "$mode" = reef-support-* ]]; then
     exit 1
   fi
   if [ "$mode" = reef-support-save ]; then
-    if ! tofu state pull >"$top/reef.after" 2>"$top/reef.log" || ! cmp -s "$top/reef.state" "$top/reef.after"; then
-      echo 'Reef save: the shared state changed during planning' >&2
+    if ! tofu state pull >"$top/reef.after" 2>"$top/reef.log"; then
+      echo 'Reef save: could not reread the shared state' >&2
       exit 1
     fi
     if ! tofu show -no-color -plan="$top/reef.tfplan" >"$top/reef.display" 2>"$top/reef.log"; then
       echo 'Reef save: OpenTofu could not display the saved plan' >&2
       exit 1
     fi
-    exec python3 -I "$guard" --saved-evidence "$top/reef.events" "$top/reef.display" "$top/reef.state" "$top/reef.tfplan"
+    exec python3 -I "$guard" --saved-evidence "$top/reef.events" "$top/reef.display" \
+      "$top/reef.state" "$top/reef.after" "$top/reef.tfplan"
   fi
   if tofu show -json "$top/reef.tfplan" >"$top/reef.json" 2>"$top/reef.log"; then
     exec python3 -I "$guard" <"$top/reef.json"
