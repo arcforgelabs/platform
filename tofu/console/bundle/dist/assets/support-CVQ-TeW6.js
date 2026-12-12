@@ -1,0 +1,1 @@
+import{t as e}from"./support-DR6cPKGB.js";var t=e;export{t as component};
