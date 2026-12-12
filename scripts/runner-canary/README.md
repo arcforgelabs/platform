@@ -54,9 +54,13 @@ by the writer and a socket group containing just the two login accounts.
 
 For reconciliation, provide a read-scoped Linode credential and use the
 label, region, size and state lineage from the approved plan record. The
-writer only does a provider read and a state pull. It holds when no box
-is visible, multiple records are visible, or state and provider disagree.
-An absent state entry needs the separately reviewed adoption step.
+writer reads the provider and state, then checks that a fresh OpenTofu
+plan has no changes. It holds when no box is visible, multiple records
+are visible, state and provider disagree, or the plan would make a
+change. An absent state entry needs the separately reviewed adoption
+step. Linode provider 4.7.0 can omit `firewall_id` on import. Verify
+the actual attached firewall before any separately reviewed state
+correction. A matching Linode ID alone cannot clear the hold.
 
 During the one approved apply, the service binds a short-lived loopback
 relay and directs the Linode provider to it. The relay checks the writer's

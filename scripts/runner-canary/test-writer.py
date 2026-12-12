@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
 
-from recovery import Observation, match
+from recovery import Observation, Recovery, match
 from writer import Approval, BUCKET, PostgresPermit, Refused, Writer
 
 
@@ -101,6 +101,23 @@ class SavedPlan(unittest.TestCase):
         self.assertIsNone(match(lookup, state, expected=expected, slot="b4m6qz", lineage=UUID(int=4)))
         attributes["id"] = "902"
         self.assertIsNone(match(lookup, state, expected=expected, slot="b4m6qz", lineage=lineage))
+
+    @patch("recovery.subprocess.run")
+    @patch("recovery.match")
+    @patch("recovery.build_opener")
+    def test_readback_holds_when_a_new_plan_would_change_resources(self, opener, matches, execute):
+        lookup = opener.return_value.open.return_value.__enter__.return_value
+        lookup.read.return_value = b'{"results":1}'
+        observation = Observation(901, 901, UUID(int=3))
+        matches.return_value = observation
+        reader = Recovery(tofu=Path("/test/tofu"), workspace=self.writer.workspace, environment={},
+                          slot="b4m6qz", lineage=UUID(int=3), label="fixture", region="ap-southeast",
+                          size="g6-standard-2", read_token="fixture")
+        execute.side_effect = [subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 2),
+                               subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 0)]
+        self.assertIsNone(reader.observe())
+        self.assertEqual(reader.observe(), observation)
+        self.assertEqual(execute.call_args.args[0][1], "plan")
 
 
 if __name__ == "__main__":

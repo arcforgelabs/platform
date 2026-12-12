@@ -56,7 +56,10 @@ class Relay:
             return 403, b""
         headers = {"Authorization": self.bearer, "Accept": "application/json"}
         if method == "GET":
-            if not READ_PATH.fullmatch(parsed.path) and parsed.path != f"{FIREWALL}/{self.firewall_id}":
+            firewall = f"{FIREWALL}/{self.firewall_id}"
+            if not READ_PATH.fullmatch(parsed.path) and (
+                self.firewall_id is None or parsed.path not in (firewall, firewall + "/devices", firewall + "/rules")
+            ):
                 return 403, b""
             if query_filter:
                 headers["X-Filter"] = query_filter

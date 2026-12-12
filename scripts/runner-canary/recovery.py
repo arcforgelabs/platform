@@ -72,7 +72,18 @@ class Recovery:
                 [self.tofu, "state", "pull"], cwd=self.workspace, env=self.environment,
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=45, check=True,
             ).stdout)
-            return match(lookup, state, expected=self.expected, slot=self.slot, lineage=self.lineage)
+            observation = match(lookup, state, expected=self.expected, slot=self.slot, lineage=self.lineage)
+            if observation is None:
+                return None
+            # Import can recover a resource ID while leaving a ForceNew field
+            # out of state. Require the reviewed configuration to converge
+            # before reporting success, and never apply the recovery plan.
+            convergence = subprocess.run(
+                [self.tofu, "plan", "-input=false", "-no-color", "-detailed-exitcode"],
+                cwd=self.workspace, env=self.environment, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+            )
+            return observation if convergence.returncode == 0 else None
         except (OSError, URLError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
             # Unknown visibility or malformed data keeps the effect held.
             return None
