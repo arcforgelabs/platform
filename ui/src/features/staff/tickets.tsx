@@ -10,6 +10,7 @@ import { ComingSoon } from '@/components/coming-soon'
 import { Page, QueryView } from '@/components/page'
 import { TicketTable } from '@/features/support'
 import { TicketSheet } from '@/features/support/ticket'
+import { ChatwootRecovery } from './chatwoot-recovery'
 import { SupportCode } from './support-desk'
 
 const filters: { value: TicketState | 'all'; label: string }[] = [
@@ -25,16 +26,19 @@ export function StaffTicketTools() {
   return (
     <Page title='Tickets'>
       {me.data?.staff && me.data.supportClaims && desk ? (
-        <section className='max-w-xl space-y-4'>
-          <h2 className='text-lg font-semibold'>
-            Link an email or SMS request
-          </h2>
-          <p className='text-sm text-muted-foreground'>
-            Paste the conversation link from Chatwoot. Reply with the code in
-            that same conversation.
-          </p>
-          <SupportCode desk={desk} />
-        </section>
+        <div className='space-y-8'>
+          <section className='max-w-xl space-y-4'>
+            <h2 className='text-lg font-semibold'>
+              Link an email or SMS request
+            </h2>
+            <p className='text-sm text-muted-foreground'>
+              Paste the conversation link from Chatwoot. Reply with the code in
+              that same conversation.
+            </p>
+            <SupportCode desk={desk} />
+          </section>
+          <ChatwootRecovery desk={desk} />
+        </div>
       ) : (
         <ComingSoon what='The Staff ticket inbox' />
       )}

@@ -61,11 +61,13 @@ type Conversation = {
 function fakeDesk(
   options: {
     loseResponse?: boolean
+    loseBeforeCreate?: boolean
     rateLimit?: boolean
     verify?: boolean
   } = {}
 ) {
   let receive = Boolean(options.loseResponse)
+  let loseBeforeCreate = Boolean(options.loseBeforeCreate)
   let reject = Boolean(options.rateLimit)
   const contacts: Contact[] = []
   const conversations: Conversation[] = []
@@ -96,6 +98,12 @@ function fakeDesk(
           return Response.json({ payload: { contact } })
         }
         case `${base}/conversations`: {
+          if (loseBeforeCreate) {
+            loseBeforeCreate = false
+            throw new Error(
+              'Connection stopped before Chatwoot created the conversation'
+            )
+          }
           if (reject) {
             reject = false
             return new Response(null, { status: 429 })
@@ -173,6 +181,40 @@ it('retries a rate-limited conversation creation after the cooldown', async () =
   ).toBe('idle')
   expect(
     await processChatwootProvision(db, desk.reader, provision, 60_020)
+  ).toBe('linked')
+  expect(desk.conversations).toHaveLength(1)
+})
+
+it('checks for a missing conversation again before a staff-reviewed retry', async () => {
+  const ticket = await openTicket('ctest1', 10)
+  const desk = fakeDesk({ loseBeforeCreate: true })
+  await expect(
+    processChatwootProvision(db, desk.reader, provision, 20)
+  ).rejects.toThrow('before Chatwoot created')
+  expect(
+    await processChatwootProvision(db, desk.reader, provision, 60_020)
+  ).toBe('awaiting-receipt')
+  expect(
+    await processChatwootProvision(
+      db,
+      desk.reader,
+      provision,
+      900_019,
+      ticket.id
+    )
+  ).toBe('idle')
+  expect(
+    await processChatwootProvision(
+      db,
+      desk.reader,
+      provision,
+      900_020,
+      ticket.id
+    )
+  ).toBe('queued')
+  expect(desk.conversations).toHaveLength(0)
+  expect(
+    await processChatwootProvision(db, desk.reader, provision, 900_021)
   ).toBe('linked')
   expect(desk.conversations).toHaveLength(1)
 })

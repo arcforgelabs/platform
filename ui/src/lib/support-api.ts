@@ -153,6 +153,41 @@ export function useIssueSupportCode() {
   })
 }
 
+export type ChatwootPendingSend = {
+  id: string
+  title: string
+  kind: 'message' | 'conversation'
+  conversationId: number | null
+  contactId: number
+  excerpt: string | null
+}
+
+const recoveryPath = '/api/staff/tickets/chatwoot-recovery'
+export function useChatwootPendingSends() {
+  return useQuery({
+    queryKey: ['chatwoot-pending-sends'],
+    queryFn: () =>
+      getJson<{ accountId: number; sends: ChatwootPendingSend[] }>(
+        recoveryPath
+      ),
+    refetchInterval: 60_000,
+  })
+}
+
+export function useRetryChatwootSend() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, kind }: Pick<ChatwootPendingSend, 'id' | 'kind'>) =>
+      sendJson<{ result: string }>('POST', recoveryPath, {
+        id,
+        kind,
+        checked: true,
+      }),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: ['chatwoot-pending-sends'] }),
+  })
+}
+
 // A reply, or a state change. A staff reply may also set the state.
 export function useTicketAction(
   ticket: Pick<Ticket, 'id' | 'account'>,

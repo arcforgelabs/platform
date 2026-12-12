@@ -1,5 +1,6 @@
 import { ChatwootRateLimit, type createChatwootReader } from './chatwoot-api'
 import {
+  CHATWOOT_REVIEW_DELAY,
   chatwootBridgeScope,
   type ChatwootInboundEnv,
 } from './chatwoot-inbound'
@@ -57,7 +58,8 @@ export async function processChatwootProvision(
   db: ConsoleDb,
   reader: Reader,
   config: { inboxId: number; identityKey: string },
-  now = Date.now()
+  now = Date.now(),
+  reviewTicketId = ''
 ) {
   const ticket = await db
     .prepare(
@@ -65,12 +67,12 @@ export async function processChatwootProvision(
     SELECT p.ticket_id, p.ticket_ref, p.contact_id, p.attempted_at, t.account_id,
            t.opened_by, t.opened_name, t.title, t.state
       FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
-     WHERE p.check_at <= ?
+     WHERE ((? = '' AND p.check_at <= ?) OR (p.ticket_id = ? AND p.attempted_at <= ?))
        AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
      ORDER BY p.check_at, p.ticket_id LIMIT 1
   `
     )
-    .bind(now)
+    .bind(reviewTicketId, now, reviewTicketId, now - CHATWOOT_REVIEW_DELAY)
     .first<PendingTicket>()
   if (!ticket) return 'idle'
   const ticketId = ticket.ticket_id
@@ -103,35 +105,52 @@ export async function processChatwootProvision(
       identifier,
       reference: ticket.ticket_ref,
     }
-    const conversation =
-      ticket.attempted_at === null
-        ? await reader.createPlatformConversation(
-            input,
-            config.identityKey,
-            ticket.title,
-            ticket.state,
-            async () => {
-              const result = await db
-                .prepare(
-                  `
+    let conversation = ticket.contact_id
+      ? await reader.findPlatformConversation(input)
+      : undefined
+    if (!conversation && reviewTicketId && ticket.attempted_at !== null) {
+      const reset = await db
+        .prepare(
+          `
+        UPDATE support_chatwoot_provision SET attempted_at = NULL, check_at = ?
+         WHERE ticket_id = ? AND attempted_at = ?
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ?)
+      `
+        )
+        .bind(now, ticketId, ticket.attempted_at, ticketId)
+        .run()
+      return reset.meta.changes === 1 ? 'queued' : 'idle'
+    }
+    if (!conversation && ticket.attempted_at === null) {
+      conversation = await reader.createPlatformConversation(
+        input,
+        config.identityKey,
+        ticket.title,
+        ticket.state,
+        async () => {
+          const result = await db
+            .prepare(
+              `
             UPDATE support_chatwoot_provision SET attempted_at = ?, contact_id = ?, check_at = ?
              WHERE ticket_id = ? AND attempted_at IS NULL
+               AND check_at <= ?
                AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = ?)
           `
-                )
-                .bind(
-                  now,
-                  contactId,
-                  now + CHECK_DELAY,
-                  ticket.ticket_id,
-                  ticket.ticket_id
-                )
-                .run()
-              attempted = result.meta.changes === 1
-              return attempted
-            }
-          )
-        : await reader.findPlatformConversation(input)
+            )
+            .bind(
+              now,
+              contactId,
+              now + CHECK_DELAY,
+              ticket.ticket_id,
+              now,
+              ticket.ticket_id
+            )
+            .run()
+          attempted = result.meta.changes === 1
+          return attempted
+        }
+      )
+    }
     if (!conversation) {
       await defer()
       return 'awaiting-receipt'
@@ -184,7 +203,7 @@ export async function restoreProvisionedConversation(
       `
     SELECT p.ticket_id, t.account_id, t.opened_by
       FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
-     WHERE p.ticket_ref = ? AND p.contact_id = ? AND p.attempted_at IS NOT NULL
+     WHERE p.ticket_ref = ? AND p.contact_id = ?
   `
     )
     .bind(candidate.reference, candidate.contactId)

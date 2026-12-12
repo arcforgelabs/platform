@@ -21,6 +21,64 @@ const ticket = {
 }
 
 describe('Staff support tickets', () => {
+  it('requires staff to check Chatwoot before requesting a resend', async () => {
+    const path = '/api/staff/tickets/chatwoot-recovery'
+    const post = vi.fn()
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url !== path) return Response.json({})
+      if (init?.method === 'POST') {
+        post(JSON.parse(String(init.body)))
+        return Response.json({ result: 'queued' })
+      }
+      return Response.json({
+        accountId: 42,
+        sends: post.mock.calls.length
+          ? []
+          : [
+              {
+                id: '170',
+                kind: 'message',
+                title: 'Help with setup',
+                conversationId: 113,
+                contactId: 20,
+                excerpt: 'My setup is stuck.',
+              },
+            ],
+      })
+    })
+    const s = await renderRoute('/staff/tickets', {
+      me: {
+        email: 'staff@example.com',
+        name: 'Staff',
+        accountsUrl: null,
+        staff: true,
+        staffRole: 'support',
+        supportDesk: 'https://support.example',
+        supportClaims: true,
+      },
+    })
+    const retry = s.getByRole('button', { name: 'Retry send' })
+    await expect.element(retry).toBeDisabled()
+    await expect
+      .element(s.getByRole('link', { name: 'Check in Chatwoot' }))
+      .toHaveAttribute(
+        'href',
+        'https://support.example/app/accounts/42/conversations/113'
+      )
+    await s
+      .getByRole('checkbox', {
+        name: 'I checked and found no copy of this message.',
+      })
+      .click()
+    await retry.click()
+    await expect.element(s.getByText('Queued to send again.')).toBeVisible()
+    expect(post).toHaveBeenCalledWith({
+      id: '170',
+      kind: 'message',
+      checked: true,
+    })
+  })
+
   it('creates a support code when staff paste a link from the connected Chatwoot account', async () => {
     const desk = 'https://support.example'
     const fetcher = vi.fn(async () => Response.json({ code: 'b'.repeat(32) }))

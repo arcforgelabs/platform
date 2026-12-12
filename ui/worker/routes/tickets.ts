@@ -21,6 +21,7 @@ import { audit } from '../audit'
 import { authorize, blockedFrom, blockedPath, HttpError } from '../authz'
 import { ChatwootApiError } from '../chatwoot-api'
 import { claimChatwootTicket, issueChatwootClaim } from '../chatwoot-claims'
+import { listChatwootRecovery, retryChatwootSend } from '../chatwoot-recovery'
 import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
 import { authorizeStaff } from '../staff'
@@ -73,6 +74,15 @@ async function accountBox(
 export const handleTickets: Route = async (request, ctx) => {
   const path = ctx.url.pathname
   const claim = CLAIM.exec(path)
+  if (path === '/api/staff/tickets/chatwoot-recovery') {
+    try {
+      return await recoveryRoute(request, ctx)
+    } catch (error) {
+      if (error instanceof ChatwootApiError)
+        return json({ error: 'Support inbox is temporarily unavailable.' }, 502)
+      throw error
+    }
+  }
   if (claim || path === '/api/staff/tickets/issue-claim') {
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
@@ -91,6 +101,33 @@ export const handleTickets: Route = async (request, ctx) => {
   const m = ACCOUNT.exec(path)
   if (!m) return null
   return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4])
+}
+
+async function recoveryRoute(request: Request, ctx: RouteContext) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
+  const desk = ctx.chatwootClaims?.()
+  if (!ctx.data || !desk)
+    throw new HttpError(404, 'Support inbox is not connected.')
+  const db = ctx.data.system()
+  if (request.method === 'GET') {
+    return json({
+      accountId: desk.accountId,
+      sends: await listChatwootRecovery(db, desk),
+    })
+  }
+  if (request.method !== 'POST')
+    return json({ error: 'method not allowed' }, 405)
+  const body = await readBody(
+    request,
+    ['kind', 'id', 'checked'],
+    'Select a send to review.'
+  )
+  if (body.checked !== true)
+    throw new HttpError(
+      400,
+      'Check the conversation in Chatwoot before retrying.'
+    )
+  return json({ result: await retryChatwootSend(db, desk, body.kind, body.id) })
 }
 
 async function issueClaimRoute(request: Request, ctx: RouteContext) {

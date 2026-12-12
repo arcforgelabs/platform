@@ -4,7 +4,10 @@ import {
   type ChatwootPlatformMessage,
   type createChatwootReader,
 } from './chatwoot-api'
-import type { chatwootBridgeScope } from './chatwoot-inbound'
+import {
+  CHATWOOT_REVIEW_DELAY,
+  type chatwootBridgeScope,
+} from './chatwoot-inbound'
 import type { ConsoleDb } from './db'
 
 type Reader = ReturnType<typeof createChatwootReader>
@@ -13,6 +16,7 @@ const RECOVERY_DELAY = 60_000
 
 type PendingMessage = {
   id: number
+  ticket_id: string
   account_id: number
   inbox_id: number
   conversation_id: number
@@ -27,13 +31,14 @@ export async function processChatwootDelivery(
   reader: Reader,
   scope: Scope,
   platformInboxId: number,
-  now = Date.now()
+  now = Date.now(),
+  reviewMessageId = 0
 ) {
   const inboxes = [...scope.inboxIds]
   const pending = await db
     .prepare(
       `
-    SELECT m.id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
+    SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
            m.author_kind, m.body, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
@@ -42,7 +47,9 @@ export async function processChatwootDelivery(
         AND c.contact_id = l.contact_id AND c.claimed_ticket_id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
        AND (l.inbox_id = ? OR c.channel IS NOT NULL) AND m.chatwoot_message_id IS NULL
-       AND d.remote_message_id IS NULL AND (d.check_at IS NULL OR d.check_at <= ?)
+       AND d.remote_message_id IS NULL
+       AND ((? = 0 AND (d.check_at IS NULL OR d.check_at <= ?))
+         OR (m.id = ? AND d.attempted_at <= ?))
      ORDER BY CASE WHEN d.attempted_at IS NULL THEN 0 ELSE 1 END, m.id
      LIMIT 1
   `
@@ -51,7 +58,10 @@ export async function processChatwootDelivery(
       scope.accountId,
       ...inboxes,
       scope.inboxIds.has(platformInboxId) ? platformInboxId : 0,
-      now
+      reviewMessageId,
+      now,
+      reviewMessageId,
+      now - CHATWOOT_REVIEW_DELAY
     )
     .first<PendingMessage>()
   if (!pending) return 'idle'
@@ -68,12 +78,23 @@ export async function processChatwootDelivery(
   const delivery = await db
     .prepare(
       `
-    SELECT source_id, attempted_at FROM support_chatwoot_delivery
-     WHERE message_id = ? AND remote_message_id IS NULL AND check_at <= ?
+    SELECT source_id, attempted_at, check_at FROM support_chatwoot_delivery
+     WHERE message_id = ? AND remote_message_id IS NULL
+       AND ((? = 0 AND check_at <= ?) OR (? <> 0 AND attempted_at <= ?))
   `
     )
-    .bind(pending.id, now)
-    .first<{ source_id: string; attempted_at: number | null }>()
+    .bind(
+      pending.id,
+      reviewMessageId,
+      now,
+      reviewMessageId,
+      now - CHATWOOT_REVIEW_DELAY
+    )
+    .first<{
+      source_id: string
+      attempted_at: number | null
+      check_at: number
+    }>()
   if (!delivery) return 'idle'
 
   const link = {
@@ -89,22 +110,52 @@ export async function processChatwootDelivery(
   let remoteId: number | undefined
   let attempted = false
   try {
-    remoteId =
-      delivery.attempted_at === null
-        ? await reader.sendPlatformMessage(link, message, async () => {
-            const result = await db
-              .prepare(
-                `
+    if (delivery.attempted_at !== null || delivery.check_at > 0)
+      remoteId = await recoverPlatformMessage(reader, link, message)
+    if (
+      remoteId === undefined &&
+      reviewMessageId &&
+      delivery.attempted_at !== null
+    ) {
+      const [reset] = await db.batch([
+        db
+          .prepare(
+            `
+          UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
+           WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
+        `
+          )
+          .bind(now, pending.id, delivery.attempted_at),
+        db
+          .prepare(
+            `
+          UPDATE support_tickets SET chatwoot_status_revision = ?, chatwoot_status_check_at = ?
+           WHERE id = ? AND EXISTS (
+             SELECT 1 FROM support_chatwoot_delivery
+              WHERE message_id = ? AND attempted_at IS NULL AND check_at = ? AND remote_message_id IS NULL
+           )
+        `
+          )
+          .bind(crypto.randomUUID(), now, pending.ticket_id, pending.id, now),
+      ])
+      return reset?.meta.changes === 1 ? 'queued' : 'idle'
+    }
+    if (remoteId === undefined && delivery.attempted_at === null) {
+      remoteId = await reader.sendPlatformMessage(link, message, async () => {
+        const result = await db
+          .prepare(
+            `
             UPDATE support_chatwoot_delivery SET attempted_at = ?, check_at = ?
              WHERE message_id = ? AND attempted_at IS NULL AND remote_message_id IS NULL
+               AND check_at <= ?
           `
-              )
-              .bind(now, now + RECOVERY_DELAY, pending.id)
-              .run()
-            attempted = result.meta.changes === 1
-            return attempted
-          })
-        : await recoverPlatformMessage(reader, link, message)
+          )
+          .bind(now, now + RECOVERY_DELAY, pending.id, now)
+          .run()
+        attempted = result.meta.changes === 1
+        return attempted
+      })
+    }
   } catch (error) {
     if (attempted && error instanceof ChatwootRateLimit) {
       await db

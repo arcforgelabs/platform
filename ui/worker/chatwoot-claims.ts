@@ -5,7 +5,10 @@ import {
   createChatwootReader,
 } from './chatwoot-api'
 import { chatwootBridgeScope } from './chatwoot-inbound'
-import type { ChatwootProvisionEnv } from './chatwoot-provision'
+import {
+  chatwootProvisionConfig,
+  type ChatwootProvisionEnv,
+} from './chatwoot-provision'
 import type { ConsoleDb } from './db'
 import { newTicketId } from './support-tickets'
 
@@ -28,7 +31,9 @@ export function chatwootClaimsConfig(env: ChatwootProvisionEnv) {
   const token = env.CHATWOOT_BRIDGE_API_TOKEN
   if (!scope || !origin || !token || !env.CHATWOOT_WEBHOOK_SECRET) return
   return {
-    accountId: scope.accountId,
+    ...scope,
+    platformInboxId: Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID),
+    provision: chatwootProvisionConfig(env),
     reader: createChatwootReader({ ...scope, origin, token }),
   }
 }

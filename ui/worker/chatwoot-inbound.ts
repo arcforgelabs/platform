@@ -6,6 +6,8 @@ import {
 import type { ConsoleDb } from './db'
 import { json } from './routes/context'
 
+export const CHATWOOT_REVIEW_DELAY = 15 * 60_000
+
 export type ChatwootInboundEnv = {
   CHATWOOT_WEBHOOK_SECRET?: string
   CHATWOOT_BRIDGE_ACCOUNT_ID?: string

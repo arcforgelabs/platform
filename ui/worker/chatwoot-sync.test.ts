@@ -4,6 +4,7 @@ import { claimChatwootTicket, issueChatwootClaim } from './chatwoot-claims'
 import { processChatwootDelivery } from './chatwoot-delivery'
 import { enqueueChatwootConversation } from './chatwoot-inbound'
 import { linkChatwootTicket } from './chatwoot-links'
+import { listChatwootRecovery, retryChatwootSend } from './chatwoot-recovery'
 import { processChatwootStatus } from './chatwoot-status'
 import { CHATWOOT_INBOUND_CRON, processChatwootInbound } from './chatwoot-sync'
 import type { ConsoleDb } from './db'
@@ -90,6 +91,7 @@ function chatwoot() {
   let duringRead: (() => Promise<void>) | undefined
   let dropReply = false
   let rateLimitReply = false
+  let loseBeforeSend = false
   let afterStatusWrite: (() => Promise<void>) | undefined
   const fetcher = vi
     .fn<typeof fetch>()
@@ -106,6 +108,12 @@ function chatwoot() {
       }
       if (!url.pathname.endsWith('/messages')) return Response.json(snapshot)
       if (init?.method === 'POST') {
+        if (loseBeforeSend) {
+          loseBeforeSend = false
+          throw new Error(
+            'Connection stopped before Chatwoot accepted the message'
+          )
+        }
         if (rateLimitReply) {
           rateLimitReply = false
           return new Response(null, { status: 429 })
@@ -157,6 +165,9 @@ function chatwoot() {
     },
     rejectMessageOnce() {
       rateLimitReply = true
+    },
+    loseFirstSend() {
+      loseBeforeSend = true
     },
     onMessageRead(callback: () => Promise<void>) {
       duringRead = callback
@@ -450,6 +461,54 @@ it('retries a rejected message after the cooldown using the same source ID', asy
   )
   expect(writes).toHaveLength(2)
   expect(writes[0]?.[1]?.body).toBe(writes[1]?.[1]?.body)
+})
+
+it('surfaces an absent receipt and only releases it for resend after staff review', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  const now = Date.now()
+  await setState(db, initial.id, 'waiting', now, true)
+  desk.loseFirstSend()
+  const config = {
+    ...scope,
+    reader: desk.reader,
+    platformInboxId: 7,
+    provision: undefined,
+  }
+  await expect(
+    processChatwootDelivery(db, desk.reader, scope, 7, now)
+  ).rejects.toThrow('before Chatwoot accepted')
+  expect(
+    await processChatwootDelivery(db, desk.reader, scope, 7, now + 60_000)
+  ).toBe('awaiting-receipt')
+  expect(await listChatwootRecovery(db, config, now + 899_999)).toEqual([])
+  const reviewedAt = now + 900_000
+  const [send] = await listChatwootRecovery(db, config, reviewedAt)
+  expect(send).toMatchObject({
+    kind: 'message',
+    ticketId: initial.id,
+    conversationId: ref.conversationId,
+  })
+  expect(
+    await processChatwootStatus(db, desk.reader, scope, 7, reviewedAt)
+  ).toBe('synced')
+  expect(
+    await retryChatwootSend(db, config, 'message', send?.id, reviewedAt)
+  ).toBe('queued')
+  expect(
+    await processChatwootStatus(db, desk.reader, scope, 7, reviewedAt)
+  ).toBe('idle')
+  expect(
+    await retryChatwootSend(db, config, 'message', send?.id, reviewedAt)
+  ).toBe('idle')
+  expect(
+    await processChatwootDelivery(db, desk.reader, scope, 7, reviewedAt)
+  ).toBe('delivered')
+  expect(
+    await processChatwootStatus(db, desk.reader, scope, 7, reviewedAt)
+  ).toBe('synced')
+  expect(await listChatwootRecovery(db, config, reviewedAt)).toEqual([])
 })
 
 it('projects public messages, deduplicates replay, and reflects closure and reopening', async () => {

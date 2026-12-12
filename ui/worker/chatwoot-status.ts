@@ -1,5 +1,6 @@
 import type { createChatwootReader } from './chatwoot-api'
 import {
+  CHATWOOT_REVIEW_DELAY,
   chatwootBridgeScope,
   enqueueChatwootConversation,
 } from './chatwoot-inbound'
@@ -51,6 +52,7 @@ export async function processChatwootStatus(
                 LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
                WHERE m.ticket_id = t.id AND m.chatwoot_message_id IS NULL
                  AND d.remote_message_id IS NULL
+                 AND (d.attempted_at IS NULL OR d.attempted_at > ?)
             ))
           ORDER BY chatwoot_status_check_at, t.id LIMIT 1
        ) AND ${unleased}
@@ -66,6 +68,7 @@ export async function processChatwootStatus(
       now,
       now,
       scope.inboxIds.has(platformInboxId) ? platformInboxId : 0,
+      now - CHATWOOT_REVIEW_DELAY,
       now,
       now
     )

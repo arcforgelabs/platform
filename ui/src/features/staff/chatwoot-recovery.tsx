@@ -1,0 +1,115 @@
+import { useState } from 'react'
+import {
+  type ChatwootPendingSend,
+  useChatwootPendingSends,
+  useRetryChatwootSend,
+} from '@/lib/support-api'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+
+export function ChatwootRecovery({ desk }: { desk: string }) {
+  const pending = useChatwootPendingSends()
+  const retry = useRetryChatwootSend()
+  const accountId = pending.data?.accountId
+  const sends = pending.data?.sends ?? []
+  if (!sends.length && !pending.error && !retry.data) return null
+  return (
+    <section className='max-w-xl space-y-4'>
+      <h2 className='text-lg font-semibold'>Chatwoot sends to review</h2>
+      {pending.error && (
+        <p role='alert' className='text-sm text-destructive'>
+          The review list is temporarily unavailable.
+        </p>
+      )}
+      {retry.data && (
+        <p role='status' className='text-sm text-muted-foreground'>
+          {retry.data.result === 'queued'
+            ? 'Queued to send again.'
+            : 'The send has been reconciled.'}
+        </p>
+      )}
+      {retry.error && (
+        <p role='alert' className='text-sm text-destructive'>
+          {retry.error.message}
+        </p>
+      )}
+      {accountId &&
+        sends.map((send) => (
+          <SendReview
+            key={`${send.kind}/${send.id}`}
+            desk={desk}
+            accountId={accountId}
+            send={send}
+            busy={retry.isPending}
+            onRetry={() => retry.mutate(send)}
+          />
+        ))}
+    </section>
+  )
+}
+
+function SendReview({
+  desk,
+  accountId,
+  send,
+  busy,
+  onRetry,
+}: {
+  desk: string
+  accountId: number
+  send: ChatwootPendingSend
+  busy: boolean
+  onRetry: () => void
+}) {
+  const [checked, setChecked] = useState(false)
+  const resource = send.conversationId
+    ? `conversations/${send.conversationId}`
+    : `contacts/${send.contactId}`
+  const checkbox = `chatwoot-review-${send.kind}-${send.id}`
+  return (
+    <div className='space-y-3 rounded-lg border bg-card p-4'>
+      <p className='font-medium'>{send.title}</p>
+      {send.excerpt && (
+        <p className='text-sm whitespace-pre-wrap text-muted-foreground'>
+          {send.excerpt}
+        </p>
+      )}
+      <a
+        href={`${desk}/app/accounts/${accountId}/${resource}`}
+        target='_blank'
+        rel='noreferrer'
+        className='inline-block text-sm underline underline-offset-2'
+      >
+        Check in Chatwoot
+      </a>
+      <div className='flex items-start gap-2'>
+        <input
+          id={checkbox}
+          type='checkbox'
+          className='mt-0.5 size-4 shrink-0'
+          checked={checked}
+          onChange={(event) => setChecked(event.target.checked)}
+        />
+        <Label htmlFor={checkbox}>
+          I checked and found no{' '}
+          {send.kind === 'message'
+            ? 'copy of this message'
+            : 'conversation for this request'}
+          .
+        </Label>
+      </div>
+      <Button
+        type='button'
+        size='sm'
+        variant='outline'
+        disabled={busy || !checked}
+        onClick={() => {
+          setChecked(false)
+          onRetry()
+        }}
+      >
+        Retry send
+      </Button>
+    </div>
+  )
+}
