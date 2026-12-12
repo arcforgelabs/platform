@@ -17,6 +17,7 @@ import {
   chatwootProvisionConfig,
   type ChatwootProvisionEnv,
 } from './chatwoot-provision'
+import { chatwootStatusConfigured } from './chatwoot-status'
 import { parseClaws } from './claws'
 import { handleConnectorTickets } from './connector-tickets'
 import { ContractError, parseReport } from './connector/contract'
@@ -78,7 +79,8 @@ export async function handleConnector(
       db,
       box,
       env.CLAWS,
-      Boolean(chatwootProvisionConfig(env))
+      Boolean(chatwootProvisionConfig(env)),
+      chatwootStatusConfigured(env)
     )
 
   if (url.pathname === '/api/connector/wanted') {

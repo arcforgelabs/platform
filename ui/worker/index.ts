@@ -27,6 +27,7 @@ import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
 import { handleChatwootInbound } from './chatwoot-inbound'
 import { chatwootProvisionConfig } from './chatwoot-provision'
+import { chatwootStatusConfigured } from './chatwoot-status'
 import { CHATWOOT_INBOUND_CRON, flushChatwootInbound } from './chatwoot-sync'
 import {
   handleCheckout,
@@ -412,6 +413,7 @@ async function routeApi(
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
     provisionInChatwoot: Boolean(chatwootProvisionConfig(env)),
+    syncStatusInChatwoot: chatwootStatusConfigured(env),
     archiveBoxes: archiveBoxes(
       signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : undefined
     ),

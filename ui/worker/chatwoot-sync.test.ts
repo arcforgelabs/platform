@@ -3,13 +3,20 @@ import { createChatwootReader } from './chatwoot-api'
 import { processChatwootDelivery } from './chatwoot-delivery'
 import { enqueueChatwootConversation } from './chatwoot-inbound'
 import { linkChatwootTicket } from './chatwoot-links'
+import { processChatwootStatus } from './chatwoot-status'
 import { CHATWOOT_INBOUND_CRON, processChatwootInbound } from './chatwoot-sync'
 import type { ConsoleDb } from './db'
 import worker, { type Env } from './index'
 import { migratedD1 } from './pg/d1-migrated'
-import { createTicket, getTicket, ticketMessages } from './support-tickets'
+import {
+  createTicket,
+  getTicket,
+  setState,
+  ticketMessages,
+} from './support-tickets'
 
 const ref = { accountId: 42, inboxId: 7, conversationId: 113 }
+const scope = { accountId: ref.accountId, inboxIds: new Set([ref.inboxId]) }
 let fixture: Awaited<ReturnType<typeof migratedD1>>
 let db: ConsoleDb
 
@@ -74,10 +81,20 @@ function chatwoot() {
   ]
   let duringRead: (() => Promise<void>) | undefined
   let dropReply = false
+  let afterStatusWrite: (() => Promise<void>) | undefined
   const fetcher = vi
     .fn<typeof fetch>()
     .mockImplementation(async (input, init) => {
       const url = new URL(input.toString())
+      if (url.pathname.endsWith('/toggle_status')) {
+        expect(init?.method).toBe('POST')
+        const { status } = JSON.parse(String(init?.body))
+        snapshot = { ...snapshot, status, updated_at: snapshot.updated_at + 1 }
+        const callback = afterStatusWrite
+        afterStatusWrite = undefined
+        await callback?.()
+        return Response.json({ current_status: status })
+      }
       if (!url.pathname.endsWith('/messages')) return Response.json(snapshot)
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body))
@@ -125,9 +142,111 @@ function chatwoot() {
     onMessageRead(callback: () => Promise<void>) {
       duringRead = callback
     },
+    onStatusWrite(callback: () => Promise<void>) {
+      afterStatusWrite = callback
+    },
+    statusWrites: () =>
+      fetcher.mock.calls.flatMap(([url, init]) =>
+        String(url).endsWith('/toggle_status')
+          ? [JSON.parse(String(init?.body)).status]
+          : []
+      ),
     fetcher,
   }
 }
+
+it('delivers queued messages before status and recovers a lost status receipt', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  const now = Date.now()
+  await setState(db, initial.id, 'waiting', now, true)
+  expect(
+    await processChatwootStatus(db, desk.reader, scope, ref.inboxId, now)
+  ).toBe('idle')
+  expect(
+    await processChatwootDelivery(
+      db,
+      desk.reader,
+      ref.accountId,
+      ref.inboxId,
+      now
+    )
+  ).toBe('delivered')
+  desk.onStatusWrite(async () => {
+    throw new Error('lost status receipt')
+  })
+  await expect(
+    processChatwootStatus(db, desk.reader, scope, ref.inboxId, now)
+  ).rejects.toThrow('lost status receipt')
+  expect(
+    await processChatwootStatus(
+      db,
+      desk.reader,
+      scope,
+      ref.inboxId,
+      now + 60_000
+    )
+  ).toBe('synced')
+  expect(
+    await processChatwootStatus(
+      db,
+      desk.reader,
+      scope,
+      ref.inboxId,
+      now + 60_001
+    )
+  ).toBe('idle')
+  expect(desk.statusWrites()).toEqual(['pending'])
+})
+
+it('holds a Platform change against inbound replay and sends a newer local change after the first lease', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  const now = Date.now()
+  await setState(db, initial.id, 'waiting', now, true)
+  await enqueueChatwootConversation(db, ref)
+  expect(await processChatwootInbound(db, desk.reader)).toBe('processed')
+  expect((await getTicket(db, initial.id))?.state).toBe('waiting')
+  expect(await ticketMessages(db, initial.id)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ body: 'Staff replied.' }),
+    ])
+  )
+  desk.onStatusWrite(async () => {
+    await setState(db, initial.id, 'open', now + 1, true)
+    expect(
+      await processChatwootStatus(db, desk.reader, scope, 0, now + 1)
+    ).toBe('idle')
+  })
+  await processChatwootStatus(db, desk.reader, scope, 0, now)
+  expect(await processChatwootStatus(db, desk.reader, scope, 0, now + 1)).toBe(
+    'synced'
+  )
+  expect(desk.statusWrites()).toEqual(['pending', 'open'])
+  desk.setStatus('resolved', 1797089000.25)
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, initial.id))?.state).toBe('open')
+  desk.setStatus('resolved', 1797089003.25)
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, initial.id))?.state).toBe('closed')
+})
+
+it('does not send status to a reassigned Chatwoot contact', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  const now = Date.now()
+  await setState(db, initial.id, 'open', now, true)
+  desk.setContact(123)
+  await expect(
+    processChatwootStatus(db, desk.reader, scope, 0, now)
+  ).rejects.toThrow('contact changed')
+  expect(desk.statusWrites()).toEqual([])
+})
 
 it('projects public messages, deduplicates replay, and reflects closure and reopening', async () => {
   const initial = await ticket()

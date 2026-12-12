@@ -67,6 +67,11 @@ const STATES = new Map<string, TicketState>([
   ['snoozed', 'waiting'],
   ['resolved', 'closed'],
 ])
+const DESK_STATE: Record<TicketState, string> = {
+  open: 'open',
+  waiting: 'pending',
+  closed: 'resolved',
+}
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -343,12 +348,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
           arcforge_ticket_ref: input.reference,
           arcforge_ticket_title: title,
         },
-        status:
-          state === 'closed'
-            ? 'resolved'
-            : state === 'waiting'
-              ? 'pending'
-              : 'open',
+        status: DESK_STATE[state],
       })
       return verifyProvisionedConversation(conversation, input)
     },
@@ -399,6 +399,24 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
           'Chatwoot conversation reference changed'
         )
       return { ...verified, reference, identifier: contact.identifier }
+    },
+    async setPlatformStatus(
+      link: LinkedChatwootConversation,
+      state: TicketState,
+      beforeSend: () => Promise<boolean>
+    ): Promise<ChatwootConversation | undefined> {
+      const current = await reader.conversation(link)
+      if (current.contactId !== link.contactId)
+        throw new ChatwootApiError(409, 'Chatwoot contact changed')
+      if (current.state === state) return current
+      if (!(await beforeSend())) return
+      await request(`${conversationPath(link)}/toggle_status`, {
+        status: DESK_STATE[state],
+      })
+      const confirmed = await reader.conversation(link)
+      if (confirmed.contactId !== link.contactId || confirmed.state !== state)
+        throw new ChatwootApiError(409, 'Chatwoot status was not confirmed')
+      return confirmed
     },
     async sendPlatformMessage(
       link: LinkedChatwootConversation,

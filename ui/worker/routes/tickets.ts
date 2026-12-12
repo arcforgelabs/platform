@@ -203,6 +203,7 @@ async function customerRoute(
       body: text(v.body, BODY_MAX, 'a reply'),
       // A customer's reply hands the ticket back to Arc Forge.
       state: 'open',
+      syncStatusInChatwoot: ctx.syncStatusInChatwoot,
     })
     return json({ ok: true }, 201)
   }
@@ -229,7 +230,7 @@ async function customerRoute(
   }
   if (v.state !== 'open' && v.state !== 'closed')
     throw new HttpError(400, 'A customer can close or open a ticket again.')
-  await setState(db, ticket.id, v.state)
+  await setState(db, ticket.id, v.state, undefined, ctx.syncStatusInChatwoot)
   await audit(ctx, account, `support.${v.state}`, ticket.id)
   return json({ ok: true })
 }
@@ -281,6 +282,7 @@ async function staffRoute(
       kind: 'staff',
       body: text(v.body, BODY_MAX, 'a reply'),
       state,
+      syncStatusInChatwoot: ctx.syncStatusInChatwoot,
     })
     await audit(ctx, ticket.account, 'support.staff.reply', ticket.id)
     return json({ ok: true }, 201)
@@ -311,7 +313,7 @@ async function staffRoute(
     return json({ ok: true })
   }
   const state = pickState(v.state)
-  await setState(db, ticket.id, state)
+  await setState(db, ticket.id, state, undefined, ctx.syncStatusInChatwoot)
   await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id)
   return json({ ok: true })
 }

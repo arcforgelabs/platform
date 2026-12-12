@@ -38,6 +38,7 @@ export type RouteContext = {
   // empty: the resize routes answer 404 (routes/resizes.ts).
   resizeSizes?: string
   provisionInChatwoot?: boolean
+  syncStatusInChatwoot?: boolean
   // The person's own account pages (routes/me-account.ts): the public
   // issuer of the arcforge realm, and the Worker secret its cookie key is
   // derived from. Absent: those routes answer 404.

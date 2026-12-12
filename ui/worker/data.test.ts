@@ -60,7 +60,7 @@ export function code(text: string): string {
 function find(pattern: RegExp, skip: (rel: string) => boolean) {
   const found: string[] = []
   for (const file of sources(root)) {
-    const rel = path.relative(root, file)
+    const rel = path.relative(root, file).split(path.sep).join('/')
     if (skip(rel)) continue
     code(readFileSync(file, 'utf8'))
       .split('\n')

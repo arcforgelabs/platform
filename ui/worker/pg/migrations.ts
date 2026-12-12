@@ -230,4 +230,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_provision TO console_sy
 GRANT INSERT (ticket_id, ticket_ref, check_at) ON support_chatwoot_provision TO console_app;
 `,
   },
+  {
+    version: 10,
+    d1: ['0034'],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_revision TEXT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_check_at BIGINT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease TEXT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease_until BIGINT;
+CREATE INDEX support_tickets_chatwoot_status_ready
+  ON support_tickets (chatwoot_status_check_at)
+  WHERE chatwoot_status_revision IS NOT NULL;
+
+ALTER TABLE support_chatwoot_links ADD COLUMN remote_status_updated_at DOUBLE PRECISION;
+UPDATE support_chatwoot_links SET remote_status_updated_at = remote_updated_at;
+`,
+  },
 ]

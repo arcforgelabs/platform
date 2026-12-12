@@ -96,10 +96,18 @@ export async function handleConnectorTickets(
   db: ConsoleDb,
   box: string,
   claws: KVNamespace,
-  provisionInChatwoot = false
+  provisionInChatwoot = false,
+  syncStatusInChatwoot = false
 ): Promise<Response> {
   try {
-    return await route(request, db, box, claws, provisionInChatwoot)
+    return await route(
+      request,
+      db,
+      box,
+      claws,
+      provisionInChatwoot,
+      syncStatusInChatwoot
+    )
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status)
     throw e
@@ -111,7 +119,8 @@ async function route(
   db: ConsoleDb,
   self: string,
   claws: KVNamespace,
-  provisionInChatwoot: boolean
+  provisionInChatwoot: boolean,
+  syncStatusInChatwoot: boolean
 ): Promise<Response> {
   const url = new URL(request.url)
   const m = PATH.exec(url.pathname)
@@ -193,6 +202,7 @@ async function route(
       originSession: await availableOrigin(db, v.originSession),
       body: text(v.body, BODY_MAX, 'a reply'),
       state: 'open',
+      syncStatusInChatwoot,
     })
     return json({ ok: true }, 201)
   }
@@ -201,7 +211,7 @@ async function route(
   const v = await body(request, ['state'])
   if (v.state !== 'open' && v.state !== 'closed')
     throw new HttpError(400, 'An agent can close or open a ticket again.')
-  await setState(db, ticket.id, v.state)
+  await setState(db, ticket.id, v.state, undefined, syncStatusInChatwoot)
   await log(`support.${v.state}`, ticket.id)
   return json({ ok: true })
 }

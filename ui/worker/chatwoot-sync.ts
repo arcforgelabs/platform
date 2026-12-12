@@ -17,6 +17,10 @@ import {
   restoreProvisionedConversation,
   type ChatwootProvisionEnv,
 } from './chatwoot-provision'
+import {
+  chatwootStatusConfigured,
+  processChatwootStatus,
+} from './chatwoot-status'
 import type { ChatwootSyncHint } from './chatwoot-webhook'
 import type { ConsoleDb } from './db'
 
@@ -94,12 +98,21 @@ async function applySnapshot(
     db
       .prepare(
         `
+        UPDATE support_tickets SET updated_at = updated_at
+         WHERE id = ? AND ${hasLease}
+      `
+      )
+      .bind(link.ticket_id, ...leaseArgs),
+    db
+      .prepare(
+        `
       UPDATE support_tickets SET state = ?, updated_at = ?
        WHERE id = ? AND updated_at = ? AND (state <> ? OR updated_at < ?)
+         AND chatwoot_status_revision IS NULL
          AND EXISTS (
            SELECT 1 FROM support_chatwoot_links
             WHERE ticket_id = ?
-              AND (remote_updated_at IS NULL OR remote_updated_at < ?)
+              AND (remote_status_updated_at IS NULL OR remote_status_updated_at <= ?)
          )
          AND ${hasLease}
     `
@@ -113,6 +126,26 @@ async function applySnapshot(
         lastPublicMessageAt,
         link.ticket_id,
         snapshot.updatedAt,
+        ...leaseArgs
+      ),
+    db
+      .prepare(
+        `
+        UPDATE support_chatwoot_links SET remote_status_updated_at = ?
+         WHERE ticket_id = ? AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+           AND EXISTS (
+             SELECT 1 FROM support_tickets WHERE id = ? AND updated_at IN (?, ?)
+               AND chatwoot_status_revision IS NULL
+           ) AND ${hasLease}
+      `
+      )
+      .bind(
+        snapshot.updatedAt,
+        link.ticket_id,
+        snapshot.updatedAt,
+        link.ticket_id,
+        link.ticket_updated_at,
+        now,
         ...leaseArgs
       ),
     db
@@ -239,6 +272,9 @@ export async function flushChatwootInbound(
       ? processChatwootDelivery(db, reader, scope.accountId, platformInbox)
       : undefined,
     provision ? processChatwootProvision(db, reader, provision) : undefined,
+    chatwootStatusConfigured(env)
+      ? processChatwootStatus(db, reader, scope, platformInbox)
+      : undefined,
   ])
   for (const result of outcomes)
     if (result.status === 'rejected') throw result.reason

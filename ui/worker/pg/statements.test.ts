@@ -52,14 +52,15 @@ beforeAll(async () => {
 
 it('prepares every console statement on Postgres', async () => {
   const failures: string[] = []
-  const dynamic: string[] = []
+  const dynamic: Record<string, number> = {}
   let checked = 0
   for (const file of sources(root)) {
     const text = readFileSync(file, 'utf8')
+    const relativeFile = path.relative(root, file).split(path.sep).join('/')
     for (const { sql, at } of statements(text)) {
-      const where = `${path.relative(root, file)}:${text.slice(0, at).split('\n').length}`
+      const where = `${relativeFile}:${text.slice(0, at).split('\n').length}`
       if (sql === null) {
-        dynamic.push(where)
+        dynamic[relativeFile] = (dynamic[relativeFile] ?? 0) + 1
         continue
       }
       checked++
@@ -79,6 +80,13 @@ it('prepares every console statement on Postgres', async () => {
   }
   expect(failures).toEqual([])
   expect(checked).toBeGreaterThan(100)
-  // Statements built with ${...}: proven by the worker-pg tests instead.
-  expect(dynamic.length).toBeLessThan(10)
+  // These statements are exercised by the feature suites in worker-pg.
+  // Track them by file so a new dynamic statement requires an explicit review.
+  expect(dynamic).toEqual({
+    'agent-appearance.ts': 2,
+    'chatwoot-status.ts': 4,
+    'chatwoot-sync.ts': 7,
+    'routes/box-build-requests.ts': 4,
+    'support-tickets.ts': 4,
+  })
 }, 60000)

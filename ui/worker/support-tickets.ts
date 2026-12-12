@@ -391,6 +391,7 @@ export async function reply(
     body: string
     originSession?: TicketSessionOrigin
     state: TicketState
+    syncStatusInChatwoot?: boolean
   },
   now = Date.now()
 ): Promise<void> {
@@ -405,11 +406,13 @@ export async function reply(
     )
   await db.batch([
     insertMessage(db, ticket.id, input, now),
-    db
-      .prepare(
-        'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
-      )
-      .bind(input.state, now, ticket.id),
+    ticketStateWrite(
+      db,
+      ticket.id,
+      input.state,
+      now,
+      input.syncStatusInChatwoot
+    ),
   ])
 }
 
@@ -417,14 +420,34 @@ export async function setState(
   db: ConsoleDb,
   id: string,
   state: TicketState,
-  now = Date.now()
+  now = Date.now(),
+  syncStatusInChatwoot = false
 ): Promise<void> {
-  await db
-    .prepare(
-      'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
-    )
-    .bind(state, now, id)
-    .run()
+  await ticketStateWrite(db, id, state, now, syncStatusInChatwoot).run()
+}
+
+function ticketStateWrite(
+  db: ConsoleDb,
+  id: string,
+  state: TicketState,
+  now: number,
+  syncStatusInChatwoot = false
+) {
+  return syncStatusInChatwoot
+    ? db
+        .prepare(
+          `
+        UPDATE support_tickets SET state = ?, updated_at = ?,
+          chatwoot_status_revision = ?, chatwoot_status_check_at = ?
+        WHERE id = ?
+      `
+        )
+        .bind(state, now, crypto.randomUUID(), now, id)
+    : db
+        .prepare(
+          'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
+        )
+        .bind(state, now, id)
 }
 
 // Sets the box the ticket is for (null: the whole account).
