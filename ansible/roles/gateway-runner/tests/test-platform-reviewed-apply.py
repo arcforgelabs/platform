@@ -29,7 +29,7 @@ for _name, _value in _key_dates_tests.items():
     if isinstance(_value, type) and issubclass(_value, unittest.TestCase):
         globals()["KeyDates" + _name] = _value
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "chatwoot-host", "tailscale", "website", "edge-rules", "github", "customers")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "chatwoot-host", "sure-host", "tailscale", "website", "edge-rules", "github", "customers")
 
 
 def load(name, path):
@@ -923,17 +923,17 @@ class VultrIdentitiesExact(unittest.TestCase):
 
     def applied(self, first):
         with patch.object(ra.subprocess, "run", side_effect=self.boundary([first, plan()])):
-            code = ra.run(VI, (8, 1), "/unused")
+            code = ra.run(VI, (4, 0), "/unused")
         return code, [c[0] for c in self.calls]
 
-    def test_the_reviewed_list_applies_with_or_without_the_console_grant(self):
-        held = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
-        registry_only = fix(user_update("customers", held + ["registry"], held))
-        both = fix(user_update("customers", held[:-1] + ["registry"], held))
-        for first in (plan(*CREATES, CUSTOMERS), plan(*CREATES), plan(*CREATES, registry_only), plan(*CREATES, both)):
-            self.calls = []
-            with self.subTest(customers_row="customers" in json.dumps(first)):
-                self.assertEqual(self.applied(first), (0, ["init", "plan", "show", "apply", "plan", "show"]))
+    def test_the_reviewed_list_applies_only_the_two_sure_users(self):
+        self.assertEqual(
+            {item["address"] for item in CREATES},
+            {f'{kind}["{user}"]'
+             for user in ("sure-host", "sure-host-read")
+             for kind in ("vultr_user.service", "random_password.user")},
+        )
+        self.assertEqual(self.applied(plan(*CREATES)), (0, ["init", "plan", "show", "apply", "plan", "show"]))
 
     def test_anything_off_the_list_never_applies(self):
         other_acl = fix(user_update("customers", ["provisioning"], ["provisioning", "firewall", "dns"]))
@@ -943,8 +943,9 @@ class VultrIdentitiesExact(unittest.TestCase):
         renamed = fix(user_update("customers", ["provisioning"], ["provisioning", "firewall"], name="svc-other"))
         wazuh = fix(user_update("wazuh-host", ["provisioning"], ["provisioning", "firewall"]))
         bad = [
-            plan(*CREATES[:-1], row('vultr_user.service["other"]', ["create"]), CUSTOMERS),  # an unlisted user
-            plan(*CREATES[:-1], CUSTOMERS),  # a listed user missing
+            plan(*CREATES[:-1], row('vultr_user.service["other"]', ["create"])),  # an unlisted user
+            plan(*CREATES[:-1]),  # a listed user missing
+            plan(*CREATES, CUSTOMERS),  # an unrelated ACL change
             plan(*CREATES, other_acl), plan(*CREATES, removes), plan(*CREATES, removes_more), plan(*CREATES, renamed),
             plan(*CREATES, wazuh), plan(*CREATES[1:], wazuh),
             plan(*CREATES, row('vultr_user.service["customers"]', ["delete", "create"], type="vultr_user")),
@@ -953,7 +954,7 @@ class VultrIdentitiesExact(unittest.TestCase):
             self.calls = []
             with self.subTest(plan=first), patch.object(ra.subprocess, "run", side_effect=self.boundary([first])), \
                     self.assertRaises(ra.Refused):
-                ra.run(VI, (8, 1), "/unused")
+                ra.run(VI, (4, 0), "/unused")
             self.assertNotIn("apply", [c[0] for c in self.calls])
 
     def test_the_lines_name_addresses_and_acl_names_only(self):
@@ -961,10 +962,9 @@ class VultrIdentitiesExact(unittest.TestCase):
         from contextlib import redirect_stderr
         err = io.StringIO()
         with redirect_stderr(err):
-            self.applied(plan(*CREATES, CUSTOMERS))
+            self.applied(plan(*CREATES))
         text = err.getvalue()
-        self.assertIn('reviewed: update: vultr_user.service["customers"] acl +firewall --', text)
-        self.assertIn('reviewed: create: vultr_user.service["ci-runner"]', text)
+        self.assertIn('reviewed: create: vultr_user.service["sure-host"]', text)
         self.assertNotIn("svc-customers", text)
 
     def test_other_stacks_keep_counts_only(self):

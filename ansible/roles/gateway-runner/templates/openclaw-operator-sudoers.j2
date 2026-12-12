@@ -15,7 +15,7 @@ roboforge-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platf
 {# RoboForge gets c235hc through installed hardware-gated owners, never the unrelated team host. #}
 {% filter replace('arc-operator ALL=', platform_cert_operator.account ~ ' ALL=') %}
 # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|box-images|chatwoot-host|sure-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
 # Bounded apply at the journal's exact counts, no delete (#1118); never platform-tofu itself.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^retire-state [0-9a-f]{40}$
 # #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
@@ -51,9 +51,9 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^warp 
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^warp-session [0-9a-f]{40}$
 # #822: the account's seat expiry (one month with no sign-in), one setting, read back with every other field unchanged.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^seat-expiry [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|sure-host|tailscale|website|edge-rules|customers|github) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # One touch for a sitting (30 minutes at most; #1299, #1306 step 1): the key entries or -, the order's digest or -, the YubiKey wires.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(-|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)){0,7}) (-|[0-9a-f]{64})( [A-Za-z0-9][A-Za-z0-9_-]{3,255}[A-Za-z0-9_-]{0,144}){0,16}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(-|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|stack-keys-sure-host|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|stack-keys-sure-host|clawrouter-rotate-admin-token)){0,7}) (-|[0-9a-f]{64})( [A-Za-z0-9][A-Za-z0-9_-]{3,255}[A-Za-z0-9_-]{0,144}){0,16}$
 # #1676: the window's phase, and a close of the one window that this process runs.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^--status$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^--close [1-9][0-9]{0,6}$
@@ -62,7 +62,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^--close [
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^retire-read-key retire [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^retire-read-key-resend retire [0-9a-f]{40}$
 {% endif %}
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (chatwoot-host|sure-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}$
 # ClawRouter (#1287): the read-only snapshot before an upgrade, the attended admin token rotation,
 # template refresh and the legacy c0test probe. The retired key-creation grant is removed.
 arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token|refresh-boxes|probe c0test)$
@@ -94,7 +94,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^staff-statu
 # #1166: stock set-up email for one managed staff email on stdin; the owner refuses any other email.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^staff-invite [0-9a-f]{40}$
 # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao, check-and-set 0.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^console-handoff [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(console-handoff|sure-activate) [0-9a-f]{40}$
 # #1212 step 2: the Access groups of the console's admin route on the two tofu/keycloak-host Cloudflare keys.
 # #1842: customers-key-scopes, Zero Trust Read and Write on the two tofu/customers Cloudflare keys (WARP).
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke) [0-9a-f]{40}$
@@ -111,7 +111,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(sta
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key) [0-9a-f]{40}$
 # The console copy's restore test or restore of one named copy (#1918).
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(pg-restore-test|pg-restore) [0-9]{8}T[0-9]{6}Z [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) [0-9a-f]{40}$
 # Stage 7 backup key of one box: the box ID only, then the SHA.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^backup-key [bc][0-9a-hjkmnp-tv-z]{5} [0-9a-f]{40}$
 # Console-made keys of the order: one key on the job's input for one fixed

@@ -43,6 +43,7 @@ STACKS = tuple("tofu/" + s for s in (
     "arc-a2a",
     "box-images",
     "chatwoot-host",
+    "sure-host",
     "ci-runner",
     "clawrouter-access",
     "clawrouter-router",

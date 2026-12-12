@@ -106,6 +106,18 @@ variable "identities" {
       env_file = "apply/chatwoot-host.env"
       env_name = "VULTR_API_KEY"
     }
+    sure-host-read = {
+      purpose  = "tofu/sure-host plan: read sure-1"
+      acl      = ["subscriptions_view"]
+      env_file = "plan/sure-host.env"
+      env_name = "VULTR_API_KEY"
+    }
+    sure-host = {
+      purpose  = "tofu/sure-host apply: sure-1 and its firewall"
+      acl      = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
+      env_file = "apply/sure-host.env"
+      env_name = "VULTR_API_KEY"
+    }
   }
 
   validation {

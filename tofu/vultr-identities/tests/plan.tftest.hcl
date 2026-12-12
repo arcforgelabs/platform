@@ -19,8 +19,8 @@ run "three_service_users" {
   command = apply
 
   assert {
-    condition     = length(vultr_user.service) == 10
-    error_message = "estate-read, work-gateway, wazuh-host, testbox, customers-read, customers, ci-runner-read, ci-runner, chatwoot-host-read and chatwoot-host each get a user."
+      condition     = length(vultr_user.service) == 12 && contains(keys(vultr_user.service), "sure-host-read") && contains(keys(vultr_user.service), "sure-host")
+      error_message = "Each of the twelve registered Vultr identities gets a service user, including separate Sure plan and apply users."
   }
 
   assert {
