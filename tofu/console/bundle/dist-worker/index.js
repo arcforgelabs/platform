@@ -739,8 +739,8 @@ async function fetchJwks(url, headers2, signal, fetchImpl = fetch) {
 }
 __name(fetchJwks, "fetchJwks");
 var jwksCache = /* @__PURE__ */ Symbol();
-function isFreshFor(timestamp, duration) {
-  return Number.isFinite(timestamp) && Date.now() < timestamp + duration;
+function isFreshFor(timestamp2, duration) {
+  return Number.isFinite(timestamp2) && Date.now() < timestamp2 + duration;
 }
 __name(isFreshFor, "isFreshFor");
 function validateDuration(value, fallback, option) {
@@ -1674,6 +1674,1783 @@ var handleCancelFeedback = /* @__PURE__ */ __name(async (request, ctx) => {
   });
 }, "handleCancelFeedback");
 
+// worker/support-desk.ts
+var SUPPORT_DESK_PAGE = "/desk-panel";
+function deskOrigin(env) {
+  const value = env.CHATWOOT_URL ?? "";
+  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
+}
+__name(deskOrigin, "deskOrigin");
+async function supportChat(env, uid2) {
+  const url = deskOrigin(env);
+  const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
+  const key = env.CHATWOOT_IDENTITY_KEY ?? "";
+  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key || !uid2) return null;
+  return {
+    url,
+    websiteToken: token,
+    identifier: uid2,
+    identifierHash: await hmac2(key, uid2)
+  };
+}
+__name(supportChat, "supportChat");
+async function hmac2(key, text6) {
+  const enc3 = new TextEncoder();
+  const k = await crypto.subtle.importKey(
+    "raw",
+    enc3.encode(key),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
+  return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+}
+__name(hmac2, "hmac");
+function withDesk(csp, origin) {
+  if (!origin) return csp;
+  return csp.replace("script-src 'self'", `script-src 'self' ${origin}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin} `);
+}
+__name(withDesk, "withDesk");
+function framedByDesk(csp, origin) {
+  return csp.replace("frame-ancestors 'none'", `frame-ancestors ${origin}`);
+}
+__name(framedByDesk, "framedByDesk");
+
+// worker/chatwoot-api.ts
+var PLATFORM_SOURCE = /^arcforge-message:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var PLATFORM_TICKET = /^arcforge-ticket:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var PLATFORM_CONTACT = /^arcforge-[a-f0-9]{64}$/;
+var ChatwootApiError = class extends Error {
+  constructor(status2, message2) {
+    super(message2);
+    this.status = status2;
+  }
+  status;
+  static {
+    __name(this, "ChatwootApiError");
+  }
+};
+var ChatwootRateLimit = class extends ChatwootApiError {
+  constructor(retryAt2) {
+    super(429, "Chatwoot rate limit");
+    this.retryAt = retryAt2;
+  }
+  retryAt;
+  static {
+    __name(this, "ChatwootRateLimit");
+  }
+};
+function retryAt(header) {
+  if (!header) return;
+  const time3 = /^\d+$/.test(header) ? Date.now() + Number(header) * 1e3 : Date.parse(header);
+  return Number.isSafeInteger(time3) ? time3 : void 0;
+}
+__name(retryAt, "retryAt");
+var STATES = /* @__PURE__ */ new Map([
+  ["open", "open"],
+  ["pending", "waiting"],
+  ["snoozed", "waiting"],
+  ["resolved", "closed"]
+]);
+var DESK_STATE = {
+  open: "open",
+  waiting: "pending",
+  closed: "resolved"
+};
+function object(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new ChatwootApiError(502, "invalid Chatwoot response");
+  return value;
+}
+__name(object, "object");
+function positiveId(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+__name(positiveId, "positiveId");
+function timestamp(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+__name(timestamp, "timestamp");
+function chatwootExternalChannel(channel) {
+  if (channel === "Channel::Email") return "email";
+  if (channel === "Channel::TwilioSms" || channel === "Channel::Sms")
+    return "sms";
+}
+__name(chatwootExternalChannel, "chatwootExternalChannel");
+function textMessage(row, privateNote = false) {
+  if (row.private !== privateNote || row.status === "failed") return void 0;
+  const { id: id2, content, content_type, created_at, message_type } = row;
+  const direction = message_type === 0 ? "incoming" : message_type === 1 ? "outgoing" : null;
+  const deleted = row.content_attributes && object(row.content_attributes).deleted === true;
+  if (deleted || !direction || !positiveId(id2) || !timestamp(created_at) || typeof content !== "string" || !content.trim() || content_type !== "text" && content_type !== "incoming_email")
+    return void 0;
+  const sourceId = row.source_id;
+  const platformSource = typeof sourceId === "string" && PLATFORM_SOURCE.test(sourceId);
+  if (privateNote && (!platformSource || direction !== "outgoing"))
+    return void 0;
+  return {
+    id: id2,
+    direction,
+    text: content,
+    createdAt: created_at,
+    ...platformSource ? { sourceId } : {}
+  };
+}
+__name(textMessage, "textMessage");
+function createChatwootReader(config, fetchImpl = fetch) {
+  const origin = deskOrigin({ CHATWOOT_URL: config.origin });
+  if (!origin || !config.token || !positiveId(config.accountId))
+    throw new ChatwootApiError(503, "Chatwoot bridge is not configured");
+  const base = new URL(origin);
+  const accountPath = `/api/v1/accounts/${config.accountId}`;
+  function conversationPath(ref) {
+    if (ref.accountId !== config.accountId || ref.inboxId !== void 0 && !config.inboxIds.has(ref.inboxId) || !positiveId(ref.conversationId))
+      throw new ChatwootApiError(400, "invalid Chatwoot conversation reference");
+    return `${accountPath}/conversations/${ref.conversationId}`;
+  }
+  __name(conversationPath, "conversationPath");
+  async function request(path, body8) {
+    const response = await fetchImpl(new URL(path, base), {
+      method: body8 === void 0 ? "GET" : "POST",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${config.token}`,
+        ...body8 === void 0 ? {} : { "Content-Type": "application/json" }
+      },
+      body: body8 === void 0 ? void 0 : JSON.stringify(body8),
+      redirect: "error",
+      signal: AbortSignal.timeout(15e3)
+    });
+    if (response.status === 429)
+      throw new ChatwootRateLimit(retryAt(response.headers.get("retry-after")));
+    if (!response.ok)
+      throw new ChatwootApiError(response.status, "Chatwoot request failed");
+    return object(await response.json());
+  }
+  __name(request, "request");
+  async function findContact(identifier) {
+    const query2 = new URLSearchParams({
+      q: identifier,
+      include_contact_inboxes: "false"
+    });
+    const result = await request(`${accountPath}/contacts/search?${query2}`);
+    if (!Array.isArray(result.payload))
+      throw new ChatwootApiError(502, "invalid Chatwoot contacts response");
+    const contacts = result.payload.map(object).filter((contact) => contact.identifier === identifier);
+    if (contacts.length > 1 || object(result.meta ?? {}).has_more === true)
+      throw new ChatwootApiError(409, "ambiguous Chatwoot contact");
+    const [match] = contacts;
+    if (!match) return void 0;
+    return verifyContact(match, identifier);
+  }
+  __name(findContact, "findContact");
+  function verifyContact(contact, identifier) {
+    if (!positiveId(contact.id) || contact.identifier !== identifier || contact.blocked === true || contact.account_id !== void 0 && contact.account_id !== config.accountId)
+      throw new ChatwootApiError(409, "unexpected Chatwoot contact");
+    return contact.id;
+  }
+  __name(verifyContact, "verifyContact");
+  function verifyConversationRequest(input2) {
+    if (!config.inboxIds.has(input2.inboxId) || !positiveId(input2.contactId) || !PLATFORM_CONTACT.test(input2.identifier) || !PLATFORM_TICKET.test(input2.reference))
+      throw new ChatwootApiError(400, "invalid Platform conversation reference");
+  }
+  __name(verifyConversationRequest, "verifyConversationRequest");
+  function verifyProvisionedConversation(row, input2) {
+    const meta = object(row.meta);
+    const contact = object(meta.sender);
+    if (row.account_id !== config.accountId || row.inbox_id !== input2.inboxId || !positiveId(row.id) || contact.id !== input2.contactId || contact.identifier !== input2.identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || object(row.additional_attributes).arcforge_ticket_ref !== input2.reference)
+      throw new ChatwootApiError(
+        409,
+        "Chatwoot did not confirm the Platform ticket identity"
+      );
+    return {
+      accountId: config.accountId,
+      inboxId: input2.inboxId,
+      conversationId: row.id,
+      contactId: input2.contactId
+    };
+  }
+  __name(verifyProvisionedConversation, "verifyProvisionedConversation");
+  const reader = {
+    async conversation(ref) {
+      const payload = await request(conversationPath(ref));
+      const state = typeof payload.status === "string" ? STATES.get(payload.status) : void 0;
+      if (ref.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config.inboxIds.has(payload.inbox_id)))
+        throw new ChatwootApiError(404, "Chatwoot inbox is outside the bridge");
+      if (payload.id !== ref.conversationId || payload.account_id !== ref.accountId || !positiveId(payload.inbox_id) || ref.inboxId !== void 0 && payload.inbox_id !== ref.inboxId || !state || !timestamp(payload.updated_at))
+        throw new ChatwootApiError(502, "unexpected Chatwoot conversation");
+      const meta = object(payload.meta);
+      const sender = object(meta.sender);
+      if (!positiveId(sender.id))
+        throw new ChatwootApiError(502, "Chatwoot conversation has no contact");
+      return {
+        inboxId: payload.inbox_id,
+        state,
+        updatedAt: payload.updated_at,
+        lastMessageAt: timestamp(payload.last_message_at) ? payload.last_message_at : null,
+        contactId: sender.id,
+        channel: typeof meta.channel === "string" ? meta.channel : null,
+        verifiedIdentifier: meta.hmac_verified === true && typeof sender.identifier === "string" && sender.identifier.length > 0 ? sender.identifier : null
+      };
+    },
+    async messages(ref, before, privateReceipts = false) {
+      if (before !== void 0 && !positiveId(before))
+        throw new ChatwootApiError(400, "invalid Chatwoot message cursor");
+      const query2 = before === void 0 ? "" : `?before=${before}`;
+      const page = await request(`${conversationPath(ref)}/messages${query2}`);
+      if (!Array.isArray(page.payload))
+        throw new ChatwootApiError(502, "invalid Chatwoot message page");
+      const messages2 = [];
+      let cursor = null;
+      for (const value of page.payload) {
+        const row = object(value);
+        if (!positiveId(row.id) || before !== void 0 && row.id >= before || row.inbox_id !== ref.inboxId || row.conversation_id !== ref.conversationId || row.account_id !== void 0 && row.account_id !== ref.accountId)
+          throw new ChatwootApiError(502, "unexpected Chatwoot message");
+        cursor = cursor === null ? row.id : Math.min(cursor, row.id);
+        const message2 = textMessage(row, privateReceipts);
+        if (message2) messages2.push(message2);
+      }
+      messages2.sort((a, b2) => a.id - b2.id);
+      return { messages: messages2, before: cursor };
+    }
+  };
+  return {
+    ...reader,
+    async requirePlatformInbox(inboxId) {
+      if (!config.inboxIds.has(inboxId))
+        throw new ChatwootApiError(400, "invalid Platform inbox");
+      const inbox = await request(`${accountPath}/inboxes/${inboxId}`);
+      if (inbox.id !== inboxId || inbox.channel_type !== "Channel::Api" || inbox.hmac_mandatory !== true)
+        throw new ChatwootApiError(
+          409,
+          "Platform inbox must require identity verification"
+        );
+    },
+    async getPlatformContact(identifier, name) {
+      if (!PLATFORM_CONTACT.test(identifier))
+        throw new ChatwootApiError(400, "invalid Platform contact identifier");
+      const existing = await findContact(identifier);
+      if (existing !== void 0) return existing;
+      try {
+        const created = await request(`${accountPath}/contacts`, {
+          identifier,
+          name
+        });
+        return verifyContact(
+          object(object(created.payload).contact),
+          identifier
+        );
+      } catch (error) {
+        const found = await findContact(identifier);
+        if (found !== void 0) return found;
+        throw error;
+      }
+    },
+    async createPlatformConversation(input2, identityKey, title, state, beforeSend) {
+      verifyConversationRequest(input2);
+      const identifierHash = await hmac2(identityKey, input2.identifier);
+      if (!await beforeSend()) return;
+      const conversation = await request(`${accountPath}/conversations`, {
+        inbox_id: input2.inboxId,
+        contact_id: input2.contactId,
+        identifier: input2.identifier,
+        identifier_hash: identifierHash,
+        source_id: input2.reference,
+        additional_attributes: {
+          arcforge_ticket_ref: input2.reference,
+          arcforge_ticket_title: title
+        },
+        status: DESK_STATE[state]
+      });
+      return verifyProvisionedConversation(conversation, input2);
+    },
+    async findPlatformConversation(input2) {
+      verifyConversationRequest(input2);
+      const result = await request(
+        `${accountPath}/contacts/${input2.contactId}/conversations`
+      );
+      if (!Array.isArray(result.payload))
+        throw new ChatwootApiError(
+          502,
+          "invalid Chatwoot contact conversations response"
+        );
+      const matches = result.payload.map(object).filter(
+        (row) => object(row.additional_attributes ?? {}).arcforge_ticket_ref === input2.reference
+      );
+      if (matches.length > 1)
+        throw new ChatwootApiError(409, "ambiguous Chatwoot conversation");
+      return matches[0] ? verifyProvisionedConversation(matches[0], input2) : void 0;
+    },
+    async provisionedReference(ref) {
+      const row = await request(conversationPath(ref));
+      const reference = object(
+        row.additional_attributes ?? {}
+      ).arcforge_ticket_ref;
+      if (typeof reference !== "string" || !PLATFORM_TICKET.test(reference))
+        return;
+      const contact = object(object(row.meta).sender);
+      if (!positiveId(contact.id) || typeof contact.identifier !== "string")
+        return;
+      const input2 = {
+        inboxId: ref.inboxId,
+        contactId: contact.id,
+        identifier: contact.identifier,
+        reference
+      };
+      verifyConversationRequest(input2);
+      const verified = verifyProvisionedConversation(row, input2);
+      if (verified.conversationId !== ref.conversationId)
+        throw new ChatwootApiError(
+          409,
+          "Chatwoot conversation reference changed"
+        );
+      return { ...verified, reference, identifier: contact.identifier };
+    },
+    async setPlatformStatus(link, state, beforeSend) {
+      const current2 = await reader.conversation(link);
+      if (current2.contactId !== link.contactId)
+        throw new ChatwootApiError(409, "Chatwoot contact changed");
+      if (current2.state === state) return current2;
+      if (!await beforeSend()) return;
+      await request(`${conversationPath(link)}/toggle_status`, {
+        status: DESK_STATE[state]
+      });
+      const confirmed = await reader.conversation(link);
+      if (confirmed.contactId !== link.contactId || confirmed.state !== state)
+        throw new ChatwootApiError(409, "Chatwoot status was not confirmed");
+      return confirmed;
+    },
+    async sendPlatformMessage(link, message2, beforeSend) {
+      if (!PLATFORM_SOURCE.test(message2.sourceId) || !message2.text.trim())
+        throw new ChatwootApiError(400, "invalid Platform support message");
+      const conversation = await reader.conversation(link);
+      if (conversation.contactId !== link.contactId)
+        throw new ChatwootApiError(409, "Chatwoot contact changed");
+      const privateNote = message2.noteChannel !== void 0;
+      if (privateNote ? message2.direction !== "outgoing" || chatwootExternalChannel(conversation.channel) !== message2.noteChannel : conversation.channel !== "Channel::Api")
+        throw new ChatwootApiError(
+          409,
+          "Platform message does not match the connected inbox"
+        );
+      if (beforeSend && !await beforeSend())
+        throw new ChatwootApiError(409, "Platform message is already claimed");
+      const result = await request(`${conversationPath(link)}/messages`, {
+        content: message2.text,
+        content_type: "text",
+        message_type: message2.direction,
+        private: privateNote,
+        source_id: message2.sourceId
+      });
+      const posted = textMessage(result, privateNote);
+      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || posted?.direction !== message2.direction)
+        throw new ChatwootApiError(502, "unexpected Chatwoot message receipt");
+      return posted.id;
+    }
+  };
+}
+__name(createChatwootReader, "createChatwootReader");
+function findPlatformMessage(snapshot, message2) {
+  const matchingSource = snapshot.messages.filter(
+    (row) => row.sourceId === message2.sourceId
+  );
+  if (matchingSource.length === 0) return void 0;
+  const [existing] = matchingSource;
+  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || existing.text !== message2.text)
+    throw new ChatwootApiError(409, "ambiguous Chatwoot message receipt");
+  return existing.id;
+}
+__name(findPlatformMessage, "findPlatformMessage");
+async function readLinkedChatwootConversation(reader, link) {
+  return readConversationMessages(reader, link, false);
+}
+__name(readLinkedChatwootConversation, "readLinkedChatwootConversation");
+async function recoverPlatformMessage(reader, link, message2) {
+  const snapshot = await readConversationMessages(
+    reader,
+    link,
+    message2.noteChannel !== void 0
+  );
+  if (message2.noteChannel && chatwootExternalChannel(snapshot.channel) !== message2.noteChannel)
+    throw new ChatwootApiError(409, "Chatwoot channel changed");
+  return findPlatformMessage(snapshot, message2);
+}
+__name(recoverPlatformMessage, "recoverPlatformMessage");
+async function readConversationMessages(reader, link, privateReceipts) {
+  const current2 = await reader.conversation(link);
+  if (current2.contactId !== link.contactId)
+    throw new ChatwootApiError(409, "Chatwoot contact changed");
+  const messages2 = /* @__PURE__ */ new Map();
+  let before;
+  while (true) {
+    const page = await reader.messages(link, before, privateReceipts);
+    for (const message2 of page.messages) messages2.set(message2.id, message2);
+    if (page.before === null) {
+      const latest3 = await reader.conversation(link);
+      if (latest3.updatedAt !== current2.updatedAt || latest3.lastMessageAt !== current2.lastMessageAt || latest3.state !== current2.state || latest3.contactId !== current2.contactId || latest3.channel !== current2.channel || latest3.verifiedIdentifier !== current2.verifiedIdentifier)
+        throw new ChatwootApiError(
+          409,
+          "Chatwoot conversation changed during reconciliation"
+        );
+      return {
+        ...latest3,
+        messages: [...messages2.values()].sort((a, b2) => a.id - b2.id)
+      };
+    }
+    before = page.before;
+  }
+}
+__name(readConversationMessages, "readConversationMessages");
+
+// worker/chatwoot-webhook.ts
+var ChatwootWebhookError = class extends Error {
+  constructor(status2, message2) {
+    super(message2);
+    this.status = status2;
+  }
+  status;
+  static {
+    __name(this, "ChatwootWebhookError");
+  }
+};
+var CLOCK_SKEW_SECONDS = 300;
+var MAX_BODY_BYTES = 256 * 1024;
+var CONVERSATION_EVENTS = /* @__PURE__ */ new Set([
+  "conversation_created",
+  "conversation_status_changed"
+]);
+var encoder2 = new TextEncoder();
+async function readBody(request) {
+  if (!request.body) throw new ChatwootWebhookError(400, "missing webhook body");
+  const reader = request.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done: done2, value } = await reader.read();
+      if (done2) break;
+      length += value.byteLength;
+      if (length > MAX_BODY_BYTES) {
+        await reader.cancel();
+        throw new ChatwootWebhookError(413, "webhook body too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const body8 = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body8.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body8;
+}
+__name(readBody, "readBody");
+function record(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+}
+__name(record, "record");
+function id(value) {
+  const parsed = typeof value === "string" && /^[1-9][0-9]*$/.test(value) ? Number(value) : value;
+  return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : void 0;
+}
+__name(id, "id");
+function syncHint(payload, config) {
+  const event = record(payload);
+  if (!event || typeof event.event !== "string") return null;
+  const message2 = event.event === "message_created" || event.event === "message_updated";
+  if (!message2 && !CONVERSATION_EVENTS.has(event.event)) return null;
+  if (event.event === "message_created" && event.private !== false) return null;
+  const conversation = message2 ? record(event.conversation) : event;
+  if (!conversation) return null;
+  const account2 = id(record(event.account)?.id);
+  const conversationAccount = id(conversation.account_id);
+  const accountId = account2 ?? conversationAccount;
+  if (accountId !== config.accountId || conversationAccount !== void 0 && accountId !== conversationAccount)
+    return null;
+  const inbox = id(record(event.inbox)?.id);
+  const conversationInbox = id(conversation.inbox_id);
+  const inboxId = inbox ?? conversationInbox;
+  if (!inboxId || !config.inboxIds.has(inboxId) || conversationInbox !== void 0 && inboxId !== conversationInbox)
+    return null;
+  const conversationId = id(conversation.display_id ?? conversation.id);
+  return conversationId ? { accountId, inboxId, conversationId } : null;
+}
+__name(syncHint, "syncHint");
+async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now() / 1e3)) {
+  const timestamp2 = request.headers.get("X-Chatwoot-Timestamp") ?? "";
+  const signature = /^sha256=([a-f0-9]{64})$/.exec(
+    request.headers.get("X-Chatwoot-Signature") ?? ""
+  )?.[1];
+  if (!config.secret || !signature || !/^\d{10}$/.test(timestamp2) || Math.abs(now - Number(timestamp2)) > CLOCK_SKEW_SECONDS)
+    throw new ChatwootWebhookError(401, "invalid webhook signature");
+  const body8 = await readBody(request);
+  const prefix = encoder2.encode(`${timestamp2}.`);
+  const signed = new Uint8Array(prefix.length + body8.length);
+  signed.set(prefix);
+  signed.set(body8, prefix.length);
+  const supplied = Uint8Array.from(
+    signature.match(/../g),
+    (pair) => Number.parseInt(pair, 16)
+  );
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder2.encode(config.secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  if (!await crypto.subtle.verify("HMAC", key, supplied, signed))
+    throw new ChatwootWebhookError(401, "invalid webhook signature");
+  try {
+    const text6 = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: false
+    }).decode(body8);
+    return syncHint(JSON.parse(text6), config);
+  } catch {
+    throw new ChatwootWebhookError(400, "invalid webhook body");
+  }
+}
+__name(receiveChatwootWebhook, "receiveChatwootWebhook");
+
+// worker/chatwoot-inbound.ts
+var CHATWOOT_REVIEW_DELAY = 15 * 6e4;
+function referenceValues(ref) {
+  return [ref.accountId, ref.inboxId, ref.conversationId];
+}
+__name(referenceValues, "referenceValues");
+async function enqueueChatwootConversation(db, ref, now = Date.now()) {
+  await db.prepare(
+    `
+    INSERT INTO support_chatwoot_inbound (
+      account_id, inbox_id, conversation_id, revision, available_at
+    ) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+      revision = excluded.revision, available_at = excluded.available_at
+  `
+  ).bind(...referenceValues(ref), crypto.randomUUID(), now).run();
+}
+__name(enqueueChatwootConversation, "enqueueChatwootConversation");
+async function claimChatwootConversation(db, now = Date.now(), leaseMs = 12e4) {
+  const leaseToken = crypto.randomUUID();
+  const row = await db.prepare(
+    `
+    UPDATE support_chatwoot_inbound
+       SET lease_token = ?, lease_until = ?
+     WHERE (account_id, inbox_id, conversation_id) = (
+       SELECT account_id, inbox_id, conversation_id
+         FROM support_chatwoot_inbound
+        WHERE available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
+        ORDER BY available_at, account_id, inbox_id, conversation_id
+        LIMIT 1
+     )
+       AND available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
+    RETURNING account_id, inbox_id, conversation_id, revision
+  `
+  ).bind(leaseToken, now + leaseMs, now, now, now, now).first();
+  if (!row) return null;
+  return {
+    accountId: row.account_id,
+    inboxId: row.inbox_id,
+    conversationId: row.conversation_id,
+    revision: row.revision,
+    leaseToken
+  };
+}
+__name(claimChatwootConversation, "claimChatwootConversation");
+async function completeChatwootConversation(db, claim2) {
+  await db.batch([
+    db.prepare(
+      `
+      DELETE FROM support_chatwoot_inbound
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+         AND lease_token = ? AND revision = ?
+    `
+    ).bind(...referenceValues(claim2), claim2.leaseToken, claim2.revision),
+    db.prepare(
+      `
+      UPDATE support_chatwoot_inbound SET lease_token = NULL, lease_until = NULL
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+         AND lease_token = ?
+    `
+    ).bind(...referenceValues(claim2), claim2.leaseToken)
+  ]);
+}
+__name(completeChatwootConversation, "completeChatwootConversation");
+async function retryChatwootConversation(db, claim2, availableAt) {
+  await db.prepare(
+    `
+    UPDATE support_chatwoot_inbound
+       SET lease_token = NULL, lease_until = NULL,
+           available_at = CASE WHEN revision = ? THEN ? ELSE available_at END
+     WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+       AND lease_token = ?
+  `
+  ).bind(
+    claim2.revision,
+    availableAt,
+    ...referenceValues(claim2),
+    claim2.leaseToken
+  ).run();
+}
+__name(retryChatwootConversation, "retryChatwootConversation");
+function chatwootId(value) {
+  const id2 = Number(value);
+  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(id2) ? id2 : void 0;
+}
+__name(chatwootId, "chatwootId");
+function chatwootBridgeScope(env) {
+  const accountId = chatwootId(env.CHATWOOT_BRIDGE_ACCOUNT_ID ?? "");
+  const inboxIds = (env.CHATWOOT_BRIDGE_INBOX_IDS ?? "").split(",").map((id2) => chatwootId(id2.trim()));
+  return accountId && inboxIds.every((id2) => id2 !== void 0) ? { accountId, inboxIds: new Set(inboxIds) } : void 0;
+}
+__name(chatwootBridgeScope, "chatwootBridgeScope");
+async function handleChatwootInbound(request, env, db, now = Date.now()) {
+  const secret = env.CHATWOOT_WEBHOOK_SECRET;
+  const scope = chatwootBridgeScope(env);
+  if (!secret || !scope) return json({ error: "not found" }, 404);
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  try {
+    const reference = await receiveChatwootWebhook(
+      request,
+      { secret, ...scope },
+      Math.floor(now / 1e3)
+    );
+    if (reference) {
+      const queue = db();
+      if (!queue) return json({ error: "webhook temporarily unavailable" }, 503);
+      await enqueueChatwootConversation(queue, reference, now);
+    }
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    if (error instanceof ChatwootWebhookError)
+      return json({ error: error.message }, error.status);
+    throw error;
+  }
+}
+__name(handleChatwootInbound, "handleChatwootInbound");
+
+// worker/chatwoot-links.ts
+function referenceValues2(ref) {
+  return [ref.accountId, ref.inboxId, ref.conversationId];
+}
+__name(referenceValues2, "referenceValues");
+async function linkChatwootTicket(db, ref, ticket, verifiedContactId) {
+  if (!Number.isSafeInteger(verifiedContactId) || verifiedContactId < 1)
+    throw new Error("Verified Chatwoot contact required");
+  const [, signal] = await db.batch([
+    db.prepare(
+      `
+    INSERT INTO support_chatwoot_links
+      (ticket_id, account_id, inbox_id, conversation_id, contact_id)
+    SELECT id, ?, ?, ?, ? FROM support_tickets
+      WHERE id = ? AND account_id = ?
+    ON CONFLICT DO NOTHING
+  `
+    ).bind(
+      ...referenceValues2(ref),
+      verifiedContactId,
+      ticket.id,
+      ticket.account
+    ),
+    db.prepare(
+      `
+    INSERT INTO support_chatwoot_inbound
+      (account_id, inbox_id, conversation_id, revision, available_at)
+    SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
+      FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+     WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
+       AND l.contact_id = ? AND t.id = ? AND t.account_id = ?
+    ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+      revision = excluded.revision, available_at = excluded.available_at
+  `
+    ).bind(
+      crypto.randomUUID(),
+      Date.now(),
+      ...referenceValues2(ref),
+      verifiedContactId,
+      ticket.id,
+      ticket.account
+    )
+  ]);
+  if (signal?.meta.changes !== 1)
+    throw new Error("Chatwoot conversation cannot be linked to this ticket");
+}
+__name(linkChatwootTicket, "linkChatwootTicket");
+
+// worker/chatwoot-provision.ts
+var CHECK_DELAY = 6e4;
+function chatwootProvisionConfig(env) {
+  const scope = chatwootBridgeScope(env);
+  const inboxId = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
+  const identityKey = env.CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY;
+  return scope?.inboxIds.has(inboxId) && env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && identityKey ? { inboxId, identityKey } : void 0;
+}
+__name(chatwootProvisionConfig, "chatwootProvisionConfig");
+async function contactIdentifier(account2, openedBy) {
+  const input2 = new TextEncoder().encode(JSON.stringify([account2, openedBy]));
+  const digest2 = new Uint8Array(await crypto.subtle.digest("SHA-256", input2));
+  return "arcforge-" + Array.from(digest2, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+__name(contactIdentifier, "contactIdentifier");
+async function processChatwootProvision(db, reader, config, now = Date.now(), review) {
+  const reviewTicketId = review?.id ?? "";
+  const ticket = await db.prepare(
+    `
+    SELECT p.ticket_id, p.ticket_ref, p.contact_id, p.attempted_at, t.account_id,
+           t.opened_by, t.opened_name, t.title, t.state
+      FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+     WHERE ((? = '' AND p.check_at <= ?) OR
+            (p.ticket_id = ? AND p.attempted_at = ? AND p.attempted_at <= ?))
+       AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
+     ORDER BY p.check_at, p.ticket_id LIMIT 1
+  `
+  ).bind(
+    reviewTicketId,
+    now,
+    reviewTicketId,
+    review?.attemptedAt ?? 0,
+    now - CHATWOOT_REVIEW_DELAY
+  ).first();
+  if (!ticket) return "idle";
+  const ticketId = ticket.ticket_id;
+  let attempted = false;
+  async function defer() {
+    await db.prepare(
+      `
+      UPDATE support_chatwoot_provision SET check_at = ?
+       WHERE ticket_id = ? AND check_at < ?
+    `
+    ).bind(now + CHECK_DELAY, ticketId, now + CHECK_DELAY).run();
+  }
+  __name(defer, "defer");
+  try {
+    await reader.requirePlatformInbox(config.inboxId);
+    const identifier = await contactIdentifier(
+      ticket.account_id,
+      ticket.opened_by
+    );
+    const contactId = ticket.contact_id ?? await reader.getPlatformContact(identifier, ticket.opened_name);
+    const input2 = {
+      inboxId: config.inboxId,
+      contactId,
+      identifier,
+      reference: ticket.ticket_ref
+    };
+    let conversation = ticket.contact_id ? await reader.findPlatformConversation(input2) : void 0;
+    if (!conversation && reviewTicketId && ticket.attempted_at !== null) {
+      const reset2 = await db.prepare(
+        `
+        UPDATE support_chatwoot_provision SET attempted_at = NULL, check_at = ?
+         WHERE ticket_id = ? AND attempted_at = ?
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ?)
+      `
+      ).bind(now, ticketId, ticket.attempted_at, ticketId).run();
+      return reset2.meta.changes === 1 ? "queued" : "idle";
+    }
+    if (!conversation && ticket.attempted_at === null) {
+      conversation = await reader.createPlatformConversation(
+        input2,
+        config.identityKey,
+        ticket.title,
+        ticket.state,
+        async () => {
+          const result = await db.prepare(
+            `
+            UPDATE support_chatwoot_provision SET attempted_at = ?, contact_id = ?, check_at = ?
+             WHERE ticket_id = ? AND attempted_at IS NULL
+               AND check_at <= ?
+               AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = ?)
+          `
+          ).bind(
+            now,
+            contactId,
+            now + CHECK_DELAY,
+            ticket.ticket_id,
+            now,
+            ticket.ticket_id
+          ).run();
+          attempted = result.meta.changes === 1;
+          return attempted;
+        }
+      );
+    }
+    if (!conversation) {
+      await defer();
+      return "awaiting-receipt";
+    }
+    await linkChatwootTicket(
+      db,
+      conversation,
+      { id: ticket.ticket_id, account: ticket.account_id },
+      contactId
+    );
+    await db.prepare("DELETE FROM support_chatwoot_provision WHERE ticket_id = ?").bind(ticket.ticket_id).run();
+    return "linked";
+  } catch (error) {
+    if (attempted && error instanceof ChatwootRateLimit) {
+      await db.prepare(
+        `
+        UPDATE support_chatwoot_provision SET attempted_at = NULL, check_at = ?
+         WHERE ticket_id = ? AND attempted_at = ?
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ?)
+      `
+      ).bind(
+        Math.max(now + CHECK_DELAY, error.retryAt ?? 0),
+        ticketId,
+        now,
+        ticketId
+      ).run();
+      return "rate-limited";
+    }
+    await defer();
+    throw error;
+  }
+}
+__name(processChatwootProvision, "processChatwootProvision");
+async function restoreProvisionedConversation(db, reader, ref) {
+  const candidate = await reader.provisionedReference(ref);
+  if (!candidate) return false;
+  const ticket = await db.prepare(
+    `
+    SELECT p.ticket_id, t.account_id, t.opened_by
+      FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+     WHERE p.ticket_ref = ? AND p.contact_id = ?
+  `
+  ).bind(candidate.reference, candidate.contactId).first();
+  if (!ticket || candidate.identifier !== await contactIdentifier(ticket.account_id, ticket.opened_by))
+    return false;
+  await linkChatwootTicket(
+    db,
+    candidate,
+    { id: ticket.ticket_id, account: ticket.account_id },
+    candidate.contactId
+  );
+  await db.prepare("DELETE FROM support_chatwoot_provision WHERE ticket_id = ?").bind(ticket.ticket_id).run();
+  return true;
+}
+__name(restoreProvisionedConversation, "restoreProvisionedConversation");
+
+// worker/support-tickets.ts
+var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
+var STATES2 = ["open", "waiting", "closed"];
+var TITLE_MAX = 120;
+var BODY_MAX = 4e3;
+var OPEN_MAX = 50;
+var MESSAGES_MAX = 200;
+var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+function newTicketId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return "s" + [...bytes].map((b2) => ALPHABET[b2 % 32]).join("");
+}
+__name(newTicketId, "newTicketId");
+var COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
+function toTicket(r) {
+  return {
+    id: r.id,
+    account: r.account_id,
+    box: r.box_id,
+    originBox: r.origin_box,
+    title: r.title,
+    state: r.state,
+    openedBy: r.opened_by,
+    openedName: r.opened_name,
+    source: r.source,
+    created: new Date(r.created_at).toISOString(),
+    updated: new Date(r.updated_at).toISOString()
+  };
+}
+__name(toTicket, "toTicket");
+async function readBody2(request, keys, hint) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    throw new HttpError(400, hint);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
+    throw new HttpError(400, hint);
+  return value;
+}
+__name(readBody2, "readBody");
+function text(value, max, what) {
+  const v = typeof value === "string" ? value.trim() : "";
+  if (!v || v.length > max)
+    throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`);
+  return v;
+}
+__name(text, "text");
+var AGENT_ORIGIN = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/;
+var AGENT_SESSION_KEY = /^agent:([a-z0-9][a-z0-9_-]{0,63}):/;
+async function acceptsSessionOrigin(db) {
+  try {
+    await db.prepare(
+      "SELECT origin_session_key, origin_session_id, origin_session_revision FROM support_messages LIMIT 0"
+    ).all();
+    return true;
+  } catch (error) {
+    if (error instanceof Error && /(?:no such column: origin_session_(?:key|id|revision)|column "origin_session_(?:key|id|revision)" does not exist)/i.test(
+      error.message
+    ))
+      return false;
+    throw error;
+  }
+}
+__name(acceptsSessionOrigin, "acceptsSessionOrigin");
+function insertMessage(db, ticketId, input2, now) {
+  const { by, name, kind, body: body8, originSession } = input2;
+  if (kind === "agent" && originSession) {
+    return db.prepare(
+      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at, origin_session_key, origin_session_id, origin_session_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      ticketId,
+      by,
+      name,
+      kind,
+      body8,
+      now,
+      originSession.key,
+      originSession.id,
+      originSession.revision
+    );
+  }
+  return db.prepare(
+    "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(ticketId, by, name, kind, body8, now);
+}
+__name(insertMessage, "insertMessage");
+async function createTicket(db, input2, now = Date.now()) {
+  const open3 = await db.prepare(
+    "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
+  ).bind(input2.account).first();
+  if ((open3?.n ?? 0) >= OPEN_MAX)
+    throw new HttpError(
+      400,
+      `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
+    );
+  const id2 = newTicketId();
+  const source = input2.kind === "agent" ? "agent" : "console";
+  await db.batch([
+    db.prepare(
+      `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+    ).bind(
+      id2,
+      input2.account,
+      input2.box,
+      input2.originBox,
+      input2.title,
+      input2.by,
+      input2.name,
+      source,
+      now,
+      now
+    ),
+    insertMessage(db, id2, input2, now),
+    ...input2.provisionInChatwoot ? [
+      db.prepare(
+        "INSERT INTO support_chatwoot_provision (ticket_id, ticket_ref, check_at) VALUES (?, ?, ?)"
+      ).bind(id2, `arcforge-ticket:${crypto.randomUUID()}`, now)
+    ] : []
+  ]);
+  return toTicket({
+    id: id2,
+    account_id: input2.account,
+    box_id: input2.box,
+    origin_box: input2.originBox,
+    title: input2.title,
+    state: "open",
+    opened_by: input2.by,
+    opened_name: input2.name,
+    source,
+    created_at: now,
+    updated_at: now
+  });
+}
+__name(createTicket, "createTicket");
+async function listTickets(db, filter, limit = 200) {
+  const where = [];
+  const args = [];
+  if (filter.account) {
+    where.push("account_id = ?");
+    args.push(filter.account);
+  }
+  if (filter.by) {
+    where.push("opened_by = ?");
+    args.push(filter.by);
+  }
+  if (filter.state) {
+    where.push("state = ?");
+    args.push(filter.state);
+  }
+  const rows2 = await db.prepare(
+    `SELECT ${COLUMNS} FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
+  ).bind(...args, limit).all();
+  return rows2.results.map(toTicket);
+}
+__name(listTickets, "listTickets");
+async function getTicket(db, id2) {
+  if (!TICKET_ID.test(id2)) return null;
+  const row = await db.prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`).bind(id2).first();
+  return row ? toTicket(row) : null;
+}
+__name(getTicket, "getTicket");
+async function ticketMessages(db, id2, maySeeOrigin, sessionLink) {
+  return (await ticketMessagePage(db, id2, maySeeOrigin, sessionLink)).messages;
+}
+__name(ticketMessages, "ticketMessages");
+async function ticketMessagePage(db, id2, maySeeOrigin, sessionLink, before) {
+  const cursor = before !== void 0 && before !== null ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before) : null;
+  const at2 = cursor ? Number(cursor[1]) : Number.MAX_SAFE_INTEGER;
+  const messageId = cursor ? Number(cursor[2]) : Number.MAX_SAFE_INTEGER;
+  if (before != null && !cursor || !Number.isSafeInteger(messageId))
+    throw new HttpError(400, "This message page is unavailable.");
+  const includeSession = !!sessionLink && await acceptsSessionOrigin(db);
+  const rows2 = await db.prepare(
+    `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
+       FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
+       ORDER BY at DESC, id DESC LIMIT ?`
+  ).bind(id2, at2, messageId, MESSAGES_MAX + 1).all();
+  const page = rows2.results.slice(0, MESSAGES_MAX).reverse();
+  const oldest = page[0];
+  const messages2 = await Promise.all(
+    page.map(async (m) => {
+      const message2 = {
+        id: m.id,
+        author: m.author_name,
+        kind: m.author_kind,
+        body: m.body,
+        at: new Date(m.at).toISOString()
+      };
+      const origin = AGENT_ORIGIN.exec(m.author_uid)?.[1];
+      if (m.author_kind === "agent" && origin && maySeeOrigin) {
+        if (await maySeeOrigin(origin)) {
+          message2.originBox = origin;
+          if (m.origin_session_id && m.origin_session_revision && AGENT_SESSION_KEY.test(m.origin_session_key ?? ""))
+            message2.sessionLink = sessionLink?.(m.id);
+        } else message2.author = "OpenClaw";
+      }
+      return message2;
+    })
+  );
+  return {
+    messages: messages2,
+    ...oldest && rows2.results.length > MESSAGES_MAX ? { before: `${oldest.at}.${oldest.id}` } : {}
+  };
+}
+__name(ticketMessagePage, "ticketMessagePage");
+async function ticketMessageSession(db, ticket, messageId) {
+  if (!Number.isSafeInteger(messageId) || !await acceptsSessionOrigin(db))
+    return;
+  const row = await db.prepare(
+    "SELECT author_uid, origin_session_key, origin_session_id, origin_session_revision FROM support_messages WHERE ticket_id = ? AND id = ? AND author_kind = 'agent'"
+  ).bind(ticket, messageId).first();
+  if (!row?.origin_session_id || !row.origin_session_key || !row.origin_session_revision)
+    return;
+  const box3 = AGENT_ORIGIN.exec(row.author_uid)?.[1];
+  const agent2 = AGENT_SESSION_KEY.exec(row.origin_session_key)?.[1];
+  if (box3 && agent2)
+    return {
+      box: box3,
+      agent: agent2,
+      session: row.origin_session_id,
+      revision: row.origin_session_revision
+    };
+}
+__name(ticketMessageSession, "ticketMessageSession");
+async function reply(db, ticket, input2, now = Date.now()) {
+  const count = await db.prepare(
+    "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
+  ).bind(ticket.id).first();
+  if ((count?.n ?? 0) >= MESSAGES_MAX)
+    throw new HttpError(
+      400,
+      "This ticket is full. Open a new ticket and name this one."
+    );
+  await db.batch([
+    insertMessage(db, ticket.id, input2, now),
+    ticketStateWrite(
+      db,
+      ticket.id,
+      input2.state,
+      now,
+      input2.syncStatusInChatwoot
+    )
+  ]);
+}
+__name(reply, "reply");
+async function setState(db, id2, state, now = Date.now(), syncStatusInChatwoot = false) {
+  await ticketStateWrite(db, id2, state, now, syncStatusInChatwoot).run();
+}
+__name(setState, "setState");
+function ticketStateWrite(db, id2, state, now, syncStatusInChatwoot = false) {
+  return syncStatusInChatwoot ? db.prepare(
+    `
+        UPDATE support_tickets SET state = ?, updated_at = ?,
+          chatwoot_status_revision = ?, chatwoot_status_check_at = ?
+        WHERE id = ?
+      `
+  ).bind(state, now, crypto.randomUUID(), now, id2) : db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
+  ).bind(state, now, id2);
+}
+__name(ticketStateWrite, "ticketStateWrite");
+async function setBox(db, id2, box3, now = Date.now()) {
+  await db.prepare(
+    "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
+  ).bind(box3, now, id2).run();
+}
+__name(setBox, "setBox");
+
+// worker/chatwoot-claims.ts
+var CODE = /^[a-f0-9]{32}$/;
+var LIFETIME = 24 * 60 * 6e4;
+function chatwootClaimsConfig(env) {
+  const scope = chatwootBridgeScope(env);
+  const origin = env.CHATWOOT_BRIDGE_URL;
+  const token = env.CHATWOOT_BRIDGE_API_TOKEN;
+  if (!scope || !origin || !token || !env.CHATWOOT_WEBHOOK_SECRET) return;
+  return {
+    ...scope,
+    platformInboxId: Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID),
+    provision: chatwootProvisionConfig(env),
+    reader: createChatwootReader({ ...scope, origin, token })
+  };
+}
+__name(chatwootClaimsConfig, "chatwootClaimsConfig");
+function hex(bytes) {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    ""
+  );
+}
+__name(hex, "hex");
+async function digest(code) {
+  return hex(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code))
+    )
+  );
+}
+__name(digest, "digest");
+function unavailable() {
+  return new HttpError(
+    404,
+    "Support code is invalid, expired, or already used."
+  );
+}
+__name(unavailable, "unavailable");
+async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
+  const current2 = await reader.conversation(ref).catch((error) => {
+    if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
+      throw new HttpError(404, "Support conversation was not found.");
+    throw error;
+  });
+  const channel = chatwootExternalChannel(current2.channel);
+  if (!channel) throw new HttpError(400, "Pick an email or SMS conversation.");
+  const code = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const issued = await db.prepare(
+    `
+      INSERT INTO support_chatwoot_claims
+        (account_id, inbox_id, conversation_id, contact_id, channel, code_digest, expires_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM support_chatwoot_links WHERE account_id = ? AND conversation_id = ?
+       )
+      ON CONFLICT (account_id, conversation_id) DO UPDATE SET
+        inbox_id = excluded.inbox_id, contact_id = excluded.contact_id,
+        channel = excluded.channel, code_digest = excluded.code_digest, expires_at = excluded.expires_at
+      WHERE support_chatwoot_claims.claimed_ticket_id IS NULL
+    `
+  ).bind(
+    ref.accountId,
+    current2.inboxId,
+    ref.conversationId,
+    current2.contactId,
+    channel,
+    await digest(code),
+    now + LIFETIME,
+    ref.accountId,
+    ref.conversationId
+  ).run();
+  if (issued.meta.changes !== 1)
+    throw new HttpError(400, "This conversation is already linked.");
+  return { code, channel, expiresAt: now + LIFETIME };
+}
+__name(issueChatwootClaim, "issueChatwootClaim");
+async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
+  const code = input2.code.trim().toLowerCase();
+  if (!CODE.test(code)) throw unavailable();
+  const codeDigest = await digest(code);
+  const stored = await db.prepare(
+    `
+      SELECT account_id, inbox_id, conversation_id, contact_id, channel
+        FROM support_chatwoot_claims
+       WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
+    `
+  ).bind(codeDigest, now).first();
+  if (!stored) throw unavailable();
+  const ref = {
+    accountId: stored.account_id,
+    inboxId: stored.inbox_id,
+    conversationId: stored.conversation_id
+  };
+  const current2 = await reader.conversation(ref).catch((error) => {
+    if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
+      throw unavailable();
+    throw error;
+  });
+  if (current2.contactId !== stored.contact_id || chatwootExternalChannel(current2.channel) !== stored.channel)
+    throw unavailable();
+  const ticket = newTicketId();
+  const claimedAt = Math.max(now, Date.now());
+  const title = stored.channel === "email" ? "Email support request" : "SMS support request";
+  const [take] = await db.batch([
+    db.prepare(
+      `
+      UPDATE support_chatwoot_claims SET claimed_ticket_id = ?
+       WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM support_chatwoot_links
+            WHERE account_id = ? AND conversation_id = ?
+         )
+    `
+    ).bind(ticket, codeDigest, claimedAt, ref.accountId, ref.conversationId),
+    db.prepare(
+      `
+      INSERT INTO support_tickets
+        (id, account_id, title, state, opened_by, opened_name, source, created_at, updated_at)
+      SELECT ?, ?, ?, ?, ?, ?, 'console', ?, ?
+        FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
+    `
+    ).bind(
+      ticket,
+      input2.account,
+      title,
+      current2.state,
+      input2.uid,
+      input2.name,
+      claimedAt,
+      claimedAt,
+      codeDigest,
+      ticket
+    ),
+    db.prepare(
+      `
+      INSERT INTO support_chatwoot_links
+        (ticket_id, account_id, inbox_id, conversation_id, contact_id)
+      SELECT claimed_ticket_id, account_id, inbox_id, conversation_id, contact_id
+        FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
+    `
+    ).bind(codeDigest, ticket),
+    db.prepare(
+      `
+      INSERT INTO support_chatwoot_inbound
+        (account_id, inbox_id, conversation_id, revision, available_at)
+      SELECT account_id, inbox_id, conversation_id, ?, ? FROM support_chatwoot_claims
+       WHERE code_digest = ? AND claimed_ticket_id = ?
+      ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+        revision = excluded.revision, available_at = excluded.available_at
+    `
+    ).bind(crypto.randomUUID(), claimedAt, codeDigest, ticket)
+  ]);
+  if (take?.meta.changes !== 1) throw unavailable();
+  return { id: ticket };
+}
+__name(claimChatwootTicket, "claimChatwootTicket");
+
+// worker/chatwoot-status.ts
+var LEASE_DURATION = 12e4;
+var RETRY_DELAY = 6e4;
+function chatwootStatusConfigured(env) {
+  return Boolean(
+    env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && chatwootBridgeScope(env)
+  );
+}
+__name(chatwootStatusConfigured, "chatwootStatusConfigured");
+async function processChatwootStatus(db, reader, scope, platformInboxId, now = Date.now()) {
+  const lease = crypto.randomUUID();
+  const inboxes = [...scope.inboxIds];
+  const unleased = "(chatwoot_status_lease_until IS NULL OR chatwoot_status_lease_until <= ?)";
+  const claimed = await db.prepare(
+    `
+      UPDATE support_tickets
+         SET chatwoot_status_lease = ?, chatwoot_status_lease_until = ?
+       WHERE id = (
+         SELECT t.id FROM support_tickets t JOIN support_chatwoot_links l ON l.ticket_id = t.id
+          WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+            AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
+            AND ${unleased}
+            AND ((l.inbox_id <> ? AND NOT EXISTS (
+              SELECT 1 FROM support_chatwoot_claims c WHERE c.account_id = l.account_id
+                AND c.inbox_id = l.inbox_id AND c.conversation_id = l.conversation_id
+                AND c.contact_id = l.contact_id AND c.claimed_ticket_id = t.id
+            )) OR NOT EXISTS (
+              SELECT 1 FROM support_messages m
+                LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
+               WHERE m.ticket_id = t.id AND m.chatwoot_message_id IS NULL
+                 AND d.remote_message_id IS NULL
+                 AND (d.attempted_at IS NULL OR d.attempted_at > ?)
+            ))
+          ORDER BY chatwoot_status_check_at, t.id LIMIT 1
+       ) AND ${unleased}
+         AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
+      RETURNING id, state, chatwoot_status_revision AS revision
+    `
+  ).bind(
+    lease,
+    now + LEASE_DURATION,
+    scope.accountId,
+    ...inboxes,
+    now,
+    now,
+    scope.inboxIds.has(platformInboxId) ? platformInboxId : 0,
+    now - CHATWOOT_REVIEW_DELAY,
+    now,
+    now
+  ).first();
+  if (!claimed) return "idle";
+  const current2 = "id = ? AND chatwoot_status_lease = ? AND chatwoot_status_revision = ?";
+  const currentArgs = [claimed.id, lease, claimed.revision];
+  const release = /* @__PURE__ */ __name((nextCheck) => db.prepare(
+    `
+      UPDATE support_tickets
+         SET chatwoot_status_revision =
+               CASE WHEN chatwoot_status_revision = ? AND ? = 1
+                    THEN NULL ELSE chatwoot_status_revision END,
+             chatwoot_status_check_at =
+               CASE WHEN chatwoot_status_revision = ? THEN ? ELSE chatwoot_status_check_at END,
+             chatwoot_status_lease = NULL, chatwoot_status_lease_until = NULL
+       WHERE id = ? AND chatwoot_status_lease = ?
+    `
+  ).bind(
+    claimed.revision,
+    nextCheck === null ? 1 : 0,
+    claimed.revision,
+    nextCheck,
+    claimed.id,
+    lease
+  ), "release");
+  try {
+    const link = await db.prepare(
+      `
+        SELECT account_id AS "accountId", inbox_id AS "inboxId",
+               conversation_id AS "conversationId", contact_id AS "contactId"
+          FROM support_chatwoot_links WHERE ticket_id = ?
+      `
+    ).bind(claimed.id).first();
+    const confirmed = link && await reader.setPlatformStatus(
+      link,
+      claimed.state,
+      async () => Boolean(
+        await db.prepare(
+          `
+          SELECT 1 FROM support_tickets WHERE ${current2} AND chatwoot_status_lease_until > ?
+        `
+        ).bind(...currentArgs, Math.max(now, Date.now())).first()
+      )
+    );
+    if (!confirmed) {
+      await release(now + RETRY_DELAY).run();
+      return "superseded";
+    }
+    await db.batch([
+      db.prepare(
+        `
+        UPDATE support_tickets SET chatwoot_status_lease = chatwoot_status_lease
+         WHERE ${current2}
+      `
+      ).bind(...currentArgs),
+      db.prepare(
+        `
+        UPDATE support_chatwoot_links SET remote_status_updated_at = ?
+         WHERE ticket_id = ? AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+           AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current2})
+      `
+      ).bind(
+        confirmed.updatedAt,
+        claimed.id,
+        confirmed.updatedAt,
+        ...currentArgs
+      ),
+      release(null)
+    ]);
+    await enqueueChatwootConversation(db, link);
+    return "synced";
+  } catch (error) {
+    await release(now + RETRY_DELAY).run();
+    throw error;
+  }
+}
+__name(processChatwootStatus, "processChatwootStatus");
+
+// worker/chatwoot-delivery.ts
+var RECOVERY_DELAY = 6e4;
+async function processChatwootDelivery(db, reader, scope, platformInboxId, now = Date.now(), review) {
+  const reviewMessageId = review?.id ?? 0;
+  const inboxes = [...scope.inboxIds];
+  const pending = await db.prepare(
+    `
+    SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
+           m.author_kind, m.body, c.channel
+      FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
+      LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
+      LEFT JOIN support_chatwoot_claims c ON c.account_id = l.account_id
+        AND c.conversation_id = l.conversation_id AND c.inbox_id = l.inbox_id
+        AND c.contact_id = l.contact_id AND c.claimed_ticket_id = l.ticket_id
+     WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+       AND (l.inbox_id = ? OR c.channel IS NOT NULL) AND m.chatwoot_message_id IS NULL
+       AND d.remote_message_id IS NULL
+       AND ((? = 0 AND (d.check_at IS NULL OR d.check_at <= ?))
+         OR (m.id = ? AND d.attempted_at = ? AND d.attempted_at <= ?))
+     ORDER BY CASE WHEN d.attempted_at IS NULL THEN 0 ELSE 1 END, d.check_at, m.id
+     LIMIT 1
+  `
+  ).bind(
+    scope.accountId,
+    ...inboxes,
+    scope.inboxIds.has(platformInboxId) ? platformInboxId : 0,
+    reviewMessageId,
+    now,
+    reviewMessageId,
+    review?.attemptedAt ?? 0,
+    now - CHATWOOT_REVIEW_DELAY
+  ).first();
+  if (!pending) return "idle";
+  await db.prepare(
+    `
+    INSERT INTO support_chatwoot_delivery (message_id, source_id)
+    VALUES (?, ?) ON CONFLICT (message_id) DO NOTHING
+  `
+  ).bind(pending.id, `arcforge-message:${crypto.randomUUID()}`).run();
+  const delivery = await db.prepare(
+    `
+    SELECT source_id, attempted_at, check_at FROM support_chatwoot_delivery
+     WHERE message_id = ? AND remote_message_id IS NULL
+       AND ((? = 0 AND check_at <= ?) OR (? <> 0 AND attempted_at = ? AND attempted_at <= ?))
+  `
+  ).bind(
+    pending.id,
+    reviewMessageId,
+    now,
+    reviewMessageId,
+    review?.attemptedAt ?? 0,
+    now - CHATWOOT_REVIEW_DELAY
+  ).first();
+  if (!delivery) return "idle";
+  const link = {
+    accountId: pending.account_id,
+    inboxId: pending.inbox_id,
+    conversationId: pending.conversation_id,
+    contactId: pending.contact_id
+  };
+  const message2 = {
+    sourceId: delivery.source_id,
+    ...platformMessage(pending)
+  };
+  let remoteId;
+  let attempted = false;
+  try {
+    if (delivery.attempted_at !== null || delivery.check_at > 0)
+      remoteId = await recoverPlatformMessage(reader, link, message2);
+    if (remoteId === void 0 && reviewMessageId && delivery.attempted_at !== null) {
+      const [reset2] = await db.batch([
+        db.prepare(
+          `
+          UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
+           WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
+        `
+        ).bind(now, pending.id, delivery.attempted_at),
+        db.prepare(
+          `
+          UPDATE support_tickets SET chatwoot_status_revision = ?, chatwoot_status_check_at = ?
+           WHERE id = ? AND EXISTS (
+             SELECT 1 FROM support_chatwoot_delivery
+              WHERE message_id = ? AND attempted_at IS NULL AND check_at = ? AND remote_message_id IS NULL
+           )
+        `
+        ).bind(crypto.randomUUID(), now, pending.ticket_id, pending.id, now)
+      ]);
+      return reset2?.meta.changes === 1 ? "queued" : "idle";
+    }
+    if (remoteId === void 0 && delivery.attempted_at === null) {
+      remoteId = await reader.sendPlatformMessage(link, message2, async () => {
+        const result = await db.prepare(
+          `
+            UPDATE support_chatwoot_delivery SET attempted_at = ?, check_at = ?
+             WHERE message_id = ? AND attempted_at IS NULL AND remote_message_id IS NULL
+               AND check_at <= ?
+          `
+        ).bind(now, now + RECOVERY_DELAY, pending.id, now).run();
+        attempted = result.meta.changes === 1;
+        return attempted;
+      });
+    }
+  } catch (error) {
+    if (attempted && error instanceof ChatwootRateLimit) {
+      await db.prepare(
+        `
+        UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
+         WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
+      `
+      ).bind(
+        Math.max(now + RECOVERY_DELAY, error.retryAt ?? 0),
+        pending.id,
+        now
+      ).run();
+      return "rate-limited";
+    }
+    await delayCheck(db, pending.id, now);
+    throw error;
+  }
+  if (remoteId === void 0) {
+    await delayCheck(db, pending.id, now);
+    return "awaiting-receipt";
+  }
+  await db.prepare(
+    `
+    UPDATE support_chatwoot_delivery SET remote_message_id = ?
+     WHERE message_id = ? AND remote_message_id IS NULL
+  `
+  ).bind(remoteId, pending.id).run();
+  return "delivered";
+}
+__name(processChatwootDelivery, "processChatwootDelivery");
+function platformMessage(pending) {
+  if (!pending.channel)
+    return {
+      text: pending.body,
+      direction: pending.author_kind === "staff" ? "outgoing" : "incoming"
+    };
+  const label = pending.author_kind === "agent" ? "OpenClaw" : pending.author_kind === "staff" ? "Arc Forge Support" : "Customer";
+  return {
+    text: `${label} replied in Platform Support:
+
+${pending.body}`,
+    direction: "outgoing",
+    noteChannel: pending.channel
+  };
+}
+__name(platformMessage, "platformMessage");
+async function delayCheck(db, messageId, now) {
+  await db.prepare(
+    `
+    UPDATE support_chatwoot_delivery SET check_at = ?
+     WHERE message_id = ? AND remote_message_id IS NULL AND check_at < ?
+  `
+  ).bind(now + RECOVERY_DELAY, messageId, now + RECOVERY_DELAY).run();
+}
+__name(delayCheck, "delayCheck");
+
+// worker/chatwoot-sync.ts
+var CHATWOOT_INBOUND_CRON = "* * * * *";
+function referenceValues3(ref) {
+  return [ref.accountId, ref.inboxId, ref.conversationId];
+}
+__name(referenceValues3, "referenceValues");
+async function findLink(db, ref) {
+  return db.prepare(
+    `
+    SELECT l.ticket_id, l.contact_id, t.updated_at AS ticket_updated_at
+      FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+     WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
+  `
+  ).bind(...referenceValues3(ref)).first();
+}
+__name(findLink, "findLink");
+async function applySnapshot(db, claim2, link, snapshot, now) {
+  const currentLease = `
+    account_id = ? AND inbox_id = ? AND conversation_id = ?
+    AND lease_token = ? AND revision = ? AND lease_until > ?
+  `;
+  const leaseArgs = [
+    ...referenceValues3(claim2),
+    claim2.leaseToken,
+    claim2.revision,
+    now
+  ];
+  const hasLease = `EXISTS (SELECT 1 FROM support_chatwoot_inbound WHERE ${currentLease})`;
+  const applied = `EXISTS (
+    SELECT 1 FROM support_chatwoot_links
+     WHERE ticket_id = ? AND applied_revision = ? AND remote_updated_at = ?
+  ) AND ${hasLease}`;
+  const writeArgs = [
+    link.ticket_id,
+    claim2.revision,
+    snapshot.updatedAt,
+    ...leaseArgs
+  ];
+  const lastPublicMessageAt = snapshot.messages.reduce(
+    (latest3, message2) => Math.max(latest3, Math.round(message2.createdAt * 1e3)),
+    0
+  );
+  await db.batch([
+    // Hold the queue row through the batch so a new revision cannot interrupt
+    // the write or make stale data eligible after an expired lease is reclaimed.
+    db.prepare(
+      `
+      UPDATE support_chatwoot_inbound SET lease_until = lease_until WHERE ${currentLease}
+    `
+    ).bind(...leaseArgs),
+    db.prepare(
+      `
+        UPDATE support_tickets SET updated_at = updated_at
+         WHERE id = ? AND ${hasLease}
+      `
+    ).bind(link.ticket_id, ...leaseArgs),
+    db.prepare(
+      `
+      UPDATE support_tickets SET state = ?, updated_at = ?
+       WHERE id = ? AND updated_at = ? AND (state <> ? OR updated_at < ?)
+         AND chatwoot_status_revision IS NULL
+         AND EXISTS (
+           SELECT 1 FROM support_chatwoot_links
+            WHERE ticket_id = ?
+              AND (remote_status_updated_at IS NULL OR remote_status_updated_at <= ?)
+         )
+         AND ${hasLease}
+    `
+    ).bind(
+      snapshot.state,
+      now,
+      link.ticket_id,
+      link.ticket_updated_at,
+      snapshot.state,
+      lastPublicMessageAt,
+      link.ticket_id,
+      snapshot.updatedAt,
+      ...leaseArgs
+    ),
+    db.prepare(
+      `
+        UPDATE support_chatwoot_links SET remote_status_updated_at = ?
+         WHERE ticket_id = ? AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+           AND EXISTS (
+             SELECT 1 FROM support_tickets WHERE id = ? AND updated_at IN (?, ?)
+               AND chatwoot_status_revision IS NULL
+           ) AND ${hasLease}
+      `
+    ).bind(
+      snapshot.updatedAt,
+      link.ticket_id,
+      snapshot.updatedAt,
+      link.ticket_id,
+      link.ticket_updated_at,
+      now,
+      ...leaseArgs
+    ),
+    db.prepare(
+      `
+      UPDATE support_chatwoot_links SET remote_updated_at = ?, applied_revision = ?
+       WHERE ticket_id = ? AND contact_id = ?
+         AND (remote_updated_at IS NULL OR remote_updated_at <= ?) AND ${hasLease}
+    `
+    ).bind(
+      snapshot.updatedAt,
+      claim2.revision,
+      link.ticket_id,
+      link.contact_id,
+      snapshot.updatedAt,
+      ...leaseArgs
+    ),
+    ...snapshot.messages.map(
+      (message2) => db.prepare(
+        `
+        INSERT INTO support_messages
+          (ticket_id, author_uid, author_name, author_kind, body, at,
+           chatwoot_message_id, chatwoot_seen_revision)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${applied}
+          AND NOT EXISTS (
+            SELECT 1 FROM support_chatwoot_delivery d
+              JOIN support_messages native ON native.id = d.message_id
+             WHERE native.ticket_id = ?
+               AND (
+                 d.remote_message_id = ?
+                 OR (d.source_id = ? AND native.body = ?
+                     AND (CASE WHEN native.author_kind = 'staff'
+                               THEN 'outgoing' ELSE 'incoming' END) = ?)
+               )
+          )
+        ON CONFLICT (ticket_id, chatwoot_message_id) DO UPDATE SET
+          body = excluded.body, chatwoot_seen_revision = excluded.chatwoot_seen_revision
+      `
+      ).bind(
+        link.ticket_id,
+        `chatwoot:${claim2.accountId}:${claim2.inboxId}`,
+        message2.direction === "incoming" ? "Customer" : "Arc Forge Support",
+        message2.direction === "incoming" ? "customer" : "staff",
+        message2.text,
+        Math.round(message2.createdAt * 1e3),
+        message2.id,
+        claim2.revision,
+        ...writeArgs,
+        link.ticket_id,
+        message2.id,
+        message2.sourceId ?? null,
+        message2.text,
+        message2.direction
+      )
+    ),
+    db.prepare(
+      `
+      DELETE FROM support_messages
+       WHERE ticket_id = ? AND chatwoot_message_id IS NOT NULL
+         AND chatwoot_seen_revision <> ?
+         AND ${applied}
+    `
+    ).bind(link.ticket_id, claim2.revision, ...writeArgs)
+  ]);
+}
+__name(applySnapshot, "applySnapshot");
+async function processChatwootInbound(db, reader, platformInboxId) {
+  const claim2 = await claimChatwootConversation(db);
+  if (!claim2) return "idle";
+  try {
+    const link = await findLink(db, claim2);
+    if (!link) {
+      if (claim2.inboxId === platformInboxId && await restoreProvisionedConversation(db, reader, claim2)) {
+        await completeChatwootConversation(db, claim2);
+        return "linked";
+      }
+      await retryChatwootConversation(db, claim2, Date.now() + 15 * 6e4);
+      return "unmatched";
+    }
+    const snapshot = await readLinkedChatwootConversation(reader, {
+      ...claim2,
+      contactId: link.contact_id
+    });
+    await applySnapshot(db, claim2, link, snapshot, Date.now());
+    await completeChatwootConversation(db, claim2);
+    return "processed";
+  } catch (error) {
+    const delay = error instanceof ChatwootApiError && error.status === 409 ? 6e4 : 5 * 6e4;
+    await retryChatwootConversation(db, claim2, Date.now() + delay);
+    throw error;
+  }
+}
+__name(processChatwootInbound, "processChatwootInbound");
+async function flushChatwootInbound(env, db) {
+  const scope = chatwootBridgeScope(env);
+  const origin = env.CHATWOOT_BRIDGE_URL;
+  const token = env.CHATWOOT_BRIDGE_API_TOKEN;
+  if (!scope || !origin || !token) return;
+  const reader = createChatwootReader({ ...scope, origin, token });
+  const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
+  const provision = chatwootProvisionConfig(env);
+  const syncToDesk = chatwootStatusConfigured(env);
+  const outcomes = await Promise.allSettled([
+    processChatwootInbound(db, reader, provision?.inboxId),
+    syncToDesk ? processChatwootDelivery(db, reader, scope, platformInbox) : void 0,
+    provision ? processChatwootProvision(db, reader, provision) : void 0,
+    syncToDesk ? processChatwootStatus(db, reader, scope, platformInbox) : void 0
+  ]);
+  for (const result of outcomes)
+    if (result.status === "rejected") throw result.reason;
+}
+__name(flushChatwootInbound, "flushChatwootInbound");
+
 // node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
   api: "api.stripe.com",
@@ -2287,12 +4064,12 @@ var SubtleCryptoProvider = class extends CryptoProvider {
   }
   /** @override */
   async computeHMACSignatureAsync(payload, secret) {
-    const encoder2 = new TextEncoder();
-    const key = await this.subtleCrypto.importKey("raw", encoder2.encode(secret), {
+    const encoder3 = new TextEncoder();
+    const key = await this.subtleCrypto.importKey("raw", encoder3.encode(secret), {
       name: "HMAC",
       hash: { name: "SHA-256" }
     }, false, ["sign"]);
-    const signatureBuffer = await this.subtleCrypto.sign("hmac", key, encoder2.encode(payload));
+    const signatureBuffer = await this.subtleCrypto.sign("hmac", key, encoder3.encode(payload));
     const signatureBytes = new Uint8Array(signatureBuffer);
     const signatureHexCodes = new Array(signatureBytes.length);
     for (let i = 0; i < signatureBytes.length; i++) {
@@ -4872,16 +6649,16 @@ function createWebhooks(platformFunctions) {
         message: "Options are required"
       });
     }
-    const timestamp = opts.timestamp && Math.floor(opts.timestamp) || Math.floor(Date.now() / 1e3);
+    const timestamp2 = opts.timestamp && Math.floor(opts.timestamp) || Math.floor(Date.now() / 1e3);
     const scheme = opts.scheme || signature.EXPECTED_SCHEME;
     const cryptoProvider = opts.cryptoProvider || getCryptoProvider();
-    const payloadString = `${timestamp}.${opts.payload}`;
+    const payloadString = `${timestamp2}.${opts.payload}`;
     const generateHeaderString = /* @__PURE__ */ __name((signature2) => {
-      return `t=${timestamp},${scheme}=${signature2}`;
+      return `t=${timestamp2},${scheme}=${signature2}`;
     }, "generateHeaderString");
     return {
       ...opts,
-      timestamp,
+      timestamp: timestamp2,
       scheme,
       cryptoProvider,
       payloadString,
@@ -5054,8 +6831,8 @@ var AccountTokenResource = class extends StripeResource {
    * Retrieves an Account Token.
    * @throws Stripe.RateLimitError
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/core/account_tokens/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/core/account_tokens/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -5075,38 +6852,38 @@ var AccountResource = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Account.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Disables your access to a Financial Connections Account. You will no longer be able to access data associated with the account (e.g. balances, transactions).
    */
-  disconnect(id, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id)}/disconnect`, params, options);
+  disconnect(id2, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/disconnect`, params, options);
   }
   /**
    * Refreshes the data associated with a Financial Connections Account.
    */
-  refresh(id, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id)}/refresh`, params, options);
+  refresh(id2, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/refresh`, params, options);
   }
   /**
    * Subscribes to periodic refreshes of data associated with a Financial Connections Account. When the account status is active, data is typically refreshed once a day.
    */
-  subscribe(id, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id)}/subscribe`, params, options);
+  subscribe(id2, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/subscribe`, params, options);
   }
   /**
    * Unsubscribes from periodic refreshes of data associated with a Financial Connections Account.
    */
-  unsubscribe(id, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id)}/unsubscribe`, params, options);
+  unsubscribe(id2, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/unsubscribe`, params, options);
   }
   /**
    * Lists all owners for a given Account
    */
-  listOwners(id, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id)}/owners`, params, options, {
+  listOwners(id2, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/owners`, params, options, {
       methodType: "list"
     });
   }
@@ -5173,15 +6950,15 @@ var PersonResource = class extends StripeResource {
    * Delete a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  del(accountId, id, params, options) {
-    return this._makeRequest("DELETE", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id)}`, params, options);
+  del(accountId, id2, params, options) {
+    return this._makeRequest("DELETE", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(accountId, id, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id)}`, params, options, {
+  retrieve(accountId, id2, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -5197,8 +6974,8 @@ var PersonResource = class extends StripeResource {
    * Updates a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  update(accountId, id, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id)}`, params, options, {
+  update(accountId, id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -5248,8 +7025,8 @@ var PersonTokenResource = class extends StripeResource {
    * Retrieves a Person Token associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(accountId, id, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/person_tokens/${encodeURIComponent(id)}`, params, options);
+  retrieve(accountId, id2, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/person_tokens/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -5350,8 +7127,8 @@ var AccountResource2 = class extends StripeResource {
    * Retrieves the details of an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -5377,8 +7154,8 @@ var AccountResource2 = class extends StripeResource {
    * Updates the details of an Account.
    * @throws Stripe.RateLimitError
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -5423,8 +7200,8 @@ var AccountResource2 = class extends StripeResource {
    * Removes access to the Account and its associated resources. Closed Accounts can no longer be operated on, but limited information can still be retrieved through the API in order to be able to track their history.
    * @throws Stripe.RateLimitError
    */
-  close(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id)}/close`, params, options, {
+  close(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id2)}/close`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -5464,8 +7241,8 @@ var ActiveEntitlementResource = class extends StripeResource {
   /**
    * Retrieve an active entitlement
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/entitlements/active_entitlements/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/entitlements/active_entitlements/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -5485,8 +7262,8 @@ var AdjustmentResource = class extends StripeResource {
   /**
    * Retrieves the details of an Adjustment by ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/adjustments/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/adjustments/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -5512,26 +7289,26 @@ var AlertResource = class extends StripeResource {
   /**
    * Retrieves a billing alert given an ID
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/billing/alerts/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/billing/alerts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Reactivates this alert, allowing it to trigger again.
    */
-  activate(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id)}/activate`, params, options);
+  activate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id2)}/activate`, params, options);
   }
   /**
    * Archives this alert, removing it from the list view and APIs. This is non-reversible.
    */
-  archive(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id)}/archive`, params, options);
+  archive(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id2)}/archive`, params, options);
   }
   /**
    * Deactivates this alert, preventing it from triggering.
    */
-  deactivate(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id)}/deactivate`, params, options);
+  deactivate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id2)}/deactivate`, params, options);
   }
 };
 
@@ -5572,21 +7349,21 @@ var AuthenticationResource = class extends StripeResource {
   /**
    * This endpoint retrieves a 3DS Authentication.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/three_d_secure/authentications/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/three_d_secure/authentications/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * This endpoint cancels a 3DS Authentication. You can cancel a 3DS Authentication object when it's in a non-final status:
    * requires_submission or requires_challenge.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id2)}/cancel`, params, options);
   }
   /**
    * This endpoint submits a 3DS Authentication. You can submit a 3DS Authentication object when it has status requires_submission. Refer to the [Submit the 3DS Authentication object section of the Standalone 3DS guide](https://docs.stripe.com/payments/3d-secure/standalone-3d-secure#submit-the-3ds-authentication-object) for more information.
    */
-  submit(id, params, options) {
-    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id)}/submit`, params, options);
+  submit(id2, params, options) {
+    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id2)}/submit`, params, options);
   }
 };
 
@@ -5784,8 +7561,8 @@ var AuthorizationResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Authorization object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/authorizations/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/authorizations/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -5953,8 +7730,8 @@ var AuthorizationResource = class extends StripeResource {
   /**
    * Updates the specified Issuing Authorization object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -6124,8 +7901,8 @@ var AuthorizationResource = class extends StripeResource {
    * This method is deprecated. Instead, [respond directly to the webhook request to approve an authorization](https://docs.stripe.com/docs/issuing/controls/real-time-authorizations#authorization-handling).
    * @deprecated
    */
-  approve(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id)}/approve`, params, options, {
+  approve(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id2)}/approve`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -6295,8 +8072,8 @@ var AuthorizationResource = class extends StripeResource {
    * This method is deprecated. Instead, [respond directly to the webhook request to decline an authorization](https://docs.stripe.com/docs/issuing/controls/real-time-authorizations#authorization-handling).
    * @deprecated
    */
-  decline(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id)}/decline`, params, options, {
+  decline(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id2)}/decline`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -6677,8 +8454,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Capture a test-mode authorization.
    */
-  capture(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id)}/capture`, params, options, {
+  capture(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/capture`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -6899,8 +8676,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Expire a test-mode Authorization.
    */
-  expire(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id)}/expire`, params, options, {
+  expire(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/expire`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -7068,8 +8845,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Finalize the amount on an Authorization prior to capture, when the initial authorization was for an estimated amount.
    */
-  finalizeAmount(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id)}/finalize_amount`, params, options, {
+  finalizeAmount(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/finalize_amount`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -7274,8 +9051,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Respond to a fraud challenge on a testmode Issuing authorization, simulating either a confirmation of fraud or a correction of legitimacy.
    */
-  respond(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id)}/fraud_challenges/respond`, params, options, {
+  respond(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/fraud_challenges/respond`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -7443,8 +9220,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Increment a test-mode Authorization.
    */
-  increment(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id)}/increment`, params, options, {
+  increment(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/increment`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -7612,8 +9389,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Reverse a test-mode Authorization.
    */
-  reverse(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id)}/reverse`, params, options, {
+  reverse(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/reverse`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -7788,8 +9565,8 @@ var CalculationResource = class extends StripeResource {
   /**
    * Retrieves a Tax Calculation object, if the calculation hasn't expired.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Calculates tax based on the input and returns a Tax Calculation object.
@@ -7800,8 +9577,8 @@ var CalculationResource = class extends StripeResource {
   /**
    * Retrieves the line items of a tax calculation as a collection, if the calculation hasn't expired.
    */
-  listLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id)}/line_items`, params, options, {
+  listLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id2)}/line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -7829,14 +9606,14 @@ var CardholderResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Cardholder object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/cardholders/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/cardholders/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified Issuing Cardholder object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/cardholders/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/cardholders/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -7862,14 +9639,14 @@ var CardResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Card object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/cards/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/cards/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified Issuing Card object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/cards/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/cards/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -7881,32 +9658,32 @@ var CardResource2 = class extends StripeResource {
   /**
    * Updates the shipping status of the specified Issuing Card object to delivered.
    */
-  deliverCard(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id)}/shipping/deliver`, params, options);
+  deliverCard(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/deliver`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to failure.
    */
-  failCard(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id)}/shipping/fail`, params, options);
+  failCard(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/fail`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to returned.
    */
-  returnCard(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id)}/shipping/return`, params, options);
+  returnCard(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/return`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to shipped.
    */
-  shipCard(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id)}/shipping/ship`, params, options);
+  shipCard(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/ship`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to submitted. This method requires Stripe Version ‘2024-09-30.acacia' or later.
    */
-  submitCard(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id)}/shipping/submit`, params, options);
+  submitCard(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/submit`, params, options);
   }
 };
 
@@ -7932,14 +9709,14 @@ var ConfigurationResource = class extends StripeResource {
   /**
    * Retrieves a configuration that describes the functionality of the customer portal.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/billing_portal/configurations/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/billing_portal/configurations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a configuration that describes the functionality of the customer portal.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing_portal/configurations/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing_portal/configurations/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -7951,20 +9728,20 @@ var ConfigurationResource2 = class extends StripeResource {
   /**
    * Deletes a Configuration object.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/configurations/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/configurations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a Configuration object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/configurations/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/configurations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a new Configuration object.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/configurations/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/configurations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of Configuration objects.
@@ -8037,8 +9814,8 @@ var CreditBalanceTransactionResource = class extends StripeResource {
   /**
    * Retrieves a credit balance transaction.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/billing/credit_balance_transactions/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/billing/credit_balance_transactions/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8064,26 +9841,26 @@ var CreditGrantResource = class extends StripeResource {
   /**
    * Retrieves a credit grant.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/billing/credit_grants/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/billing/credit_grants/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a credit grant.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Expires a credit grant.
    */
-  expire(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id)}/expire`, params, options);
+  expire(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id2)}/expire`, params, options);
   }
   /**
    * Voids a credit grant.
    */
-  voidGrant(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id)}/void`, params, options);
+  voidGrant(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id2)}/void`, params, options);
   }
 };
 
@@ -8109,8 +9886,8 @@ var CreditReversalResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing CreditReversal by passing the unique CreditReversal ID from either the CreditReversal creation request or CreditReversal list
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/credit_reversals/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/credit_reversals/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8122,8 +9899,8 @@ var CustomerResource = class extends StripeResource {
   /**
    * Create a test incoming bank transfer
    */
-  fundCashBalance(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/customers/${encodeURIComponent(id)}/fund_cash_balance`, params, options);
+  fundCashBalance(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/customers/${encodeURIComponent(id2)}/fund_cash_balance`, params, options);
   }
 };
 
@@ -8149,8 +9926,8 @@ var DebitReversalResource = class extends StripeResource {
   /**
    * Retrieves a DebitReversal object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/debit_reversals/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/debit_reversals/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8176,20 +9953,20 @@ var DisputeResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Dispute object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/disputes/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/disputes/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified Issuing Dispute object by setting the values of the parameters passed. Any parameters not provided will be left unchanged. Properties on the evidence object can be unset by passing in an empty string.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Submits an Issuing Dispute to the card network. Stripe validates that all evidence fields required for the dispute's reason are present. For more details, see [Dispute reasons and evidence](https://docs.stripe.com/docs/issuing/purchases/disputes#dispute-reasons-and-evidence).
    */
-  submit(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id)}/submit`, params, options);
+  submit(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id2)}/submit`, params, options);
   }
 };
 
@@ -8211,8 +9988,8 @@ var EarlyFraudWarningResource = class extends StripeResource {
    *
    * Please refer to the [early fraud warning](https://docs.stripe.com/api#early_fraud_warning_object) object reference for more details.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/radar/early_fraud_warnings/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/radar/early_fraud_warnings/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8238,38 +10015,38 @@ var EventDestinationResource = class extends StripeResource {
   /**
    * Delete an event destination.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v2/core/event_destinations/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v2/core/event_destinations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the details of an event destination.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/core/event_destinations/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/core/event_destinations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Update the details of an event destination.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Disable an event destination.
    */
-  disable(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id)}/disable`, params, options);
+  disable(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id2)}/disable`, params, options);
   }
   /**
    * Enable an event destination.
    */
-  enable(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id)}/enable`, params, options);
+  enable(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id2)}/enable`, params, options);
   }
   /**
    * Send a `ping` event to an event destination.
    */
-  ping(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id)}/ping`, params, options);
+  ping(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id2)}/ping`, params, options);
   }
 };
 
@@ -8297,11 +10074,11 @@ var EventResource = class extends StripeResource {
    * Retrieves the details of an event if it was created in the last 30 days. Supply the unique
    * identifier of the event, which might have been delivered to your event destination.
    */
-  retrieve(id, params, options) {
+  retrieve(id2, params, options) {
     const transformResponseData = /* @__PURE__ */ __name((response) => {
       return this.addFetchRelatedObjectIfNeeded(response);
     }, "transformResponseData");
-    return this._makeRequest("GET", `/v2/core/events/${encodeURIComponent(id)}`, params, options, {
+    return this._makeRequest("GET", `/v2/core/events/${encodeURIComponent(id2)}`, params, options, {
       transformResponseData
     });
   }
@@ -8352,14 +10129,14 @@ var FeatureResource = class extends StripeResource {
   /**
    * Retrieves a feature
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/entitlements/features/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/entitlements/features/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Update a feature's metadata or permanently deactivate it.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/entitlements/features/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/entitlements/features/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8385,20 +10162,20 @@ var FeedbackOptionResource = class extends StripeResource {
   /**
    * Retrieves a feedback option object given an ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/billing/feedback_options/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/billing/feedback_options/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the description of an existing feedback option.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Deactivates a feedback option. Deactivated feedback options cannot be used in portal configurations.
    */
-  deactivate(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id)}/deactivate`, params, options);
+  deactivate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id2)}/deactivate`, params, options);
   }
 };
 
@@ -8424,32 +10201,32 @@ var FinancialAccountResource = class extends StripeResource {
   /**
    * Retrieves the details of a FinancialAccount.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the details of a FinancialAccount.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Closes a FinancialAccount. A FinancialAccount can only be closed if it has a zero balance, has no pending InboundTransfers, and has canceled all attached Issuing cards.
    */
-  close(id, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id)}/close`, params, options);
+  close(id2, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}/close`, params, options);
   }
   /**
    * Updates the Features associated with a FinancialAccount.
    */
-  updateFeatures(id, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id)}/features`, params, options);
+  updateFeatures(id2, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}/features`, params, options);
   }
   /**
    * Retrieves Features information associated with the FinancialAccount.
    */
-  retrieveFeatures(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id)}/features`, params, options);
+  retrieveFeatures(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}/features`, params, options);
   }
 };
 
@@ -8469,14 +10246,14 @@ var FinancialAccountResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing FinancialAccount.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/financial_accounts/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/financial_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing FinancialAccount using the provided parameters.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/financial_accounts/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/financial_accounts/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8504,8 +10281,8 @@ var FinancialAddressResource = class extends StripeResource {
   /**
    * Retrieve a FinancialAddress (V2 shape).
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/financial_addresses/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/financial_addresses/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8518,8 +10295,8 @@ var FinancialAddressResource2 = class extends StripeResource {
    * Simulate crediting a FinancialAddress in a Sandbox environment. This can be used to add virtual funds and increase your balance for testing.
    * @throws Stripe.FeatureNotEnabledError
    */
-  credit(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/test_helpers/financial_addresses/${encodeURIComponent(id)}/credit`, params, options);
+  credit(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/test_helpers/financial_addresses/${encodeURIComponent(id2)}/credit`, params, options);
   }
 };
 
@@ -8549,8 +10326,8 @@ var GbBankAccountResource = class extends StripeResource {
   /**
    * Retrieve a GB bank account.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Archive a GBBankAccount object. Archived GBBankAccount objects cannot be used as outbound destinations
@@ -8558,15 +10335,15 @@ var GbBankAccountResource = class extends StripeResource {
    * @throws Stripe.CannotProceedError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id)}/archive`, params, options);
+  archive(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id2)}/archive`, params, options);
   }
   /**
    * Unarchive a GBBankAccount object.
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id)}/unarchive`, params, options);
+  unarchive(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id2)}/unarchive`, params, options);
   }
 };
 
@@ -8679,8 +10456,8 @@ var ImportResource = class extends StripeResource {
   /**
    * Retrieves a ProductCatalogImport by ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/commerce/product_catalog/imports/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/commerce/product_catalog/imports/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8732,20 +10509,20 @@ var InboundTransferResource = class extends StripeResource {
   /**
    * Transitions a test mode created InboundTransfer to the failed status. The InboundTransfer must already be in the processing state.
    */
-  fail(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id)}/fail`, params, options);
+  fail(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id2)}/fail`, params, options);
   }
   /**
    * Marks the test mode InboundTransfer object as returned and links the InboundTransfer to a ReceivedDebit. The InboundTransfer must already be in the succeeded state.
    */
-  returnInboundTransfer(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id)}/return`, params, options);
+  returnInboundTransfer(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id2)}/return`, params, options);
   }
   /**
    * Transitions a test mode created InboundTransfer to the succeeded status. The InboundTransfer must already be in the processing state.
    */
-  succeed(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id)}/succeed`, params, options);
+  succeed(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id2)}/succeed`, params, options);
   }
 };
 
@@ -8771,14 +10548,14 @@ var InboundTransferResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing InboundTransfer.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/inbound_transfers/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/inbound_transfers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Cancels an InboundTransfer.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/inbound_transfers/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/inbound_transfers/${encodeURIComponent(id2)}/cancel`, params, options);
   }
 };
 
@@ -8805,8 +10582,8 @@ var InboundTransferResource3 = class extends StripeResource {
   /**
    * Retrieve an InboundTransfer by ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/inbound_transfers/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/inbound_transfers/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8832,20 +10609,20 @@ var InstallResource = class extends StripeResource {
   /**
    * Retrieves an app install. The installing account, the app's developer (with the keys of the account that owns the app or of the app's managed sandbox), and the embedding platform that created the install can retrieve it.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/apps/installs/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/apps/installs/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Reauthorizes an app install. The installer grants the permissions, content security policy entries, and endpoints that the version being installed requests. An account reauthorizes its own installs on any channel with its own key, which grants all of that access, so only give app_install_write to keys that may approve an app's access. App developers and embedding platforms reauthorize installs on connected accounts through Stripe-Account. An app developer can't grant new access. An embedding platform can grant new access only once the app's developer approves its request to embed the app. For private apps, the version being installed is the newest completed upload.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Uninstalls an app from the account that installed it.
    */
-  uninstall(id, params, options) {
-    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id)}/uninstall`, params, options);
+  uninstall(id2, params, options) {
+    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id2)}/uninstall`, params, options);
   }
 };
 
@@ -8875,8 +10652,8 @@ var LocationResource = class extends StripeResource {
   /**
    * Fetch the details of a specific tax location using its unique identifier. Use a tax location to calculate taxes based on the location of the end product, such as a performance, instead of the customer address. For more details, check the [integration guide](https://docs.stripe.com/tax/tax-for-tickets/integration-guide).
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax/locations/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax/locations/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -8888,20 +10665,20 @@ var LocationResource2 = class extends StripeResource {
   /**
    * Deletes a Location object.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/locations/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/locations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a Location object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/locations/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/locations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a Location object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/locations/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/locations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of Location objects.
@@ -9023,32 +10800,32 @@ var MeterResource = class extends StripeResource {
   /**
    * Retrieves a billing meter given an ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a billing meter.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * When a meter is deactivated, no more meter events will be accepted for this meter. You can't attach a deactivated meter to a price.
    */
-  deactivate(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id)}/deactivate`, params, options);
+  deactivate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id2)}/deactivate`, params, options);
   }
   /**
    * When a meter is reactivated, events for this meter can be accepted and you can attach the meter to a price.
    */
-  reactivate(id, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id)}/reactivate`, params, options);
+  reactivate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id2)}/reactivate`, params, options);
   }
   /**
    * Retrieve a list of billing meter event summaries.
    */
-  listEventSummaries(id, params, options) {
-    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id)}/event_summaries`, params, options, {
+  listEventSummaries(id2, params, options) {
+    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id2)}/event_summaries`, params, options, {
       methodType: "list"
     });
   }
@@ -9125,8 +10902,8 @@ var OrderResource = class extends StripeResource {
   /**
    * Retrieves the details of a Climate order object with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/climate/orders/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/climate/orders/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -9136,8 +10913,8 @@ var OrderResource = class extends StripeResource {
   /**
    * Updates the specified order by setting the values of the parameters passed.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -9150,8 +10927,8 @@ var OrderResource = class extends StripeResource {
    * might cancel reservations if suppliers fail to deliver. If Frontier cancels the reservation, Stripe
    * provides 90 days advance notice and refunds the amount_total.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id)}/cancel`, params, options, {
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id2)}/cancel`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -9168,26 +10945,26 @@ var OutboundPaymentResource = class extends StripeResource {
   /**
    * Updates a test mode created OutboundPayment with tracking details. The OutboundPayment must not be cancelable, and cannot be in the canceled or failed states.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the failed status. The OutboundPayment must already be in the processing state.
    */
-  fail(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id)}/fail`, params, options);
+  fail(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id2)}/fail`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the posted status. The OutboundPayment must already be in the processing state.
    */
-  post(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id)}/post`, params, options);
+  post(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id2)}/post`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the returned status. The OutboundPayment must already be in the processing state.
    */
-  returnOutboundPayment(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id)}/return`, params, options);
+  returnOutboundPayment(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id2)}/return`, params, options);
   }
 };
 
@@ -9213,14 +10990,14 @@ var OutboundPaymentResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundPayment by passing the unique OutboundPayment ID from either the OutboundPayment creation request or OutboundPayment list.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/outbound_payments/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/outbound_payments/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Cancel an OutboundPayment.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/outbound_payments/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/outbound_payments/${encodeURIComponent(id2)}/cancel`, params, options);
   }
 };
 
@@ -9252,16 +11029,16 @@ var OutboundPaymentResource3 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundPayment by passing the unique OutboundPayment ID from either the OutboundPayment create or list response.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/outbound_payments/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/outbound_payments/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Cancels an OutboundPayment. Only processing OutboundPayments can be canceled.
    * @throws Stripe.AlreadyCanceledError
    * @throws Stripe.NotCancelableError
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_payments/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_payments/${encodeURIComponent(id2)}/cancel`, params, options);
   }
 };
 
@@ -9292,8 +11069,8 @@ var OutboundSetupIntentResource = class extends StripeResource {
   /**
    * Retrieve an OutboundSetupIntent object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Update an OutboundSetupIntent object.
@@ -9301,14 +11078,14 @@ var OutboundSetupIntentResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Cancel an OutboundSetupIntent object.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id2)}/cancel`, params, options);
   }
 };
 
@@ -9320,26 +11097,26 @@ var OutboundTransferResource = class extends StripeResource {
   /**
    * Updates a test mode created OutboundTransfer with tracking details. The OutboundTransfer must not be cancelable, and cannot be in the canceled or failed states.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the failed status. The OutboundTransfer must already be in the processing state.
    */
-  fail(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id)}/fail`, params, options);
+  fail(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id2)}/fail`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the posted status. The OutboundTransfer must already be in the processing state.
    */
-  post(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id)}/post`, params, options);
+  post(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id2)}/post`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the returned status. The OutboundTransfer must already be in the processing state.
    */
-  returnOutboundTransfer(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id)}/return`, params, options);
+  returnOutboundTransfer(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id2)}/return`, params, options);
   }
 };
 
@@ -9365,14 +11142,14 @@ var OutboundTransferResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundTransfer by passing the unique OutboundTransfer ID from either the OutboundTransfer creation request or OutboundTransfer list.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/outbound_transfers/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/outbound_transfers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * An OutboundTransfer can be canceled if the funds have not yet been paid out.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/outbound_transfers/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/outbound_transfers/${encodeURIComponent(id2)}/cancel`, params, options);
   }
 };
 
@@ -9414,8 +11191,8 @@ var PayoutIntentResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing PayoutIntent by passing the unique PayoutIntent ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/payout_intents/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an editable PayoutIntent in the `pending` or `requires_action` state.
@@ -9423,34 +11200,34 @@ var PayoutIntentResource = class extends StripeResource {
    * @throws Stripe.RecipientNotNotifiableError
    * @throws Stripe.FeatureNotEnabledError
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Cancels a PayoutIntent in the `pending` or `requires_action` state, or a `processing` PayoutIntent with a cancelable OutboundPayment.
    * @throws Stripe.NotCancelableError
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}/cancel`, params, options);
   }
   /**
    * Confirms a PayoutIntent in the `requires_action` state, transitioning it to `pending`.
    * @throws Stripe.FxQuoteNeedsRefreshError
    */
-  confirm(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id)}/confirm`, params, options);
+  confirm(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}/confirm`, params, options);
   }
   /**
    * Refreshes the FX quote for a PayoutIntent.
    */
-  refreshFxQuote(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id)}/refresh_fx_quote`, params, options);
+  refreshFxQuote(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}/refresh_fx_quote`, params, options);
   }
   /**
    * Refreshes the recipient verification for a PayoutIntent.
    */
-  refreshRecipientVerification(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id)}/refresh_recipient_verification`, params, options);
+  refreshRecipientVerification(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}/refresh_recipient_verification`, params, options);
   }
 };
 
@@ -9471,8 +11248,8 @@ var PayoutMethodResource = class extends StripeResource {
    * Retrieve a PayoutMethod object.
    * @throws Stripe.InvalidPayoutMethodError
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/payout_methods/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/payout_methods/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Archive a `PayoutMethod`. Archiving prevents the Payout Method from being used for outbound payments
@@ -9482,8 +11259,8 @@ var PayoutMethodResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id)}/archive`, params, options);
+  archive(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id2)}/archive`, params, options);
   }
   /**
    * Unarchive a `PayoutMethod`. Unarchiving restores the Payout Method to normal list results and clears
@@ -9491,8 +11268,8 @@ var PayoutMethodResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id)}/unarchive`, params, options);
+  unarchive(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id2)}/unarchive`, params, options);
   }
 };
 
@@ -9533,14 +11310,14 @@ var PersonalizationDesignResource = class extends StripeResource {
   /**
    * Retrieves a personalization design object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/personalization_designs/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/personalization_designs/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a card personalization object.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/personalization_designs/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/personalization_designs/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9552,20 +11329,20 @@ var PersonalizationDesignResource2 = class extends StripeResource {
   /**
    * Updates the status of the specified testmode personalization design object to active.
    */
-  activate(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id)}/activate`, params, options);
+  activate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id2)}/activate`, params, options);
   }
   /**
    * Updates the status of the specified testmode personalization design object to inactive.
    */
-  deactivate(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id)}/deactivate`, params, options);
+  deactivate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id2)}/deactivate`, params, options);
   }
   /**
    * Updates the status of the specified testmode personalization design object to rejected.
    */
-  reject(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id)}/reject`, params, options);
+  reject(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id2)}/reject`, params, options);
   }
 };
 
@@ -9585,8 +11362,8 @@ var PhysicalBundleResource = class extends StripeResource {
   /**
    * Retrieves a physical bundle object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/physical_bundles/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/physical_bundles/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9618,8 +11395,8 @@ var ProductResource = class extends StripeResource {
   /**
    * Retrieves the details of a Climate product with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/climate/products/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/climate/products/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons_available: { kind: "decimal_string" } }
@@ -9636,20 +11413,20 @@ var ReaderResource = class extends StripeResource {
   /**
    * Deletes a Reader object.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/readers/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/readers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a Reader object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/readers/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/readers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a Reader object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of Reader objects.
@@ -9668,50 +11445,50 @@ var ReaderResource = class extends StripeResource {
   /**
    * Cancels the current reader action. See [Programmatic Cancellation](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven#programmatic-cancellation) for more details.
    */
-  cancelAction(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}/cancel_action`, params, options);
+  cancelAction(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/cancel_action`, params, options);
   }
   /**
    * Initiates an [input collection flow](https://docs.stripe.com/docs/terminal/features/collect-inputs) on a Reader to display input forms and collect information from your customers.
    */
-  collectInputs(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}/collect_inputs`, params, options);
+  collectInputs(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/collect_inputs`, params, options);
   }
   /**
    * Initiates a payment flow on a Reader and updates the PaymentIntent with card details before manual confirmation. See [Collecting a Payment method](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=inspect#collect-a-paymentmethod) for more details.
    */
-  collectPaymentMethod(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}/collect_payment_method`, params, options);
+  collectPaymentMethod(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/collect_payment_method`, params, options);
   }
   /**
    * Finalizes a payment on a Reader. See [Confirming a Payment](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=inspect#confirm-the-paymentintent) for more details.
    */
-  confirmPaymentIntent(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}/confirm_payment_intent`, params, options);
+  confirmPaymentIntent(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/confirm_payment_intent`, params, options);
   }
   /**
    * Initiates a payment flow on a Reader. See [process the payment](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=immediately#process-payment) for more details.
    */
-  processPaymentIntent(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}/process_payment_intent`, params, options);
+  processPaymentIntent(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/process_payment_intent`, params, options);
   }
   /**
    * Initiates a SetupIntent flow on a Reader. See [Save directly without charging](https://docs.stripe.com/docs/terminal/features/saving-payment-details/save-directly) for more details.
    */
-  processSetupIntent(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}/process_setup_intent`, params, options);
+  processSetupIntent(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/process_setup_intent`, params, options);
   }
   /**
    * Initiates an in-person refund on a Reader. See [Refund an Interac Payment](https://docs.stripe.com/docs/terminal/payments/regional?integration-country=CA#refund-an-interac-payment) for more details.
    */
-  refundPayment(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}/refund_payment`, params, options);
+  refundPayment(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/refund_payment`, params, options);
   }
   /**
    * Sets the reader display to show [cart details](https://docs.stripe.com/docs/terminal/features/display).
    */
-  setReaderDisplay(id, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id)}/set_reader_display`, params, options);
+  setReaderDisplay(id2, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/set_reader_display`, params, options);
   }
 };
 
@@ -9723,20 +11500,20 @@ var ReaderResource2 = class extends StripeResource {
   /**
    * Presents a payment method on a simulated reader. Can be used to simulate accepting a payment, saving a card or refunding a transaction.
    */
-  presentPaymentMethod(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id)}/present_payment_method`, params, options);
+  presentPaymentMethod(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id2)}/present_payment_method`, params, options);
   }
   /**
    * Use this endpoint to trigger a successful input collection on a simulated reader.
    */
-  succeedInputCollection(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id)}/succeed_input_collection`, params, options);
+  succeedInputCollection(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id2)}/succeed_input_collection`, params, options);
   }
   /**
    * Use this endpoint to complete an input collection with a timeout error on a simulated reader.
    */
-  timeoutInputCollection(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id)}/timeout_input_collection`, params, options);
+  timeoutInputCollection(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id2)}/timeout_input_collection`, params, options);
   }
 };
 
@@ -9769,8 +11546,8 @@ var ReceivedCreditResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing ReceivedCredit by passing the unique ReceivedCredit ID from the ReceivedCredit list.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/received_credits/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/received_credits/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9790,8 +11567,8 @@ var ReceivedCreditResource3 = class extends StripeResource {
   /**
    * Retrieve a ReceivedCredit by ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/received_credits/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/received_credits/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9824,8 +11601,8 @@ var ReceivedDebitResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing ReceivedDebit by passing the unique ReceivedDebit ID from the ReceivedDebit list
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/received_debits/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/received_debits/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9843,14 +11620,14 @@ var RecipientVerificationResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing RecipientVerification by passing the unique RecipientVerification ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/recipient_verifications/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/recipient_verifications/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Acknowledges an existing RecipientVerification in the `awaiting_acknowledgement` state.
    */
-  acknowledge(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/recipient_verifications/${encodeURIComponent(id)}/acknowledge`, params, options);
+  acknowledge(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/recipient_verifications/${encodeURIComponent(id2)}/acknowledge`, params, options);
   }
 };
 
@@ -9862,8 +11639,8 @@ var RefundResource = class extends StripeResource {
   /**
    * Expire a refund with a status of requires_action.
    */
-  expire(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/refunds/${encodeURIComponent(id)}/expire`, params, options);
+  expire(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/refunds/${encodeURIComponent(id2)}/expire`, params, options);
   }
 };
 
@@ -9889,16 +11666,16 @@ var RegistrationResource = class extends StripeResource {
   /**
    * Returns a Tax Registration object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax/registrations/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax/registrations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing Tax Registration object.
    *
    * A registration cannot be deleted after it has been created. If you wish to end a registration you may do so by setting expires_at.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/tax/registrations/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/tax/registrations/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9924,8 +11701,8 @@ var ReportRunResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing Report Run.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/reporting/report_runs/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/reporting/report_runs/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9945,8 +11722,8 @@ var ReportTypeResource = class extends StripeResource {
   /**
    * Retrieves the details of a Report Type. (Certain report types require a [live-mode API key](https://stripe.com/docs/keys#test-live-modes).)
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/reporting/report_types/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/reporting/report_types/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9972,8 +11749,8 @@ var RequestResource = class extends StripeResource {
   /**
    * Retrieves a ForwardingRequest object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/forwarding/requests/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/forwarding/requests/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -9993,8 +11770,8 @@ var ScheduledQueryRunResource = class extends StripeResource {
   /**
    * Retrieves the details of a scheduled query run.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/sigma/scheduled_query_runs/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/sigma/scheduled_query_runs/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -10254,8 +12031,8 @@ var SessionResource2 = class extends StripeResource {
   /**
    * Retrieves a Checkout Session object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10344,8 +12121,8 @@ var SessionResource2 = class extends StripeResource {
    *
    * Related guide: [Dynamically update a Checkout Session](https://docs.stripe.com/payments/advanced/dynamic-updates)
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -10451,8 +12228,8 @@ var SessionResource2 = class extends StripeResource {
    *
    * After it expires, a customer can't complete a Checkout Session and customers loading the Checkout Session see a message saying the Checkout Session is expired.
    */
-  expire(id, params, options) {
-    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id)}/expire`, params, options, {
+  expire(id2, params, options) {
+    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id2)}/expire`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10539,8 +12316,8 @@ var SessionResource2 = class extends StripeResource {
   /**
    * When retrieving a Checkout Session, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id)}/line_items`, params, options, {
+  listLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id2)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -10623,8 +12400,8 @@ var SessionResource3 = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Session
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/sessions/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/sessions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * To launch the Financial Connections authorization flow, create a Session. The session's client_secret can be used to launch the flow using Stripe.js.
@@ -10669,8 +12446,8 @@ var SupplierResource = class extends StripeResource {
   /**
    * Retrieves a Climate supplier object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/climate/suppliers/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/climate/suppliers/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -10682,14 +12459,14 @@ var TestClockResource = class extends StripeResource {
   /**
    * Deletes a test clock.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/test_helpers/test_clocks/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/test_helpers/test_clocks/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a test clock.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/test_helpers/test_clocks/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/test_helpers/test_clocks/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of your test clocks.
@@ -10708,8 +12485,8 @@ var TestClockResource = class extends StripeResource {
   /**
    * Starts advancing a test clock to a specified time in the future. Advancement is done when status changes to Ready.
    */
-  advance(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/test_clocks/${encodeURIComponent(id)}/advance`, params, options);
+  advance(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/test_clocks/${encodeURIComponent(id2)}/advance`, params, options);
   }
 };
 
@@ -10729,14 +12506,14 @@ var TokenResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Token object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/tokens/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/tokens/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Attempts to update the specified Issuing Token object to the status specified.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/tokens/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/tokens/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -10949,8 +12726,8 @@ var TransactionEntryResource = class extends StripeResource {
   /**
    * Retrieves a TransactionEntry object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/transaction_entries/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/transaction_entries/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -11156,8 +12933,8 @@ var TransactionEntryResource2 = class extends StripeResource {
   /**
    * Retrieves the details of a TransactionEntry by ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/transaction_entries/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/transaction_entries/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -11177,8 +12954,8 @@ var TransactionResource = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Transaction
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/transactions/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/transactions/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -11288,8 +13065,8 @@ var TransactionResource2 = class extends StripeResource {
   /**
    * Retrieves an Issuing Transaction object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/transactions/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/transactions/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -11377,8 +13154,8 @@ var TransactionResource2 = class extends StripeResource {
   /**
    * Updates the specified Issuing Transaction object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/transactions/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/transactions/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -11473,8 +13250,8 @@ var TransactionResource3 = class extends StripeResource {
   /**
    * Retrieves a Tax Transaction object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Creates a Tax Transaction from a calculation, if that calculation hasn't expired. Calculations expire after 90 days.
@@ -11491,8 +13268,8 @@ var TransactionResource3 = class extends StripeResource {
   /**
    * Retrieves the line items of a committed standalone transaction as a collection.
    */
-  listLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id)}/line_items`, params, options, {
+  listLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id2)}/line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -11506,8 +13283,8 @@ var TransactionResource4 = class extends StripeResource {
   /**
    * Refund a test-mode Transaction.
    */
-  refund(id, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/transactions/${encodeURIComponent(id)}/refund`, params, options, {
+  refund(id2, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/transactions/${encodeURIComponent(id2)}/refund`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -12113,8 +13890,8 @@ var TransactionResource5 = class extends StripeResource {
   /**
    * Retrieves the details of an existing Transaction.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/transactions/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/transactions/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -12346,20 +14123,20 @@ var TransactionResource6 = class extends StripeResource {
   /**
    * Retrieves the details of a Transaction by ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/transactions/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/transactions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing Transaction. You can update its description and metadata.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Creates a fresh hosted URL for a Transaction's regulatory receipt.
    */
-  refreshRegulatoryReceipt(id, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id)}/refresh_regulatory_receipt`, params, options);
+  refreshRegulatoryReceipt(id2, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id2)}/refresh_regulatory_receipt`, params, options);
   }
 };
 
@@ -12385,14 +14162,14 @@ var TrialOfferResource = class extends StripeResource {
   /**
    * Retrieves the trial offer with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/product_catalog/trial_offers/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/product_catalog/trial_offers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified trial offer by setting the values of the parameters passed. Any parameters not provided are left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/product_catalog/trial_offers/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/product_catalog/trial_offers/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -12422,8 +14199,8 @@ var UsBankAccountResource = class extends StripeResource {
   /**
    * Retrieve a USBankAccount object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Update a USBankAccount object. This is limited to supplying a previously empty routing_number field.
@@ -12432,8 +14209,8 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.QuotaExceededError
    * @throws Stripe.CannotProceedError
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Archive a USBankAccount object. USBankAccount objects will not be automatically archived by Stripe.
@@ -12442,8 +14219,8 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.CannotProceedError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id)}/archive`, params, options);
+  archive(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}/archive`, params, options);
   }
   /**
    * Confirm microdeposits amounts or descriptor code that you have received from the Send Microdeposits request. Once you correctly confirm this, this US Bank Account will be verified and eligible to transfer funds with.
@@ -12452,23 +14229,23 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.VerificationNotInitiatedError
    * @throws Stripe.VerificationExpiredError
    */
-  confirmMicrodeposits(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id)}/confirm_microdeposits`, params, options);
+  confirmMicrodeposits(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}/confirm_microdeposits`, params, options);
   }
   /**
    * Send microdeposits in order to verify your US Bank Account so it is eligible to transfer funds. This will start the verification process and you must Confirm Microdeposits to successfully verify your US Bank Account.
    * @throws Stripe.ControlledByAlternateResourceError
    * @throws Stripe.CannotProceedError
    */
-  sendMicrodeposits(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id)}/send_microdeposits`, params, options);
+  sendMicrodeposits(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}/send_microdeposits`, params, options);
   }
   /**
    * Unarchive a USBankAccount object.
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id)}/unarchive`, params, options);
+  unarchive(id2, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}/unarchive`, params, options);
   }
 };
 
@@ -12480,14 +14257,14 @@ var ValueListItemResource = class extends StripeResource {
   /**
    * Deletes a ValueListItem object, removing it from its parent value list.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/radar/value_list_items/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/radar/value_list_items/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a ValueListItem object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/radar/value_list_items/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/radar/value_list_items/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of ValueListItem objects. The objects are sorted in descending order by creation date, with the most recently created object appearing first.
@@ -12513,20 +14290,20 @@ var ValueListResource = class extends StripeResource {
   /**
    * Deletes a ValueList object, also deleting any items contained within the value list. To be deleted, a value list must not be referenced in any rules.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/radar/value_lists/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/radar/value_lists/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a ValueList object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/radar/value_lists/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/radar/value_lists/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a ValueList object by setting the values of the parameters passed. Any parameters not provided will be left unchanged. Note that item_type is immutable.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/radar/value_lists/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/radar/value_lists/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of ValueList objects. The objects are sorted in descending order by creation date, with the most recently created object appearing first.
@@ -12560,8 +14337,8 @@ var VerificationReportResource = class extends StripeResource {
   /**
    * Retrieves an existing VerificationReport
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/identity/verification_reports/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/identity/verification_reports/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -12596,8 +14373,8 @@ var VerificationSessionResource = class extends StripeResource {
    * When the session status is requires_input, you can use this method to retrieve a valid
    * client_secret or url to allow re-submission.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/identity/verification_sessions/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/identity/verification_sessions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a VerificationSession object.
@@ -12605,16 +14382,16 @@ var VerificationSessionResource = class extends StripeResource {
    * When the session status is requires_input, you can use this method to update the
    * verification check and options.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * A VerificationSession object can be canceled when it is in requires_input [status](https://docs.stripe.com/docs/identity/how-sessions-work).
    *
    * Once canceled, future submission attempts are disabled. This cannot be undone. [Learn more](https://docs.stripe.com/docs/identity/verification-sessions#cancel).
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id2)}/cancel`, params, options);
   }
   /**
    * Redact a VerificationSession to remove all collected information from Stripe. This will redact
@@ -12637,8 +14414,8 @@ var VerificationSessionResource = class extends StripeResource {
    *
    * [Learn more](https://docs.stripe.com/docs/identity/verification-sessions#redact).
    */
-  redact(id, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id)}/redact`, params, options);
+  redact(id2, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id2)}/redact`, params, options);
   }
 };
 
@@ -12656,15 +14433,15 @@ var AccountResource3 = class extends StripeResource {
    *
    * If you want to delete your own account, use the [account information tab in your account settings](https://dashboard.stripe.com/settings/account) instead.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the details of an account. Pass `null` as the account id to retrieve details about your own account.
    */
-  retrieve(id, params, options) {
-    if (typeof id === "string") {
-      return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    if (typeof id2 === "string") {
+      return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id2)}`, params, options);
     } else {
       return this._makeRequest("GET", "/v1/account", params, options);
     }
@@ -12684,8 +14461,8 @@ var AccountResource3 = class extends StripeResource {
    * To update your own account, use the [Dashboard](https://dashboard.stripe.com/settings/account). Refer to our
    * [Connect](https://docs.stripe.com/docs/connect/updating-accounts) documentation to learn more about updating accounts.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the details of an account.
@@ -12717,8 +14494,8 @@ var AccountResource3 = class extends StripeResource {
    *
    * Only accounts where your platform is liable for negative account balances, which includes Custom and Express accounts, can be rejected.
    */
-  reject(id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id)}/reject`, params, options);
+  reject(id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/reject`, params, options);
   }
   /**
    * With Connect, you can unreject accounts that you have previously rejected.
@@ -12727,40 +14504,40 @@ var AccountResource3 = class extends StripeResource {
    *
    * Unreject will only enable charges and/or payouts if there are no other restrictions other than those placed by a previous rejection. If you have separately paused charges and/or payouts outside of rejection, those pauses will remain in place after unrejection.
    */
-  unreject(id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id)}/unreject`, params, options);
+  unreject(id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/unreject`, params, options);
   }
   /**
    * Returns a list of capabilities associated with the account. The capabilities are returned sorted by creation date, with the most recent capability appearing first.
    */
-  listCapabilities(id, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id)}/capabilities`, params, options, {
+  listCapabilities(id2, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id2)}/capabilities`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves information about the specified Account Capability.
    */
-  retrieveCapability(accountId, id, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id)}`, params, options);
+  retrieveCapability(accountId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing Account Capability. Request or remove a capability by updating its requested parameter.
    */
-  updateCapability(accountId, id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id)}`, params, options);
+  updateCapability(accountId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Delete a specified external account for a given account.
    */
-  deleteExternalAccount(accountId, id, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id)}`, params, options);
+  deleteExternalAccount(accountId, id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieve a specified external account for a given account.
    */
-  retrieveExternalAccount(accountId, id, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id)}`, params, options);
+  retrieveExternalAccount(accountId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the metadata, account holder name, account holder type of a bank account belonging to
@@ -12772,62 +14549,62 @@ var AccountResource3 = class extends StripeResource {
    * You can re-enable a disabled bank account by performing an update call without providing any
    * arguments or changes.
    */
-  updateExternalAccount(accountId, id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id)}`, params, options);
+  updateExternalAccount(accountId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * List external accounts for an account.
    */
-  listExternalAccounts(id, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id)}/external_accounts`, params, options, {
+  listExternalAccounts(id2, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id2)}/external_accounts`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Create an external account for a given account.
    */
-  createExternalAccount(id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id)}/external_accounts`, params, options);
+  createExternalAccount(id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/external_accounts`, params, options);
   }
   /**
    * Creates a login link for a connected account to access the Express Dashboard.
    *
    * You can only create login links for accounts that use the [Express Dashboard](https://docs.stripe.com/connect/express-dashboard) and are connected to your platform.
    */
-  createLoginLink(id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id)}/login_links`, params, options);
+  createLoginLink(id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/login_links`, params, options);
   }
   /**
    * Deletes an existing person's relationship to the account's legal entity. Any person with a relationship for an account can be deleted through the API, except if the person is the representative. If your integration is using the executive parameter, you cannot delete the only verified executive on file.
    */
-  deletePerson(accountId, id, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id)}`, params, options);
+  deletePerson(accountId, id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves an existing person.
    */
-  retrievePerson(accountId, id, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id)}`, params, options);
+  retrievePerson(accountId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing person.
    */
-  updatePerson(accountId, id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id)}`, params, options);
+  updatePerson(accountId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of people associated with the account's legal entity. The people are returned sorted by creation date, with the most recent people appearing first.
    */
-  listPersons(id, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id)}/persons`, params, options, {
+  listPersons(id2, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id2)}/persons`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a new person.
    */
-  createPerson(id, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id)}/persons`, params, options);
+  createPerson(id2, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/persons`, params, options);
   }
 };
 
@@ -12865,14 +14642,14 @@ var ApplePayDomainResource = class extends StripeResource {
   /**
    * Delete an apple pay domain.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/apple_pay/domains/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/apple_pay/domains/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieve an apple pay domain.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/apple_pay/domains/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/apple_pay/domains/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * List apple pay domains.
@@ -12906,28 +14683,28 @@ var ApplicationFeeResource = class extends StripeResource {
   /**
    * Retrieves the details of an application fee that your account has collected. The same information is returned when refunding the application fee.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * By default, you can see the 10 most recent refunds stored directly on the application fee object, but you can also retrieve details about a specific refund stored on the application fee.
    */
-  retrieveRefund(feeId, id, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id)}`, params, options);
+  retrieveRefund(feeId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified application fee refund by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request only accepts metadata as an argument.
    */
-  updateRefund(feeId, id, params, options) {
-    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id)}`, params, options);
+  updateRefund(feeId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * You can see a list of the refunds belonging to a specific application fee. Note that the 10 most recent refunds are always available by default on the application fee object. If you need more than those 10, you can use this API method and the limit and starting_after parameters to page through additional refunds.
    */
-  listRefunds(id, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id)}/refunds`, params, options, {
+  listRefunds(id2, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id2)}/refunds`, params, options, {
       methodType: "list"
     });
   }
@@ -12942,8 +14719,8 @@ var ApplicationFeeResource = class extends StripeResource {
    * This method will raise an error when called on an already-refunded application fee,
    * or when trying to refund more money than is left on an application fee.
    */
-  createRefund(id, params, options) {
-    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(id)}/refunds`, params, options);
+  createRefund(id2, params, options) {
+    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(id2)}/refunds`, params, options);
   }
 };
 
@@ -13002,8 +14779,8 @@ var BalanceTransactionResource = class extends StripeResource {
    *
    * Note that this endpoint previously used the path /v1/balance/history/:id.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/balance_transactions/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/balance_transactions/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -13029,14 +14806,14 @@ var ChargeResource = class extends StripeResource {
   /**
    * Retrieves the details of a charge that has previously been created. Supply the unique charge ID that was returned from your previous request, and Stripe will return the corresponding charge information. The same information is returned when creating or refunding the charge.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/charges/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/charges/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified charge by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Search for charges you've previously created using Stripe's [Search Query Language](https://docs.stripe.com/docs/search#search-query-language).
@@ -13052,8 +14829,8 @@ var ChargeResource = class extends StripeResource {
   /**
    * This method is deprecated and will be removed soon. If your integration uses it, you need to update it to use a different payment flow, such as [the Payment Intents API](https://docs.stripe.com/docs/payments/payment-intents).
    */
-  capture(id, params, options) {
-    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id)}/capture`, params, options);
+  capture(id2, params, options) {
+    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id2)}/capture`, params, options);
   }
 };
 
@@ -13065,8 +14842,8 @@ var ConfirmationTokenResource2 = class extends StripeResource {
   /**
    * Retrieves an existing ConfirmationToken object
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/confirmation_tokens/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/confirmation_tokens/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -13086,8 +14863,8 @@ var CountrySpecResource = class extends StripeResource {
   /**
    * Returns a Country Spec for a given Country code.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/country_specs/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/country_specs/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -13099,20 +14876,20 @@ var CouponResource = class extends StripeResource {
   /**
    * You can delete coupons via the [coupon management](https://dashboard.stripe.com/coupons) page of the Stripe dashboard. However, deleting a coupon does not affect any customers who have already applied the coupon; it means that new customers can't redeem the coupon. You can also delete coupons via the API.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/coupons/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/coupons/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the coupon with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/coupons/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/coupons/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the metadata of a coupon. Other coupon details (currency, duration, amount_off) are, by design, not editable.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/coupons/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/coupons/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of your coupons.
@@ -13233,8 +15010,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Retrieves the credit note object with the given identifier.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -13262,8 +15039,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Updates an existing credit note.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -13332,8 +15109,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Marks a credit note as void. Learn more about [voiding credit notes](https://docs.stripe.com/docs/billing/invoices/credit-notes#voiding).
    */
-  voidCreditNote(id, params, options) {
-    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id)}/void`, params, options, {
+  voidCreditNote(id2, params, options) {
+    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id2)}/void`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -13398,8 +15175,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * When retrieving a credit note, you'll get a lines property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id)}/lines`, params, options, {
+  listLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id2)}/lines`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -13430,22 +15207,22 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Permanently deletes a customer. It cannot be undone. Also immediately cancels any active subscriptions on the customer.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a Customer object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified customer by setting the values of the parameters passed. Any parameters not provided are left unchanged. For example, if you pass the source parameter, that becomes the customer's active source (such as a card) to be used for all charges in the future. When you update a customer to a new valid card source by passing the source parameter: for each of the customer's current subscriptions, if the subscription bills automatically and is in the past_due state, then the latest open invoice for the subscription with automatic collection enabled is retried. This retry doesn't count as an automatic retry, and doesn't affect the next regularly scheduled payment for the invoice. Changing the default_source for a customer doesn't trigger this behavior.
    *
    * This request accepts mostly the same arguments as the customer creation call.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -13564,8 +15341,8 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Removes the currently applied discount on a customer.
    */
-  deleteDiscount(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id)}/discount`, params, options);
+  deleteDiscount(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id2)}/discount`, params, options);
   }
   /**
    * Returns a list of your customers. The customers are returned sorted by creation date, with the most recent customers appearing first.
@@ -13947,82 +15724,82 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Returns a list of transactions that updated the customer's [balances](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  listBalanceTransactions(id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id)}/balance_transactions`, params, options, {
+  listBalanceTransactions(id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/balance_transactions`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates an immutable transaction that updates the customer's credit [balance](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  createBalanceTransaction(id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id)}/balance_transactions`, params, options);
+  createBalanceTransaction(id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/balance_transactions`, params, options);
   }
   /**
    * Retrieves a specific customer balance transaction that updated the customer's [balances](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  retrieveBalanceTransaction(customerId, id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id)}`, params, options);
+  retrieveBalanceTransaction(customerId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Most credit balance transaction fields are immutable, but you may update its description and metadata.
    */
-  updateBalanceTransaction(customerId, id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id)}`, params, options);
+  updateBalanceTransaction(customerId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a customer's cash balance.
    */
-  retrieveCashBalance(id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id)}/cash_balance`, params, options);
+  retrieveCashBalance(id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/cash_balance`, params, options);
   }
   /**
    * Changes the settings on a customer's cash balance.
    */
-  updateCashBalance(id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id)}/cash_balance`, params, options);
+  updateCashBalance(id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/cash_balance`, params, options);
   }
   /**
    * Returns a list of transactions that modified the customer's [cash balance](https://docs.stripe.com/docs/payments/customer-balance).
    */
-  listCashBalanceTransactions(id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id)}/cash_balance_transactions`, params, options, {
+  listCashBalanceTransactions(id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/cash_balance_transactions`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves a specific cash balance transaction, which updated the customer's [cash balance](https://docs.stripe.com/docs/payments/customer-balance).
    */
-  retrieveCashBalanceTransaction(customerId, id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/cash_balance_transactions/${encodeURIComponent(id)}`, params, options);
+  retrieveCashBalanceTransaction(customerId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/cash_balance_transactions/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieve funding instructions for a customer cash balance. If funding instructions do not yet exist for the customer, new
    * funding instructions will be created. If funding instructions have already been created for a given customer, the same
    * funding instructions will be retrieved. In other words, we will return the same funding instructions each time.
    */
-  createFundingInstructions(id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id)}/funding_instructions`, params, options);
+  createFundingInstructions(id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/funding_instructions`, params, options);
   }
   /**
    * Returns a list of PaymentMethods for a given Customer
    */
-  listPaymentMethods(id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id)}/payment_methods`, params, options, {
+  listPaymentMethods(id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/payment_methods`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves a PaymentMethod object for a given Customer.
    */
-  retrievePaymentMethod(customerId, id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/payment_methods/${encodeURIComponent(id)}`, params, options);
+  retrievePaymentMethod(customerId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/payment_methods/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * List sources for a specified customer.
    */
-  listSources(id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id)}/sources`, params, options, {
+  listSources(id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/sources`, params, options, {
       methodType: "list"
     });
   }
@@ -14033,58 +15810,58 @@ var CustomerResource2 = class extends StripeResource {
    * However, if the owner already has a default, then it will not change.
    * To change the default, you should [update the customer](https://docs.stripe.com/api/customers/update) to have a new default_source.
    */
-  createSource(id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id)}/sources`, params, options);
+  createSource(id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/sources`, params, options);
   }
   /**
    * Retrieve a specified source for a given customer.
    */
-  retrieveSource(customerId, id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id)}`, params, options);
+  retrieveSource(customerId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Update a specified source for a given customer.
    */
-  updateSource(customerId, id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id)}`, params, options);
+  updateSource(customerId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Delete a specified source for a given customer.
    */
-  deleteSource(customerId, id, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id)}`, params, options);
+  deleteSource(customerId, id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Verify a specified bank account for a given customer.
    */
-  verifySource(customerId, id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id)}/verify`, params, options);
+  verifySource(customerId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id2)}/verify`, params, options);
   }
   /**
    * Deletes an existing tax_id object.
    */
-  deleteTaxId(customerId, id, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id)}`, params, options);
+  deleteTaxId(customerId, id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the tax_id object with the given identifier.
    */
-  retrieveTaxId(customerId, id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id)}`, params, options);
+  retrieveTaxId(customerId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of tax IDs for a customer.
    */
-  listTaxIds(id, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id)}/tax_ids`, params, options, {
+  listTaxIds(id2, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/tax_ids`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a new tax_id object for a customer.
    */
-  createTaxId(id, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id)}/tax_ids`, params, options);
+  createTaxId(id2, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/tax_ids`, params, options);
   }
 };
 
@@ -14117,24 +15894,24 @@ var DisputeResource2 = class extends StripeResource {
   /**
    * Retrieves the dispute with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/disputes/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/disputes/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * When you get a dispute, contacting your customer is always the best first step. If that doesn't work, you can submit evidence to help us resolve the dispute in your favor. You can do this in your [dashboard](https://dashboard.stripe.com/disputes), but if you prefer, you can use the API to submit evidence programmatically.
    *
    * Depending on your dispute type, different evidence fields will give you a better chance of winning your dispute. To figure out which evidence fields to provide, see our [guide to dispute types](https://docs.stripe.com/docs/disputes/categories).
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Closing the dispute for a charge indicates that you do not have any evidence to submit and are essentially dismissing the dispute (accepting it), acknowledging it as lost.
    *
    * The status of the dispute will change from needs_response to lost. Closing a dispute is irreversible.
    */
-  close(id, params, options) {
-    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id)}/close`, params, options);
+  close(id2, params, options) {
+    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id2)}/close`, params, options);
   }
 };
 
@@ -14146,8 +15923,8 @@ var EphemeralKeyResource = class extends StripeResource {
   /**
    * Invalidates a short-lived API key for a given resource.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/ephemeral_keys/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/ephemeral_keys/${encodeURIComponent(id2)}`, params, options);
   }
   create(params, options) {
     return this._makeRequest("POST", "/v1/ephemeral_keys", params, options, {
@@ -14176,8 +15953,8 @@ var EventResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an event if it was created in the last 30 days. Supply the unique identifier of the event, which you might have received in a webhook.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/events/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/events/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -14203,8 +15980,8 @@ var ExchangeRateResource = class extends StripeResource {
    * Retrieves the exchange rates from the given currency to every supported currency.
    * @deprecated
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/exchange_rates/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/exchange_rates/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -14304,8 +16081,8 @@ var FileResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing file object. After you supply a unique file ID, Stripe returns the corresponding file object. Learn how to [access file contents](https://docs.stripe.com/docs/file-upload#download-file-contents).
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/files/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/files/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -14331,14 +16108,14 @@ var FileLinkResource = class extends StripeResource {
   /**
    * Retrieves the file link with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/file_links/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/file_links/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing file link object. Expired links can no longer be updated.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/file_links/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/file_links/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -14350,14 +16127,14 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Permanently deletes a one-off invoice draft. This cannot be undone. Attempts to delete invoices that are no longer in a draft state will fail; once an invoice has been finalized or if an invoice is for a subscription, it must be [voided](https://docs.stripe.com/api/invoices/void).
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/invoices/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/invoices/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the invoice with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14403,8 +16180,8 @@ var InvoiceResource = class extends StripeResource {
    * sending reminders for, or [automatically reconciling](https://docs.stripe.com/docs/billing/invoices/reconciliation) invoices, pass
    * auto_advance=false.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14588,8 +16365,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Adds multiple line items to an invoice. This is only possible when an invoice is still a draft.
    */
-  addLines(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/add_lines`, params, options, {
+  addLines(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/add_lines`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -14656,8 +16433,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * See: [Partial payments](https://docs.stripe.com/docs/invoicing/partial-payments) to learn more.
    */
-  attachPayment(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/attach_payment`, params, options, {
+  attachPayment(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/attach_payment`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14697,8 +16474,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Stripe automatically finalizes drafts before sending and attempting payment on invoices. However, if you'd like to finalize a draft invoice manually, you can do so using this method.
    */
-  finalizeInvoice(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/finalize`, params, options, {
+  finalizeInvoice(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/finalize`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14738,8 +16515,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Marking an invoice as uncollectible is useful for keeping track of bad debts that can be written off for accounting purposes.
    */
-  markUncollectible(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/mark_uncollectible`, params, options, {
+  markUncollectible(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/mark_uncollectible`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14779,8 +16556,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Stripe automatically creates and then attempts to collect payment on invoices for customers on subscriptions according to your [subscriptions settings](https://dashboard.stripe.com/account/billing/automatic). However, if you'd like to attempt payment on an invoice out of the normal collection schedule or for some other reason, you can do so.
    */
-  pay(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/pay`, params, options, {
+  pay(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/pay`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14820,8 +16597,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Removes multiple line items from an invoice. This is only possible when an invoice is still a draft.
    */
-  removeLines(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/remove_lines`, params, options, {
+  removeLines(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/remove_lines`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14863,8 +16640,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * Requests made in test-mode result in no emails being sent, despite sending an invoice.sent event.
    */
-  sendInvoice(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/send`, params, options, {
+  sendInvoice(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/send`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14904,8 +16681,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Updates multiple line items on an invoice. This is only possible when an invoice is still a draft.
    */
-  updateLines(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/update_lines`, params, options, {
+  updateLines(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/update_lines`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -14965,8 +16742,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * Consult with local regulations to determine whether and how an invoice might be amended, canceled, or voided in the jurisdiction you're doing business in. You might need to [issue another invoice or <a href="/api/credit_notes/create">credit note](https://docs.stripe.com/api/invoices/create) instead. Stripe recommends that you consult with your legal counsel for advice specific to your business.
    */
-  voidInvoice(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id)}/void`, params, options, {
+  voidInvoice(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/void`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -15132,8 +16909,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * When retrieving an invoice, you'll get a lines property containing the total count of line items and the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id)}/lines`, params, options, {
+  listLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id2)}/lines`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -15172,8 +16949,8 @@ var InvoiceResource = class extends StripeResource {
    * item and the invoice line item, so updates on this endpoint will propagate to the invoice item as well.
    * Updating an invoice's line item is only possible before the invoice is finalized.
    */
-  updateLineItem(invoiceId, id, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(invoiceId)}/lines/${encodeURIComponent(id)}`, params, options, {
+  updateLineItem(invoiceId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(invoiceId)}/lines/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -15217,14 +16994,14 @@ var InvoiceItemResource = class extends StripeResource {
   /**
    * Deletes an invoice item, removing it from an invoice. Deleting invoice items is only possible when they're not attached to invoices, or if it's attached to a draft invoice.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/invoiceitems/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/invoiceitems/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the invoice item with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/invoiceitems/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/invoiceitems/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -15248,8 +17025,8 @@ var InvoiceItemResource = class extends StripeResource {
   /**
    * Updates the amount or description of an invoice item on an upcoming invoice. Updating an invoice item is only possible before the invoice it's attached to is closed.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoiceitems/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoiceitems/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -15369,8 +17146,8 @@ var InvoicePaymentResource = class extends StripeResource {
   /**
    * Retrieves the invoice payment with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/invoice_payments/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/invoice_payments/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -15390,20 +17167,20 @@ var InvoiceRenderingTemplateResource = class extends StripeResource {
   /**
    * Retrieves an invoice rendering template with the given ID. It by default returns the latest version of the template. Optionally, specify a version to see previous versions.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/invoice_rendering_templates/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/invoice_rendering_templates/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the status of an invoice rendering template to ‘archived' so no new Stripe objects (customers, invoices, etc.) can reference it. The template can also no longer be updated. However, if the template is already set on a Stripe object, it will continue to be applied on invoices generated by it.
    */
-  archive(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id)}/archive`, params, options);
+  archive(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id2)}/archive`, params, options);
   }
   /**
    * Unarchive an invoice rendering template so it can be used on new Stripe objects again.
    */
-  unarchive(id, params, options) {
-    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id)}/unarchive`, params, options);
+  unarchive(id2, params, options) {
+    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id2)}/unarchive`, params, options);
   }
 };
 
@@ -15415,8 +17192,8 @@ var MandateResource = class extends StripeResource {
   /**
    * Retrieves a Mandate object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/mandates/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/mandates/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -15479,8 +17256,8 @@ var PaymentAttemptRecordResource = class extends StripeResource {
   /**
    * Retrieves a Payment Attempt Record with the given ID
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_attempt_records/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_attempt_records/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -15519,8 +17296,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * If you retrieve a PaymentIntent with a publishable key, it only returns a subset of properties. Refer to the [payment intent](https://docs.stripe.com/api/payment_intents/object) object reference for more details.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates properties on a PaymentIntent object without confirming.
@@ -15531,8 +17308,8 @@ var PaymentIntentResource = class extends StripeResource {
    * update and confirm at the same time, we recommend updating properties through
    * the [confirm API](https://docs.stripe.com/docs/api/payment_intents/confirm) instead.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Search for PaymentIntents you've previously created using Stripe's [Search Query Language](https://docs.stripe.com/docs/search#search-query-language).
@@ -15548,8 +17325,8 @@ var PaymentIntentResource = class extends StripeResource {
   /**
    * Manually reconcile the remaining amount for a customer_balance PaymentIntent.
    */
-  applyCustomerBalance(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id)}/apply_customer_balance`, params, options);
+  applyCustomerBalance(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/apply_customer_balance`, params, options);
   }
   /**
    * You can cancel a PaymentIntent object when it's in one of these statuses: requires_payment_method, requires_capture, requires_confirmation, requires_action or, [in rare cases](https://docs.stripe.com/docs/payments/intents), processing.
@@ -15558,8 +17335,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * You can directly cancel the PaymentIntent for a Checkout Session only when the PaymentIntent has a status of requires_capture. Otherwise, you must [expire the Checkout Session](https://docs.stripe.com/docs/api/checkout/sessions/expire).
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/cancel`, params, options);
   }
   /**
    * Capture the funds of an existing uncaptured PaymentIntent when its status is requires_capture.
@@ -15568,8 +17345,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * Learn more about [separate authorization and capture](https://docs.stripe.com/docs/payments/capture-later).
    */
-  capture(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id)}/capture`, params, options);
+  capture(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/capture`, params, options);
   }
   /**
    * Confirm that your customer intends to pay with current or provided
@@ -15603,8 +17380,8 @@ var PaymentIntentResource = class extends StripeResource {
    * After this limit is reached, any further calls to this endpoint will
    * transition the PaymentIntent to the canceled state.
    */
-  confirm(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id)}/confirm`, params, options);
+  confirm(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/confirm`, params, options);
   }
   /**
    * Perform an incremental authorization on an eligible
@@ -15634,20 +17411,20 @@ var PaymentIntentResource = class extends StripeResource {
    * [in-person payments](https://docs.stripe.com/docs/terminal/features/incremental-authorizations) and
    * [online payments](https://docs.stripe.com/docs/payments/incremental-authorization?platform=web&ui=elements).
    */
-  incrementAuthorization(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id)}/increment_authorization`, params, options);
+  incrementAuthorization(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/increment_authorization`, params, options);
   }
   /**
    * Verifies microdeposits on a PaymentIntent object.
    */
-  verifyMicrodeposits(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id)}/verify_microdeposits`, params, options);
+  verifyMicrodeposits(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/verify_microdeposits`, params, options);
   }
   /**
    * Lists all LineItems of a given PaymentIntent.
    */
-  listAmountDetailsLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id)}/amount_details_line_items`, params, options, {
+  listAmountDetailsLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id2)}/amount_details_line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -15849,8 +17626,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * Retrieve a payment link.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -15930,8 +17707,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * Updates a payment link.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_links/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_links/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16011,8 +17788,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * When retrieving a payment link, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id)}/line_items`, params, options, {
+  listLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id2)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -16111,14 +17888,14 @@ var PaymentMethodResource = class extends StripeResource {
   /**
    * Retrieves a PaymentMethod object attached to the StripeAccount. To retrieve a payment method attached to a Customer, you should use [Retrieve a Customer's PaymentMethods](https://docs.stripe.com/docs/api/payment_methods/customer)
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_methods/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_methods/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a PaymentMethod object. A PaymentMethod must be attached to a customer to be updated.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Attaches a PaymentMethod object to a Customer.
@@ -16135,14 +17912,14 @@ var PaymentMethodResource = class extends StripeResource {
    * set [invoice_settings.default_payment_method](https://docs.stripe.com/docs/api/customers/update#update_customer-invoice_settings-default_payment_method),
    * on the Customer to the PaymentMethod's ID.
    */
-  attach(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id)}/attach`, params, options);
+  attach(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id2)}/attach`, params, options);
   }
   /**
    * Detaches a PaymentMethod object from a Customer. Detachment is permanent and irreversible — once detached, a PaymentMethod can no longer be used for payments or re-attached to a Customer.
    */
-  detach(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id)}/detach`, params, options);
+  detach(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id2)}/detach`, params, options);
   }
 };
 
@@ -16168,14 +17945,14 @@ var PaymentMethodConfigurationResource = class extends StripeResource {
   /**
    * Retrieve payment method configuration
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_method_configurations/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_method_configurations/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Update payment method configuration
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_configurations/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_configurations/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -16201,14 +17978,14 @@ var PaymentMethodDomainResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing payment method domain.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_method_domains/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_method_domains/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing payment method domain.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Some payment methods might require additional steps to register a domain. If the requirements weren't satisfied when the domain was created, the payment method will be inactive on the domain.
@@ -16218,8 +17995,8 @@ var PaymentMethodDomainResource = class extends StripeResource {
    *
    * Related guides: [Payment method domains](https://docs.stripe.com/docs/payments/payment-methods/pmd-registration).
    */
-  validate(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id)}/validate`, params, options);
+  validate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id2)}/validate`, params, options);
   }
 };
 
@@ -16239,49 +18016,49 @@ var PaymentRecordResource = class extends StripeResource {
   /**
    * Retrieves a Payment Record with the given ID
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/payment_records/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payment_records/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Report a new payment attempt on the specified Payment Record. A new payment
    *  attempt can only be specified if all other payment attempts are canceled or failed.
    */
-  reportPaymentAttempt(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id)}/report_payment_attempt`, params, options);
+  reportPaymentAttempt(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was canceled.
    */
-  reportPaymentAttemptCanceled(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id)}/report_payment_attempt_canceled`, params, options);
+  reportPaymentAttemptCanceled(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt_canceled`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  failed or errored.
    */
-  reportPaymentAttemptFailed(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id)}/report_payment_attempt_failed`, params, options);
+  reportPaymentAttemptFailed(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt_failed`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was guaranteed.
    */
-  reportPaymentAttemptGuaranteed(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id)}/report_payment_attempt_guaranteed`, params, options);
+  reportPaymentAttemptGuaranteed(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt_guaranteed`, params, options);
   }
   /**
    * Report informational updates on the specified Payment Record.
    */
-  reportPaymentAttemptInformational(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id)}/report_payment_attempt_informational`, params, options);
+  reportPaymentAttemptInformational(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt_informational`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was refunded.
    */
-  reportRefund(id, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id)}/report_refund`, params, options);
+  reportRefund(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_refund`, params, options);
   }
   /**
    * Report a new Payment Record. You may report a Payment Record as it is
@@ -16319,28 +18096,28 @@ var PayoutResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing payout. Supply the unique payout ID from either a payout creation request or the payout list. Stripe returns the corresponding payout information.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/payouts/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/payouts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified payout by setting the values of the parameters you pass. We don't change parameters that you don't provide. This request only accepts the metadata as arguments.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * You can cancel a previously created payout if its status is pending. Stripe refunds the funds to your available balance. You can't cancel automatic Stripe payouts.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id2)}/cancel`, params, options);
   }
   /**
    * Reverses a payout by debiting the destination bank account. At this time, you can only reverse payouts for connected accounts to US and Canadian bank accounts. If the payout is manual and in the pending status, use /v1/payouts/:id/cancel instead.
    *
    * By requesting a reversal through /v1/payouts/:id/reverse, you confirm that the authorized signatory of the selected bank account authorizes the debit on the bank account and that no other authorization is required.
    */
-  reverse(id, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id)}/reverse`, params, options);
+  reverse(id2, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id2)}/reverse`, params, options);
   }
 };
 
@@ -16352,14 +18129,14 @@ var PlanResource = class extends StripeResource {
   /**
    * Deleting plans means new subscribers can't be added. Existing subscribers aren't affected.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/plans/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/plans/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the plan with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/plans/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/plans/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16387,8 +18164,8 @@ var PlanResource = class extends StripeResource {
   /**
    * Updates the specified plan by setting the values of the parameters passed. Any parameters not provided are left unchanged. By design, you cannot change a plan's ID, amount, currency, or billing cycle.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/plans/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/plans/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16673,8 +18450,8 @@ var PriceResource = class extends StripeResource {
   /**
    * Retrieves the price with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/prices/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/prices/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16733,8 +18510,8 @@ var PriceResource = class extends StripeResource {
   /**
    * Updates the specified price by setting the values of the parameters passed. Any parameters not provided are left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/prices/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/prices/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16872,20 +18649,20 @@ var ProductResource2 = class extends StripeResource {
   /**
    * Delete a product. Deleting a product is only possible if it has no prices associated with it. Additionally, deleting a product with type=good is only possible if it has no SKUs associated with it.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the details of an existing product. Supply the unique product ID from either a product creation request or the product list, and Stripe will return the corresponding product information.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specific product by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of your products. The products are returned sorted by creation date, with the most recently created products appearing first.
@@ -16946,28 +18723,28 @@ var ProductResource2 = class extends StripeResource {
   /**
    * Deletes the feature attachment to a product
    */
-  deleteFeature(productId, id, params, options) {
-    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id)}`, params, options);
+  deleteFeature(productId, id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves a product_feature, which represents a feature attachment to a product
    */
-  retrieveFeature(productId, id, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id)}`, params, options);
+  retrieveFeature(productId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieve a list of features for a product
    */
-  listFeatures(id, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id)}/features`, params, options, {
+  listFeatures(id2, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id2)}/features`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a product_feature, which represents a feature attachment to a product
    */
-  createFeature(id, params, options) {
-    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id)}/features`, params, options);
+  createFeature(id2, params, options) {
+    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id2)}/features`, params, options);
   }
 };
 
@@ -16993,14 +18770,14 @@ var PromotionCodeResource = class extends StripeResource {
   /**
    * Retrieves the promotion code with the given ID. In order to retrieve a promotion code by the customer-facing code use [list](https://docs.stripe.com/docs/api/promotion_codes/list) with the desired code.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/promotion_codes/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/promotion_codes/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified promotion code by setting the values of the parameters passed. Most fields are, by design, not editable.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/promotion_codes/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/promotion_codes/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -17224,8 +19001,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Retrieves the quote with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17319,8 +19096,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * A quote models prices and services for a customer.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -17431,8 +19208,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Accepts the specified quote.
    */
-  accept(id, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id)}/accept`, params, options, {
+  accept(id2, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id2)}/accept`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17526,8 +19303,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Cancels the quote.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id)}/cancel`, params, options, {
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id2)}/cancel`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17621,8 +19398,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Finalizes the quote.
    */
-  finalizeQuote(id, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id)}/finalize`, params, options, {
+  finalizeQuote(id2, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id2)}/finalize`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17716,8 +19493,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Download the PDF for a finalized quote. Explanation for special handling can be found [here](https://docs.stripe.com/quotes/overview#quote_pdf)
    */
-  pdf(id, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id)}/pdf`, params, options, {
+  pdf(id2, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id2)}/pdf`, params, options, {
       apiBase: "files",
       streaming: true
     });
@@ -17725,8 +19502,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * When retrieving a quote, there is an includable [computed.upfront.line_items](https://stripe.com/docs/api/quotes/object#quote_object-computed-upfront-line_items) property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of upfront line items.
    */
-  listComputedUpfrontLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id)}/computed_upfront_line_items`, params, options, {
+  listComputedUpfrontLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id2)}/computed_upfront_line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -17802,8 +19579,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * When retrieving a quote, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id)}/line_items`, params, options, {
+  listLineItems(id2, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id2)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -17910,24 +19687,24 @@ var RefundResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing refund.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/refunds/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/refunds/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the refund that you specify by setting the values of the passed parameters. Any parameters that you don't provide remain unchanged.
    *
    * This request only accepts metadata as an argument.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Cancels a refund with a status of requires_action.
    *
    * You can't cancel refunds in other states. Only refunds for payment methods that require customer action can enter the requires_action state.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id2)}/cancel`, params, options);
   }
 };
 
@@ -17947,14 +19724,14 @@ var ReviewResource = class extends StripeResource {
   /**
    * Retrieves a Review object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/reviews/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/reviews/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Approves a Review object, closing it and removing it from the list of reviews.
    */
-  approve(id, params, options) {
-    return this._makeRequest("POST", `/v1/reviews/${encodeURIComponent(id)}/approve`, params, options);
+  approve(id2, params, options) {
+    return this._makeRequest("POST", `/v1/reviews/${encodeURIComponent(id2)}/approve`, params, options);
   }
 };
 
@@ -18002,22 +19779,22 @@ var SetupIntentResource = class extends StripeResource {
    *
    * When retrieved with a publishable key, only a subset of properties will be returned. Please refer to the [SetupIntent](https://docs.stripe.com/api#setup_intent_object) object reference for more details.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/setup_intents/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/setup_intents/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates a SetupIntent object.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * You can cancel a SetupIntent object when it's in one of these statuses: requires_payment_method, requires_confirmation, or requires_action.
    *
    * After you cancel it, setup is abandoned and any operations on the SetupIntent fail with an error. You can't cancel the SetupIntent for a Checkout Session. [Expire the Checkout Session](https://docs.stripe.com/docs/api/checkout/sessions/expire) instead.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id2)}/cancel`, params, options);
   }
   /**
    * Confirm that your customer intends to set up the current or
@@ -18035,14 +19812,14 @@ var SetupIntentResource = class extends StripeResource {
    * requires_payment_method status or the canceled status if the
    * confirmation limit is reached.
    */
-  confirm(id, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id)}/confirm`, params, options);
+  confirm(id2, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id2)}/confirm`, params, options);
   }
   /**
    * Verifies microdeposits on a SetupIntent object.
    */
-  verifyMicrodeposits(id, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id)}/verify_microdeposits`, params, options);
+  verifyMicrodeposits(id2, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id2)}/verify_microdeposits`, params, options);
   }
 };
 
@@ -18068,14 +19845,14 @@ var ShippingRateResource = class extends StripeResource {
   /**
    * Returns the shipping rate object with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/shipping_rates/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/shipping_rates/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing shipping rate object.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/shipping_rates/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/shipping_rates/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -18087,16 +19864,16 @@ var SourceResource = class extends StripeResource {
   /**
    * Retrieves an existing source object. Supply the unique source ID from a source creation request and Stripe will return the corresponding up-to-date source object information.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified source by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request accepts the metadata and owner as arguments. It is also possible to update type specific information for selected payment methods. Please refer to our [payment method guides](https://docs.stripe.com/docs/sources) for more detail.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Creates a new source object.
@@ -18107,14 +19884,14 @@ var SourceResource = class extends StripeResource {
   /**
    * Verify a given source.
    */
-  verify(id, params, options) {
-    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id)}/verify`, params, options);
+  verify(id2, params, options) {
+    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id2)}/verify`, params, options);
   }
   /**
    * List source transactions for a given source.
    */
-  listSourceTransactions(id, params, options) {
-    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id)}/source_transactions`, params, options, {
+  listSourceTransactions(id2, params, options) {
+    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id2)}/source_transactions`, params, options, {
       methodType: "list"
     });
   }
@@ -18132,8 +19909,8 @@ var SubscriptionResource = class extends StripeResource {
    *
    * By default, upon subscription cancellation, Stripe stops automatic collection of all finalized invoices for the customer. This is intended to prevent unexpected payment attempts after the customer has canceled a subscription. However, you can resume automatic collection of the invoices manually after subscription cancellation to have us proceed. Or, you could check for unpaid invoices before allowing the customer to cancel the subscription at all.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id)}`, params, options, {
+  cancel(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18235,8 +20012,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Retrieves the subscription with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/subscriptions/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/subscriptions/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18358,8 +20135,8 @@ var SubscriptionResource = class extends StripeResource {
    *
    * Updating the quantity on a subscription many times in an hour may result in [rate limiting. If you need to bill for a frequently changing quantity, consider integrating <a href="/docs/billing/subscriptions/usage-based">usage-based billing](https://docs.stripe.com/docs/rate-limits) instead.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -18490,8 +20267,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Removes the currently applied discount on a subscription.
    */
-  deleteDiscount(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id)}/discount`, params, options);
+  deleteDiscount(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id2)}/discount`, params, options);
   }
   /**
    * By default, returns a list of subscriptions that have not been canceled. In order to list canceled subscriptions, specify status=canceled.
@@ -18861,8 +20638,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Upgrade the billing_mode of an existing subscription.
    */
-  migrate(id, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id)}/migrate`, params, options, {
+  migrate(id2, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id2)}/migrate`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18964,8 +20741,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Pauses a subscription by transitioning it to the paused status. A paused subscription does not generate invoices and will not advance to new billing periods. The subscription can be resumed later using the resume endpoint. Cannot pause subscriptions with attached schedules.
    */
-  pause(id, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id)}/pause`, params, options, {
+  pause(id2, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id2)}/pause`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19067,8 +20844,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Initiates resumption of a paused subscription, optionally resetting the billing cycle anchor and creating prorations. Resume is only available for subscriptions that use charge_automatically collection. If Stripe doesn't generate a resumption invoice, the subscription becomes active immediately. When a resumption invoice is generated, Stripe finalizes it immediately. If the invoice is paid or marked uncollectible, the subscription becomes active. If the invoice is manually voided, the subscription stays paused. If there is no payment attempt within 23 hours, Stripe voids the invoice and the subscription stays paused. Learn more about [resuming subscriptions](https://docs.stripe.com/docs/billing/subscriptions/pause#resume-subscriptions).
    */
-  resume(id, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id)}/resume`, params, options, {
+  resume(id2, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id2)}/resume`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19177,14 +20954,14 @@ var SubscriptionItemResource = class extends StripeResource {
   /**
    * Deletes an item from the subscription. Removing a subscription item from a subscription will not cancel the subscription.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscription_items/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscription_items/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the subscription item with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/subscription_items/${encodeURIComponent(id)}`, params, options, {
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/subscription_items/${encodeURIComponent(id2)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19273,8 +21050,8 @@ var SubscriptionItemResource = class extends StripeResource {
   /**
    * Updates the plan or quantity of an item on a current subscription.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_items/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_items/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -19633,14 +21410,14 @@ var SubscriptionScheduleResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing subscription schedule. You only need to supply the unique subscription schedule identifier that was returned upon subscription schedule creation.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/subscription_schedules/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/subscription_schedules/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing subscription schedule.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id)}`, params, options, {
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id2)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -19687,14 +21464,14 @@ var SubscriptionScheduleResource = class extends StripeResource {
   /**
    * Cancels a subscription schedule and its associated subscription immediately (if the subscription schedule has an active subscription). A subscription schedule can only be canceled if its status is not_started or active.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id2)}/cancel`, params, options);
   }
   /**
    * Releases the subscription schedule immediately, which will stop scheduling of its phases, but leave any existing subscription in place. A schedule can only be released if its status is not_started or active. If the subscription schedule is currently associated with a subscription, releasing it will remove its subscription property and set the subscription's ID to the released_subscription property.
    */
-  release(id, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id)}/release`, params, options);
+  release(id2, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id2)}/release`, params, options);
   }
 };
 
@@ -19714,8 +21491,8 @@ var TaxCodeResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing tax code. Supply the unique tax code ID and Stripe will return the corresponding tax code information.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax_codes/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax_codes/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -19727,14 +21504,14 @@ var TaxIdResource = class extends StripeResource {
   /**
    * Deletes an existing account or customer tax_id object.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/tax_ids/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/tax_ids/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves an account or customer tax_id object.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax_ids/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax_ids/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of tax IDs.
@@ -19774,14 +21551,14 @@ var TaxRateResource = class extends StripeResource {
   /**
    * Retrieves a tax rate with the given ID
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/tax_rates/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tax_rates/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates an existing tax rate.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/tax_rates/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/tax_rates/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -19793,8 +21570,8 @@ var TokenResource2 = class extends StripeResource {
   /**
    * Retrieves the token with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/tokens/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/tokens/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Creates a single-use token that represents a bank account's details.
@@ -19827,20 +21604,20 @@ var TopupResource = class extends StripeResource {
   /**
    * Retrieves the details of a top-up that has previously been created. Supply the unique top-up ID that was returned from your previous request, and Stripe will return the corresponding top-up information.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/topups/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/topups/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the metadata of a top-up. Other top-up details are not editable by design.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Cancels a top-up. Only pending top-ups can be canceled.
    */
-  cancel(id, params, options) {
-    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id)}/cancel`, params, options);
+  cancel(id2, params, options) {
+    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id2)}/cancel`, params, options);
   }
 };
 
@@ -19866,22 +21643,22 @@ var TransferResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing transfer. Supply the unique transfer ID from either a transfer creation request or the transfer list, and Stripe will return the corresponding transfer information.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified transfer by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request accepts only metadata as an argument.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * You can see a list of the reversals belonging to a specific transfer. Note that the 10 most recent reversals are always available by default on the transfer object. If you need more than those 10, you can use this API method and the limit and starting_after parameters to page through additional reversals.
    */
-  listReversals(id, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id)}/reversals`, params, options, {
+  listReversals(id2, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id2)}/reversals`, params, options, {
       methodType: "list"
     });
   }
@@ -19892,22 +21669,22 @@ var TransferResource = class extends StripeResource {
    *
    * Once entirely reversed, a transfer can't be reversed again. This method will return an error when called on an already-reversed transfer, or when trying to reverse more money than is left on a transfer.
    */
-  createReversal(id, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id)}/reversals`, params, options);
+  createReversal(id2, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id2)}/reversals`, params, options);
   }
   /**
    * By default, you can see the 10 most recent reversals stored directly on the transfer object, but you can also retrieve details about a specific reversal stored on the transfer.
    */
-  retrieveReversal(transferId, id, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id)}`, params, options);
+  retrieveReversal(transferId, id2, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the specified reversal by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request only accepts metadata and description as arguments.
    */
-  updateReversal(transferId, id, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id)}`, params, options);
+  updateReversal(transferId, id2, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id2)}`, params, options);
   }
 };
 
@@ -19919,20 +21696,20 @@ var WebhookEndpointResource = class extends StripeResource {
   /**
    * You can also delete webhook endpoints via the [webhook endpoint management](https://dashboard.stripe.com/account/webhooks) page of the Stripe dashboard.
    */
-  del(id, params, options) {
-    return this._makeRequest("DELETE", `/v1/webhook_endpoints/${encodeURIComponent(id)}`, params, options);
+  del(id2, params, options) {
+    return this._makeRequest("DELETE", `/v1/webhook_endpoints/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Retrieves the webhook endpoint with the given ID.
    */
-  retrieve(id, params, options) {
-    return this._makeRequest("GET", `/v1/webhook_endpoints/${encodeURIComponent(id)}`, params, options);
+  retrieve(id2, params, options) {
+    return this._makeRequest("GET", `/v1/webhook_endpoints/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Updates the webhook endpoint. You may edit the url, the list of enabled_events, and the status of your endpoint.
    */
-  update(id, params, options) {
-    return this._makeRequest("POST", `/v1/webhook_endpoints/${encodeURIComponent(id)}`, params, options);
+  update(id2, params, options) {
+    return this._makeRequest("POST", `/v1/webhook_endpoints/${encodeURIComponent(id2)}`, params, options);
   }
   /**
    * Returns a list of your webhook endpoints.
@@ -21901,19 +23678,19 @@ function Socket() {
 }
 __name(Socket, "Socket");
 function setImmediate(fn) {
-  const id = ids++;
-  tasks.add(id);
+  const id2 = ids++;
+  tasks.add(id2);
   queueMicrotask(() => {
-    if (tasks.has(id)) {
+    if (tasks.has(id2)) {
       fn();
-      tasks.delete(id);
+      tasks.delete(id2);
     }
   });
-  return id;
+  return id2;
 }
 __name(setImmediate, "setImmediate");
-function clearImmediate(id) {
-  tasks.delete(id);
+function clearImmediate(id2) {
+  tasks.delete(id2);
 }
 __name(clearImmediate, "clearImmediate");
 
@@ -22629,7 +24406,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     backoff: backoff2,
     target_session_attrs
   } = options;
-  const sent = queue_default(), id = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
+  const sent = queue_default(), id2 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
   let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
   const connection2 = {
     queue: queues.closed,
@@ -22643,7 +24420,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     cancel,
     end,
     count: 0,
-    id
+    id: id2
   };
   queues.closed && queues.closed.push(connection2);
   return connection2;
@@ -22729,7 +24506,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     q.prepared = q.prepare && q.signature in statements;
     q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
     q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
-    typeof options.debug === "function" && options.debug(id, string, parameters, types2);
+    typeof options.debug === "function" && options.debug(id2, string, parameters, types2);
   }
   __name(build2, "build");
   function write2(x, fn) {
@@ -23146,12 +24923,12 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
       32,
       "sha256"
     );
-    const clientKey = await hmac2(saltedPassword, "Client Key");
+    const clientKey = await hmac3(saltedPassword, "Client Key");
     const auth = "n=*,r=" + nonce + ",r=" + res.r + ",s=" + res.s + ",i=" + res.i + ",c=biws,r=" + res.r;
-    serverSignature = (await hmac2(await hmac2(saltedPassword, "Server Key"), auth)).toString("base64");
+    serverSignature = (await hmac3(await hmac3(saltedPassword, "Server Key"), auth)).toString("base64");
     const payload = "c=biws,r=" + res.r + ",p=" + xor(
       clientKey,
-      Buffer5.from(await hmac2(await sha256(clientKey), auth))
+      Buffer5.from(await hmac3(await sha256(clientKey), auth))
     ).toString("base64");
     write2(
       bytes_default().p().str(payload).end()
@@ -23413,10 +25190,10 @@ function md5(x) {
   return crypto2.createHash("md5").update(x).digest("hex");
 }
 __name(md5, "md5");
-function hmac2(key, x) {
+function hmac3(key, x) {
   return crypto2.createHmac("sha256", key).update(x).digest();
 }
-__name(hmac2, "hmac");
+__name(hmac3, "hmac");
 function sha256(x) {
   return crypto2.createHash("sha256").update(x).digest();
 }
@@ -24392,7 +26169,7 @@ var at = /* @__PURE__ */ __name((value, ...path) => path.reduce(
   (o, k) => o && typeof o === "object" ? o[k] : void 0,
   value
 ), "at");
-var text = /* @__PURE__ */ __name((value) => typeof value === "string" && value ? value : void 0, "text");
+var text2 = /* @__PURE__ */ __name((value) => typeof value === "string" && value ? value : void 0, "text");
 var rows = /* @__PURE__ */ __name((value) => Array.isArray(value) ? value : [], "rows");
 var hour = /* @__PURE__ */ __name((ms) => {
   const d = new Date(ms);
@@ -24413,13 +26190,13 @@ async function ensureContract(db, metronome, mc, accountId, now) {
       "/v1/customers?ingest_alias=" + encodeURIComponent(accountId)
     );
     if (found.status !== 200) reject(503, "Credits provider unavailable");
-    customer = text(at(found.data, "data", 0, "id"));
+    customer = text2(at(found.data, "data", 0, "id"));
     if (!customer) {
       const made2 = await metronome("POST", "/v1/customers", {
         name: accountId,
         ingest_aliases: [accountId]
       });
-      customer = made2.status === 200 ? text(at(made2.data, "data", "id")) : void 0;
+      customer = made2.status === 200 ? text2(at(made2.data, "data", "id")) : void 0;
       if (!customer) reject(503, "Credits provider unavailable");
     }
     await db.prepare(
@@ -24433,12 +26210,12 @@ async function ensureContract(db, metronome, mc, accountId, now) {
     starting_at: hour(now).toISOString(),
     uniqueness_key: "credits-" + accountId
   });
-  if (made.status === 200) contract = text(at(made.data, "data", "id"));
+  if (made.status === 200) contract = text2(at(made.data, "data", "id"));
   else if (made.status === 409) {
     const list3 = await metronome("POST", "/v2/contracts/list", {
       customer_id: customer
     });
-    contract = text(
+    contract = text2(
       at(
         rows(at(list3.data, "data")).find(
           (c) => at(c, "rate_card_id") === mc.rate_card_id
@@ -24527,11 +26304,11 @@ async function createTopUp(env, input2) {
   const price = await stripe.prices.retrieve(pack.price_id);
   if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
     reject(503, "Credit price unavailable");
-  const id = crypto.randomUUID();
+  const id2 = crypto.randomUUID();
   await db.prepare(
     "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
-    id,
+    id2,
     input2.accountId,
     input2.uid,
     pack.sku,
@@ -24546,24 +26323,24 @@ async function createTopUp(env, input2) {
       mode: "payment",
       line_items: [{ price: pack.price_id, quantity: 1, ...tax.line }],
       ...tax.session,
-      client_reference_id: id,
-      metadata: { topup_id: id, account_id: input2.accountId },
+      client_reference_id: id2,
+      metadata: { topup_id: id2, account_id: input2.accountId },
       payment_intent_data: {
-        metadata: { topup_id: id, account_id: input2.accountId }
+        metadata: { topup_id: id2, account_id: input2.accountId }
       },
       // A tax invoice for the GST collected now (cash basis, Samuel).
       invoice_creation: { enabled: true },
       // Adaptive pricing showed US dollars in the sandbox proof.
       adaptive_pricing: { enabled: false },
-      success_url: env.CHECKOUT_ORIGIN + "/?topup=" + id,
-      cancel_url: env.CHECKOUT_ORIGIN + "/?topup=" + id
+      success_url: env.CHECKOUT_ORIGIN + "/?topup=" + id2,
+      cancel_url: env.CHECKOUT_ORIGIN + "/?topup=" + id2
     },
-    { idempotencyKey: "topup-v1-" + id }
+    { idempotencyKey: "topup-v1-" + id2 }
   );
   if (session.livemode !== live || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
     reject(502, "Unexpected provider answer");
-  await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id).run();
-  return { topup_id: id, url: session.url };
+  await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id2).run();
+  return { topup_id: id2, url: session.url };
 }
 __name(createTopUp, "createTopUp");
 async function creditEvent(env, event) {
@@ -24634,13 +26411,13 @@ async function addCommit(db, metronome, mc, row, paidAt) {
   });
   let commitId;
   if (edit.status === 200)
-    commitId = text(at(edit.data, "data", "edit", "add_commits", 0, "id"));
+    commitId = text2(at(edit.data, "data", "edit", "add_commits", 0, "id"));
   else if (edit.status === 409) {
     const got = await metronome("POST", "/v2/contracts/get", {
       customer_id: customer,
       contract_id: contract
     });
-    commitId = text(
+    commitId = text2(
       at(
         rows(at(got.data, "data", "commits")).find(
           (c) => at(c, "name") === name
@@ -24691,7 +26468,7 @@ function isObject3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 __name(isObject3, "isObject");
-var text2 = /* @__PURE__ */ __name((value, max = 200) => typeof value === "string" ? redact(value).slice(0, max) : void 0, "text");
+var text3 = /* @__PURE__ */ __name((value, max = 200) => typeof value === "string" ? redact(value).slice(0, max) : void 0, "text");
 var num = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) ? value : void 0, "num");
 function scrubFrame(frame) {
   if (!isObject3(frame)) return null;
@@ -24703,8 +26480,8 @@ function scrubFrame(frame) {
   return {
     filename: path(frame.filename),
     abs_path: path(frame.abs_path),
-    function: text2(frame.function),
-    module: text2(frame.module),
+    function: text3(frame.function),
+    module: text3(frame.module),
     lineno: num(frame.lineno),
     colno: num(frame.colno),
     in_app: typeof frame.in_app === "boolean" ? frame.in_app : void 0
@@ -24721,7 +26498,7 @@ __name(scrubStack, "scrubStack");
 function scrubMechanism(mechanism) {
   if (!isObject3(mechanism)) return void 0;
   return {
-    type: text2(mechanism.type, 50),
+    type: text3(mechanism.type, 50),
     handled: typeof mechanism.handled === "boolean" ? mechanism.handled : void 0
   };
 }
@@ -24730,7 +26507,7 @@ function scrubTags(tags) {
   if (!isObject3(tags)) return void 0;
   const out = {};
   for (const [k, v] of Object.entries(tags).slice(0, 20))
-    if (typeof v === "string") out[redact(k).slice(0, 32)] = text2(v);
+    if (typeof v === "string") out[redact(k).slice(0, 32)] = text3(v);
   return out;
 }
 __name(scrubTags, "scrubTags");
@@ -24751,16 +26528,16 @@ function scrubEvent(event) {
   if (tags) out.tags = tags;
   if (isObject3(event.sdk))
     out.sdk = {
-      name: text2(event.sdk.name, 64),
-      version: text2(event.sdk.version, 32)
+      name: text3(event.sdk.name, 64),
+      version: text3(event.sdk.version, 32)
     };
-  if (typeof event.message === "string") out.message = text2(event.message, 2e3);
+  if (typeof event.message === "string") out.message = text3(event.message, 2e3);
   const exception = event.exception;
   if (isObject3(exception) && Array.isArray(exception.values))
     out.exception = {
       values: exception.values.slice(0, 5).filter(isObject3).map((v) => ({
-        type: text2(v.type),
-        value: text2(v.value, 2e3),
+        type: text3(v.type),
+        value: text3(v.value, 2e3),
         mechanism: scrubMechanism(v.mechanism),
         stacktrace: scrubStack(v.stacktrace)
       }))
@@ -24774,7 +26551,7 @@ function scrubEvent(event) {
       const c = contexts[k];
       if (isObject3(c))
         keep[k] = Object.fromEntries(
-          ["name", "version", "family", "model"].filter((f) => typeof c[f] === "string").map((f) => [f, text2(c[f], 64)])
+          ["name", "version", "family", "model"].filter((f) => typeof c[f] === "string").map((f) => [f, text3(c[f], 64)])
         );
     }
     out.contexts = keep;
@@ -24825,8 +26602,8 @@ function rewriteEnvelope(body8, dsn) {
   }
   if (!items.length) return null;
   const head = {
-    event_id: text2(header.event_id, 64),
-    sent_at: text2(header.sent_at, 64),
+    event_id: text3(header.event_id, 64),
+    sent_at: text3(header.sent_at, 64),
     dsn
   };
   return [JSON.stringify(head), ...items].join("\n") + "\n";
@@ -25430,7 +27207,7 @@ async function handleCheckout(request, env, accounts) {
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
-      const id = crypto.randomUUID();
+      const id2 = crypto.randomUUID();
       const secret = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
         (b2) => b2.toString(16).padStart(2, "0")
@@ -25438,17 +27215,17 @@ async function handleCheckout(request, env, accounts) {
       await db.prepare(
         "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
       ).bind(
-        id,
+        id2,
         await hash(secret),
         product.sku,
         product.price_id,
         Date.now(),
         env.CHECKOUT_ORIGIN
       ).run();
-      const response = json2({ order_id: id }, 201);
+      const response = json2({ order_id: id2 }, 201);
       response.headers.set(
         "set-cookie",
-        "__Host-checkout=" + id + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
+        "__Host-checkout=" + id2 + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
       );
       return response;
     }
@@ -25466,12 +27243,12 @@ async function handleCheckout(request, env, accounts) {
   }
 }
 __name(handleCheckout, "handleCheckout");
-async function readSubscription(env, id) {
+async function readSubscription(env, id2) {
   const { stripe, live } = configured2(env);
-  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id)) reject2(400, "Give a subscription ID");
+  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id2)) reject2(400, "Give a subscription ID");
   let sub;
   try {
-    sub = await stripe.subscriptions.retrieve(id, {
+    sub = await stripe.subscriptions.retrieve(id2, {
       expand: ["latest_invoice"]
     });
   } catch {
@@ -25535,17 +27312,17 @@ async function createAccountOrder(env, input2) {
   const price = await stripe.prices.retrieve(product.price_id);
   if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
     reject2(503, "Subscription price unavailable");
-  const id = crypto.randomUUID();
+  const id2 = crypto.randomUUID();
   const tax = checkoutTax(env, "exclusive");
-  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id + (input2.accountId ? "?account=" + input2.accountId : "");
+  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id2 + (input2.accountId ? "?account=" + input2.accountId : "");
   const params = {
     mode: "subscription",
     ui_mode: "hosted_page",
     line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
     ...tax.session,
-    client_reference_id: id,
-    metadata: { order_id: id },
-    subscription_data: { metadata: { order_id: id } },
+    client_reference_id: id2,
+    metadata: { order_id: id2 },
+    subscription_data: { metadata: { order_id: id2 } },
     ...coupon ? { discounts: [{ coupon }] } : {},
     payment_method_collection: "if_required",
     adaptive_pricing: { enabled: false },
@@ -25555,7 +27332,7 @@ async function createAccountOrder(env, input2) {
   await db.prepare(
     "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
   ).bind(
-    id,
+    id2,
     await hash(crypto.randomUUID()),
     product.sku,
     product.price_id,
@@ -25700,182 +27477,6 @@ async function auditIn(db, actor, accountId, action2, target) {
 }
 __name(auditIn, "auditIn");
 
-// worker/support-tickets.ts
-var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
-var STATES = ["open", "waiting", "closed"];
-var TITLE_MAX = 120;
-var BODY_MAX = 4e3;
-var OPEN_MAX = 50;
-var MESSAGES_MAX = 200;
-var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
-function newId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(9));
-  return "s" + [...bytes].map((b2) => ALPHABET[b2 % 32]).join("");
-}
-__name(newId, "newId");
-var COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
-function toTicket(r) {
-  return {
-    id: r.id,
-    account: r.account_id,
-    box: r.box_id,
-    originBox: r.origin_box,
-    title: r.title,
-    state: r.state,
-    openedBy: r.opened_by,
-    openedName: r.opened_name,
-    source: r.source,
-    created: new Date(r.created_at).toISOString(),
-    updated: new Date(r.updated_at).toISOString()
-  };
-}
-__name(toTicket, "toTicket");
-async function readBody(request, keys, hint) {
-  let value;
-  try {
-    value = await request.json();
-  } catch {
-    throw new HttpError(400, hint);
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
-    throw new HttpError(400, hint);
-  return value;
-}
-__name(readBody, "readBody");
-function text3(value, max, what) {
-  const v = typeof value === "string" ? value.trim() : "";
-  if (!v || v.length > max)
-    throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`);
-  return v;
-}
-__name(text3, "text");
-async function createTicket(db, input2, now = Date.now()) {
-  const open3 = await db.prepare(
-    "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
-  ).bind(input2.account).first();
-  if ((open3?.n ?? 0) >= OPEN_MAX)
-    throw new HttpError(
-      400,
-      `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
-    );
-  const id = newId();
-  const source = input2.kind === "agent" ? "agent" : "console";
-  await db.batch([
-    db.prepare(
-      `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
-    ).bind(
-      id,
-      input2.account,
-      input2.box,
-      input2.originBox,
-      input2.title,
-      input2.by,
-      input2.name,
-      source,
-      now,
-      now
-    ),
-    db.prepare(
-      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(id, input2.by, input2.name, input2.kind, input2.body, now)
-  ]);
-  return toTicket({
-    id,
-    account_id: input2.account,
-    box_id: input2.box,
-    origin_box: input2.originBox,
-    title: input2.title,
-    state: "open",
-    opened_by: input2.by,
-    opened_name: input2.name,
-    source,
-    created_at: now,
-    updated_at: now
-  });
-}
-__name(createTicket, "createTicket");
-async function listTickets(db, filter, limit = 200) {
-  const where = [];
-  const args = [];
-  if (filter.account) {
-    where.push("account_id = ?");
-    args.push(filter.account);
-  }
-  if (filter.by) {
-    where.push("opened_by = ?");
-    args.push(filter.by);
-  }
-  if (filter.state) {
-    where.push("state = ?");
-    args.push(filter.state);
-  }
-  const rows2 = await db.prepare(
-    `SELECT ${COLUMNS} FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
-  ).bind(...args, limit).all();
-  return rows2.results.map(toTicket);
-}
-__name(listTickets, "listTickets");
-async function getTicket(db, id) {
-  if (!TICKET_ID.test(id)) return null;
-  const row = await db.prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`).bind(id).first();
-  return row ? toTicket(row) : null;
-}
-__name(getTicket, "getTicket");
-async function ticketMessages(db, id, maySeeOrigin) {
-  const rows2 = await db.prepare(
-    "SELECT id, author_uid, author_name, author_kind, body, at FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?"
-  ).bind(id, MESSAGES_MAX).all();
-  return Promise.all(
-    rows2.results.map(async (m) => {
-      const message2 = {
-        id: m.id,
-        author: m.author_name,
-        kind: m.author_kind,
-        body: m.body,
-        at: new Date(m.at).toISOString()
-      };
-      const origin = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/.exec(
-        m.author_uid
-      )?.[1];
-      if (m.author_kind === "agent" && origin && maySeeOrigin) {
-        if (await maySeeOrigin(origin)) message2.originBox = origin;
-        else message2.author = "OpenClaw";
-      }
-      return message2;
-    })
-  );
-}
-__name(ticketMessages, "ticketMessages");
-async function reply(db, ticket, input2, now = Date.now()) {
-  const count = await db.prepare("SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ?").bind(ticket.id).first();
-  if ((count?.n ?? 0) >= MESSAGES_MAX)
-    throw new HttpError(
-      400,
-      "This ticket is full. Open a new ticket and name this one."
-    );
-  await db.batch([
-    db.prepare(
-      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(ticket.id, input2.by, input2.name, input2.kind, input2.body, now),
-    db.prepare(
-      "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
-    ).bind(input2.state, now, ticket.id)
-  ]);
-}
-__name(reply, "reply");
-async function setState(db, id, state, now = Date.now()) {
-  await db.prepare(
-    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, now, id).run();
-}
-__name(setState, "setState");
-async function setBox(db, id, box3, now = Date.now()) {
-  await db.prepare(
-    "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
-  ).bind(box3, now, id).run();
-}
-__name(setBox, "setBox");
-
 // worker/ticket-access.ts
 var DEFAULT_ACCESS = {
   own: "write",
@@ -25966,6 +27567,24 @@ __name(saveAccess, "saveAccess");
 // worker/connector-tickets.ts
 var PATH = /^\/api\/connector\/tickets(?:\/(s[0-9a-hjkmnp-tv-z]{9})(\/messages)?)?$/;
 var MAX_BODY = 16 * 1024;
+var TRANSCRIPT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function sessionOrigin(value) {
+  if (value === void 0) return void 0;
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new HttpError(400, "invalid session origin");
+  const { key, id: id2, revision } = value;
+  if (Object.keys(value).length !== 3 || typeof key !== "string" || !key.trim() || key.length > 512 || Array.from(key).some(
+    (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127
+  ) || typeof id2 !== "string" || !TRANSCRIPT_ID.test(id2) || typeof revision !== "string" || !TRANSCRIPT_ID.test(revision))
+    throw new HttpError(400, "invalid session origin");
+  return { key, id: id2, revision };
+}
+__name(sessionOrigin, "sessionOrigin");
+async function availableOrigin(db, value) {
+  const origin = sessionOrigin(value);
+  return origin && await acceptsSessionOrigin(db) ? origin : void 0;
+}
+__name(availableOrigin, "availableOrigin");
 async function body(request, keys) {
   const hint = `send {${keys.join(", ")}}`;
   if (!(request.headers.get("content-type") ?? "").startsWith("application/json"))
@@ -25983,24 +27602,32 @@ async function body(request, keys) {
   return v;
 }
 __name(body, "body");
-async function handleConnectorTickets(request, db, box3, claws) {
+async function handleConnectorTickets(request, db, box3, claws, provisionInChatwoot = false, syncStatusInChatwoot = false) {
   try {
-    return await route(request, db, box3, claws);
+    return await route(
+      request,
+      db,
+      box3,
+      claws,
+      provisionInChatwoot,
+      syncStatusInChatwoot
+    );
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
     throw e;
   }
 }
 __name(handleConnectorTickets, "handleConnectorTickets");
-async function route(request, db, self, claws) {
-  const m = PATH.exec(new URL(request.url).pathname);
+async function route(request, db, self, claws, provisionInChatwoot, syncStatusInChatwoot) {
+  const url = new URL(request.url);
+  const m = PATH.exec(url.pathname);
   if (!m) return json({ error: "not found" }, 404);
   const records = parseClaws(await claws.get("claws"));
-  const record = records.find((r) => r.name === self && r.account);
-  if (!record) return json({ error: "not found" }, 404);
-  const account2 = record.account;
+  const record2 = records.find((r) => r.name === self && r.account);
+  if (!record2) return json({ error: "not found" }, 404);
+  const account2 = record2.account;
   const access = await readAccess(db, self);
-  const name = record.label || self;
+  const name = record2.label || self;
   const log = /* @__PURE__ */ __name((action2, target) => auditIn(db, `agent:${self}`, account2, action2, target), "log");
   if (!m[1]) {
     if (request.method === "GET") {
@@ -26008,11 +27635,16 @@ async function route(request, db, self, claws) {
       const tickets = all.filter(
         (t) => atLeast(levelFor(access, self, t), "read")
       );
-      return json({ tickets, access, box: self });
+      return json({
+        tickets,
+        access,
+        box: self,
+        acceptsSessionOrigin: url.searchParams.get("session-origin") === "1" && await acceptsSessionOrigin(db)
+      });
     }
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await body(request, ["title", "body", "box"]);
+    const v2 = await body(request, ["title", "body", "box", "originSession"]);
     let target = self;
     if (v2.box === null) target = null;
     else if (v2.box !== void 0) {
@@ -26028,11 +27660,13 @@ async function route(request, db, self, claws) {
       account: account2,
       box: target,
       originBox: self,
-      title: text3(v2.title, TITLE_MAX, "a title"),
-      body: text3(v2.body, BODY_MAX, "the details"),
+      title: text(v2.title, TITLE_MAX, "a title"),
+      body: text(v2.body, BODY_MAX, "the details"),
       by: `agent:${self}`,
       name,
-      kind: "agent"
+      kind: "agent",
+      originSession: await availableOrigin(db, v2.originSession),
+      provisionInChatwoot
     });
     await log("support.ticket", ticket2.id);
     return json({ ticket: ticket2 }, 201);
@@ -26047,13 +27681,15 @@ async function route(request, db, self, claws) {
   if (m[2]) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await body(request, ["body"]);
+    const v2 = await body(request, ["body", "originSession"]);
     await reply(db, ticket, {
       by: `agent:${self}`,
       name,
       kind: "agent",
-      body: text3(v2.body, BODY_MAX, "a reply"),
-      state: "open"
+      originSession: await availableOrigin(db, v2.originSession),
+      body: text(v2.body, BODY_MAX, "a reply"),
+      state: "open",
+      syncStatusInChatwoot
     });
     return json({ ok: true }, 201);
   }
@@ -26062,7 +27698,7 @@ async function route(request, db, self, claws) {
   const v = await body(request, ["state"]);
   if (v.state !== "open" && v.state !== "closed")
     throw new HttpError(400, "An agent can close or open a ticket again.");
-  await setState(db, ticket.id, v.state);
+  await setState(db, ticket.id, v.state, void 0, syncStatusInChatwoot);
   await log(`support.${v.state}`, ticket.id);
   return json({ ok: true });
 }
@@ -26407,7 +28043,14 @@ async function handleConnector(request, env, deps = {}) {
   const db = await data.forAccount(account2);
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/connector/tickets"))
-    return handleConnectorTickets(request, db, box3, env.CLAWS);
+    return handleConnectorTickets(
+      request,
+      db,
+      box3,
+      env.CLAWS,
+      Boolean(chatwootProvisionConfig(env)),
+      chatwootStatusConfigured(env)
+    );
   if (url.pathname === "/api/connector/wanted") {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
@@ -26892,10 +28535,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     }
     for (let tries = 0; tries < 5; tries++) {
-      const id = newAccountId();
+      const id2 = newAccountId();
       const res = await this.call("POST", "", {
-        name: `${clean} (${id})`,
-        alias: id,
+        name: `${clean} (${id2})`,
+        alias: id2,
         enabled: true,
         redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
         attributes: {
@@ -26905,11 +28548,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
       });
       if (res.status === 409) continue;
       await this.ok(res, "make account");
-      const org = await this.mustOrg(id);
+      const org = await this.mustOrg(id2);
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
       await this.inviteSelf(org, uid2);
-      return { id, name: accountName(org), pending: true };
+      return { id: id2, name: accountName(org), pending: true };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -26920,10 +28563,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!clean) throw new ConflictError("name is empty");
     for (let tries = 0; tries < 5; tries++) {
-      const id = newAccountId();
+      const id2 = newAccountId();
       const res = await this.call("POST", "", {
-        name: `${clean} (${id})`,
-        alias: id,
+        name: `${clean} (${id2})`,
+        alias: id2,
         enabled: true,
         redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
         attributes: {
@@ -26933,11 +28576,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
       });
       if (res.status === 409) continue;
       await this.ok(res, "make account");
-      const org = await this.mustOrg(id);
+      const org = await this.mustOrg(id2);
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
-      await this.invite(id, address);
-      return { id, name: accountName(org) };
+      await this.invite(id2, address);
+      return { id: id2, name: accountName(org) };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -27723,6 +29366,148 @@ ALTER TABLE local_gateways ADD COLUMN rpc_seen_at BIGINT;
 ALTER TABLE local_gateways ADD COLUMN tunnel_seen_at BIGINT;
 ALTER TABLE local_gateways ADD COLUMN remote_seen_at BIGINT;
 `
+  },
+  {
+    version: 5,
+    d1: ["0029"],
+    sql: `
+ALTER TABLE support_messages ADD COLUMN origin_session_key TEXT;
+ALTER TABLE support_messages ADD COLUMN origin_session_id TEXT;
+ALTER TABLE support_messages ADD COLUMN origin_session_revision TEXT;
+`
+  },
+  {
+    version: 6,
+    d1: ["0030"],
+    sql: `
+CREATE TABLE support_chatwoot_inbound (
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  revision TEXT NOT NULL,
+  available_at BIGINT NOT NULL,
+  lease_token TEXT,
+  lease_until BIGINT,
+  PRIMARY KEY (account_id, inbox_id, conversation_id)
+);
+CREATE INDEX support_chatwoot_inbound_ready
+  ON support_chatwoot_inbound (available_at, lease_until);
+ALTER TABLE support_chatwoot_inbound ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_inbound FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_inbound TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_inbound TO console_system;
+`
+  },
+  {
+    version: 7,
+    d1: ["0031"],
+    sql: `
+CREATE TABLE support_chatwoot_links (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  contact_id BIGINT NOT NULL,
+  remote_updated_at DOUBLE PRECISION,
+  applied_revision TEXT,
+  UNIQUE (account_id, conversation_id)
+);
+ALTER TABLE support_messages ADD COLUMN chatwoot_message_id BIGINT;
+ALTER TABLE support_messages ADD COLUMN chatwoot_seen_revision TEXT;
+CREATE UNIQUE INDEX support_messages_chatwoot_id
+  ON support_messages (ticket_id, chatwoot_message_id);
+ALTER TABLE support_chatwoot_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_links FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_links TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_links TO console_system;
+`
+  },
+  {
+    version: 8,
+    d1: ["0032"],
+    sql: `
+CREATE TABLE support_chatwoot_delivery (
+  message_id BIGINT PRIMARY KEY REFERENCES support_messages (id),
+  source_id TEXT NOT NULL UNIQUE,
+  attempted_at BIGINT,
+  remote_message_id BIGINT,
+  check_at BIGINT NOT NULL DEFAULT 0
+);
+ALTER TABLE support_chatwoot_delivery ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_delivery FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_delivery TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_delivery TO console_system;
+`
+  },
+  {
+    version: 9,
+    d1: ["0033"],
+    sql: `
+CREATE TABLE support_chatwoot_provision (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
+  ticket_ref TEXT NOT NULL UNIQUE,
+  contact_id BIGINT,
+  attempted_at BIGINT,
+  check_at BIGINT NOT NULL
+);
+CREATE INDEX support_chatwoot_provision_ready ON support_chatwoot_provision (check_at, ticket_id);
+ALTER TABLE support_chatwoot_provision ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_provision FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_provision TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_enqueue ON support_chatwoot_provision FOR INSERT TO console_app
+  WITH CHECK (EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = ticket_id));
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_provision TO console_system;
+GRANT INSERT (ticket_id, ticket_ref, check_at) ON support_chatwoot_provision TO console_app;
+`
+  },
+  {
+    version: 10,
+    d1: ["0034"],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_revision TEXT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_check_at BIGINT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease TEXT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease_until BIGINT;
+CREATE INDEX support_tickets_chatwoot_status_ready
+  ON support_tickets (chatwoot_status_check_at)
+  WHERE chatwoot_status_revision IS NOT NULL;
+
+ALTER TABLE support_chatwoot_links ADD COLUMN remote_status_updated_at DOUBLE PRECISION;
+UPDATE support_chatwoot_links SET remote_status_updated_at = remote_updated_at;
+`
+  },
+  {
+    version: 11,
+    d1: ["0035"],
+    sql: `
+CREATE TABLE support_chatwoot_claims (
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  contact_id BIGINT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  code_digest TEXT NOT NULL UNIQUE,
+  expires_at BIGINT NOT NULL,
+  claimed_ticket_id TEXT,
+  PRIMARY KEY (account_id, conversation_id)
+);
+ALTER TABLE support_chatwoot_claims ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_claims FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_claims TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_claims TO console_system;
+`
+  },
+  {
+    version: 12,
+    d1: ["0036"],
+    sql: `
+CREATE INDEX support_messages_ticket_time ON support_messages (ticket_id, at, id);
+`
   }
 ];
 
@@ -27796,7 +29581,7 @@ END $$;
 var LOGINS = ["app_a", "app_b", "system_a", "system_b"];
 var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
 var b64 = /* @__PURE__ */ __name((bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))), "b64");
-async function hmac3(key, text6) {
+async function hmac4(key, text6) {
   const k = await crypto.subtle.importKey(
     "raw",
     key,
@@ -27806,7 +29591,7 @@ async function hmac3(key, text6) {
   );
   return crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text6));
 }
-__name(hmac3, "hmac");
+__name(hmac4, "hmac");
 async function scram(password, iterations = 4096) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await crypto.subtle.importKey(
@@ -27823,9 +29608,9 @@ async function scram(password, iterations = 4096) {
   );
   const stored = await crypto.subtle.digest(
     "SHA-256",
-    await hmac3(salted, "Client Key")
+    await hmac4(salted, "Client Key")
   );
-  const server = await hmac3(salted, "Server Key");
+  const server = await hmac4(salted, "Server Key");
   return `SCRAM-SHA-256$${iterations}:${b64(salt)}$${b64(stored)}:${b64(server)}`;
 }
 __name(scram, "scram");
@@ -27932,11 +29717,11 @@ async function checksum(rows2) {
       Object.keys(r).sort().map((k) => [k, r[k] ?? null])
     )
   ).sort();
-  const digest = await crypto.subtle.digest(
+  const digest2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(lines.join("\n"))
   );
-  return [...new Uint8Array(digest)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+  return [...new Uint8Array(digest2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
 }
 __name(checksum, "checksum");
 async function pgRows(query2, table2) {
@@ -27961,11 +29746,11 @@ var Mismatch = class extends Error {
 var PART2 = 500;
 var STAMP = /^copy:[0-9a-f]{64}$/;
 async function sha2562(text6) {
-  const digest = await crypto.subtle.digest(
+  const digest2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(text6)
   );
-  return [...new Uint8Array(digest)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+  return [...new Uint8Array(digest2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
 }
 __name(sha2562, "sha256");
 var stampOf = /* @__PURE__ */ __name(async (sums) => "copy:" + await sha2562(sums.join("\n")), "stampOf");
@@ -28210,11 +29995,11 @@ async function aesKey(base64) {
 }
 __name(aesKey, "aesKey");
 async function keyId(base64) {
-  const digest = await crypto.subtle.digest(
+  const digest2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(`console-pg-backup:${base64 ?? ""}`)
   );
-  return [...new Uint8Array(digest).slice(0, 8)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+  return [...new Uint8Array(digest2).slice(0, 8)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
 }
 __name(keyId, "keyId");
 async function streamBytes(data, stream) {
@@ -28302,12 +30087,12 @@ async function nightly(b2, now = Date.now()) {
   const dumped = await dump(b2.system, now);
   const name = objectKey(now);
   const sealed = await seal(dumped, b2.key, name);
-  const id = await keyId(b2.key);
+  const id2 = await keyId(b2.key);
   const rows2 = dumped.tables.reduce((n, t) => n + t.count, 0);
   await b2.bucket.put(name, sealed, {
     sha256: await crypto.subtle.digest("SHA-256", sealed),
     customMetadata: {
-      key_id: id,
+      key_id: id2,
       migration: String(dumped.migration),
       tables: String(dumped.tables.length),
       rows: String(rows2)
@@ -28328,7 +30113,7 @@ async function nightly(b2, now = Date.now()) {
   return {
     object: name,
     bytes: sealed.length,
-    key_id: id,
+    key_id: id2,
     tables: report2,
     match
   };
@@ -28357,18 +30142,18 @@ async function listBackups(bucket, limit = 7) {
 }
 __name(listBackups, "listBackups");
 async function fetchBackup(bucket, key, name) {
-  const object = name ?? (await listBackups(bucket, 1))[0]?.object;
-  if (!object) throw new BackupRefused("there is no console backup yet");
-  if (!OBJECT.test(object)) throw new BackupRefused("not a backup name");
-  const stored = await bucket.get(object);
+  const object2 = name ?? (await listBackups(bucket, 1))[0]?.object;
+  if (!object2) throw new BackupRefused("there is no console backup yet");
+  if (!OBJECT.test(object2)) throw new BackupRefused("not a backup name");
+  const stored = await bucket.get(object2);
   if (!stored) throw new BackupRefused("there is no backup with that name");
   return {
-    object,
-    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key, object)
+    object: object2,
+    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key, object2)
   };
 }
 __name(fetchBackup, "fetchBackup");
-async function restore(target, object, dumped, options) {
+async function restore(target, object2, dumped, options) {
   if (options.write && !("admin" in target))
     throw new Error("a restore that writes needs the admin pool");
   const run = /* @__PURE__ */ __name((fn) => "admin" in target ? target.admin.transaction(({ query: query2 }) => fn(query2)) : target.system.transaction(fn), "run");
@@ -28469,11 +30254,11 @@ async function restore(target, object, dumped, options) {
     if (options.write && !match) throw new RestoreMismatch(report2);
     if (options.write) await stamp(query2, sums);
     if (!options.write) throw new RestoreMismatch(report2, true);
-    return { object, written: true, match, tables: report2 };
+    return { object: object2, written: true, match, tables: report2 };
   }).catch((e) => {
     if (e instanceof RestoreMismatch)
       return {
-        object,
+        object: object2,
         written: false,
         match: e.check && e.report.every((r) => r.match),
         tables: e.report
@@ -28851,26 +30636,26 @@ var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH3.exec(ctx.url.pathname);
   if (!m) return null;
-  const id = m[1];
-  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
-  const role = await authorize(ctx.dir, ctx.identity, id, "members.invite");
+  const id2 = m[1];
+  if (!ACCOUNT_ID.test(id2) || !ctx.dir) return json({ error: "not found" }, 404);
+  const role = await authorize(ctx.dir, ctx.identity, id2, "members.invite");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
   if (!ctx.data) return json({ activity: [] });
-  const db = await ctx.data.forAccount(id);
+  const db = await ctx.data.forAccount(id2);
   const rows2 = (await db.prepare(
     "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
-  ).bind(id).all()).results;
+  ).bind(id2).all()).results;
   const hidden = /* @__PURE__ */ new Set();
   if (role !== "owner") {
     for (const box3 of new Set(rows2.map((r) => r.target.match(BOX_TARGET)?.[1])))
-      if (box3 && await blockedFrom(ctx.dir, id, box3, ctx.identity.uid))
+      if (box3 && await blockedFrom(ctx.dir, id2, box3, ctx.identity.uid))
         hidden.add(box3);
   }
   const names2 = /* @__PURE__ */ new Map();
-  for (const p of await ctx.dir.members(id)) names2.set(p.uid, p.name);
+  for (const p of await ctx.dir.members(id2)) names2.set(p.uid, p.name);
   const staff = /* @__PURE__ */ new Map();
-  if (ctx.staffAccount && ctx.staffAccount !== id)
+  if (ctx.staffAccount && ctx.staffAccount !== id2)
     for (const p of await ctx.dir.members(ctx.staffAccount))
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
@@ -29058,18 +30843,18 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === m[1] && r.account
   );
-  if (!record) throw new HttpError(404, "not found");
+  if (!record2) throw new HttpError(404, "not found");
   await authorizeBox(
     ctx.dir,
     ctx.identity,
-    record.account,
-    record.name,
+    record2.account,
+    record2.name,
     "boxes.appearance.manage"
   );
-  const db = await ctx.data.forAccount(record.account);
+  const db = await ctx.data.forAccount(record2.account);
   let value;
   try {
     value = await request.json();
@@ -29087,18 +30872,18 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
         },
         400
       );
-    const target = label || record.label || record.name;
-    const enrolled = ctx.connectorEnabled && await db.prepare("SELECT 1 FROM box_connectors WHERE box_id = ?").bind(record.name).first();
+    const target = label || record2.label || record2.name;
+    const enrolled = ctx.connectorEnabled && await db.prepare("SELECT 1 FROM box_connectors WHERE box_id = ?").bind(record2.name).first();
     if (!enrolled) {
-      await savePlatformLabel(db, record.name, record.account, label || null);
-      await audit(ctx, record.account, "box.label", record.name);
+      await savePlatformLabel(db, record2.name, record2.account, label || null);
+      await audit(ctx, record2.account, "box.label", record2.name);
       return json({ label: target, pending: false, platformOnly: true });
     }
     try {
       await changeWanted(
         db,
-        record.account,
-        record.name,
+        record2.account,
+        record2.name,
         parseChange({ "agent.name": target }),
         ctx.identity.uid ?? "",
         Date.now()
@@ -29113,15 +30898,15 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
         return json({ error: "Choose a valid agent name." }, 400);
       throw e;
     }
-    await audit(ctx, record.account, "box.label", record.name);
+    await audit(ctx, record2.account, "box.label", record2.name);
     return json({ label: target, pending: true });
   }
   const mascot = one.mascot;
   if (typeof mascot !== "string" || !names.has(mascot))
     return json({ error: 'send {"mascot": <one of the mascot names>}' }, 400);
-  const done2 = await db.prepare("UPDATE agent_appearance SET mascot = ?1 WHERE box_id = ?2").bind(mascot, record.name).run();
+  const done2 = await db.prepare("UPDATE agent_appearance SET mascot = ?1 WHERE box_id = ?2").bind(mascot, record2.name).run();
   if (!done2.meta.changes) return json({ error: "not found" }, 404);
-  await audit(ctx, record.account, "box.mascot", `${record.name}/${mascot}`);
+  await audit(ctx, record2.account, "box.mascot", `${record2.name}/${mascot}`);
   return json({ mascot });
 }, "handleAppearance");
 
@@ -29242,11 +31027,11 @@ var keyOf = /* @__PURE__ */ __name((env, kind) => cookieKey(env.KEYCLOAK_CLIENT_
 async function archiveAccessSession(request, uid2) {
   const assertion = request.headers.get("cf-access-jwt-assertion");
   if (!assertion || !UID2.test(uid2)) return null;
-  const digest = await crypto.subtle.digest(
+  const digest2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(assertion)
   );
-  return { uid: uid2, session: b64url(new Uint8Array(digest)) };
+  return { uid: uid2, session: b64url(new Uint8Array(digest2)) };
 }
 __name(archiveAccessSession, "archiveAccessSession");
 async function archiveFresh(request, env, uid2, box3, now = Date.now()) {
@@ -29601,12 +31386,12 @@ async function archiveConflict(db, box3) {
 __name(archiveConflict, "archiveConflict");
 async function archiveAccount(ctx, box3) {
   if (!ctx.dir) throw new HttpError(404, "not found");
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === box3 && r.account
   );
-  if (!record?.account) throw new HttpError(404, "not found");
-  await authorizeBox(ctx.dir, ctx.identity, record.account, box3, "boxes.remove");
-  return record.account;
+  if (!record2?.account) throw new HttpError(404, "not found");
+  await authorizeBox(ctx.dir, ctx.identity, record2.account, box3, "boxes.remove");
+  return record2.account;
 }
 __name(archiveAccount, "archiveAccount");
 async function authorizeArchiveSignIn(ctx, box3) {
@@ -29771,18 +31556,18 @@ function only(value, keys) {
 }
 __name(only, "only");
 async function managedBox(ctx, boxId) {
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === boxId && r.account
   );
-  if (!record || !ctx.dir) throw new HttpError(404, "not found");
+  if (!record2 || !ctx.dir) throw new HttpError(404, "not found");
   await authorizeBox(
     ctx.dir,
     ctx.identity,
-    record.account,
-    record.name,
+    record2.account,
+    record2.name,
     "boxes.backups.manage"
   );
-  return record;
+  return record2;
 }
 __name(managedBox, "managedBox");
 async function openRequest(db, boxId) {
@@ -29796,8 +31581,8 @@ async function openRequest(db, boxId) {
   ).bind(boxId).first();
 }
 __name(openRequest, "openRequest");
-async function ask(ctx, db, record, kind, point = null, start2) {
-  const open3 = await openRequest(db, record.name);
+async function ask(ctx, db, record2, kind, point = null, start2) {
+  const open3 = await openRequest(db, record2.name);
   if (open3)
     return json(
       {
@@ -29805,37 +31590,37 @@ async function ask(ctx, db, record, kind, point = null, start2) {
       },
       409
     );
-  const id = crypto.randomUUID();
+  const id2 = crypto.randomUUID();
   const now = Date.now();
-  const extra = start2 ? await start2(id) : {};
+  const extra = start2 ? await start2(id2) : {};
   await db.prepare(
     `INSERT INTO backup_requests
          (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at, object)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
-    id,
-    record.account,
-    record.name,
+    id2,
+    record2.account,
+    record2.name,
     kind,
     point,
     start2 ? "uploading" : "queued",
     ctx.identity.uid ?? "",
     now,
     now,
-    start2 ? importObject(record.name, id) : null
+    start2 ? importObject(record2.name, id2) : null
   ).run();
   await audit(
     ctx,
-    record.account,
+    record2.account,
     kind === "update" ? "box.update" : `backup.${kind}`,
-    point ? `${record.name}/${point}` : record.name
+    point ? `${record2.name}/${point}` : record2.name
   );
-  if (start2) return json({ request: id, state: "uploading", ...extra }, 201);
-  return json({ request: id, state: "queued" }, 202);
+  if (start2) return json({ request: id2, state: "uploading", ...extra }, 201);
+  return json({ request: id2, state: "queued" }, 202);
 }
 __name(ask, "ask");
-var importObject = /* @__PURE__ */ __name((box3, id) => `imports/${box3}/${id}.tar.gz`, "importObject");
-function startImport(ctx, db, record, value) {
+var importObject = /* @__PURE__ */ __name((box3, id2) => `imports/${box3}/${id2}.tar.gz`, "importObject");
+function startImport(ctx, db, record2, value) {
   only(value, ["bytes"]);
   const { bytes } = value;
   if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1)
@@ -29846,26 +31631,26 @@ function startImport(ctx, db, record, value) {
     );
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
-  return ask(ctx, db, record, "import", null, async (id) => {
+  return ask(ctx, db, record2, "import", null, async (id2) => {
     const upload = await exports.createMultipartUpload(
-      importObject(record.name, id),
+      importObject(record2.name, id2),
       { httpMetadata: { contentType: "application/gzip" } }
     );
     return { upload: upload.uploadId, part_bytes: IMPORT_PART_BYTES };
   });
 }
 __name(startImport, "startImport");
-async function uploading(db, box3, id) {
+async function uploading(db, box3, id2) {
   const row = await db.prepare(
     `SELECT state, object FROM backup_requests
         WHERE id = ? AND box_id = ? AND kind = 'import'`
-  ).bind(id, box3).first();
+  ).bind(id2, box3).first();
   if (!row) throw new HttpError(404, "not found");
   if (row.state !== "uploading") throw new BadRequest("this upload is finished");
   return row.object;
 }
 __name(uploading, "uploading");
-async function putImportPart(ctx, db, record, id, n, request) {
+async function putImportPart(ctx, db, record2, id2, n, request) {
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
   const uploadId = ctx.url.searchParams.get("upload") ?? "";
@@ -29875,14 +31660,14 @@ async function putImportPart(ctx, db, record, id, n, request) {
     throw new BadRequest("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
     throw new BadRequest("a part is 1 byte to 32 MiB");
-  const key = await uploading(db, record.name, id);
+  const key = await uploading(db, record2.name, id2);
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength !== length) throw new BadRequest("send the whole part");
   const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putImportPart, "putImportPart");
-async function finishImport(ctx, db, record, id, value) {
+async function finishImport(ctx, db, record2, id2, value) {
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
   only(value, ["upload", "parts"]);
@@ -29897,21 +31682,21 @@ async function finishImport(ctx, db, record, id, value) {
       throw new BadRequest("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key = await uploading(db, record.name, id);
+  const key = await uploading(db, record2.name, id2);
   const done2 = await exports.resumeMultipartUpload(key, upload).complete(list3);
   if (done2.size > IMPORT_MAX_BYTES) {
     await exports.delete(key);
     await db.prepare(
       `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
-    ).bind(Date.now(), id).run();
+    ).bind(Date.now(), id2).run();
     return json({ error: "The archive is larger than 5 GB." }, 413);
   }
   await db.prepare(
     `UPDATE backup_requests SET state = 'queued', updated_at = ?
         WHERE id = ? AND state = 'uploading'`
-  ).bind(Date.now(), id).run();
-  await audit(ctx, record.account, "backup.import", `${record.name}/${id}`);
-  return json({ request: id, state: "queued" }, 202);
+  ).bind(Date.now(), id2).run();
+  await audit(ctx, record2.account, "backup.import", `${record2.name}/${id2}`);
+  return json({ request: id2, state: "queued" }, 202);
 }
 __name(finishImport, "finishImport");
 function report(text6) {
@@ -30005,25 +31790,25 @@ async function list(ctx, data) {
   return json(out);
 }
 __name(list, "list");
-async function download(ctx, db, record, requestId) {
+async function download(ctx, db, record2, requestId) {
   const row = await db.prepare(
     `SELECT state, updated_at, object FROM backup_requests
         WHERE id = ? AND box_id = ? AND kind = 'export'`
-  ).bind(requestId, record.name).first();
+  ).bind(requestId, record2.name).first();
   if (!row || row.state !== "done" || !row.object || Date.now() - row.updated_at > EXPORT_LIFE_MS || !ctx.exports)
     throw new HttpError(404, "not found");
   const file = await ctx.exports.get(row.object);
   if (!file) throw new HttpError(404, "not found");
   await audit(
     ctx,
-    record.account,
+    record2.account,
     "backup.download",
-    `${record.name}/${requestId}`
+    `${record2.name}/${requestId}`
   );
   return new Response(file.body, {
     headers: {
       "content-type": "application/gzip",
-      "content-disposition": `attachment; filename="${record.name}-openclaw-backup.tar.gz"`,
+      "content-disposition": `attachment; filename="${record2.name}-openclaw-backup.tar.gz"`,
       "cache-control": "no-store",
       "x-content-type-options": "nosniff"
     }
@@ -30055,8 +31840,8 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const data = ctx.data;
   const managed = /* @__PURE__ */ __name(async (boxId) => {
-    const record = await managedBox(ctx, boxId);
-    return { record, db: await data.forAccount(record.account) };
+    const record2 = await managedBox(ctx, boxId);
+    return { record: record2, db: await data.forAccount(record2.account) };
   }, "managed");
   const method = request.method;
   try {
@@ -30066,18 +31851,18 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     if (m.dl) {
       if (method !== "GET") return json({ error: "method not allowed" }, 405);
-      const { record, db } = await managed(m.dl[1]);
-      return await download(ctx, db, record, m.dl[2]);
+      const { record: record2, db } = await managed(m.dl[1]);
+      return await download(ctx, db, record2, m.dl[2]);
     }
     if (m.schedule) {
-      const { record, db } = await managed(m.schedule[1]);
+      const { record: record2, db } = await managed(m.schedule[1]);
       if (method === "DELETE") return notYet();
       if (method !== "POST") return json({ error: "method not allowed" }, 405);
       const value = await body3(request);
       only(value, ["on"]);
       if (typeof value.on !== "boolean")
         throw new BadRequest('send {"on": true | false}');
-      return await ask(ctx, db, record, value.on ? "on" : "off");
+      return await ask(ctx, db, record2, value.on ? "on" : "off");
     }
     if (m.one) {
       if (method !== "DELETE") return json({ error: "method not allowed" }, 405);
@@ -30086,11 +31871,11 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     if (m.part) {
       if (method !== "PUT") return json({ error: "method not allowed" }, 405);
-      const { record, db } = await managed(m.part[1]);
+      const { record: record2, db } = await managed(m.part[1]);
       return await putImportPart(
         ctx,
         db,
-        record,
+        record2,
         m.part[2],
         Number(m.part[3]),
         request
@@ -30098,26 +31883,26 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     if (method !== "POST") return json({ error: "method not allowed" }, 405);
     if (m.imp) {
-      const { record, db } = await managed(m.imp[1]);
-      return await startImport(ctx, db, record, await body3(request));
+      const { record: record2, db } = await managed(m.imp[1]);
+      return await startImport(ctx, db, record2, await body3(request));
     }
     if (m.impDone) {
-      const { record, db } = await managed(m.impDone[1]);
+      const { record: record2, db } = await managed(m.impDone[1]);
       return await finishImport(
         ctx,
         db,
-        record,
+        record2,
         m.impDone[2],
         await body3(request)
       );
     }
     const asked = m.now ?? m.exp ?? m.update;
     if (asked) {
-      const { record, db } = await managed(asked[1]);
+      const { record: record2, db } = await managed(asked[1]);
       return await ask(
         ctx,
         db,
-        record,
+        record2,
         m.now ? "now" : m.exp ? "export" : "update"
       );
     }
@@ -30266,8 +32051,8 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
       400,
       "Send only the request ID, account, owner ID and agent name"
     );
-  const { id, account: account2, recipient, agent_name } = input2;
-  if (typeof id !== "string" || !REQUEST_ID.test(id) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
+  const { id: id2, account: account2, recipient, agent_name } = input2;
+  if (typeof id2 !== "string" || !REQUEST_ID.test(id2) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
     throw new HttpError(
       400,
       "Give a request UUID, an account ID, an owner UUID and an agent name (1 to 40 letters, digits, spaces or dashes; start and end with a letter or digit)"
@@ -30281,15 +32066,15 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   const inserted = await db.prepare(
     `INSERT INTO staff_box_build_requests (${FIELDS3}) VALUES (?, ?, ?, ?, ?, ?)
               ON CONFLICT (id) DO NOTHING`
-  ).bind(id, account2, recipient, name, actor, Date.now()).run();
-  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id).first();
+  ).bind(id2, account2, recipient, name, actor, Date.now()).run();
+  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id2).first();
   if (!row || row.account !== account2 || row.recipient !== recipient || row.agent_name !== name || row.requested_by !== actor)
     return json({ error: "Request ID is already in use" }, 409);
   return json(display(row), inserted.meta.changes ? 201 : 200);
 }, "handleBoxBuildRequests");
 var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 var BOX5 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
-async function reportStaffBoxBuild(db, id, input2) {
+async function reportStaffBoxBuild(db, id2, input2) {
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
     return json({ error: "invalid build report" }, 400);
   const { account: account2, recipient, agent_name, box_id, status: status2 } = input2;
@@ -30301,16 +32086,16 @@ async function reportStaffBoxBuild(db, id, input2) {
        SELECT id, ?, 'building' FROM staff_box_build_requests
         WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ?
        ON CONFLICT DO NOTHING`
-    ).bind(box_id, id, account2, recipient, agent_name).run();
+    ).bind(box_id, id2, account2, recipient, agent_name).run();
   }
   const row = await db.prepare(
     `${REQUESTS} WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ? AND box_id = ?`
-  ).bind(id, account2, recipient, agent_name, box_id).first();
+  ).bind(id2, account2, recipient, agent_name, box_id).first();
   if (!row) return json({ error: "request or slot does not match" }, 409);
   await db.prepare(
     `UPDATE staff_box_build_results SET status = ?
       WHERE request_id = ? AND box_id = ? AND status <> 'ready'`
-  ).bind(status2, id, box_id).run();
+  ).bind(status2, id2, box_id).run();
   return json({ recorded: true });
 }
 __name(reportStaffBoxBuild, "reportStaffBoxBuild");
@@ -30485,11 +32270,11 @@ var BadRequest3 = class extends Error {
   }
 };
 async function box(ctx, accountId, boxId) {
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === boxId && r.account === accountId
   );
-  if (!record) throw new HttpError(404, "not found");
-  return record;
+  if (!record2) throw new HttpError(404, "not found");
+  return record2;
 }
 __name(box, "box");
 async function viewer(ctx, accountId, boxId) {
@@ -30563,13 +32348,13 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
   try {
-    const record = await box(ctx, accountId, boxId);
+    const record2 = await box(ctx, accountId, boxId);
     const db = await ctx.data.forAccount(accountId);
     if (request.method === "GET")
       return json(
         await view2(
           db,
-          record.name,
+          record2.name,
           await viewer(ctx, accountId, boxId),
           Date.now()
         )
@@ -30587,7 +32372,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         await changeWanted(
           db,
           accountId,
-          record.name,
+          record2.name,
           fields,
           ctx.identity.uid ?? "",
           Date.now()
@@ -30604,9 +32389,9 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         ctx,
         accountId,
         "box.settings",
-        `${record.name}/${Object.keys(fields).sort().join(",")}`
+        `${record2.name}/${Object.keys(fields).sort().join(",")}`
       );
-      return json(await view2(db, record.name, role, Date.now()));
+      return json(await view2(db, record2.name, role, Date.now()));
     }
     return json({ error: "method not allowed" }, 405);
   } catch (e) {
@@ -30697,11 +32482,11 @@ var BadRequest4 = class extends Error {
   }
 };
 async function box2(ctx, accountId, boxId) {
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === boxId && r.account === accountId
   );
-  if (!record) throw new HttpError(404, "not found");
-  return record;
+  if (!record2) throw new HttpError(404, "not found");
+  return record2;
 }
 __name(box2, "box");
 async function viewer2(ctx, accountId, boxId) {
@@ -30757,19 +32542,19 @@ async function refusals(db, boxId) {
   return rows2.results;
 }
 __name(refusals, "refusals");
-async function list2(db, record, role) {
+async function list2(db, record2, role) {
   const [read2, job, decision, refused] = await Promise.all([
-    lastRead(db, record.name),
-    openJob(db, record.name),
-    lastDecision(db, record.name),
-    refusals(db, record.name)
+    lastRead(db, record2.name),
+    openJob(db, record2.name),
+    lastDecision(db, record2.name),
+    refusals(db, record2.name)
   ]);
   const report2 = parse2(read2?.report ?? null);
   const no = new Set(refused.map((r) => r.device_id));
   const manage = allowed(role, "boxes.devices.manage");
   return json({
-    box: record.name,
-    url: `https://${record.hostname}/`,
+    box: record2.name,
+    url: `https://${record2.hostname}/`,
     can_approve: manage,
     checked_at: read2 ? read2.updated_at : null,
     requests: (report2?.requests ?? []).filter((r) => !no.has(r.device_id)),
@@ -30785,8 +32570,8 @@ async function list2(db, record, role) {
   });
 }
 __name(list2, "list");
-async function ask2(ctx, db, record, kind, point) {
-  const open3 = await openJob(db, record.name);
+async function ask2(ctx, db, record2, kind, point) {
+  const open3 = await openJob(db, record2.name);
   if (open3) {
     if (kind === "devices" && open3.kind === "devices")
       return json({ request: open3.id, state: open3.state }, 202);
@@ -30797,16 +32582,16 @@ async function ask2(ctx, db, record, kind, point) {
       409
     );
   }
-  const id = crypto.randomUUID();
+  const id2 = crypto.randomUUID();
   const now = Date.now();
   await db.prepare(
     `INSERT INTO backup_requests
          (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
   ).bind(
-    id,
-    record.account,
-    record.name,
+    id2,
+    record2.account,
+    record2.name,
     kind,
     point,
     ctx.identity.uid ?? "",
@@ -30816,11 +32601,11 @@ async function ask2(ctx, db, record, kind, point) {
   if (kind !== "devices")
     await audit(
       ctx,
-      record.account,
+      record2.account,
       `box.${kind}`,
-      kind === "device-auto" ? record.name : `${record.name}/${point}`
+      kind === "device-auto" ? record2.name : `${record2.name}/${point}`
     );
-  return json({ request: id, state: "queued" }, 202);
+  return json({ request: id2, state: "queued" }, 202);
 }
 __name(ask2, "ask");
 async function action(request) {
@@ -30851,53 +32636,53 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
   try {
-    const record = await box2(ctx, accountId, boxId);
+    const record2 = await box2(ctx, accountId, boxId);
     const db = await ctx.data.forAccount(accountId);
     if (m.list) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
-      return await list2(db, record, await viewer2(ctx, accountId, boxId));
+      return await list2(db, record2, await viewer2(ctx, accountId, boxId));
     }
     if (m.check) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       await viewer2(ctx, accountId, boxId);
-      return await ask2(ctx, db, record, "devices", null);
+      return await ask2(ctx, db, record2, "devices", null);
     }
     if (m.connect) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
-      return await ask2(ctx, db, record, "device-auto", String(Date.now()));
+      return await ask2(ctx, db, record2, "device-auto", String(Date.now()));
     }
     if (m.decide) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
-      const id = m.decide[3];
-      if (!REQUEST_ID2.test(id)) throw new BadRequest4("invalid request id");
+      const id2 = m.decide[3];
+      if (!REQUEST_ID2.test(id2)) throw new BadRequest4("invalid request id");
       const verb = await action(request);
-      const report3 = parse2((await lastRead(db, record.name))?.report ?? null);
-      const asked = report3?.requests.find((r) => r.id === id);
+      const report3 = parse2((await lastRead(db, record2.name))?.report ?? null);
+      const asked = report3?.requests.find((r) => r.id === id2);
       if (!asked) throw new HttpError(404, "not found");
       const answer = await ask2(
         ctx,
         db,
-        record,
+        record2,
         verb === "approve" ? "device-approve" : "device-refuse",
-        id
+        id2
       );
       if (verb === "approve" && answer.status === 202)
         await db.prepare(
           "DELETE FROM box_device_refusals WHERE box_id = ? AND device_id = ?"
-        ).bind(record.name, asked.device_id).run();
+        ).bind(record2.name, asked.device_id).run();
       if (verb === "refuse" && answer.status === 202)
         await db.prepare(
           `INSERT INTO box_device_refusals (box_id, device_id, name, refused_by, refused_at)
              VALUES (?, ?, ?, ?, ?)
              ON CONFLICT (box_id, device_id) DO NOTHING`
         ).bind(
-          record.name,
+          record2.name,
           asked.device_id,
           asked.name,
           ctx.identity.uid ?? "",
@@ -30912,24 +32697,24 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
       const device2 = m.allow[3];
       const done2 = await db.prepare(
         "DELETE FROM box_device_refusals WHERE box_id = ? AND device_id = ?"
-      ).bind(record.name, device2).run();
+      ).bind(record2.name, device2).run();
       if (!done2.meta.changes) throw new HttpError(404, "not found");
       await audit(
         ctx,
         accountId,
         "box.device-allow",
-        `${record.name}/${device2}`
+        `${record2.name}/${device2}`
       );
-      return json({ box: record.name, device: device2, refused: false });
+      return json({ box: record2.name, device: device2, refused: false });
     }
     if (request.method !== "DELETE")
       return json({ error: "method not allowed" }, 405);
     await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
     const device = m.remove[3];
-    const report2 = parse2((await lastRead(db, record.name))?.report ?? null);
+    const report2 = parse2((await lastRead(db, record2.name))?.report ?? null);
     if (!report2?.devices.some((d) => d.id === device))
       throw new HttpError(404, "not found");
-    return await ask2(ctx, db, record, "device-remove", device);
+    return await ask2(ctx, db, record2, "device-remove", device);
   } catch (e) {
     if (e instanceof BadRequest4) return json({ error: e.message }, 400);
     throw e;
@@ -31079,12 +32864,12 @@ function selfHostedPilot(env) {
     return;
   try {
     const value = JSON.parse(env.SELF_HOSTED_PILOT);
-    const { account: account2, id, hostname, audience, email } = value;
-    if (typeof account2 !== "string" || !ACCOUNT_ID.test(account2) || typeof id !== "string" || !ENROLLMENT_ID.test(id) || typeof hostname !== "string" || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/.test(hostname) || hostname !== env.SELF_HOSTED_PUBLIC_HOST || typeof audience !== "string" || !audience || typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email))
+    const { account: account2, id: id2, hostname, audience, email } = value;
+    if (typeof account2 !== "string" || !ACCOUNT_ID.test(account2) || typeof id2 !== "string" || !ENROLLMENT_ID.test(id2) || typeof hostname !== "string" || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/.test(hostname) || hostname !== env.SELF_HOSTED_PUBLIC_HOST || typeof audience !== "string" || !audience || typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email))
       return;
     return {
       account: account2,
-      id,
+      id: id2,
       hostname,
       audience,
       email: email.toLowerCase(),
@@ -31351,14 +33136,14 @@ var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{
 var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = route2.exec(ctx.url.pathname);
   if (!match) return null;
-  const [, account2, id, action2] = match;
+  const [, account2, id2, action2] = match;
   const { data, dir, identity } = ctx;
-  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account2) || id && !ENROLLMENT_ID.test(id))
+  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account2) || id2 && !ENROLLMENT_ID.test(id2))
     return json({ error: "not found" }, 404);
   const pilot = ctx.selfHosted?.account === account2 ? ctx.selfHosted : void 0;
   const eligible = pilot && identity.email.toLowerCase() === pilot.email;
   if (action2) {
-    if (!pilot || pilot.id !== id) return json({ error: "not found" }, 404);
+    if (!pilot || pilot.id !== id2) return json({ error: "not found" }, 404);
     await authorize(dir, identity, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     if (action2 === "open" && request.method === "GET") {
@@ -31398,7 +33183,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     return json({ error: "method not allowed" }, 405);
   }
-  if (request.method === "GET" && !id) {
+  if (request.method === "GET" && !id2) {
     const role = await authorize(dir, identity, account2, "boxes.read");
     const db = await data.forAccount(account2);
     const { results } = await db.prepare(
@@ -31427,7 +33212,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
       )
     );
   }
-  if (request.method === "POST" && !id) {
+  if (request.method === "POST" && !id2) {
     await authorize(dir, identity, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     const now = Date.now();
@@ -31440,7 +33225,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(pairing, account2, identity.uid, now + 5 * 6e4).run();
     return json({ pairing, account: account2 }, 201);
   }
-  if (request.method === "PUT" && id) {
+  if (request.method === "PUT" && id2) {
     await authorize(dir, identity, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     let key;
@@ -31454,7 +33239,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
       if (!await verifyLocalProof(key, proof.signature, [
         "arcforge-local-v1",
         account2,
-        id,
+        id2,
         name
       ]))
         return json({ error: "Invalid pairing response." }, 400);
@@ -31468,7 +33253,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
        SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
        WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?
        ON CONFLICT DO NOTHING`
-    ).bind(name, key, now, id, account2, identity.uid, now).run();
+    ).bind(name, key, now, id2, account2, identity.uid, now).run();
     if (!result.meta.changes)
       return json(
         {
@@ -31476,14 +33261,14 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
         },
         409
       );
-    return json({ id, name, paired_at: now }, 201);
+    return json({ id: id2, name, paired_at: now }, 201);
   }
-  if (request.method === "DELETE" && id) {
+  if (request.method === "DELETE" && id2) {
     await authorize(dir, identity, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     const result = await db.prepare(
       "UPDATE local_gateways SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL"
-    ).bind(Date.now(), id, account2).run();
+    ).bind(Date.now(), id2, account2).run();
     if (!result.meta.changes) return json({ error: "not found" }, 404);
     return json({ disconnected: true });
   }
@@ -31796,10 +33581,10 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     if (request.method === "GET" && path === "")
       return json(await overview(ctx, token));
     if (request.method === "POST" && path === "/sign-out") {
-      const { id } = await request.json().catch(() => ({}));
-      if (typeof id !== "string" || !ID.test(id))
+      const { id: id2 } = await request.json().catch(() => ({}));
+      if (typeof id2 !== "string" || !ID.test(id2))
         throw new HttpError(400, "which device?");
-      await account(ctx, token, "DELETE", `/sessions/${id}`);
+      await account(ctx, token, "DELETE", `/sessions/${id2}`);
       return json({ ok: true });
     }
     if (request.method === "POST" && path === "/unlink") {
@@ -31834,11 +33619,11 @@ var ASK2 = new RegExp(`^/api/high/claws/${BOX9}/removal$`);
 var READY2 = "/api/high/ready";
 var BACK2 = /^\/[a-z0-9/-]{0,80}$/;
 async function boxRecord(ctx, box3) {
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === box3 && r.account
   );
-  if (!record || !ctx.dir) throw new HttpError(404, "not found");
-  return record;
+  if (!record2 || !ctx.dir) throw new HttpError(404, "not found");
+  return record2;
 }
 __name(boxRecord, "boxRecord");
 async function latest(db, box3) {
@@ -31869,28 +33654,28 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
   if (read2) {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
-    const record2 = await boxRecord(ctx, read2[1]);
+    const record3 = await boxRecord(ctx, read2[1]);
     await authorizeBox(
       ctx.dir,
       ctx.identity,
-      record2.account,
-      record2.name,
+      record3.account,
+      record3.name,
       "boxes.read"
     );
-    const db2 = await data.forAccount(record2.account);
-    return json({ removal: await latest(db2, record2.name) });
+    const db2 = await data.forAccount(record3.account);
+    return json({ removal: await latest(db2, record3.name) });
   }
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
-  const record = await boxRecord(ctx, ask3[1]);
+  const record2 = await boxRecord(ctx, ask3[1]);
   await authorizeBox(
     ctx.dir,
     ctx.identity,
-    record.account,
-    record.name,
+    record2.account,
+    record2.name,
     "boxes.remove"
   );
-  const db = await data.forAccount(record.account);
+  const db = await data.forAccount(record2.account);
   if (!ctx.identity.fresh)
     return json(
       {
@@ -31906,16 +33691,16 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
     value = null;
   }
   const one = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value : {};
-  if (one.confirm !== record.name)
+  if (one.confirm !== record2.name)
     return json(
-      { error: `Type the box ID ${record.name} to delete this box.` },
+      { error: `Type the box ID ${record2.name} to delete this box.` },
       400
     );
   const order = await db.prepare(
     `SELECT o.id FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
         WHERE r.box_id = ?1 AND r.state = 'built' AND o.account_id = ?2
           AND o.paid_at IS NOT NULL`
-  ).bind(record.name, record.account).first();
+  ).bind(record2.name, record2.account).first();
   if (!order)
     return json(
       {
@@ -31923,9 +33708,9 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       },
       409
     );
-  if (ctx.archiveBoxes?.has(record.name) && await archiveConflict(db, record.name))
+  if (ctx.archiveBoxes?.has(record2.name) && await archiveConflict(db, record2.name))
     return json({ error: "Unarchive this agent before deleting it." }, 409);
-  const open3 = await latest(db, record.name);
+  const open3 = await latest(db, record2.name);
   if (open3)
     return json(
       {
@@ -31935,13 +33720,13 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       409
     );
   const now = Date.now();
-  const id = crypto.randomUUID();
+  const id2 = crypto.randomUUID();
   try {
     await db.prepare(
       `INSERT INTO box_removals
           (id, account_id, box_id, order_id, requested_by, requested_at, updated_at)
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
-    ).bind(id, record.account, record.name, order.id, ctx.identity.uid, now).run();
+    ).bind(id2, record2.account, record2.name, order.id, ctx.identity.uid, now).run();
   } catch (e) {
     if (String(e).includes("box lifecycle conflict"))
       return json({ error: "Unarchive this agent before deleting it." }, 409);
@@ -31949,14 +33734,14 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       return json({ error: "This box is already being deleted." }, 409);
     throw e;
   }
-  await audit(ctx, record.account, "box.remove", record.name);
+  await audit(ctx, record2.account, "box.remove", record2.name);
   await ctx.queue?.send({
     schema_version: 1,
     source: "console",
     kind: "box.destroy",
-    account_id: record.account,
-    box_id: record.name,
-    request_id: id
+    account_id: record2.account,
+    box_id: record2.name,
+    request_id: id2
   });
   return json(
     {
@@ -31988,11 +33773,11 @@ function boxSizes(raw) {
 }
 __name(boxSizes, "boxSizes");
 async function boxRecord2(ctx, box3) {
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === box3 && r.account
   );
-  if (!record || !ctx.dir) throw new HttpError(404, "not found");
-  return record;
+  if (!record2 || !ctx.dir) throw new HttpError(404, "not found");
+  return record2;
 }
 __name(boxRecord2, "boxRecord");
 async function current(db, box3, account2) {
@@ -32022,18 +33807,18 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   const sizes = boxSizes(ctx.resizeSizes);
   if (!sizes.length || !ctx.data || !ctx.dir)
     return json({ error: "not found" }, 404);
-  const record = await boxRecord2(ctx, m[1]);
-  const account2 = record.account;
+  const record2 = await boxRecord2(ctx, m[1]);
+  const account2 = record2.account;
   if (request.method === "GET") {
     await authorizeBox(
       ctx.dir,
       ctx.identity,
       account2,
-      record.name,
+      record2.name,
       "boxes.read"
     );
     const db2 = await ctx.data.forAccount(account2);
-    const now2 = await current(db2, record.name, account2);
+    const now2 = await current(db2, record2.name, account2);
     return json({
       sku: now2?.sku ?? null,
       sizes: now2 ? sizes.filter((s) => s.grows_from.includes(now2.sku)).map(({ sku, label, price_aud_month }) => ({
@@ -32041,7 +33826,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
         label,
         price_aud_month
       })) : [],
-      resize: await latest2(db2, record.name)
+      resize: await latest2(db2, record2.name)
     });
   }
   if (request.method !== "POST")
@@ -32050,7 +33835,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     ctx.dir,
     ctx.identity,
     account2,
-    record.name,
+    record2.name,
     "boxes.resize"
   );
   const db = await ctx.data.forAccount(account2);
@@ -32061,7 +33846,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     value = null;
   }
   const one = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value : {};
-  const now = await current(db, record.name, account2);
+  const now = await current(db, record2.name, account2);
   if (!now)
     return json(
       {
@@ -32074,27 +33859,27 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   );
   if (!size2)
     return json({ error: "Choose one of the bigger sizes of this box." }, 400);
-  const removal = await db.prepare("SELECT 1 AS n FROM box_removals WHERE box_id = ?").bind(record.name).first();
+  const removal = await db.prepare("SELECT 1 AS n FROM box_removals WHERE box_id = ?").bind(record2.name).first();
   if (removal) return json({ error: "This box is being deleted." }, 409);
-  if (ctx.archiveBoxes?.has(record.name) && await archiveConflict(db, record.name))
+  if (ctx.archiveBoxes?.has(record2.name) && await archiveConflict(db, record2.name))
     return json({ error: "Unarchive this agent before resizing it." }, 409);
-  const open3 = await latest2(db, record.name);
+  const open3 = await latest2(db, record2.name);
   if (open3 && open3.state !== "resized")
     return json(
       { error: "This box is already being resized.", resize: open3 },
       409
     );
   const at2 = Date.now();
-  const id = crypto.randomUUID();
+  const id2 = crypto.randomUUID();
   try {
     await db.prepare(
       `INSERT INTO box_resizes
           (id, account_id, box_id, order_id, from_sku, to_sku, requested_by, requested_at, updated_at)
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`
     ).bind(
-      id,
+      id2,
       account2,
-      record.name,
+      record2.name,
       now.order,
       now.sku,
       size2.sku,
@@ -32108,14 +33893,14 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
       return json({ error: "This box is already being resized." }, 409);
     throw e;
   }
-  await audit(ctx, account2, "box.resize", record.name);
+  await audit(ctx, account2, "box.resize", record2.name);
   await ctx.queue?.send({
     schema_version: 1,
     source: "console",
     kind: "box.resize",
     account_id: account2,
-    box_id: record.name,
-    request_id: id
+    box_id: record2.name,
+    request_id: id2
   });
   return json(
     {
@@ -32149,22 +33934,22 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     const q = (ctx.url.searchParams.get("q") ?? "").trim();
     if (q.length < 2 || q.length > 254)
       throw new HttpError(400, "Give 2 to 254 letters to look for");
-    const id = q.toLowerCase();
+    const id2 = q.toLowerCase();
     const found = /* @__PURE__ */ new Map();
     let complete = true;
-    if (ACCOUNT_ID8.test(id) || BOX_ID3.test(id)) {
+    if (ACCOUNT_ID8.test(id2) || BOX_ID3.test(id2)) {
       const box3 = parseClaws(await ctx.claws.get("claws")).find(
-        (r) => r.name === id && r.account
+        (r) => r.name === id2 && r.account
       );
-      for (const accountId2 of [id, box3?.account]) {
+      for (const accountId2 of [id2, box3?.account]) {
         if (!accountId2 || found.has(accountId2)) continue;
         const account3 = await dir.account(accountId2);
         if (account3) found.set(account3.id, account3);
       }
-    } else if (UID5.test(id)) {
-      for (const a of await dir.membershipsOf(id)) found.set(a.id, a);
+    } else if (UID5.test(id2)) {
+      for (const a of await dir.membershipsOf(id2)) found.set(a.id, a);
     } else if (EMAIL3.test(q)) {
-      const result = await dir.accountsWithEmail(id);
+      const result = await dir.accountsWithEmail(id2);
       for (const a of result.accounts) found.set(a.id, a);
       complete = result.complete;
     } else {
@@ -32236,36 +34021,36 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
   const [name, m] = match;
   const key = `${request.method} ${name}`;
   const staff = /* @__PURE__ */ __name((action2) => authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, action2), "staff");
-  const customer = /* @__PURE__ */ __name((id) => {
-    if (id === ctx.staffAccount)
+  const customer = /* @__PURE__ */ __name((id2) => {
+    if (id2 === ctx.staffAccount)
       throw new ConflictError("Change the Arc Forge team on its own page");
-    return id;
+    return id2;
   }, "customer");
   switch (key) {
     case "POST invites": {
       await staff("staff.invite");
-      const id = customer(m[1]);
+      const id2 = customer(m[1]);
       const email = String((await body4(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL4.test(email)) throw new HttpError(400, "enter a valid email");
-      await ctx.dir.invite(id, email);
-      await audit(ctx, id, "staff.member.invite", email);
+      await ctx.dir.invite(id2, email);
+      await audit(ctx, id2, "staff.member.invite", email);
       return json({ ok: true }, 202);
     }
     case "POST resend": {
       await staff("staff.invite");
-      const id = customer(m[1]);
-      await ctx.dir.resendInvite(id, m[2]);
-      await audit(ctx, id, "staff.member.invite.resend", m[2]);
+      const id2 = customer(m[1]);
+      await ctx.dir.resendInvite(id2, m[2]);
+      await audit(ctx, id2, "staff.member.invite.resend", m[2]);
       return json({ ok: true }, 202);
     }
     case "PUT role": {
       await staff("staff.roles");
-      const id = customer(m[1]);
+      const id2 = customer(m[1]);
       const role = (await body4(request)).role;
       if (!ROLES.includes(role))
         throw new HttpError(400, "unknown role");
-      await ctx.dir.setRole(id, m[2], role);
-      await audit(ctx, id, "staff.role.set", `${m[2]} ${role}`);
+      await ctx.dir.setRole(id2, m[2], role);
+      await audit(ctx, id2, "staff.role.set", `${m[2]} ${role}`);
       return json({ ok: true });
     }
     case "GET support": {
@@ -32341,26 +34126,26 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = PATH8.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === match[1] && r.account
   );
-  if (!record?.account) throw new HttpError(404, "not found");
+  if (!record2?.account) throw new HttpError(404, "not found");
   await authorizeBox(
     ctx.dir,
     ctx.identity,
-    record.account,
-    record.name,
+    record2.account,
+    record2.name,
     "boxes.support.manage"
   );
-  const db = await ctx.data.forAccount(record.account);
+  const db = await ctx.data.forAccount(record2.account);
   if (request.method === "GET") {
-    const grant2 = await ctx.dir.supportGrant(record.account, record.name);
+    const grant2 = await ctx.dir.supportGrant(record2.account, record2.name);
     const events = await db.prepare(
       "SELECT actor_uid, action, at FROM account_audit WHERE account_id = ? AND target = ? AND action IN ('support.grant', 'support.end') ORDER BY at DESC, id DESC LIMIT 10"
-    ).bind(record.account, record.name).all();
+    ).bind(record2.account, record2.name).all();
     const job = await db.prepare(
       "SELECT id, state, requested_at, updated_at FROM backup_requests WHERE account_id = ? AND box_id = ? AND kind = 'support' ORDER BY requested_at DESC, id DESC LIMIT 1"
-    ).bind(record.account, record.name).first();
+    ).bind(record2.account, record2.name).first();
     return json({
       grant: grant2,
       job,
@@ -32396,24 +34181,24 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     granted_by: ctx.identity.uid,
     at: new Date(now).toISOString()
   };
-  await ctx.dir.setSupportGrant(record.account, record.name, grant);
-  const id = crypto.randomUUID();
+  await ctx.dir.setSupportGrant(record2.account, record2.name, grant);
+  const id2 = crypto.randomUUID();
   await db.batch([
     db.prepare(
       "INSERT INTO backup_requests (id, account_id, box_id, kind, state, requested_by, requested_at, updated_at) VALUES (?, ?, ?, 'support', 'queued', ?, ?, ?)"
-    ).bind(id, record.account, record.name, ctx.identity.uid, now, now),
+    ).bind(id2, record2.account, record2.name, ctx.identity.uid, now, now),
     db.prepare(
       "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
     ).bind(
-      record.account,
+      record2.account,
       ctx.identity.uid,
       until ? "support.grant" : "support.end",
-      record.name,
+      record2.name,
       now
     )
   ]);
   return json(
-    { grant, request: id, state: "queued", host_status: "unverified" },
+    { grant, request: id2, state: "queued", host_status: "unverified" },
     202
   );
 }, "handleSupport");
@@ -32773,21 +34558,21 @@ var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!b2 && !a && !s) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
   if (b2) {
-    const record = parseClaws(await ctx.claws.get("claws")).find(
+    const record2 = parseClaws(await ctx.claws.get("claws")).find(
       (r) => r.name === b2[1] && r.account
     );
-    if (!record?.account) throw new HttpError(404, "not found");
+    if (!record2?.account) throw new HttpError(404, "not found");
     await authorizeBox(
       ctx.dir,
       ctx.identity,
-      record.account,
-      record.name,
+      record2.account,
+      record2.name,
       "boxes.support.manage"
     );
     return scoped(
       request,
       ctx,
-      { kind: "box", account: record.account, box: record.name },
+      { kind: "box", account: record2.account, box: record2.name },
       BOX_LEVELS
     );
   }
@@ -32826,11 +34611,11 @@ async function boxesOf(ctx, accountId) {
   return all.filter((b2) => b2.account === accountId).map((b2) => ({ id: b2.name, label: b2.label }));
 }
 __name(boxesOf, "boxesOf");
-async function team(ctx, id) {
+async function team(ctx, id2) {
   const dir = ctx.dir;
-  const role = await authorize(dir, ctx.identity, id, "members.read");
-  const members = await dir.members(id);
-  const signinRule = await dir.signinRule(id);
+  const role = await authorize(dir, ctx.identity, id2, "members.read");
+  const members = await dir.members(id2);
+  const signinRule = await dir.signinRule(id2);
   if (role === "member") {
     return json({
       role,
@@ -32840,22 +34625,22 @@ async function team(ctx, id) {
       seatsIncluded: null
     });
   }
-  const all = await boxesOf(ctx, id);
+  const all = await boxesOf(ctx, id2);
   const blockedOf = /* @__PURE__ */ new Map();
   for (const b2 of all)
-    blockedOf.set(b2.id, await dir.groupMemberIds(id, blockedPath(b2.id)));
+    blockedOf.set(b2.id, await dir.groupMemberIds(id2, blockedPath(b2.id)));
   const boxes = all.filter(
     (b2) => role === "owner" || !blockedOf.get(b2.id).includes(ctx.identity.uid)
   );
   const onBox = /* @__PURE__ */ new Map();
   const noAccess = /* @__PURE__ */ new Map();
   for (const b2 of boxes) {
-    for (const u of await dir.boxUsers(id, b2.id))
+    for (const u of await dir.boxUsers(id2, b2.id))
       onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b2.id]);
     for (const uid2 of blockedOf.get(b2.id))
       noAccess.set(uid2, [...noAccess.get(uid2) ?? [], b2.id]);
   }
-  const invites = await dir.invitations(id);
+  const invites = await dir.invitations(id2);
   return json({
     role,
     signinRule,
@@ -32881,8 +34666,8 @@ async function team(ctx, id) {
   });
 }
 __name(team, "team");
-function staffRoster(ctx, id) {
-  if (ctx.staffAccount && id === ctx.staffAccount)
+function staffRoster(ctx, id2) {
+  if (ctx.staffAccount && id2 === ctx.staffAccount)
     throw new ConflictError("Staff join and leave by the staff roster");
 }
 __name(staffRoster, "staffRoster");
@@ -32892,61 +34677,61 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = Object.entries(PATHS2).map(([name2, re]) => [name2, path.match(re)]).find(([, m2]) => m2);
   if (!match) return null;
   const [name, m] = match;
-  const id = m[1];
-  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
+  const id2 = m[1];
+  if (!ACCOUNT_ID.test(id2) || !ctx.dir) return json({ error: "not found" }, 404);
   const dir = ctx.dir;
   const me = ctx.identity;
   const key = `${request.method} ${name}`;
   switch (key) {
     case "GET team":
-      return team(ctx, id);
+      return team(ctx, id2);
     case "POST invites": {
-      await authorize(dir, me, id, "members.invite");
-      staffRoster(ctx, id);
+      await authorize(dir, me, id2, "members.invite");
+      staffRoster(ctx, id2);
       const email = String((await body6(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL5.test(email)) throw new HttpError(400, "enter a valid email");
-      await dir.invite(id, email);
-      await audit(ctx, id, "member.invite", email);
+      await dir.invite(id2, email);
+      await audit(ctx, id2, "member.invite", email);
       return json({ ok: true }, 202);
     }
     case "DELETE invite": {
-      await authorize(dir, me, id, "members.invite");
-      await dir.cancelInvite(id, m[2]);
-      await audit(ctx, id, "member.invite.cancel", m[2]);
+      await authorize(dir, me, id2, "members.invite");
+      await dir.cancelInvite(id2, m[2]);
+      await audit(ctx, id2, "member.invite.cancel", m[2]);
       return json({ ok: true });
     }
     case "POST resend": {
-      await authorize(dir, me, id, "members.invite");
-      await dir.resendInvite(id, m[2]);
-      await audit(ctx, id, "member.invite.resend", m[2]);
+      await authorize(dir, me, id2, "members.invite");
+      await dir.resendInvite(id2, m[2]);
+      await audit(ctx, id2, "member.invite.resend", m[2]);
       return json({ ok: true }, 202);
     }
     case "PUT role": {
-      await authorize(dir, me, id, "owners.manage");
+      await authorize(dir, me, id2, "owners.manage");
       const role = (await body6(request)).role;
       if (!ROLES3.includes(role))
         throw new HttpError(400, "unknown role");
-      await dir.setRole(id, m[2], role);
-      await audit(ctx, id, "role.set", `${m[2]} ${role}`);
+      await dir.setRole(id2, m[2], role);
+      await audit(ctx, id2, "role.set", `${m[2]} ${role}`);
       return json({ ok: true });
     }
     case "DELETE member": {
-      const caller = await authorize(dir, me, id, "members.remove");
-      staffRoster(ctx, id);
-      const target = await dir.roleOf(id, m[2]);
+      const caller = await authorize(dir, me, id2, "members.remove");
+      staffRoster(ctx, id2);
+      const target = await dir.roleOf(id2, m[2]);
       if (!target) throw new HttpError(404, "not found");
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
-      await dir.removeMember(id, m[2]);
-      await audit(ctx, id, "member.remove", m[2]);
+      await dir.removeMember(id2, m[2]);
+      await audit(ctx, id2, "member.remove", m[2]);
       return json({ ok: true });
     }
     case "PUT signin": {
-      await authorize(dir, me, id, "signin.manage");
+      await authorize(dir, me, id2, "signin.manage");
       const rule = (await body6(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
-      await dir.setSigninRule(id, rule);
-      await audit(ctx, id, "signin.rule.set", String(rule));
+      await dir.setSigninRule(id2, rule);
+      await audit(ctx, id2, "signin.rule.set", String(rule));
       return json({ ok: true });
     }
     default:
@@ -32990,34 +34775,218 @@ var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ access, boxes });
 }, "handleTicketAccess");
 
+// worker/chatwoot-recovery.ts
+async function listChatwootRecovery(db, desk, now = Date.now()) {
+  const inboxes = [...desk.inboxIds];
+  const due = now - CHATWOOT_REVIEW_DELAY;
+  const [messages2, conversations] = await Promise.all([
+    db.prepare(
+      `
+      SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.title,
+             'message' AS kind, d.attempted_at AS "attemptedAt",
+             l.conversation_id AS "conversationId", l.contact_id AS "contactId",
+             SUBSTR(m.body, 1, 120) AS excerpt
+        FROM support_chatwoot_delivery d
+        JOIN support_messages m ON m.id = d.message_id
+        JOIN support_tickets t ON t.id = m.ticket_id
+        JOIN support_chatwoot_links l ON l.ticket_id = t.id
+       WHERE d.remote_message_id IS NULL AND d.attempted_at <= ?
+         AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+       ORDER BY d.attempted_at, d.message_id LIMIT 30
+    `
+    ).bind(due, desk.accountId, ...inboxes).all(),
+    desk.provision ? db.prepare(
+      `
+      SELECT p.ticket_id AS id, p.ticket_id AS "ticketId", t.title,
+             'conversation' AS kind, p.attempted_at AS "attemptedAt",
+             NULL AS "conversationId", p.contact_id AS "contactId", NULL AS excerpt
+        FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+       WHERE p.attempted_at <= ?
+         AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
+       ORDER BY p.attempted_at, p.ticket_id LIMIT 30
+    `
+    ).bind(due).all() : void 0
+  ]);
+  return [...messages2.results, ...conversations?.results ?? []].sort((a, b2) => a.attemptedAt - b2.attemptedAt).slice(0, 30);
+}
+__name(listChatwootRecovery, "listChatwootRecovery");
+async function retryChatwootSend(db, desk, kind, id2, attemptedAt, now = Date.now()) {
+  if (typeof id2 !== "string" || typeof attemptedAt !== "number" || !Number.isSafeInteger(attemptedAt) || attemptedAt <= 0)
+    throw new HttpError(400, "Select a send to review.");
+  if (kind === "message" && /^[1-9]\d{0,15}$/.test(id2) && Number.isSafeInteger(Number(id2)))
+    return processChatwootDelivery(
+      db,
+      desk.reader,
+      desk,
+      desk.platformInboxId,
+      now,
+      { id: Number(id2), attemptedAt }
+    );
+  if (kind === "conversation" && /^s[0-9a-hjkmnp-tv-z]{9}$/.test(id2) && desk.provision)
+    return processChatwootProvision(db, desk.reader, desk.provision, now, {
+      id: id2,
+      attemptedAt
+    });
+  throw new HttpError(400, "Select a send to review.");
+}
+__name(retryChatwootSend, "retryChatwootSend");
+
 // worker/routes/tickets.ts
 var T = "s[0-9a-hjkmnp-tv-z]{9}";
+var TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/session)?)?)?$`;
 var ACCOUNT7 = new RegExp(
-  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets(?:/(${T})(/messages)?)?$`
+  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 );
-var STAFF = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`);
+var STAFF = new RegExp(`^/api/staff/tickets${TAIL}`);
+var CLAIM = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/tickets\/claim$/;
 var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var PICK_BOX = "Pick one of the account's agents, or none.";
 async function accountBox(ctx, account2, value) {
   if (value === void 0 || value === null || value === "") return null;
   if (typeof value !== "string" || !BOX_ID4.test(value))
     throw new HttpError(400, PICK_BOX);
-  const record = parseClaws(await ctx.claws.get("claws")).find(
+  const record2 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === value && r.account === account2
   );
-  if (!record) throw new HttpError(400, PICK_BOX);
-  return record.name;
+  if (!record2) throw new HttpError(400, PICK_BOX);
+  return record2.name;
 }
 __name(accountBox, "accountBox");
 var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
+  const claim2 = CLAIM.exec(path);
+  if (path === "/api/staff/tickets/chatwoot-recovery") {
+    try {
+      return await recoveryRoute(request, ctx);
+    } catch (error) {
+      if (error instanceof ChatwootApiError)
+        return json({ error: "Support inbox is temporarily unavailable." }, 502);
+      throw error;
+    }
+  }
+  if (claim2 || path === "/api/staff/tickets/issue-claim") {
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    try {
+      return claim2 ? await claimRoute(request, ctx, claim2[1]) : await issueClaimRoute(request, ctx);
+    } catch (error) {
+      if (error instanceof ChatwootApiError)
+        return json({ error: "Support inbox is temporarily unavailable." }, 502);
+      throw error;
+    }
+  }
   const staff = STAFF.exec(path);
-  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2]);
+  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3]);
   const m = ACCOUNT7.exec(path);
   if (!m) return null;
-  return customerRoute(request, ctx, m[1], m[2], !!m[3]);
+  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4]);
 }, "handleTickets");
-async function customerRoute(request, ctx, account2, ticketId, messages2) {
+async function recoveryRoute(request, ctx) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
+  const desk = ctx.chatwootClaims?.();
+  if (!ctx.data || !desk)
+    throw new HttpError(404, "Support inbox is not connected.");
+  const db = ctx.data.system();
+  if (request.method === "GET") {
+    return json({
+      accountId: desk.accountId,
+      sends: await listChatwootRecovery(db, desk)
+    });
+  }
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const body8 = await readBody2(
+    request,
+    ["kind", "id", "attemptedAt", "checked"],
+    "Select a send to review."
+  );
+  if (body8.checked !== true)
+    throw new HttpError(
+      400,
+      "Check the conversation in Chatwoot before retrying."
+    );
+  return json({
+    result: await retryChatwootSend(
+      db,
+      desk,
+      body8.kind,
+      body8.id,
+      body8.attemptedAt
+    )
+  });
+}
+__name(recoveryRoute, "recoveryRoute");
+async function issueClaimRoute(request, ctx) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
+  const desk = ctx.chatwootClaims?.();
+  if (!ctx.data || !desk)
+    throw new HttpError(404, "Support inbox is not connected.");
+  const body8 = await readBody2(
+    request,
+    ["accountId", "inboxId", "conversationId"],
+    "Send the Chatwoot conversation."
+  );
+  const { accountId, inboxId, conversationId } = body8;
+  if (typeof conversationId !== "number" || !Number.isSafeInteger(conversationId) || conversationId < 1 || inboxId !== void 0 && (typeof inboxId !== "number" || !Number.isSafeInteger(inboxId) || inboxId < 1) || accountId !== void 0 && accountId !== desk.accountId || inboxId === void 0 && accountId !== desk.accountId)
+    throw new HttpError(
+      400,
+      "Enter a conversation from the connected Chatwoot account."
+    );
+  const issued = await issueChatwootClaim(ctx.data.system(), desk.reader, {
+    accountId: desk.accountId,
+    inboxId,
+    conversationId
+  });
+  return json(issued, 201);
+}
+__name(issueClaimRoute, "issueClaimRoute");
+async function claimRoute(request, ctx, account2) {
+  if (!ctx.dir || !ctx.data) throw new HttpError(404, "not found");
+  const uid2 = ctx.identity.uid;
+  if (!uid2) throw new HttpError(404, "not found");
+  await authorize(ctx.dir, ctx.identity, account2, "support.tickets");
+  const desk = ctx.chatwootClaims?.();
+  if (!desk) throw new HttpError(404, "Support inbox is not connected.");
+  const body8 = await readBody2(request, ["code"], "Send a support code.");
+  if (typeof body8.code !== "string" || body8.code.length > 64)
+    throw new HttpError(400, "Enter a support code.");
+  const ticket = await claimChatwootTicket(ctx.data.system(), desk.reader, {
+    code: body8.code,
+    account: account2,
+    uid: uid2,
+    name: ctx.identity.name || "Customer"
+  });
+  await audit(ctx, account2, "support.claim", ticket.id);
+  return json({ ticket }, 201);
+}
+__name(claimRoute, "claimRoute");
+async function openTicketSession(request, ctx, db, ticket, messageId, maySeeBox) {
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const origin = await ticketMessageSession(db, ticket.id, Number(messageId));
+  if (!origin || !await maySeeBox(origin.box))
+    throw new HttpError(404, "not found");
+  const box3 = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === origin.box && r.account === ticket.account
+  );
+  if (!box3) throw new HttpError(404, "not found");
+  const destination = new URL("/plugin", `https://${box3.hostname}`);
+  destination.searchParams.set("plugin", "arcforgelabs-connector");
+  destination.searchParams.set("id", "support-session");
+  destination.searchParams.set("p.agent", origin.agent);
+  destination.searchParams.set("p.session", origin.session);
+  destination.searchParams.set("p.revision", origin.revision);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: destination.href,
+      "Cache-Control": "private, no-store",
+      "Referrer-Policy": "no-referrer"
+    }
+  });
+}
+__name(openTicketSession, "openTicketSession");
+async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId) {
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const role = await authorize(
     ctx.dir,
@@ -33053,7 +35022,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2) {
     }
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody(
+    const v2 = await readBody2(
       request,
       ["title", "body", "box"],
       "send {title, body, box?}"
@@ -33064,43 +35033,57 @@ async function customerRoute(request, ctx, account2, ticketId, messages2) {
       account: account2,
       box: box3,
       originBox: null,
-      title: text3(v2.title, TITLE_MAX, "a title"),
-      body: text3(v2.body, BODY_MAX, "the details"),
+      title: text(v2.title, TITLE_MAX, "a title"),
+      body: text(v2.body, BODY_MAX, "the details"),
       by: uid2,
       name: ctx.identity.name || "Customer",
-      kind: "customer"
+      kind: "customer",
+      provisionInChatwoot: ctx.provisionInChatwoot
     });
     await audit(ctx, account2, "support.ticket", ticket2.id);
     return json({ ticket: ticket2 }, 201);
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
+  const maySeeBox = /* @__PURE__ */ __name(async (box3) => !await hidden(box3), "maySeeBox");
+  if (sessionMessageId)
+    return openTicketSession(
+      request,
+      ctx,
+      db,
+      ticket,
+      sessionMessageId,
+      maySeeBox
+    );
   if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody(request, ["body"], "send {body}");
+    const v2 = await readBody2(request, ["body"], "send {body}");
     await reply(db, ticket, {
       by: uid2,
       name: ctx.identity.name || "Customer",
       kind: "customer",
-      body: text3(v2.body, BODY_MAX, "a reply"),
+      body: text(v2.body, BODY_MAX, "a reply"),
       // A customer's reply hands the ticket back to Arc Forge.
-      state: "open"
+      state: "open",
+      syncStatusInChatwoot: ctx.syncStatusInChatwoot
     });
     return json({ ok: true }, 201);
   }
   if (request.method === "GET")
     return json({
       ticket,
-      messages: await ticketMessages(
+      ...await ticketMessagePage(
         db,
         ticket.id,
-        async (box3) => !await hidden(box3)
+        maySeeBox,
+        (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
+        ctx.url.searchParams.get("before")
       )
     });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  const v = await readBody2(request, ["state", "box"], "send {state} or {box}");
   if ("box" in v) {
     if (role === "member" || "state" in v) throw new HttpError(403, "forbidden");
     const box3 = await accountBox(ctx, account2, v.box);
@@ -33111,12 +35094,12 @@ async function customerRoute(request, ctx, account2, ticketId, messages2) {
   }
   if (v.state !== "open" && v.state !== "closed")
     throw new HttpError(400, "A customer can close or open a ticket again.");
-  await setState(db, ticket.id, v.state);
+  await setState(db, ticket.id, v.state, void 0, ctx.syncStatusInChatwoot);
   await audit(ctx, account2, `support.${v.state}`, ticket.id);
   return json({ ok: true });
 }
 __name(customerRoute, "customerRoute");
-async function staffRoute(request, ctx, ticketId, messages2) {
+async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
   if (!ctx.data) return json({ error: "not connected" }, 404);
   const db = ctx.data.system();
@@ -33124,28 +35107,39 @@ async function staffRoute(request, ctx, ticketId, messages2) {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
     const s = ctx.url.searchParams.get("state");
-    const state2 = STATES.find((x) => x === s);
+    const state2 = STATES2.find((x) => x === s);
     return json({ tickets: await listTickets(db, { state: state2 }) });
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket) throw new HttpError(404, "not found");
+  const maySeeBox = /* @__PURE__ */ __name(() => true, "maySeeBox");
+  if (sessionMessageId)
+    return openTicketSession(
+      request,
+      ctx,
+      db,
+      ticket,
+      sessionMessageId,
+      maySeeBox
+    );
   const pickState = /* @__PURE__ */ __name((value, fallback) => {
     if (value === void 0 && fallback) return fallback;
-    const state2 = STATES.find((x) => x === value);
+    const state2 = STATES2.find((x) => x === value);
     if (!state2) throw new HttpError(400, "state is open, waiting or closed");
     return state2;
   }, "pickState");
   if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody(request, ["body", "state"], "send {body, state?}");
+    const v2 = await readBody2(request, ["body", "state"], "send {body, state?}");
     const state2 = pickState(v2.state, "waiting");
     await reply(db, ticket, {
       by: ctx.identity.uid,
       name: ctx.identity.name || "Arc Forge support",
       kind: "staff",
-      body: text3(v2.body, BODY_MAX, "a reply"),
-      state: state2
+      body: text(v2.body, BODY_MAX, "a reply"),
+      state: state2,
+      syncStatusInChatwoot: ctx.syncStatusInChatwoot
     });
     await audit(ctx, ticket.account, "support.staff.reply", ticket.id);
     return json({ ok: true }, 201);
@@ -33153,11 +35147,17 @@ async function staffRoute(request, ctx, ticketId, messages2) {
   if (request.method === "GET")
     return json({
       ticket,
-      messages: await ticketMessages(db, ticket.id, () => true)
+      ...await ticketMessagePage(
+        db,
+        ticket.id,
+        maySeeBox,
+        (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
+        ctx.url.searchParams.get("before")
+      )
     });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  const v = await readBody2(request, ["state", "box"], "send {state} or {box}");
   if ("box" in v) {
     if ("state" in v) throw new HttpError(400, "send {state} or {box}");
     const box3 = await accountBox(ctx, ticket.account, v.box);
@@ -33171,7 +35171,7 @@ async function staffRoute(request, ctx, ticketId, messages2) {
     return json({ ok: true });
   }
   const state = pickState(v.state);
-  await setState(db, ticket.id, state);
+  await setState(db, ticket.id, state, void 0, ctx.syncStatusInChatwoot);
   await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id);
   return json({ ok: true });
 }
@@ -33217,7 +35217,7 @@ var BOX_BACKUPS = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/
 var EXPORT_OBJECT = /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/;
 var POINT_KINDS = ["scheduled", "manual", "before-restore"];
 var MAX_POINTS = 200;
-var STATES2 = ["building", "built", "halted"];
+var STATES3 = ["building", "built", "halted"];
 var MAX_BODY2 = 1024;
 var MAX_LIST_BODY = 32 * 1024;
 var PAGE2 = 20;
@@ -33501,12 +35501,12 @@ async function queuedArchives(db) {
   return results;
 }
 __name(queuedArchives, "queuedArchives");
-async function reportArchive(db, id, value) {
+async function reportArchive(db, id2, value) {
   const row = await db.prepare(
     `
     SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
   `
-  ).bind(id).first();
+  ).bind(id2).first();
   if (!row) return json({ error: "not found" }, 404);
   if (value.from !== row.state || row.state === "restored" || row.state === "cancelled")
     return json({ error: "This archive has already advanced." }, 409);
@@ -33519,11 +35519,11 @@ async function reportArchive(db, id, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3
           AND (retry_at = ?4 OR (retry_at IS NULL AND ?4 IS NULL))`
-    ).bind(now, id, row.state, revision);
+    ).bind(now, id2, row.state, revision);
   } else if (value.effect === "cancelled" && row.cancel_by && (row.state === "requested" || row.state === "verified") && (value.point ?? null) === row.backup_key) {
     write2 = db.prepare(
       "UPDATE box_archives SET state = 'cancelled', blocked_at = NULL WHERE id = ?1 AND state = ?2 AND cancel_by IS NOT NULL"
-    ).bind(id, row.state);
+    ).bind(id2, row.state);
   } else if (value.effect === "verified" && row.state === "requested" && !row.cancel_by) {
     if (typeof value.point !== "string" || !POINT_KEY.test(value.point) || typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256) || typeof value.source_server_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
       value.source_server_id
@@ -33534,7 +35534,7 @@ async function reportArchive(db, id, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
                           source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
-    ).bind(value.point, value.sha256, value.source_server_id, id);
+    ).bind(value.point, value.sha256, value.source_server_id, id2);
   } else {
     const next = row.state === "verified" ? "archived" : row.state === "archived" && row.restore_requested_at != null ? "restoring" : row.state === "restoring" ? "restored" : null;
     if (!next || next !== value.effect || !row.backup_key || value.point !== row.backup_key)
@@ -33545,7 +35545,7 @@ async function reportArchive(db, id, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET state = ?1, blocked_at = NULL
                           WHERE id = ?2 AND state = ?3 AND backup_key = ?4`
-    ).bind(next, id, row.state, row.backup_key);
+    ).bind(next, id2, row.state, row.backup_key);
   }
   const result = await write2.run();
   return result.meta.changes ? json({ ok: true }) : json({ error: "This archive has already advanced." }, 409);
@@ -33576,20 +35576,20 @@ async function openRemovals(db) {
   }));
 }
 __name(openRemovals, "openRemovals");
-async function reportRemoval(db, id, value) {
+async function reportRemoval(db, id2, value) {
   only2(value, ["state", "stage"]);
   const { state, stage } = value;
   if (typeof state !== "string" || !["removing", "removed", "halted"].includes(state))
     throw new BadRequest5("state is removing, removed or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest5("stage is a whole number from 0 to 9");
-  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id).first();
+  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id2).first();
   if (!row) return json({ error: "not found" }, 404);
   if (!REMOVAL_MOVES[row.state]?.includes(state))
     return json({ error: `a ${row.state} removal cannot be ${state}` }, 409);
   await db.prepare(
     "UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id, row.state).run();
+  ).bind(state, stage, Date.now(), id2, row.state).run();
   return json({ ok: true });
 }
 __name(reportRemoval, "reportRemoval");
@@ -33619,20 +35619,20 @@ async function openResizes(db) {
   }));
 }
 __name(openResizes, "openResizes");
-async function reportResize(db, id, value) {
+async function reportResize(db, id2, value) {
   only2(value, ["state", "stage"]);
   const { state, stage } = value;
   if (typeof state !== "string" || !["resizing", "resized", "halted"].includes(state))
     throw new BadRequest5("state is resizing, resized or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest5("stage is a whole number from 0 to 9");
-  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id).first();
+  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id2).first();
   if (!row) return json({ error: "not found" }, 404);
   if (!RESIZE_MOVES[row.state]?.includes(state))
     return json({ error: `a ${row.state} resize cannot be ${state}` }, 409);
   await db.prepare(
     "UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id, row.state).run();
+  ).bind(state, stage, Date.now(), id2, row.state).run();
   return json({ ok: true });
 }
 __name(reportResize, "reportResize");
@@ -33697,7 +35697,7 @@ async function reportOrder(db, orderId, value) {
   only2(value, ["state", "stage", "box_id"]);
   const { state, stage } = value;
   const boxId = value.box_id ?? null;
-  if (!STATES2.includes(state))
+  if (!STATES3.includes(state))
     throw new BadRequest5("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest5("stage is a whole number from 0 to 9");
@@ -33744,16 +35744,16 @@ async function openBackups(db) {
   }));
 }
 __name(openBackups, "openBackups");
-async function reportBackup(db, exports, id, value) {
+async function reportBackup(db, exports, id2, value) {
   only2(value, ["state", "object", "report"]);
   const { state } = value;
-  const object = value.object ?? null;
+  const object2 = value.object ?? null;
   const report2 = value.report ?? null;
   if (state !== "running" && state !== "done" && state !== "failed")
     throw new BadRequest5("state is running, done or failed");
   const row = await db.prepare(
     "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
-  ).bind(id).first();
+  ).bind(id2).first();
   if (!row) return json({ error: "not found" }, 404);
   let reportText = null;
   const listing = DEVICE_KINDS.includes(row.kind);
@@ -33769,63 +35769,63 @@ async function reportBackup(db, exports, id, value) {
       throw new BadRequest5("report is the finished import job's report");
   }
   if (listing) {
-    if (object !== null) throw new BadRequest5("a devices read names no object");
+    if (object2 !== null) throw new BadRequest5("a devices read names no object");
     if (row.kind === "devices" && state === "done" && reportText === null)
       throw new BadRequest5("a done devices read gives its list");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
-      if (row.state === state) return json({ id, state });
+      if (row.state === state) return json({ id: id2, state });
       return json({ error: "the ask is finished" }, 409);
     }
     await db.prepare(
       "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id).run();
-    return json({ id, state });
+    ).bind(state, reportText, Date.now(), id2).run();
+    return json({ id: id2, state });
   }
   if (row.kind === "import") {
-    if (object !== null) throw new BadRequest5("an import names no object");
+    if (object2 !== null) throw new BadRequest5("an import names no object");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
-      if (row.state === state) return json({ id, state });
+      if (row.state === state) return json({ id: id2, state });
       return json({ error: "the ask is finished" }, 409);
     }
     if (row.state !== "queued" && row.state !== "running")
       return json({ error: "the upload is not finished" }, 409);
     await db.prepare(
       "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id).run();
+    ).bind(state, reportText, Date.now(), id2).run();
     if (state !== "running" && row.object) await exports?.delete(row.object);
-    return json({ id, state });
+    return json({ id: id2, state });
   }
-  if (object !== null) {
-    if (row.kind !== "export" || state !== "done" || typeof object !== "string" || !EXPORT_OBJECT.test(object) || !object.startsWith(`exports/${row.box_id}/${id}`))
+  if (object2 !== null) {
+    if (row.kind !== "export" || state !== "done" || typeof object2 !== "string" || !EXPORT_OBJECT.test(object2) || !object2.startsWith(`exports/${row.box_id}/${id2}`))
       throw new BadRequest5(
         "object is the export archive of this ask, when done"
       );
   } else if (row.kind === "export" && state === "done")
     throw new BadRequest5("a done export names its archive");
   const finished = row.state === "done" || row.state === "failed";
-  if (!finished && typeof object === "string" && !await exports?.head(object))
+  if (!finished && typeof object2 === "string" && !await exports?.head(object2))
     throw new BadRequest5("the archive is not in the export bucket");
   if (finished) {
-    if (row.state === state && row.object === object) return json({ id, state });
+    if (row.state === state && row.object === object2) return json({ id: id2, state });
     return json({ error: "the ask is finished" }, 409);
   }
   await db.prepare(
     "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, object, Date.now(), id).run();
-  return json({ id, state });
+  ).bind(state, object2, Date.now(), id2).run();
+  return json({ id: id2, state });
 }
 __name(reportBackup, "reportBackup");
-async function importArchive(db, exports, id) {
+async function importArchive(db, exports, id2) {
   if (!exports) return json({ error: "not found" }, 404);
   const row = await db.prepare(
     "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
-  ).bind(id).first();
+  ).bind(id2).first();
   if (!row || row.kind !== "import") return json({ error: "not found" }, 404);
   if (row.state !== "running")
     return json({ error: "report the import running first" }, 409);
-  if (row.object !== `imports/${row.box_id}/${id}.tar.gz`)
+  if (row.object !== `imports/${row.box_id}/${id2}.tar.gz`)
     return json({ error: "not found" }, 404);
   const file = await exports.get(row.object);
   if (!file) return json({ error: "not found" }, 404);
@@ -33848,10 +35848,10 @@ async function reportBox(db, boxId, value) {
   const points2 = list3.map((p) => {
     if (typeof p !== "object" || p === null || Array.isArray(p))
       throw new BadRequest5("a point is {id, at, kind}");
-    const { id, at: at2, kind } = p;
-    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id !== "string" || !POINT_KEY.test(id) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
+    const { id: id2, at: at2, kind } = p;
+    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id2 !== "string" || !POINT_KEY.test(id2) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
       throw new BadRequest5("a point is {id, at, kind}");
-    return { id, at: at2, kind };
+    return { id: id2, at: at2, kind };
   });
   await db.prepare(
     `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?1, ?2, ?3, ?4)
@@ -33860,24 +35860,24 @@ async function reportBox(db, boxId, value) {
   return json({ box_id: boxId, state: value.state, points: points2.length });
 }
 __name(reportBox, "reportBox");
-async function exportAsk(db, id) {
-  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id).first();
+async function exportAsk(db, id2) {
+  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id2).first();
   if (!row || row.kind !== "export") throw new BadRequest5("not an export ask");
   if (row.state !== "running")
     throw new BadRequest5("report the export running first");
-  return `exports/${row.box_id}/${id}.tar.gz`;
+  return `exports/${row.box_id}/${id2}.tar.gz`;
 }
 __name(exportAsk, "exportAsk");
-async function startUpload(db, exports, id) {
+async function startUpload(db, exports, id2) {
   if (!exports) return json({ error: "not found" }, 404);
-  const key = await exportAsk(db, id);
+  const key = await exportAsk(db, id2);
   const upload = await exports.createMultipartUpload(key, {
     httpMetadata: { contentType: "application/gzip" }
   });
   return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
 }
 __name(startUpload, "startUpload");
-async function putPart(db, exports, id, n, request) {
+async function putPart(db, exports, id2, n, request) {
   if (!exports) return json({ error: "not found" }, 404);
   const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
@@ -33886,14 +35886,14 @@ async function putPart(db, exports, id, n, request) {
     throw new BadRequest5("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
     throw new BadRequest5("a part is 1 byte to 32 MiB");
-  const key = await exportAsk(db, id);
+  const key = await exportAsk(db, id2);
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength !== length) throw new BadRequest5("send the whole part");
   const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putPart, "putPart");
-async function finishUpload(db, exports, id, value) {
+async function finishUpload(db, exports, id2, value) {
   if (!exports) return json({ error: "not found" }, 404);
   only2(value, ["upload", "parts"]);
   const { upload, parts } = value;
@@ -33907,7 +35907,7 @@ async function finishUpload(db, exports, id, value) {
       throw new BadRequest5("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key = await exportAsk(db, id);
+  const key = await exportAsk(db, id2);
   await exports.resumeMultipartUpload(key, upload).complete(list3);
   return json({ object: key });
 }
@@ -33956,7 +35956,7 @@ async function restoreRoute(env, value) {
       throw new CopyRefused(
         "restore writes only during the write freeze (tofu/console console_write_freeze)"
       );
-    const { object, dumped } = await fetchBackup(
+    const { object: object2, dumped } = await fetchBackup(
       env.PG_BACKUPS,
       env.PG_BACKUP_KEY,
       value.object
@@ -33964,7 +35964,7 @@ async function restoreRoute(env, value) {
     return json(
       await restore(
         write2 ? { admin: pg.admin } : { system: backup.system },
-        object,
+        object2,
         dumped,
         { write: write2 }
       )
@@ -34057,49 +36057,6 @@ function handleSignOut(request, env) {
   return to(`${issuer}/protocol/openid-connect/logout?${q}`, true);
 }
 __name(handleSignOut, "handleSignOut");
-
-// worker/support-desk.ts
-var SUPPORT_DESK_PAGE = "/desk-panel";
-function deskOrigin(env) {
-  const value = env.CHATWOOT_URL ?? "";
-  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
-}
-__name(deskOrigin, "deskOrigin");
-async function supportChat(env, uid2) {
-  const url = deskOrigin(env);
-  const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
-  const key = env.CHATWOOT_IDENTITY_KEY ?? "";
-  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key || !uid2) return null;
-  return {
-    url,
-    websiteToken: token,
-    identifier: uid2,
-    identifierHash: await hmac4(key, uid2)
-  };
-}
-__name(supportChat, "supportChat");
-async function hmac4(key, text6) {
-  const enc3 = new TextEncoder();
-  const k = await crypto.subtle.importKey(
-    "raw",
-    enc3.encode(key),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
-  return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
-}
-__name(hmac4, "hmac");
-function withDesk(csp, origin) {
-  if (!origin) return csp;
-  return csp.replace("script-src 'self'", `script-src 'self' ${origin}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin} `);
-}
-__name(withDesk, "withDesk");
-function framedByDesk(csp, origin) {
-  return csp.replace("frame-ancestors 'none'", `frame-ancestors ${origin}`);
-}
-__name(framedByDesk, "framedByDesk");
 
 // worker/index.ts
 var frozen = /* @__PURE__ */ __name((env) => env.CONSOLE_WRITE_FREEZE === "true", "frozen");
@@ -34296,6 +36253,9 @@ async function routeApi(request, env, url, identity, deps) {
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === "on",
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
+    provisionInChatwoot: Boolean(chatwootProvisionConfig(env)),
+    syncStatusInChatwoot: chatwootStatusConfigured(env),
+    chatwootClaims: /* @__PURE__ */ __name(() => chatwootClaimsConfig(env), "chatwootClaims"),
     archiveBoxes: archiveBoxes(
       signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : void 0
     ),
@@ -34365,7 +36325,8 @@ async function builtIn(url, env, ctx) {
         // The support desk's address (staff open tickets there), and the
         // chat widget's settings for a customer (support-desk.ts). Staff
         // get no widget: they answer in the desk.
-        supportDesk: deskOrigin(env),
+        supportDesk: deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env),
+        supportClaims: ctx.syncStatusInChatwoot ? true : void 0,
         supportChat: staff ? null : await supportChat(env, identity.uid)
       });
     }
@@ -34468,7 +36429,11 @@ var index_default = {
           directoryFrom(env),
           ctx
         );
-      res = refusedByFreeze(request, url, env) ? paused() : url.pathname === SELF_HOSTED_REPORT ? await reportSelfHosted(request, env, consoleData(env)) : url.pathname.startsWith("/auth/") ? await handleConsoleSignIn(request, url, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      res = refusedByFreeze(request, url, env) ? paused() : url.pathname === SELF_HOSTED_REPORT ? await reportSelfHosted(request, env, consoleData(env)) : url.pathname === "/webhooks/chatwoot" ? await handleChatwootInbound(
+        request,
+        env,
+        () => consoleData(env)?.system()
+      ) : url.pathname.startsWith("/auth/") ? await handleConsoleSignIn(request, url, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0
@@ -34494,8 +36459,8 @@ var index_default = {
         "connect-src ",
         "connect-src https://challenges.cloudflare.com "
       );
-    const desk = deskOrigin(env);
-    csp = withDesk(csp, desk);
+    const desk = deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env);
+    csp = withDesk(csp, deskOrigin(env));
     if (desk && url.pathname === SUPPORT_DESK_PAGE) {
       csp = framedByDesk(csp, desk);
       out.headers.delete("x-frame-options");
@@ -34523,7 +36488,13 @@ var index_default = {
       }
       return;
     }
-    if (consoleData(env) && !frozen(env)) await flushCheckoutOutbox(env);
+    const data = consoleData(env);
+    if (!data || frozen(env)) return;
+    if (event.cron === CHATWOOT_INBOUND_CRON) {
+      await flushChatwootInbound(env, data.system());
+      return;
+    }
+    await flushCheckoutOutbox(env);
   }
 };
 export {
