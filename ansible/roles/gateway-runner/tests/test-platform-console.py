@@ -21,6 +21,59 @@ ROOT = PATH.parents[4]
 
 
 class Job(unittest.TestCase):
+    def test_pilot_handoff_checks_the_pairing_and_only_writes_ciphertext(self):
+        pairing = "11111111-2222-4333-8444-555555555555"
+        values = {"account": "cabc12", "id": pairing, "tunnel_token": "dummy-tunnel-token",
+                  "report_id": "dummy-report-id", "report_secret": "dummy-report-secret"}
+        outputs = {"self_hosted_pilot_credentials": {"value": values},
+                   "unrelated_credential": {"value": "dummy-unrelated-secret"}}
+        ciphertext = b"-----BEGIN AGE ENCRYPTED FILE-----" + b"\nsynthetic"
+        state = types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+        encrypted = types.SimpleNamespace(returncode=0, stdout=ciphertext)
+        with tempfile.TemporaryDirectory() as dest:
+            recipients = Path(dest, "secrets/age-recipients")
+            recipients.mkdir(parents=True)
+            (recipients / "yubikey-keychain.txt").write_text("# test key\nage1yubikey1" + "a" * 32 + "\n")
+            out = io.BytesIO()
+            with patch.object(m, "provider_run", return_value=state), patch.object(
+                    m.subprocess, "run", return_value=encrypted) as encrypt:
+                self.assertEqual(m.pilot_handoff(dest, {"PATH": "/fixed/bin"}, pairing, out), 0)
+                self.assertEqual(encrypt.call_args.args[0][0], "/opt/platform-tools/bin/age")
+                self.assertEqual(encrypt.call_args.kwargs["env"]["PATH"], "/fixed/bin")
+                self.assertEqual(json.loads(encrypt.call_args.kwargs["input"]), values)
+                self.assertEqual(out.getvalue(), ciphertext)
+                encrypt.reset_mock()
+                with self.assertRaisesRegex(m.Refused, "does not match"):
+                    m.pilot_handoff(dest, {"PATH": "/fixed/bin"}, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", io.BytesIO())
+                encrypt.assert_not_called()
+
+    def test_pilot_handoff_refuses_release_only_source_before_reading_outputs(self):
+        pairing = "11111111-2222-4333-8444-555555555555"
+        sha = "a" * 40
+        github = object()
+        with tempfile.TemporaryDirectory() as work:
+            config = Path(work) / "config.json"
+            config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
+            def resolve(read, repo, token, ref, *, trains=True):
+                self.assertIs(read, github)
+                self.assertEqual((repo, token, ref, trains), ("arcforgelabs/platform", "read", sha, False))
+                raise ValueError("commit is not on main")
+            rs = types.SimpleNamespace(
+                CONFIG=str(config), LIBEXEC="/installed", ROLE_LOCK="gateway-role", TOOLS_LOCK="gateway-tools",
+                host_lock=Mock(return_value=9), require_owner_go=Mock(),
+                resolve=resolve, installed_source=Mock(),
+                load=Mock(return_value=types.SimpleNamespace(github=github, installation_token=Mock(return_value="read"))),
+            )
+            loader = types.SimpleNamespace(name="test_owner", exec_module=lambda obj: obj.__dict__.update(rs.__dict__))
+            spec = importlib.util.spec_from_loader("test_owner", loader=None)
+            with (patch.object(m.os, "geteuid", return_value=0),
+                  patch.object(m.importlib.machinery, "SourceFileLoader", return_value=loader),
+                  patch.object(m.importlib.util, "spec_from_loader", return_value=spec)):
+                with self.assertRaisesRegex(ValueError, "commit is not on main"):
+                    m.main(["local-pilot-handoff", pairing, sha])
+            rs.require_owner_go.assert_not_called()
+            rs.installed_source.assert_not_called()
+
     def test_attended_archive_runs_only_the_installed_0027_job_after_approval(self):
         sha = "b" * 40
         github = object()

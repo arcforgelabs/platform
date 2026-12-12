@@ -116,6 +116,7 @@ class Refused(Exception):
 CONSOLE = "https://platform.arcforge.au"
 RUNNER_API_TOKEN = "/etc/arcforge/secrets/platform/order-runner/runner-api-token.json"
 TABLE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+PILOT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 _JOB = None
@@ -419,6 +420,44 @@ def stripe_values(dest, env):
     return 0
 
 
+def pilot_handoff(dest, env, expected_id, out=None):
+    """Encrypt only the live pilot's two connector credentials to the reviewed keychain recipient."""
+    if out is None:
+        out = sys.stdout.buffer
+    pin = Path(dest, "secrets/age-recipients/yubikey-keychain.txt")
+    try:
+        recipients = [line.strip() for line in pin.read_text(encoding="utf-8").splitlines()
+                      if line.strip() and not line.startswith("#")]
+    except (OSError, UnicodeError):
+        raise Refused("could not read the reviewed pilot handoff recipient") from None
+    if len(recipients) != 1 or not re.fullmatch(r"age1yubikey1[0-9a-z]{20,150}", recipients[0]):
+        raise Refused("the reviewed pilot handoff recipient is invalid")
+    result = provider_run([PLATFORM_TOFU, "output", "tofu/console"], cwd=dest, env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.returncode:
+        raise Refused("the Console credential output is unavailable")
+    try:
+        delivery = json.loads(result.stdout)["self_hosted_pilot_credentials"]["value"]
+        if (not isinstance(delivery, dict) or set(delivery) !=
+                {"account", "id", "tunnel_token", "report_id", "report_secret"} or
+                delivery["id"] != expected_id or not re.fullmatch(r"c[0-9a-hjkmnp-tv-z]{5}", delivery["account"]) or
+                any(not re.fullmatch(r"[!-~]{12,2048}", delivery[item])
+                    for item in ("tunnel_token", "report_id", "report_secret"))):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError):
+        raise Refused("the Console output does not match the requested Local pairing") from None
+    sealed = subprocess.run(
+        ["/opt/platform-tools/bin/age", "--armor", "--recipient", recipients[0]],
+        input=json.dumps(delivery).encode(), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    if sealed.returncode or not sealed.stdout.startswith(b"-----BEGIN AGE ENCRYPTED FILE-----"):
+        raise Refused("could not encrypt the Cato pilot credential bundle")
+    out.write(sealed.stdout)
+    out.flush()
+    return 0
+
+
 def runner_token(dest, env):
     # platform-tofu output takes the console stack's lock itself.
     out = provider_run([PLATFORM_TOFU, "output", "tofu/console"], cwd=dest, env=env, stdout=subprocess.PIPE)
@@ -644,12 +683,16 @@ def verify_archive_migrator(dest):
 
 MODES = ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values",
          "pg-setup", "pg-count", "pg-copy", "pg-copy-back", "pg-backups", "pg-restore-test", "pg-restore",
-         "pg-backup-key", "pg-watch")
+         "pg-backup-key", "pg-watch", "local-pilot-handoff")
 
 
 def main(argv, *, direct=None):
     # pg-restore-test and pg-restore may name one copy by its stamp.
     stamp = None
+    received = list(argv)
+    pairing_id = None
+    if len(argv) == 3 and argv[0] == "local-pilot-handoff" and PILOT_ID.fullmatch(argv[1]):
+        pairing_id = argv.pop(1)
     if len(argv) == 3 and argv[0] in ("pg-restore-test", "pg-restore") and STAMP.fullmatch(argv[1]):
         stamp = argv.pop(1)
     if len(argv) != 2 or argv[0] not in MODES or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
@@ -664,22 +707,27 @@ def main(argv, *, direct=None):
                 or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
             raise ValueError("direct approval is only for the selected Archive migration")
     elif argv[0] == "migrate":
-        rs.require_owner_go("platform-console", argv)
+        rs.require_owner_go("platform-console", received)
+    elif argv[0] == "local-pilot-handoff" and (pairing_id is None or argv[1] == "main"):
+        raise ValueError("pilot handoff needs an exact pairing ID and reviewed commit")
     # The same stack lock as platform-tofu, then the role lock shared: no
     # console apply and no role run while the tables change.
     # runner-token reads tofu/console itself: platform-tofu output takes that
     # stack's lock, so this job must not hold it.
-    # Only the attended migration also holds the tools publication lock.
-    # Tools-only installs share the role lock and can move the active shelf.
-    locks = [rs.host_lock(rs.TOOLS_LOCK)] if direct is not None else []
-    if argv[0] not in ("runner-token", "pg-backup-key"):
+    # Tools-only installs share the role lock. Take the publication lock
+    # first when the job must keep the active source fixed through its effect.
+    pin_active_source = direct is not None or argv[0] == "local-pilot-handoff"
+    locks = [rs.host_lock(rs.TOOLS_LOCK)] if pin_active_source else []
+    if argv[0] not in ("runner-token", "pg-backup-key", "local-pilot-handoff"):
         locks.append(rs.host_lock("console"))
     locks.append(rs.host_lock(rs.ROLE_LOCK, shared=True))
     with open(rs.CONFIG) as stream:
         repo = json.load(stream)["repo"]
     tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if direct is None:
+    if argv[0] == "local-pilot-handoff":
+        sha = rs.resolve(tt.github, repo, token, argv[1], trains=False)
+    elif direct is None:
         sha = rs.resolve(tt.github, repo, token, argv[1])
     else:
         if repo != "arcforgelabs/platform":
@@ -697,8 +745,14 @@ def main(argv, *, direct=None):
     if re.search(r"^platform-apply-console-[0-9]+-[0-9]+\.service", units.stdout, re.MULTILINE):
         raise ValueError("a console apply unit remains active")
     with tempfile.TemporaryDirectory(prefix="platform-console-", dir="/run") as dest:
-        provider_modes = ("stripe-values", "runner-token", "box-status-values", "account-values", "pg-backup-key")
-        rs.installed_source().checkout(sha, dest)
+        provider_modes = ("stripe-values", "runner-token", "box-status-values", "account-values",
+                          "pg-backup-key", "local-pilot-handoff")
+        source = rs.installed_source()
+        if argv[0] == "local-pilot-handoff" and source.selected() != sha:
+            raise ValueError("pilot handoff needs the active installed source")
+        source.checkout(sha, dest)
+        if argv[0] == "local-pilot-handoff":
+            rs.require_owner_go("platform-console", received)
         if direct is not None:
             verify_archive_migrator(dest)
             if direct.mode == "archive-migrate-reconcile":
@@ -716,6 +770,8 @@ def main(argv, *, direct=None):
             global _JOB
             _JOB = lifetime.enter_context(context.start(__file__, sha, dest, authority="installed")) if context else None
             lifetime.callback(lambda: globals().__setitem__("_JOB", None))
+            if argv[0] == "local-pilot-handoff":
+                return pilot_handoff(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, pairing_id)
             return dispatch(rs, argv, dest, locks, stamp, sha)
 
 

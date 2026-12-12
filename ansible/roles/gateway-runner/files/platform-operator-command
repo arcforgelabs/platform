@@ -160,7 +160,7 @@ def owner_go(rows):
     if name in ("platform-customer-gateway", "platform-maintenance-gateway", "platform-team-gateway"):
         return args[0] not in ("git-check", "health", "roboforge-binding", "roboforge-groups-inspect")
     if name == "platform-console":
-        return args[0] == "migrate"
+        return args[0] in ("migrate", "local-pilot-handoff")
     if name == "platform-stripe-cleanup":
         return args[0] == "apply"
     if name == "platform-gateway-widgets":
@@ -332,6 +332,9 @@ def route(original):
     console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key) ([0-9a-f]{40})", original)
     if console:
         return [("/usr/local/sbin/platform-console", console[1], console[2])]
+    handoff = re.fullmatch(r"1580 console-local-pilot-handoff ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) ([0-9a-f]{40})", original)
+    if handoff:
+        return [("/usr/local/sbin/platform-console", "local-pilot-handoff", *handoff.groups())]
     # The restore test or a restore of one named copy: its stamp, then the SHA.
     named = re.fullmatch(r"1166 console-(pg-restore-test|pg-restore)-([0-9]{8}T[0-9]{6}Z) ([0-9a-f]{40})", original)
     if named:
@@ -503,6 +506,8 @@ def local_pilot_placement(row):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][:2] == ("/usr/local/sbin/platform-console", "local-pilot-handoff"):
+        return account == "arc-operator"
     if local_pilot_placement(rows[0]):
         return account == "arc-operator"
     if rows[0][1] in KEYCLOAK_TUNNEL_STEPS:
@@ -526,6 +531,8 @@ def admitted(rows, account):
         for encoded in rows[0][3:]:
             wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
             if wire.startswith("support-git-repair ") and account not in ("arc-operator", "roboforge-operator"):
+                return False
+            if wire.startswith("1580 console-local-pilot-handoff ") and account != "arc-operator":
                 return False
             nested = route(wire)[0]
             if (nested[1] in KEYCLOAK_TUNNEL_STEPS or local_pilot_placement(nested)) and account != "arc-operator":
