@@ -18,6 +18,14 @@
   vars:
     openclaw_sandbox_browser_source: https://raw.githubusercontent.com/openclaw/openclaw/6a27c358fd6ccffdaa274b0760eb99085835b588
   block:
+    - name: Install Buildx for the upstream browser Dockerfile
+      ansible.builtin.apt:
+        name: docker-buildx
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      become_user: root
+
     - name: Create a temporary browser build context
       ansible.builtin.tempfile:
         state: directory
@@ -47,7 +55,7 @@
 
     - name: Build the separate Chromium image
       ansible.builtin.command:
-        argv: [docker, build, --tag, "{{ openclaw_gateway_sandbox_browser_image }}", "{{ openclaw_sandbox_browser_build.path }}"]
+        argv: [docker, buildx, build, --load, --tag, "{{ openclaw_gateway_sandbox_browser_image }}", "{{ openclaw_sandbox_browser_build.path }}"]
       changed_when: true
   always:
     - name: Remove the temporary browser build context

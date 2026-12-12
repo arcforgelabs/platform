@@ -73,7 +73,7 @@ assert plugins['diagnostics-otel']['enabled'], plugins.get('diagnostics-otel')
 assert plugins['parallel']['enabled'], plugins.get('parallel')
 assert config['tools']['web']['search']['provider'] == 'parallel-free'
 browser = config['agents']['defaults']['sandbox']['browser']
-assert browser['enabled'] and not browser['allowHostControl'], browser
+assert browser['enabled'] and not browser['allowHostControl'] and browser['binds'] == [], browser
 otel = config['diagnostics']['otel']
 assert (otel['metrics'], otel['traces'], otel['logs'], otel['captureContent']) == (True, False, False, False), otel
 assert otel['metricsEndpoint'] == 'http://127.0.0.1:4318/v1/metrics', otel

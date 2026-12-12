@@ -141,7 +141,7 @@ class BoxSettings(unittest.TestCase):
         self.assertIn('browser', get(out['want'], 'tools.sandbox.tools.alsoAllow'))
         self.assertEqual(get(out['want'], 'agents.defaults.sandbox.browser'), {
             'enabled': True, 'image': SYNTHETIC['openclaw_gateway_sandbox_browser_image'],
-            'allowHostControl': False, 'headless': True, 'noVncEnabled': False,
+            'allowHostControl': False, 'headless': True, 'noVncEnabled': False, 'binds': [],
         })
         self.assertEqual(get(out['want'], 'agents.defaults.sandbox.docker.network'), 'none')
         self.assertEqual(out['want'], out['recommended'])
