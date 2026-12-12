@@ -480,12 +480,21 @@ using the Chatwoot inbox again.
 
 #### Support email
 
-Configure the support mailbox to forward incoming mail to its Chatwoot email
-inbox. If SendGrid sends the replies, configure custom SMTP on that inbox with
+Use a dedicated customer mailbox or route in Google Workspace. Keep the staff
+identity documented in [Support access](../../docs/support-access.md) out of
+the customer inbox.
+
+Connect the dedicated Workspace mailbox directly to Chatwoot if Google
+handles both incoming mail and replies. For the SendGrid route, forward only
+the dedicated customer address to the forwarding address from the Chatwoot
+email inbox settings. Check SendGrid Sender Authentication for the exact
+domain of the support address. The marketing sender under `news.arcforge.au`
+covers marketing mail. Configure custom SMTP on the support inbox with
 `smtp.sendgrid.net`, port `587` with STARTTLS, username `apikey`, and a dedicated
-Mail Send key as the password. Use a verified support sender address.
+Mail Send key as the password.
 [Chatwoot email inbox guide](https://www.chatwoot.com/blog/better-email-tables-forwarding-quoted-text-and-subjects)
 [SendGrid SMTP guide](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/integrating-with-the-smtp-api)
+[SendGrid sender authentication](https://www.twilio.com/docs/sendgrid/api-reference/senders)
 
 Send an email link code only to the intended contact address. In Chatwoot,
 check the reply's To field and clear Cc and Bcc before sending the code.
@@ -509,7 +518,8 @@ even when the bridge is disabled. Keep the key when rotating Chatwoot credential
 For the live check, send a fresh email from a test mailbox, redeem the link code
 in the intended Platform account, and confirm the subject and first message
 appear on its Support page. Reply from Chatwoot, verify delivery to the mailbox
-and visibility on the ticket, then close the ticket. Reply to the same email
+and visibility on the ticket, and check that DMARC passes on the reply. Then
+close the ticket. Reply to the same email
 thread from the test mailbox and verify the existing ticket reopens. Confirm a
 staff-only note and a staff forward are both absent from the customer history.
 
