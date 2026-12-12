@@ -32,3 +32,13 @@ The writer checks the backend and plan digest before it asks Postgres for
 the permit. It only submits the checked saved plan. A refused permit
 holds the job, and any uncertain apply result needs readback before a
 receipt can be recorded.
+
+Use the existing OpenSSH public-key authentication for the two remote
+runners. Restrict each runner login to the fixed `bridge.py` command.
+Disable SSH forwarding, terminal allocation and user startup scripts for
+these logins. The bridge sends one bounded request on the writer's private
+Unix socket. The socket identifies the caller by operating-system UID and
+maps it to the enrolled database runner name. Requests contain only the
+claim generation. The service and its configuration own the socket path,
+UID mapping, plan and credentials. Use a runtime directory writable only
+by the writer and a socket group containing just the two login accounts.
