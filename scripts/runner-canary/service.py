@@ -8,6 +8,7 @@ from uuid import UUID
 
 from bridge import SOCKET
 from recovery import Recovery
+from reply_drop import DropReceipt, Relay, listen
 from transport import WriterSocket
 from writer import Approval, PostgresPermit, Refused, Writer
 
@@ -52,7 +53,11 @@ def configuration(credentials: Path, state_root=STATE_ROOT):
         region=manifest["linode_region"], size=manifest["linode_size"],
         read_token=(credentials / "linode-read-token").read_text().strip(),
     )
-    return Writer(approval, permit, tofu, workspace, plan, environment, recovery), runners
+    receipt = DropReceipt(workspace / "reply-drop.json", approval.effect)
+    relay = Relay(environment["TF_VAR_linode_token"], label=manifest["linode_label"],
+                  region=manifest["linode_region"], size=manifest["linode_size"], record=receipt.record)
+    return Writer(approval, permit, tofu, workspace, plan, environment, recovery,
+                  reply_drop=lambda: listen(relay), drop_receipt=receipt), runners
 
 
 def main():

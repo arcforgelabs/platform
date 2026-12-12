@@ -58,6 +58,17 @@ writer only does a provider read and a state pull. It holds when no box
 is visible, multiple records are visible, or state and provider disagree.
 An absent state entry needs the separately reviewed adoption step.
 
+During the one approved apply, the service binds a short-lived loopback
+relay and directs the Linode provider to it. The relay checks the writer's
+pilot credential, permits only the matching firewall and one matching
+instance create, and uses Linode's fixed HTTPS API upstream. It records
+the successful provider ID before closing the downstream connection
+without sending the create response. Replay is refused even when the
+upstream outcome is uncertain. Completion requires the saved reply-drop
+receipt to match the independently observed provider ID. The local relay
+tests use synthetic requests. Verify the pinned plugin and full canary
+plan against the relay before any production use.
+
 The supplied systemd unit starts `service.py` as a dedicated writer
 account. Install the reviewed Python files under
 `/opt/arcforge/runner-canary`. Keep the initialized workspace and approved

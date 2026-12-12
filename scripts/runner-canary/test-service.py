@@ -31,7 +31,7 @@ class ServiceConfiguration(unittest.TestCase):
 
     def prepare(self, environment):
         (self.credentials / "approval.json").write_text(json.dumps(self.manifest))
-        (self.credentials / "tofu-environment.json").write_text(json.dumps(environment))
+        (self.credentials / "tofu-environment.json").write_text(json.dumps({"TF_VAR_linode_token": "fixture-only"} | environment))
         return configuration(self.credentials, self.state)
 
     def test_exact_workspace_and_split_credentials(self):

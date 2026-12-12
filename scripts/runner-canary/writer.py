@@ -1,4 +1,5 @@
 """Execute a locally approved saved plan through the one-use canary permit."""
+from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
 import json
@@ -82,7 +83,7 @@ class PostgresPermit:
 
 class Writer:
     def __init__(self, approval: Approval, permit: PostgresPermit, tofu: Path, workspace: Path,
-                 plan: Path, environment: dict[str, str], recovery=None):
+                 plan: Path, environment: dict[str, str], recovery=None, reply_drop=None, drop_receipt=None):
         self.approval = approval
         self.permit = permit
         self.tofu = tofu
@@ -90,6 +91,8 @@ class Writer:
         self.plan = plan
         self.environment = environment
         self.recovery = recovery
+        self.reply_drop = reply_drop
+        self.drop_receipt = drop_receipt
 
     def verify_backend(self):
         # The reviewed plan is generated in this private, initialized directory.
@@ -128,11 +131,13 @@ class Writer:
             if not self.permit.reserve(self.approval, authenticated_runner, generation):
                 return "hold"
             try:
-                execution = subprocess.run(
-                    [self.tofu, "apply", "-input=false", "-no-color", str(checked_plan)],
-                    cwd=self.workspace, env=self.environment, stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600,
-                )
+                with self.reply_drop() if self.reply_drop else nullcontext() as endpoint:
+                    environment = self.environment | {"LINODE_URL": endpoint} if endpoint else self.environment
+                    execution = subprocess.run(
+                        [self.tofu, "apply", "-input=false", "-no-color", str(checked_plan)],
+                        cwd=self.workspace, env=environment, stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600,
+                    )
             except (OSError, subprocess.SubprocessError):
                 return "reconcile"
             # Even exit zero requires independent provider and state readback.
@@ -143,6 +148,6 @@ class Writer:
         if self.recovery is None or not self.permit.can_reconcile(self.approval, authenticated_runner, generation):
             return "hold"
         observation = self.recovery.observe()
-        if observation is None:
+        if observation is None or self.drop_receipt is not None and not self.drop_receipt.matches(observation.provider_id):
             return "hold"
         return "completed" if self.permit.finish(self.approval, authenticated_runner, generation, observation) else "hold"
