@@ -96,3 +96,29 @@ Keep the unit stopped until the pilot deployment provisions the distinct
 writer and runner users, restricts SSH to the bridge, verifies the
 installed gateway exclusion, and admits the exact plan. The unit does
 not create accounts, credentials, the state bucket or a grant.
+
+## Production admission
+
+This route applies to one disposable Standard box for one dedicated
+internal account and its verified Owner. Ordinary production work continues
+through the gateway. Keep both runner identities separate from the writer,
+and keep the writer's plan, provider credentials and isolated state off
+their hosts.
+
+1. Name the independent writer host and source commit in a private Deploy
+   record. Verify the reviewed source is installed, the old gateway refuses
+   this grant through both entry points, and no older gateway write for the
+   slot is in flight. Remove the grant from gateway timer inventory.
+2. Save the reviewed Staff grant and the exact one-box plan. Record the
+   account, grant, slot, effect ID, plan digests, allowed provider changes,
+   quote, cap, state scope and expiry. Include the deliberate reply drop.
+3. Use the existing attended hardware approval to bind that exact plan
+   and cost to the named writer. A separate authorized operator verifies
+   the approval before populating the singleton admission row. The writer
+   and runner roles cannot create or edit that row. Source merge, access
+   to the Deploy record and Staff intake do not approve an apply.
+4. On an uncertain reply, hold the create permit. Use verified discovery
+   and the original provider ID for recovery. Any state push or teardown
+   must follow its reviewed scope and recorded approval. Require matching
+   provider and state evidence and a fresh plan with no changes before
+   completion. Close the writer's access after verified cleanup.

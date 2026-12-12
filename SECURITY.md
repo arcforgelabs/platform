@@ -48,7 +48,7 @@ The design is public on purpose. Its safety must not depend on a reader who does
 
 These are the boundaries. A way across one of them is a weakness.
 
-- **Merge is not deploy.** A change reaches a live system only through the gateway, from a commit on `main`, with a Deploy record. A way to make the gateway run code that is not on `main` is a weakness.
+- **Merge is not deploy.** A change reaches a live system from a reviewed commit on `main`, with a Deploy record, through the gateway or the separately admitted [one-box runner canary](scripts/runner-canary/README.md#production-admission). A way to run unreviewed code or expand the canary's write scope is a weakness.
 - **Required checks.** A way to pass the required check when a selected check did not run or did not pass is a weakness.
 - **People and agents are separate identities.** Each person and each agent has its own account and key on the gateway. A way for one identity to act as another is a weakness.
 - **Approval is an act of a person.** A step that needs an approval takes it from a hardware key sign-in. A way to make that step run with no such approval is a weakness.
