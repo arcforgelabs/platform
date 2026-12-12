@@ -3,7 +3,10 @@
 CREATE ROLE canary_fixture_a LOGIN;
 CREATE ROLE canary_fixture_b LOGIN;
 CREATE ROLE canary_fixture_writer LOGIN;
+CREATE ROLE canary_fixture_admitter LOGIN;
 GRANT USAGE ON SCHEMA runner_canary TO canary_fixture_a, canary_fixture_b, canary_fixture_writer;
+GRANT USAGE ON SCHEMA runner_canary TO canary_fixture_admitter;
+GRANT INSERT ON runner_canary.admission TO canary_fixture_admitter;
 GRANT EXECUTE ON FUNCTION runner_canary.claim(uuid) TO canary_fixture_a, canary_fixture_b;
 GRANT EXECUTE ON FUNCTION
     runner_canary.reserve_create(uuid, name, bigint, text, text, text, uuid, integer, integer, bigint, text),

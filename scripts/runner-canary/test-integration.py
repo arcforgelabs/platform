@@ -13,8 +13,10 @@ import time
 from unittest.mock import Mock
 from uuid import UUID
 
+from admit import admit, reviewed_inputs
 from bridge import bridge
 from recovery import Observation
+from staff_approval import request_for
 from transport import WriterSocket
 from writer import Approval, BUCKET, PostgresPermit, Writer
 
@@ -50,9 +52,23 @@ def main():
         tofu = private / "tofu-fixture"
         tofu.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$MARKER"\nexit 1\n')
         tofu.chmod(0o700)
-        approval = Approval(UUID("10000000-0000-0000-0000-000000000000"), "c7k2mq", "b4m6qz", digest,
-                            UUID("20000000-0000-0000-0000-000000000000"), 2000, "https://fixture.invalid",
-                            3000, int(time.time()) + 600, "c" * 64)
+        now = int(time.time())
+        entity = "80000000-0000-0000-0000-000000000000"
+        manifest = {
+            "grant": "10000000-0000-0000-0000-000000000000", "account": "c7k2mq", "slot": "b4m6qz",
+            "plan_sha256": digest, "effect": "20000000-0000-0000-0000-000000000000",
+            "monthly_quote_cents": 2000, "monthly_cap_cents": 3000, "state_endpoint": "https://fixture.invalid",
+            "state_lineage": "30000000-0000-0000-0000-000000000000", "expires_at": now + 120,
+            "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
+            "writer": "fixture-host", "source": "b" * 40, "deploy": 781,
+            "runners": {"1": "canary_fixture_a", "2": "canary_fixture_b"},
+        }
+        proof = json.dumps(request_for(manifest, entity, hostname="fixture-host", now=now, nonce="fixture")).encode()
+        terms = reviewed_inputs(manifest, proof, {"staff_entity_id": entity, "db_writer": "canary_fixture_writer"},
+                                hostname="fixture-host", now=now)
+        approval = Approval(UUID(terms["grant"]), terms["account"], terms["slot"], digest, UUID(terms["effect"]),
+                            terms["monthly_quote_cents"], manifest["state_endpoint"], terms["monthly_cap_cents"],
+                            terms["expires_at"], terms["proof_sha256"])
         recovery = Mock()
         recovery.observe.return_value = Observation(901, 901, UUID("30000000-0000-0000-0000-000000000000"))
         permit = PostgresPermit(psql, dict(os.environ, PGUSER="canary_fixture_writer"))
@@ -74,12 +90,21 @@ def main():
             return json.loads(result.stdout)["status"]
 
         claim = f"SELECT runner_canary.claim('{approval.grant}')"
-        db("fixture_owner", f"""
-            UPDATE runner_canary.admission
-            SET generation = 0, holder = NULL, lease_until = NULL, intent_generation = NULL,
-                create_exited = false, completion_generation = NULL, provider_id = NULL, state_lineage = NULL,
-                plan_sha256 = '{digest}', expires_at = to_timestamp({approval.expires_at});
-        """)
+        db("fixture_owner", "TRUNCATE runner_canary.admission")
+        assert db("fixture_owner", """
+            SELECT has_table_privilege('canary_fixture_admitter', 'runner_canary.admission', 'INSERT'),
+                   has_table_privilege('canary_fixture_admitter', 'runner_canary.admission', 'UPDATE'),
+                   has_table_privilege('canary_fixture_admitter', 'runner_canary.admission', 'DELETE')
+        """) == "t|f|f"
+        admitter = dict(os.environ, PGUSER="canary_fixture_admitter")
+        assert not admit(psql, admitter, terms | {"expires_at": now - 1})
+        assert admit(psql, admitter, terms)
+        try:
+            admit(psql, admitter, terms)
+        except subprocess.CalledProcessError as error:
+            assert "duplicate key" in error.stderr
+        else:
+            raise AssertionError("a second admission should not replace the first")
         assert db("canary_fixture_a", claim) == "1"
         with WriterSocket(endpoint, writer, os_users) as server:
             endpoint.chmod(0o666)

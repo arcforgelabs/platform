@@ -23,7 +23,7 @@ class StaffApproval(unittest.TestCase):
             "monthly_quote_cents": 2000, "monthly_cap_cents": 3000, "state_endpoint": "https://fixture.invalid",
             "state_lineage": "20000000-0000-0000-0000-000000000004", "expires_at": NOW + 90,
             "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
-            "writer": "canary-fixture", "source": "b" * 40,
+            "writer": "canary-fixture", "source": "b" * 40, "deploy": 781,
         }
 
     def request(self, nonce="fixture-1", **changes):
@@ -37,7 +37,7 @@ class StaffApproval(unittest.TestCase):
         self.assertNotEqual(exact["request_sha256"], self.request(monthly_cap_cents=2500)["request_sha256"])
         self.assertNotEqual(exact["request_sha256"], self.request(plan_sha256="c" * 64)["request_sha256"])
         for changes in ({"expires_at": NOW}, {"expires_at": NOW + 241}, {"writer": "elsewhere"},
-                        {"monthly_cap_cents": 1999}):
+                        {"monthly_cap_cents": 1999}, {"deploy": 0}):
             with self.subTest(changes=changes), self.assertRaises(Refused):
                 self.request(**changes)
 

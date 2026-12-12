@@ -22,11 +22,11 @@ OPERATION = "runner-canary-create"
 SCOPE_FIELDS = (
     "grant", "account", "slot", "plan_sha256", "effect", "monthly_quote_cents",
     "monthly_cap_cents", "state_endpoint", "state_lineage", "expires_at",
-    "linode_label", "linode_region", "linode_size", "writer", "source",
+    "linode_label", "linode_region", "linode_size", "writer", "source", "deploy",
 )
 
 
-def request_for(manifest, entity, *, hostname, now, nonce):
+def checked_scope(manifest, entity, *, hostname, now):
     request = {field: manifest[field] for field in SCOPE_FIELDS}
     deadline = request["expires_at"]
     Approval(
@@ -38,10 +38,16 @@ def request_for(manifest, entity, *, hostname, now, nonce):
     UUID(request["state_lineage"])
     if (request["writer"] != hostname or not now < deadline <= now + 240
             or not re.fullmatch(r"[0-9a-f]{40}", request["source"])
+            or type(request["deploy"]) is not int or request["deploy"] < 1
             or any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request[field])
                    for field in ("linode_label", "linode_region", "linode_size"))):
         raise Refused("unqualified writer approval scope")
     request.update(operation=OPERATION, staff_entity_id=entity)
+    return request
+
+
+def request_for(manifest, entity, *, hostname, now, nonce):
+    request = checked_scope(manifest, entity, hostname=hostname, now=now)
     canonical = json.dumps(request | {"nonce": nonce}, sort_keys=True, separators=(",", ":")).encode()
     return request | {"request_sha256": hashlib.sha256(canonical).hexdigest()}
 

@@ -171,8 +171,17 @@ the receipt or the runner service environment.
 With the exact saved plan available, the authorized operator runs the
 verifier in an attended private terminal and checks the proposed terms.
 It opens a fresh private Staff link and retains one approval only after
-the native one-use response matches the waiting request. Only then may the
-approved database owner commit the exact admission row. A prior proof,
+the native one-use response matches the waiting request. After verifying
+the installed gateway exclusion for the same private Deploy record, the
+authorized operator runs `admit.py` in the private attended terminal.
+Give its separate `canary_admitter` Postgres login schema usage and
+`INSERT` on the admission table. It needs no update, delete, claim or
+provider permission. The root-only `admitter-pg-service` and
+`admitter-pg-pass` files own that connection and stay outside the
+writer unit. The approval settings also provide the existing pilot
+writer's database login name. The command binds the retained proof,
+checks the saved plan again and commits at most one row before expiry.
+A prior proof,
 changed plan or failed request holds the operation for reconciliation.
 This draft supplies the writer-side verifier. Its Staff client, policy,
 requester enrollment and installed browser flow still need review and

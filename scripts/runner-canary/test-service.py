@@ -24,6 +24,7 @@ class ServiceConfiguration(unittest.TestCase):
             "slot": "b4m6qz", "effect": "20000000-0000-0000-0000-000000000000",
             "plan_sha256": "a" * 64, "monthly_quote_cents": 2000, "workspace": str(workspace),
             "monthly_cap_cents": 3000, "expires_at": 1797000000, "writer": socket.gethostname(), "source": "b" * 40,
+            "deploy": 781,
             "plan": str(workspace / "approved.plan"), "state_endpoint": "https://fixture.invalid",
             "state_lineage": "30000000-0000-0000-0000-000000000000",
             "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
