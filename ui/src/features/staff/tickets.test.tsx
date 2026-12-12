@@ -114,7 +114,9 @@ describe('Staff support tickets', () => {
       },
     })
     await expect
-      .element(s.getByText(/Sync paused because the destination changed/))
+      .element(
+        s.getByText(/Sync paused because Chatwoot contact verification changed/)
+      )
       .toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Check in Chatwoot' }))

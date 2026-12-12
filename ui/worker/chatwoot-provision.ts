@@ -1,4 +1,8 @@
-import { ChatwootRateLimit, type createChatwootReader } from './chatwoot-api'
+import {
+  ChatwootRateLimit,
+  platformContactIdentifier,
+  type createChatwootReader,
+} from './chatwoot-api'
 import {
   CHATWOOT_REVIEW_DELAY,
   chatwootBridgeScope,
@@ -44,15 +48,6 @@ export function chatwootProvisionConfig(env: ChatwootProvisionEnv) {
     identityKey
     ? { inboxId, identityKey }
     : undefined
-}
-
-async function contactIdentifier(account: string, openedBy: string) {
-  const input = new TextEncoder().encode(JSON.stringify([account, openedBy]))
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', input))
-  return (
-    'arcforge-' +
-    Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
-  )
 }
 
 export async function processChatwootProvision(
@@ -101,7 +96,7 @@ export async function processChatwootProvision(
 
   try {
     await reader.requirePlatformInbox(config.inboxId)
-    const identifier = await contactIdentifier(
+    const identifier = await platformContactIdentifier(
       ticket.account_id,
       ticket.opened_by
     )
@@ -224,7 +219,7 @@ export async function restoreProvisionedConversation(
   if (
     !ticket ||
     candidate.identifier !==
-      (await contactIdentifier(ticket.account_id, ticket.opened_by))
+      (await platformContactIdentifier(ticket.account_id, ticket.opened_by))
   )
     return false
   await linkChatwootTicket(

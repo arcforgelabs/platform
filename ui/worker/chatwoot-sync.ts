@@ -2,6 +2,7 @@ import {
   ChatwootApiError,
   ChatwootDestinationChanged,
   createChatwootReader,
+  platformContactIdentifier,
   readLinkedChatwootConversation,
 } from './chatwoot-api'
 import { processChatwootDelivery } from './chatwoot-delivery'
@@ -39,6 +40,8 @@ type TicketLink = {
   contact_id: number
   destination_proof: string | null
   destination_blocked: number
+  platform_account: string
+  opened_by: string
   ticket_updated_at: number
 }
 
@@ -51,7 +54,7 @@ async function findLink(db: ConsoleDb, ref: ChatwootSyncHint) {
     .prepare(
       `
     SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
-           t.updated_at AS ticket_updated_at
+           t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
       FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
   `
@@ -278,6 +281,12 @@ export async function processChatwootInbound(
       ...claim,
       contactId: link.contact_id,
       destinationProof: link.destination_proof,
+      expectedIdentifier: link.destination_proof
+        ? undefined
+        : await platformContactIdentifier(
+            link.platform_account,
+            link.opened_by
+          ),
     })
     await applySnapshot(db, claim, link, snapshot, Date.now())
     await completeChatwootConversation(db, claim)

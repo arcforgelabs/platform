@@ -73,6 +73,7 @@ function matchesEmailAudience(
 type LinkedChatwootConversation = ChatwootSyncHint & {
   contactId: number
   destinationProof?: string | null
+  expectedIdentifier?: string
 }
 type ConversationAddress = Omit<ChatwootSyncHint, 'inboxId'> & {
   inboxId?: number
@@ -90,6 +91,18 @@ const PLATFORM_SOURCE =
 const PLATFORM_TICKET =
   /^arcforge-ticket:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const PLATFORM_CONTACT = /^arcforge-[a-f0-9]{64}$/
+
+export async function platformContactIdentifier(
+  account: string,
+  openedBy: string
+) {
+  const encoded = new TextEncoder().encode(JSON.stringify([account, openedBy]))
+  const digest = await crypto.subtle.digest('SHA-256', encoded)
+  const hex = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('')
+  return `arcforge-${hex}`
+}
 
 type PlatformConversationRequest = {
   inboxId: number
@@ -116,8 +129,8 @@ export class ChatwootApiError extends Error {
 }
 
 export class ChatwootDestinationChanged extends ChatwootApiError {
-  constructor() {
-    super(409, 'Chatwoot delivery destination changed')
+  constructor(message = 'Chatwoot delivery destination changed') {
+    super(409, message)
   }
 }
 
@@ -248,7 +261,18 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     conversation: ChatwootConversation
   ) {
     if (conversation.contactId !== link.contactId)
-      throw new ChatwootApiError(409, 'Chatwoot contact changed')
+      throw new ChatwootDestinationChanged('Chatwoot contact changed')
+    if (link.expectedIdentifier) {
+      if (
+        conversation.channel !== 'Channel::Api' ||
+        conversation.verifiedIdentifier !== link.expectedIdentifier
+      )
+        throw new ChatwootDestinationChanged(
+          'Chatwoot Platform contact identity changed or is unverified'
+        )
+      await requirePlatformInbox(link.inboxId)
+      return
+    }
     const channel = chatwootExternalChannel(conversation.channel)
     if (!link.destinationProof && !channel) return
     if (!channel) throw new ChatwootDestinationChanged()
@@ -289,6 +313,20 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     if (!response.ok)
       throw new ChatwootApiError(response.status, 'Chatwoot request failed')
     return object(await response.json())
+  }
+
+  async function requirePlatformInbox(inboxId: number) {
+    if (!config.inboxIds.has(inboxId))
+      throw new ChatwootApiError(400, 'invalid Platform inbox')
+    const inbox = await request(`${accountPath}/inboxes/${inboxId}`)
+    if (
+      inbox.id !== inboxId ||
+      inbox.channel_type !== 'Channel::Api' ||
+      inbox.hmac_mandatory !== true
+    )
+      throw new ChatwootDestinationChanged(
+        'Platform inbox must require identity verification'
+      )
   }
 
   async function findContact(identifier: string): Promise<number | undefined> {
@@ -529,20 +567,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         latest.lastMessageAt === current.lastMessageAt
       )
     },
-    async requirePlatformInbox(inboxId: number) {
-      if (!config.inboxIds.has(inboxId))
-        throw new ChatwootApiError(400, 'invalid Platform inbox')
-      const inbox = await request(`${accountPath}/inboxes/${inboxId}`)
-      if (
-        inbox.id !== inboxId ||
-        inbox.channel_type !== 'Channel::Api' ||
-        inbox.hmac_mandatory !== true
-      )
-        throw new ChatwootApiError(
-          409,
-          'Platform inbox must require identity verification'
-        )
-    },
+    requirePlatformInbox,
     async getPlatformContact(
       identifier: string,
       name: string

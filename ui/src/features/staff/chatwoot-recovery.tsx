@@ -26,7 +26,7 @@ export function ChatwootRecovery({ desk }: { desk: string }) {
           {retry.data.result === 'queued'
             ? 'Queued to send again.'
             : retry.data.result === 'held'
-              ? 'Sync paused because the destination changed.'
+              ? 'Sync paused because Chatwoot contact verification changed.'
               : retry.data.result === 'idle'
                 ? 'This send is no longer available for retry.'
                 : 'The send has been reconciled.'}
@@ -88,8 +88,8 @@ function SendReview({
       </a>
       {send.kind === 'destination' ? (
         <p className='text-sm text-muted-foreground'>
-          Sync paused because the destination changed. Start a new conversation
-          and verify the new destination with a new link code.
+          Sync paused because Chatwoot contact verification changed. Continue
+          the existing request in Platform Support.
         </p>
       ) : (
         <>

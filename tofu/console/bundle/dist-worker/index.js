@@ -2017,6 +2017,16 @@ __name(matchesEmailAudience, "matchesEmailAudience");
 var PLATFORM_SOURCE = /^arcforge-message:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var PLATFORM_TICKET = /^arcforge-ticket:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var PLATFORM_CONTACT = /^arcforge-[a-f0-9]{64}$/;
+async function platformContactIdentifier(account2, openedBy) {
+  const encoded = new TextEncoder().encode(JSON.stringify([account2, openedBy]));
+  const digest2 = await crypto.subtle.digest("SHA-256", encoded);
+  const hex2 = Array.from(
+    new Uint8Array(digest2),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+  return `arcforge-${hex2}`;
+}
+__name(platformContactIdentifier, "platformContactIdentifier");
 var ChatwootApiError = class extends Error {
   constructor(status2, message2) {
     super(message2);
@@ -2031,8 +2041,8 @@ var ChatwootDestinationChanged = class extends ChatwootApiError {
   static {
     __name(this, "ChatwootDestinationChanged");
   }
-  constructor() {
-    super(409, "Chatwoot delivery destination changed");
+  constructor(message2 = "Chatwoot delivery destination changed") {
+    super(409, message2);
   }
 };
 var ChatwootRateLimit = class extends ChatwootApiError {
@@ -2136,7 +2146,15 @@ function createChatwootReader(config, fetchImpl = fetch) {
   __name(destinationProof, "destinationProof");
   async function verifyLinkedContact(link, conversation) {
     if (conversation.contactId !== link.contactId)
-      throw new ChatwootApiError(409, "Chatwoot contact changed");
+      throw new ChatwootDestinationChanged("Chatwoot contact changed");
+    if (link.expectedIdentifier) {
+      if (conversation.channel !== "Channel::Api" || conversation.verifiedIdentifier !== link.expectedIdentifier)
+        throw new ChatwootDestinationChanged(
+          "Chatwoot Platform contact identity changed or is unverified"
+        );
+      await requirePlatformInbox(link.inboxId);
+      return;
+    }
     const channel = chatwootExternalChannel(conversation.channel);
     if (!link.destinationProof && !channel) return;
     if (!channel) throw new ChatwootDestinationChanged();
@@ -2175,6 +2193,16 @@ function createChatwootReader(config, fetchImpl = fetch) {
     return object(await response.json());
   }
   __name(request, "request");
+  async function requirePlatformInbox(inboxId) {
+    if (!config.inboxIds.has(inboxId))
+      throw new ChatwootApiError(400, "invalid Platform inbox");
+    const inbox = await request(`${accountPath}/inboxes/${inboxId}`);
+    if (inbox.id !== inboxId || inbox.channel_type !== "Channel::Api" || inbox.hmac_mandatory !== true)
+      throw new ChatwootDestinationChanged(
+        "Platform inbox must require identity verification"
+      );
+  }
+  __name(requirePlatformInbox, "requirePlatformInbox");
   async function findContact(identifier) {
     const query2 = new URLSearchParams({
       q: identifier,
@@ -2325,16 +2353,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       await verifyLinkedContact(link, latest3);
       return latest3.updatedAt === current2.updatedAt && latest3.lastMessageAt === current2.lastMessageAt;
     },
-    async requirePlatformInbox(inboxId) {
-      if (!config.inboxIds.has(inboxId))
-        throw new ChatwootApiError(400, "invalid Platform inbox");
-      const inbox = await request(`${accountPath}/inboxes/${inboxId}`);
-      if (inbox.id !== inboxId || inbox.channel_type !== "Channel::Api" || inbox.hmac_mandatory !== true)
-        throw new ChatwootApiError(
-          409,
-          "Platform inbox must require identity verification"
-        );
-    },
+    requirePlatformInbox,
     async getPlatformContact(identifier, name) {
       if (!PLATFORM_CONTACT.test(identifier))
         throw new ChatwootApiError(400, "invalid Platform contact identifier");
@@ -2907,12 +2926,6 @@ function chatwootProvisionConfig(env) {
   return scope?.inboxIds.has(inboxId) && env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && identityKey ? { inboxId, identityKey } : void 0;
 }
 __name(chatwootProvisionConfig, "chatwootProvisionConfig");
-async function contactIdentifier(account2, openedBy) {
-  const input2 = new TextEncoder().encode(JSON.stringify([account2, openedBy]));
-  const digest2 = new Uint8Array(await crypto.subtle.digest("SHA-256", input2));
-  return "arcforge-" + Array.from(digest2, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-__name(contactIdentifier, "contactIdentifier");
 async function processChatwootProvision(db, reader, config, now = Date.now(), review) {
   const reviewTicketId = review?.id ?? "";
   const ticket = await db.prepare(
@@ -2946,7 +2959,7 @@ async function processChatwootProvision(db, reader, config, now = Date.now(), re
   __name(defer, "defer");
   try {
     await reader.requirePlatformInbox(config.inboxId);
-    const identifier = await contactIdentifier(
+    const identifier = await platformContactIdentifier(
       ticket.account_id,
       ticket.opened_by
     );
@@ -3038,7 +3051,7 @@ async function restoreProvisionedConversation(db, reader, ref) {
      WHERE p.ticket_ref = ? AND p.contact_id = ?
   `
   ).bind(candidate.reference, candidate.contactId).first();
-  if (!ticket || candidate.identifier !== await contactIdentifier(ticket.account_id, ticket.opened_by))
+  if (!ticket || candidate.identifier !== await platformContactIdentifier(ticket.account_id, ticket.opened_by))
     return false;
   await linkChatwootTicket(
     db,
@@ -3317,14 +3330,23 @@ async function processChatwootStatus(db, reader, scope, platformInboxId, now = D
   ), "release");
   let link = null;
   try {
-    link = await db.prepare(
+    const identity = await db.prepare(
       `
-        SELECT account_id AS "accountId", inbox_id AS "inboxId",
-               conversation_id AS "conversationId", contact_id AS "contactId",
-               destination_proof AS "destinationProof"
-          FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+        SELECT l.account_id AS "accountId", l.inbox_id AS "inboxId",
+               l.conversation_id AS "conversationId", l.contact_id AS "contactId",
+               l.destination_proof AS "destinationProof", t.account_id AS "platformAccount",
+               t.opened_by AS "openedBy"
+          FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+         WHERE l.ticket_id = ? AND l.destination_blocked = 0
       `
     ).bind(claimed.id).first();
+    if (identity) {
+      const { platformAccount, openedBy, ...ref } = identity;
+      link = {
+        ...ref,
+        expectedIdentifier: ref.destinationProof ? void 0 : await platformContactIdentifier(platformAccount, openedBy)
+      };
+    }
     const confirmed = link && await reader.setPlatformStatus(
       link,
       claimed.state,
@@ -3387,8 +3409,10 @@ async function processChatwootDelivery(db, reader, scope, platformInboxId, now =
   const pending = await db.prepare(
     `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
-           l.destination_proof, m.author_kind, m.body, c.channel
+           l.destination_proof, t.account_id AS platform_account, t.opened_by,
+           m.author_kind, m.body, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
+      JOIN support_tickets t ON t.id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
       LEFT JOIN support_chatwoot_claims c ON c.account_id = l.account_id
         AND c.conversation_id = l.conversation_id AND c.inbox_id = l.inbox_id
@@ -3439,7 +3463,11 @@ async function processChatwootDelivery(db, reader, scope, platformInboxId, now =
     inboxId: pending.inbox_id,
     conversationId: pending.conversation_id,
     contactId: pending.contact_id,
-    destinationProof: pending.destination_proof
+    destinationProof: pending.destination_proof,
+    expectedIdentifier: pending.destination_proof ? void 0 : await platformContactIdentifier(
+      pending.platform_account,
+      pending.opened_by
+    )
   };
   const message2 = {
     sourceId: delivery.source_id,
@@ -3565,7 +3593,7 @@ async function findLink(db, ref) {
   return db.prepare(
     `
     SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
-           t.updated_at AS ticket_updated_at
+           t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
       FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
   `
@@ -3756,7 +3784,11 @@ async function processChatwootInbound(db, reader, platformInboxId) {
     const snapshot = await readLinkedChatwootConversation(reader, {
       ...claim2,
       contactId: link.contact_id,
-      destinationProof: link.destination_proof
+      destinationProof: link.destination_proof,
+      expectedIdentifier: link.destination_proof ? void 0 : await platformContactIdentifier(
+        link.platform_account,
+        link.opened_by
+      )
     });
     await applySnapshot(db, claim2, link, snapshot, Date.now());
     await completeChatwootConversation(db, claim2);

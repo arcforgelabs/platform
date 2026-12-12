@@ -442,6 +442,11 @@ The bridge runs with or without the website widget.
 4. Check a signed-in request and an OpenClaw request. Verify staff replies, closure and reopening in both systems. For an email or SMS request, generate a code from the Chatwoot panel or Staff → Tickets. Send the code in that conversation and redeem it from the intended account's Support page. If the contact's email address or number changed since issuance, generate a fresh code.
 5. For a send with an uncertain outcome, open Staff → Tickets. After 15 minutes the review list links to the relevant Chatwoot conversation or contact. Check the desk before retrying. Platform checks for a receipt again before it queues another attempt.
 
+Platform checks the API inbox's verification setting and the contact's verified
+identity on each ticket sync. If either check fails, continue the existing
+request in Platform Support. For future requests, restore verification before
+using the Chatwoot inbox again.
+
 #### Support email
 
 Configure the support mailbox to forward incoming mail to its Chatwoot email

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createChatwootReader } from './chatwoot-api'
 import { claimChatwootTicket, issueChatwootClaim } from './chatwoot-claims'
@@ -28,6 +29,9 @@ import {
 
 const ref = { accountId: 42, inboxId: 7, conversationId: 113 }
 const scope = { accountId: ref.accountId, inboxIds: new Set([ref.inboxId]) }
+const fixtureIdentifier = `arcforge-${createHash('sha256')
+  .update(JSON.stringify(['ctest1', 'fixture-user']))
+  .digest('hex')}`
 let fixture: Awaited<ReturnType<typeof migratedD1>>
 let db: ConsoleDb
 
@@ -110,8 +114,10 @@ function chatwoot() {
         id: 500,
         email: 'customer@example.test',
         phone_number: '+61400000001',
+        identifier: fixtureIdentifier,
       },
       channel: 'Channel::Api',
+      hmac_verified: true,
     },
   }
   let messages = [
@@ -120,6 +126,7 @@ function chatwoot() {
   ]
   let duringRead: (() => Promise<void>) | undefined
   let dropReply = false
+  let requiresIdentity = true
   let rateLimitReply = false
   let loseBeforeSend = false
   let afterStatusWrite: (() => Promise<void>) | undefined
@@ -127,6 +134,12 @@ function chatwoot() {
     .fn<typeof fetch>()
     .mockImplementation(async (input, init) => {
       const url = new URL(input.toString())
+      if (url.pathname.endsWith('/inboxes/7'))
+        return Response.json({
+          id: 7,
+          channel_type: 'Channel::Api',
+          hmac_mandatory: requiresIdentity,
+        })
       if (url.pathname.endsWith('/toggle_status')) {
         expect(init?.method).toBe('POST')
         const { status } = JSON.parse(String(init?.body))
@@ -190,6 +203,19 @@ function chatwoot() {
         ...snapshot,
         meta: { ...snapshot.meta, sender: { ...snapshot.meta.sender, id } },
       }
+    },
+    setVerifiedIdentity(identifier: string, verified: boolean) {
+      snapshot = {
+        ...snapshot,
+        meta: {
+          ...snapshot.meta,
+          sender: { ...snapshot.meta.sender, identifier },
+          hmac_verified: verified,
+        },
+      }
+    },
+    setIdentityRequired(required: boolean) {
+      requiresIdentity = required
     },
     setContactAddress(email: string, phone_number: string) {
       snapshot = {
@@ -703,7 +729,7 @@ it('does not send status to a reassigned Chatwoot contact', async () => {
   desk.setContact(123)
   await expect(
     processChatwootStatus(db, desk.reader, scope, 0, now)
-  ).rejects.toThrow('contact changed')
+  ).resolves.toBe('held')
   expect(desk.statusWrites()).toEqual([])
 })
 
@@ -1053,6 +1079,62 @@ it('rejects a snapshot superseded by a webhook during pagination', async () => {
   expect(await ticketMessages(db, initial.id)).toHaveLength(2)
 })
 
+it.each(['inbound', 'delivery', 'status'])(
+  'rejects a changed or unverified Platform contact during %s',
+  async (flow) => {
+    const initial = await ticket()
+    const desk = chatwoot()
+    const now = Date.now()
+    await linkChatwootTicket(db, ref, initial, 500)
+    if (flow === 'status') {
+      await processChatwootDelivery(db, desk.reader, scope, ref.inboxId, now)
+      await setState(db, initial.id, 'waiting', now, true)
+    }
+    desk.fetcher.mockClear()
+    desk.setVerifiedIdentity(
+      flow === 'status' ? fixtureIdentifier : 'arcforge-' + 'e'.repeat(64),
+      flow !== 'status'
+    )
+    const processing =
+      flow === 'inbound'
+        ? processChatwootInbound(db, desk.reader)
+        : flow === 'delivery'
+          ? processChatwootDelivery(db, desk.reader, scope, ref.inboxId, now)
+          : processChatwootStatus(db, desk.reader, scope, ref.inboxId, now)
+    await expect(processing).resolves.toBe('held')
+    expect(desk.fetcher).toHaveBeenCalledTimes(1)
+    expect(desk.fetcher.mock.calls[0]?.[1]?.method).toBe('GET')
+    desk.setMessages([message(3, 'Reply from the other contact')])
+    desk.setVerifiedIdentity(fixtureIdentifier, true)
+    await enqueueChatwootConversation(db, ref)
+    await expect(processChatwootInbound(db, desk.reader)).resolves.toBe('held')
+    expect(
+      (await ticketMessages(db, initial.id)).map(({ body }) => body)
+    ).toEqual(['Customer asks for help.'])
+  }
+)
+
+it('holds a native conversation when the API inbox stops requiring identity verification', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  desk.setIdentityRequired(false)
+  await expect(processChatwootInbound(db, desk.reader)).resolves.toBe('held')
+  expect(
+    desk.fetcher.mock.calls.some(([url]) => String(url).endsWith('/messages'))
+  ).toBe(false)
+  expect(
+    await listChatwootRecovery(db, {
+      ...scope,
+      reader: desk.reader,
+      platformInboxId: ref.inboxId,
+      provision: undefined,
+    })
+  ).toEqual([
+    expect.objectContaining({ kind: 'destination', ticketId: initial.id }),
+  ])
+})
+
 it('keeps unmatched conversations pending and refuses mismatched accounts and contact changes', async () => {
   const initial = await ticket()
   const other = await ticket('ctest2')
@@ -1071,9 +1153,7 @@ it('keeps unmatched conversations pending and refuses mismatched accounts and co
     'cannot be linked'
   )
   desk.setContact(501)
-  await expect(processChatwootInbound(db, desk.reader)).rejects.toMatchObject({
-    status: 409,
-  })
+  await expect(processChatwootInbound(db, desk.reader)).resolves.toBe('held')
   expect(desk.fetcher).toHaveBeenCalledTimes(1)
   expect((await ticketMessages(db, initial.id)).map((m) => m.body)).toEqual([
     'Customer asks for help.',

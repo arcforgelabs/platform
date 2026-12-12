@@ -1,6 +1,7 @@
 import {
   ChatwootDestinationChanged,
   ChatwootRateLimit,
+  platformContactIdentifier,
   recoverPlatformMessage,
   type ChatwootPlatformMessage,
   type createChatwootReader,
@@ -24,6 +25,8 @@ type PendingMessage = {
   conversation_id: number
   contact_id: number
   destination_proof: string | null
+  platform_account: string
+  opened_by: string
   author_kind: string
   body: string
   channel: 'email' | 'sms' | null
@@ -43,8 +46,10 @@ export async function processChatwootDelivery(
     .prepare(
       `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
-           l.destination_proof, m.author_kind, m.body, c.channel
+           l.destination_proof, t.account_id AS platform_account, t.opened_by,
+           m.author_kind, m.body, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
+      JOIN support_tickets t ON t.id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
       LEFT JOIN support_chatwoot_claims c ON c.account_id = l.account_id
         AND c.conversation_id = l.conversation_id AND c.inbox_id = l.inbox_id
@@ -110,6 +115,12 @@ export async function processChatwootDelivery(
     conversationId: pending.conversation_id,
     contactId: pending.contact_id,
     destinationProof: pending.destination_proof,
+    expectedIdentifier: pending.destination_proof
+      ? undefined
+      : await platformContactIdentifier(
+          pending.platform_account,
+          pending.opened_by
+        ),
   }
   const message: ChatwootPlatformMessage = {
     sourceId: delivery.source_id,

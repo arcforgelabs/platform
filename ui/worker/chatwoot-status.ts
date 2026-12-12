@@ -1,5 +1,6 @@
 import {
   ChatwootDestinationChanged,
+  platformContactIdentifier,
   type createChatwootReader,
 } from './chatwoot-api'
 import {
@@ -108,17 +109,33 @@ export async function processChatwootStatus(
 
   let link: Parameters<Reader['setPlatformStatus']>[0] | null = null
   try {
-    link = await db
+    const identity = await db
       .prepare(
         `
-        SELECT account_id AS "accountId", inbox_id AS "inboxId",
-               conversation_id AS "conversationId", contact_id AS "contactId",
-               destination_proof AS "destinationProof"
-          FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+        SELECT l.account_id AS "accountId", l.inbox_id AS "inboxId",
+               l.conversation_id AS "conversationId", l.contact_id AS "contactId",
+               l.destination_proof AS "destinationProof", t.account_id AS "platformAccount",
+               t.opened_by AS "openedBy"
+          FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+         WHERE l.ticket_id = ? AND l.destination_blocked = 0
       `
       )
       .bind(claimed.id)
-      .first<Parameters<Reader['setPlatformStatus']>[0]>()
+      .first<
+        Parameters<Reader['setPlatformStatus']>[0] & {
+          platformAccount: string
+          openedBy: string
+        }
+      >()
+    if (identity) {
+      const { platformAccount, openedBy, ...ref } = identity
+      link = {
+        ...ref,
+        expectedIdentifier: ref.destinationProof
+          ? undefined
+          : await platformContactIdentifier(platformAccount, openedBy),
+      }
+    }
     const confirmed =
       link &&
       (await reader.setPlatformStatus(link, claimed.state, async () =>

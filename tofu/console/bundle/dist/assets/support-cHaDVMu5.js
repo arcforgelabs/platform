@@ -1,0 +1,1 @@
+import{t as e}from"./support-BDn4GEbW.js";var t=e;export{t as component};
