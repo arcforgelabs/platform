@@ -68,6 +68,12 @@ class PostgresPermit:
             account=approval.account, slot=approval.slot, digest=approval.plan_sha256,
             effect=approval.effect, quote=approval.monthly_quote_cents)
 
+    def record_create_exit(self, approval: Approval, authenticated_runner: str, generation: int) -> bool:
+        return self._request("""
+            SELECT runner_canary.record_create_exit(
+                :'grant'::uuid, :'runner'::name, :'generation'::bigint, :'effect'::uuid);
+        """, grant=approval.grant, runner=authenticated_runner, generation=generation, effect=approval.effect)
+
     def can_reconcile(self, approval: Approval, authenticated_runner: str, generation: int) -> bool:
         return self._request("""
             SELECT runner_canary.can_reconcile(:'grant'::uuid, :'runner'::name, :'generation'::bigint, :'effect'::uuid);
@@ -139,7 +145,11 @@ class Writer:
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600,
                     )
             except (OSError, subprocess.SubprocessError):
-                return "reconcile"
+                return "hold"
+            if execution.returncode < 0:
+                return "hold"
+            if not self.permit.record_create_exit(self.approval, authenticated_runner, generation):
+                return "hold"
             # Even exit zero requires independent provider and state readback.
             return "verify" if execution.returncode == 0 else "reconcile"
 

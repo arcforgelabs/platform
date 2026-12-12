@@ -69,8 +69,16 @@ class SavedPlan(unittest.TestCase):
 
         execute.side_effect = inspect
         self.assertEqual(self.writer.create("runner_a", 1), "reconcile")
+        self.permit.record_create_exit.assert_called_once_with(self.approval, "runner_a", 1)
         self.assertEqual(self.writer.create("runner_b", 2), "hold")
         execute.assert_called_once()
+
+    @patch("writer.subprocess.run")
+    def test_timed_out_apply_keeps_takeover_held(self, execute):
+        self.permit.reserve.return_value = True
+        execute.side_effect = subprocess.TimeoutExpired("tofu", 600)
+        self.assertEqual(self.writer.create("runner_a", 1), "hold")
+        self.permit.record_create_exit.assert_not_called()
 
     def test_only_current_runner_can_complete_with_verified_observation(self):
         self.writer.recovery = Mock()

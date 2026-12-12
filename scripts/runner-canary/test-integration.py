@@ -75,7 +75,7 @@ def main():
         db("fixture_owner", f"""
             UPDATE runner_canary.admission
             SET generation = 0, holder = NULL, lease_until = NULL, intent_generation = NULL,
-                completion_generation = NULL, provider_id = NULL, state_lineage = NULL,
+                create_exited = false, completion_generation = NULL, provider_id = NULL, state_lineage = NULL,
                 plan_sha256 = '{digest}';
         """)
         assert db("canary_fixture_a", claim) == "1"

@@ -5,7 +5,7 @@ pilot. A reviewed deployment must provide the one grant, account, box slot,
 plan digest, quote, cost ceiling, effect ID, state lineage and time window.
 The two runner logins and separate writer login must be dedicated to this
 pilot. Give runners execute access to `claim` and give the writer execute
-access to `reserve_create`, `can_reconcile` and `finish`. Keep all three off the admission
+access to `reserve_create`, `record_create_exit`, `can_reconcile` and `finish`. Keep all three off the admission
 table. Only the writer has provider write access.
 
 1. A runner claims its turn using its database identity. The writer obtains
@@ -14,6 +14,10 @@ table. Only the writer has provider write access.
    It commits `reserve_create` and receives an affirmative result before
    it can submit one provider create. An uncertain database or provider
    response keeps the permit spent. A new runner cannot spend it again.
+   After OpenTofu exits and the relay has drained, the writer records that
+   generation's exit. Lease expiry alone cannot permit a takeover while
+   the old apply is active. An interrupted writer or unconfirmed exit
+   requires operator reconciliation before any further actions.
 3. The replacement looks up the original effect. The writer verifies the
    Linode ID and OpenTofu state against the admitted lineage, then records
    completion under the current claim. Recovery can continue after the

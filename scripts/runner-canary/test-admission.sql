@@ -7,6 +7,7 @@ GRANT USAGE ON SCHEMA runner_canary TO canary_fixture_a, canary_fixture_b, canar
 GRANT EXECUTE ON FUNCTION runner_canary.claim(uuid) TO canary_fixture_a, canary_fixture_b;
 GRANT EXECUTE ON FUNCTION
     runner_canary.reserve_create(uuid, name, bigint, text, text, text, uuid, integer),
+    runner_canary.record_create_exit(uuid, name, bigint, uuid),
     runner_canary.finish(uuid, name, bigint, uuid, bigint, bigint, uuid),
     runner_canary.can_reconcile(uuid, name, bigint, uuid)
 TO canary_fixture_writer;
@@ -29,7 +30,9 @@ DO $$ BEGIN
     END IF;
     IF has_table_privilege(session_user, 'runner_canary.admission', 'UPDATE')
         OR has_function_privilege(session_user,
-            'runner_canary.reserve_create(uuid,name,bigint,text,text,text,uuid,integer)', 'EXECUTE') THEN
+            'runner_canary.reserve_create(uuid,name,bigint,text,text,text,uuid,integer)', 'EXECUTE')
+        OR has_function_privilege(session_user,
+            'runner_canary.record_create_exit(uuid,name,bigint,uuid)', 'EXECUTE') THEN
         RAISE EXCEPTION 'Runner A can write directly';
     END IF;
 END $$;
@@ -56,8 +59,25 @@ DO $$ BEGIN
 END $$;
 
 RESET SESSION AUTHORIZATION;
--- Simulate a lost response followed by expiry of Runner A's lease.
+-- A lease can expire before the armed writer exits.
 UPDATE runner_canary.admission SET lease_until = clock_timestamp() - interval '1 second';
+SET SESSION AUTHORIZATION canary_fixture_b;
+DO $$ BEGIN
+    IF runner_canary.claim('10000000-0000-0000-0000-000000000000') IS NOT NULL THEN
+        RAISE EXCEPTION 'Runner B took over before the writer exited';
+    END IF;
+END $$;
+
+SET SESSION AUTHORIZATION canary_fixture_writer;
+DO $$ BEGIN
+    IF runner_canary.record_create_exit('10000000-0000-0000-0000-000000000000', 'canary_fixture_a', 2,
+            '20000000-0000-0000-0000-000000000000')
+        OR NOT runner_canary.record_create_exit('10000000-0000-0000-0000-000000000000', 'canary_fixture_a', 1,
+            '20000000-0000-0000-0000-000000000000') THEN
+        RAISE EXCEPTION 'Only the generation that submitted the create can have its exit recorded';
+    END IF;
+END $$;
+
 SET SESSION AUTHORIZATION canary_fixture_b;
 DO $$ BEGIN
     IF runner_canary.claim('10000000-0000-0000-0000-000000000000') IS DISTINCT FROM 2 THEN
