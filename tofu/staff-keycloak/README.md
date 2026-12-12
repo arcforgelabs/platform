@@ -104,6 +104,55 @@ Sign in with the spare. `kc_admin.py keys <username>`, then
 
 ## OpenBao sign-in
 
+### Native support SSH approval
+
+The client and both ends of the private connection default to off. The
+deployment steps below turn on `support_ssh_approval_client_enabled`,
+`staff_keycloak_support_oidc_backchannel_enabled`, and
+`openbao_support_oidc_backchannel_enabled` after review. The existing Staff
+sign-in keeps its current listener and client.
+Pass the OpenBao flag as the boolean `true` in the reviewed inventory.
+
+The support client uses the Staff passkey-only browser flow and the exact
+OpenBao CLI loopback callback. Its dedicated OpenBao role must bind the
+approver's Staff subject and the support client's audience. Give this role
+only the permissions needed to approve the waiting request and end its own
+session. Place the client credential through the approved secret handoff.
+Keep it out of output, logs, and the PR.
+
+The private listener serves only Staff discovery, signing keys, and token
+exchange. The token endpoint is shared by the Staff realm. Keycloak checks
+the client and its grant. The proxy verifies Keycloak's existing TLS name.
+The five approved OpenBao voters keep that name and issuer while routing
+the OpenBao process's connection to the separate listener. Tailnet policy
+keeps both ports closed to the voters until the separate grant for port 8445
+is applied. The original port stays closed to them throughout.
+
+Review the deployment in this order.
+
+1. Install the endpoint filter and private listener on `prod-staff-keycloak`.
+   Prove its three HTTP operations and denial of admin, other realms, and
+   any other path. Read back the occupied port and the absence of Funnel.
+2. Compare the exact peer identities and addresses to the live Tailnet
+   before applying the separate grant. Prove the installed rule allows
+   only the five voters and keeps the original port closed to them.
+3. Enable the private route on the five voters. Verify discovery and TLS
+   from the OpenBao service identity on each voter through the admitted
+   read-only check. Recheck sign-in after leadership moves.
+4. Enable the Keycloak client and the separate OpenBao role through their
+   owning deployments. Make two fresh sign-ins in the same browser. Verify
+   a wrong account, another job, an expired request, and reuse are refused.
+   The gateway must show and bind the operation, stable box ID, source commit,
+   job ID, saved-plan checksum, and deadline. The support client serves this
+   workflow across boxes. Reef (`cw42km`) is the pilot. Each approval applies
+   to one saved plan for one box. The box's display name can change.
+
+If the support route needs to be closed, disable its approver role, remove its
+Tailnet grant, then stop its listener and remove its egress rule with the
+same owning deployment paths. Keep the existing Staff and gateway routes.
+
+### Current Staff device sign-in
+
 `openbao.tf` (build #220). OpenBao never calls this box: its JWT
 mount `auth/jwt-staff` pins `bound_issuer`, `bound_audiences` and the ES256
 public keys from the `openbao_jwt` output. No OIDC role, no discovery.

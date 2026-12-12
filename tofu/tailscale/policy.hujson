@@ -534,7 +534,7 @@
       // Voters reach each other's API and Raft port, never another host's SSH.
       "src": "tag:openbao",
       "accept": ["tag:openbao:8200", "tag:openbao:8201"],
-      "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
+      "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:staff-keycloak:8445", "tag:workstation:22"],
     },
     {
       "src": "tag:customer",
@@ -543,7 +543,7 @@
     {
       "src": "tag:openbao-drill",
       "accept": ["tag:openbao-unseal:8200"],
-      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-unseal:8201", "tag:gateway:22", "tag:gateway:2222"],
+      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-unseal:8201", "tag:gateway:22", "tag:gateway:2222", "tag:staff-keycloak:8445"],
     },
     {
       "src": "tag:openbao",

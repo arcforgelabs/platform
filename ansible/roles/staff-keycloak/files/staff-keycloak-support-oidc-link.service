@@ -1,0 +1,16 @@
+[Unit]
+Description=Private Tailnet listener for the support approval OIDC endpoint filter
+Requires=tailscaled.service staff-keycloak-support-oidc-proxy.service
+After=tailscaled.service staff-keycloak-support-oidc-proxy.service
+
+[Service]
+Type=simple
+# Refuse to replace another service or convert a public Funnel.
+ExecStartPre=/usr/local/libexec/staff-keycloak-support-oidc-port
+ExecStart=/usr/bin/tailscale serve --https=8445 http://127.0.0.1:18445
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
