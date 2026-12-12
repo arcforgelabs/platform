@@ -2273,7 +2273,8 @@ def load_rotation_plan(path: str, stdin) -> dict:
     if not isinstance(zone_rows, dict):
         die("add_zone_perms_file needs a table of env files; nothing changed")
     for file, row in zone_rows.items():
-        if (not ENV_FILE.fullmatch(file) or not isinstance(row, dict) or set(row) != {"zone", "permissions"}
+        if (not ENV_FILE.fullmatch(file) or not isinstance(row, dict) or set(row) not in ({"zone", "permissions"}, {"zone", "permissions", "allow_new_zone"})
+                or type(row.get("allow_new_zone", False)) is not bool
                 or not isinstance(row["zone"], str) or not re.fullmatch(r"[0-9a-f]{32}", row["zone"])
                 or not isinstance(row["permissions"], list) or not row["permissions"]
                 or not all(isinstance(perm, str) and perm for perm in row["permissions"])):
@@ -2536,7 +2537,10 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, plan: dict) -> No
         extra = {account: wanted(file, plan["add_dedicated_perms_file"].get(file, []))} if file else {}
         if zone_row := plan["add_zone_perms_file"].get(file):
             zone = f"{ZONE_SCOPE}.{zone_row['zone']}"
-            if not any(p.get("effect", "allow") == "allow" and (p.get("resources") or {}).get(zone) == "*" for p in policies):
+            if not zone_row.get("allow_new_zone", False) and not any(
+                p.get("effect", "allow") == "allow" and (p.get("resources") or {}).get(zone) == "*"
+                for p in policies
+            ):
                 problems.append({"name": t["name"], "problem": file + " needs a Cloudflare token that already covers the exact zone"})
                 continue
             extra[zone] = wanted(file, zone_row["permissions"], ZONE_SCOPE, "zone")

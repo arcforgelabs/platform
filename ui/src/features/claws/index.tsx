@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
 import {
   Cable,
@@ -43,9 +43,15 @@ import { TwoStepNudge } from './two-step-nudge'
 
 type View = 'cards' | 'list'
 type Filter = 'all' | 'online' | 'offline' | 'unknown'
+type LocalStatus = NonNullable<SelfHostedGateway['remote']>['status']
 type Agent =
   | { kind: 'native'; id: string; claw: Claw }
-  | { kind: 'self-hosted'; id: string; gateway: SelfHostedGateway }
+  | {
+      kind: 'self-hosted'
+      id: string
+      gateway: SelfHostedGateway
+      status: LocalStatus
+    }
 const VIEW_KEY = 'agents-view'
 
 function savedView(): View {
@@ -229,17 +235,49 @@ function Agents({
   filter: Filter
   onFilter: (f: Filter) => void
 }) {
+  const [now, setNow] = useState(Date.now)
+  const nextExpiry = selfHosted.reduce(
+    (earliest, { remote }) =>
+      remote?.status === 'ready' &&
+      remote.readyUntil != null &&
+      remote.readyUntil > now
+        ? Math.min(earliest, remote.readyUntil)
+        : earliest,
+    Infinity
+  )
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return
+    const updateClock = () => setNow(Date.now())
+    const timer = window.setTimeout(
+      updateClock,
+      Math.max(0, nextExpiry - Date.now())
+    )
+    document.addEventListener('visibilitychange', updateClock)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', updateClock)
+    }
+  }, [nextExpiry])
+
   const agents: Agent[] = [
     ...claws.map((claw): Agent => ({
       kind: 'native',
       id: `native:${claw.account ?? ''}:${claw.name}`,
       claw,
     })),
-    ...selfHosted.map((gateway): Agent => ({
-      kind: 'self-hosted',
-      id: `self-hosted:${gateway.account}:${gateway.id}`,
-      gateway,
-    })),
+    ...selfHosted.map((gateway): Agent => {
+      const { remote } = gateway
+      const status =
+        remote?.status === 'ready' && now >= (remote.readyUntil ?? 0)
+          ? 'unavailable'
+          : (remote?.status ?? 'disabled')
+      return {
+        kind: 'self-hosted',
+        id: `self-hosted:${gateway.account}:${gateway.id}`,
+        gateway,
+        status,
+      }
+    }),
   ]
   if (!agents.length)
     return pending ? (
@@ -261,8 +299,8 @@ function Agents({
   // Unknown (Samuel, 25 Nov 2026: All 2 with Online 0 and Offline 0).
   const stateOf = (agent: Agent): Filter => {
     if (agent.kind === 'self-hosted') {
-      if (agent.gateway.remote?.status === 'ready') return 'online'
-      if (agent.gateway.remote?.status === 'unavailable') return 'offline'
+      if (agent.status === 'ready') return 'online'
+      if (agent.status === 'unavailable') return 'offline'
       return 'unknown'
     }
     const status = agent.claw.status
@@ -274,7 +312,7 @@ function Agents({
     agent.kind === 'native' ? (
       <ClawCard claw={agent.claw} layout={row ? 'row' : 'poster'} />
     ) : (
-      <SelfHostedCard gateway={agent.gateway} row={row} />
+      <SelfHostedCard gateway={agent.gateway} status={agent.status} row={row} />
     )
   return (
     <>

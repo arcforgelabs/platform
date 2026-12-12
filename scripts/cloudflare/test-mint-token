@@ -876,6 +876,25 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(body["condition"], token["condition"])
         self.assertEqual(self.deleted(), ["tok-cf"])
 
+    def test_reviewed_zone_bootstrap_applies_only_on_a_selected_dedicated_token(self):
+        tokens, _, zone = self.configure_zone_rotation()
+        text = read(self.plan).replace('permissions = ["Workers Routes Write"] }',
+                                       'permissions = ["Workers Routes Write"], allow_new_zone = true }')
+        with open(self.plan, "w") as f:
+            f.write(text)
+        self.existing(tokens)
+        out, _ = self.run_rotate(["--dry-run", "--due-days", "150"])
+        report = json.loads(out)
+        default = next(row for row in report["rotated"] if row["old"] == "platform-console-plan-20261027")
+        self.assertEqual(default["added"], [])
+
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assert_no_secret_leak(out + err)
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertIn({"effect": "allow", "resources": {zone: "*"},
+                       "permission_groups": [{"id": "g-routes-write"}]}, body["policies"])
+        self.assertEqual(self.deleted(), ["tok-cf"])
+
     def test_rotate_leaves_a_token_with_the_exact_zone_permission(self):
         tokens, token, zone = self.configure_zone_rotation()
         token["policies"].append(

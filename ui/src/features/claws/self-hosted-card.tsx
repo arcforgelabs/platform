@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Server } from 'lucide-react'
 import { ago } from '@/lib/format'
@@ -22,33 +21,16 @@ const stateLabels = {
 
 export function SelfHostedCard({
   gateway,
+  status,
   row = false,
 }: {
   gateway: SelfHostedGateway
+  status: keyof typeof stateLabels
   row?: boolean
 }) {
   const { account, name, id, remote } = gateway
   const path = `${localGatewaysPath(account)}/${encodeURIComponent(id)}`
   const client = useQueryClient()
-  const [now, setNow] = useState(Date.now)
-  const readyUntil = remote?.readyUntil ?? 0
-  useEffect(() => {
-    if (!readyUntil) return
-    const refreshClock = () => setNow(Date.now())
-    const timer = window.setTimeout(
-      refreshClock,
-      Math.max(0, readyUntil - Date.now())
-    )
-    document.addEventListener('visibilitychange', refreshClock)
-    return () => {
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', refreshClock)
-    }
-  }, [readyUntil])
-  const status =
-    remote?.status === 'ready' && now >= readyUntil
-      ? 'unavailable'
-      : (remote?.status ?? 'disabled')
   const canOpen = status === 'ready' && remote?.canOpen
   const change = useMutation({
     mutationFn: (settings: { enabled: boolean; revision: number }) =>

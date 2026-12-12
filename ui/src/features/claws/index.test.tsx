@@ -100,7 +100,7 @@ describe('Agents page', () => {
                     canManage: true,
                     enabled: true,
                     revision: 1,
-                    readyForMs: 45_000,
+                    readyForMs: 2_000,
                   },
                 },
               ]
@@ -134,6 +134,12 @@ describe('Agents page', () => {
         .getByRole('heading', { name: 'Acme assistant', exact: true })
         .elements()
     ).toHaveLength(2)
+    await expect.element(page.getByText('Remote unavailable')).toBeVisible()
+    await expect
+      .element(page.getByRole('link', { name: 'Open in browser' }))
+      .not.toBeInTheDocument()
+    await page.getByRole('button', { name: 'Offline 1' }).click()
+    await expect.element(page.getByText('Remote unavailable')).toBeVisible()
   })
 
   it('reveals only the hovered card’s Open label in Cards and List', async () => {

@@ -1,0 +1,1 @@
+import{t as e}from"./support-pF8s0Cpj.js";var t=e;export{t as component};
