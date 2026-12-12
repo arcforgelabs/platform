@@ -1,0 +1,23 @@
+# Substitute CANARY_GRANT_UUID with the one reviewed grant UUID.
+path "runner-canary/data/jobs/CANARY_GRANT_UUID/*" {
+  capabilities = ["create", "read"]
+  control_group = {
+    ttl = "5m"
+    self_auth_allowed = false
+    factor "canary_staff" {
+      controlled_capabilities = ["read"]
+      identity {
+        group_names = ["runner-canary-approvers"]
+        approvals = 1
+      }
+    }
+  }
+}
+
+path "runner-canary/metadata/jobs/CANARY_GRANT_UUID/*" {
+  capabilities = ["delete"]
+}
+
+path "sys/control-group/request" {
+  capabilities = ["update"]
+}

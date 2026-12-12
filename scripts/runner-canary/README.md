@@ -145,15 +145,22 @@ existing client, role and request path. The canary needs a separately
 reviewed `openbao-runner-canary` Staff client, `oidc-runner-canary` mount and
 `runner-canary-approver` role, with a single pinned Staff entity and fresh
 passkey authentication. Keep the approver token limited to authorization
-and self-revoke. Qualify the voter with OpenBao 2.7.3's single-use unwrap
-behavior before enrolling the writer.
+and self-revoke. The Staff client is absent from the default OpenTofu plan.
+Use the reviewed configuration in `openbao/oidc-role.json`, replacing
+`UNCONFIGURED` with the approved Staff subject only in private setup.
+Qualify the voter with OpenBao 2.7.3's single-use unwrap behavior before
+enrolling the writer.
 
 Bind the short-lived writer requester to create and controlled read at
 `runner-canary/data/jobs/<exact grant UUID>/*`, metadata deletion at the
 matching prefix, and control-group request inspection. Give it no
 approval, general secrets, or provider rights. The control group needs
 one member of the pilot-only Staff group and forbids self-approval. The
-root-only settings file supplies the pinned entity and OpenBao voter.
+policy template in `openbao/requester.hcl.tmpl` takes only the exact grant
+UUID. Confirm the resulting policy and group membership before issuing
+the requester. The proof test uses a disposable OpenBao with no live
+network, credentials or Staff accounts.
+The root-only settings file supplies the pinned entity and OpenBao voter.
 The requester token stays in the root-only runtime file. No token enters
 the receipt or the runner service environment.
 
