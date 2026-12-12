@@ -98,6 +98,19 @@ function fakeDesk(
           return Response.json({ payload: { contact } })
         }
         case `${base}/conversations`: {
+          if (init?.method === 'GET') {
+            expect(url.searchParams.get('status')).toBe('all')
+            expect(url.searchParams.get('assignee_type')).toBe('all')
+            const matches = conversations.filter(
+              (row) =>
+                row.inbox_id === Number(url.searchParams.get('inbox_id')) &&
+                row.additional_attributes.arcforge_ticket_ref ===
+                  url.searchParams.get('source_id')
+            )
+            return Response.json({
+              data: { payload: matches, meta: { all_count: matches.length } },
+            })
+          }
           if (loseBeforeCreate) {
             loseBeforeCreate = false
             throw new Error(
@@ -147,14 +160,7 @@ function fakeDesk(
               ? Response.json(conversation)
               : new Response(null, { status: 404 })
           }
-          const match = /\/contacts\/(\d+)\/conversations$/.exec(url.pathname)
-          if (!match)
-            throw new Error(`Unexpected fixture path: ${url.pathname}`)
-          return Response.json({
-            payload: conversations.filter(
-              (c) => c.meta.sender.id === Number(match[1])
-            ),
-          })
+          throw new Error(`Unexpected fixture path: ${url.pathname}`)
         }
       }
     })
@@ -236,19 +242,26 @@ it('reuses a contact within one account and creates a separate conversation per 
   ).toBe(3)
 })
 
-it('recovers a lost create response without opening another conversation', async () => {
+it('recovers a lost create response beyond the contact history limit', async () => {
   const ticket = await openTicket('ctest1', 10)
   const desk = fakeDesk({ loseResponse: true })
   await expect(
     processChatwootProvision(db, desk.reader, provision, 20)
   ).rejects.toThrow('Connection ended')
+  const first = desk.conversations[0]!
+  for (let offset = 1; offset <= 26; offset++)
+    desk.conversations.push({
+      ...first,
+      id: first.id + offset,
+      additional_attributes: { arcforge_ticket_ref: `other-ticket-${offset}` },
+    })
   expect(await processChatwootProvision(db, desk.reader, provision, 20)).toBe(
     'idle'
   )
   expect(
     await processChatwootProvision(db, desk.reader, provision, 60_020)
   ).toBe('linked')
-  expect(desk.conversations).toHaveLength(1)
+  expect(desk.conversations).toHaveLength(27)
   expect(
     await db
       .prepare(
@@ -257,6 +270,25 @@ it('recovers a lost create response without opening another conversation', async
       .bind(ticket.id)
       .first('conversation_id')
   ).toBe(100)
+})
+
+it('refuses to queue a retry when the exact reference points to multiple conversations', async () => {
+  const ticket = await openTicket('ctest1', 10)
+  const desk = fakeDesk({ loseResponse: true })
+  await expect(
+    processChatwootProvision(db, desk.reader, provision, 20)
+  ).rejects.toThrow('Connection ended')
+  desk.conversations.push({ ...desk.conversations[0]!, id: 101 })
+  await expect(
+    processChatwootProvision(db, desk.reader, provision, 900_020, {
+      id: ticket.id,
+      attemptedAt: 20,
+    })
+  ).rejects.toMatchObject({ status: 409 })
+  expect(desk.conversations).toHaveLength(2)
+  expect(
+    await db.prepare('SELECT ticket_id FROM support_chatwoot_links').first()
+  ).toBeNull()
 })
 
 it('never provisions a contact if the inbox does not enforce identity verification', async () => {

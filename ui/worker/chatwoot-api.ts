@@ -396,26 +396,34 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     },
     async findPlatformConversation(input: PlatformConversationRequest) {
       verifyConversationRequest(input)
-      const result = await request(
-        `${accountPath}/contacts/${input.contactId}/conversations`
-      )
+      // Contact history is capped at 25 conversations. Ask for the exact
+      // contact-inbox source ID used on create, including resolved tickets.
+      const query = new URLSearchParams({
+        inbox_id: String(input.inboxId),
+        source_id: input.reference,
+        status: 'all',
+        assignee_type: 'all',
+      })
+      const response = await request(`${accountPath}/conversations?${query}`)
+      const result = object(response.data)
       if (!Array.isArray(result.payload))
         throw new ChatwootApiError(
           502,
           'invalid Chatwoot contact conversations response'
         )
-      const matches = (result.payload as unknown[])
-        .map(object)
-        .filter(
-          (row) =>
-            object(row.additional_attributes ?? {}).arcforge_ticket_ref ===
-            input.reference
-        )
-      if (matches.length > 1)
+      const total = object(result.meta).all_count
+      if (
+        typeof total !== 'number' ||
+        !Number.isSafeInteger(total) ||
+        total < 0
+      )
+        throw new ChatwootApiError(502, 'invalid Chatwoot conversation count')
+      if (total > 1 || result.payload.length > 1)
         throw new ChatwootApiError(409, 'ambiguous Chatwoot conversation')
-      return matches[0]
-        ? verifyProvisionedConversation(matches[0], input)
-        : undefined
+      if (total !== result.payload.length)
+        throw new ChatwootApiError(409, 'Chatwoot conversation lookup changed')
+      if (total === 1)
+        return verifyProvisionedConversation(object(result.payload[0]), input)
     },
     async provisionedReference(ref: ChatwootSyncHint) {
       const row = await request(conversationPath(ref))

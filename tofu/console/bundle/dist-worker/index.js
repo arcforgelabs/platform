@@ -1967,20 +1967,28 @@ function createChatwootReader(config, fetchImpl = fetch) {
     },
     async findPlatformConversation(input2) {
       verifyConversationRequest(input2);
-      const result = await request(
-        `${accountPath}/contacts/${input2.contactId}/conversations`
-      );
+      const query2 = new URLSearchParams({
+        inbox_id: String(input2.inboxId),
+        source_id: input2.reference,
+        status: "all",
+        assignee_type: "all"
+      });
+      const response = await request(`${accountPath}/conversations?${query2}`);
+      const result = object(response.data);
       if (!Array.isArray(result.payload))
         throw new ChatwootApiError(
           502,
           "invalid Chatwoot contact conversations response"
         );
-      const matches = result.payload.map(object).filter(
-        (row) => object(row.additional_attributes ?? {}).arcforge_ticket_ref === input2.reference
-      );
-      if (matches.length > 1)
+      const total = object(result.meta).all_count;
+      if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0)
+        throw new ChatwootApiError(502, "invalid Chatwoot conversation count");
+      if (total > 1 || result.payload.length > 1)
         throw new ChatwootApiError(409, "ambiguous Chatwoot conversation");
-      return matches[0] ? verifyProvisionedConversation(matches[0], input2) : void 0;
+      if (total !== result.payload.length)
+        throw new ChatwootApiError(409, "Chatwoot conversation lookup changed");
+      if (total === 1)
+        return verifyProvisionedConversation(object(result.payload[0]), input2);
     },
     async provisionedReference(ref) {
       const row = await request(conversationPath(ref));
