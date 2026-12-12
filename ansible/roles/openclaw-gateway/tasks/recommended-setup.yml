@@ -306,6 +306,14 @@
 
 # Upstream: a config write can restart the Gateway, so the whole change is
 # one write with the Gateway stopped.
+- name: Prepare the isolated browser image before publishing its settings
+  ansible.builtin.import_tasks: sandbox-browser.yml
+  vars:
+    browser: "{{ openclaw_gateway_config_want.agents.defaults.sandbox.browser | default({}) }}"
+  when:
+    - browser.enabled | default(false) | bool
+    - browser.image | default('') == openclaw_gateway_sandbox_browser_image
+
 - name: Stop the Gateway for the one config write
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['gateway', 'stop', '--force'] }}"

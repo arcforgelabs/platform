@@ -78,7 +78,7 @@
       {{ ('clawhub:' if openclaw_gateway_lossless_clawhub_version else 'npm:')
          ~ '@martian-engineering/lossless-claw@' ~ (openclaw_gateway_lossless_clawhub_version or openclaw_gateway_lossless_version) }}
 
-# Meeting capture and box stats (defaults/main.yml): stock plugins at the
+# Search, meeting capture and box stats (defaults/main.yml): stock plugins at the
 # box's own OpenClaw version, installed once. Later versions are the stock
 # update's job (`openclaw update` updates installed plugins), so no drift
 # check here.
@@ -104,12 +104,16 @@
   ansible.builtin.command:
     argv: >-
       {{ openclaw_gateway_cli + ['plugins', 'install',
-         'npm:@openclaw/' ~ item ~ '@' ~ (openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?')),
+         'npm:@openclaw/' ~ (stock_package_names[item] | default(item)) ~ '@'
+         ~ (openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?')),
          '--force', '--pin', '--no-enable', '--accept-capabilities'] }}
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
   loop: "{{ openclaw_gateway_stock_plugins }}"
+  vars:
+    stock_package_names:
+      parallel: parallel-plugin
   when:
     - (openclaw_gateway_plugin_inventory.stdout | from_json).plugins | selectattr('id', 'equalto', item) | list | length == 0
     - not ansible_check_mode

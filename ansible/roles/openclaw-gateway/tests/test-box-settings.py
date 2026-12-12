@@ -135,8 +135,29 @@ class BoxSettings(unittest.TestCase):
                          'clawrouter/openai/gpt-6-luna')
         self.assertEqual(get(out['want'], 'tools.sessions.visibility'), 'agent')
         self.assertEqual(get(out['want'], 'agents.defaults.sandbox.sessionToolsVisibility'), 'all')
+        self.assertEqual(get(out['want'], 'tools.web.search'), {'provider': 'parallel-free'})
+        self.assertTrue(get(out['want'], 'plugins.entries.parallel.enabled'))
+        self.assertIn('browser', get(out['want'], 'tools.sandbox.tools.alsoAllow'))
+        self.assertEqual(get(out['want'], 'agents.defaults.sandbox.browser'), {
+            'enabled': True, 'image': SYNTHETIC['openclaw_gateway_sandbox_browser_image'],
+            'allowHostControl': False, 'headless': True, 'noVncEnabled': False,
+        })
+        self.assertEqual(get(out['want'], 'agents.defaults.sandbox.docker.network'), 'none')
         self.assertEqual(out['want'], out['recommended'])
         self.assertEqual(out['reset'], [])
+
+    def test_a_box_can_disable_search_and_the_browser(self):
+        saved = {
+            'tools': {'web': {'search': {'enabled': False}},
+                      'sandbox': {'tools': {'alsoAllow': ['group:web']}}},
+            'agents': {'defaults': {'sandbox': {'browser': {'enabled': False}}}},
+            'plugins': {'entries': {'parallel': {'enabled': False}}},
+        }
+        out = self.merge(saved)['want']
+        self.assertEqual(get(out, 'tools.web.search'), {'enabled': False})
+        self.assertEqual(get(out, 'agents.defaults.sandbox.browser'), {'enabled': False})
+        self.assertEqual(get(out, 'tools.sandbox.tools.alsoAllow'), ['group:web'])
+        self.assertFalse(get(out, 'plugins.entries.parallel.enabled'))
 
     def test_session_visibility_fills_missing_values_and_keeps_explicit_values(self):
         for saved, expected in (({}, 'agent'), ({'visibility': 'self'}, 'self')):
