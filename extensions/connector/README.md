@@ -64,6 +64,28 @@ token. The console finds the box from the token, never from the request.
   tool uses the lower of the console's level and the local one. A wider local
   limit adds nothing: the console checks every call again.
 
+### Original session links
+
+The connector attaches the active session's transcript ID and lifecycle
+revision to each request or reply when OpenClaw can verify them. Platform
+attributes the message to the authenticated box. The badge opens the original
+transcript on that box for users with both Platform box access and OpenClaw
+session access. Requests from older boxes or unavailable sessions still work.
+The transcript page displays an unavailable state after a reset or deletion.
+
+Apply console migrations through `0029` and release the compatible console
+Worker before installing the updated connector. For a private pilot, build and
+validate the reviewed source with `npm run plugin:validate`, then use `npm pack`.
+Verify the archive includes the generated `dist/control-ui/` entry named in
+`openclaw.plugin.json`. Record the source commit and the archive's SHA-256 for
+the approved installation on the pilot box. The Gateway accepts a reviewed
+local archive and asks the operator to accept its declared capabilities.
+
+On the pilot box, open a request and reply from another allowed agent session.
+Check each badge opens its own transcript. Check that signing out requires
+OpenClaw sign-in and that resetting the test session makes the old link
+unavailable.
+
 ## Config
 
 | Key | What it is |
