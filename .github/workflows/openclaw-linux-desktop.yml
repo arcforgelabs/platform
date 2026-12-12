@@ -18,6 +18,10 @@ concurrency:
 jobs:
   build:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [linux-native, wsl]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -41,11 +45,11 @@ jobs:
           rustup default 1.97.1
       - name: Build and exercise the Linux installer
         id: package
-        run: bash components/openclaw-linux-desktop/build.sh "$RUNNER_TEMP/arcforge-linux-desktop"
+        run: bash components/openclaw-linux-desktop/build.sh "$RUNNER_TEMP/arcforge-linux-desktop" "${{ matrix.track }}"
       - name: Stage the exact package for review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: arcforge-linux-desktop
+          name: arcforge-linux-desktop-${{ matrix.track }}
           path: |
             ${{ runner.temp }}/arcforge-linux-desktop/*.deb
             ${{ runner.temp }}/arcforge-linux-desktop/SHA256SUMS
@@ -55,14 +59,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: arcforge-linux-desktop-proof
+          name: arcforge-linux-desktop-proof-${{ matrix.track }}
           path: ${{ runner.temp }}/arcforge-linux-desktop/proof
           if-no-files-found: ignore
       - name: Keep an unqualified package for failure investigation
         if: ${{ failure() && steps.package.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: arcforge-linux-desktop-unqualified
+          name: arcforge-linux-desktop-unqualified-${{ matrix.track }}
           path: ${{ runner.temp }}/arcforge-linux-desktop/*.deb
           retention-days: 3
           if-no-files-found: ignore
