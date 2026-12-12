@@ -141,6 +141,18 @@ async function listedGateways() {
 }
 
 it('requires an assigned live Owner and independent, fresh readiness before browser Open', async () => {
+  const connectorPublicKey = publicKey.export({ format: 'jwk' }).x
+  expect(
+    ((await (await call()).json()) as Record<string, unknown>[])[0]
+  ).toMatchObject({ id, connectorPublicKey })
+  expect(
+    (
+      (await (await call('', 'GET', member)).json()) as Record<
+        string,
+        unknown
+      >[]
+    )[0]
+  ).not.toHaveProperty('connectorPublicKey')
   const at = Date.now()
   const clock = vi.spyOn(Date, 'now').mockReturnValue(at)
   try {

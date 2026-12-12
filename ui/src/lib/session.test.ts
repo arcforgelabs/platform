@@ -126,7 +126,15 @@ describe('the use ticker', () => {
   it('signs out once when the Worker says idle', async () => {
     vi.useFakeTimers()
     const p = page()
-    p.answer(Response.json({ error: 'idle' }, { status: 401 }))
+    const idle = {
+      status: 401,
+      json: async () => ({ error: 'idle' }),
+      clone: () => idle,
+    } as Response
+    p.answer(idle)
+    // Both visibility checks can be in flight before either reads the reply.
+    p.on.get('visibilitychange')!()
+    p.on.get('visibilitychange')!()
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(120_000)
     expect(p.signOutIdle).toHaveBeenCalledTimes(1)

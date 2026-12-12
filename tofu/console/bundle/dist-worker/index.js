@@ -31185,6 +31185,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
       results.map(
         (gateway) => gateway.id === pilot.id ? {
           ...gateway,
+          ...role === "owner" && eligible ? { connectorPublicKey: row.connector_key } : {},
           remote: {
             status: row.remote_owner ? readyForMs > 0 ? "ready" : "unavailable" : row.remote_changed_at ? "paused" : "disabled",
             lastSeen: row.remote_seen_at,

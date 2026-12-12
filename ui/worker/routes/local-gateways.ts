@@ -102,6 +102,9 @@ export const handleLocalGateways: Route = async (request, ctx) => {
         gateway.id === pilot.id
           ? {
               ...gateway,
+              ...(role === 'owner' && eligible
+                ? { connectorPublicKey: row.connector_key }
+                : {}),
               remote: {
                 status: row.remote_owner
                   ? readyForMs > 0

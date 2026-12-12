@@ -498,6 +498,9 @@ def own_box(rows):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if (rows[0][0] == "/usr/local/sbin/platform-order-setup"
+            and rows[0][-1] in ("local-pilot-plan", "local-pilot-apply")):
+        return account == "arc-operator"
     if rows[0][1] in KEYCLOAK_TUNNEL_STEPS:
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and (rows[0][1].startswith("grafana-key-dates") or rows[0][1] == "console-list-b2ka0z"):

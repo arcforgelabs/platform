@@ -895,21 +895,49 @@ class MintTokenTest(unittest.TestCase):
                        "permission_groups": [{"id": "g-routes-write"}]}, body["policies"])
         self.assertEqual(self.deleted(), ["tok-cf"])
 
-    def test_console_zone_bootstrap_rotates_its_state_pair_together(self):
-        tokens, _, _ = self.configure_zone_rotation()
-        text = read(self.plan).replace("a" * 32, mt.ZONES["arcforge.space"]).replace(
-            'permissions = ["Workers Routes Write"] }',
-            'permissions = ["Workers Routes Write"], allow_new_zone = true }')
+    def setup_console_pilot_rotation(self):
+        tokens, _, zone = self.configure_zone_rotation()
+        text = read(self.plan).split("[add_zone_perms_file]", 1)[0]
         with open(self.plan, "w") as stream:
-            stream.write(text)
+            stream.write(text + '[local_pilot.add_dedicated_perms_file]\n'
+                         '"plan/console.env" = ["Access: Service Tokens Write"]\n'
+                         '[local_pilot.add_zone_perms_file]\n'
+                         f'"plan/console.env" = {{ zone = "{mt.ZONES["arcforge.space"]}", '
+                         'permissions = ["Workers Routes Write"], allow_new_zone = true }\n')
+        self.existing(tokens)
+
+    def test_console_pilot_rotation_adds_both_scopes_and_rotates_its_state_pair_together(self):
+        self.setup_console_pilot_rotation()
         with open(self.console, "a") as stream:
             stream.write("AWS_ACCESS_KEY_ID=tok-cf\nAWS_SECRET_ACCESS_KEY=fixture-state-key\n")
-        self.existing(tokens)
+        out, _ = self.run_rotate(["--dry-run", "--due-days", "150"])
+        routine = next(row for row in json.loads(out)["rotated"] if row["old"] == "platform-console-plan-20261027")
+        self.assertEqual(routine["added"], [])
         out, err = self.run_rotate(["--only-file", "plan/console.env"])
         self.assert_no_secret_leak(out + err)
         rotated = json.loads(out)["rotated"][0]
+        self.assertEqual(set(rotated["added"]), {"Access: Service Tokens Write", "Workers Routes Write"})
         self.assertIn(f"AWS_ACCESS_KEY_ID={rotated['id']}\n", read(self.console))
         self.assertEqual(self.deleted(), ["tok-cf"])
+
+    def test_console_pilot_rotation_refuses_split_and_duplicate_state_pairs(self):
+        self.setup_console_pilot_rotation()
+        original = read(self.console)
+        for state in ("AWS_ACCESS_KEY_ID=tok-cf\nOTHER=fixture\nAWS_SECRET_ACCESS_KEY=fixture-state-key\n",
+                      "AWS_SECRET_ACCESS_KEY=fixture-state-key\nAWS_ACCESS_KEY_ID=tok-cf\n",
+                      "AWS_ACCESS_KEY_ID=tok-cf\nAWS_SECRET_ACCESS_KEY=fixture-state-key\n"
+                      "AWS_ACCESS_KEY_ID=unrelated\nAWS_SECRET_ACCESS_KEY=second-fixture-key\n"):
+            with self.subTest(state=state):
+                with open(self.console, "w") as stream:
+                    stream.write(original + state)
+                args = ["--only-file", "plan/console.env"]
+                self.assertIsNone(self.preflight(args)[0])
+                out, _ = self.run_rotate(args + ["--dry-run"])
+                dry = json.loads(out)
+                self.assertEqual(dry["rotated"], [])
+                self.assertIn("plan/console.env", dry["problems"][0]["problem"])
+                self.assertEqual(read(self.console), original + state)
+                self.assertEqual(self.deleted(), [])
 
     def test_rotate_leaves_a_token_with_the_exact_zone_permission(self):
         tokens, token, zone = self.configure_zone_rotation()

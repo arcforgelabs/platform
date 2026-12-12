@@ -1,1 +1,0 @@
-import{n as e,t}from"./jsx-runtime-Wy9s6hX0.js";import"./index-CV_4h5hK.js";import{r as n,t as r}from"./page-_q1VvAyX.js";import"./new-request-CFis3Ggz.js";import"./support-pF8s0Cpj.js";e();var i=t();function a(){return(0,i.jsx)(r,{title:`Tickets`,children:(0,i.jsx)(n,{what:`The Staff ticket inbox`})})}var o=a;export{o as component};

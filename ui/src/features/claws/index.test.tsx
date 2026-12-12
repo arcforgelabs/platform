@@ -16,6 +16,7 @@ const claws: Claw[] = [
 describe('Agents page', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     localStorage.removeItem('agents-view')
   })
 
@@ -84,6 +85,7 @@ describe('Agents page', () => {
 
   it('uses an account-scoped browser launch only for a ready Local agent', async () => {
     let refetchUnavailable = false
+    const readinessTimer = vi.spyOn(window, 'setTimeout')
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
@@ -138,15 +140,22 @@ describe('Agents page', () => {
         .elements()
     ).toHaveLength(2)
     refetchUnavailable = true
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
-    document.dispatchEvent(new Event('visibilitychange'))
+    const expiry = readinessTimer.mock.calls.find(
+      ([handler, delay]) =>
+        typeof handler === 'function' &&
+        delay != null &&
+        delay > 40_000 &&
+        delay <= 45_000
+    )?.[0]
+    expect(typeof expiry).toBe('function')
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    if (typeof expiry === 'function') expiry()
     await expect.element(page.getByText('Remote unavailable')).toBeVisible()
     await expect
       .element(page.getByRole('link', { name: 'Open in browser' }))
       .not.toBeInTheDocument()
     await page.getByRole('button', { name: 'Offline 1' }).click()
     await expect.element(page.getByText('Remote unavailable')).toBeVisible()
-    clock.mockRestore()
   })
 
   it('reveals only the hovered card’s Open label in Cards and List', async () => {

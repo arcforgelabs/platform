@@ -131,7 +131,15 @@ REFUSAL = re.compile(r"platform-order-setup (refused: [A-Za-z0-9 ,;:./_()-]{1,30
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 
 
+LOCAL_PILOT_SLOTS = ("local-pilot-plan", "local-pilot-apply")
+LOCAL_PILOT_BINDING = (
+    r'null|\{"account":"c[0-9a-hjkmnp-tv-z]{5}",'
+    r'"id":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",'
+    r'"owner":"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}"\}'
+)
+
 KEY_SLOTS = {
+    **dict.fromkeys(LOCAL_PILOT_SLOTS, LOCAL_PILOT_BINDING),
     # slot -> the form place-key takes for it on the gateway (scripts/gateway/place-key).
     "stripe-plan": r"rk_live_[A-Za-z0-9]{20,200}",
     "stripe-apply": r"rk_live_[A-Za-z0-9]{20,200}",
@@ -282,6 +290,8 @@ def request(command, config, data=None):
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
+    if keyed and keyed[2] in LOCAL_PILOT_SLOTS and identity != "prod-arc-haven":
+        raise Refused("Console Local pilot binding is Arc/Haven only")
     if identity != "prod-arc-haven" and (command_checked.startswith("console-list-b2ka0z ")
             or any(wire.startswith("console-list-b2ka0z ") for wire in wires)):
         raise Refused("Console listing is Arc/Haven only")

@@ -2387,6 +2387,22 @@ def allows_console_plan_state_pair(plan, file):
     return file == "plan/console.env" and zone.get("zone") == ZONES["arcforge.space"] and zone.get("allow_new_zone") is True
 
 
+def console_plan_state_pair(path, token_id):
+    with open(path) as stream:
+        rows = [line.partition("=") for line in stream.read().splitlines()]
+    state_fields = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+    indices = [index for index, (key, _, _) in enumerate(rows) if key in state_fields]
+    if len(indices) != 2 or indices[1] != indices[0] + 1:
+        return False
+    key_id, secret = (rows[index] for index in indices)
+    other_references = sum(
+        value == token_id and key != "CLOUDFLARE_API_TOKEN" for key, _, value in rows
+    )
+    return (key_id == (state_fields[0], "=", token_id)
+            and secret[0:2] == (state_fields[1], "=") and bool(secret[2])
+            and other_references == 1)
+
+
 def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, plan: dict) -> None:
     """rotate's checks that need no master, for a job to run before it asks a
     person: the plan, the --only-file names, every env file under env_dir,
@@ -2435,15 +2451,9 @@ def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, plan: dict
         token_id = live[file]
         # The reviewed Console plan token can also own that same file's state pair.
         # All other references, including an ID in another env file, still disqualify it.
-        if allows_console_plan_state_pair(plan, file):
-            path = os.path.join(plan["env_dir"], file)
-            with open(path) as stream:
-                rows = [line.partition("=") for line in stream.read().splitlines()]
-            same_file = {key for key, _, value in rows if value == token_id and key != "CLOUDFLARE_API_TOKEN"}
-            state_ids = [value for key, _, value in rows if key == "AWS_ACCESS_KEY_ID"]
-            state_secrets = [value for key, _, value in rows if key == "AWS_SECRET_ACCESS_KEY"]
-            if same_file == {"AWS_ACCESS_KEY_ID"} and state_ids == [token_id] and len(state_secrets) == 1 and state_secrets[0]:
-                paired_ids[file].discard(token_id)
+        if allows_console_plan_state_pair(plan, file) and console_plan_state_pair(
+                os.path.join(plan["env_dir"], file), token_id):
+            paired_ids[file].discard(token_id)
         if any((path != file and live.get(path) == token_id) or token_id in ids for path, ids in paired_ids.items()):
             problems.append({"env_file": file, "problem": "needs its own Cloudflare token"})
     if problems:
@@ -2550,7 +2560,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, plan: dict) -> No
         if file := dedicated_at.get(t["id"]):
             env_file = os.path.join(plan["env_dir"], file)
             allowed = [{"CLOUDFLARE_API_TOKEN": "cf"}]
-            if allows_console_plan_state_pair(plan, file):
+            if allows_console_plan_state_pair(plan, file) and console_plan_state_pair(env_file, t["id"]):
                 allowed.append({"CLOUDFLARE_API_TOKEN": "cf", "AWS_ACCESS_KEY_ID": "s3-id",
                                 "AWS_SECRET_ACCESS_KEY": "s3-secret"})
             if not any(homes[t["id"]] == {env_file: fields} for fields in allowed):
