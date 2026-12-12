@@ -2,9 +2,10 @@
 variable "chatwoot_bridge" {
   description = "Chatwoot Cloud account and support inboxes served by the Platform bridge."
   type = object({
-    origin     = optional(string, "https://app.chatwoot.com")
-    account_id = number
-    inbox_ids  = list(number)
+    origin            = optional(string, "https://app.chatwoot.com")
+    account_id        = number
+    inbox_ids         = list(number)
+    platform_inbox_id = optional(number)
   })
   default = null
 
@@ -14,7 +15,8 @@ variable "chatwoot_bridge" {
       var.chatwoot_bridge.account_id > 0 &&
       floor(var.chatwoot_bridge.account_id) == var.chatwoot_bridge.account_id &&
       length(var.chatwoot_bridge.inbox_ids) > 0 &&
-      alltrue([for id in var.chatwoot_bridge.inbox_ids : id > 0 && floor(id) == id])
+      alltrue([for id in var.chatwoot_bridge.inbox_ids : id > 0 && floor(id) == id]) &&
+      (var.chatwoot_bridge.platform_inbox_id == null ? true : contains(var.chatwoot_bridge.inbox_ids, var.chatwoot_bridge.platform_inbox_id))
     )
     error_message = "Give an HTTPS host origin and positive integer account and inbox IDs."
   }
@@ -40,6 +42,7 @@ locals {
     { type = "plain_text", name = "CHATWOOT_BRIDGE_URL", text = try(var.chatwoot_bridge.origin, "") },
     { type = "plain_text", name = "CHATWOOT_BRIDGE_ACCOUNT_ID", text = tostring(try(var.chatwoot_bridge.account_id, "")) },
     { type = "plain_text", name = "CHATWOOT_BRIDGE_INBOX_IDS", text = join(",", try(var.chatwoot_bridge.inbox_ids, [])) },
+    { type = "plain_text", name = "CHATWOOT_BRIDGE_PLATFORM_INBOX_ID", text = tostring(try(var.chatwoot_bridge.platform_inbox_id, null)), set = try(var.chatwoot_bridge.platform_inbox_id != null, false) },
     { type = "secret_text", name = "CHATWOOT_WEBHOOK_SECRET", text = var.chatwoot_bridge_webhook_secret, set = nonsensitive(var.chatwoot_bridge_webhook_secret != "") },
     { type = "secret_text", name = "CHATWOOT_BRIDGE_API_TOKEN", text = var.chatwoot_bridge_api_token, set = nonsensitive(var.chatwoot_bridge_api_token != "") },
   ] : { for key, value in binding : key => value if key != "set" } if local.chatwoot_bridge_on && try(binding.set, true)]

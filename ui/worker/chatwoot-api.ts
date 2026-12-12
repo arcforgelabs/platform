@@ -8,6 +8,7 @@ export type ChatwootConversation = {
   lastMessageAt: number | null
   contactId: number
   verifiedIdentifier: string | null
+  channel: string | null
 }
 
 export type ChatwootPublicMessage = {
@@ -15,6 +16,7 @@ export type ChatwootPublicMessage = {
   direction: 'incoming' | 'outgoing'
   text: string
   createdAt: number
+  sourceId?: string
 }
 
 type ChatwootMessagePage = {
@@ -23,6 +25,15 @@ type ChatwootMessagePage = {
 }
 
 type LinkedChatwootConversation = ChatwootSyncHint & { contactId: number }
+
+export type ChatwootPlatformMessage = {
+  sourceId: string
+  text: string
+  direction: 'incoming' | 'outgoing'
+}
+
+const PLATFORM_SOURCE =
+  /^arcforge-message:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 type Config = {
   origin: string
@@ -80,7 +91,16 @@ function publicMessage(
     (content_type !== 'text' && content_type !== 'incoming_email')
   )
     return undefined
-  return { id, direction, text: content, createdAt: created_at }
+  const sourceId = row.source_id
+  return {
+    id,
+    direction,
+    text: content,
+    createdAt: created_at,
+    ...(typeof sourceId === 'string' && PLATFORM_SOURCE.test(sourceId)
+      ? { sourceId }
+      : {}),
+  }
 }
 
 export function createChatwootReader(config: Config, fetchImpl = fetch) {
@@ -99,12 +119,15 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     return `/api/v1/accounts/${config.accountId}/conversations/${ref.conversationId}`
   }
 
-  async function get(path: string) {
+  async function request(path: string, body?: object) {
     const response = await fetchImpl(new URL(path, base), {
+      method: body === undefined ? 'GET' : 'POST',
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${config.token}`,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
+      body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     })
@@ -113,9 +136,9 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     return object(await response.json())
   }
 
-  return {
+  const reader = {
     async conversation(ref: ChatwootSyncHint): Promise<ChatwootConversation> {
-      const payload = await get(conversationPath(ref))
+      const payload = await request(conversationPath(ref))
       const state =
         typeof payload.status === 'string'
           ? STATES.get(payload.status)
@@ -139,6 +162,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
           ? payload.last_message_at
           : null,
         contactId: sender.id,
+        channel: typeof meta.channel === 'string' ? meta.channel : null,
         verifiedIdentifier:
           meta.hmac_verified === true &&
           typeof sender.identifier === 'string' &&
@@ -155,7 +179,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       if (before !== undefined && !positiveId(before))
         throw new ChatwootApiError(400, 'invalid Chatwoot message cursor')
       const query = before === undefined ? '' : `?before=${before}`
-      const page = await get(`${conversationPath(ref)}/messages${query}`)
+      const page = await request(`${conversationPath(ref)}/messages${query}`)
       if (!Array.isArray(page.payload))
         throw new ChatwootApiError(502, 'invalid Chatwoot message page')
       const messages: ChatwootPublicMessage[] = []
@@ -178,6 +202,68 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       return { messages, before: cursor }
     },
   }
+
+  return {
+    ...reader,
+    async sendPlatformMessage(
+      link: LinkedChatwootConversation,
+      message: ChatwootPlatformMessage,
+      beforeSend?: () => Promise<boolean>
+    ): Promise<number> {
+      if (!PLATFORM_SOURCE.test(message.sourceId) || !message.text.trim())
+        throw new ChatwootApiError(400, 'invalid Platform support message')
+      const conversation = await reader.conversation(link)
+      if (conversation.contactId !== link.contactId)
+        throw new ChatwootApiError(409, 'Chatwoot contact changed')
+      if (conversation.channel !== 'Channel::Api')
+        throw new ChatwootApiError(
+          409,
+          'Platform messages require the connected API inbox'
+        )
+      if (beforeSend && !(await beforeSend()))
+        throw new ChatwootApiError(409, 'Platform message is already claimed')
+      const result = await request(`${conversationPath(link)}/messages`, {
+        content: message.text,
+        content_type: 'text',
+        message_type: message.direction,
+        private: false,
+        source_id: message.sourceId,
+      })
+      const posted = publicMessage(result)
+      if (
+        result.inbox_id !== link.inboxId ||
+        result.conversation_id !== link.conversationId ||
+        (result.account_id !== undefined &&
+          result.account_id !== link.accountId) ||
+        posted?.sourceId !== message.sourceId ||
+        posted?.direction !== message.direction
+      )
+        throw new ChatwootApiError(502, 'unexpected Chatwoot message receipt')
+      return posted.id
+    },
+  }
+}
+
+export function findPlatformMessage(
+  snapshot: Pick<
+    Awaited<ReturnType<typeof readLinkedChatwootConversation>>,
+    'messages'
+  >,
+  message: ChatwootPlatformMessage
+): number | undefined {
+  const matchingSource = snapshot.messages.filter(
+    (row) => row.sourceId === message.sourceId
+  )
+  if (matchingSource.length === 0) return undefined
+  const [existing] = matchingSource
+  if (
+    matchingSource.length !== 1 ||
+    !existing ||
+    existing.direction !== message.direction ||
+    existing.text !== message.text
+  )
+    throw new ChatwootApiError(409, 'ambiguous Chatwoot message receipt')
+  return existing.id
 }
 
 /** Read a conversation only after it is linked to an authenticated contact. */
@@ -202,6 +288,7 @@ export async function readLinkedChatwootConversation(
         latest.lastMessageAt !== current.lastMessageAt ||
         latest.state !== current.state ||
         latest.contactId !== current.contactId ||
+        latest.channel !== current.channel ||
         latest.verifiedIdentifier !== current.verifiedIdentifier
       )
         throw new ChatwootApiError(

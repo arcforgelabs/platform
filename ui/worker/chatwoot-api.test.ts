@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   createChatwootReader,
+  findPlatformMessage,
   readLinkedChatwootConversation,
 } from './chatwoot-api'
 
@@ -21,6 +22,7 @@ const conversation = {
   last_message_at: 1797089000,
   meta: {
     hmac_verified: true,
+    channel: 'Channel::Api',
     sender: {
       id: 34,
       identifier: 'signed-platform-id',
@@ -54,6 +56,7 @@ describe('Chatwoot conversation reader', () => {
       updatedAt: 1797089000.125,
       lastMessageAt: 1797089000,
       contactId: 34,
+      channel: 'Channel::Api',
       verifiedIdentifier: 'signed-platform-id',
     })
     const options = fetcher.mock.calls[0]?.[1]
@@ -161,6 +164,94 @@ describe('Chatwoot conversation reader', () => {
     await expect(reader.messages(ref, 31)).rejects.toMatchObject({
       status: 502,
     })
+  })
+})
+
+describe('send and reconcile a Platform reply', () => {
+  const link = { ...ref, contactId: 34 }
+  const draft = {
+    sourceId: 'arcforge-message:2350a100-12f9-4312-b761-cfaaf5668035',
+    direction: 'incoming' as const,
+    text: 'Hello from the Platform console.',
+  }
+  const posted = message(78, {
+    message_type: 0,
+    source_id: draft.sourceId,
+    content: draft.text,
+  })
+
+  it('posts to the linked API conversation with a persisted correlation marker', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () => Response.json(conversation))
+      .mockImplementationOnce(async () => Response.json(posted))
+    await expect(
+      createChatwootReader(config, fetcher).sendPlatformMessage(link, draft)
+    ).resolves.toBe(78)
+    const post = fetcher.mock.calls[1]?.[1]
+    expect(post?.method).toBe('POST')
+    expect(JSON.parse(String(post?.body))).toEqual({
+      content: draft.text,
+      content_type: 'text',
+      message_type: 'incoming',
+      private: false,
+      source_id: draft.sourceId,
+    })
+  })
+
+  it('does not write after the contact changes or the conversation belongs to a carrier inbox', async () => {
+    for (const meta of [
+      { ...conversation.meta, sender: { id: 35 } },
+      { ...conversation.meta, channel: 'Channel::Sms' },
+    ]) {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async () =>
+          Response.json({ ...conversation, meta })
+        )
+      await expect(
+        createChatwootReader(config, fetcher).sendPlatformMessage(link, draft)
+      ).rejects.toMatchObject({ status: 409 })
+      expect(fetcher.mock.calls.map(([, request]) => request?.method)).toEqual([
+        'GET',
+      ])
+    }
+  })
+
+  it('recognizes an accepted reply when the original response was lost', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () => Response.json(conversation))
+      .mockImplementationOnce(async () => {
+        throw new Error('Connection ended after send')
+      })
+      .mockImplementationOnce(async () => Response.json(conversation))
+      .mockImplementationOnce(async () => Response.json({ payload: [posted] }))
+      .mockImplementationOnce(async () => Response.json({ payload: [] }))
+      .mockImplementationOnce(async () => Response.json(conversation))
+    const reader = createChatwootReader(config, fetcher)
+    await expect(reader.sendPlatformMessage(link, draft)).rejects.toThrow(
+      'Connection ended'
+    )
+    const snapshot = await readLinkedChatwootConversation(reader, link)
+    expect(findPlatformMessage(snapshot, draft)).toBe(78)
+    expect(
+      fetcher.mock.calls.filter(([, request]) => request?.method === 'POST')
+    ).toHaveLength(1)
+  })
+
+  it('rejects correlation collisions and gives no receipt for a missing reply', () => {
+    expect(findPlatformMessage({ messages: [] }, draft)).toBeUndefined()
+    const row = {
+      id: 78,
+      direction: draft.direction,
+      text: draft.text,
+      createdAt: 1797089000,
+      sourceId: draft.sourceId,
+    }
+    expect(() =>
+      findPlatformMessage({ messages: [row, { ...row, id: 79 }] }, draft)
+    ).toThrow('ambiguous Chatwoot message receipt')
   })
 })
 

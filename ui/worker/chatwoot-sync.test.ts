@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createChatwootReader } from './chatwoot-api'
+import { processChatwootDelivery } from './chatwoot-delivery'
 import { enqueueChatwootConversation } from './chatwoot-inbound'
 import {
   CHATWOOT_INBOUND_CRON,
@@ -26,6 +27,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   for (const table of [
+    'support_chatwoot_delivery',
     'support_chatwoot_inbound',
     'support_chatwoot_links',
     'support_messages',
@@ -67,25 +69,40 @@ function chatwoot() {
     inbox_id: 7,
     status: 'resolved',
     updated_at: 1797089000.25,
-    meta: { sender: { id: 500 } },
+    meta: { sender: { id: 500 }, channel: 'Channel::Api' },
   }
   let messages = [
     message(1, 'Staff replied.'),
     message(2, 'Private staff note.', true),
   ]
   let duringRead: (() => Promise<void>) | undefined
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
-    const url = new URL(input.toString())
-    if (!url.pathname.endsWith('/messages')) return Response.json(snapshot)
-    if (duringRead) {
-      const callback = duringRead
-      duringRead = undefined
-      await callback()
-    }
-    return Response.json({
-      payload: url.searchParams.has('before') ? [] : messages,
+  let dropReply = false
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockImplementation(async (input, init) => {
+      const url = new URL(input.toString())
+      if (!url.pathname.endsWith('/messages')) return Response.json(snapshot)
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        const accepted = {
+          ...message(100, body.content),
+          message_type: body.message_type === 'outgoing' ? 1 : 0,
+          source_id: body.source_id,
+        }
+        messages.push(accepted)
+        if (dropReply)
+          throw new Error('Chatwoot accepted before the connection ended')
+        return Response.json(accepted)
+      }
+      if (duringRead) {
+        const callback = duringRead
+        duringRead = undefined
+        await callback()
+      }
+      return Response.json({
+        payload: url.searchParams.has('before') ? [] : messages,
+      })
     })
-  })
   return {
     reader: createChatwootReader(
       {
@@ -103,7 +120,10 @@ function chatwoot() {
       messages = value
     },
     setContact(id: number) {
-      snapshot = { ...snapshot, meta: { sender: { id } } }
+      snapshot = { ...snapshot, meta: { ...snapshot.meta, sender: { id } } }
+    },
+    dropMessageReceipt() {
+      dropReply = true
     },
     onMessageRead(callback: () => Promise<void>) {
       duringRead = callback
@@ -167,6 +187,35 @@ it('projects public messages, deduplicates replay, and reflects closure and reop
     'Customer asks for help.',
     'Staff reopened the request.',
   ])
+})
+
+it('recovers an accepted outbound reply without sending or importing it twice', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  desk.dropMessageReceipt()
+  await linkChatwootTicket(db, ref, initial, 500)
+  await expect(
+    processChatwootDelivery(db, desk.reader, 42, 7, 100)
+  ).rejects.toThrow('connection ended')
+
+  // The webhook can arrive before the outbound processor has its receipt.
+  await processChatwootInbound(db, desk.reader)
+  expect((await ticketMessages(db, initial.id)).map((m) => m.body)).toEqual([
+    'Customer asks for help.',
+    'Staff replied.',
+  ])
+  expect(await processChatwootDelivery(db, desk.reader, 42, 7, 59_999)).toBe(
+    'idle'
+  )
+  expect(await processChatwootDelivery(db, desk.reader, 42, 7, 60_100)).toBe(
+    'delivered'
+  )
+  expect(await processChatwootDelivery(db, desk.reader, 42, 7, 120_200)).toBe(
+    'idle'
+  )
+  expect(
+    desk.fetcher.mock.calls.filter(([, request]) => request?.method === 'POST')
+  ).toHaveLength(1)
 })
 
 it('rejects a snapshot superseded by a webhook during pagination', async () => {

@@ -3,6 +3,7 @@ import {
   createChatwootReader,
   readLinkedChatwootConversation,
 } from './chatwoot-api'
+import { processChatwootDelivery } from './chatwoot-delivery'
 import {
   chatwootBridgeScope,
   claimChatwootConversation,
@@ -23,6 +24,7 @@ export const CHATWOOT_INBOUND_CRON = '* * * * *'
 export type ChatwootSyncEnv = ChatwootInboundEnv & {
   CHATWOOT_BRIDGE_URL?: string
   CHATWOOT_BRIDGE_API_TOKEN?: string
+  CHATWOOT_BRIDGE_PLATFORM_INBOX_ID?: string
 }
 
 type TicketLink = {
@@ -178,6 +180,17 @@ async function applySnapshot(
           (ticket_id, author_uid, author_name, author_kind, body, at,
            chatwoot_message_id, chatwoot_seen_revision)
         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${applied}
+          AND NOT EXISTS (
+            SELECT 1 FROM support_chatwoot_delivery d
+              JOIN support_messages native ON native.id = d.message_id
+             WHERE native.ticket_id = ?
+               AND (
+                 d.remote_message_id = ?
+                 OR (d.source_id = ? AND native.body = ?
+                     AND (CASE WHEN native.author_kind = 'staff'
+                               THEN 'outgoing' ELSE 'incoming' END) = ?)
+               )
+          )
         ON CONFLICT (ticket_id, chatwoot_message_id) DO UPDATE SET
           body = excluded.body, chatwoot_seen_revision = excluded.chatwoot_seen_revision
       `
@@ -191,7 +204,12 @@ async function applySnapshot(
           Math.round(message.createdAt * 1000),
           message.id,
           claim.revision,
-          ...writeArgs
+          ...writeArgs,
+          link.ticket_id,
+          message.id,
+          message.sourceId ?? null,
+          message.text,
+          message.direction
         )
     ),
     db
@@ -241,9 +259,15 @@ export async function flushChatwootInbound(
   const scope = chatwootBridgeScope(env)
   const origin = env.CHATWOOT_BRIDGE_URL
   const token = env.CHATWOOT_BRIDGE_API_TOKEN
-  if (scope && origin && token)
-    return processChatwootInbound(
-      db,
-      createChatwootReader({ ...scope, origin, token })
-    )
+  if (!scope || !origin || !token) return
+  const reader = createChatwootReader({ ...scope, origin, token })
+  const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID)
+  const outcomes = await Promise.allSettled([
+    processChatwootInbound(db, reader),
+    scope.inboxIds.has(platformInbox)
+      ? processChatwootDelivery(db, reader, scope.accountId, platformInbox)
+      : undefined,
+  ])
+  for (const result of outcomes)
+    if (result.status === 'rejected') throw result.reason
 }

@@ -190,4 +190,22 @@ CREATE POLICY system_all ON support_chatwoot_links TO console_system
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_links TO console_system;
 `,
   },
+  {
+    version: 8,
+    d1: ['0032'],
+    sql: `
+CREATE TABLE support_chatwoot_delivery (
+  message_id BIGINT PRIMARY KEY REFERENCES support_messages (id),
+  source_id TEXT NOT NULL UNIQUE,
+  attempted_at BIGINT,
+  remote_message_id BIGINT,
+  check_at BIGINT NOT NULL DEFAULT 0
+);
+ALTER TABLE support_chatwoot_delivery ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_delivery FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_delivery TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_delivery TO console_system;
+`,
+  },
 ]
