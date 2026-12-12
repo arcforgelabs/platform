@@ -59,20 +59,28 @@ export async function processChatwootProvision(
   reader: Reader,
   config: { inboxId: number; identityKey: string },
   now = Date.now(),
-  reviewTicketId = ''
+  review?: { id: string; attemptedAt: number }
 ) {
+  const reviewTicketId = review?.id ?? ''
   const ticket = await db
     .prepare(
       `
     SELECT p.ticket_id, p.ticket_ref, p.contact_id, p.attempted_at, t.account_id,
            t.opened_by, t.opened_name, t.title, t.state
       FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
-     WHERE ((? = '' AND p.check_at <= ?) OR (p.ticket_id = ? AND p.attempted_at <= ?))
+     WHERE ((? = '' AND p.check_at <= ?) OR
+            (p.ticket_id = ? AND p.attempted_at = ? AND p.attempted_at <= ?))
        AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
      ORDER BY p.check_at, p.ticket_id LIMIT 1
   `
     )
-    .bind(reviewTicketId, now, reviewTicketId, now - CHATWOOT_REVIEW_DELAY)
+    .bind(
+      reviewTicketId,
+      now,
+      reviewTicketId,
+      review?.attemptedAt ?? 0,
+      now - CHATWOOT_REVIEW_DELAY
+    )
     .first<PendingTicket>()
   if (!ticket) return 'idle'
   const ticketId = ticket.ticket_id

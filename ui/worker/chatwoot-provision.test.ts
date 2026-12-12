@@ -195,22 +195,16 @@ it('checks for a missing conversation again before a staff-reviewed retry', asyn
     await processChatwootProvision(db, desk.reader, provision, 60_020)
   ).toBe('awaiting-receipt')
   expect(
-    await processChatwootProvision(
-      db,
-      desk.reader,
-      provision,
-      900_019,
-      ticket.id
-    )
+    await processChatwootProvision(db, desk.reader, provision, 900_019, {
+      id: ticket.id,
+      attemptedAt: 20,
+    })
   ).toBe('idle')
   expect(
-    await processChatwootProvision(
-      db,
-      desk.reader,
-      provision,
-      900_020,
-      ticket.id
-    )
+    await processChatwootProvision(db, desk.reader, provision, 900_020, {
+      id: ticket.id,
+      attemptedAt: 20,
+    })
   ).toBe('queued')
   expect(desk.conversations).toHaveLength(0)
   expect(

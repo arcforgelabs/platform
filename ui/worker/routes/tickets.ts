@@ -119,7 +119,7 @@ async function recoveryRoute(request: Request, ctx: RouteContext) {
     return json({ error: 'method not allowed' }, 405)
   const body = await readBody(
     request,
-    ['kind', 'id', 'checked'],
+    ['kind', 'id', 'attemptedAt', 'checked'],
     'Select a send to review.'
   )
   if (body.checked !== true)
@@ -127,7 +127,15 @@ async function recoveryRoute(request: Request, ctx: RouteContext) {
       400,
       'Check the conversation in Chatwoot before retrying.'
     )
-  return json({ result: await retryChatwootSend(db, desk, body.kind, body.id) })
+  return json({
+    result: await retryChatwootSend(
+      db,
+      desk,
+      body.kind,
+      body.id,
+      body.attemptedAt
+    ),
+  })
 }
 
 async function issueClaimRoute(request: Request, ctx: RouteContext) {

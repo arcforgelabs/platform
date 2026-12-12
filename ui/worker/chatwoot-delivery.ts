@@ -32,8 +32,9 @@ export async function processChatwootDelivery(
   scope: Scope,
   platformInboxId: number,
   now = Date.now(),
-  reviewMessageId = 0
+  review?: { id: number; attemptedAt: number }
 ) {
+  const reviewMessageId = review?.id ?? 0
   const inboxes = [...scope.inboxIds]
   const pending = await db
     .prepare(
@@ -49,8 +50,8 @@ export async function processChatwootDelivery(
        AND (l.inbox_id = ? OR c.channel IS NOT NULL) AND m.chatwoot_message_id IS NULL
        AND d.remote_message_id IS NULL
        AND ((? = 0 AND (d.check_at IS NULL OR d.check_at <= ?))
-         OR (m.id = ? AND d.attempted_at <= ?))
-     ORDER BY CASE WHEN d.attempted_at IS NULL THEN 0 ELSE 1 END, m.id
+         OR (m.id = ? AND d.attempted_at = ? AND d.attempted_at <= ?))
+     ORDER BY CASE WHEN d.attempted_at IS NULL THEN 0 ELSE 1 END, d.check_at, m.id
      LIMIT 1
   `
     )
@@ -61,6 +62,7 @@ export async function processChatwootDelivery(
       reviewMessageId,
       now,
       reviewMessageId,
+      review?.attemptedAt ?? 0,
       now - CHATWOOT_REVIEW_DELAY
     )
     .first<PendingMessage>()
@@ -80,7 +82,7 @@ export async function processChatwootDelivery(
       `
     SELECT source_id, attempted_at, check_at FROM support_chatwoot_delivery
      WHERE message_id = ? AND remote_message_id IS NULL
-       AND ((? = 0 AND check_at <= ?) OR (? <> 0 AND attempted_at <= ?))
+       AND ((? = 0 AND check_at <= ?) OR (? <> 0 AND attempted_at = ? AND attempted_at <= ?))
   `
     )
     .bind(
@@ -88,6 +90,7 @@ export async function processChatwootDelivery(
       reviewMessageId,
       now,
       reviewMessageId,
+      review?.attemptedAt ?? 0,
       now - CHATWOOT_REVIEW_DELAY
     )
     .first<{

@@ -494,13 +494,37 @@ it('surfaces an absent receipt and only releases it for resend after staff revie
     await processChatwootStatus(db, desk.reader, scope, 7, reviewedAt)
   ).toBe('synced')
   expect(
-    await retryChatwootSend(db, config, 'message', send?.id, reviewedAt)
+    await retryChatwootSend(
+      db,
+      config,
+      'message',
+      send?.id,
+      now - 1,
+      reviewedAt
+    )
+  ).toBe('idle')
+  expect(
+    await retryChatwootSend(
+      db,
+      config,
+      'message',
+      send?.id,
+      send?.attemptedAt,
+      reviewedAt
+    )
   ).toBe('queued')
   expect(
     await processChatwootStatus(db, desk.reader, scope, 7, reviewedAt)
   ).toBe('idle')
   expect(
-    await retryChatwootSend(db, config, 'message', send?.id, reviewedAt)
+    await retryChatwootSend(
+      db,
+      config,
+      'message',
+      send?.id,
+      send?.attemptedAt,
+      reviewedAt
+    )
   ).toBe('idle')
   expect(
     await processChatwootDelivery(db, desk.reader, scope, 7, reviewedAt)
@@ -509,6 +533,50 @@ it('surfaces an absent receipt and only releases it for resend after staff revie
     await processChatwootStatus(db, desk.reader, scope, 7, reviewedAt)
   ).toBe('synced')
   expect(await listChatwootRecovery(db, config, reviewedAt)).toEqual([])
+})
+
+it('checks the longest-waiting receipt first even when another message has a lower ID', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  const now = Date.now()
+  await reply(
+    db,
+    initial,
+    {
+      by: 'fixture-user',
+      name: 'Customer',
+      kind: 'customer',
+      body: 'Later Platform reply.',
+      state: 'open',
+    },
+    now
+  )
+  const [earlier, later] = await ticketMessages(db, initial.id)
+  const earlierSource = `arcforge-message:${crypto.randomUUID()}`
+  const laterSource = `arcforge-message:${crypto.randomUUID()}`
+  const attempt = db.prepare(
+    'INSERT INTO support_chatwoot_delivery (message_id, source_id, attempted_at, check_at) VALUES (?, ?, ?, ?)'
+  )
+  await db.batch([
+    attempt.bind(earlier!.id, earlierSource, now - 60_000, now),
+    attempt.bind(later!.id, laterSource, now - 60_001, now - 1),
+  ])
+  const receipt = {
+    ...message(170, later!.body),
+    message_type: 0,
+    source_id: laterSource,
+  }
+  desk.setMessages([receipt])
+  expect(await processChatwootDelivery(db, desk.reader, scope, 7, now)).toBe(
+    'delivered'
+  )
+  const saved = await db
+    .prepare(
+      'SELECT message_id FROM support_chatwoot_delivery WHERE remote_message_id = 170'
+    )
+    .first('message_id')
+  expect(saved).toBe(later!.id)
 })
 
 it('projects public messages, deduplicates replay, and reflects closure and reopening', async () => {

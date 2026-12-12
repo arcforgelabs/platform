@@ -70,9 +70,15 @@ export async function retryChatwootSend(
   desk: Desk,
   kind: unknown,
   id: unknown,
+  attemptedAt: unknown,
   now = Date.now()
 ) {
-  if (typeof id !== 'string')
+  if (
+    typeof id !== 'string' ||
+    typeof attemptedAt !== 'number' ||
+    !Number.isSafeInteger(attemptedAt) ||
+    attemptedAt <= 0
+  )
     throw new HttpError(400, 'Select a send to review.')
   if (
     kind === 'message' &&
@@ -85,13 +91,16 @@ export async function retryChatwootSend(
       desk,
       desk.platformInboxId,
       now,
-      Number(id)
+      { id: Number(id), attemptedAt }
     )
   if (
     kind === 'conversation' &&
     /^s[0-9a-hjkmnp-tv-z]{9}$/.test(id) &&
     desk.provision
   )
-    return processChatwootProvision(db, desk.reader, desk.provision, now, id)
+    return processChatwootProvision(db, desk.reader, desk.provision, now, {
+      id,
+      attemptedAt,
+    })
   throw new HttpError(400, 'Select a send to review.')
 }

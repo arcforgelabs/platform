@@ -157,6 +157,7 @@ export type ChatwootPendingSend = {
   id: string
   title: string
   kind: 'message' | 'conversation'
+  attemptedAt: number
   conversationId: number | null
   contactId: number
   excerpt: string | null
@@ -177,10 +178,15 @@ export function useChatwootPendingSends() {
 export function useRetryChatwootSend() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, kind }: Pick<ChatwootPendingSend, 'id' | 'kind'>) =>
+    mutationFn: ({
+      id,
+      kind,
+      attemptedAt,
+    }: Pick<ChatwootPendingSend, 'id' | 'kind' | 'attemptedAt'>) =>
       sendJson<{ result: string }>('POST', recoveryPath, {
         id,
         kind,
+        attemptedAt,
         checked: true,
       }),
     onSuccess: () =>

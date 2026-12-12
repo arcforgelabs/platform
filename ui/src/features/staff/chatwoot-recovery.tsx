@@ -36,7 +36,7 @@ export function ChatwootRecovery({ desk }: { desk: string }) {
       {accountId &&
         sends.map((send) => (
           <SendReview
-            key={`${send.kind}/${send.id}`}
+            key={`${send.kind}/${send.id}/${send.attemptedAt}`}
             desk={desk}
             accountId={accountId}
             send={send}

@@ -38,6 +38,7 @@ describe('Staff support tickets', () => {
               {
                 id: '170',
                 kind: 'message',
+                attemptedAt: 1700000,
                 title: 'Help with setup',
                 conversationId: 113,
                 contactId: 20,
@@ -75,6 +76,7 @@ describe('Staff support tickets', () => {
     expect(post).toHaveBeenCalledWith({
       id: '170',
       kind: 'message',
+      attemptedAt: 1700000,
       checked: true,
     })
   })
