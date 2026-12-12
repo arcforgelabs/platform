@@ -73,13 +73,14 @@ queries and applies its free service limits. Box administrators can select
 another provider or set `tools.web.search.enabled: false`.
 
 Sandboxed chats can open public pages through the `browser` tool. The Gateway
-starts a separate headless Chromium container for the session on demand. The
+starts a separate headless Chromium container on the session's first turn. The
 agent shell keeps its no-network setting, and sandboxed browser calls cannot
 control the host browser. `sandbox-browser.yml` builds the image from checked
 upstream inputs before the config is applied. Box administrators can turn it
 off under `agents.defaults.sandbox.browser` or remove `browser` from
-`tools.sandbox.tools.alsoAllow`. An existing box keeps its saved tool list,
-browser settings, and search settings.
+`tools.sandbox.tools.alsoAllow`. Existing boxes keep their saved browser and
+search settings. The Arc pilot at `b2ka0z` adds the tool once when the role
+first provisions its isolated browser.
 
 ## Memory: Knowledge and Lossless on every box
 

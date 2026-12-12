@@ -62,6 +62,11 @@ class ConfigCandidate(unittest.TestCase):
         cli.parent.mkdir()
         cli.write_text(CLI)
         (cli.parent / 'mode').write_text(mode)
+        # The isolated browser image is already present. Never let the
+        # synthetic role reach Docker or the network.
+        docker = cli.parent / 'docker'
+        docker.write_text('#!/bin/sh\n[ "$1" = image ] && [ "$2" = inspect ]\n')
+        docker.chmod(0o755)
         values = defaults | customer | {
             'openclaw_gateway_profile': 'customer',
             'openclaw_gateway_user': os.environ['USER'], 'openclaw_gateway_home': str(root),
@@ -73,7 +78,8 @@ class ConfigCandidate(unittest.TestCase):
             'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'recommended-setup'}}]}]))
         result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
-            env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
+            env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent),
+                     PATH=str(cli.parent) + os.pathsep + os.environ['PATH']))
         calls = (cli.parent / 'calls.log').read_text().splitlines() if (cli.parent / 'calls.log').exists() else []
         leftovers = [p for p in Path(tempfile.gettempdir()).glob('openclaw-config-candidate-*') if p.stat().st_uid == os.getuid()]
         return result, json.loads(config.read_text()), calls, leftovers
