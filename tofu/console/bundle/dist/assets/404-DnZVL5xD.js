@@ -1,0 +1,1 @@
+import{g as e}from"./index-DkBewk5D.js";var t=e;export{t as component};

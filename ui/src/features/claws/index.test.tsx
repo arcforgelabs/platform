@@ -47,8 +47,18 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('heading', { name: 'studio-box' }))
       .toBeVisible()
-    await expect.element(s.getByText('Local', { exact: true })).toBeVisible()
-    await expect.element(s.getByText('Cloud', { exact: true })).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Local agent' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Cloud agent' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Paired' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Online', exact: true }))
+      .toBeVisible()
     await s.getByRole('tab', { name: 'List' }).click()
     await expect
       .element(
@@ -57,8 +67,12 @@ describe('Agents page', () => {
           .getByRole('heading', { name: 'studio-box' })
       )
       .toBeVisible()
-    await expect.element(s.getByText('Local', { exact: true })).toBeVisible()
-    await expect.element(s.getByText('Cloud', { exact: true })).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Local agent' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Cloud agent' }))
+      .toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Open in browser' }))
       .not.toBeInTheDocument()
@@ -81,6 +95,72 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('button', { name: 'Get a pairing code' }))
       .toBeVisible()
+  })
+
+  it('shows the complete URL and confirms a real clipboard result', async () => {
+    const url = 'https://acme.example.test/agent?view=chat'
+    const write = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Clipboard unavailable'))
+    const s = await renderRoute('/agents', { claws: [{ ...claws[0], url }] })
+    const copy = s.getByRole('button', { name: 'Copy URL for Acme assistant' })
+    await expect
+      .element(s.getByText(url, { exact: true }))
+      .not.toBeInTheDocument()
+    await copy.hover()
+    await expect.element(s.getByRole('tooltip')).toHaveTextContent(url)
+    await copy.click()
+    expect(write).toHaveBeenLastCalledWith(url)
+    await expect.element(s.getByRole('status')).toHaveTextContent('Link copied')
+    await expect.element(s.getByRole('status')).toBeEmptyDOMElement()
+    await copy.click()
+    await expect
+      .element(s.getByRole('status'))
+      .toHaveTextContent('Could not copy link')
+  })
+
+  it('exposes health and backup details to keyboard users', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(
+          url === '/api/backups'
+            ? [
+                {
+                  claw: 'acme',
+                  state: 'off',
+                  points: [{ at: new Date().toISOString() }],
+                },
+              ]
+            : []
+        )
+      )
+    )
+    const s = await renderRoute('/agents', {
+      claws: [
+        {
+          ...claws[0],
+          status: 'offline',
+          version: '2026.12.3',
+          checks: [{ at: '2026-12-12T00:00:00Z', state: 'ok' }],
+        },
+      ],
+    })
+    await expect
+      .element(s.getByRole('button', { name: 'Offline. Version 2026.12.3' }))
+      .toBeVisible()
+    const backup = s.getByRole('button', {
+      name: 'Scheduled backups off. Last backup just now',
+    })
+    await expect.element(backup).toBeVisible()
+    await s.getByRole('searchbox').click()
+    for (let i = 0; i < 24 && document.activeElement !== backup.element(); i++)
+      await userEvent.tab()
+    await expect.element(backup).toHaveFocus()
+    await expect
+      .element(s.getByRole('tooltip'))
+      .toHaveTextContent('Last backup just now')
   })
 
   it('uses an account-scoped browser launch only for a ready Local agent', async () => {
@@ -150,12 +230,16 @@ describe('Agents page', () => {
     expect(typeof expiry).toBe('function')
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
     if (typeof expiry === 'function') expiry()
-    await expect.element(page.getByText('Remote unavailable')).toBeVisible()
+    await expect
+      .element(page.getByRole('button', { name: 'Remote unavailable' }))
+      .toBeVisible()
     await expect
       .element(page.getByRole('link', { name: 'Open in browser' }))
       .not.toBeInTheDocument()
     await page.getByRole('button', { name: 'Offline 1' }).click()
-    await expect.element(page.getByText('Remote unavailable')).toBeVisible()
+    await expect
+      .element(page.getByRole('button', { name: 'Remote unavailable' }))
+      .toBeVisible()
   })
 
   it('reveals only the hovered card’s Open label in Cards and List', async () => {
@@ -177,7 +261,9 @@ describe('Agents page', () => {
 
         await s.getByRole('searchbox').hover()
         await expect.element(label).toHaveStyle({ opacity: '0' })
-        await s.getByText(new URL(agent.url).host, { exact: false }).hover()
+        await s
+          .getByRole('button', { name: `Copy URL for ${agent.label}` })
+          .hover()
         await expect.element(label).toHaveStyle({ opacity: '1' })
         await expect
           .poll(() => {
@@ -678,7 +764,7 @@ describe('Agents page', () => {
       })
       if (initial === 'archived') {
         await expect
-          .element(s.getByText('Archived', { exact: true }))
+          .element(s.getByRole('button', { name: 'Archived', exact: true }))
           .toBeVisible()
         await expect
           .element(s.getByRole('link', { name: 'Open Acme assistant' }))
@@ -704,7 +790,12 @@ describe('Agents page', () => {
         return
       }
       await expect
-        .element(s.getByText(`${verb.slice(0, -1)}ing`, { exact: true }))
+        .element(
+          s.getByRole('button', {
+            name: `${verb.slice(0, -1)}ing`,
+            exact: true,
+          })
+        )
         .toBeVisible()
     }
   )
