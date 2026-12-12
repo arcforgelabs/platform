@@ -118,12 +118,12 @@ config=$(jq -cn --arg version "$version" --arg appId "$app_id" --arg track "$tra
         desktopTemplate: "target/arcforge/openclaw-hidden.desktop",
         depends: ["gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad",
                   "at-spi2-core", "dbus", "libglib2.0-bin", "gnome-keyring", "python3", "python3-gi"],
-        files: {
+        files: ({
           "/usr/share/applications/openclaw-arcforge-desktop.desktop": "target/arcforge/openclaw.desktop",
           "/usr/share/doc/arc-forge-openclaw/LICENSE": "../../../LICENSE"
         } + (if $track == "wsl" then {
           "/usr/bin/openclaw-arcforge-wsl": "target/arcforge/openclaw-arcforge-wsl"
-        } else {} end)
+        } else {} end))
       }
     }
   }

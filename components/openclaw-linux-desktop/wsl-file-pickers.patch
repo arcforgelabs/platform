@@ -1036,10 +1036,10 @@ index 000000000..1ff8871f7
 +}
 diff --git a/apps/linux/ui/wsl-file-input.js b/apps/linux/ui/wsl-file-input.js
 new file mode 100644
-index 000000000..2a56eaaba
+index 000000000..adbd5677b
 --- /dev/null
 +++ b/apps/linux/ui/wsl-file-input.js
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,65 @@
 +// WebKitGTK omits directory mode and extension-only filters from its native signal.
 +(() => {
 +  if (globalThis.openclawWslFileInputInstalled) return;
@@ -1053,70 +1053,93 @@ index 000000000..2a56eaaba
 +  const inputFor = (event) => event.composedPath().find((node) =>
 +    node instanceof HTMLInputElement && node.type === "file" && !node.disabled
 +  );
-+  const announce = (input) => {
-+    const activation = ++sequence;
-+    send({
-+      event: "picker",
-+      activation,
-+      directory: input.hasAttribute("webkitdirectory"),
-+      multiple: input.multiple,
-+      accept: input.accept.slice(0, 2048),
-+    });
++  const metadata = (input) => ({
++    directory: input.hasAttribute("webkitdirectory"),
++    multiple: input.multiple,
++    accept: input.accept.slice(0, 2048),
++  });
++  const announce = (options, activation = ++sequence) => {
++    send({ event: "picker", activation, ...options });
 +    setTimeout(() => clear(activation), 0);
 +    return activation;
 +  };
 +  window.addEventListener("pagehide", () => send({ event: "closed" }));
-+  // At the end of bubbling, nested clicks have already triggered their own
-+  // default action. Post before WebKit runs this click's default action.
++  const clicks = new WeakMap();
 +  window.addEventListener("click", (event) => {
 +    const input = inputFor(event);
-+    if (input && !event.defaultPrevented && (event.isTrusted || navigator.userActivation?.isActive)) {
-+      announce(input);
-+    }
++    if (!input || !(event.isTrusted || navigator.userActivation?.isActive)) return;
++    const activation = ++sequence;
++    clicks.set(event, { input, activation });
++    const onInput = (atTarget) => {
++      if (atTarget !== event) return;
++      input.removeEventListener("click", onInput);
++      if (!event.defaultPrevented) announce(metadata(input), activation);
++    };
++    // Observe the target even if its handler stops the event from bubbling.
++    input.addEventListener("click", onInput);
++    setTimeout(() => input.removeEventListener("click", onInput), 0);
++  }, true);
++  window.addEventListener("click", (event) => {
++    // Refresh after any nested dispatch from ancestor listeners.
++    const click = clicks.get(event);
++    if (!click) return;
++    if (event.defaultPrevented) clear(click.activation);
++    else announce(metadata(click.input), click.activation);
 +  });
-+  const showActivations = new WeakMap();
++  let explicitActivation;
 +  window.addEventListener("openclaw-wsl-show-picker", (event) => {
-+    const input = inputFor(event);
-+    if (input && navigator.userActivation?.isActive) {
-+      showActivations.set(input, announce(input));
-+    }
++    if (!navigator.userActivation?.isActive || typeof event.detail !== "string"
++        || event.detail.length > 4096) return;
++    try {
++      const options = JSON.parse(event.detail);
++      if (typeof options.directory === "boolean" && typeof options.multiple === "boolean"
++          && typeof options.accept === "string") {
++        explicitActivation = announce({
++          directory: options.directory, multiple: options.multiple, accept: options.accept.slice(0, 2048),
++        });
++      }
++    } catch {}
 +  });
-+  window.addEventListener("openclaw-wsl-show-picker-done", (event) => {
-+    const input = inputFor(event);
-+    if (input && showActivations.has(input)) {
-+      clear(showActivations.get(input));
-+      showActivations.delete(input);
-+    }
++  window.addEventListener("openclaw-wsl-show-picker-done", () => {
++    if (explicitActivation !== undefined) clear(explicitActivation);
++    explicitActivation = undefined;
 +  });
 +})();
 diff --git a/apps/linux/ui/wsl-show-picker.js b/apps/linux/ui/wsl-show-picker.js
 new file mode 100644
-index 000000000..9b4768a88
+index 000000000..a7706369c
 --- /dev/null
 +++ b/apps/linux/ui/wsl-show-picker.js
-@@ -0,0 +1,25 @@
-+// showPicker() has no click event. Forward only the input element around
-+// the original WebKit call. WebKit still decides whether to allow a chooser.
+@@ -0,0 +1,32 @@
++// showPicker() has no click event. WebKit still decides if it is allowed.
 +(() => {
-+  const prototype = HTMLInputElement.prototype;
-+  const descriptor = Object.getOwnPropertyDescriptor(prototype, "showPicker");
-+  const original = descriptor?.value;
-+  if (typeof original !== "function" || original.name === "openclawWslShowPicker") return;
-+  const signal = (input, name) => input.dispatchEvent(
-+    new Event(name, { bubbles: true, composed: true }),
-+  );
-+  Object.defineProperty(prototype, "showPicker", {
-+    ...descriptor,
-+    value: function openclawWslShowPicker(...args) {
-+      if (!(this instanceof HTMLInputElement) || this.type !== "file") {
-+        return Reflect.apply(original, this, args);
-+      }
-+      signal(this, "openclaw-wsl-show-picker");
-+      try {
-+        return Reflect.apply(original, this, args);
-+      } finally {
-+        signal(this, "openclaw-wsl-show-picker-done");
-+      }
-+    },
-+  });
++  const wrap = (prototype, name, detachedOnly) => {
++    const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
++    const original = descriptor?.value;
++    if (typeof original !== "function" || original.name === "openclawWslPicker") return;
++    Object.defineProperty(prototype, name, {
++      ...descriptor,
++      value: function openclawWslPicker(...args) {
++        if (!(this instanceof HTMLInputElement) || this.type !== "file"
++            || (detachedOnly && this.isConnected)) {
++          return Reflect.apply(original, this, args);
++        }
++        // A detached input has no ancestors. Send only its dialog options
++        // through the window, never the object, a filename, or a local path.
++        const detail = JSON.stringify({
++          directory: this.hasAttribute("webkitdirectory"),
++          multiple: this.multiple,
++          accept: this.accept.slice(0, 2048),
++        });
++        window.dispatchEvent(new CustomEvent("openclaw-wsl-show-picker", { detail }));
++        try {
++          return Reflect.apply(original, this, args);
++        } finally {
++          window.dispatchEvent(new Event("openclaw-wsl-show-picker-done"));
++        }
++      },
++    });
++  };
++  wrap(HTMLInputElement.prototype, "showPicker", false);
++  wrap(HTMLElement.prototype, "click", true);
 +})();
