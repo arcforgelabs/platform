@@ -10,6 +10,7 @@ import secrets
 import stat
 import time
 from urllib.parse import parse_qs, urlsplit
+from typing import NamedTuple
 
 
 BOX = "cw42km"
@@ -27,6 +28,16 @@ CLIENT = "openbao-support-ssh-approval"
 OIDC = "auth/oidc-support-ssh/oidc"
 STAFF_ISSUER = "prod-staff-keycloak.tail652898.ts.net:8443"
 APPROVER_POLICY = "reef-support-approver"
+
+
+class ApprovalScope(NamedTuple):
+    client: str
+    oidc: str
+    role: str
+    policy: str
+
+
+REEF_SCOPE = ApprovalScope(CLIENT, OIDC, "support-ssh-approver", APPROVER_POLICY)
 
 
 def require(condition, error):
@@ -59,7 +70,7 @@ def private_read(path):
     return data
 
 
-def make_api(address):
+def make_api(address, *, scope=REEF_SCOPE):
     match = API_HOST.fullmatch(address)
     require(match, "Reef approval needs a reviewed OpenBao voter")
     host = match[1]
@@ -73,7 +84,7 @@ def make_api(address):
             connection.request(method, "/v1/" + path, None if body is None else encode(body), headers)
             response = connection.getresponse()
             expected = 204 if method == "DELETE" or path == "auth/token/revoke-self" else 200
-            expected_poll = path == f"{OIDC}/poll" and response.status == 400
+            expected_poll = path == f"{scope.oidc}/poll" and response.status == 400
             require(response.status == expected or expected_poll, "OpenBao refused the Reef approval operation")
             raw = response.read(32769)
             require(len(raw) <= 32768, "OpenBao approval response exceeds limit")
@@ -118,11 +129,11 @@ def job_request(receipt, source, journal, plan_id, expires_at, nonce):
     return dict(data, request_sha256=hashlib.sha256(encode(dict(data, nonce=nonce))).hexdigest())
 
 
-def authorize_staff(api, address, entity, request, accessor, deliver, *, now, sleep):
+def authorize_staff(api, address, entity, request, accessor, deliver, *, now, sleep, scope=REEF_SCOPE):
     nonce = secrets.token_hex(32)
-    redirect = f"{address}/v1/{OIDC}/callback"
-    session = api("POST", f"{OIDC}/auth_url", None,
-                  {"role": "support-ssh-approver", "redirect_uri": redirect, "client_nonce": nonce})["data"]
+    redirect = f"{address}/v1/{scope.oidc}/callback"
+    session = api("POST", f"{scope.oidc}/auth_url", None,
+                  {"role": scope.role, "redirect_uri": redirect, "client_nonce": nonce})["data"]
     link = session["auth_url"]
     require(isinstance(link, str) and len(link) <= 4096 and not any(ord(char) < 32 for char in link),
             "Invalid Staff sign-in URL")
@@ -130,7 +141,7 @@ def authorize_staff(api, address, entity, request, accessor, deliver, *, now, sl
     params = parse_qs(url.query, max_num_fields=32)
     require(url.scheme == "https" and url.netloc == STAFF_ISSUER and not url.fragment
             and url.path == "/realms/staff/protocol/openid-connect/auth"
-            and params.get("client_id") == [CLIENT] and params.get("redirect_uri") == [redirect]
+            and params.get("client_id") == [scope.client] and params.get("redirect_uri") == [redirect]
             and params.get("max_age") == ["1"] and params.get("response_type") == ["code"],
             "Staff sign-in is not the exact fresh-authentication flow")
     state, = params["state"]
@@ -147,7 +158,7 @@ def authorize_staff(api, address, entity, request, accessor, deliver, *, now, sl
     while now() < expires:
         sleep(min(interval, max(0, expires - now())))
         require(now() < expires, "Reef approval request expired")
-        response = api("POST", f"{OIDC}/poll", None, {"state": state, "client_nonce": nonce})
+        response = api("POST", f"{scope.oidc}/poll", None, {"state": state, "client_nonce": nonce})
         if response.get("errors") == ["authorization_pending"]:
             continue
         if response.get("errors") == ["slow_down"]:
@@ -157,8 +168,8 @@ def authorize_staff(api, address, entity, request, accessor, deliver, *, now, sl
         staff_token = require_match(ACCESSOR, auth["client_token"], "Staff approval token")
         try:
             lease = auth["lease_duration"]
-            require(auth["entity_id"] == entity and auth["policies"] == [APPROVER_POLICY]
-                    and auth["token_policies"] == [APPROVER_POLICY] and not auth.get("identity_policies")
+            require(auth["entity_id"] == entity and auth["policies"] == [scope.policy]
+                    and auth["token_policies"] == [scope.policy] and not auth.get("identity_policies")
                     and type(lease) is int and 0 < lease <= 300 and now() < expires,
                     "Wrong Staff identity or policy for Reef")
             approved = api("POST", "sys/control-group/authorize", staff_token, {"accessor": accessor})["data"]
@@ -169,8 +180,9 @@ def authorize_staff(api, address, entity, request, accessor, deliver, *, now, sl
     raise ValueError("Reef approval request expired")
 
 
-def wait_for_approval(api, requester, entity, request, authorize, *, now=time.time):
-    path = f"reef-support/data/jobs/{BOX}/{request['request_sha256']}"
+def wait_for_approval(api, requester, entity, request, authorize, *, now=time.time,
+                      path_prefix=f"reef-support/data/jobs/{BOX}"):
+    path = f"{path_prefix}/{request['request_sha256']}"
     metadata_path = path.replace("/data/", "/metadata/", 1)
     expires = request["expires_at"]
     api("POST", path, requester, {"options": {"cas": 0}, "data": request})

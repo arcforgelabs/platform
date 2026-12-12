@@ -1,0 +1,9 @@
+# Copy as runner-canary-r2_override.tf only in the fresh pilot checkout.
+# The canary retains its separate encrypted state. It runs no backup jobs.
+resource "cloudflare_r2_bucket" "backups" {
+  count = 0
+}
+
+output "backup_bucket" {
+  value = null
+}

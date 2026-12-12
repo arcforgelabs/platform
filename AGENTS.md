@@ -23,8 +23,8 @@ Keep this file for repo-wide rules. Put procedure in its owning guide or skill, 
 
 ## Platform safeguards
 
-- Production is defined in this repo. A merge does not deploy. An operator cuts a deploy from reviewed main source for a named target, with a [journal](docs/tracking.md), through the admitted gateway route.
-- Privileged provider writes run only from `prod-forge-gateway`, through `platform-tofu` or the installed mint scripts. Do not hand-build a box or change a live setting outside its owner.
+- Production is defined in this repo. A merge does not deploy. An operator cuts a deploy from reviewed main source for a named target, with a [journal](docs/tracking.md), through the admitted route.
+- Privileged provider writes normally run from `prod-forge-gateway`, through `platform-tofu` or the installed mint scripts. The [one-box runner canary](scripts/runner-canary/README.md#production-admission) may use its separate writer only after its exact Deploy record and hardware approval have been verified. Do not hand-build a box or change a live setting outside its owner.
 - Read [gateway access](docs/gateway-access.md) before planning a gateway step. Use only the installed commands admitted for the operator and target. There is no root shell or sudo password. Never ask for one. If the admitted route lacks a capability, make the change in code and take it through review and the normal deploy route.
 - `arc-operator` is certificate-only and has a separate command allowlist and device-pickup route. Read the gateway guide and [operator acceptance runbook](docs/gateway-operator-route-acceptance.md) before use. Do not use a general shell or another person’s runtime, and do not log raw approval links. Reconcile active jobs before an explicit inventory revoke.
 - The route itself asks for its human step (YubiKey approval or PIN, Bitwarden unlock, or a console click) and gives a link. Send that link privately to the designated approver; never ask for a typed line.
