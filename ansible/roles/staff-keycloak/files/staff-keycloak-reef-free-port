@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+operation="${1:-free}"
+case "$operation" in free|verify) ;; *) exit 2 ;; esac
+if [ "$operation" = free ]; then
+    listeners="$(/usr/bin/ss -H -ltn 'sport = :8445')"
+    [ -z "$listeners" ] || exit 1
+fi
+
+/usr/bin/tailscale serve status --json | /usr/bin/jq -e --arg operation "$operation" '
+    def reefport: endswith(":8445");
+    if type != "object" then false else
+        [.]+[(.Foreground // {})[]]
+        | all(.[]; ((.AllowFunnel // {}) | keys | all(reefport | not)))
+          and (map(select((.TCP["8445"] != null) or ((.Web // {}) | keys | any(reefport)))) as $owners
+               | if $operation == "free" then ($owners | length) == 0 else
+                    ($owners | length) == 1 and $owners[0].TCP["8445"].HTTPS == true
+                    and ($owners[0].Web | to_entries | map(select(.key | reefport))) == [{
+                        key: "prod-staff-keycloak.tail652898.ts.net:8445",
+                        value: {Handlers: {"/": {Proxy: "http://127.0.0.1:18445"}}}
+                    }]
+                 end)
+    end
+' >/dev/null

@@ -16,6 +16,13 @@
     // MAIN only: peer nDpAcr3vbF11CNTRL, independently resolved 7 Dec 2026.
     // A replacement/rejoin needs a reviewed binding update, never tag:openbao.
     "openbao-recovery2059-main": "100.120.55.81/32",
+    // Only these five production voters can reach the Reef OIDC listener.
+    "reef-oidc-voter-1": "100.120.55.81/32",
+    "reef-oidc-voter-2": "100.99.119.40/32",
+    "reef-oidc-voter-3": "100.111.32.94/32",
+    "reef-oidc-voter-4": "100.76.221.89/32",
+    "reef-oidc-voter-5": "100.92.93.109/32",
+    "reef-oidc-staff-listener": "100.125.65.33/32",
   },
 
   "tagOwners": {
@@ -214,6 +221,13 @@
       "src": ["tag:gateway"],
       "dst": ["tag:staff-keycloak"],
       "ip": ["tcp:22", "tcp:8443"],
+    },
+    {
+      // The Staff host exposes only the reviewed discovery, signing keys,
+      // and code exchange at this separate listener.
+      "src": ["reef-oidc-voter-1", "reef-oidc-voter-2", "reef-oidc-voter-3", "reef-oidc-voter-4", "reef-oidc-voter-5"],
+      "dst": ["reef-oidc-staff-listener"],
+      "ip": ["tcp:8445"],
     },
     {
       // OpenBao API and web page for operators (sign-in through the staff
@@ -536,13 +550,38 @@
       "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
     },
     {
+      "src": "reef-oidc-voter-1",
+      "accept": ["reef-oidc-staff-listener:8445"],
+      "deny": ["reef-oidc-staff-listener:22", "reef-oidc-staff-listener:8443", "reef-oidc-staff-listener:9000"],
+    },
+    {
+      "src": "reef-oidc-voter-2",
+      "accept": ["reef-oidc-staff-listener:8445"],
+      "deny": ["reef-oidc-staff-listener:22", "reef-oidc-staff-listener:8443", "reef-oidc-staff-listener:9000"],
+    },
+    {
+      "src": "reef-oidc-voter-3",
+      "accept": ["reef-oidc-staff-listener:8445"],
+      "deny": ["reef-oidc-staff-listener:22", "reef-oidc-staff-listener:8443", "reef-oidc-staff-listener:9000"],
+    },
+    {
+      "src": "reef-oidc-voter-4",
+      "accept": ["reef-oidc-staff-listener:8445"],
+      "deny": ["reef-oidc-staff-listener:22", "reef-oidc-staff-listener:8443", "reef-oidc-staff-listener:9000"],
+    },
+    {
+      "src": "reef-oidc-voter-5",
+      "accept": ["reef-oidc-staff-listener:8445"],
+      "deny": ["reef-oidc-staff-listener:22", "reef-oidc-staff-listener:8443", "reef-oidc-staff-listener:9000"],
+    },
+    {
       "src": "tag:customer",
       "deny": ["tag:openbao:8200", "tag:openbao:8201", "tag:openbao:22"],
     },
     {
       "src": "tag:openbao-drill",
       "accept": ["tag:openbao-unseal:8200"],
-      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-unseal:8201", "tag:gateway:22", "tag:gateway:2222"],
+      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-unseal:8201", "tag:gateway:22", "tag:gateway:2222", "reef-oidc-staff-listener:8445"],
     },
     {
       "src": "tag:openbao",

@@ -23,4 +23,17 @@ table inet openbao_guard {
     reject
   }
 {% endif %}
+{% if openbao_reef_backchannel_enabled | bool %}
+  # Change only OpenBao's own connections to the existing Staff issuer. The
+  # separate destination port has no admin endpoint. Tailnet policy still
+  # denies the original port to voters if this route or its listener is down.
+  chain reef_staff_backchannel {
+    type nat hook output priority dstnat; policy accept;
+    oifname "tailscale0" meta skuid "openbao" ip daddr 100.125.65.33 tcp dport 8443 dnat ip to 100.125.65.33:8445
+  }
+  chain reef_staff_backchannel_guard {
+    type filter hook output priority filter; policy accept;
+    oifname "tailscale0" ip daddr 100.125.65.33 tcp dport 8445 meta skuid != "openbao" reject with tcp reset
+  }
+{% endif %}
 }

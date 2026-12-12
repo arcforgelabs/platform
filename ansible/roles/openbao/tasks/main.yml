@@ -181,6 +181,26 @@
     mode: "0644"
   when: inventory_hostname == 'prod-forge-openbao-drill'
 
+- name: Verify the fixed Staff destination for the Reef sign-in connection
+  when: openbao_reef_backchannel_enabled | bool
+  block:
+    - name: Require a reviewed production voter for the Reef link
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname in (openbao_raft_peers | default([]))
+          - inventory_hostname is match('^prod-forge-openbao(-[2-5])?$')
+    - name: Resolve the Staff issuer IPv4 address on this voter
+      ansible.builtin.command:
+        argv: [getent, ahostsv4, prod-staff-keycloak.tail652898.ts.net]
+      register: openbao_reef_staff_dns
+      changed_when: false
+      check_mode: false
+    - name: Stop if the Staff destination changed
+      ansible.builtin.assert:
+        that:
+          - openbao_reef_staff_dns.stdout_lines | length > 0
+          - openbao_reef_staff_dns.stdout_lines | map('split') | map('first') | unique | list == ['100.125.65.33']
+
 - name: Guard the OpenBao ports on every interface except the tailnet
   ansible.builtin.template:
     src: openbao-guard.nft.j2

@@ -7,6 +7,9 @@
 - name: Email theme
   ansible.builtin.import_tasks: theme.yml
 
+- name: Manage the private Reef OIDC listener
+  ansible.builtin.import_tasks: reef-backchannel.yml
+
 # libpcsclite1 is the one library age-plugin-yubikey loads, even to encrypt.
 - name: Upload packages
   ansible.builtin.apt:
