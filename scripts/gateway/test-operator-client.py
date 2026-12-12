@@ -26,12 +26,12 @@ pickup = load("pickup", ROOT / "ansible/roles/gateway-runner/files/platform-devi
 forced = load("forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
 
 
-def sudo_rows(account):
+def sudo_rows(account, **variables):
     """The sudo rows the role writes for one operator account."""
     import jinja2
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / "ansible/roles/gateway-runner/templates")))
     text = env.get_template("openclaw-operator-sudoers.j2").render(
-        ansible_managed="fixture", platform_cert_operator={"account": account})
+        ansible_managed="fixture", platform_cert_operator={"account": account}, **variables)
     return [line for line in text.splitlines() if " ALL=(root) " in line]
 
 
@@ -73,8 +73,9 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(forced.owner_go(rows))
         self.assertIsNone(forced.gate(wire, rows))
         for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
-            self.assertEqual(any("^local-pilot-handoff " in row for row in sudo_rows(account)),
-                             account == "arc-operator")
+            self.assertFalse(any("^local-pilot-handoff " in row for row in sudo_rows(account)))
+            enabled = sudo_rows(account, platform_local_pilot_operator_enabled=True)
+            self.assertEqual(any("^local-pilot-handoff " in row for row in enabled), account == "arc-operator")
         for form in (wire, "admit " + wire, "sitting - - | " + wire):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, {"machine_identity": "prod-arc-haven"})
@@ -102,7 +103,9 @@ class IntegrationTests(unittest.TestCase):
             for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
                 self.assertEqual(forced.admitted(rows, account), account == "arc-operator")
                 self.assertEqual(forced.admitted(forced.commands(sitting), account), account == "arc-operator")
-                self.assertEqual(any("local-pilot-plan|local-pilot-apply" in row for row in sudo_rows(account)),
+                self.assertFalse(any("local-pilot-plan|local-pilot-apply" in row for row in sudo_rows(account)))
+                enabled = sudo_rows(account, platform_local_pilot_operator_enabled=True)
+                self.assertEqual(any("local-pilot-plan|local-pilot-apply" in row for row in enabled),
                                  account == "arc-operator")
             for data in (packed, b"null"):
                 with patch.object(client, "request") as send:

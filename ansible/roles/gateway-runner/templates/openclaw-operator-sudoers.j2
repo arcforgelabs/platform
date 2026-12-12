@@ -23,10 +23,12 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^keycl
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host|grafana) [0-9a-f]{40}$
 # #1534: fixed own-state SSH-only activation, exact 0/1 counts, never generic tofu.
 {% if platform_cert_operator.account == 'arc-operator' %}
+{% if platform_local_pilot_operator_enabled | default(false) is sameas true %}
 # The exact Local pilot handoff is Arc/Haven only.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^local-pilot-handoff [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} [0-9a-f]{40}$
 # Local pilot staging is Arc/Haven only.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (local-pilot-plan|local-pilot-apply)$
+{% endif %}
 # Fixed key-date labels only. Owner consumes the exact hardware wire for writes.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^grafana-key-dates(-reconcile)? [0-9a-f]{40}$
 # Fixed stock bwrap profile repair; no caller path, profile or flags.
