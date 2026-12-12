@@ -227,6 +227,9 @@
     }
   },
   "contracts": {
+    "gatewayMethodDispatch": [
+      "authenticated-request"
+    ],
     "tools": [
       "arcforge_support_ticket"
     ]
@@ -238,5 +241,8 @@
         "messaging"
       ]
     }
+  },
+  "controlUi": {
+    "entry": "dist/control-ui/12239bcda4b6b8401877cc8d7132aec4603c36ca353e73de9eb63bd046bd660a/index.js"
   }
 }

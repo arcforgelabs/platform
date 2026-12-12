@@ -43,9 +43,12 @@ function shim(p: TestPools) {
     // Tests that run a whole migration file with exec().
     exec: async () => ({ count: 0, duration: 0 }),
     resetTestData: () => p.reset(),
+    // Explicit DDL for fixtures that exercise a previous schema version.
+    alterTestSchema: (sql: string) => p.pg.exec(sql),
   } satisfies ConsoleDb & {
     exec(): Promise<unknown>
     resetTestData(): Promise<void>
+    alterTestSchema(sql: string): Promise<unknown>
   }
   pools.set(db, p)
   return db

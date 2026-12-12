@@ -133,4 +133,13 @@ ALTER TABLE local_gateways ADD COLUMN tunnel_seen_at BIGINT;
 ALTER TABLE local_gateways ADD COLUMN remote_seen_at BIGINT;
 `,
   },
+  {
+    version: 5,
+    d1: ['0029'],
+    sql: `
+ALTER TABLE support_messages ADD COLUMN origin_session_key TEXT;
+ALTER TABLE support_messages ADD COLUMN origin_session_id TEXT;
+ALTER TABLE support_messages ADD COLUMN origin_session_revision TEXT;
+`,
+  },
 ]
