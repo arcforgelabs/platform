@@ -3858,12 +3858,32 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
     gid, box = req["grant_id"], req["box"]
     if not UUID.fullmatch(gid) or not BOX_ID.fullmatch(box):
         raise Refused("invalid grant selector")
+    grant_path = f"config/fixed-grants/{gid}.json"
+
+    def read_grant(raw):
+        try:
+            result = json.loads(raw)
+        except (ValueError, TypeError):
+            raise Refused("missing or invalid reviewed grant") from None
+        if not isinstance(result, dict):
+            raise Refused("missing or invalid reviewed grant")
+        return result
+
+    if deps["main"]() != sha or os.path.exists(deps["halt"]):
+        raise Refused("main moved or runner halted")
+    installed_grant = read_grant((Path(dest) / grant_path).read_bytes())
+    main_grant = read_grant(blob_at(deps["gh"], grant_path, sha))
+    if (installed_grant.get("write_owner", "prod-forge-gateway") != "prod-forge-gateway"
+            or main_grant.get("write_owner", "prod-forge-gateway") != "prod-forge-gateway"):
+        raise Refused("grant is assigned outside the gateway")
+    installed_binding = json.dumps(installed_grant, sort_keys=True)
+    if installed_binding != json.dumps(main_grant, sort_keys=True):
+        raise Refused("installed grant differs from reviewed main")
+
     def reviewed(_):
         if deps["main"]() != sha or os.path.exists(deps["halt"]):
             raise Refused("main moved or runner halted")
-        grant = json.loads((Path(dest) / "config" / "fixed-grants" / (gid + ".json")).read_text())
-        if grant.get("write_owner", "prod-forge-gateway") != "prod-forge-gateway":
-            raise Refused("grant is assigned outside the gateway")
+        grant = installed_grant
         if type(grant["deploy"]) is not int or grant["deploy"] < 1:
             raise Refused("invalid grant journal")
         issue = deps["gh"]("GET", f"/repos/{TRACKER}/issues/{grant['deploy']}")
@@ -3917,6 +3937,9 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
         # Check here as well so that wait cannot age an admitted claim into a write.
         check = guard if command == "apply" else contextlib.nullcontext
         with check():
+            if (command == "apply" and selected_stack == stack
+                    and (deps["main"]() != sha or os.path.exists(deps["halt"]))):
+                raise Refused("main moved or runner halted")
             return deps["tofu"](tree, selected_stack, command, *args, **kwargs)
 
     def prepare(account, slot, rendered):
@@ -3938,10 +3961,10 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
     def list_current():
         with deps["console_lock"]():
             current_sha = deps["main"]()
+            latest = read_grant(blob_at(deps["gh"], grant_path, current_sha))
+            if json.dumps(latest, sort_keys=True) != installed_binding:
+                raise Refused("grant changed while waiting for console lock")
             with deps["checkout"](current_sha) as tree:
-                latest = Path(tree) / "config" / "fixed-grants" / (gid + ".json")
-                if json.loads(latest.read_text()) != grant:
-                    raise Refused("grant changed while waiting for console lock")
                 path = Path(tree) / CUSTOMERS / (grant["account"] + ".yaml")
                 if parse(path.read_text(), grant["account"]).get(box) != {
                         "grant": gid, "agent_name": grant["slots"][box]}:

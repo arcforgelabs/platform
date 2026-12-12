@@ -59,12 +59,23 @@ explicit value other than `prod-forge-gateway` before opening the deploy
 record, planning, reserving the slot or calling a provider. This applies
 to both the timer and the signed handoff path.
 
+The gateway compares the grant in its installed checkout against the
+grant fetched separately at the exact reviewed main commit. Either copy
+can refuse gateway ownership. Missing, invalid or different grant data
+stops the run. The reviewed grant does not replace files in the installed
+checkout.
+
 Before assigning a slot to an independent writer, verify this refusal on
 the installed gateway, reconcile any earlier attempt, and confirm no
 gateway write is in flight for that grant or slot. Keep the grant out of
 the gateway's timer inventory. The field only excludes the gateway.
 Independent writer admission and provider credentials require their own
 reviewed runtime configuration.
+
+Before rolling back to a gateway build that predates this check, stop new
+work on the independent writer, withdraw its write access, and reconcile
+any in-flight or uncertain effects. Keep gateway admission for the slot
+closed until that handoff is verified.
 
 For a selected pair, inspect `systemctl status platform-fixed-grant@UUID-BOX.timer`
 for the next attempt and `journalctl -u platform-fixed-grant@UUID-BOX.service`
