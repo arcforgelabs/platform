@@ -22,6 +22,13 @@ REEF_SOURCE_DIGEST = "b8f860c6b4e66f1f3227b69faa2131f3d54be5f458d3a0a506ed05693c
 REEF_SOURCE = "c10753b1919d4a99f18fcc6821a3771f038c6a01"
 # The same package from 6f03714d only changes tofu/customers/README.md.
 REEF_APPLY_SOURCE_DIGEST = "b0d0c997815354c2a74549f7e35d4b9cdb4424639e8d9346d3cb77fb94048e40"
+REEF_APPLY_SOURCE_DIGESTS = (
+    REEF_APPLY_SOURCE_DIGEST,
+    # a6111a70: the shared backend, provider lock, Reef inventory and SSH
+    # support configuration are unchanged. The canary inputs default off
+    # and its separate backend and overrides are not used by this job.
+    "4409462e48126663d3ced8e4d54acaad77b597262e11930e4bf9c24348d18278",
+)
 REEF_PATHS = ("customers", "tofu/customers", "tofu/modules")
 APPROVAL_LIMIT = 4096
 APPLY_ATTEMPT = "apply-attempt.json"
@@ -427,10 +434,10 @@ if __name__ == "__main__":
             sys.exit(0 if source_digest(Path(args[1])) == REEF_SOURCE_DIGEST else 1)
         if len(args) == 2 and args[0] == "--match-state-source":
             digest = source_digest(Path(args[1]))
-            sys.exit(0 if digest in (REEF_SOURCE_DIGEST, REEF_APPLY_SOURCE_DIGEST) else 1)
+            sys.exit(0 if digest in (REEF_SOURCE_DIGEST, *REEF_APPLY_SOURCE_DIGESTS) else 1)
         if len(args) == 2 and args[0] == "--match-apply-source":
             digest = source_digest(Path(args[1]), scopes=REEF_PATHS)
-            sys.exit(0 if digest == REEF_APPLY_SOURCE_DIGEST else 1)
+            sys.exit(0 if digest in REEF_APPLY_SOURCE_DIGESTS else 1)
         if len(args) == 6 and args[0] == "--saved-evidence":
             saved_evidence(*args[1:])
             sys.exit(0)
