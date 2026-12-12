@@ -101,6 +101,15 @@ through the named systemd credentials. The service derives the workspace
 from the approved slot and keeps the database environment separate from
 the OpenTofu environment.
 
+Run `runner_client.py create` on Runner A and `runner_client.py reconcile`
+on Runner B. Each receives its own private `--config` with the approved
+grant, writer host, pinned SSH host key file, SSH identity and PostgreSQL
+service and password file paths. Postgres permits only A to claim the
+first create and only B to claim after the writer records the create exit
+and A's lease expires. A separate invocation can check a waiting claim.
+For an unknown result, inspect the private receipt and claim state before
+choosing the next action.
+
 Keep the unit stopped until the pilot deployment provisions the distinct
 writer and runner users, restricts SSH to the bridge, verifies the
 installed gateway exclusion, and admits the exact plan. The unit does

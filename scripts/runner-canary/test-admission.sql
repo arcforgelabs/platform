@@ -28,6 +28,13 @@ INSERT INTO runner_canary.admission (
 SELECT extract(epoch FROM expires_at)::bigint AS expiry FROM runner_canary.admission \gset
 SET canary_fixture.expiry = :'expiry';
 
+SET SESSION AUTHORIZATION canary_fixture_b;
+DO $$ BEGIN
+    IF runner_canary.claim('10000000-0000-0000-0000-000000000000') IS NOT NULL THEN
+        RAISE EXCEPTION 'Runner B acquired the first create claim';
+    END IF;
+END $$;
+
 SET SESSION AUTHORIZATION canary_fixture_a;
 DO $$ BEGIN
     IF runner_canary.claim('10000000-0000-0000-0000-000000000000') IS DISTINCT FROM 1 THEN

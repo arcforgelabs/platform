@@ -39,11 +39,12 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     UPDATE runner_canary.admission AS job
     SET holder = session_user, generation = generation + 1,
         lease_until = clock_timestamp() + interval '5 minutes'
-    WHERE job.grant_id = p_grant AND session_user IN (runner_a, runner_b)
+    WHERE job.grant_id = p_grant
+      AND ((session_user = runner_a AND intent_generation IS NULL)
+           OR (session_user = runner_b AND create_exited))
       AND clock_timestamp() >= starts_at
       AND (clock_timestamp() < expires_at OR intent_generation IS NOT NULL)
       AND completion_generation IS NULL
-      AND (intent_generation IS NULL OR create_exited)
       AND (lease_until IS NULL OR lease_until <= clock_timestamp())
     RETURNING generation;
 $$;
@@ -60,7 +61,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         UPDATE runner_canary.admission AS job
         SET intent_generation = p_generation
         WHERE job.grant_id = p_grant AND session_user = writer
-          AND holder = p_runner AND generation = p_generation AND lease_until > clock_timestamp()
+          AND holder = p_runner AND p_runner = runner_a AND generation = p_generation
+          AND lease_until > clock_timestamp()
           AND clock_timestamp() >= starts_at AND clock_timestamp() < expires_at
           AND account_id = p_account AND slot = p_slot AND plan_sha256 = p_plan_sha256
           AND effect_id = p_effect AND p_monthly_cents = monthly_quote_cents
@@ -99,7 +101,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
             completion_generation = p_generation
         WHERE job.grant_id = p_grant AND session_user = writer
           AND holder = p_runner AND generation = p_generation AND lease_until > clock_timestamp()
-          AND effect_id = p_effect AND create_exited
+          AND effect_id = p_effect AND p_runner = runner_b AND create_exited
           AND p_provider_id = p_state_provider_id AND p_provider_id > 0
           AND p_state_lineage = expected_state_lineage AND completion_generation IS NULL
         RETURNING 1
@@ -115,7 +117,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         SELECT FROM runner_canary.admission AS job
         WHERE job.grant_id = p_grant AND session_user = writer
           AND holder = p_runner AND generation = p_generation AND lease_until > clock_timestamp()
-          AND effect_id = p_effect AND create_exited AND completion_generation IS NULL
+          AND effect_id = p_effect AND p_runner = runner_b AND create_exited AND completion_generation IS NULL
     );
 $$;
 
