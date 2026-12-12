@@ -3960,18 +3960,21 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
             raise Refused("grant plan not empty after apply")
     def list_current():
         with deps["console_lock"]():
-            current_sha = deps["main"]()
-            latest = read_grant(blob_at(deps["gh"], grant_path, current_sha))
-            if json.dumps(latest, sort_keys=True) != installed_binding:
-                raise Refused("grant changed while waiting for console lock")
-            with deps["checkout"](current_sha) as tree:
+            with console_tree(deps) as (tree, code, data):
+                latest = read_grant(blob_at(deps["gh"], grant_path, data))
+                if json.dumps(latest, sort_keys=True) != installed_binding:
+                    raise Refused("grant changed at console plan data commit")
                 path = Path(tree) / CUSTOMERS / (grant["account"] + ".yaml")
                 if parse(path.read_text(), grant["account"]).get(box) != {
                         "grant": gid, "agent_name": grant["slots"][box]}:
-                    raise Refused("slot changed on main")
-            with console_tree(deps) as (code_tree, code, _):
-                still = (lambda: deps["console_applied"]() == code) if "console_applied" in deps else (lambda: True)
-                list_box(tofu, code_tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"], still)
+                    raise Refused("slot changed at console plan data commit")
+
+                def still():
+                    if deps["main"]() != data or os.path.exists(deps["halt"]):
+                        raise Refused("main moved or runner halted during console plan")
+                    return "console_applied" not in deps or deps["console_applied"]() == code
+
+                list_box(tofu, tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"], still)
     def gateway(mode):
         with guard():
             if deps["gateway"](mode, box, sha):

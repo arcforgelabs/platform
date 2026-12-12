@@ -2198,6 +2198,36 @@ class FixedGrant(unittest.TestCase):
                                           signed_claim=signed_claim)
         deps["tofu"].assert_not_called()
 
+    def test_console_grant_check_uses_the_commit_that_supplies_plan_data(self):
+        root = Path(self.ledger).parent
+        path = f"config/fixed-grants/{ORDER_B}.json"
+        (root / path).parent.mkdir(parents=True)
+        grant = self.g | {"staff_request": True, "slots": {self.box: "Client"}}
+        (root / path).write_text(json.dumps(grant))
+        source, console_data = "a" * 40, "b" * 40
+
+        def gh(method, request):
+            if request == f"/repos/{r.REPO}/contents/{path}?ref={source}":
+                selected = grant
+            elif request == f"/repos/{r.REPO}/contents/{path}?ref={console_data}":
+                selected = grant | {"write_owner": "runner-takeover-canary"}
+            else:
+                return dict(state="open", labels=[dict(name="deploy")],
+                            body=f"<!-- fixed-grant:{ORDER_B} -->")
+            return {"encoding": "base64", "content": base64.b64encode(json.dumps(selected).encode()).decode()}
+
+        def register(deps, *_args, **_kwargs):
+            deps["grant"]["setup"][1]()
+
+        deps = dict(main=lambda: source, halt=root / "HALT", state=str(root), gh=gh,
+                    console_lock=contextlib.nullcontext)
+        with mock.patch.object(r, "tick", side_effect=register), \
+                mock.patch.object(r, "console_tree", return_value=contextlib.nullcontext(
+                    (root, "c" * 40, console_data))), mock.patch.object(r, "list_box") as listed:
+            with self.assertRaisesRegex(Refused, "grant changed at console plan data commit"):
+                r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), root, source, deps)
+            listed.assert_not_called()
+
     def test_production_caller_applies_only_the_reviewed_quote(self):
         import hashlib
         import contextlib
