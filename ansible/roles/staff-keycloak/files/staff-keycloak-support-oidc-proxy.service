@@ -1,11 +1,13 @@
 [Unit]
 Description=support approval OIDC endpoint filter
-After=keycloak.service
+Requires=tailscaled.service
+After=keycloak.service tailscaled.service
 
 [Service]
 User=www-data
 Group=www-data
 RuntimeDirectory=staff-keycloak-support-oidc-proxy
+ExecStartPre=+/usr/local/libexec/staff-keycloak-support-oidc-port preflight
 ExecStartPre=/usr/sbin/nginx -t -c /etc/staff-keycloak-support-oidc-proxy/nginx.conf
 ExecStart=/usr/sbin/nginx -c /etc/staff-keycloak-support-oidc-proxy/nginx.conf -g "daemon off;"
 NoNewPrivileges=true

@@ -130,9 +130,17 @@ is applied. The original port stays closed to them throughout.
 
 Review the deployment in this order.
 
-1. Install the endpoint filter and private listener on `prod-staff-keycloak`.
-   Prove its three HTTP operations and denial of admin, other realms, and
-   any other path. Read back the occupied port and the absence of Funnel.
+1. Install only the endpoint filter and private listener on `prod-staff-keycloak`.
+   The Staff host role checks discovery, signing keys, and that Keycloak
+   rejects a token POST with no grant or credentials. It also checks that
+   the proxy denies admin, other realms, browser sign-in, and unsupported
+   methods. Before the proxy starts, the role checks for other routes to its
+   backend across Serve and Services, and refuses any Funnel on this host.
+   The final check requires the exact foreground listener. A failed check
+   stops and disables the support units started or replaced by that run.
+   The Staff host role needs the normal host SSH door window and a separately
+   approved `platform-staff-keycloak` run. Keep the other two flags off for
+   this cut. See [Staff host access](../staff-keycloak-host/README.md#door).
 2. Compare the exact peer identities and addresses to the live Tailnet
    before applying the separate grant. Prove the installed rule allows
    only the five voters and keeps the original port closed to them.

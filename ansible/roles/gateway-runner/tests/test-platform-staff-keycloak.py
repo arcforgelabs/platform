@@ -5,6 +5,9 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import types
 import unittest
@@ -27,6 +30,62 @@ KEYS = "r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"
 
 
 class PlatformStaffKeycloakTests(unittest.TestCase):
+    def test_support_port_rejects_aliases_to_the_loopback_backend(self):
+        jq = shutil.which("jq") or shutil.which("jq.exe")
+        self.assertIsNotNone(jq)
+        jq = os.fsdecode(jq)
+        helper = Path(HERE).parents[1] / "staff-keycloak/files/staff-keycloak-support-oidc-port"
+        peer = "prod-staff-keycloak.tail652898.ts.net"
+
+        def proxy(host, target):
+            return {"Web": {host: {"Handlers": {"/": {"Proxy": target}}}}}
+
+        own = proxy(peer + ":8445", "http://127.0.0.1:18445")
+        own["TCP"] = {"8445": {"HTTPS": True}}
+        running = {"Foreground": {"support": own}}
+        aliases = [
+            proxy(peer + ":443", "http://127.0.0.1:18445/staff"),
+            {"Foreground": {"other": proxy(peer + ":8443", "https+insecure://localhost:018445")}},
+            {"Services": {"svc:other": proxy("other:443", "18445")}},
+            {"Services": {"svc:other": {"TCP": {"443": {"TCPForward": "[::1]:18445"}}}}},
+            {"Services": {"svc:other": {"Tun": True}}},
+            {"AllowFunnel": {peer + ":443": True}},
+            {"TCP": {"8445": {"HTTPS": True}}},
+        ]
+        sibling = proxy(peer + ":443", "http://127.0.0.1:8080/route:18445")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "tailscale").write_text('#!/bin/sh\ncat "$SERVE_FIXTURE"\n')
+            (root / "ss").write_text('#!/bin/sh\nprintf "%s" "$KERNEL_LISTENER"\n')
+            for name in ("tailscale", "ss"):
+                (root / name).chmod(0o700)
+            script = root / "port"
+            script.write_text(helper.read_text().replace("/usr/bin/tailscale", str(root / "tailscale"))
+                              .replace("/usr/bin/ss", str(root / "ss")).replace("/usr/bin/jq", f'"{jq}"'))
+            fixture = root / "serve.json"
+
+            def check(mode, config, expected, kernel_listener=""):
+                fixture.write_text(json.dumps(config))
+                env = dict(os.environ, SERVE_FIXTURE=str(fixture), KERNEL_LISTENER=kernel_listener)
+                result = subprocess.run(["bash", script, mode], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, expected, (mode, config, result.stderr))
+
+            check("free", sibling, True)
+            check("free", sibling, False, kernel_listener="busy")
+            check("free", running, False)
+            check("preflight", running, True)
+            check("verify", running | sibling, True)
+            check("verify", own, False)
+            check("verify", {"Foreground": {"one": own, "two": own}}, False)
+            for alias in aliases:
+                with self.subTest(alias=alias):
+                    check("free", alias, False)
+                    check("preflight", alias, False)
+                    current = running | alias
+                    if "Foreground" in alias:
+                        current["Foreground"] = running["Foreground"] | alias["Foreground"]
+                    check("verify", current, False)
+
     def test_argv_takes_only_a_mode_and_a_commit(self):
         with mock.patch.object(psk.os, "geteuid", return_value=0):
             for argv in ([], ["check"], ["run", SHA], ["apply", SHA, "--tags=x"], ["-e", SHA],
