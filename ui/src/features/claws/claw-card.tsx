@@ -1,12 +1,16 @@
-import { useRef, useState } from 'react'
+import { type RefObject, useRef, useState } from 'react'
 import {
   Archive,
   ArchiveRestore,
+  CircleAlert,
   Ellipsis,
   LifeBuoy,
+  LoaderCircle,
   Maximize2,
+  Pencil,
   Smile,
   Trash2,
+  Undo2,
 } from 'lucide-react'
 import { agentPalette } from '@/lib/agent-palette'
 import {
@@ -26,6 +30,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { AgentAvatar } from '@/components/agent-avatar'
@@ -34,11 +39,12 @@ import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { ContactSupport } from '@/features/support/new-request'
-import { AgentName } from './agent-name'
+import { AgentNameInput } from './agent-name'
 import { ArchiveBox } from './archive-box'
 import { DeleteBox } from './delete-box'
 import { MascotPicker } from './mascot-picker'
 import { ResizeBox } from './resize-box'
+import { useRename } from './use-agent-rename'
 
 // The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
 // box's latest checks in a fixed number of marks, newest on the right. Green
@@ -195,9 +201,22 @@ export function ClawCard({
         (account.role === 'owner' || account.role === 'admin')
     ) === true
   const last = useLastBackup(claw.name)
+  const rename = useRename(claw)
+  const [editingName, setEditingName] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
   const picture = useAgentPicture()
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
+  const actions = (
+    <ClawActions
+      claw={claw}
+      split={!row}
+      menuButton={menuButton}
+      renamePending={rename.isPending || editingName}
+      onRename={canRename ? () => setEditingName(true) : undefined}
+    />
+  )
+  const nameSize = row ? 'text-lg' : 'text-xl'
   return (
     <Card
       onPointerEnter={() => {
@@ -233,12 +252,8 @@ export function ClawCard({
         hover={hover}
         pointer={pointer}
       >
-        {/* The more menu at the top right, shown on hover or focus. */}
-        {!row && (
-          <div className='absolute inset-0'>
-            <ClawActions claw={claw} split />
-          </div>
-        )}
+        {/* The more menu at the top right. */}
+        {!row && <div className='absolute inset-0'>{actions}</div>}
       </CardPicture>
       <StatusStrip claw={claw} row={row} />
       <div
@@ -270,18 +285,54 @@ export function ClawCard({
                 </span>
               </a>
             )}
-            <AgentName
-              claw={claw}
-              canRename={canRename}
-              className={row ? 'text-lg' : 'text-xl'}
-            />
+            {editingName ? (
+              <AgentNameInput
+                claw={claw}
+                className={nameSize}
+                onFinish={(label, restoreFocus) => {
+                  setEditingName(false)
+                  if (
+                    label !== undefined &&
+                    (label.trim() !== claw.label || claw.nameUpdate)
+                  )
+                    rename.mutate(label)
+                  if (restoreFocus) menuButton.current?.focus()
+                }}
+              />
+            ) : (
+              <h3
+                className={cn(
+                  'min-w-0 truncate leading-tight font-normal text-strong',
+                  nameSize
+                )}
+              >
+                {claw.label}
+              </h3>
+            )}
             {row && <ClawStatus claw={claw} />}
           </div>
           {claw.nameUpdate && (
-            <p className='mt-1 text-xs text-muted-foreground' role='status'>
-              {claw.nameUpdate.state === 'failed'
-                ? `OpenClaw could not save “${claw.nameUpdate.target}”.`
-                : `Waiting for OpenClaw to save “${claw.nameUpdate.target}”.`}
+            <p
+              className='mt-1 flex items-center gap-1.5 text-xs text-muted-foreground'
+              role='status'
+            >
+              {claw.nameUpdate.state === 'failed' ? (
+                <CircleAlert
+                  aria-hidden
+                  className='size-3 shrink-0 text-destructive'
+                />
+              ) : (
+                <LoaderCircle
+                  aria-hidden
+                  className='size-3 shrink-0 motion-safe:animate-spin'
+                />
+              )}
+              <span className='truncate'>
+                {claw.nameUpdate.state === 'failed'
+                  ? 'Couldn’t save'
+                  : 'Saving'}{' '}
+                “{claw.nameUpdate.target}”
+              </span>
             </p>
           )}
           <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
@@ -298,7 +349,7 @@ export function ClawCard({
             row ? 'w-full sm:w-auto' : 'mt-4'
           )}
         >
-          {row && <ClawActions claw={claw} />}
+          {row && actions}
           <Badge variant='outline'>Cloud</Badge>
           {(!row || (claw.archive && claw.archive !== 'available')) && (
             <ClawStatus claw={claw} />
@@ -355,7 +406,7 @@ function Corner({
   return split ? (
     <span
       className={cn(
-        'absolute top-4 z-[2] opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100',
+        'absolute top-4 z-[2] opacity-80 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100',
         at
       )}
     >
@@ -366,17 +417,19 @@ function Corner({
   )
 }
 
-// The three-dot menu (Samuel, 25 Nov 2026): Contact support for everyone on
-// the agent; Change avatar for an Owner or Admin; Delete box for the
-// account Owner (platform#1026). Staff access to the box is
-// not set from this menu. The Open button opens the agent.
-export function ClawActions({
+// Agent actions share the menu in Cards and List. The Open button remains separate.
+function ClawActions({
   claw,
-  split = false,
+  split,
+  menuButton,
+  renamePending,
+  onRename,
 }: {
   claw: Claw
-  // On the poster card: the menu sits in the picture's top corner.
-  split?: boolean
+  split: boolean
+  menuButton: RefObject<HTMLButtonElement | null>
+  renamePending: boolean
+  onRename?: () => void
 }) {
   const { managed } = useUpdateState(claw.name)
   const { data: me } = useMe()
@@ -401,6 +454,7 @@ export function ClawActions({
   const [resizeOpen, setResizeOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [cancelArchiveOpen, setCancelArchiveOpen] = useState(false)
+  const renameSelected = useRef(false)
   const archiveAction =
     owner &&
     claw.archive &&
@@ -412,7 +466,6 @@ export function ClawActions({
     claw.archive !== 'archive-cancel-blocked'
   const unarchive =
     claw.archive === 'archived' || claw.archive === 'restore-blocked'
-  const menuButton = useRef<HTMLButtonElement>(null)
   const backToMenu = (e: Event) => {
     e.preventDefault()
     menuButton.current?.focus()
@@ -435,6 +488,20 @@ export function ClawActions({
           <DropdownMenuContent
             align='end'
             onCloseAutoFocus={(e) => {
+              if (renameSelected.current) {
+                renameSelected.current = false
+                e.preventDefault()
+                const trigger = menuButton.current
+                const doc = trigger?.ownerDocument
+                // The menu can animate out. Respect focus if the user moved on.
+                if (
+                  doc &&
+                  (doc.activeElement === doc.body ||
+                    doc.activeElement === trigger)
+                )
+                  onRename?.()
+                return
+              }
               if (
                 supportOpen ||
                 avatarOpen ||
@@ -448,40 +515,56 @@ export function ClawActions({
           >
             {/* View backups and Update OpenClaw are off the menu for now
                 (Samuel, 24 Nov 2026); their routes stay. */}
+            {onRename && (
+              <DropdownMenuItem
+                disabled={renamePending}
+                onSelect={() => {
+                  renameSelected.current = true
+                }}
+              >
+                <Pencil /> Rename
+              </DropdownMenuItem>
+            )}
             {managed && (
               <DropdownMenuItem onSelect={() => setAvatarOpen(true)}>
-                <Smile /> Change avatar
+                <Smile /> Avatar
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
-              <LifeBuoy /> Contact support
+              <LifeBuoy /> Support
             </DropdownMenuItem>
             {canResize && (
               <DropdownMenuItem onSelect={() => setResizeOpen(true)}>
-                <Maximize2 /> Resize box
+                <Maximize2 /> Resize
               </DropdownMenuItem>
             )}
             {archiveAction && (
               <DropdownMenuItem onSelect={() => setArchiveOpen(true)}>
                 {unarchive ? <ArchiveRestore /> : <Archive />}
-                {unarchive ? 'Unarchive agent' : 'Archive agent'}
+                {unarchive ? 'Unarchive' : 'Archive'}
               </DropdownMenuItem>
             )}
             {owner &&
               (claw.archive === 'archiving' ||
                 claw.archive === 'archive-blocked' ||
                 claw.archive === 'archive-cancel-blocked') && (
-                <DropdownMenuItem onSelect={() => setCancelArchiveOpen(true)}>
-                  Cancel archive
+                <DropdownMenuItem
+                  aria-label='Cancel archive'
+                  onSelect={() => setCancelArchiveOpen(true)}
+                >
+                  <Undo2 /> Cancel
                 </DropdownMenuItem>
               )}
             {canDelete && (
-              <DropdownMenuItem
-                variant='destructive'
-                onSelect={() => setDeleteOpen(true)}
-              >
-                <Trash2 /> Delete box
-              </DropdownMenuItem>
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant='destructive'
+                  onSelect={() => setDeleteOpen(true)}
+                >
+                  <Trash2 /> Delete
+                </DropdownMenuItem>
+              </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>

@@ -204,54 +204,82 @@ describe('Agents page', () => {
     await expect.element(label).toHaveStyle({ opacity: '1' })
   })
 
-  it('opens only from the Open button, and an Owner renames the agent in place', async () => {
-    const account = { id: 'c7k2mq', name: 'Acme', role: 'owner' }
-    const agent = { ...claws[0], account: account.id }
-    const waiting = {
-      ...agent,
-      nameUpdate: { target: 'ACME bot 2', state: 'pending' },
-    }
-    const put = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/me/claws') return Response.json({ claws: [waiting] })
-      return Response.json({ ...JSON.parse(String(init?.body)), pending: true })
-    })
-    vi.stubGlobal('fetch', put)
-    const s = await renderRoute('/agents', {
-      claws: [agent],
-      me: {
-        email: 'owner@acme.example',
-        name: 'An owner',
-        accounts: [account],
-      },
-      backups: [],
-    })
-    // One link per card: the Open button, not the whole card.
-    expect(
-      s
-        .getByRole('link')
-        .elements()
-        .filter((a) => a.getAttribute('href') === claws[0].url)
-    ).toHaveLength(1)
-    await s.getByRole('button', { name: 'Rename Acme assistant' }).click()
-    const field = s.getByRole('textbox', { name: 'Name of Acme assistant' })
-    await field.fill('ACME bot 2')
-    await userEvent.keyboard('{Enter}')
-    await expect
-      .element(s.getByRole('heading', { name: 'Acme assistant' }))
-      .toBeVisible()
-    await expect
-      .element(s.getByText('Waiting for OpenClaw to save “ACME bot 2”.'))
-      .toBeVisible()
-    expect(put).toHaveBeenCalledWith(
-      '/api/claws/acme/label',
-      expect.objectContaining({
-        method: 'PUT',
-        body: JSON.stringify({ label: 'ACME bot 2' }),
+  it.each(['Cards', 'List'])(
+    'renames in place from the %s action menu',
+    async (view) => {
+      const account = { id: 'c7k2mq', name: 'Acme', role: 'owner' }
+      const agent = { ...claws[0], account: account.id }
+      const waiting = {
+        ...agent,
+        nameUpdate: { target: 'ACME bot 2', state: 'pending' },
+      }
+      const put = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/me/claws') return Response.json({ claws: [waiting] })
+        return Response.json({
+          ...JSON.parse(String(init?.body)),
+          pending: true,
+        })
       })
-    )
-  })
+      vi.stubGlobal('fetch', put)
+      const s = await renderRoute('/agents', {
+        claws: [agent],
+        me: {
+          email: 'owner@acme.example',
+          name: 'An owner',
+          accounts: [account],
+        },
+        backups: [],
+      })
+      // One link per card: the Open button, not the whole card.
+      expect(
+        s
+          .getByRole('link')
+          .elements()
+          .filter((a) => a.getAttribute('href') === claws[0].url)
+      ).toHaveLength(1)
+      await s.getByRole('tab', { name: view }).click()
+      const more = s.getByRole('button', { name: 'More for Acme assistant' })
+      await expect
+        .element(s.getByRole('button', { name: 'Rename Acme assistant' }))
+        .not.toBeInTheDocument()
+      await more.click()
+      await s.getByRole('menuitem', { name: 'Rename' }).click()
+      const field = s.getByRole('textbox', { name: 'Name of Acme assistant' })
+      await expect.element(field).toHaveFocus()
+      await field.fill('Cancelled')
+      await userEvent.keyboard('{Escape}')
+      await expect.element(more).toHaveFocus()
+      expect(put).not.toHaveBeenCalledWith(
+        '/api/claws/acme/label',
+        expect.anything()
+      )
+      await userEvent.keyboard('{Enter}')
+      await expect
+        .element(s.getByRole('menuitem', { name: 'Rename' }))
+        .toHaveFocus()
+      await userEvent.keyboard('{Enter}')
+      await field.fill('ACME bot 2')
+      if (view === 'List') {
+        await s.getByRole('tab', { name: view }).click()
+      } else {
+        await userEvent.keyboard('{Enter}')
+        await expect.element(more).toHaveFocus()
+      }
+      await expect
+        .element(s.getByRole('heading', { name: 'Acme assistant' }))
+        .toBeVisible()
+      await expect.element(s.getByText('Saving “ACME bot 2”')).toBeVisible()
+      expect(put).toHaveBeenCalledWith(
+        '/api/claws/acme/label',
+        expect.objectContaining({
+          method: 'PUT',
+          body: JSON.stringify({ label: 'ACME bot 2' }),
+        })
+      )
+    }
+  )
 
-  it('shows no pencil to a member', async () => {
+  it('keeps Rename out of a member’s menu', async () => {
     const account = { id: 'c7k2mq', name: 'Acme', role: 'member' }
     const s = await renderRoute('/agents', {
       claws: [{ ...claws[0], account: account.id }],
@@ -263,9 +291,10 @@ describe('Agents page', () => {
       backups: [],
     })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
-    expect(
-      s.getByRole('button', { name: 'Rename Acme assistant' }).elements()
-    ).toHaveLength(0)
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await expect
+      .element(s.getByRole('menuitem', { name: 'Rename' }))
+      .not.toBeInTheDocument()
   })
 
   it('changes the avatar from the agent menu, which has no backup, update or access item', async () => {
@@ -293,7 +322,7 @@ describe('Agents page', () => {
     })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
     await expect
-      .element(s.getByRole('menuitem', { name: 'Contact support' }))
+      .element(s.getByRole('menuitem', { name: 'Support' }))
       .toBeVisible()
     for (const gone of ['Support access', 'Ticket access', 'Change mascot'])
       expect(s.getByRole('menuitem', { name: gone }).elements()).toHaveLength(0)
@@ -303,7 +332,7 @@ describe('Agents page', () => {
     expect(
       s.getByRole('menuitem', { name: 'Update OpenClaw' }).elements()
     ).toHaveLength(0)
-    await s.getByRole('menuitem', { name: 'Change avatar' }).click()
+    await s.getByRole('menuitem', { name: 'Avatar' }).click()
     await expect
       .element(s.getByRole('radio', { name: 'Cat' }))
       .toHaveAttribute('aria-checked', 'true')
@@ -322,7 +351,7 @@ describe('Agents page', () => {
       .toBe('owl')
   })
 
-  it('gives a member only Contact support, about this agent', async () => {
+  it('gives a member only Support, about this agent', async () => {
     const post = vi.fn(async (_url: string, _init?: RequestInit) =>
       Response.json({ ticket: { id: 's000000000' } })
     )
@@ -345,12 +374,12 @@ describe('Agents page', () => {
       .toBeInTheDocument()
     await user.getByRole('button', { name: 'More for Acme assistant' }).click()
     await expect
-      .element(user.getByRole('menuitem', { name: 'Contact support' }))
+      .element(user.getByRole('menuitem', { name: 'Support' }))
       .toBeVisible()
     expect(
-      user.getByRole('menuitem', { name: 'Change avatar' }).elements()
+      user.getByRole('menuitem', { name: 'Avatar' }).elements()
     ).toHaveLength(0)
-    await user.getByRole('menuitem', { name: 'Contact support' }).click()
+    await user.getByRole('menuitem', { name: 'Support' }).click()
     const sheet = user.getByRole('dialog', { name: 'Contact support' })
     await expect.element(sheet).toBeVisible()
     await expect
@@ -528,7 +557,7 @@ describe('Agents page', () => {
     }
     const s = await renderRoute('/agents', { claws: box, me: owner })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-    await s.getByRole('menuitem', { name: 'Delete box' }).click()
+    await s.getByRole('menuitem', { name: 'Delete' }).click()
     const button = s.getByRole('button', { name: 'Delete this box' })
     await expect.element(button).toBeDisabled()
     const input = s.getByLabelText('Type c7k2mq to confirm')
@@ -582,7 +611,7 @@ describe('Agents page', () => {
     }
     const s = await renderRoute('/agents', { claws: box, me: owner })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-    await s.getByRole('menuitem', { name: 'Resize box' }).click()
+    await s.getByRole('menuitem', { name: 'Resize' }).click()
     const button = s.getByRole('button', { name: 'Resize this box' })
     await expect.element(button).toBeDisabled()
     await s.getByRole('radio', { name: /Team Max/ }).click()
@@ -656,7 +685,7 @@ describe('Agents page', () => {
           .not.toBeInTheDocument()
       }
       await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-      await s.getByRole('menuitem', { name: `${verb} agent` }).click()
+      await s.getByRole('menuitem', { name: verb }).click()
       const confirm = s.getByRole('button', { name: `${verb} agent` })
       await expect.element(confirm).toBeDisabled()
       await s.getByLabelText('Type c7k2mq to confirm').fill('c7k2mq')
@@ -692,10 +721,10 @@ describe('Agents page', () => {
     const s = await renderRoute('/agents', { claws: box, me: admin })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
     await expect
-      .element(s.getByRole('menuitem', { name: 'Contact support' }))
+      .element(s.getByRole('menuitem', { name: 'Support' }))
       .toBeVisible()
-    expect(
-      s.getByRole('menuitem', { name: 'Delete box' }).elements()
-    ).toHaveLength(0)
+    expect(s.getByRole('menuitem', { name: 'Delete' }).elements()).toHaveLength(
+      0
+    )
   })
 })
