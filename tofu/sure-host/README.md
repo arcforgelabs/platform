@@ -24,9 +24,13 @@ Cloudflare, Vultr, and Tailscale steps. Use the Sure-specific stack, keys,
 tag, and journals in each of those steps. The live plan must contain only
 the named resources for the intended step.
 
-1. Install the reviewed gateway source. Apply the Sure state bucket, place
-   the encrypted state key, mint the stack's Cloudflare credentials, and
-   place the dedicated Vultr plan and apply keys on the gateway.
+1. Install the reviewed gateway source with the encrypted Sure state key.
+   From a staff gateway session run
+   `sudo -n /usr/local/sbin/platform-order-setup sure-state-bucket FULL_MAIN_SHA`.
+   Approve the temporary R2 token mint and revoke. The job targets only the
+   Sure state bucket, applies its saved create plan, then checks for an empty
+   targeted plan. Mint the stack's Cloudflare credentials and place the
+   dedicated Vultr plan and apply keys on the gateway.
 2. Apply the Tailscale policy and place the dedicated join credentials.
    Place the approved owner's address from the private order as
    `TF_VAR_sure_owner_email` in both the plan and apply inputs for

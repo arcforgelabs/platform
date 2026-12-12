@@ -513,9 +513,10 @@ widgets_args() {
 
 # platform-order-setup state-buckets (handover #1166) runs root mode "tofu"
 # with no terminal, as PLATFORM_TOFU_JOB=order-setup, only for tofu/bootstrap
-# and only these four commands. The plan leaves out the gateway-widgets
-# bucket (its own job makes it, #1184); the job's own checks read the saved
-# plan before it applies it. Its key is its own 1 hour file (credentials).
+# and only these four commands. The default plan leaves out gateway-widgets
+# (its own job makes it, #1184). The Sure profile selects only its bucket.
+# The job's checks read the saved plan before applying it. Its key is its
+# own 1 hour file (credentials).
 order_setup_ok=0
 # >>> order-setup-args
 order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed command
@@ -525,8 +526,14 @@ order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed comm
   [ -z "${workspace:-}" ] || return 1
   local a IFS=' '
   for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  case "${PLATFORM_TOFU_PROFILE:-}" in
+    "")
+      [[ "$*" == 'plan -input=false -no-color -exclude=cloudflare_r2_bucket.state["gateway-widgets"] -out=order-setup.tfplan' ]] && return 0 ;;
+    sure-state-bucket)
+      [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["sure-host"] -out=order-setup.tfplan' ]] && return 0 ;;
+    *) return 1 ;;
+  esac
   [[ "$*" == 'init -input=false -lockfile=readonly -no-color' ]] && return 0
-  [[ "$*" == 'plan -input=false -no-color -exclude=cloudflare_r2_bucket.state["gateway-widgets"] -out=order-setup.tfplan' ]] && return 0
   [[ "$*" == 'show -json order-setup.tfplan' ]] && return 0
   [[ "$*" == 'apply -input=false -no-color order-setup.tfplan' ]] && return 0
   return 1

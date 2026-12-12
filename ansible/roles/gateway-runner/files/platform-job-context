@@ -536,8 +536,19 @@ class Job:
                 if preview and args[2] in ("apply", "state") and not readonly_reset_state:
                     raise ValueError("preview owner cannot start an applying child")
             if owner == "platform-order-setup":
-                if self.owner_args[:1] != ["state-buckets"] or args[1] != "tofu/bootstrap":
+                bucket_mode = self.owner_args[0] if self.owner_args else ""
+                if bucket_mode not in ("state-buckets", "sure-state-bucket") or args[1] != "tofu/bootstrap":
                     raise ValueError("setup provider child differs from its bucket owner")
+                sure_only = bucket_mode == "sure-state-bucket"
+                profile = "sure-state-bucket" if sure_only else ""
+                selection = ('-target=cloudflare_r2_bucket.state["sure-host"]' if sure_only else
+                             '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]')
+                commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                            ["plan", "-input=false", "-no-color", selection, "-out=order-setup.tfplan"],
+                            ["show", "-json", "order-setup.tfplan"],
+                            ["apply", "-input=false", "-no-color", "order-setup.tfplan"])
+                if env.get("PLATFORM_TOFU_PROFILE", "") != profile or args[2:] not in commands:
+                    raise ValueError("setup provider child differs from its fixed bucket plan")
             if owner == "platform-gateway-widgets":
                 mode = self.owner_args[0] if self.owner_args else ""
                 stack = "tofu/bootstrap" if mode in ("bootstrap-plan", "bootstrap", "setup") else "tofu/gateway-widgets"
