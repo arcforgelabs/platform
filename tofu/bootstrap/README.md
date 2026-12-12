@@ -92,6 +92,13 @@ The bootstrap plan for this addition should create only the new state
 bucket. Writer admission, credentials and canary apply follow their
 reviewed routes.
 
+The independent writer initializes the customers stack in a clean
+execution directory with
+`-backend-config=runner-canary.s3.tfbackend` and selects the reviewed
+`box-<id>` workspace before planning. The lock must be in the same
+pilot bucket at the workspace state key plus `.tflock`. Plan, recovery and
+cleanup use the same backend and workspace.
+
 After deleting the test box, verify the pilot state contains no resources
 and revoke the writer's access. Removing the protected bucket itself
 requires a separately reviewed retirement after state reconciliation.
