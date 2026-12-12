@@ -90,6 +90,6 @@ it('prepares every console statement on Postgres', async () => {
     'chatwoot-status.ts': 4,
     'chatwoot-sync.ts': 9,
     'routes/box-build-requests.ts': 4,
-    'support-tickets.ts': 4,
+    'support-tickets.ts': 3,
   })
 }, 60000)

@@ -209,8 +209,8 @@ export async function claimChatwootTicket(
       .prepare(
         `
       INSERT INTO support_tickets
-        (id, account_id, title, state, opened_by, opened_name, source, created_at, updated_at)
-      SELECT ?, ?, ?, ?, ?, ?, 'console', ?, ?
+        (id, account_id, title, state, opened_by, opened_name, source, created_at, updated_at, request_channel)
+      SELECT ?, ?, ?, ?, ?, ?, 'console', ?, ?, channel
         FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
     `
       )

@@ -1730,7 +1730,7 @@ function newTicketId() {
   return "s" + [...bytes].map((b2) => ALPHABET[b2 % 32]).join("");
 }
 __name(newTicketId, "newTicketId");
-var COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
+var INSERT_COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
 function toTicket(r) {
   return {
     id: r.id,
@@ -1742,6 +1742,7 @@ function toTicket(r) {
     openedBy: r.opened_by,
     openedName: r.opened_name,
     source: r.source,
+    ...r.request_channel ? { channel: r.request_channel } : {},
     created: new Date(r.created_at).toISOString(),
     updated: new Date(r.updated_at).toISOString()
   };
@@ -1818,7 +1819,7 @@ async function createTicket(db, input2, now = Date.now()) {
   const source = input2.kind === "agent" ? "agent" : "console";
   await db.batch([
     db.prepare(
-      `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+      `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
     ).bind(
       id2,
       input2.account,
@@ -1869,14 +1870,14 @@ async function listTickets(db, filter, limit = 200) {
     args.push(filter.state);
   }
   const rows2 = await db.prepare(
-    `SELECT ${COLUMNS} FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
+    `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
   ).bind(...args, limit).all();
   return rows2.results.map(toTicket);
 }
 __name(listTickets, "listTickets");
 async function getTicket(db, id2) {
   if (!TICKET_ID.test(id2)) return null;
-  const row = await db.prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`).bind(id2).first();
+  const row = await db.prepare(`SELECT * FROM support_tickets WHERE id = ?`).bind(id2).first();
   return row ? toTicket(row) : null;
 }
 __name(getTicket, "getTicket");
@@ -3215,8 +3216,8 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     db.prepare(
       `
       INSERT INTO support_tickets
-        (id, account_id, title, state, opened_by, opened_name, source, created_at, updated_at)
-      SELECT ?, ?, ?, ?, ?, ?, 'console', ?, ?
+        (id, account_id, title, state, opened_by, opened_name, source, created_at, updated_at, request_channel)
+      SELECT ?, ?, ?, ?, ?, ?, 'console', ?, ?, channel
         FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
     `
     ).bind(
@@ -29937,6 +29938,20 @@ ALTER TABLE support_chatwoot_webhook_receipts FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON support_chatwoot_webhook_receipts TO console_system
   USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_webhook_receipts TO console_system;
+`
+  },
+  {
+    version: 17,
+    d1: ["0041"],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN request_channel TEXT
+  CHECK (request_channel IN ('email', 'sms'));
+
+UPDATE support_tickets
+   SET request_channel = claims.channel
+  FROM support_chatwoot_claims AS claims
+ WHERE support_tickets.id = claims.claimed_ticket_id
+   AND support_tickets.source = 'console';
 `
   }
 ];

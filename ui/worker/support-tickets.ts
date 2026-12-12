@@ -23,6 +23,7 @@ export type Ticket = {
   openedBy: string
   openedName: string
   source: 'console' | 'agent'
+  channel?: 'email' | 'sms'
   created: string
   updated: string
 }
@@ -63,11 +64,12 @@ type Row = {
   opened_by: string
   opened_name: string
   source: 'console' | 'agent'
+  request_channel?: Ticket['channel'] | null
   created_at: number
   updated_at: number
 }
 
-const COLUMNS =
+const INSERT_COLUMNS =
   'id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at'
 
 function toTicket(r: Row): Ticket {
@@ -81,6 +83,7 @@ function toTicket(r: Row): Ticket {
     openedBy: r.opened_by,
     openedName: r.opened_name,
     source: r.source,
+    ...(r.request_channel ? { channel: r.request_channel } : {}),
     created: new Date(r.created_at).toISOString(),
     updated: new Date(r.updated_at).toISOString(),
   }
@@ -212,7 +215,7 @@ export async function createTicket(
   await db.batch([
     db
       .prepare(
-        `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+        `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
       )
       .bind(
         id,
@@ -273,9 +276,10 @@ export async function listTickets(
     where.push('state = ?')
     args.push(filter.state)
   }
+  // Read the row as-is so tickets still work before the channel migration.
   const rows = await db
     .prepare(
-      `SELECT ${COLUMNS} FROM support_tickets ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id LIMIT ?`
+      `SELECT * FROM support_tickets ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id LIMIT ?`
     )
     .bind(...args, limit)
     .all<Row>()
@@ -288,7 +292,7 @@ export async function getTicket(
 ): Promise<Ticket | null> {
   if (!TICKET_ID.test(id)) return null
   const row = await db
-    .prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`)
+    .prepare(`SELECT * FROM support_tickets WHERE id = ?`)
     .bind(id)
     .first<Row>()
   return row ? toTicket(row) : null

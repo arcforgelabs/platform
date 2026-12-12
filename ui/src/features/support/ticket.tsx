@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Bot } from 'lucide-react'
+import { Bot, Mail, MessageSquare } from 'lucide-react'
 import { ApiError } from '@/lib/api'
 import { since } from '@/lib/format'
 import {
+  requestChannelLabel,
   type Ticket,
   type TicketState,
   useTicket,
@@ -53,6 +54,29 @@ export function StateBadge({
   )
 }
 
+const requestChannelIcons = {
+  email: Mail,
+  sms: MessageSquare,
+  console: null,
+  agent: Bot,
+}
+
+export function RequestChannel({
+  channel,
+  source,
+}: Pick<Ticket, 'channel' | 'source'>) {
+  const Icon = requestChannelIcons[channel ?? source]
+  return (
+    <>
+      {' · '}
+      <span className='inline-flex items-center gap-1 align-middle'>
+        {Icon && <Icon aria-hidden='true' className='size-3 shrink-0' />}
+        {requestChannelLabel({ channel, source })}
+      </span>
+    </>
+  )
+}
+
 // One ticket in a side sheet: the messages, a reply box, close or open.
 type TicketRef = Pick<Ticket, 'id' | 'account'>
 
@@ -100,8 +124,10 @@ function TicketBody({
             {staff ? `Account ${ticket.account} · ` : ''}
             {ticket.box ? `Agent ${ticket.box} · ` : ''}
             Opened by {ticket.openedName}
-            {ticket.source === 'agent' ? ' (agent)' : ''} ·{' '}
-            {since(ticket.created)}
+            <RequestChannel
+              channel={ticket.channel}
+              source={ticket.source}
+            /> · {since(ticket.created)}
           </SheetDescription>
         )}
       </SheetHeader>

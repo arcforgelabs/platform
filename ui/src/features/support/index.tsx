@@ -3,7 +3,7 @@ import { getRouteApi } from '@tanstack/react-router'
 import { useMe } from '@/lib/api'
 import { since } from '@/lib/format'
 import { matches } from '@/lib/search'
-import { type Ticket, useTickets } from '@/lib/support-api'
+import { requestChannelLabel, type Ticket, useTickets } from '@/lib/support-api'
 import {
   Table,
   TableBody,
@@ -18,7 +18,7 @@ import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 import { ClaimRequest } from './claim-request'
 import { NewRequest } from './new-request'
-import { StateBadge, TicketSheet } from './ticket'
+import { RequestChannel, StateBadge, TicketSheet } from './ticket'
 
 const route = getRouteApi('/_authenticated/support')
 
@@ -78,7 +78,14 @@ function SupportView({
   onOpen: (t: Ticket) => void
 }) {
   const found = tickets.filter((t) =>
-    matches(search, t.title, t.box ?? '', t.openedName)
+    matches(
+      search,
+      t.title,
+      t.box ?? '',
+      t.openedName,
+      requestChannelLabel(t),
+      t.channel ?? ''
+    )
   )
   const open = found.filter((t) => t.state !== 'closed')
   const closed = found.filter((t) => t.state === 'closed')
@@ -138,7 +145,7 @@ export function TicketTable({
                     <span className='block'>{t.title}</span>
                     <span className='block text-xs font-normal text-muted-foreground'>
                       {t.openedName}
-                      {t.source === 'agent' ? ' (agent)' : ''}
+                      <RequestChannel channel={t.channel} source={t.source} />
                       <span className='sm:hidden'>
                         {' '}
                         · {where} · {since(t.updated)}

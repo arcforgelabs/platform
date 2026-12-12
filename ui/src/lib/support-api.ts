@@ -20,8 +20,22 @@ export type Ticket = {
   openedBy: string
   openedName: string
   source: 'console' | 'agent'
+  channel?: 'email' | 'sms'
   created: string
   updated: string
+}
+
+const requestChannelLabels = {
+  email: 'Email',
+  sms: 'Text',
+  console: 'Console',
+  agent: 'OpenClaw',
+}
+
+export function requestChannelLabel(
+  ticket: Pick<Ticket, 'channel' | 'source'>
+) {
+  return requestChannelLabels[ticket.channel ?? ticket.source]
 }
 
 type TicketMessage = {

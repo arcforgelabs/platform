@@ -381,6 +381,7 @@ it('keeps email history scoped to the verified address when the ticket reopens',
   expect(await processChatwootInbound(db, desk.reader)).toBe('processed')
   expect(await getTicket(db, claimed.id)).toMatchObject({
     title: 'Cannot finish setup',
+    channel: 'email',
     state: 'open',
     account: 'ctest1',
   })
@@ -601,6 +602,7 @@ it('delivers a Platform reply on a linked SMS request as one staff note', async 
     name: 'Customer',
   })
   const linked = (await getTicket(db, id))!
+  expect(linked.channel).toBe('sms')
   const now = Date.now()
   await reply(
     db,
