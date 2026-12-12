@@ -308,6 +308,11 @@ and prints its SHA-256 with the shared state fingerprint. The receipt shows
 `approved: false` and `applied: false`. Use a separate plan-bound approval
 before any write.
 
+Before that approval, run `sudo -n platform-tofu plan tofu/customers --reef-support-verify <saved-plan-sha256>`
+from the reviewed Customers checkout. The command checks the retained file
+and reads the current shared state. It refuses a checkout without the
+Customers inputs and reports if the saved state no longer matches.
+
 A pilot rollback should close the host grant and verify denial before
 removing the box from the pilot list. A converted host keeps the group gate
 closed if its lookup credential goes missing. Removing a box from the pilot
