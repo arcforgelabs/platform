@@ -26,6 +26,8 @@ The Worker terminates both sides of the chat WebSocket. It stops forwarding at a
 
 ### Pilot setup and acceptance
 
+Enable the two Local pilot operator permissions in the reviewed inventory for the Local pilot rollout. Set `platform_local_pilot_operator_enabled` to `true` for its gateway. The named staging and handoff commands still use their existing approvals.
+
 1. Apply the additive migration to the active console database through the approved console route. Provision the exact pilot address from reviewed source. Use the console stack's sensitive output to place the tunnel token and report token in private files through the approved secret channel. The report file holds only `report_id` and `report_secret`.
 2. Start the dedicated bound tunnel in WSL2 with QUIC. Keep OpenClaw on loopback port 18789. Add the exact HTTPS pilot origin to the Gateway's allowed Control UI origins and trust only the exact loopback proxy address. The Worker rebuilds forwarding headers using the Cloudflare edge address so the Gateway recognizes remote clients. Keep Gateway authentication and device admission enabled and confirm the local desktop works.
 3. Schedule the shipped `arcforge-local-ready.mjs` with the same Linux service user and OpenClaw CLI profile that paired the Gateway. Run it every 15 seconds with the account ID, pairing ID and absolute path to the report file. Use the existing local pairing key.
