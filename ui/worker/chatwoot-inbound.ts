@@ -1,0 +1,175 @@
+import {
+  ChatwootWebhookError,
+  receiveChatwootWebhook,
+  type ChatwootSyncHint,
+} from './chatwoot-webhook'
+import type { ConsoleDb } from './db'
+import { json } from './routes/context'
+
+export type ChatwootInboundEnv = {
+  CHATWOOT_WEBHOOK_SECRET?: string
+  CHATWOOT_BRIDGE_ACCOUNT_ID?: string
+  CHATWOOT_BRIDGE_INBOX_IDS?: string
+}
+
+type ClaimedConversation = ChatwootSyncHint & {
+  leaseToken: string
+  revision: string
+}
+
+function referenceValues(ref: ChatwootSyncHint) {
+  return [ref.accountId, ref.inboxId, ref.conversationId]
+}
+
+export async function enqueueChatwootConversation(
+  db: ConsoleDb,
+  ref: ChatwootSyncHint,
+  now = Date.now()
+) {
+  await db
+    .prepare(
+      `
+    INSERT INTO support_chatwoot_inbound (
+      account_id, inbox_id, conversation_id, revision, available_at
+    ) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+      revision = excluded.revision, available_at = excluded.available_at
+  `
+    )
+    .bind(...referenceValues(ref), crypto.randomUUID(), now)
+    .run()
+}
+
+/** Multiple workers can claim jobs, but only one can hold each live lease. */
+export async function claimChatwootConversation(
+  db: ConsoleDb,
+  now = Date.now(),
+  leaseMs = 120_000
+): Promise<ClaimedConversation | null> {
+  const leaseToken = crypto.randomUUID()
+  const row = await db
+    .prepare(
+      `
+    UPDATE support_chatwoot_inbound
+       SET lease_token = ?, lease_until = ?
+     WHERE (account_id, inbox_id, conversation_id) = (
+       SELECT account_id, inbox_id, conversation_id
+         FROM support_chatwoot_inbound
+        WHERE available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
+        ORDER BY available_at, account_id, inbox_id, conversation_id
+        LIMIT 1
+     )
+       AND available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
+    RETURNING account_id, inbox_id, conversation_id, revision
+  `
+    )
+    .bind(leaseToken, now + leaseMs, now, now, now, now)
+    .first<{
+      account_id: number
+      inbox_id: number
+      conversation_id: number
+      revision: string
+    }>()
+  if (!row) return null
+  return {
+    accountId: row.account_id,
+    inboxId: row.inbox_id,
+    conversationId: row.conversation_id,
+    revision: row.revision,
+    leaseToken,
+  }
+}
+
+/** Acknowledge only the revision that was processed. Release a newer signal. */
+export async function completeChatwootConversation(
+  db: ConsoleDb,
+  claim: ClaimedConversation
+) {
+  await db.batch([
+    db
+      .prepare(
+        `
+      DELETE FROM support_chatwoot_inbound
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+         AND lease_token = ? AND revision = ?
+    `
+      )
+      .bind(...referenceValues(claim), claim.leaseToken, claim.revision),
+    db
+      .prepare(
+        `
+      UPDATE support_chatwoot_inbound SET lease_token = NULL, lease_until = NULL
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+         AND lease_token = ?
+    `
+      )
+      .bind(...referenceValues(claim), claim.leaseToken),
+  ])
+}
+
+/** Back off the failed revision without delaying a newer signal. */
+export async function retryChatwootConversation(
+  db: ConsoleDb,
+  claim: ClaimedConversation,
+  availableAt: number
+) {
+  await db
+    .prepare(
+      `
+    UPDATE support_chatwoot_inbound
+       SET lease_token = NULL, lease_until = NULL,
+           available_at = CASE WHEN revision = ? THEN ? ELSE available_at END
+     WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+       AND lease_token = ?
+  `
+    )
+    .bind(
+      claim.revision,
+      availableAt,
+      ...referenceValues(claim),
+      claim.leaseToken
+    )
+    .run()
+}
+
+function chatwootId(value: string): number | undefined {
+  const id = Number(value)
+  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(id)
+    ? id
+    : undefined
+}
+
+export async function handleChatwootInbound(
+  request: Request,
+  env: ChatwootInboundEnv,
+  db: () => ConsoleDb | undefined,
+  now = Date.now()
+): Promise<Response> {
+  const secret = env.CHATWOOT_WEBHOOK_SECRET
+  const accountId = chatwootId(env.CHATWOOT_BRIDGE_ACCOUNT_ID ?? '')
+  const inboxIds = (env.CHATWOOT_BRIDGE_INBOX_IDS ?? '')
+    .split(',')
+    .map((id) => chatwootId(id.trim()))
+  if (!secret || !accountId || !inboxIds.every((id) => id !== undefined))
+    return json({ error: 'not found' }, 404)
+  if (request.method !== 'POST')
+    return json({ error: 'method not allowed' }, 405)
+
+  try {
+    const reference = await receiveChatwootWebhook(
+      request,
+      { secret, accountId, inboxIds: new Set(inboxIds) },
+      Math.floor(now / 1000)
+    )
+    if (reference) {
+      const queue = db()
+      if (!queue) return json({ error: 'webhook temporarily unavailable' }, 503)
+      await enqueueChatwootConversation(queue, reference, now)
+    }
+    return new Response(null, { status: 204 })
+  } catch (error) {
+    if (error instanceof ChatwootWebhookError)
+      return json({ error: error.message }, error.status)
+    throw error
+  }
+}

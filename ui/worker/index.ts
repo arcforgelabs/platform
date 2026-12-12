@@ -26,6 +26,10 @@ import { HttpError } from './authz'
 import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
 import {
+  handleChatwootInbound,
+  type ChatwootInboundEnv,
+} from './chatwoot-inbound'
+import {
   handleCheckout,
   flushCheckoutOutbox,
   type CheckoutEnv,
@@ -140,6 +144,7 @@ export interface Env
   extends
     BoxStatusEnv,
     CheckoutEnv,
+    ChatwootInboundEnv,
     ConnectorEnv,
     CreditsEnv,
     ErrorsEnv,
@@ -623,25 +628,29 @@ export default {
         ? paused()
         : url.pathname === SELF_HOSTED_REPORT
           ? await reportSelfHosted(request, env, consoleData(env))
-          : url.pathname.startsWith('/auth/')
-            ? ((await handleConsoleSignIn(request, url, env)) ??
-              handleSignOut(request, env) ??
-              (await env.ASSETS.fetch(request)))
-            : url.pathname.startsWith('/api/runner/')
-              ? await handleRunner(request, env)
-              : url.pathname.startsWith('/api/connector/')
-                ? await handleConnector(request, env)
-                : url.pathname.startsWith('/api/')
-                  ? await handleApi(request, env)
-                  : url.pathname.startsWith('/checkout/') ||
-                      url.pathname === '/webhooks/stripe'
-                    ? await handleCheckout(
-                        request,
-                        env,
-                        directoryFrom(env) ?? undefined
-                      )
-                    : ((await pageGate(request, url, env)) ??
-                      (await env.ASSETS.fetch(request)))
+          : url.pathname === '/webhooks/chatwoot'
+            ? await handleChatwootInbound(request, env, () =>
+                consoleData(env)?.system()
+              )
+            : url.pathname.startsWith('/auth/')
+              ? ((await handleConsoleSignIn(request, url, env)) ??
+                handleSignOut(request, env) ??
+                (await env.ASSETS.fetch(request)))
+              : url.pathname.startsWith('/api/runner/')
+                ? await handleRunner(request, env)
+                : url.pathname.startsWith('/api/connector/')
+                  ? await handleConnector(request, env)
+                  : url.pathname.startsWith('/api/')
+                    ? await handleApi(request, env)
+                    : url.pathname.startsWith('/checkout/') ||
+                        url.pathname === '/webhooks/stripe'
+                      ? await handleCheckout(
+                          request,
+                          env,
+                          directoryFrom(env) ?? undefined
+                        )
+                      : ((await pageGate(request, url, env)) ??
+                        (await env.ASSETS.fetch(request)))
     } catch (e) {
       // The cutover's write freeze is not an error: ask to send again later.
       if (e instanceof WritesPaused) res = paused()

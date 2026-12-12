@@ -142,4 +142,27 @@ ALTER TABLE support_messages ADD COLUMN origin_session_id TEXT;
 ALTER TABLE support_messages ADD COLUMN origin_session_revision TEXT;
 `,
   },
+  {
+    version: 6,
+    d1: ['0030'],
+    sql: `
+CREATE TABLE support_chatwoot_inbound (
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  revision TEXT NOT NULL,
+  available_at BIGINT NOT NULL,
+  lease_token TEXT,
+  lease_until BIGINT,
+  PRIMARY KEY (account_id, inbox_id, conversation_id)
+);
+CREATE INDEX support_chatwoot_inbound_ready
+  ON support_chatwoot_inbound (available_at, lease_until);
+ALTER TABLE support_chatwoot_inbound ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_inbound FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_inbound TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_inbound TO console_system;
+`,
+  },
 ]
