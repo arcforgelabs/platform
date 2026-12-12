@@ -209,6 +209,10 @@ why = "puts the master bootstrap client in apply/keycloak.env only, for the coun
 lane = "yubikey"
 why = "stores the new durable management client in OpenBao (check-and-set 0), checks it, and puts it in both key files in place of the bootstrap client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
 
+[job."keycloak.sure-activate"]
+lane = "yubikey"
+why = "installs the Sure OIDC client secret and verified owner subject on the pinned sure-1 host, then checks local health for #2250"
+
 [job."keycloak.console-handoff"]
 lane = "yubikey"
 why = "root copies the console's two Keycloak admin keys from state into OpenBao; no person sees a key (#1212, #1166). Samuel, card in the order thread, 14 Nov 2026 12:47 UTC: Yes, all three (named go)"
@@ -673,6 +677,10 @@ why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 N
 lane = "yubikey"
 why = "makes and changes the Chatwoot support desk box chatwoot-1, its tunnel, Access app and DNS record (about US$24 a month, Samuel 23 Nov 2026: \"Yes, build it\"); his go names each apply on its journal"
 
+[job."reviewed-apply.apply-sure-host"]
+lane = "yubikey"
+why = "applies the dedicated Sure host, Access policy, tunnel and money.arcforge.au DNS at a reviewed main commit for #2250"
+
 [job."reviewed-apply.apply-tailscale"]
 lane = "yubikey"
 why = "applies the tailnet policy, DNS, settings and device tags of tofu/tailscale at a reviewed main commit; first use adds the tag:chatwoot owner and the gateway's SSH grant to chatwoot-1 (Citadel step 7, Samuel 23 Nov 2026: \"Yes, start the deploy\")"
@@ -836,6 +844,10 @@ why = "root copies the two tofu/customers Vultr keys from state to their env fil
 [job."order-setup.vultr-keys-chatwoot-host"]
 lane = "yubikey"
 why = "root copies the two tofu/chatwoot-host Vultr keys from state to their env files after the tofu/vultr-identities apply; no person sees them (Citadel step 7, Samuel 23 Nov 2026: \"Yes, start the deploy\")"
+
+[job."order-setup.vultr-keys-sure-host"]
+lane = "yubikey"
+why = "root copies the two Sure service-user keys from encrypted state to the Sure stack env files for #2250"
 
 [job."order-setup.stripe-state-key"]
 lane = "no-stop"

@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed set-up jobs of the first team server order (handover #1166). Root only.
 
-    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
+    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
     platform-order-setup minter-check <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
@@ -162,8 +162,9 @@ PLACE_KEY = f"{TOOLS}/sbin/place-key"
 VULTR_IDENTITIES = {
     "vultr-keys": ("customers-read", "customers"),
     "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host"),
+    "vultr-keys-sure-host": ("sure-host-read", "sure-host"),
 }
-MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes",
+MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
@@ -246,7 +247,7 @@ BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-orde
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
 # The state buckets this job may make, and the one it leaves out of its plan.
-STATE_BUCKETS = ("chatwoot-host", "ci-runner", "clawrouter-access", "clawrouter-router", "stripe", "website")
+STATE_BUCKETS = ("chatwoot-host", "ci-runner", "clawrouter-access", "clawrouter-router", "stripe", "sure-host", "website")
 # Other buckets of tofu/bootstrap this job may make: address -> name. The
 # arcforge.au site's build output (tofu/website, #1365).
 SITE_BUCKETS = {"cloudflare_r2_bucket.website": "arcforge-website"}

@@ -36,6 +36,7 @@ platform_ip_deny:
 # TF_VAR_gateway_ssh_public_key. hostname is the host's tailnet name, as in
 # ansible/inventory/hosts.yml. host, hostname and stack are optional: a key
 # without them is only made and its public half printed.
+platform_sure_ssh_host_key: ""
 platform_deploy_keys:
   - name: wazuh-deploy
     host: wazuh-1
@@ -46,6 +47,10 @@ platform_deploy_keys:
     host: chatwoot-1
     hostname: chatwoot-1.tail652898.ts.net
     stack: chatwoot-host
+  - name: sure-deploy
+    host: sure-1
+    hostname: sure-1.tail652898.ts.net
+    stack: sure-host
   # The staff Keycloak (#182). Its host accepts this key during the build
   # window and while its door is open (tofu/staff-keycloak-host/door.tf). staff-keycloak-lock-down shreds it after the build; the
   # next role run makes a new one for the door.

@@ -1,0 +1,64 @@
+# Sure finance
+
+Issue [#2250](https://github.com/arcforgelabs/platform/issues/2250). Sure runs on
+`sure-1`, a dedicated Vultr instance in Sydney with 2 vCPU and 4 GB RAM.
+The authorized base plan is US$20 a month before tax. Vultr backups are disabled.
+
+Cloudflare Access sends visitors to Arc Forge sign-in at
+`accounts.arcforge.au` and admits only the designated owner. The tunnel
+checks the Access audience on every request for `money.arcforge.au` before
+sending it to Sure on loopback. The origin accepts only gateway SSH over
+Tailscale. PostgreSQL and Redis have no published ports.
+
+Sure has a dedicated confidential OIDC client in `tofu/keycloak`. Its
+callback is `https://money.arcforge.au/auth/openid_connect/callback`.
+The app button says **Sign in with Arc Forge** and starts an authorization
+flow in the same realm, so the browser can reuse its Keycloak session.
+Local passwords, Sure passkeys, and local registration are disabled.
+
+## Deployment
+
+Use the installed production gateway and the reviewed apply route. The
+Chatwoot host runbook documents the equivalent bucket, state-key,
+Cloudflare, Vultr, and Tailscale steps. Use the Sure-specific stack, keys,
+tag, and journals in each of those steps. The live plan must contain only
+the named resources for the intended step.
+
+1. Install the reviewed gateway source. Apply the Sure state bucket, place
+   the encrypted state key, mint the stack's Cloudflare credentials, and
+   place the dedicated Vultr plan and apply keys on the gateway.
+2. Apply the Tailscale policy and place the dedicated join credentials.
+   Place the approved owner's address from the private order as
+   `TF_VAR_sure_owner_email` in both the plan and apply inputs for
+   `sure-host` and `keycloak`. Apply Keycloak's Sure client and scopes.
+3. Plan and apply `tofu/sure-host`. First boot sets up SSH and the tunnel.
+   Sure starts only after `/etc/sure/oidc.env` is present. Establish the
+   gateway's SSH pin for `sure-1`. Compare the Ed25519 public key's
+   fingerprint against the Vultr first-boot console. Set
+   `platform_sure_ssh_host_key` to the verified public key through reviewed
+   gateway inventory and run the role. Run `1212 keycloak-sure-activate SHA` through its
+   normal gateway approval. It sends the OIDC client secret and verified
+   Keycloak subject over that pinned connection to the root-only file.
+4. The activation starts `sure.service` and validates loopback health.
+   Before the web app starts, it binds the sole
+   administrator to that exact Arc Forge issuer and subject. It refuses
+   an unexpected existing user, identity, or invitation. OIDC account
+   creation stays off from first boot.
+5. Verify a fresh browser is sent to Arc Forge before reaching Sure. After
+   the Arc Forge sign-in, click **Sign in with Arc Forge** and verify there
+   is no second password prompt. Repeat with an existing Arc Forge session.
+   Check denial with another identity and
+   confirm unauthenticated app and API URLs and the public origin are
+   inaccessible. Record the checked source, plan, apply, and login evidence
+   in the deployment journal.
+
+`user_data` runs only on first boot. Later application changes require a
+reviewed host update, including a database backup before an image upgrade.
+
+## Proof
+
+```sh
+tofu init -backend=false -input=false -lockfile=readonly
+tofu validate
+tofu test
+```

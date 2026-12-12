@@ -588,7 +588,7 @@ class Job:
         elif owner == "platform-clawrouter":
             if args != ["output", "tofu/clawrouter-access"]:
                 raise ValueError("router reader is fixed to its Access stack")
-        elif owner == "platform-order-setup" and self.owner_args[:1] in (["vultr-keys"], ["vultr-keys-chatwoot-host"]):
+        elif owner == "platform-order-setup" and self.owner_args[:1] in (["vultr-keys"], ["vultr-keys-chatwoot-host"], ["vultr-keys-sure-host"]):
             if self.owner_args[1:] != [self.sha] or args != ["output", "tofu/vultr-identities"]:
                 raise ValueError("Vultr placement reader differs from its fixed identity owner")
         elif owner == "platform-order-setup" and self.owner_args[:1] == ["backup-key"]:
@@ -612,6 +612,7 @@ class Job:
         step = self.owner_args[0] if self.owner_args else ""
         outputs = {"keys": ("tofu/keycloak-host",), "management-handoff": ("tofu/keycloak",),
                    "console-handoff": ("tofu/keycloak", "tofu/keycloak-host"),
+                   "sure-activate": ("tofu/keycloak",),
                    "staff-status": ("tofu/keycloak",), "staff-invite": ("tofu/keycloak",)}
         if args[:1] == ["output"] and len(args) == 2 and args[1] in outputs.get(step, ()):
             return

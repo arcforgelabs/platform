@@ -43,10 +43,10 @@ tofu_apply() { # <stack>
 }
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync|postgres-intake|postgres-grant|postgres-prepare|postgres-cutover|postgres-recover|postgres-verify|postgres-retire"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|sure-activate|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync|postgres-intake|postgres-grant|postgres-prepare|postgres-cutover|postgres-recover|postgres-verify|postgres-retire"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync | postgres-intake | postgres-grant | postgres-prepare | postgres-cutover | postgres-recover | postgres-verify | postgres-retire) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | sure-activate | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync | postgres-intake | postgres-grant | postgres-prepare | postgres-cutover | postgres-recover | postgres-verify | postgres-retire) ;; *) usage ;; esac
 
 need_root
 # Keep this exact bash invocation in place until the gateway has attached
@@ -55,6 +55,23 @@ need_root
 if [ -n "${PLATFORM_JOB_CONTEXT:-}" ]; then
   /usr/local/libexec/platform-runner/platform-job-context check "$$" ||
     die "the gateway did not admit the Keycloak job"
+fi
+
+# This handoff only needs the reviewed Keycloak state read and the pinned
+# SSH connection to the dedicated Sure host.
+if [[ "$step" == sure-activate ]]; then
+  credentials="$("$PLATFORM_TOFU" output tofu/keycloak |
+    jq -er '
+      .sure_finance_activation.value |
+      select(type == "object") |
+      select(.client_secret | type == "string" and test("^[A-Za-z0-9._-]{16,256}$")) |
+      select(.owner_subject | type == "string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")) |
+      select(.owner_email | type == "string" and test("^[a-z0-9][a-z0-9._+-]*@[a-z0-9-]+([.][a-z0-9-]+)+$")) |
+      .client_secret, .owner_subject, .owner_email
+    ')" || die "Sure activation data is missing or invalid; no connection opened"
+  printf '%s\n' "$credentials" |
+    ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=sure-1 -o ConnectTimeout=10 root@sure-1 /usr/local/sbin/sure-activate
+  exit
 fi
 
 # The two connector jobs use the token already on prod-keycloak.
@@ -511,7 +528,7 @@ staff() {
     jq -e '.application_staff_subjects.value' >"$run/staff.json" ||
     die "could not read managed staff output; nothing sent"
   jq -e 'type == "object" and all(to_entries[];
-    (.key | test("^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$")) and
+    (.key | test("^[a-z0-9][a-z0-9._+-]*@[a-z0-9-]+([.][a-z0-9-]+)+$")) and
     .key != "identity@arcforge.au" and (.value.enabled | type == "boolean") and
     (.value.subject | type == "string" and test("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"))) and
     ([.[].subject] | length == (unique | length))' "$run/staff.json" >/dev/null ||

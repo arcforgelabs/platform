@@ -1134,6 +1134,7 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("1212 bootstrap-apply-revoke " + sha, ("/usr/local/sbin/platform-order-setup", "bootstrap-apply-revoke", sha), False))
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
+        cases.append(("1212 keycloak-sure-activate " + sha, ("/usr/local/sbin/platform-keycloak", "sure-activate", sha), False))
         cases.append(("keycloak-playbook " + sha, ("/usr/local/sbin/platform-keycloak", "playbook", sha), False))
         cases.append(("keycloak-tunnel-rotate " + sha,
                       ("/usr/local/sbin/platform-reviewed-apply", "keycloak-tunnel-rotate", sha), False))
