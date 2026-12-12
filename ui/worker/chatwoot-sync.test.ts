@@ -84,6 +84,7 @@ function chatwoot() {
   ]
   let duringRead: (() => Promise<void>) | undefined
   let dropReply = false
+  let rateLimitReply = false
   let afterStatusWrite: (() => Promise<void>) | undefined
   const fetcher = vi
     .fn<typeof fetch>()
@@ -100,6 +101,10 @@ function chatwoot() {
       }
       if (!url.pathname.endsWith('/messages')) return Response.json(snapshot)
       if (init?.method === 'POST') {
+        if (rateLimitReply) {
+          rateLimitReply = false
+          return new Response(null, { status: 429 })
+        }
         const body = JSON.parse(String(init.body))
         const accepted = {
           ...message(100, body.content, body.private),
@@ -144,6 +149,9 @@ function chatwoot() {
     },
     dropMessageReceipt() {
       dropReply = true
+    },
+    rejectMessageOnce() {
+      rateLimitReply = true
     },
     onMessageRead(callback: () => Promise<void>) {
       duringRead = callback
@@ -367,6 +375,27 @@ it('does not send status to a reassigned Chatwoot contact', async () => {
     processChatwootStatus(db, desk.reader, scope, 0, now)
   ).rejects.toThrow('contact changed')
   expect(desk.statusWrites()).toEqual([])
+})
+
+it('retries a rejected message after the cooldown using the same source ID', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  desk.rejectMessageOnce()
+  expect(await processChatwootDelivery(db, desk.reader, scope, 7, 100)).toBe(
+    'rate-limited'
+  )
+  expect(await processChatwootDelivery(db, desk.reader, scope, 7, 60_099)).toBe(
+    'idle'
+  )
+  expect(await processChatwootDelivery(db, desk.reader, scope, 7, 60_100)).toBe(
+    'delivered'
+  )
+  const writes = desk.fetcher.mock.calls.filter(
+    ([, request]) => request?.method === 'POST'
+  )
+  expect(writes).toHaveLength(2)
+  expect(writes[0]?.[1]?.body).toBe(writes[1]?.[1]?.body)
 })
 
 it('projects public messages, deduplicates replay, and reflects closure and reopening', async () => {

@@ -1,4 +1,4 @@
-import type { createChatwootReader } from './chatwoot-api'
+import { ChatwootRateLimit, type createChatwootReader } from './chatwoot-api'
 import {
   chatwootBridgeScope,
   type ChatwootInboundEnv,
@@ -74,6 +74,7 @@ export async function processChatwootProvision(
     .first<PendingTicket>()
   if (!ticket) return 'idle'
   const ticketId = ticket.ticket_id
+  let attempted = false
 
   async function defer() {
     await db
@@ -126,7 +127,8 @@ export async function processChatwootProvision(
                   ticket.ticket_id
                 )
                 .run()
-              return result.meta.changes === 1
+              attempted = result.meta.changes === 1
+              return attempted
             }
           )
         : await reader.findPlatformConversation(input)
@@ -146,6 +148,24 @@ export async function processChatwootProvision(
       .run()
     return 'linked'
   } catch (error) {
+    if (attempted && error instanceof ChatwootRateLimit) {
+      await db
+        .prepare(
+          `
+        UPDATE support_chatwoot_provision SET attempted_at = NULL, check_at = ?
+         WHERE ticket_id = ? AND attempted_at = ?
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ?)
+      `
+        )
+        .bind(
+          Math.max(now + CHECK_DELAY, error.retryAt ?? 0),
+          ticketId,
+          now,
+          ticketId
+        )
+        .run()
+      return 'rate-limited'
+    }
     await defer()
     throw error
   }

@@ -1,4 +1,5 @@
 import {
+  ChatwootRateLimit,
   recoverPlatformMessage,
   type ChatwootPlatformMessage,
   type createChatwootReader,
@@ -86,6 +87,7 @@ export async function processChatwootDelivery(
     ...platformMessage(pending),
   }
   let remoteId: number | undefined
+  let attempted = false
   try {
     remoteId =
       delivery.attempted_at === null
@@ -99,10 +101,27 @@ export async function processChatwootDelivery(
               )
               .bind(now, now + RECOVERY_DELAY, pending.id)
               .run()
-            return result.meta.changes === 1
+            attempted = result.meta.changes === 1
+            return attempted
           })
         : await recoverPlatformMessage(reader, link, message)
   } catch (error) {
+    if (attempted && error instanceof ChatwootRateLimit) {
+      await db
+        .prepare(
+          `
+        UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
+         WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
+      `
+        )
+        .bind(
+          Math.max(now + RECOVERY_DELAY, error.retryAt ?? 0),
+          pending.id,
+          now
+        )
+        .run()
+      return 'rate-limited'
+    }
     await delayCheck(db, pending.id, now)
     throw error
   }

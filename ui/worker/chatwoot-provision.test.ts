@@ -58,8 +58,15 @@ type Conversation = {
   meta: { sender: Contact; channel: string; hmac_verified: boolean }
 }
 
-function fakeDesk(options: { loseResponse?: boolean; verify?: boolean } = {}) {
+function fakeDesk(
+  options: {
+    loseResponse?: boolean
+    rateLimit?: boolean
+    verify?: boolean
+  } = {}
+) {
   let receive = Boolean(options.loseResponse)
+  let reject = Boolean(options.rateLimit)
   const contacts: Contact[] = []
   const conversations: Conversation[] = []
   const base = '/api/v1/accounts/42'
@@ -89,6 +96,10 @@ function fakeDesk(options: { loseResponse?: boolean; verify?: boolean } = {}) {
           return Response.json({ payload: { contact } })
         }
         case `${base}/conversations`: {
+          if (reject) {
+            reject = false
+            return new Response(null, { status: 429 })
+          }
           const body = JSON.parse(String(init?.body))
           const contact = contacts.find((c) => c.id === body.contact_id)!
           expect(body.identifier).toBe(contact.identifier)
@@ -150,6 +161,21 @@ function fakeDesk(options: { loseResponse?: boolean; verify?: boolean } = {}) {
   )
   return { contacts, conversations, fetcher, reader }
 }
+
+it('retries a rate-limited conversation creation after the cooldown', async () => {
+  await openTicket('ctest1', 10)
+  const desk = fakeDesk({ rateLimit: true })
+  expect(await processChatwootProvision(db, desk.reader, provision, 20)).toBe(
+    'rate-limited'
+  )
+  expect(
+    await processChatwootProvision(db, desk.reader, provision, 60_019)
+  ).toBe('idle')
+  expect(
+    await processChatwootProvision(db, desk.reader, provision, 60_020)
+  ).toBe('linked')
+  expect(desk.conversations).toHaveLength(1)
+})
 
 it('reuses a contact within one account and creates a separate conversation per ticket', async () => {
   await openTicket('ctest1', 10)

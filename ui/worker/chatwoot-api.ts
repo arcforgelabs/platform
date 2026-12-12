@@ -66,6 +66,21 @@ export class ChatwootApiError extends Error {
   }
 }
 
+/** The server returned a rate-limit rejection, so this request may be retried. */
+export class ChatwootRateLimit extends ChatwootApiError {
+  constructor(readonly retryAt: number | undefined) {
+    super(429, 'Chatwoot rate limit')
+  }
+}
+
+function retryAt(header: string | null) {
+  if (!header) return
+  const time = /^\d+$/.test(header)
+    ? Date.now() + Number(header) * 1000
+    : Date.parse(header)
+  return Number.isSafeInteger(time) ? time : undefined
+}
+
 const STATES = new Map<string, TicketState>([
   ['open', 'open'],
   ['pending', 'waiting'],
@@ -161,6 +176,8 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     })
+    if (response.status === 429)
+      throw new ChatwootRateLimit(retryAt(response.headers.get('retry-after')))
     if (!response.ok)
       throw new ChatwootApiError(response.status, 'Chatwoot request failed')
     return object(await response.json())
