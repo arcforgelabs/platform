@@ -58,3 +58,22 @@ export function deskContextFrom(origin: string, event: MessageEvent) {
 function validId(id: unknown): id is number {
   return typeof id === 'number' && Number.isSafeInteger(id) && id > 0
 }
+
+export function deskConversationFromUrl(value: string, origin: string) {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return
+  }
+  if (url.origin !== origin || url.username || url.password) return
+  const match =
+    /^\/app\/accounts\/([1-9]\d*)(?:\/inbox\/[1-9]\d*)?\/conversations\/([1-9]\d*)\/?$/.exec(
+      url.pathname
+    )
+  if (!match) return
+  const accountId = Number(match[1])
+  const conversationId = Number(match[2])
+  if (validId(accountId) && validId(conversationId))
+    return { accountId, conversationId }
+}

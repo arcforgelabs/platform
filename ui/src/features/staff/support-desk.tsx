@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { useMe } from '@/lib/api'
 import { useAccountSearch } from '@/lib/staff-api'
 import { useIssueSupportCode } from '@/lib/support-api'
-import { deskContextFrom } from '@/lib/support-desk'
+import { deskContextFrom, deskConversationFromUrl } from '@/lib/support-desk'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { QueryView } from '@/components/page'
@@ -40,6 +41,16 @@ export function SupportDeskPanel() {
     )
   return (
     <main className='space-y-4 p-4'>
+      {(!me.data || me.data.supportClaims) && (
+        <a
+          className='text-sm underline underline-offset-2'
+          href='/staff/tickets'
+          target='_blank'
+          rel='noopener noreferrer'
+        >
+          Open staff ticket tools in a new tab
+        </a>
+      )}
       {!context && (
         <p className='text-muted-foreground'>Waiting for the ticket…</p>
       )}
@@ -60,18 +71,43 @@ export function SupportDeskPanel() {
   )
 }
 
-function SupportCode({
+export function SupportCode({
   conversation,
+  desk,
 }: {
-  conversation: { inboxId: number; conversationId: number }
+  conversation?: { inboxId: number; conversationId: number }
+  desk?: string
 }) {
   const issue = useIssueSupportCode()
+  const [url, setUrl] = useState('')
+  const ref =
+    conversation ?? (desk ? deskConversationFromUrl(url, desk) : undefined)
   return (
-    <section className='space-y-3'>
-      <Button
-        disabled={issue.isPending || !!issue.data}
-        onClick={() => issue.mutate(conversation)}
-      >
+    <form
+      className='space-y-3'
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (ref) issue.mutate(ref)
+      }}
+    >
+      {!conversation && (
+        <div className='space-y-2'>
+          <Label htmlFor='chatwoot-conversation-url'>
+            Chatwoot conversation link
+          </Label>
+          <Input
+            id='chatwoot-conversation-url'
+            type='url'
+            value={url}
+            onChange={(event) => {
+              setUrl(event.target.value)
+              issue.reset()
+            }}
+            disabled={issue.isPending}
+          />
+        </div>
+      )}
+      <Button type='submit' disabled={!ref || issue.isPending || !!issue.data}>
         {issue.isPending ? 'Generating…' : 'Generate support code'}
       </Button>
       {issue.data && (
@@ -93,7 +129,7 @@ function SupportCode({
           {issue.error.message}
         </p>
       )}
-    </section>
+    </form>
   )
 }
 

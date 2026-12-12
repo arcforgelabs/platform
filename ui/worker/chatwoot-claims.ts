@@ -2,7 +2,6 @@ import { HttpError } from './authz'
 import { ChatwootApiError, createChatwootReader } from './chatwoot-api'
 import { chatwootBridgeScope } from './chatwoot-inbound'
 import type { ChatwootProvisionEnv } from './chatwoot-provision'
-import type { ChatwootSyncHint } from './chatwoot-webhook'
 import type { ConsoleDb } from './db'
 import { newTicketId } from './support-tickets'
 
@@ -60,7 +59,7 @@ function unavailable() {
 export async function issueChatwootClaim(
   db: ConsoleDb,
   reader: Reader,
-  ref: ChatwootSyncHint,
+  ref: Parameters<Reader['conversation']>[0],
   now = Date.now()
 ) {
   const current = await reader.conversation(ref).catch((error: unknown) => {
@@ -88,7 +87,7 @@ export async function issueChatwootClaim(
     )
     .bind(
       ref.accountId,
-      ref.inboxId,
+      current.inboxId,
       ref.conversationId,
       current.contactId,
       channel,

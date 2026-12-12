@@ -119,7 +119,11 @@ export function useClaimSupportRequest(account?: string) {
 
 export function useIssueSupportCode() {
   return useMutation({
-    mutationFn: (input: { inboxId: number; conversationId: number }) =>
+    mutationFn: (input: {
+      accountId?: number
+      inboxId?: number
+      conversationId: number
+    }) =>
       sendJson<{ code: string; channel: 'email' | 'sms'; expiresAt: number }>(
         'POST',
         '/api/staff/tickets/issue-claim',

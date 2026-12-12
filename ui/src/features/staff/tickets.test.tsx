@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
@@ -20,6 +21,41 @@ const ticket = {
 }
 
 describe('Staff support tickets', () => {
+  it('creates a support code when staff paste a link from the connected Chatwoot account', async () => {
+    const desk = 'https://support.example'
+    const fetcher = vi.fn(async () => Response.json({ code: 'b'.repeat(32) }))
+    vi.stubGlobal('fetch', fetcher)
+    const s = await renderRoute('/staff/tickets', {
+      me: {
+        email: 'sam@arcforge.example',
+        name: 'sam',
+        accountsUrl: null,
+        staff: true,
+        staffRole: 'support',
+        supportDesk: desk,
+        supportClaims: true,
+      },
+    })
+    const input = s.getByLabelText('Chatwoot conversation link')
+    const generate = s.getByRole('button', { name: 'Generate support code' })
+    await input.fill(
+      'https://another.example/app/accounts/42/conversations/113'
+    )
+    await expect.element(generate).toBeDisabled()
+    await input.fill(`${desk}/app/accounts/42/conversations/113`)
+    await generate.click()
+    await expect
+      .element(s.getByLabelText('Reply in this conversation with this message'))
+      .toHaveValue(expect.stringContaining('b'.repeat(32)))
+    expect(fetcher).toHaveBeenCalledWith(
+      '/api/staff/tickets/issue-claim',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ accountId: 42, conversationId: 113 }),
+      })
+    )
+  })
+
   it('lists tickets that need us and answers one, closing it', async () => {
     const seen: string[] = []
     const writes: { path: string; body: unknown }[] = []

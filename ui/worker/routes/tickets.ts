@@ -100,19 +100,25 @@ async function issueClaimRoute(request: Request, ctx: RouteContext) {
     throw new HttpError(404, 'Support inbox is not connected.')
   const body = await readBody(
     request,
-    ['inboxId', 'conversationId'],
-    'Send an inbox and conversation ID.'
+    ['accountId', 'inboxId', 'conversationId'],
+    'Send the Chatwoot conversation.'
   )
-  const { inboxId, conversationId } = body
+  const { accountId, inboxId, conversationId } = body
   if (
-    typeof inboxId !== 'number' ||
-    !Number.isSafeInteger(inboxId) ||
-    inboxId < 1 ||
     typeof conversationId !== 'number' ||
     !Number.isSafeInteger(conversationId) ||
-    conversationId < 1
+    conversationId < 1 ||
+    (inboxId !== undefined &&
+      (typeof inboxId !== 'number' ||
+        !Number.isSafeInteger(inboxId) ||
+        inboxId < 1)) ||
+    (accountId !== undefined && accountId !== desk.accountId) ||
+    (inboxId === undefined && accountId !== desk.accountId)
   )
-    throw new HttpError(400, 'Enter valid inbox and conversation IDs.')
+    throw new HttpError(
+      400,
+      'Enter a conversation from the connected Chatwoot account.'
+    )
   const issued = await issueChatwootClaim(ctx.data.system(), desk.reader, {
     accountId: desk.accountId,
     inboxId,

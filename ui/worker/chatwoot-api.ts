@@ -3,6 +3,7 @@ import { deskOrigin, hmac } from './support-desk'
 import type { TicketState } from './support-tickets'
 
 export type ChatwootConversation = {
+  inboxId: number
   state: TicketState
   updatedAt: number
   lastMessageAt: number | null
@@ -25,6 +26,9 @@ type ChatwootMessagePage = {
 }
 
 type LinkedChatwootConversation = ChatwootSyncHint & { contactId: number }
+type ConversationAddress = Omit<ChatwootSyncHint, 'inboxId'> & {
+  inboxId?: number
+}
 
 export type ChatwootPlatformMessage = {
   sourceId: string
@@ -125,10 +129,10 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
   const base = new URL(origin)
   const accountPath = `/api/v1/accounts/${config.accountId}`
 
-  function conversationPath(ref: ChatwootSyncHint) {
+  function conversationPath(ref: ConversationAddress) {
     if (
       ref.accountId !== config.accountId ||
-      !config.inboxIds.has(ref.inboxId) ||
+      (ref.inboxId !== undefined && !config.inboxIds.has(ref.inboxId)) ||
       !positiveId(ref.conversationId)
     )
       throw new ChatwootApiError(400, 'invalid Chatwoot conversation reference')
@@ -221,16 +225,25 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
   }
 
   const reader = {
-    async conversation(ref: ChatwootSyncHint): Promise<ChatwootConversation> {
+    async conversation(
+      ref: ConversationAddress
+    ): Promise<ChatwootConversation> {
       const payload = await request(conversationPath(ref))
       const state =
         typeof payload.status === 'string'
           ? STATES.get(payload.status)
           : undefined
       if (
+        ref.inboxId === undefined &&
+        (!positiveId(payload.inbox_id) ||
+          !config.inboxIds.has(payload.inbox_id))
+      )
+        throw new ChatwootApiError(404, 'Chatwoot inbox is outside the bridge')
+      if (
         payload.id !== ref.conversationId ||
         payload.account_id !== ref.accountId ||
-        payload.inbox_id !== ref.inboxId ||
+        !positiveId(payload.inbox_id) ||
+        (ref.inboxId !== undefined && payload.inbox_id !== ref.inboxId) ||
         !state ||
         !timestamp(payload.updated_at)
       )
@@ -240,6 +253,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       if (!positiveId(sender.id))
         throw new ChatwootApiError(502, 'Chatwoot conversation has no contact')
       return {
+        inboxId: payload.inbox_id,
         state,
         updatedAt: payload.updated_at,
         lastMessageAt: timestamp(payload.last_message_at)

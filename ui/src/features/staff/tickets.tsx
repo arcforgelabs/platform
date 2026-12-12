@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useMe } from '@/lib/api'
 import {
   type Ticket,
   type TicketState,
@@ -9,6 +10,7 @@ import { ComingSoon } from '@/components/coming-soon'
 import { Page, QueryView } from '@/components/page'
 import { TicketTable } from '@/features/support'
 import { TicketSheet } from '@/features/support/ticket'
+import { SupportCode } from './support-desk'
 
 const filters: { value: TicketState | 'all'; label: string }[] = [
   { value: 'open', label: 'Needs us' },
@@ -17,10 +19,25 @@ const filters: { value: TicketState | 'all'; label: string }[] = [
   { value: 'all', label: 'All' },
 ]
 
-export function StaffTicketsComingSoon() {
+export function StaffTicketTools() {
+  const me = useMe()
+  const desk = me.data?.supportDesk
   return (
     <Page title='Tickets'>
-      <ComingSoon what='The Staff ticket inbox' />
+      {me.data?.staff && me.data.supportClaims && desk ? (
+        <section className='max-w-xl space-y-4'>
+          <h2 className='text-lg font-semibold'>
+            Link an email or SMS request
+          </h2>
+          <p className='text-sm text-muted-foreground'>
+            Paste the conversation link from Chatwoot. Reply with the code in
+            that same conversation.
+          </p>
+          <SupportCode desk={desk} />
+        </section>
+      ) : (
+        <ComingSoon what='The Staff ticket inbox' />
+      )}
     </Page>
   )
 }

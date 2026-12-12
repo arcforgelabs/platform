@@ -52,6 +52,7 @@ describe('Chatwoot conversation reader', () => {
       .mockResolvedValue(Response.json(conversation))
     const reader = createChatwootReader(config, fetcher)
     await expect(reader.conversation(ref)).resolves.toEqual({
+      inboxId: ref.inboxId,
       state: 'waiting',
       updatedAt: 1797089000.125,
       lastMessageAt: 1797089000,

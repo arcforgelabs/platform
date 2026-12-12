@@ -163,7 +163,10 @@ function chatwoot() {
 it('links one email conversation after a signed-in account redeems its code', async () => {
   const desk = chatwoot()
   desk.setChannel('Channel::Email')
-  const issued = await issueChatwootClaim(db, desk.reader, ref)
+  const issued = await issueChatwootClaim(db, desk.reader, {
+    accountId: ref.accountId,
+    conversationId: ref.conversationId,
+  })
   const input = {
     code: issued.code,
     account: 'ctest1',
