@@ -224,6 +224,16 @@ export function BoxDevices({ box }: { box: Box }) {
                   <Download /> Arc Forge Desktop for Ubuntu
                 </a>
               </Button>
+              <p className='text-xs text-muted-foreground'>
+                <a
+                  className='underline underline-offset-2'
+                  href={ARCFORGE_LINUX_DESKTOP.installGuide}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  Installation instructions and checksums
+                </a>
+              </p>
             </Step>
             <Step n={3} title='Add this agent in the app'>
               <CopyAddress url={d.url} />

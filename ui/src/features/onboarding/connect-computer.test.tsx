@@ -102,6 +102,14 @@ describe('Connect a computer', () => {
         'href',
         'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-linux-native_2026.12.4-arcforge.5_amd64.deb'
       )
+    await expect
+      .element(
+        s.getByRole('link', { name: 'Installation instructions and checksums' })
+      )
+      .toHaveAttribute(
+        'href',
+        'https://github.com/arcforgelabs/openclaw/releases/tag/desktop-v2026.12.4-arcforge.5'
+      )
     // The desktop apps pass Access with the person's WARP sign-in.
     await expect
       .element(s.getByRole('link', { name: 'Get Cloudflare One (WARP)' }))
