@@ -8,6 +8,7 @@ import json
 import os
 import stat
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -895,6 +896,58 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(direct.parse_request(["status", "review-reef"]), ("status", "review-reef", None))
         self.assertEqual(direct.parse_request(["recover", SHA, "prior-reef", "review-reef"]),
                          (SHA, "review-reef", "prior-reef"))
+
+    def test_roboforge_recovery_binds_recipient_and_exposes_only_the_named_objects(self):
+        direct = rs.load("direct_recovery_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        args = [direct.ROBOFORGE_RECOVERY, SHA, direct.ROBOFORGE_JOURNAL, "a" * 64]
+        self.assertEqual(direct.parse_request(args), (SHA, direct.ROBOFORGE_JOURNAL, None))
+        for invalid in (args[:3], [*args[:2], "other-backup", args[3]], [*args[:3], "missing"]):
+            with self.assertRaises(ValueError):
+                direct.parse_request(invalid)
+        approval = direct.Approval(None, None, None, args)
+        status = direct.Approval(None, None, None, ["status", direct.ROBOFORGE_JOURNAL])
+        self.assertEqual(approval.account, "samuel-direct-roboforge")
+        self.assertEqual(status.account, approval.account)
+
+        mint = mock.Mock(ACCOUNT_ID="a" * 32)
+        api = mint.Api.return_value
+        api.request.side_effect = [{"result": {"id": "b" * 32}},
+                                   {"result": {"accessKeyId": "read", "secretAccessKey": "temporary",
+                                               "sessionToken": "session"}}]
+        customer = mock.Mock()
+        customer.customer_backup.return_value = {"backup_passphrase": "synthetic"}
+        config = direct.roboforge_read_config(mint, customer)["storage"]["locations"]["offsite"]
+        self.assertEqual(config["encryption"]["passphrase"], "synthetic")
+        self.assertEqual(config["settings"]["bucket"], "c235hc-gw-backups")
+        customer.customer_backup.assert_called_once_with("c235hc", initialize=False)
+        api.request.assert_called_with("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
+            "bucket": "c235hc-gw-backups",
+            "parentAccessKeyId": "b" * 32,
+            "ttlSeconds": 10800,
+            "actions": ["HeadBucket", "HeadObject", "GetObject"],
+            "objects": ["openclaw/openclaw-storage.json",
+                        "openclaw/backups/archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d/"
+                        "20261213T110540Z-a7d43421.tar.gz"],
+        })
+        api.close.assert_called_once_with()
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for the recovery handoff")
+    def test_roboforge_recovery_config_can_only_be_opened_by_the_recipient(self):
+        direct = rs.load("direct_recovery_cms_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        with tempfile.TemporaryDirectory() as scratch:
+            certificate = os.path.join(scratch, "recipient.pem")
+            key = os.path.join(scratch, "recipient.key")
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc",
+                            "-subj", "/CN=Fixture", "-keyout", key, "-out", certificate],
+                           check=True, capture_output=True)
+            config = {"passphrase": "synthetic-recovery-phrase"}
+            sealed = direct.seal_recovery_config(certificate, config)
+            self.assertNotIn(config["passphrase"], sealed)
+            opened = subprocess.run(
+                ["openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-recip", certificate, "-inkey", key],
+                input=direct.base64.b64decode(sealed), check=True, capture_output=True,
+            )
+            self.assertEqual(json.loads(opened.stdout), config)
 
     def test_sure_approval_is_attended_and_does_not_share_the_role_journal(self):
         direct = rs.load("direct_sure_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

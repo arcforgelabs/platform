@@ -4,6 +4,7 @@
     restore-test.py --namespace <host> --port <throwaway port> [--point <backup key> --switch]
     restore-test.py --namespace <host> --port <throwaway port> --archive <file> --switch
     restore-test.py --namespace <host> --point <backup key> --inspect-only
+    restore-test.py --namespace archive-<request id> --point <backup key> --inspect-only --inspect-worktrees
     restore-test.py --namespace archive-<request id> --capture-archive
 
 Backup and restore read agent data as the OpenClaw user. The Archive role
@@ -45,6 +46,8 @@ archive's config (names only), for the import report.
 With --inspect-only, restore one existing offsite point into private scratch and read its
 Knowledge and Lossless state. This check never creates a backup or starts a Gateway.
 It reports storage evidence only. Search, retrieval, and access still need a runtime drill.
+With --inspect-worktrees, also extract and verify the embedded worktree files in
+scratch. This drill works on a separate Linux host with read access to the point.
 
 The restored data never leaves the restore host. It prints counts only, as one JSON
 line; no file content, key or log line.
@@ -381,12 +384,21 @@ def fetch_point(namespace, point, cli, target, env=None):
 
 
 def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = False,
-                  compare_live: bool = False) -> dict:
+                  compare_live: bool = False, inspect_worktrees: bool = False) -> dict:
     # Use a separate prefix so another restore job cannot remove an active inspection.
     with tempfile.TemporaryDirectory(prefix=".openclaw-inspect-", dir=HOME) as target:
         fetch_point(namespace, point, cli, target)
-        _, evidence = inspect_archive(target, portable=portable,
-                                      worktree_namespace=namespace if compare_live else None)
+        state, evidence = inspect_archive(target, portable=portable,
+                                          worktree_namespace=namespace if compare_live else None)
+        if inspect_worktrees:
+            payload = worktree_payload_path(state, namespace)
+            if not has_worktree_payload(payload):
+                raise Failed("the offsite copy is missing the worktree payload")
+            with payload.open("rb") as stream:
+                saved = worktree_members(stream)
+            with tempfile.TemporaryDirectory(prefix=".openclaw-worktrees-drill-", dir=HOME) as scratch:
+                extract_archive_worktrees(payload, Path(scratch), saved)
+            evidence["worktree_entries"] = saved[1]
         return {"result": "ok", "inspection": "storage", "namespace": namespace, "point": point, **evidence}
 
 
@@ -681,6 +693,16 @@ def verify_archive_worktrees(payload: Path) -> int:
     return saved[1]
 
 
+def extract_archive_worktrees(payload: Path, directory: Path, saved: tuple) -> None:
+    result = subprocess.run(
+        [*WORKTREE_TAR, "--extract", "--file", str(payload), "--same-permissions", "--no-same-owner",
+         *WORKTREE_TAR_METADATA, "-C", str(directory)],
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if result.returncode or saved != worktree_fingerprint(directory, worktree_names(directory)):
+        raise Failed("the worktree files could not be restored and verified")
+
+
 def restore_archive_worktrees(state: Path, identity: dict) -> None:
     check_archive_worktree_mount(writable=True)
     check_worktree_root()
@@ -729,13 +751,7 @@ def restore_archive_worktrees(state: Path, identity: dict) -> None:
                         directory.chmod(0o700)
             shutil.rmtree(files)
         files.mkdir(0o700)
-        result = subprocess.run(
-            [*WORKTREE_TAR, "--extract", "--file", str(payload), "--same-permissions", "--no-same-owner",
-             *WORKTREE_TAR_METADATA, "-C", str(files)],
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        if result.returncode or saved != worktree_fingerprint(files, worktree_names(files)):
-            raise Failed("the worktree files could not be restored and verified")
+        extract_archive_worktrees(payload, files, saved)
         sync_filesystem(WORKTREES)
         ready.touch(mode=0o600, exist_ok=False)
         sync_filesystem(WORKTREES)
@@ -1067,6 +1083,7 @@ def main(argv: list) -> int:
     p.add_argument("--sha256", default="")
     p.add_argument("--switch", action="store_true")
     p.add_argument("--inspect-only", action="store_true")
+    p.add_argument("--inspect-worktrees", action="store_true")
     lifecycle = p.add_mutually_exclusive_group()
     lifecycle.add_argument("--prepare-archive", action="store_true")
     lifecycle.add_argument("--freeze-archive-worktrees", action="store_true")
@@ -1078,6 +1095,8 @@ def main(argv: list) -> int:
     a = p.parse_args(argv)
     cli = a.cli_json
     archive = a.archive
+    if a.inspect_worktrees and (not a.inspect_only or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)):
+        p.error("--inspect-worktrees requires an Archive namespace and --inspect-only")
     if a.inspect_only and (a.switch or archive is not None or a.port is not None
                            or not POINT.fullmatch(a.point)):
         print(json.dumps({"result": "failed", "reason": "inspection needs one listed offsite backup key"}))
@@ -1120,7 +1139,7 @@ def main(argv: list) -> int:
             elif a.resume_archive:
                 result = resume_after_archive(a.namespace)
             else:
-                result = inspect_point(a.namespace, a.point, cli)
+                result = inspect_point(a.namespace, a.point, cli, inspect_worktrees=a.inspect_worktrees)
         except Failed as exc:
             print(json.dumps({"result": "failed", "reason": str(exc)}))
             return 1
