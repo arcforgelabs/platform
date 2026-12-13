@@ -391,6 +391,11 @@ send one password-reset mail each to a Gmail and an Outlook inbox. Check that
 it lands in the inbox from `Arc Forge <noreply@accounts.arcforge.au>`, and
 read its DKIM and DMARC result in the message headers.
 
+Use `sudo -n platform-tofu apply tofu/keycloak <main commit> --sure-only` for
+Sure's initial client and scopes. Review the saved plan at the gateway prompt.
+The command admits creations for those three resources and leaves pending
+realm work, including Golden Test retirement, for its own apply.
+
 ## Tests
 
 ```bash
