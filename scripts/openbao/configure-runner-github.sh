@@ -27,6 +27,10 @@ bao read -format=json "auth/$mount/config" | jq -e --arg issuer "$issuer" '.data
   .oidc_discovery_url == $issuer and .bound_issuer == $issuer and
   .jwt_supported_algs == ["RS256"] and (.default_role // "") == "" and
   (.oidc_client_id // "") == "" and (.jwks_url // "") == "" and
-  ((.jwt_validation_pubkeys // []) | length) == 0
+  (.oidc_discovery_ca_pem // "") == "" and (.jwks_ca_pem // "") == "" and
+  ((.jwks_pairs // []) | length) == 0 and
+  ((.jwt_validation_pubkeys // []) | length) == 0 and
+  ((.provider_config // {}) | length) == 0 and
+  (.skip_discovery_validation // false) == false
 ' >/dev/null || die "GitHub JWT config is missing or differs. Reconcile the mount before proceeding."
 say "GitHub job JWT mount verified; no job role installed"

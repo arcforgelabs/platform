@@ -181,6 +181,21 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(made)).st_mode), 0o755)
         self.assertEqual(stat.S_IMODE(os.stat(made).st_mode), 0o644)
 
+    def test_runner_github_keeps_the_openbao_lock_during_recovery(self):
+        rs, work = self.fake_role_self()
+        rs.host_lock = mock.Mock(side_effect=[10, 11])
+        rs.resolve = mock.Mock(return_value=SHA)
+        rs.not_older = mock.Mock()
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(po.main(["runner-github", SHA]), 0)
+        self.assertEqual(rs.host_lock.call_args_list, [
+            mock.call("openbao"), mock.call("gateway-role", shared=True),
+        ])
+        self.assertIs(rs.resolve.call_args.kwargs["trains"], False)
+        self.assertEqual(rs.not_older.call_args.args[-1], SHA)
+        self.assertEqual(run.call_args.kwargs["pass_fds"], (10,))
+
     def test_the_step_gets_the_gateways_sops_key(self):
         # The playbook reads the seal key id with sops on the gateway
         # (Deploy #407): without SOPS_AGE_KEY_FILE, sops exits 128.

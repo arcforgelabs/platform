@@ -329,7 +329,11 @@ def main(argv: list[str]) -> int:
             finally:
                 _JOB = None
     cwd, cmd = STEPS[step]
-    inherited_locks = (openbao_lock, issuer_lock) if staff_write else ()
+    inherited_locks = ()
+    if staff_write:
+        inherited_locks = (openbao_lock, issuer_lock)
+    elif step == "runner-github":
+        inherited_locks = (openbao_lock,)
     rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env, pass_fds=inherited_locks).returncode
     return 1 if publish(out) and rc == 0 else rc
 
