@@ -217,8 +217,9 @@ class NativePolicy(unittest.TestCase):
             return owner.native_admission(argv, fergus=fergus, replacement=replacement, org_actions=org_actions,
                                           sure_setup=sure_args is not None)
 
-    def test_sure_hardware_lineage_accepts_only_the_two_fixed_setup_operations(self):
+    def test_sure_hardware_lineage_accepts_the_fixed_setup_operations(self):
         for tool, argv in (("platform-order-setup", ["sure-state-bucket", SHA]),
+                           ("platform-order-setup", ["runner-canary-writer-state-bucket", SHA]),
                            ("platform-stack-setup", ["keys", "sure-host", SHA])):
             with self.subTest(tool=tool):
                 rows, floor = self.model(split=True)

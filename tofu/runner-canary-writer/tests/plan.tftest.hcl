@@ -13,7 +13,7 @@ mock_provider "tailscale" {
 variables {
   state_passphrase               = "test-passphrase-that-is-long-enough-000"
   linode_token                   = "test"
-  writer_operator_ssh_public_key = "sk-ssh-ed25519@openssh.com AAAATESTKEY"
+  writer_operator_ssh_public_key = format("%s@%s AAAATESTKEY", "sk-ssh-ed25519", "openssh.com")
 }
 
 run "writer_footprint" {

@@ -871,6 +871,10 @@ why = "creates only the Sure state bucket for #2250; Samuel approves the mint an
 lane = "yubikey"
 why = "creates only the private runner canary state bucket; Samuel approves the temporary R2 bootstrap token mint and revoke"
 
+[job."order-setup.runner-canary-writer-state-bucket"]
+lane = "yubikey"
+why = "creates only the private writer host state bucket; Samuel approves the temporary R2 bootstrap token mint and revoke"
+
 [job."order-setup.stripe-state-keys"]
 lane = "one-sitting"
 why = "two R2 state keys for tofu/stripe, each minted with Samuel's device approval"

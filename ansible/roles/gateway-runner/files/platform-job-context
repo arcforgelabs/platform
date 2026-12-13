@@ -548,6 +548,7 @@ class Job:
                     "state-buckets": '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]',
                     "sure-state-bucket": '-target=cloudflare_r2_bucket.state["sure-host"]',
                     "runner-canary-state-bucket": '-target=cloudflare_r2_bucket.state["runner-canary"]',
+                    "runner-canary-writer-state-bucket": '-target=cloudflare_r2_bucket.state["runner-canary-writer"]',
                 }
                 if bucket_mode not in selections or args[1] != "tofu/bootstrap":
                     raise ValueError("setup provider child differs from its bucket owner")
