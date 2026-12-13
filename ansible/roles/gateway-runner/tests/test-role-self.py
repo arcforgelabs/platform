@@ -905,7 +905,7 @@ class RoleSelfTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 direct.parse_request(invalid)
         approval = direct.Approval(None, None, None, args)
-        status = direct.Approval(None, None, None, ["status", direct.ROBOFORGE_JOURNAL])
+        status = direct.Approval(None, None, Path("/shelf"), ["status", direct.ROBOFORGE_JOURNAL])
         self.assertEqual(approval.account, "samuel-direct-roboforge")
         self.assertEqual(status.account, approval.account)
 
@@ -945,6 +945,22 @@ class RoleSelfTests(unittest.TestCase):
                 journal.journal_entries.return_value = entries
                 with self.assertRaisesRegex(ValueError, "already used"):
                     approval.qualify(None, None, None)
+        approval.approved = (journal, {key: value for key, value in start.items() if key != "event"})
+        approval.rehearsal_finished = True
+        approval.finish(1)
+        self.assertEqual(journal.journal_append.call_args.args[1]["result"], "no-handoff")
+        expiry = int(time.time()) + 100
+        approval.finish(0, recovery_receipt=("synthetic-sealed-input", expiry))
+        journal_account, recorded = journal.journal_append.call_args.args
+        self.assertEqual(journal_account, "samuel-direct-roboforge")
+        self.assertEqual(recorded["sealed_config"], "synthetic-sealed-input")
+        self.assertTrue(journal.journal_append.call_args.kwargs["durable"])
+        journal.journal_entries.return_value = [start, recorded]
+        with (mock.patch.object(status, "load"), mock.patch.object(status, "journal_owner", return_value=journal),
+              mock.patch.object(direct, "require_tailnet"), mock.patch("builtins.print") as output):
+            self.assertEqual(status.status(), 0)
+            payload = json.loads(output.call_args.args[0])
+        self.assertEqual(payload, {"journal": direct.ROBOFORGE_JOURNAL, "sealed_config": "synthetic-sealed-input"})
 
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for the recovery handoff")
     def test_roboforge_recovery_config_can_only_be_opened_by_the_recipient(self):

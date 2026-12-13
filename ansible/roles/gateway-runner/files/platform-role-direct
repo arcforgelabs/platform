@@ -157,6 +157,7 @@ ROBOFORGE_JOURNAL = "roboforge-drill-a7d43421"
 ROBOFORGE_NAMESPACE = "archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d"
 ROBOFORGE_POINT = "20261213T110540Z-a7d43421.tar.gz"
 ROBOFORGE_BUCKET = "c235hc-gw-backups"
+ROBOFORGE_TTL = 10800
 MODES = {
     "check": ("Rehearse gateway role", "role-check"),
     "tools": ("Update gateway tools only", "tools-run"),
@@ -531,9 +532,13 @@ class Approval:
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
         print(json.dumps(status))
+        if self.journal == ROBOFORGE_JOURNAL:
+            for entry in entries:
+                if entry.get("sealed_config") and entry["expires_at"] > time.time():
+                    print(json.dumps({"journal": self.journal, "sealed_config": entry["sealed_config"]}))
         return 0 if entries else 1
 
-    def finish(self, result):
+    def finish(self, result, recovery_receipt=None):
         if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode == SURE_ACTIVATE):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
@@ -541,7 +546,11 @@ class Approval:
                 state = "activation-incomplete"
             if result != 0 and self.mode == ROBOFORGE_RECOVERY:
                 state = "no-handoff"
-            journals.journal_append(self.account, {"event": "end", "exit": result, "result": state, **who}, durable=True)
+            entry = {"event": "end", "exit": result, "result": state, **who}
+            if recovery_receipt is not None:
+                sealed, expires = recovery_receipt
+                entry.update(sealed_config=sealed, expires_at=expires)
+            journals.journal_append(self.account, entry, durable=True)
 
 
 def reef_support(approval, launcher):
@@ -660,7 +669,7 @@ def roboforge_read_config(mint, customer):
             access = api.request("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
                 "bucket": ROBOFORGE_BUCKET,
                 "parentAccessKeyId": parent_id,
-                "ttlSeconds": 10800,
+                "ttlSeconds": ROBOFORGE_TTL,
                 "permission": "object-read-only",
                 "objects": ["openclaw/openclaw-storage.json",
                             f"openclaw/backups/{ROBOFORGE_NAMESPACE}/{ROBOFORGE_POINT}"],
@@ -734,12 +743,13 @@ def roboforge_recovery(approval, launcher):
             approval.qualify(github.github, repo, token)
             approval.authorize(TARGET, approval.sha)
             try:
+                expires = int(time.time()) + ROBOFORGE_TTL
                 sealed = seal_recovery_config(recipient, roboforge_read_config(mint, customer))
-            except (SystemExit, KeyError, OSError, TypeError, ValueError, RuntimeError):
+            except (SystemExit, KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.TimeoutExpired):
                 approval.rehearsal_finished = True
                 approval.finish(1)
                 raise ValueError("the one-time recovery input could not be prepared") from None
-            approval.finish(0)
+            approval.finish(0, recovery_receipt=(sealed, expires))
             print(json.dumps({"journal": ROBOFORGE_JOURNAL, "sealed_config": sealed}))
         finally:
             os.close(lock)
