@@ -34,8 +34,8 @@ original tab. If the tab has closed, the row shows **Tab closed**.
 
 Install and enable the ClawHub plugin on the Gateway. Open its Control UI in a
 Linux desktop build that supports the Ask Agent bridge. The installed plugin
-shows Ask Agent as soon as the browser pane opens. It becomes available when
-a local page loads. Confirm a note to attach the marked screenshot to your chat draft.
+shows Ask Agent once the selected local tab has finished loading a page.
+Confirm a note to attach the marked screenshot to your chat draft.
 A compatible WebKit bridge reports failed loads so the toolbar can offer Annotate. Reconnect the desktop after an upgrade to load the
 current plugin interface. Browser-only clients continue to use Gateway tabs.
 
