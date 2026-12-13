@@ -75,6 +75,12 @@ class Job(unittest.TestCase):
             rs.installed_source.assert_not_called()
 
     def test_attended_archive_runs_only_the_installed_0027_job_after_approval(self):
+        self.assert_attended_migration("archive-migrate", m.verify_archive_migrator, ["--archive-only"])
+
+    def test_attended_console_runs_only_the_pinned_0041_job_after_approval(self):
+        self.assert_attended_migration("console-d1-0041", m.verify_console_0041_migrator, ["--support-only"])
+
+    def assert_attended_migration(self, operation, verifier, arguments):
         sha = "b" * 40
         github = object()
         with tempfile.TemporaryDirectory() as work:
@@ -87,18 +93,23 @@ class Job(unittest.TestCase):
                                        require_owner_go=Mock(), installed_source=Mock(return_value=source),
                                        resolve=Mock(return_value=sha), ci_gate_passed=Mock())
             rs.load = Mock(return_value=types.SimpleNamespace(github=github, installation_token=Mock(return_value="read")))
-            approval = Mock(mode="archive-migrate", sha=sha)
+            approval = Mock(mode=operation, sha=sha)
             trace = Mock()
             trace.attach_mock(source.checkout, "checkout")
             trace.attach_mock(approval, "approval")
             loader = types.SimpleNamespace(name="test_owner", exec_module=lambda obj: obj.__dict__.update(rs.__dict__))
             spec = importlib.util.spec_from_loader("test_owner", loader=None)
             temporary_directory = tempfile.TemporaryDirectory
+            preflight_result = 4
 
             def run(cmd, **kwargs):
                 if cmd[0] == "/usr/bin/systemctl":
                     return types.SimpleNamespace(stdout="", returncode=0)
-                self.assertEqual(cmd, ["/usr/bin/python3", "-I", "scripts/console/migrate.py", "--archive-only"])
+                if cmd[-1] == "--support-status":
+                    self.assertEqual(kwargs["pass_fds"], [9, 9, 9])
+                    trace.read_history()
+                    return types.SimpleNamespace(returncode=preflight_result)
+                self.assertEqual(cmd, ["/usr/bin/python3", "-I", "scripts/console/migrate.py", *arguments])
                 self.assertEqual(kwargs["pass_fds"], [9, 9, 9])
                 trace.run_migration()
                 return types.SimpleNamespace(returncode=0)
@@ -108,21 +119,21 @@ class Job(unittest.TestCase):
                   patch.object(m.importlib.util, "spec_from_loader", return_value=spec),
                   patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **_: temporary_directory(dir=work)),
                   patch.object(m.subprocess, "run", side_effect=run),
-                  patch.object(m, "verify_archive_migrator", wraps=m.verify_archive_migrator) as verify):
+                  patch.object(m, verifier.__name__, wraps=verifier) as verify):
                 source.selected.return_value = "c" * 40
                 with self.assertRaisesRegex(ValueError, "active installed source"):
                     m.main(["migrate", sha], direct=approval)
                 approval.qualify.assert_not_called()
                 source.selected.return_value = sha
-                for mode in ("archive-migrate", "archive-migrate-reconcile"):
+                for mode in (operation, operation + "-reconcile"):
                     approval.mode = mode
                     verify.side_effect = ValueError("unexpected migrator")
                     with self.assertRaisesRegex(ValueError, "unexpected migrator"):
                         m.main(["migrate", sha], direct=approval)
                 approval.authorize.assert_not_called()
-                approval.finish_archive_reconciliation.assert_not_called()
+                approval.finish_migration_reconciliation.assert_not_called()
                 trace.run_migration.assert_not_called()
-                approval.mode = "archive-migrate"
+                approval.mode = operation
                 verify.side_effect = None
 
                 def checkout(_sha, dest):
@@ -133,6 +144,12 @@ class Job(unittest.TestCase):
                         shutil.copyfile(ROOT / file, target)
 
                 source.checkout.side_effect = checkout
+                if operation == "console-d1-0041":
+                    preflight_result = 1
+                    with self.assertRaisesRegex(ValueError, "before approval"):
+                        m.main(["migrate", sha], direct=approval)
+                    approval.authorize.assert_not_called()
+                    preflight_result = 4
                 approval.authorize.side_effect = ValueError("hardware approval refused")
                 with self.assertRaisesRegex(ValueError, "hardware approval refused"):
                     m.main(["migrate", sha], direct=approval)
@@ -148,8 +165,11 @@ class Job(unittest.TestCase):
             rs.require_owner_go.assert_not_called()
             rs.resolve.assert_called_with(github, "arcforgelabs/platform", "read", sha, trains=False)
             rs.ci_gate_passed.assert_called_with("arcforgelabs/platform", sha)
-            self.assertEqual([c[0] for c in trace.mock_calls],
-                             ["approval.qualify", "checkout", "approval.authorize", "run_migration", "approval.finish"])
+            expected = ["approval.qualify", "checkout"]
+            if operation == "console-d1-0041":
+                expected.append("read_history")
+            expected += ["approval.authorize", "run_migration", "approval.finish"]
+            self.assertEqual([c[0] for c in trace.mock_calls], expected)
             approval.authorize.assert_called_once_with("arcforge-console-orders", sha)
             approval.finish.assert_called_once_with(0)
 
@@ -169,6 +189,23 @@ class Job(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "reviewed SQL"):
                         m.verify_archive_migrator(work)
                     shutil.copyfile(ROOT / file, target)
+
+    def test_direct_console_0041_pins_executor_and_complete_manifest(self):
+        files = ("scripts/console/migrate.py", "ui/worker/migrations/SHA256SUMS")
+        with tempfile.TemporaryDirectory() as work:
+            for file in files:
+                target = Path(work, file)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / file, target)
+            m.verify_console_0041_migrator(work)
+            for file in files:
+                with self.subTest(file=file):
+                    target = Path(work, file)
+                    original = target.read_bytes()
+                    target.write_bytes(original + b"\n")
+                    with self.assertRaisesRegex(ValueError, "reviewed migration list"):
+                        m.verify_console_0041_migrator(work)
+                    target.write_bytes(original)
 
     def test_unsafe_inputs_and_nonroot_never_load_owner(self):
         with patch.object(m.importlib.machinery, "SourceFileLoader") as load:

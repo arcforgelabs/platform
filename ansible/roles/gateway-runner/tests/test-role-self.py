@@ -869,7 +869,7 @@ class RoleSelfTests(unittest.TestCase):
     def test_direct_check_and_tools_requests_are_exact_and_keep_old_forms(self):
         direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         for mode in ("check", "tools", "grafana-key-dates", "grafana-key-dates-reconcile",
-                     "archive-migrate", "archive-migrate-reconcile"):
+                     "archive-migrate", "archive-migrate-reconcile", "console-d1-0041", "console-d1-0041-reconcile"):
             args = [mode, SHA, "review-reef"]
             self.assertEqual(direct.parse_request(args), (SHA, "review-reef", None))
             self.assertEqual(direct.Approval(None, None, None, args).mode, mode)
@@ -877,12 +877,16 @@ class RoleSelfTests(unittest.TestCase):
         status = direct.Approval(None, None, None, ["archive-migrate-status", "archive-console"])
         self.assertEqual(migration.account, "samuel-direct-console")
         self.assertEqual(status.account, migration.account)
+        status = direct.Approval(None, None, None, ["console-d1-0041-status", "support-console"])
+        self.assertEqual(status.account, migration.account)
         sure = direct.Approval(None, None, None, ["sure-activate", SHA, "sure-fixture"])
         self.assertEqual(sure.account, "samuel-direct-sure")
         self.assertEqual(direct.main(["sure-activate", SHA, "sure-fixture"]), 2)
         for args in (["apply", SHA, "review-reef"], ["check", "main", "review-reef"],
                      ["grafana-key-dates", "main", "review-grafana"],
                      ["grafana-key-dates-reconcile", SHA, "review-grafana", "--write"],
+                     ["console-d1-0041", "main", "support-console"],
+                     ["console-d1-0041", SHA, "support-console", "--sql"],
                      ["check", SHA, "Bad Journal"], ["tools", SHA, "review-reef", "--extra"],
                      ["recover", "tools", SHA, "prior-reef", "review-reef"]):
             with self.subTest(args=args), self.assertRaises(ValueError):
@@ -978,17 +982,17 @@ class RoleSelfTests(unittest.TestCase):
               mock.patch.object(approval, "load"),
               mock.patch.object(approval, "admitted_session", return_value=approval.session)):
             journal.journal_entries.return_value = [start]
-            attempt = approval.archive_reconciliation()
+            attempt = approval.migration_reconciliation()
             with self.assertRaisesRegex(ValueError, "still uncertain"):
-                approval.finish_archive_reconciliation(attempt, 1)
+                approval.finish_migration_reconciliation(attempt, 1)
             journal.journal_append.assert_not_called()
-            approval.finish_archive_reconciliation(attempt, 4)
+            approval.finish_migration_reconciliation(attempt, 4)
             account, receipt = journal.journal_append.call_args.args
             self.assertEqual((account, receipt["job"], receipt["result"]),
                              ("samuel-direct-console", "archive-attempt", "reconciled-pending"))
             journal.journal_entries.return_value = [start, receipt]
             with self.assertRaisesRegex(ValueError, "latest unresolved"):
-                approval.archive_reconciliation()
+                approval.migration_reconciliation()
 
     def test_archive_stop_status_is_for_one_request_and_never_prints_log_text(self):
         direct = rs.load("direct_archive_stop", os.path.join(HERE, "..", "files", "platform-role-direct"))

@@ -1,4 +1,4 @@
-"""Commit the single canary row after separately verified native Staff approval."""
+"""Commit one slot's canary row after separately verified native Staff approval."""
 import hashlib
 import json
 import os
