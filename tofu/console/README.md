@@ -453,8 +453,15 @@ as each channel is ready for testing.
    and `message_updated`. Save the webhook to get its signing secret for
    `TF_VAR_chatwoot_bridge_webhook_secret`.
    [Account webhook guide](https://app.chatwoot.com/hc/user-guide/articles/1677693021-how-to-use-webhooks)
-4. Place the three Cloud credentials through the console apply environment as
-   recorded under issue #2278 in the [secret register](../../docs/secrets/register.toml).
+4. Use the installed gateway key placement tool to store each Cloud credential
+   in the apply-only console environment. Copy one value at a time from
+   Chatwoot and run `scripts/gateway/place-copied apply/console.env NAME` with
+   its matching name from steps 2 and 3. See the [secret register](../../docs/secrets/register.toml).
+   Send the compact, non-secret JSON for `TF_VAR_chatwoot_bridge` through
+   standard input to the installed `place-key` command for both
+   `plan/console.env` and `apply/console.env`. Include `account_id`,
+   `inbox_ids` and `platform_inbox_id`. The gateway uses the default
+   Chatwoot Cloud origin. Use the value `null` to turn the bridge off.
    Apply database migrations through `0041` before enabling the bridge, then
    apply the console configuration. Start live test traffic after the Worker
    has the signing secret. The Worker verifies signed deliveries, keeps retry

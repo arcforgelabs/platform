@@ -155,6 +155,8 @@ NAMES = (
     # Chatwoot website inbox's identity validation key, copied from the
     # inbox's settings. Only apply/console.env accepts it.
     "TF_VAR_chatwoot_identity_key",
+    "TF_VAR_chatwoot_bridge", "TF_VAR_chatwoot_bridge_webhook_secret",
+    "TF_VAR_chatwoot_bridge_api_token", "TF_VAR_chatwoot_bridge_platform_identity_key",
     # tofu/console online light (ui/worker/box-status.ts): tofu/grafana's
     # box-status-read token as JSON, placed by `platform-console
     # box-status-values`. Only apply/console.env accepts it.
@@ -224,6 +226,14 @@ VALUE_RES["TF_VAR_box_archive_ids"] = re.compile(r'^\[(?:"c235hc")?\]$')
 CONSOLE_ACCOUNT_NAMES = ("TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_id",
                          "TF_VAR_keycloak_access_client_secret", "TF_VAR_keycloak_admin_origin")
 CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
+CHATWOOT_BRIDGE_CONFIG = "TF_VAR_chatwoot_bridge"
+CHATWOOT_BRIDGE_SECRETS = (
+    "TF_VAR_chatwoot_bridge_webhook_secret",
+    "TF_VAR_chatwoot_bridge_api_token",
+    "TF_VAR_chatwoot_bridge_platform_identity_key",
+)
+for field in CHATWOOT_BRIDGE_SECRETS:
+    VALUE_RES[field] = re.compile(r"\A[A-Za-z0-9._-]{24,200}\Z")
 VALUE_RES["TF_VAR_self_hosted_pilot"] = re.compile(
     r'\A(?:null|\{"account":"c[0-9a-hjkmnp-tv-z]{5}","id":' + _UUID
     + r',"owner":"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}"\})\Z'
@@ -439,6 +449,26 @@ def switched(target: str) -> bool:
         die(f"{SOURCES} is not a valid cutover map; nothing placed")
 
 
+def valid_chatwoot_bridge(value: str) -> bool:
+    if value == "null":
+        return True
+    try:
+        config = json.loads(value)
+    except ValueError:
+        return False
+    if (not isinstance(config, dict)
+            or set(config) != {"account_id", "inbox_ids", "platform_inbox_id"}
+            or json.dumps(config, separators=(",", ":")) != value):
+        return False
+    inboxes = config["inbox_ids"]
+    if not isinstance(inboxes, list) or not inboxes or len(inboxes) > 20:
+        return False
+    identifiers = [config["account_id"], config["platform_inbox_id"], *inboxes]
+    return (all(type(entry) is int and 0 < entry < 10**16 for entry in identifiers)
+            and len(set(inboxes)) == len(inboxes)
+            and config["platform_inbox_id"] in inboxes)
+
+
 def check_name(target: str, name: str) -> None:
     """The rules that need no value: which names exist and where each may go.
     A key file line and an OpenBao field follow the same rules."""
@@ -459,6 +489,7 @@ def check_name(target: str, name: str) -> None:
     if name in CI_RUNNER_NAMES and target != "apply/ci-runner.env":
         die(f"{name} goes only in apply/ci-runner.env")
     if (name in CONSOLE_STRIPE_NAMES + CONSOLE_ACCOUNT_NAMES
+            + CHATWOOT_BRIDGE_SECRETS
             + ("TF_VAR_chatwoot_identity_key", "TF_VAR_box_status_read", "TF_VAR_box_archive_ids")
             and target != "apply/console.env"):
         die(f"{name} goes only in apply/console.env")
@@ -469,7 +500,7 @@ def check_name(target: str, name: str) -> None:
     if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_portal_configuration",
                 "TF_VAR_metronome_config", "TF_VAR_self_hosted_pilot") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
-    if name == "TF_VAR_credit_packs" and target not in CONSOLE_ENV_FILES:
+    if name in ("TF_VAR_credit_packs", CHATWOOT_BRIDGE_CONFIG) and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
 
 
@@ -485,6 +516,9 @@ def check_value(target: str, name: str, value: str) -> None:
             valid = False
         if not valid:
             die("stdin did not hold a valid SSH support membership list")
+    elif name == CHATWOOT_BRIDGE_CONFIG:
+        if not valid_chatwoot_bridge(value):
+            die("stdin did not hold one Chatwoot Cloud account and approved inbox list")
     elif name == "TF_VAR_credit_packs":
         if not credit_packs(value):
             die("stdin did not hold one CREDIT_PACKS line")
@@ -521,7 +555,7 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
 def remove_env(secrets: str, target: str, name: str) -> str:
     """Take one allowed name's line out of an env file. Nothing is read from
     stdin and nothing is printed but the name."""
-    if name == "TF_VAR_self_hosted_pilot":
+    if name in ("TF_VAR_self_hosted_pilot", CHATWOOT_BRIDGE_CONFIG, *CHATWOOT_BRIDGE_SECRETS):
         check_name(target, name)
     if not ENV_FILE_RE.match(target):
         die("the target must be plan/<stack>.env or apply/<stack>.env")
@@ -548,7 +582,7 @@ def remove_env(secrets: str, target: str, name: str) -> str:
 
 def read_env_value(secrets: str, source: str, name: str) -> str:
     """The value of one allowed name in another env file, never printed."""
-    if name == "TF_VAR_self_hosted_pilot":
+    if name in ("TF_VAR_self_hosted_pilot", CHATWOOT_BRIDGE_CONFIG, *CHATWOOT_BRIDGE_SECRETS):
         check_name(source, name)
     if not ENV_FILE_RE.match(source):
         die("the source must be plan/<stack>.env or apply/<stack>.env")
