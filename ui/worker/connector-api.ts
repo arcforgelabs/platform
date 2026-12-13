@@ -13,6 +13,11 @@
 // finds the box by its client ID in box_connectors. A token reaches only
 // its own box: the box is never in the path. No row, no box.
 import { AccessError, serviceClientId } from './access'
+import {
+  chatwootProvisionConfig,
+  type ChatwootProvisionEnv,
+} from './chatwoot-provision'
+import { chatwootStatusConfigured } from './chatwoot-status'
 import { parseClaws } from './claws'
 import { handleConnectorTickets } from './connector-tickets'
 import { ContractError, parseReport } from './connector/contract'
@@ -25,7 +30,7 @@ import {
 import { consoleData, type DataEnv } from './data'
 import { json } from './routes/context'
 
-export interface ConnectorEnv extends DataEnv {
+export interface ConnectorEnv extends DataEnv, ChatwootProvisionEnv {
   ACCESS_TEAM_DOMAIN: string
   // The connector Access app's audience. Unset: the API answers 404.
   CONNECTOR_ACCESS_AUD?: string
@@ -69,7 +74,14 @@ export async function handleConnector(
   const db = await data.forAccount(account)
   const url = new URL(request.url)
   if (url.pathname.startsWith('/api/connector/tickets'))
-    return handleConnectorTickets(request, db, box, env.CLAWS)
+    return handleConnectorTickets(
+      request,
+      db,
+      box,
+      env.CLAWS,
+      Boolean(chatwootProvisionConfig(env)),
+      chatwootStatusConfigured(env)
+    )
 
   if (url.pathname === '/api/connector/wanted') {
     if (request.method !== 'GET')

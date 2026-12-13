@@ -992,6 +992,37 @@ run "support_desk_bound_with_its_key_secret" {
   }
 }
 
+run "chatwoot_bridge_keeps_the_destination_key_when_disabled" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+  }
+
+  assert {
+    condition     = random_password.chatwoot_bridge_destination.length == 48 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "CHATWOOT_BRIDGE_DESTINATION_KEY")
+    error_message = "The destination key stays in state when the bridge is disabled."
+  }
+}
+
+run "chatwoot_bridge_binds_the_destination_key_as_a_secret" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    chatwoot_bridge = {
+      account_id        = 42
+      inbox_ids         = [7, 8]
+      platform_inbox_id = 7
+    }
+  }
+
+  assert {
+    condition     = random_password.chatwoot_bridge_destination.length == 48 && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "CHATWOOT_BRIDGE_DESTINATION_KEY"]) == "secret_text"
+    error_message = "The enabled bridge sends the retained destination key to the Worker as a secret."
+  }
+}
+
 run "support_desk_url_is_an_origin" {
   command = plan
 

@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Bot } from 'lucide-react'
+import { Bot, Mail, MessageSquare } from 'lucide-react'
 import { ApiError } from '@/lib/api'
 import { since } from '@/lib/format'
 import {
+  requestChannelLabel,
   type Ticket,
   type TicketState,
   useTicket,
@@ -53,6 +54,29 @@ export function StateBadge({
   )
 }
 
+const requestChannelIcons = {
+  email: Mail,
+  sms: MessageSquare,
+  console: null,
+  agent: Bot,
+}
+
+export function RequestChannel({
+  channel,
+  source,
+}: Pick<Ticket, 'channel' | 'source'>) {
+  const Icon = requestChannelIcons[channel ?? source]
+  return (
+    <>
+      {' · '}
+      <span className='inline-flex items-center gap-1 align-middle'>
+        {Icon && <Icon aria-hidden='true' className='size-3 shrink-0' />}
+        {requestChannelLabel({ channel, source })}
+      </span>
+    </>
+  )
+}
+
 // One ticket in a side sheet: the messages, a reply box, close or open.
 type TicketRef = Pick<Ticket, 'id' | 'account'>
 
@@ -100,8 +124,10 @@ function TicketBody({
             {staff ? `Account ${ticket.account} · ` : ''}
             {ticket.box ? `Agent ${ticket.box} · ` : ''}
             Opened by {ticket.openedName}
-            {ticket.source === 'agent' ? ' (agent)' : ''} ·{' '}
-            {since(ticket.created)}
+            <RequestChannel
+              channel={ticket.channel}
+              source={ticket.source}
+            /> · {since(ticket.created)}
           </SheetDescription>
         )}
       </SheetHeader>
@@ -111,10 +137,35 @@ function TicketBody({
             This support request is unavailable.
           </p>
         ) : (
-          <QueryView query={thread} what='This ticket'>
+          <QueryView
+            query={
+              thread.isFetchNextPageError ? { ...thread, error: null } : thread
+            }
+            what='This ticket'
+          >
             {({ ticket: live, messages }) => (
               <>
                 <StateBadge state={live.state} staff={staff} />
+                {thread.hasNextPage && (
+                  <div>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      disabled={thread.isFetchingNextPage}
+                      onClick={() => void thread.fetchNextPage()}
+                    >
+                      {thread.isFetchingNextPage
+                        ? 'Loading…'
+                        : 'Show earlier messages'}
+                    </Button>
+                    {thread.isFetchNextPageError && (
+                      <p role='alert' className='mt-2 text-sm text-destructive'>
+                        Earlier messages are temporarily unavailable.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <ol className='space-y-3'>
                   {messages.map((m) => (
                     <li
@@ -125,12 +176,25 @@ function TicketBody({
                       )}
                     >
                       <div className='mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground'>
-                        {m.kind === 'agent' && (
-                          <Badge variant='outline'>
-                            <Bot aria-hidden='true' />
-                            Sent by OpenClaw
-                          </Badge>
-                        )}
+                        {m.kind === 'agent' &&
+                          (m.sessionLink ? (
+                            <Badge asChild variant='outline'>
+                              <a
+                                href={m.sessionLink}
+                                target='_blank'
+                                rel='noreferrer'
+                                aria-label='Open the original OpenClaw session in a new tab'
+                              >
+                                <Bot aria-hidden='true' />
+                                Sent by OpenClaw
+                              </a>
+                            </Badge>
+                          ) : (
+                            <Badge variant='outline'>
+                              <Bot aria-hidden='true' />
+                              Sent by OpenClaw
+                            </Badge>
+                          ))}
                         <span>
                           {m.kind === 'staff'
                             ? `Arc Forge support · ${m.author}`

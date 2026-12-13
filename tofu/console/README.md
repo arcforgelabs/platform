@@ -430,6 +430,153 @@ Without the token: no widget, no desk page, and the page policy as before.
 The key comes from the inbox's settings in Chatwoot:
 `scripts/gateway/place-copied apply/console.env TF_VAR_chatwoot_identity_key`.
 
+### Chatwoot Cloud ticket bridge
+
+The bridge runs with or without the website widget. Start with the Platform API
+inbox. Add the email and Twilio inbox IDs to `chatwoot_bridge.inbox_ids`
+as each channel is ready for testing.
+
+1. In Chatwoot Cloud, go to **Settings → Inboxes → Add Inbox → API**.
+   Create the Platform inbox, leave its optional callback URL blank, and assign
+   the support seat. The account webhook in step 3 handles conversation events.
+   Record the numeric account and inbox IDs for `account_id` and
+   `platform_inbox_id`. Also include the Platform inbox ID in `inbox_ids`.
+   [API inbox guide](https://app.chatwoot.com/hc/user-guide/articles/1677839703-how-to-create-an-api-channel-inbox)
+2. Open the API inbox's **Configuration** tab as an administrator.
+   Require HMAC verification and use the HMAC key from that section for
+   `TF_VAR_chatwoot_bridge_platform_identity_key`. Use the support seat's
+   profile access token for `TF_VAR_chatwoot_bridge_api_token`.
+   [API inbox Configuration source](https://github.com/chatwoot/chatwoot/blob/develop/app/javascript/dashboard/routes/dashboard/settings/inbox/settingsPage/ConfigurationPage.vue#L350-L378)
+3. In **Settings → Integrations → Webhooks**, add the account webhook at
+   `https://<console-hostname>/webhooks/chatwoot`. Select
+   `conversation_created`, `conversation_status_changed`, `message_created`
+   and `message_updated`. Save the webhook to get its signing secret for
+   `TF_VAR_chatwoot_bridge_webhook_secret`.
+   [Account webhook guide](https://app.chatwoot.com/hc/user-guide/articles/1677693021-how-to-use-webhooks)
+4. Use the installed gateway key placement tool to store each Cloud credential
+   in the apply-only console environment. Copy one value at a time from
+   Chatwoot and run `scripts/gateway/place-copied apply/console.env NAME` with
+   its matching name from steps 2 and 3. See the [secret register](../../docs/secrets/register.toml).
+   Send the compact, non-secret JSON for `TF_VAR_chatwoot_bridge` through
+   standard input to the installed `place-key` command for both
+   `plan/console.env` and `apply/console.env`. Include `account_id`,
+   `inbox_ids` and `platform_inbox_id`. The gateway uses the default
+   Chatwoot Cloud origin. Use the value `null` to turn the bridge off.
+   The gateway requires its existing staff approval for these input changes.
+   Apply database migrations through `0041` before enabling the bridge, then
+   apply the console configuration. Start live test traffic after the Worker
+   has the signing secret. The Worker verifies signed deliveries, keeps retry
+   fingerprints for 24 hours and processes the durable queue every minute.
+   When the queue has spare capacity, it rechecks the longest-waiting linked
+   conversation it last reconciled at least 15 minutes ago.
+5. Check a signed-in request and an OpenClaw request. Verify each appears in the
+   API inbox under its expected contact. Verify staff replies, closure and
+   reopening in both systems. For an email or SMS request, generate a code from
+   the Chatwoot panel or Staff → Tickets. Send the code in that conversation and
+   redeem it from the intended account's Support page. If the contact's email
+   address or number changed since issuance, generate a fresh code.
+6. If using the Chatwoot dashboard app, point it at
+   `https://<console-hostname>/desk-panel`. If the panel asks you to open
+   Platform in a new tab, follow the link. Paste the Chatwoot conversation
+   link in **Staff → Tickets** to generate the code after staff sign-in.
+7. In **Staff → Tickets**, open a queued or held request in Platform to reply
+   while Chatwoot sync is delayed. The list shows requests still queued after
+   15 minutes. For an uncertain send, check the linked Chatwoot conversation
+   or contact before retrying. Platform checks for a receipt again before
+   it queues another attempt.
+
+Platform checks the API inbox's verification setting and the contact's verified
+identity on each ticket sync. If either check fails, continue the existing
+request in Platform Support. For future requests, restore verification before
+using the Chatwoot inbox again.
+
+#### Support email
+
+Use a dedicated customer mailbox or route in Google Workspace. Keep the staff
+identity documented in [Support access](../../docs/support-access.md) out of
+the customer inbox.
+
+Connect the dedicated Workspace mailbox directly to Chatwoot if Google
+handles both incoming mail and replies. For the SendGrid route, forward only
+the dedicated customer address to the forwarding address from the Chatwoot
+email inbox settings. Check SendGrid Sender Authentication for the exact
+domain of the support address. The marketing sender under `news.arcforge.au`
+covers marketing mail. Configure custom SMTP on the support inbox with
+`smtp.sendgrid.net`, port `587` with STARTTLS, username `apikey`, and a dedicated
+Mail Send key as the password.
+[Chatwoot email inbox guide](https://www.chatwoot.com/blog/better-email-tables-forwarding-quoted-text-and-subjects)
+[SendGrid SMTP guide](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/integrating-with-the-smtp-api)
+[SendGrid sender authentication](https://www.twilio.com/docs/sendgrid/api-reference/senders)
+
+Send an email link code only to the intended contact address. In Chatwoot,
+check the reply's To field and clear Cc and Bcc before sending the code.
+Platform checks Chatwoot's reply record and rejects a code if the same code was also
+addressed to someone else or forwarded in the thread. Issue a fresh code after
+a misdirected reply. Wait until any code has been redeemed or expired before
+emailing a Chatwoot transcript, since transcript deliveries do not appear in
+the thread. Customer history uses the verified contact's recipient address
+for outgoing messages and Chatwoot's recorded reply address for incoming
+messages. Chatwoot uses the incoming Reply-To header before From.
+
+After a customer links an email or SMS conversation, the Worker holds the sync
+if it sees the destination change. Start a new conversation and verify the new
+destination with a new link code. Avoid switching an existing conversation to
+another customer and back, since the Chatwoot snapshot exposes the current
+destination. A hold stops later sync jobs and leaves existing Platform replies
+available in Staff → Tickets. A Chatwoot write already in flight can finish.
+The console stack retains its destination key in encrypted state
+even when the bridge is disabled. Keep the key when rotating Chatwoot credentials.
+
+For the live check, send a fresh email from a test mailbox, redeem the link code
+in the intended Platform account, and confirm the subject and first message
+appear on its Support page. Reply from Chatwoot, verify delivery to the mailbox
+and visibility on the ticket, and check that DMARC passes on the reply. Then
+close the ticket. Reply to the same email
+thread from the test mailbox and verify the existing ticket reopens. Confirm a
+staff-only note and a staff forward are both absent from the customer history.
+
+#### Twilio support number
+
+After Twilio approves the registration, complete the number purchase and
+messaging setup. Check that the same Australian mobile number has Voice and
+two-way SMS active. In Chatwoot, connect it as a Twilio SMS inbox and enable
+Voice Calling on that inbox. Copy the Voice URL into both the Twilio number's
+incoming voice settings and the TwiML App. Copy the Status Callback URL into
+the number's voice status callback field. Check the number's incoming
+messaging callback against the URL in the SMS inbox configuration. Verify
+that both channels reach the support seat.
+[SMS setup](https://app.chatwoot.com/hc/user-guide/articles/1677846958-how-to-setup-an-sms-channel)
+[Twilio Voice setup](https://app.chatwoot.com/hc/user-guide/articles/1779871614-connecting-twilio-voice-channel)
+
+Leave **Lock to single conversation** off for the Twilio SMS inbox. After
+staff resolve an SMS conversation, a new text starts a new conversation.
+Send a fresh link code in that conversation if the customer wants the new
+request in Platform Support. To continue a closed request, the customer can
+reply inside the existing Platform ticket. Staff can also reopen the original
+Chatwoot conversation before the customer texts again.
+[Chatwoot inbox settings](https://app.chatwoot.com/hc/user-guide/articles/1677492191-adding-inboxes)
+
+On the inbox's **Calls** tab, set **Ring one agent at a time** and set the
+missed-call wait to 30 seconds. Leave wrap-up off for launch. If hours are
+configured, turn on **Apply business hours to calls** and set the after-hours
+message. Use the Chatwoot agent for every live call at launch.
+[Chatwoot call routing](https://www.chatwoot.com/blog/twilio-calls)
+
+| Live check | Expected result |
+| --- | --- |
+| Send an SMS and reply from Chatwoot | Each message arrives at the other end. The customer can link and see the request in Platform Support. |
+| Resolve the SMS conversation, then text again from the same test phone | Chatwoot creates a separate conversation. The earlier Platform ticket stays closed. The new conversation can be linked with a fresh code. |
+| Call from a first test phone | The seat can answer in Chatwoot and the call appears in its conversation. |
+| Dial from a second phone while the seat is busy, then end the first call before 30 seconds | The second caller hears hold music. Chatwoot rings the seat as soon as it is free. |
+| Dial again while the seat stays busy for 30 seconds | The second caller hears the missed-call message. Staff can call back from Chatwoot and reach that phone. |
+| Call with the seat offline during service hours | The missed-call message plays without waiting 30 seconds. |
+| Call outside scheduled hours, if enabled | The after-hours message plays and the seat does not ring. |
+
+After SMS and human call checks pass, pilot OpenClaw SMS replies and check
+that human takeover stops bot replies, including a reply already being
+prepared. Test live OpenClaw voice and transfer to the human seat in a
+separate private pilot. Keep the public number on the human call flow.
+
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`

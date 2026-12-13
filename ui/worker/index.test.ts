@@ -298,6 +298,45 @@ describe('fetch', () => {
     expect(buy).toMatch(/frame-src [^;]*https:\/\/support\.arcforge\.au/)
   })
 
+  it('serves a staff sign-in link to the Chatwoot frame without a session', async () => {
+    const consoleEnv = {
+      ...env(),
+      ASSETS: assets,
+      CONSOLE_SIGNIN: 'on',
+      KEYCLOAK_ISSUER: 'https://identity.example/realms/forge',
+      KEYCLOAK_CLIENT_SECRET: 'fixture',
+      CHATWOOT_BRIDGE_URL: 'https://app.chatwoot.com',
+    }
+    const page = (path: string, dest: string, deployment = consoleEnv) =>
+      worker.fetch(
+        new Request(`https://console.example${path}`, {
+          headers: { accept: 'text/html', 'sec-fetch-dest': dest },
+        }),
+        deployment
+      )
+    const frame = await page('/desk-panel', 'iframe')
+    expect(frame.status).toBe(200)
+    expect(frame.headers.get('set-cookie')).toBeNull()
+    expect(frame.headers.get('cache-control')).toBe('no-store')
+    expect(frame.headers.get('content-security-policy')).toContain(
+      'frame-ancestors https://app.chatwoot.com'
+    )
+    expect(await frame.text()).toContain(
+      'href="/staff/tickets" target="_blank" rel="noopener noreferrer"'
+    )
+    for (const response of [
+      await page('/desk-panel', 'document'),
+      await page('/desk-panel', 'iframe', {
+        ...consoleEnv,
+        CHATWOOT_BRIDGE_URL: '',
+      }),
+      await page('/staff/tickets', 'iframe'),
+    ]) {
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toMatch(/^\/auth\/sign-in\?/)
+    }
+  })
+
   it('gives a customer the chat widget, and staff only the desk address', async () => {
     const desk = {
       CHATWOOT_URL: 'https://support.arcforge.au',

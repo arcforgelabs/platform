@@ -27,17 +27,112 @@ const me = {
 }
 
 describe('Support page', () => {
+  it('adds an earlier page above the latest ticket messages', async () => {
+    const request = ticket({})
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (!path.includes(`/tickets/${request.id}`))
+        return Response.json({ tickets: [] })
+      const older = path.endsWith('?before=200.2')
+      return Response.json({
+        ticket: request,
+        messages: [
+          {
+            id: older ? 1 : 2,
+            author: 'Staff',
+            kind: 'staff',
+            body: older ? 'Earlier response' : 'Latest response',
+            at: request.created,
+          },
+        ],
+        ...(!older ? { before: '200.2' } : {}),
+      })
+    })
+    const s = await renderRoute(
+      `/support?account=cqrs00&ticket=${request.id}`,
+      { me }
+    )
+    await expect.element(s.getByText('Latest response')).toBeVisible()
+    await s.getByRole('button', { name: 'Show earlier messages' }).click()
+    await expect.element(s.getByText('Earlier response')).toBeVisible()
+    expect(
+      s
+        .getByRole('listitem')
+        .all()
+        .map((item) => item.element().textContent)
+    ).toEqual([
+      expect.stringContaining('Earlier response'),
+      expect.stringContaining('Latest response'),
+    ])
+  })
+
+  it('links a support code to the selected account and opens the claimed ticket', async () => {
+    const code = 'f'.repeat(32)
+    const request = ticket({
+      account: 'cqrs01',
+      title: 'Email support request',
+      channel: 'email',
+    })
+    const writes: { path: string; body: unknown }[] = []
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        writes.push({ path, body: JSON.parse(String(init.body)) })
+        return Response.json({ ticket: { id: request.id } }, { status: 201 })
+      }
+      if (path.endsWith(`/tickets/${request.id}`))
+        return Response.json({ ticket: request, messages: [] })
+      return Response.json({ tickets: [] })
+    })
+    const s = await renderRoute('/support?account=cqrs01', {
+      me: {
+        ...me,
+        supportClaims: true,
+        accounts: [
+          ...me.accounts,
+          { id: 'cqrs01', name: 'Second account', role: 'member' },
+        ],
+      },
+    })
+    await userEvent.click(s.getByRole('button', { name: 'Link a request' }))
+    await expect
+      .element(s.getByText(/will be added to Second account/))
+      .toBeVisible()
+    await userEvent.fill(s.getByLabelText('Support code'), code)
+    await userEvent.click(
+      s.getByRole('button', { name: 'Link request', exact: true })
+    )
+    await expect
+      .element(s.getByRole('dialog', { name: request.title }))
+      .toBeVisible()
+    await expect.element(s.getByText('Email', { exact: true })).toBeVisible()
+    expect(writes).toEqual([
+      { path: '/api/accounts/cqrs01/tickets/claim', body: { code } },
+    ])
+  })
+
   it('lists open tickets, keeps closed ones behind a tap, and searches', async () => {
     const paths: string[] = []
     vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/api/me/claws') return Response.json({ claws: [] })
       paths.push(path)
       return Response.json({
         tickets: [
-          ticket({}),
+          ticket({ source: 'agent' }),
+          ticket({
+            id: 'sd00000000',
+            title: 'Update account details',
+            state: 'open',
+          }),
+          ticket({
+            id: 'sc00000000',
+            title: 'Cannot finish setup',
+            channel: 'email',
+            state: 'open',
+          }),
           ticket({
             id: 'sb00000000',
-            title: 'Invoice email bounced',
+            title: 'Invoice question',
             state: 'closed',
+            channel: 'sms',
           }),
         ],
       })
@@ -45,12 +140,16 @@ describe('Support page', () => {
     const s = await renderRoute('/support', { me })
     await expect.element(s.getByText('Agent stopped answering')).toBeVisible()
     await expect.element(s.getByText('Your reply')).toBeVisible()
+    await expect.element(s.getByText('Email', { exact: true })).toBeVisible()
+    await expect.element(s.getByText('OpenClaw', { exact: true })).toBeVisible()
+    await expect.element(s.getByText('Console', { exact: true })).toBeVisible()
     await expect
-      .element(s.getByText('Invoice email bounced'))
+      .element(s.getByText('Invoice question'))
       .not.toBeInTheDocument()
     await userEvent.click(s.getByRole('button', { name: 'Closed (1)' }))
-    await expect.element(s.getByText('Invoice email bounced')).toBeVisible()
-    await s.getByRole('searchbox').fill('invoice')
+    await expect.element(s.getByText('Invoice question')).toBeVisible()
+    await expect.element(s.getByText('Text', { exact: true })).toBeVisible()
+    await s.getByRole('searchbox').fill('sms')
     await expect
       .element(s.getByText('Agent stopped answering'))
       .not.toBeInTheDocument()

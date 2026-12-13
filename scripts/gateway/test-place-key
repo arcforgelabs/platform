@@ -846,6 +846,67 @@ class PlaceKeyTests(unittest.TestCase):
         self.assertEqual(self.run_main(["--remove", "apply/tailscale.env", field], "")[0], 1)
         self.assertEqual(self.run_main(["--copy", "apply/tailscale.env", "apply/console.env", field], "")[0], 1)
 
+    def test_chatwoot_bridge_configuration_and_secrets_stay_in_the_console(self):
+        config = "TF_VAR_chatwoot_bridge"
+        valid = '{"account_id":12,"inbox_ids":[34,56],"platform_inbox_id":34}'
+        apply = "apply/console.env"
+        plan = "plan/console.env"
+        for target in (apply, plan):
+            file = os.path.join(self.dir, target)
+            os.makedirs(os.path.dirname(file), mode=0o700, exist_ok=True)
+            with open(file, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(file, 0o600)
+            code, _, err = self.run_main([target, config], valid)
+            self.assertEqual(code, 0, err)
+            for invalid in (valid.replace("34,56", "34,34"),
+                            valid.replace('"platform_inbox_id":34', '"platform_inbox_id":57'),
+                            valid.replace('"account_id":12', '"account_id":true'),
+                            valid.replace('"account_id":12', '"account_id":9007199254740992'),
+                            valid[:-1] + ',"origin":"https://wrong.test"}',
+                            valid + "\nOTHER=bad"):
+                code, _, _ = self.run_main([target, config, "--replace"], invalid)
+                self.assertEqual(code, 1, invalid)
+            self.assertEqual(self.run_main([target, config, "--replace"], "null")[0], 0)
+        self.assertEqual(self.run_main(["apply/tailscale.env", config], valid)[0], 1)
+
+        value = "testChatwootCredentialOnly12345"
+        for field in ("TF_VAR_chatwoot_bridge_webhook_secret", "TF_VAR_chatwoot_bridge_api_token",
+                      "TF_VAR_chatwoot_bridge_platform_identity_key"):
+            code, out, err = self.run_main([apply, field], value)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(value, out + err)
+            self.assertEqual(self.run_main([plan, field], value)[0], 1)
+            self.assertEqual(self.run_main(["apply/tailscale.env", field], value)[0], 1)
+            self.assertEqual(self.run_main([apply, field, "--replace"], "bad\nOTHER=bad")[0], 1)
+            self.assertEqual(self.run_main(["--copy", apply, plan, field], "")[0], 1)
+
+    def test_chatwoot_bridge_key_changes_require_owner_approval(self):
+        apply = "apply/console.env"
+        plan = "plan/console.env"
+        for target in (apply, plan):
+            file = os.path.join(self.dir, target)
+            os.makedirs(os.path.dirname(file), mode=0o700, exist_ok=True)
+            with open(file, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(file, 0o600)
+        for field in pk.CHATWOOT_BRIDGE_FIELDS:
+            for args in ([apply, field], [apply, field, "--replace"],
+                         ["--remove", apply, field]):
+                with unittest.mock.patch.object(pk, "require_local_owner_slot",
+                                                side_effect=PermissionError) as approve:
+                    with self.assertRaises(PermissionError):
+                        pk.main(args, stdin="", secrets=self.dir)
+                    approve.assert_called_once_with()
+        with unittest.mock.patch.object(pk, "require_local_owner_slot",
+                                        side_effect=PermissionError) as approve:
+            with self.assertRaises(PermissionError):
+                pk.main(["--copy", plan, apply, pk.CHATWOOT_BRIDGE_CONFIG],
+                        stdin="", secrets=self.dir)
+            approve.assert_called_once_with()
+        self.assertEqual(self.read(os.path.join(self.dir, apply)),
+                         "AWS_ACCESS_KEY_ID=preserved\n")
+
     def test_the_website_stack_takes_only_a_sendgrid_key(self):
         for env in ("plan", "apply", "plan"):
             target = os.path.join(self.dir, env, "website.env")

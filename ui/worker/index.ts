@@ -25,6 +25,11 @@ import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
 import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
+import { chatwootClaimsConfig } from './chatwoot-claims'
+import { handleChatwootInbound } from './chatwoot-inbound'
+import { chatwootProvisionConfig } from './chatwoot-provision'
+import { chatwootStatusConfigured } from './chatwoot-status'
+import { CHATWOOT_INBOUND_CRON, flushChatwootInbound } from './chatwoot-sync'
 import {
   handleCheckout,
   flushCheckoutOutbox,
@@ -104,7 +109,9 @@ import {
 } from './signin'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 import {
+  configuredDeskOrigin,
   deskOrigin,
+  deskSignInLink,
   framedByDesk,
   SUPPORT_DESK_PAGE,
   supportChat,
@@ -369,6 +376,12 @@ async function pageGate(
   if (PUBLIC_PAGE.test(url.pathname)) return null
   if (!(request.headers.get('accept') ?? '').includes('text/html')) return null
   if (await hasSession(request, env)) return null
+  if (
+    url.pathname === SUPPORT_DESK_PAGE &&
+    request.headers.get('sec-fetch-dest') === 'iframe' &&
+    configuredDeskOrigin(env)
+  )
+    return deskSignInLink(request.method === 'HEAD')
   const q = new URLSearchParams({ to: url.pathname + url.search })
   const headers = new Headers({
     location: `${SIGN_IN}?${q}`,
@@ -409,6 +422,9 @@ async function routeApi(
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === 'on',
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
+    provisionInChatwoot: Boolean(chatwootProvisionConfig(env)),
+    syncStatusInChatwoot: chatwootStatusConfigured(env),
+    chatwootClaims: () => chatwootClaimsConfig(env),
     archiveBoxes: archiveBoxes(
       signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : undefined
     ),
@@ -504,7 +520,8 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         // The support desk's address (staff open tickets there), and the
         // chat widget's settings for a customer (support-desk.ts). Staff
         // get no widget: they answer in the desk.
-        supportDesk: deskOrigin(env),
+        supportDesk: configuredDeskOrigin(env),
+        supportClaims: ctx.syncStatusInChatwoot ? true : undefined,
         supportChat: staff ? null : await supportChat(env, identity.uid),
       })
     }
@@ -625,25 +642,29 @@ export default {
         ? paused()
         : url.pathname === SELF_HOSTED_REPORT
           ? await reportSelfHosted(request, env, consoleData(env))
-          : url.pathname.startsWith('/auth/')
-            ? ((await handleConsoleSignIn(request, url, env)) ??
-              handleSignOut(request, env) ??
-              (await env.ASSETS.fetch(request)))
-            : url.pathname.startsWith('/api/runner/')
-              ? await handleRunner(request, env)
-              : url.pathname.startsWith('/api/connector/')
-                ? await handleConnector(request, env)
-                : url.pathname.startsWith('/api/')
-                  ? await handleApi(request, env)
-                  : url.pathname.startsWith('/checkout/') ||
-                      url.pathname === '/webhooks/stripe'
-                    ? await handleCheckout(
-                        request,
-                        env,
-                        directoryFrom(env) ?? undefined
-                      )
-                    : ((await pageGate(request, url, env)) ??
-                      (await env.ASSETS.fetch(request)))
+          : url.pathname === '/webhooks/chatwoot'
+            ? await handleChatwootInbound(request, env, () =>
+                consoleData(env)?.system()
+              )
+            : url.pathname.startsWith('/auth/')
+              ? ((await handleConsoleSignIn(request, url, env)) ??
+                handleSignOut(request, env) ??
+                (await env.ASSETS.fetch(request)))
+              : url.pathname.startsWith('/api/runner/')
+                ? await handleRunner(request, env)
+                : url.pathname.startsWith('/api/connector/')
+                  ? await handleConnector(request, env)
+                  : url.pathname.startsWith('/api/')
+                    ? await handleApi(request, env)
+                    : url.pathname.startsWith('/checkout/') ||
+                        url.pathname === '/webhooks/stripe'
+                      ? await handleCheckout(
+                          request,
+                          env,
+                          directoryFrom(env) ?? undefined
+                        )
+                      : ((await pageGate(request, url, env)) ??
+                        (await env.ASSETS.fetch(request)))
     } catch (e) {
       // The cutover's write freeze is not an error: ask to send again later.
       if (e instanceof WritesPaused) res = paused()
@@ -673,8 +694,8 @@ export default {
           'connect-src ',
           'connect-src https://challenges.cloudflare.com '
         )
-    const desk = deskOrigin(env)
-    csp = withDesk(csp, desk)
+    const desk = configuredDeskOrigin(env)
+    csp = withDesk(csp, deskOrigin(env))
     if (desk && url.pathname === SUPPORT_DESK_PAGE) {
       csp = framedByDesk(csp, desk)
       out.headers.delete('x-frame-options')
@@ -709,6 +730,12 @@ export default {
       return
     }
     // The outbox calls outside services, then writes: not during the freeze.
-    if (consoleData(env) && !frozen(env)) await flushCheckoutOutbox(env)
+    const data = consoleData(env)
+    if (!data || frozen(env)) return
+    if (event.cron === CHATWOOT_INBOUND_CRON) {
+      await flushChatwootInbound(env, data.system())
+      return
+    }
+    await flushCheckoutOutbox(env)
   },
 } satisfies ExportedHandler<Env>

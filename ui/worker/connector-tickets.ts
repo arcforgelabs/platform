@@ -17,6 +17,7 @@ import { parseClaws } from './claws'
 import type { ConsoleDb } from './db'
 import { json } from './routes/context'
 import {
+  acceptsSessionOrigin,
   BODY_MAX,
   createTicket,
   getTicket,
@@ -24,6 +25,7 @@ import {
   reply,
   setState,
   text,
+  type TicketSessionOrigin,
   ticketMessages,
   TITLE_MAX,
 } from './support-tickets'
@@ -33,6 +35,34 @@ const PATH =
   /^\/api\/connector\/tickets(?:\/(s[0-9a-hjkmnp-tv-z]{9})(\/messages)?)?$/
 // A ticket body is 4000 characters at most; this leaves room for JSON.
 const MAX_BODY = 16 * 1024
+const TRANSCRIPT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+function sessionOrigin(value: unknown): TicketSessionOrigin | undefined {
+  if (value === undefined) return undefined
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new HttpError(400, 'invalid session origin')
+  const { key, id, revision } = value as Record<string, unknown>
+  if (
+    Object.keys(value).length !== 3 ||
+    typeof key !== 'string' ||
+    !key.trim() ||
+    key.length > 512 ||
+    Array.from(key).some(
+      (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127
+    ) ||
+    typeof id !== 'string' ||
+    !TRANSCRIPT_ID.test(id) ||
+    typeof revision !== 'string' ||
+    !TRANSCRIPT_ID.test(revision)
+  )
+    throw new HttpError(400, 'invalid session origin')
+  return { key, id, revision }
+}
+
+async function availableOrigin(db: ConsoleDb, value: unknown) {
+  const origin = sessionOrigin(value)
+  return origin && (await acceptsSessionOrigin(db)) ? origin : undefined
+}
 
 async function body(
   request: Request,
@@ -65,10 +95,19 @@ export async function handleConnectorTickets(
   request: Request,
   db: ConsoleDb,
   box: string,
-  claws: KVNamespace
+  claws: KVNamespace,
+  provisionInChatwoot = false,
+  syncStatusInChatwoot = false
 ): Promise<Response> {
   try {
-    return await route(request, db, box, claws)
+    return await route(
+      request,
+      db,
+      box,
+      claws,
+      provisionInChatwoot,
+      syncStatusInChatwoot
+    )
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status)
     throw e
@@ -79,9 +118,12 @@ async function route(
   request: Request,
   db: ConsoleDb,
   self: string,
-  claws: KVNamespace
+  claws: KVNamespace,
+  provisionInChatwoot: boolean,
+  syncStatusInChatwoot: boolean
 ): Promise<Response> {
-  const m = PATH.exec(new URL(request.url).pathname)
+  const url = new URL(request.url)
+  const m = PATH.exec(url.pathname)
   if (!m) return json({ error: 'not found' }, 404)
   const records = parseClaws(await claws.get('claws'))
   const record = records.find((r) => r.name === self && r.account)
@@ -99,11 +141,18 @@ async function route(
       const tickets = all.filter((t) =>
         atLeast(levelFor(access, self, t), 'read')
       )
-      return json({ tickets, access, box: self })
+      return json({
+        tickets,
+        access,
+        box: self,
+        acceptsSessionOrigin:
+          url.searchParams.get('session-origin') === '1' &&
+          (await acceptsSessionOrigin(db)),
+      })
     }
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
-    const v = await body(request, ['title', 'body', 'box'])
+    const v = await body(request, ['title', 'body', 'box', 'originSession'])
     let target: string | null = self
     if (v.box === null) target = null
     else if (v.box !== undefined) {
@@ -124,6 +173,8 @@ async function route(
       by: `agent:${self}`,
       name,
       kind: 'agent',
+      originSession: await availableOrigin(db, v.originSession),
+      provisionInChatwoot,
     })
     await log('support.ticket', ticket.id)
     return json({ ticket }, 201)
@@ -143,13 +194,15 @@ async function route(
   if (m[2]) {
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
-    const v = await body(request, ['body'])
+    const v = await body(request, ['body', 'originSession'])
     await reply(db, ticket, {
       by: `agent:${self}`,
       name,
       kind: 'agent',
+      originSession: await availableOrigin(db, v.originSession),
       body: text(v.body, BODY_MAX, 'a reply'),
       state: 'open',
+      syncStatusInChatwoot,
     })
     return json({ ok: true }, 201)
   }
@@ -158,7 +211,7 @@ async function route(
   const v = await body(request, ['state'])
   if (v.state !== 'open' && v.state !== 'closed')
     throw new HttpError(400, 'An agent can close or open a ticket again.')
-  await setState(db, ticket.id, v.state)
+  await setState(db, ticket.id, v.state, undefined, syncStatusInChatwoot)
   await log(`support.${v.state}`, ticket.id)
   return json({ ok: true })
 }

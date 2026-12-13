@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { supportTicket } from "./index.js";
+import { describe, expect, it, vi } from "vitest";
+import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
+import connector, { supportTicket } from "./index.js";
 
 const SELF = "bqrsa1";
 const OTHER = "bqrsb2";
@@ -9,11 +10,11 @@ const tickets = [
 ];
 
 // A fake console: answers the list with the console's access, and records each call.
-function fakeConsole(access: object) {
+function fakeConsole(access: object, acceptsSessionOrigin?: boolean) {
   const calls: { method: string; url: string; body?: unknown; headers: Record<string, string> }[] = [];
   const fetchImpl = (async (url: URL, init: RequestInit) => {
     calls.push({ method: init.method!, url: String(url), body: init.body ? JSON.parse(String(init.body)) : undefined, headers: init.headers as Record<string, string> });
-    if (init.method === "GET" && String(url).endsWith("/api/connector/tickets")) return Response.json({ tickets, access, box: SELF });
+    if (init.method === "GET" && new URL(url).pathname === "/api/connector/tickets") return Response.json({ tickets, access, box: SELF, acceptsSessionOrigin });
     return Response.json({ ok: true });
   }) as unknown as typeof fetch;
   return { calls, fetchImpl };
@@ -55,6 +56,72 @@ describe("support ticket tool", () => {
     const wide = fakeConsole({ ...consoleAccess, boxes: {} });
     await expect(supportTicket(cfg({ account: "write" }), { action: "get", id: "sb00000000" }, undefined, wide.fetchImpl)).rejects.toThrow(/No such ticket/);
     expect(c.calls.every((x) => x.method === "GET")).toBe(true);
+  });
+
+  it("sends runtime transcript metadata only to consoles that advertise support", async () => {
+    const origin = { key: "agent:reef:main", id: "13b581e7-ba46-4400-8b4a-dcf7fea7c000", revision: "13b581e7-ba46-4400-8b4a-dcf7fea7c001" };
+    const action = { action: "reply" as const, id: "sb00000000", body: "Still down" };
+    const current = fakeConsole(consoleAccess, true);
+    const previous = fakeConsole(consoleAccess);
+    await supportTicket(cfg(), action, undefined, current.fetchImpl, origin);
+    await supportTicket(cfg(), action, undefined, previous.fetchImpl, origin);
+    expect(current.calls[1]?.body).toEqual({ body: "Still down", originSession: origin });
+    expect(previous.calls[1]?.body).toEqual({ body: "Still down" });
+  });
+
+  it("uses the current tool factory session even if tool input claims a different one", async () => {
+    const console = fakeConsole(consoleAccess, true);
+    const runtimeSession = {
+      sessionKey: "agent:reef:main",
+      sessionId: "13b581e7-ba46-4400-8b4a-dcf7fea7c000",
+      assertInvocationCurrent: vi.fn(),
+    };
+    const revision = "13b581e7-ba46-4400-8b4a-dcf7fea7c001";
+    vi.doMock("openclaw/plugin-sdk/session-store-runtime", () => ({
+      resolveStorePath: () => "fixture-store",
+      getSessionEntryAsync: async () => ({ sessionId: runtimeSession.sessionId, lifecycleRevision: revision }),
+    }));
+    const registerTool = vi.fn();
+    const api = {
+      pluginConfig: cfg(),
+      runtime: { config: { current: () => ({}) } },
+      registerService: vi.fn(),
+      registerTool,
+    } as unknown as OpenClawPluginApi;
+    vi.stubGlobal("fetch", console.fetchImpl);
+    try {
+      await connector.register(api);
+      const tool = registerTool.mock.calls[0]![0](runtimeSession);
+      await tool.execute("fixture-call", {
+        action: "open",
+        title: "Agent needs support",
+        body: "Please check the channel.",
+        originSession: { key: "agent:other:main", id: "wrong" },
+      });
+      expect(console.calls[1]?.body).toMatchObject({
+        originSession: { key: runtimeSession.sessionKey, id: runtimeSession.sessionId, revision },
+      });
+      expect(runtimeSession.assertInvocationCurrent).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.doUnmock("openclaw/plugin-sdk/session-store-runtime");
+    }
+  });
+
+  it("checks invocation authority again after the capability lookup", async () => {
+    const console = fakeConsole(consoleAccess, true);
+    const guard = () => {
+      if (console.calls.length) throw new Error("Invocation is stale");
+    };
+    await expect(supportTicket(
+      cfg(),
+      { action: "reply", id: "sb00000000", body: "Still down" },
+      undefined,
+      console.fetchImpl,
+      undefined,
+      guard,
+    )).rejects.toThrow("Invocation is stale");
+    expect(console.calls.map((call) => call.method)).toEqual(["GET"]);
   });
 
   it("refuses a bad id and a plain http console", async () => {

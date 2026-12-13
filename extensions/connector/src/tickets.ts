@@ -62,7 +62,7 @@ export class ConsoleError extends Error {
   }
 }
 
-export function createConsoleClient(options: { baseUrl: string; clientId: string; clientSecret: string; fetchImpl?: typeof fetch; signal?: AbortSignal }): ConsoleClient {
+export function createConsoleClient(options: { baseUrl: string; clientId: string; clientSecret: string; fetchImpl?: typeof fetch; signal?: AbortSignal; assertInvocationCurrent?: () => void }): ConsoleClient {
   const base = new URL(options.baseUrl);
   if (base.protocol !== "https:") throw new Error("consoleUrl must be https.");
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -71,6 +71,7 @@ export function createConsoleClient(options: { baseUrl: string; clientId: string
       if (!/^\/api\/connector\/(tickets|wanted|report)(\/|\?|$)/.test(path)) throw new Error("The connector calls only its own console routes.");
       const url = new URL(path, base.origin);
       const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(options.signal ? [options.signal] : [])]);
+      if (method !== "GET") options.assertInvocationCurrent?.();
       const res = await fetchImpl(url, {
         method,
         redirect: "error",
@@ -106,13 +107,17 @@ export type TicketParams = {
   forBox?: string;
 };
 
+export type TicketSessionOrigin = { key: string; id: string; revision: string };
+
 const ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
 const BOX = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 
 /** Runs one ticket action. The console checks everything again. */
-export async function runTicketAction(client: ConsoleClient, p: TicketParams, limit?: TicketAccess): Promise<unknown> {
-  const list = (await client.request("GET", "/api/connector/tickets")) as { tickets: Ticket[]; access: TicketAccess; box: string };
+export async function runTicketAction(client: ConsoleClient, p: TicketParams, limit?: TicketAccess, originSession?: TicketSessionOrigin): Promise<unknown> {
+  const wantsOrigin = originSession && (p.action === "open" || p.action === "reply");
+  const list = (await client.request("GET", wantsOrigin ? "/api/connector/tickets?session-origin=1" : "/api/connector/tickets")) as { tickets: Ticket[]; access: TicketAccess; box: string; acceptsSessionOrigin?: boolean };
   const self = list.box;
+  const provenance = list.acceptsSessionOrigin && originSession ? { originSession } : {};
   const level = (t: Pick<Ticket, "box" | "originBox">) => allowed(list.access, limit, self, t);
   if (p.action === "list") return { box: self, tickets: list.tickets.filter((t) => atLeast(level(t), "read")) };
 
@@ -123,7 +128,7 @@ export async function runTicketAction(client: ConsoleClient, p: TicketParams, li
     if (!atLeast(level({ box: forBox, originBox: self }), "write") || (forBox !== null && forBox !== self && !atLeast(level({ box: forBox, originBox: null }), "write")))
       throw new Error("This box's settings do not let the agent open that ticket.");
     if (!p.title?.trim() || !p.body?.trim()) throw new Error("Give a title and the details.");
-    return client.request("POST", "/api/connector/tickets", { title: p.title.trim(), body: p.body.trim(), box: forBox });
+    return client.request("POST", "/api/connector/tickets", { title: p.title.trim(), body: p.body.trim(), box: forBox, ...provenance });
   }
 
   if (!p.id || !ID.test(p.id)) throw new Error("Give the ticket id (s followed by 9 letters or digits).");
@@ -134,7 +139,7 @@ export async function runTicketAction(client: ConsoleClient, p: TicketParams, li
   if (!atLeast(lvl, "write")) throw new Error("This agent may only read this ticket.");
   if (p.action === "reply") {
     if (!p.body?.trim()) throw new Error("Give the reply text.");
-    return client.request("POST", `/api/connector/tickets/${p.id}/messages`, { body: p.body.trim() });
+    return client.request("POST", `/api/connector/tickets/${p.id}/messages`, { body: p.body.trim(), ...provenance });
   }
   return client.request("PUT", `/api/connector/tickets/${p.id}`, { state: p.action === "close" ? "closed" : "open" });
 }

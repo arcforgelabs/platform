@@ -23,6 +23,7 @@ export type Ticket = {
   openedBy: string
   openedName: string
   source: 'console' | 'agent'
+  channel?: 'email' | 'sms'
   created: string
   updated: string
 }
@@ -32,6 +33,7 @@ export type TicketMessage = {
   author: string
   kind: AuthorKind
   originBox?: string
+  sessionLink?: string
   body: string
   at: string
 }
@@ -47,7 +49,7 @@ const MESSAGES_MAX = 200
 
 const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'
 
-function newId(): string {
+export function newTicketId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(9))
   return 's' + [...bytes].map((b) => ALPHABET[b % 32]).join('')
 }
@@ -62,11 +64,12 @@ type Row = {
   opened_by: string
   opened_name: string
   source: 'console' | 'agent'
+  request_channel?: Ticket['channel'] | null
   created_at: number
   updated_at: number
 }
 
-const COLUMNS =
+const INSERT_COLUMNS =
   'id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at'
 
 function toTicket(r: Row): Ticket {
@@ -80,6 +83,7 @@ function toTicket(r: Row): Ticket {
     openedBy: r.opened_by,
     openedName: r.opened_name,
     source: r.source,
+    ...(r.request_channel ? { channel: r.request_channel } : {}),
     created: new Date(r.created_at).toISOString(),
     updated: new Date(r.updated_at).toISOString(),
   }
@@ -114,6 +118,70 @@ export function text(value: unknown, max: number, what: string): string {
   return v
 }
 
+export type TicketSessionOrigin = { key: string; id: string; revision: string }
+
+const AGENT_ORIGIN = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/
+const AGENT_SESSION_KEY = /^agent:([a-z0-9][a-z0-9_-]{0,63}):/
+
+export async function acceptsSessionOrigin(db: ConsoleDb): Promise<boolean> {
+  try {
+    await db
+      .prepare(
+        'SELECT origin_session_key, origin_session_id, origin_session_revision FROM support_messages LIMIT 0'
+      )
+      .all()
+    return true
+  } catch (error) {
+    // A Worker can be live before the matching database migration runs.
+    if (
+      error instanceof Error &&
+      /(?:no such column: origin_session_(?:key|id|revision)|column "origin_session_(?:key|id|revision)" does not exist)/i.test(
+        error.message
+      )
+    )
+      return false
+    throw error
+  }
+}
+
+function insertMessage(
+  db: ConsoleDb,
+  ticketId: string,
+  input: {
+    by: string
+    name: string
+    kind: AuthorKind
+    body: string
+    originSession?: TicketSessionOrigin
+  },
+  now: number
+) {
+  const { by, name, kind, body, originSession } = input
+  if (kind === 'agent' && originSession) {
+    return db
+      .prepare(
+        'INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at, origin_session_key, origin_session_id, origin_session_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(
+        ticketId,
+        by,
+        name,
+        kind,
+        body,
+        now,
+        originSession.key,
+        originSession.id,
+        originSession.revision
+      )
+  }
+  // This path also works before the session columns are deployed.
+  return db
+    .prepare(
+      'INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .bind(ticketId, by, name, kind, body, now)
+}
+
 export async function createTicket(
   db: ConsoleDb,
   input: {
@@ -126,6 +194,8 @@ export async function createTicket(
     by: string
     name: string
     kind: 'customer' | 'agent'
+    originSession?: TicketSessionOrigin
+    provisionInChatwoot?: boolean
   },
   now = Date.now()
 ): Promise<Ticket> {
@@ -140,12 +210,12 @@ export async function createTicket(
       400,
       `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
     )
-  const id = newId()
+  const id = newTicketId()
   const source = input.kind === 'agent' ? 'agent' : 'console'
   await db.batch([
     db
       .prepare(
-        `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+        `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
       )
       .bind(
         id,
@@ -159,11 +229,16 @@ export async function createTicket(
         now,
         now
       ),
-    db
-      .prepare(
-        'INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)'
-      )
-      .bind(id, input.by, input.name, input.kind, input.body, now),
+    insertMessage(db, id, input, now),
+    ...(input.provisionInChatwoot
+      ? [
+          db
+            .prepare(
+              'INSERT INTO support_chatwoot_provision (ticket_id, ticket_ref, check_at) VALUES (?, ?, ?)'
+            )
+            .bind(id, `arcforge-ticket:${crypto.randomUUID()}`, now),
+        ]
+      : []),
   ])
   return toTicket({
     id,
@@ -201,9 +276,10 @@ export async function listTickets(
     where.push('state = ?')
     args.push(filter.state)
   }
+  // Read the row as-is so tickets still work before the channel migration.
   const rows = await db
     .prepare(
-      `SELECT ${COLUMNS} FROM support_tickets ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id LIMIT ?`
+      `SELECT * FROM support_tickets ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id LIMIT ?`
     )
     .bind(...args, limit)
     .all<Row>()
@@ -216,7 +292,7 @@ export async function getTicket(
 ): Promise<Ticket | null> {
   if (!TICKET_ID.test(id)) return null
   const row = await db
-    .prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`)
+    .prepare(`SELECT * FROM support_tickets WHERE id = ?`)
     .bind(id)
     .first<Row>()
   return row ? toTicket(row) : null
@@ -225,13 +301,35 @@ export async function getTicket(
 export async function ticketMessages(
   db: ConsoleDb,
   id: string,
-  maySeeOrigin?: (box: string) => boolean | Promise<boolean>
+  maySeeOrigin?: (box: string) => boolean | Promise<boolean>,
+  sessionLink?: (messageId: number) => string
 ): Promise<TicketMessage[]> {
+  return (await ticketMessagePage(db, id, maySeeOrigin, sessionLink)).messages
+}
+
+export async function ticketMessagePage(
+  db: ConsoleDb,
+  id: string,
+  maySeeOrigin?: (box: string) => boolean | Promise<boolean>,
+  sessionLink?: (messageId: number) => string,
+  before?: string | null
+) {
+  const cursor =
+    before !== undefined && before !== null
+      ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before)
+      : null
+  const at = cursor ? Number(cursor[1]) : Number.MAX_SAFE_INTEGER
+  const messageId = cursor ? Number(cursor[2]) : Number.MAX_SAFE_INTEGER
+  if ((before != null && !cursor) || !Number.isSafeInteger(messageId))
+    throw new HttpError(400, 'This message page is unavailable.')
+  const includeSession = !!sessionLink && (await acceptsSessionOrigin(db))
   const rows = await db
     .prepare(
-      'SELECT id, author_uid, author_name, author_kind, body, at FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?'
+      `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ', origin_session_key, origin_session_id, origin_session_revision' : ''}
+       FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
+       ORDER BY at DESC, id DESC LIMIT ?`
     )
-    .bind(id, MESSAGES_MAX)
+    .bind(id, at, messageId, MESSAGES_MAX + 1)
     .all<{
       id: number
       author_uid: string
@@ -239,9 +337,14 @@ export async function ticketMessages(
       author_kind: AuthorKind
       body: string
       at: number
+      origin_session_key?: string | null
+      origin_session_id?: string | null
+      origin_session_revision?: string | null
     }>()
-  return Promise.all(
-    rows.results.map(async (m) => {
+  const page = rows.results.slice(0, MESSAGES_MAX).reverse()
+  const oldest = page[0]
+  const messages = await Promise.all(
+    page.map(async (m) => {
       const message: TicketMessage = {
         id: m.id,
         author: m.author_name,
@@ -251,16 +354,62 @@ export async function ticketMessages(
       }
       // Connector writes stamp the authenticated sender on each message.
       // The ticket's affected box and original sender can both differ.
-      const origin = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/.exec(
-        m.author_uid
-      )?.[1]
+      const origin = AGENT_ORIGIN.exec(m.author_uid)?.[1]
       if (m.author_kind === 'agent' && origin && maySeeOrigin) {
-        if (await maySeeOrigin(origin)) message.originBox = origin
-        else message.author = 'OpenClaw'
+        if (await maySeeOrigin(origin)) {
+          message.originBox = origin
+          if (
+            m.origin_session_id &&
+            m.origin_session_revision &&
+            AGENT_SESSION_KEY.test(m.origin_session_key ?? '')
+          )
+            message.sessionLink = sessionLink?.(m.id)
+        } else message.author = 'OpenClaw'
       }
       return message
     })
   )
+  return {
+    messages,
+    ...(oldest && rows.results.length > MESSAGES_MAX
+      ? { before: `${oldest.at}.${oldest.id}` }
+      : {}),
+  }
+}
+
+export async function ticketMessageSession(
+  db: ConsoleDb,
+  ticket: string,
+  messageId: number
+) {
+  if (!Number.isSafeInteger(messageId) || !(await acceptsSessionOrigin(db)))
+    return
+  const row = await db
+    .prepare(
+      "SELECT author_uid, origin_session_key, origin_session_id, origin_session_revision FROM support_messages WHERE ticket_id = ? AND id = ? AND author_kind = 'agent'"
+    )
+    .bind(ticket, messageId)
+    .first<{
+      author_uid: string
+      origin_session_key: string | null
+      origin_session_id: string | null
+      origin_session_revision: string | null
+    }>()
+  if (
+    !row?.origin_session_id ||
+    !row.origin_session_key ||
+    !row.origin_session_revision
+  )
+    return
+  const box = AGENT_ORIGIN.exec(row.author_uid)?.[1]
+  const agent = AGENT_SESSION_KEY.exec(row.origin_session_key)?.[1]
+  if (box && agent)
+    return {
+      box,
+      agent,
+      session: row.origin_session_id,
+      revision: row.origin_session_revision,
+    }
 }
 
 // Adds a reply and sets the ticket's new state in one batch.
@@ -272,12 +421,16 @@ export async function reply(
     name: string
     kind: AuthorKind
     body: string
+    originSession?: TicketSessionOrigin
     state: TicketState
+    syncStatusInChatwoot?: boolean
   },
   now = Date.now()
 ): Promise<void> {
   const count = await db
-    .prepare('SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ?')
+    .prepare(
+      "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
+    )
     .bind(ticket.id)
     .first<{ n: number }>()
   if ((count?.n ?? 0) >= MESSAGES_MAX)
@@ -286,16 +439,14 @@ export async function reply(
       'This ticket is full. Open a new ticket and name this one.'
     )
   await db.batch([
-    db
-      .prepare(
-        'INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)'
-      )
-      .bind(ticket.id, input.by, input.name, input.kind, input.body, now),
-    db
-      .prepare(
-        'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
-      )
-      .bind(input.state, now, ticket.id),
+    insertMessage(db, ticket.id, input, now),
+    ticketStateWrite(
+      db,
+      ticket.id,
+      input.state,
+      now,
+      input.syncStatusInChatwoot
+    ),
   ])
 }
 
@@ -303,14 +454,34 @@ export async function setState(
   db: ConsoleDb,
   id: string,
   state: TicketState,
-  now = Date.now()
+  now = Date.now(),
+  syncStatusInChatwoot = false
 ): Promise<void> {
-  await db
-    .prepare(
-      'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
-    )
-    .bind(state, now, id)
-    .run()
+  await ticketStateWrite(db, id, state, now, syncStatusInChatwoot).run()
+}
+
+function ticketStateWrite(
+  db: ConsoleDb,
+  id: string,
+  state: TicketState,
+  now: number,
+  syncStatusInChatwoot = false
+) {
+  return syncStatusInChatwoot
+    ? db
+        .prepare(
+          `
+        UPDATE support_tickets SET state = ?, updated_at = ?,
+          chatwoot_status_revision = ?, chatwoot_status_check_at = ?
+        WHERE id = ?
+      `
+        )
+        .bind(state, now, crypto.randomUUID(), now, id)
+    : db
+        .prepare(
+          'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
+        )
+        .bind(state, now, id)
 }
 
 // Sets the box the ticket is for (null: the whole account).
