@@ -1,0 +1,1 @@
+import{n as e}from"./checkout-BCM5_WtS.js";var t=e;export{t as component};
