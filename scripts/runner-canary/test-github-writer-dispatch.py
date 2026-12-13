@@ -1,11 +1,14 @@
 """Offline fixtures for the attended issuer's GitHub readback boundary."""
 from copy import deepcopy
+import hashlib
+from pathlib import Path
+import tempfile
 import unittest
 
 from github_plan import Refused
 from github_writer_dispatch import (
-    ENVIRONMENT_PATH, WORKFLOW, WORKFLOW_PATH, WriterInputs, bind_dispatch,
-    protected_environment, verify_pending,
+    ENVIRONMENT_PATH, HOSTED_WRITER, WORKFLOW, WORKFLOW_PATH, WriterInputs, bind_dispatch,
+    hosted_create_request, protected_environment, verify_pending,
 )
 
 
@@ -126,6 +129,41 @@ class PendingWriterTests(unittest.TestCase):
                 change(fixture)
                 with self.assertRaises(Refused):
                     verify_pending(dispatch, fixture.get)
+
+    def test_staff_proof_binds_run_and_exact_plan_bytes(self):
+        fixture = Fixture()
+        payload = b"fixture-only plan"
+        digest = hashlib.sha256(payload).hexdigest()
+        terms = WriterInputs(INPUTS.grant, digest, "create", "github")
+        dispatch = bind_dispatch(
+            terms.dispatch_body(), fixture.response, expected=terms, source=SOURCE,
+            environment=protected_environment(fixture.get),
+        )
+        manifest = {
+            "grant": terms.grant, "account": "c23456", "slot": "b23456",
+            "plan_sha256": digest, "effect": terms.grant, "monthly_quote_cents": 2900,
+            "monthly_cap_cents": 2900, "state_endpoint": "https://fixture.invalid",
+            "state_lineage": terms.grant, "expires_at": 1200, "linode_label": "fixture",
+            "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
+            "writer": HOSTED_WRITER, "source": "a" * 40, "deploy": 1,
+            "resource_changes_sha256": "a" * 64, "backend_sha256": "b" * 64,
+            "configuration_sha256": "c" * 64, "creates": ['module.gateway["b23456"].fixture'],
+            "runners": {"a": {"uid": 101, "db_user": "a"}, "b": {"uid": 102, "db_user": "b"}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            plan = Path(directory) / "plan"
+            plan.write_bytes(payload)
+            args = dispatch, fixture.get, manifest, manifest.copy(), plan, terms.grant
+            receipt = hosted_create_request(*args, now=1000, nonce="d" * 64)
+            self.assertEqual(receipt["github_run_id"], str(RUN))
+            self.assertEqual(receipt["github_workflow_sha"], SOURCE)
+            self.assertEqual(receipt["source"], "a" * 40)
+            self.assertNotIn("nonce", receipt)
+            other = hosted_create_request(*args, now=1000, nonce="e" * 64)
+            self.assertNotEqual(receipt["request_sha256"], other["request_sha256"])
+            plan.write_bytes(b"changed")
+            with self.assertRaises(Refused):
+                hosted_create_request(*args, now=1000, nonce="d" * 64)
 
 
 if __name__ == "__main__":

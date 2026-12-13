@@ -6,10 +6,14 @@ does not dispatch a run, approve it, or send credentials.
 """
 
 from dataclasses import dataclass, asdict
+import hashlib
+import json
 import re
 
 from github_plan import GRANT_ID, RUN_ID, SHA256, Refused
 from github_plan_role import REPOSITORY, RUNNERS
+from staff_approval import checked_scope, verify_plan_receipt
+from writer import Refused as StaffRefused
 
 
 WORKFLOW = "runner-canary-write.yml"
@@ -24,6 +28,7 @@ ENVIRONMENT_PATH = f"environments/{ENVIRONMENT}"
 SOURCE = re.compile(r"[0-9a-f]{40}")
 REVISION = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 OPERATIONS = ("create", "reconcile")
+HOSTED_WRITER = f"github-actions:{REPOSITORY}"
 
 
 @dataclass(frozen=True)
@@ -166,3 +171,33 @@ def verify_pending(dispatch, get):
     except (KeyError, TypeError, AttributeError):
         raise Refused("incomplete pending writer run evidence") from None
     return dispatch
+
+
+def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, entity, *, now, nonce):
+    """Build the single create request shown to Staff in the attended issuer."""
+    verify_pending(dispatch, get)
+    if dispatch.inputs.operation != "create" or not matches(SHA256, nonce):
+        raise Refused("the attended request must be for a fresh create")
+    try:
+        request = checked_scope(manifest, entity, hostname=HOSTED_WRITER, now=now)
+        verify_plan_receipt(plan_receipt, request)
+    except (StaffRefused, ValueError, TypeError, KeyError):
+        raise Refused("the reviewed Staff scope or plan receipt is invalid") from None
+    if (request["grant"] != dispatch.inputs.grant
+            or request["plan_sha256"] != dispatch.inputs.plan_sha256):
+        raise Refused("Staff scope differs from the exact GitHub dispatch")
+    with plan_path.open("rb") as saved:
+        if hashlib.file_digest(saved, "sha256").hexdigest() != request["plan_sha256"]:
+            raise Refused("saved plan differs from the Staff request")
+    request.update(
+        github_run_id=str(dispatch.run),
+        github_run_attempt=1,
+        github_workflow=WORKFLOW_PATH,
+        github_workflow_sha=dispatch.source,
+        github_environment_id=dispatch.environment.id,
+        github_environment_revision=dispatch.environment.updated_at,
+        github_compute=dispatch.inputs.compute,
+        github_operation=dispatch.inputs.operation,
+    )
+    canonical = json.dumps(request | {"nonce": nonce}, sort_keys=True, separators=(",", ":")).encode()
+    return request | {"request_sha256": hashlib.sha256(canonical).hexdigest()}
