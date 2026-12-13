@@ -879,6 +879,9 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(status.account, migration.account)
         status = direct.Approval(None, None, None, ["console-d1-0041-status", "support-console"])
         self.assertEqual(status.account, migration.account)
+        sure = direct.Approval(None, None, None, ["sure-activate", SHA, "sure-fixture"])
+        self.assertEqual(sure.account, "samuel-direct-sure")
+        self.assertEqual(direct.main(["sure-activate", SHA, "sure-fixture"]), 2)
         for args in (["apply", SHA, "review-reef"], ["check", "main", "review-reef"],
                      ["grafana-key-dates", "main", "review-grafana"],
                      ["grafana-key-dates-reconcile", SHA, "review-grafana", "--write"],
@@ -892,6 +895,41 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(direct.parse_request(["status", "review-reef"]), ("status", "review-reef", None))
         self.assertEqual(direct.parse_request(["recover", SHA, "prior-reef", "review-reef"]),
                          (SHA, "review-reef", "prior-reef"))
+
+    def test_sure_approval_is_attended_and_does_not_share_the_role_journal(self):
+        direct = rs.load("direct_sure_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        native = mock.Mock()
+        journals = mock.Mock()
+        staff = mock.Mock()
+        address = mock.Mock()
+        address.openbao_addr.return_value = "https://synthetic.example"
+        role = mock.Mock()
+        role.load.side_effect = lambda name, _: {"direct_native": native, "direct_journal": journals,
+                                                "direct_staff": staff, "direct_address": address}[name]
+        trusted = mock.Mock()
+        staff.login.side_effect = lambda deliver, **kwargs: deliver("https://synthetic.example/device")
+        for foreground, sessions in ((False, ["bound"]), (True, ["bound", "changed"])):
+            with self.subTest(foreground=foreground), mock.patch("builtins.open", mock.mock_open()), \
+                    mock.patch.object(direct.os, "tcgetpgrp", return_value=10 if foreground else 20), \
+                    mock.patch.object(direct.os, "getpgrp", return_value=10):
+                approval = direct.Approval(role, trusted, Path("/shelf"), ["sure-activate", SHA, "sure-new"])
+                approval.admitted_session = mock.Mock(side_effect=sessions)
+                approval.session = "bound"
+                approval.ledger = journals, []
+                with self.assertRaises(ValueError):
+                    approval.authorize("sure-1", SHA)
+        journals.journal_append.assert_not_called()
+        approval = direct.Approval(role, trusted, Path("/shelf"), ["sure-activate", SHA, "sure-new"])
+        approval.journal_owner = mock.Mock(return_value=journals)
+        journals.journal_entries.return_value = [{"event": "start", "operation": "sure-activate",
+            "source": "b" * 40, "target": "sure-1", "job": "job-old", "journal": "sure-old"}]
+        github = mock.Mock(return_value={"status": "behind"})
+        with self.assertRaises(ValueError):
+            approval.qualify(github, "arcforgelabs/platform", "fixture")
+        github.return_value = {"status": "ahead"}
+        approval.qualify(github, "arcforgelabs/platform", "fixture")
+        self.assertEqual(approval.retry_of, "sure-old")
+        journals.journal_entries.assert_called_with("samuel-direct-sure", strict=True)
 
     def test_reef_approval_check_stops_before_the_provider_job(self):
         direct = rs.load("direct_reef_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

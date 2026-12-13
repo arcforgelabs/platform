@@ -18,6 +18,9 @@ TARGET = "prod-forge-gateway"
 ACCOUNT = "samuel-direct"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
+SURE_ACCOUNT = "samuel-direct-sure"
+SURE_TARGET = "sure-1"
+SURE_ACTIVATE = "sure-activate"
 SWITCH = "/etc/arcforge/platform/direct-role-enabled"
 SHELVES = Path("/opt/platform-tools/releases")
 NETWORKS = tuple(map(ipaddress.ip_network, ("100.64.0.0/10", "fd7a:115c:a1e0::/48")))
@@ -155,6 +158,7 @@ MODES = {
     "archive-migrate-reconcile": ("Read back Console migration 0027", "archive-migrate-reconcile"),
     "console-d1-0041": ("Apply Console D1 migrations through 0041", "console-d1-0041"),
     "console-d1-0041-reconcile": ("Read back Console D1 migrations through 0041", "console-d1-0041-reconcile"),
+    SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
 }
 
 
@@ -343,11 +347,14 @@ class Approval:
         self.sha, self.journal, self.recovery_of = parse_request(argv)
         self.mode = argv[0] if argv[0] in MODES else None
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041")) else ACCOUNT
+        if self.mode == SURE_ACTIVATE:
+            self.account = SURE_ACCOUNT
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
         self.ledger = None
         self.prior_sha = None
+        self.retry_of = None
 
     def load(self, name, path):
         return self.role.load(name, str(self.trusted(path)))
@@ -360,7 +367,10 @@ class Approval:
     def admitted_session(self, native):
         if self.trusted(SWITCH).read_text(encoding="ascii") != TARGET + "\n":
             raise ValueError("direct role approval is disabled")
-        session = native.native_admission(self.argv, direct_role=True)
+        if self.mode == SURE_ACTIVATE:
+            session = native.native_admission([SURE_ACTIVATE, self.sha], keycloak=True)
+        else:
+            session = native.native_admission(self.argv, direct_role=True)
         return session, require_tailnet(native, session)
 
     def prepare(self):
@@ -392,11 +402,21 @@ class Approval:
                 raise ValueError("recovery requires a strictly newer reviewed main source")
             self.prior_sha = prior_sha
         elif pending is not None:
-            raise ValueError("a prior direct job needs reconciliation")
+            if (self.mode != SURE_ACTIVATE or pending.get("operation") != SURE_ACTIVATE
+                    or pending["target"] != SURE_TARGET or not SHA.fullmatch(pending["source"])):
+                raise ValueError("a prior direct job needs reconciliation")
+            prior_sha = pending["source"]
+            if prior_sha != self.sha:
+                comparison = github("GET", f"/repos/{repo}/compare/{prior_sha}...{self.sha}?per_page=1", token)
+                if comparison.get("status") != "ahead":
+                    raise ValueError("Sure activation retry requires the same or a newer reviewed source")
+            self.retry_of = pending["journal"]
         self.ledger = journals, entries
 
     def authorize(self, target, sha):
         expected = ARCHIVE_TARGET if self.mode in ("archive-migrate", "console-d1-0041") else TARGET
+        if self.mode == SURE_ACTIVATE:
+            expected = SURE_TARGET
         if target != expected or sha != self.sha or self.approved is not None or self.ledger is None:
             raise ValueError("direct request differs from the selected operation")
         libexec = self.shelf / "libexec/platform-runner"
@@ -412,10 +432,16 @@ class Approval:
         # terminal. The verification URL goes only to that terminal, not job output.
         with open("/dev/tty", "w", encoding="utf-8", buffering=1) as terminal:
             def deliver(link):
+                if self.mode == SURE_ACTIVATE and (
+                        os.tcgetpgrp(terminal.fileno()) != os.getpgrp()
+                        or self.admitted_session(native) != self.session):
+                    raise ValueError("Sure approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
                 if self.recovery_of is not None:
                     print(f"Recovery of unresolved journal {self.recovery_of}\nPrior commit {self.prior_sha}", file=terminal)
+                if self.retry_of is not None:
+                    print(f"Retry of Sure activation {self.retry_of}", file=terminal)
                 print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)
 
             receipt = staff.login(deliver, gateway_role=True, environment={
@@ -432,6 +458,8 @@ class Approval:
                "proof_sha256": receipt["proof_sha256"], "journal": self.journal, "source": sha, "target": target}
         if self.recovery_of is not None:
             who["recovery_of"] = self.recovery_of
+        if self.retry_of is not None:
+            who["retry_of"] = self.retry_of
         if self.mode is not None:
             who["operation"] = self.mode
         _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
@@ -482,9 +510,11 @@ class Approval:
         return 0 if entries else 1
 
     def finish(self, result):
-        if self.approved is not None and (result == 0 or self.rehearsal_finished):
+        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode == SURE_ACTIVATE):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
+            if result != 0 and self.mode == SURE_ACTIVATE:
+                state = "activation-incomplete"
             journals.journal_append(self.account, {"event": "end", "exit": result, "result": state, **who}, durable=True)
 
 
@@ -584,7 +614,7 @@ def reef_support(approval, launcher):
 
 
 def main(argv):
-    if os.geteuid() != 0:
+    if os.geteuid() != 0 or argv[:1] == [SURE_ACTIVATE]:
         return 2
     sha, _, _ = parse_request(argv)
     # Resolve the launcher once and pin the root-owned shelf it was loaded
