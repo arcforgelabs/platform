@@ -83,13 +83,29 @@ class PendingWriterTests(unittest.TestCase):
             workspace.mkdir(parents=True)
             source_file = workspace / "main.tf"
             source_file.write_text("# reviewed plan source")
+            module = root / "tofu/modules/gateway-edge"
+            module.mkdir(parents=True)
+            (workspace / "runner-canary-credentials.tfoverride").write_text("# approved credentials")
+            (module / "runner-canary-r2.tfoverride").write_text("# approved R2")
             argv = ["git", "-C", directory]
             subprocess.run(argv + ["init", "-q"], check=True)
-            subprocess.run(argv + ["add", "tofu/customers/main.tf"], check=True)
+            subprocess.run(argv + ["add", "tofu"], check=True)
             subprocess.run(argv + ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture",
                                    "commit", "-qm", "reviewed source"], check=True)
             commit = subprocess.check_output(argv + ["rev-parse", "HEAD"], text=True).strip()
+            (workspace / "runner-canary-credentials_override.tf").write_text("# approved credentials")
+            copy = module / "runner-canary-r2_override.tf"
+            copy.write_text("# approved R2")
             verify_reviewed_source(workspace.resolve(), commit)
+            copy.write_text("# changed override")
+            with self.assertRaisesRegex(PlanRefused, "override differs"):
+                verify_reviewed_source(workspace.resolve(), commit)
+            copy.write_text("# approved R2")
+            extra = workspace / "extra.tf"
+            extra.write_text("# unreviewed config")
+            with self.assertRaisesRegex(PlanRefused, "extra input"):
+                verify_reviewed_source(workspace.resolve(), commit)
+            extra.unlink()
             source_file.write_text("# changed outside review")
             with self.assertRaises(PlanRefused):
                 verify_reviewed_source(workspace.resolve(), commit)

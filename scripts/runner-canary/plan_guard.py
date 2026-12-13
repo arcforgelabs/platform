@@ -92,6 +92,29 @@ def verify_reviewed_source(workspace, expected):
     if (workspace != root / "tofu/customers" or git("rev-parse", "HEAD") != expected
             or git("status", "--porcelain", "--untracked-files=no")):
         raise Refused("the planning checkout does not match the reviewed source")
+    overrides = {
+        "tofu/customers/runner-canary-credentials_override.tf":
+            "tofu/customers/runner-canary-credentials.tfoverride",
+        "tofu/modules/gateway-edge/runner-canary-r2_override.tf":
+            "tofu/modules/gateway-edge/runner-canary-r2.tfoverride",
+    }
+    for target, source in overrides.items():
+        copy = root / target
+        original = root / source
+        if copy.is_symlink() or original.is_symlink() or copy.read_bytes() != original.read_bytes():
+            raise Refused("a pilot override differs from its reviewed source")
+    unexpected = git(
+        "-C", str(root), "status", "--porcelain=v1", "--ignored=matching", "--untracked-files=all", "-z",
+        "--", "tofu/customers", "tofu/modules", "customers",
+    ).split("\0")
+    for entry in filter(None, unexpected):
+        path = entry[3:]
+        if entry[:3] not in {"?? ", "!! "} or (
+            path not in overrides and not path.startswith("tofu/customers/.terraform/")
+        ):
+            raise Refused("the planning checkout contains an extra input")
+    if "TF_VAR_customers_dir" in os.environ:
+        raise Refused("the hosted plan must use the reviewed customer inventory")
 
 
 def main():
