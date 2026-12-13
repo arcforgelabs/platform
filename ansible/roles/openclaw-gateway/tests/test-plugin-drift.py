@@ -20,6 +20,7 @@ class PluginDrift(unittest.TestCase):
             ("b2ka0z", "1.3.0", "clawhub", None, None, "2026.12.8", True),
             ("b2ka0z", "1.3.0", "npm", None, "ClawHub provenance does not match", "2026.12.8", False),
             ("b2ka0z", "1.2.0", None, None, None, "2026.12.4-beta.1", False),
+            ("b2ka0z", "1.2.0", None, None, None, "2026.12.4-1", False),
             ("b2ka0z", None, None, "clawhub:@martian-engineering/lossless-claw@1.3.0", None, "2026.12.8", False),
         ):
             with self.subTest(box=box, installed=installed, source=source), tempfile.TemporaryDirectory() as tmp:
@@ -72,7 +73,7 @@ class PluginDrift(unittest.TestCase):
                     self.assertIn(refusal, result.stdout)
                 else:
                     expected_calls.append(["--version"])
-                    if runtime in ("2026.12.4", "2026.12.8") and not desktop_browser:
+                    if runtime in ("2026.12.4", "2026.12.4-1", "2026.12.8") and not desktop_browser:
                         expected_calls.append([
                             "plugins", "install", "clawhub:@arcforgelabs/openclaw-robo-local-browser@0.3.6",
                             "--no-enable", "--accept-capabilities",
