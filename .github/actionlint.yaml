@@ -4,3 +4,8 @@ paths:
   .github/workflows/ci.yml:
     ignore:
       - "SC2016:"
+  # GitHub supports self-repository workflow references. Actionlint 1.7.12
+  # predates that syntax and reports this exact reference as invalid.
+  .github/workflows/platform-release.yml:
+    ignore:
+      - 'reusable workflow call "\$/.github/workflows/console-release-staging\.yml".*not following the format'

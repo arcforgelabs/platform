@@ -104,7 +104,14 @@ try {
     })
     assert.equal((await context.request.get(consoleOrigin + '/api/me')).status(), 401)
     const page = await context.newPage()
-    await page.goto(consoleOrigin + '/')
+    page.on('response', (response) => {
+      if (response.request().isNavigationRequest()) {
+        const { origin, pathname } = new URL(response.url())
+        console.log(`Browser navigation: ${response.status()} ${origin}${pathname}`)
+      }
+    })
+    const signIn = await page.goto(consoleOrigin + '/auth/sign-in?to=/')
+    assert.equal(signIn?.ok(), true, 'The Keycloak sign-in page must load')
     assert.equal(new URL(page.url()).origin, identityOrigin)
     await page.locator('#username').fill(email)
     await page.locator('#password').fill('release-only-local-password')

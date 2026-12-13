@@ -99,7 +99,7 @@ jobs:
     needs: resolve
     # Stable promotion already requires the commit of the published beta.
     if: ${{ !inputs.dry_run && inputs.kind != 'stable' }}
-    uses: ./.github/workflows/console-release-staging.yml
+    uses: $/.github/workflows/console-release-staging.yml
     permissions:
       contents: read
     with:
