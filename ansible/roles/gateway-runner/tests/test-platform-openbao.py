@@ -61,7 +61,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
             with self.assertRaises(SystemExit):po.parse([step,"main"])
 
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "gateway-role", "handoff-clear", "init", "main-host-key", "operator-client-haven", "operator-client-haven-check", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "seal-migrate", "snapshot-check", "staff", "transit-check",
+        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "gateway-role", "handoff-clear", "init", "main-host-key", "operator-client-haven", "operator-client-haven-check", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "runner-github", "seal-migrate", "snapshot-check", "staff", "transit-check",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-playbook-check", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
@@ -71,6 +71,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertNotIn("raft-rejoin-main", po.STEPS)  # retired after #1216: its step-down caused the outage
         self.assertEqual(po.STEPS["raft-recover"], ("", ["scripts/openbao/raft-recover.sh"]))
         self.assertEqual(po.STEPS["revoke-stray-root"], ("", ["scripts/openbao/staff-setup.sh", "--revoke-stray-root"]))
+        self.assertEqual(po.STEPS["runner-github"], ("", ["scripts/openbao/staff-setup.sh", "--runner-github-only"]))
         self.assertNotIn("publish", po.STEPS)
         self.assertEqual(po.STEPS["playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]))
         self.assertEqual(po.STEPS["init"], ("", ["scripts/openbao/init.sh"]))
@@ -90,7 +91,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
     def test_argv_takes_one_known_step_and_one_commit(self):
         with mock.patch.object(po.os, "geteuid", return_value=0):
             for argv in ([], ["init"], [SHA], ["shell", SHA], ["init", SHA[:39]], ["init", SHA, "-e"],
-                         ["publish", "main"], ["../init", SHA], ["init", SHA.upper()]):
+                         ["publish", "main"], ["runner-github", "main"], ["../init", SHA], ["init", SHA.upper()]):
                 with self.assertRaises(SystemExit, msg=argv):
                     po.main(argv)
 
@@ -179,6 +180,21 @@ class PlatformOpenbaoTests(unittest.TestCase):
         # read the SOPS file and every folder above it.
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(made)).st_mode), 0o755)
         self.assertEqual(stat.S_IMODE(os.stat(made).st_mode), 0o644)
+
+    def test_runner_github_keeps_the_openbao_lock_during_recovery(self):
+        rs, work = self.fake_role_self()
+        rs.host_lock = mock.Mock(side_effect=[10, 11])
+        rs.resolve = mock.Mock(return_value=SHA)
+        rs.not_older = mock.Mock()
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(po.main(["runner-github", SHA]), 0)
+        self.assertEqual(rs.host_lock.call_args_list, [
+            mock.call("openbao"), mock.call("gateway-role", shared=True),
+        ])
+        self.assertIs(rs.resolve.call_args.kwargs["trains"], False)
+        self.assertEqual(rs.not_older.call_args.args[-1], SHA)
+        self.assertEqual(run.call_args.kwargs["pass_fds"], (10,))
 
     def test_the_step_gets_the_gateways_sops_key(self):
         # The playbook reads the seal key id with sops on the gateway

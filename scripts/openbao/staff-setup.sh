@@ -30,10 +30,11 @@ mode=staff
 case "$#:$*" in
   0:) ;;
   1:--gateway-role-only) mode=gateway_role ;;
+  1:--runner-github-only) mode=runner_github ;;
   1:--drill-token-mint) mode=mint ;;
   1:--drill-token-revoke) mode=revoke ;;
   1:--revoke-stray-root) mode=strayroot ;;
-  *) die "use staff-setup.sh with no arguments, or a fixed gateway-role, drill-token or revoke-stray-root operation" ;;
+  *) die "use staff-setup.sh with no arguments, or a fixed gateway-role, runner-github, drill-token or revoke-stray-root operation" ;;
 esac
 [ ! -t 0 ] || die "pipe the recovery key on stdin (scripts/openbao/staff-ceremony.sh); never type it"
 IFS= read -r key || true
@@ -46,6 +47,8 @@ if [ "$mode" = staff ]; then
   fi
 elif [ "$mode" = gateway_role ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --check
+elif [ "$mode" = runner_github ]; then
+  bash "$REPO/scripts/openbao/configure-runner-github.sh" --check
 elif [ "$mode" = strayroot ]; then
   :
 else
@@ -53,7 +56,7 @@ else
   drill_token_preflight
 fi
 
-if [[ "$mode" = staff || "$mode" = gateway_role ]] && [ -z "${BAO_ADDR:-}" ]; then
+if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github ]] && [ -z "${BAO_ADDR:-}" ]; then
   need_root
   BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
 fi
@@ -63,7 +66,7 @@ if [ "$mode" = strayroot ] && [ -z "${BAO_ADDR:-}" ]; then
 fi
 export BAO_ADDR
 unset BAO_TOKEN
-if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = strayroot ]]; then
+if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = strayroot ]]; then
   RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
   RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
   recovery_ssh_args=(-o BatchMode=yes)
@@ -182,6 +185,8 @@ if [ "$mode" = staff ]; then
   "$REPO/scripts/openbao/configure-staff.sh"
 elif [ "$mode" = gateway_role ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --gateway-role-only
+elif [ "$mode" = runner_github ]; then
+  bash "$REPO/scripts/openbao/configure-runner-github.sh"
 elif [ "$mode" = strayroot ]; then
   stray_root_revoke
 else
@@ -197,6 +202,8 @@ if [ "$mode" = staff ]; then
   say "root token revoked; staff and machine sign-in set up"
 elif [ "$mode" = gateway_role ]; then
   say "root token revoked; dedicated gateway approval rule set up"
+elif [ "$mode" = runner_github ]; then
+  say "root token revoked; GitHub runner JWT mount verified"
 elif [ "$mode" = strayroot ]; then
   say "root token revoked; no other root token is left"
 else
