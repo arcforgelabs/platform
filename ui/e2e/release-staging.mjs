@@ -10,6 +10,9 @@ const identityOrigin = 'http://127.0.0.1:8089'
 const email = 'release-test@example.test'
 const bundle = process.argv[2]
 assert.ok(bundle, 'Pass the extracted Console release bundle')
+const boxId = process.env.STAGING_BOX_ID
+assert.match(boxId ?? '', /^[a-f0-9]{64}$/, 'Pass the running Ubuntu container ID')
+const boxHostname = `staging-${boxId.slice(0, 12)}.example.test`
 
 const assetRoot = resolve(bundle, 'dist')
 const contentTypes = {
@@ -82,7 +85,7 @@ try {
       {
         name: 'b5t9k2',
         label: 'Disposable staging box',
-        hostname: 'release-box.example.test',
+        hostname: boxHostname,
         emails: [email],
       },
       {
@@ -106,8 +109,10 @@ try {
     const page = await context.newPage()
     page.on('response', (response) => {
       if (response.request().isNavigationRequest()) {
-        const { origin, pathname } = new URL(response.url())
+        const { origin, pathname, searchParams } = new URL(response.url())
         console.log(`Browser navigation: ${response.status()} ${origin}${pathname}`)
+        const error = searchParams.get('error')
+        if (error && /^[a-z_]{1,40}$/.test(error)) console.error(`OpenID Connect error: ${error}`)
       }
     })
     const signIn = await page.goto(consoleOrigin + '/auth/sign-in?to=/')
@@ -124,11 +129,12 @@ try {
     const boxes = await context.request.get(consoleOrigin + '/api/me/claws')
     assert.equal(boxes.status(), 200)
     assert.deepEqual(
-      (await boxes.json()).claws.map(({ name }) => name),
-      ['b5t9k2']
+      (await boxes.json()).claws.map(({ name, url }) => ({ name, url })),
+      [{ name: 'b5t9k2', url: `https://${boxHostname}/` }]
     )
-    await page.getByText('Disposable staging box', { exact: true }).first().waitFor()
-    console.log('The release bundle signed in through Keycloak and showed only the assigned box.')
+    // The test identity has no paid account, so the UI lands at onboarding.
+    await page.getByText('Create an agent', { exact: true }).first().waitFor({ timeout: 10000 })
+    console.log('The release bundle signed in through Keycloak and returned only the assigned box.')
   } finally {
     await browser.close()
   }

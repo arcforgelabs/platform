@@ -67,7 +67,9 @@ jobs:
             | .clients[0] |= (.clientId = "console-signin"
                 | .redirectUris = ["http://127.0.0.1:4173/auth/callback"]
                 | .webOrigins = ["http://127.0.0.1:4173"]
-                | .optionalClientScopes = ["organization"])
+                | .fullScopeAllowed = false
+                | .defaultClientScopes = ["basic", "profile", "email", "organization"]
+                | .optionalClientScopes = [])
             | .users = [{
                 username: "release-test",
                 email: "release-test@example.test",
@@ -81,6 +83,8 @@ jobs:
           docker run -d --name staging-box --network none --read-only --cap-drop ALL \
             docker.io/library/ubuntu@sha256:2260313b31c8c011cd2eebe728008efac1b3982be73eb71348ea2648d2c0e09b sleep infinity
           docker exec staging-box sh -ec '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:26.04'
+          box_id="$(docker inspect --format '{{.Id}}' staging-box)"
+          printf 'STAGING_BOX_ID=%s\n' "$box_id" >> "$GITHUB_ENV"
           image="$(yq -r '.keycloak_image' ansible/roles/keycloak/defaults/main.yml)"
           docker run -d --name staging-keycloak -p 127.0.0.1:8089:8080 -p 127.0.0.1:9000:9000 \
             -v "$realm:/opt/keycloak/data/import/arcforge-realm.json:ro" \
