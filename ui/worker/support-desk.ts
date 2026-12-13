@@ -43,7 +43,9 @@ export function deskOrigin(env: SupportDeskEnv): string | null {
 export function configuredDeskOrigin(
   env: SupportDeskEnv & { CHATWOOT_BRIDGE_URL?: string }
 ): string | null {
-  return deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env)
+  return (
+    deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env)
+  )
 }
 
 // Cloud Chatwoot cannot use the console's SameSite=Lax session in its frame.

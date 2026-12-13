@@ -75,7 +75,9 @@ describe('Chatwoot conversation reader', () => {
       .fn<typeof fetch>()
       .mockResolvedValue(Response.redirect('https://elsewhere.example', 307))
     const reader = createChatwootReader(config, fetcher)
-    await expect(reader.conversation(ref)).rejects.toMatchObject({ status: 307 })
+    await expect(reader.conversation(ref)).rejects.toMatchObject({
+      status: 307,
+    })
     expect(fetcher).toHaveBeenCalledExactlyOnceWith(
       new URL('https://chatwoot.example/api/v1/accounts/42/conversations/113'),
       expect.objectContaining({ redirect: 'manual' })
