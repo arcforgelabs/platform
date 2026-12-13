@@ -34,7 +34,9 @@ PRESERVE = {
     "check-088f532a9a05938565841690aa6219f29cbf7461",
     "check-beb5c63be135a4495288d22ffbf883614ebe988c",
     "check-4ae5cca144f29e4811619fd98006fc79ea73c65f",
+    "check-4535bcd574f1d7cdb41029634d2370b7f318bf6f",
     "check-7e9a0a28c1b560dc79da7ddf05500feb2fcbe1d5",
+    "check-80d57984f070b7f74883adab730de6e163a82544",
     "check-" + inventory["RETAINED_RELEASE_SOURCE"],
 }
 
@@ -226,12 +228,17 @@ def check_custody(root_fd):
     return mode.st_dev
 
 
-def cleanup_candidates(root_fd, device):
-    # A missing or invalid pin stops the run before any deletion.
+def cleanup_candidates(root_fd, device, full_role=False):
     pinned = set()
     for label, path in inventory["PINS"].items():
         try:
             pinned.add("check-" + inventory["read_pin"](path))
+        except FileNotFoundError:
+            # The old installed launcher removes this receipt before Ansible.
+            # Preserve the measured full-role and tools pins explicitly. Every
+            # name in this fixed batch predates the measured installed floor.
+            if not full_role or label != "last-successful-full-role":
+                raise CleanupRefused(f"unreadable source pin: {label}") from None
         except (OSError, ValueError):
             raise CleanupRefused(f"unreadable source pin: {label}") from None
     live, _ = live_references(device)
@@ -264,7 +271,7 @@ def inspect_cleanup(root_fd):
     return result
 
 
-def clean(root_fd):
+def clean(root_fd, full_role=False):
     device = check_custody(root_fd)
     previous = previous_attempt(root_fd)
     if previous is not None:
@@ -273,7 +280,7 @@ def clean(root_fd):
         return previous
     if quarantine_exists(root_fd):
         raise CleanupRefused("cleanup quarantine needs reconciliation")
-    candidates = cleanup_candidates(root_fd, device)
+    candidates = cleanup_candidates(root_fd, device, full_role=full_role)
     before = available(root_fd)
     fd = os.open(RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=root_fd)
     with os.fdopen(fd, "w") as receipt:
@@ -294,14 +301,14 @@ def clean(root_fd):
 def main():
     if os.geteuid() != 0:
         raise CleanupRefused("root required")
-    if sys.argv[1:] not in ([], ["--inspect"]):
-        raise CleanupRefused("expected no arguments or --inspect")
+    if sys.argv[1:] not in (["--full-role"], ["--inspect"]):
+        raise CleanupRefused("expected --full-role or --inspect")
     root_fd = os.open(ROLE_ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if sys.argv[1:] == ["--inspect"]:
             print(json.dumps(inspect_cleanup(root_fd)))
             return 0
-        result = clean(root_fd)
+        result = clean(root_fd, full_role=True)
         print(json.dumps(result))
         return int(result["status"] == "previous-interrupted")
     finally:

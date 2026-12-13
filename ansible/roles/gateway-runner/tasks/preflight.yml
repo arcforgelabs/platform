@@ -23,8 +23,12 @@
   when:
     - (ansible_run_tags | list) == ['all']
     - inventory_hostname == 'prod-forge-gateway'
-    - ansible_facts.hostname == 'prod-forge-gateway'
+    - not ansible_check_mode
   block:
+    - name: Verify the current hostname before production checkout cleanup
+      ansible.builtin.assert:
+        that: ansible_facts.hostname == 'prod-forge-gateway'
+
     - name: Remove only eligible check source copies
       ansible.builtin.command:
         argv:
@@ -36,14 +40,13 @@
           - /usr/bin/python3
           - -IB
           - "{{ platform_repo_root }}/ansible/roles/gateway-runner/files/platform-role-check-copy-cleanup.py"
+          - --full-role
       register: platform_role_check_cleanup
       changed_when: (platform_role_check_cleanup.stdout | from_json).removed | default([]) | length > 0
-      when: not ansible_check_mode
 
     - name: Report reclaimed disk space and deleted files still held open
       ansible.builtin.debug:
         msg: "{{ platform_role_check_cleanup.stdout | from_json }}"
-      when: not ansible_check_mode
 
     - name: Confirm the measured cleanup left sufficient root space
       ansible.builtin.assert:
@@ -53,7 +56,6 @@
         fail_msg: Gateway cleanup did not establish enough root space for the role rollout.
       vars:
         cleanup: "{{ platform_role_check_cleanup.stdout | from_json }}"
-      when: not ansible_check_mode
 
 # The admitted role-check supplies both --check and --diff. Tools-only
 # preflight supplies --check alone and must not scan the role source store.

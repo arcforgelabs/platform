@@ -240,6 +240,27 @@ class RoleCheckCleanupTests(unittest.TestCase):
             self.assertEqual(ledger[0]["planned"], [old])
             self.assertEqual(ledger[-1]["status"], "complete")
 
+    def test_full_role_protects_measured_pins_when_launcher_clears_success(self):
+        pins = role_cleanup.inventory["PINS"]
+
+        def read_pin(path):
+            if path == pins["last-successful-full-role"]:
+                raise FileNotFoundError()
+            return "e" * 40
+
+        with mock.patch.dict(role_cleanup.inventory, read_pin=read_pin), \
+             mock.patch.object(role_cleanup, "live_references", return_value=(set(), {})), \
+             mock.patch.object(role_cleanup, "eligible", return_value=[]) as eligible:
+            with self.assertRaisesRegex(role_cleanup.CleanupRefused, "last-successful-full-role"):
+                role_cleanup.cleanup_candidates(3, 1)
+            self.assertEqual(role_cleanup.cleanup_candidates(3, 1, full_role=True), [])
+            self.assertTrue(role_cleanup.PRESERVE.issubset(eligible.call_args.args[2]))
+            self.assertIn("check-" + "e" * 40, eligible.call_args.args[2])
+
+        with mock.patch.dict(role_cleanup.inventory, read_pin=mock.Mock(side_effect=FileNotFoundError)):
+            with self.assertRaisesRegex(role_cleanup.CleanupRefused, "installed-floor"):
+                role_cleanup.cleanup_candidates(3, 1, full_role=True)
+
     def test_staging_restores_every_copy_if_process_visibility_is_incomplete(self):
         name = "check-" + "a" * 40
         with tempfile.TemporaryDirectory() as directory:
