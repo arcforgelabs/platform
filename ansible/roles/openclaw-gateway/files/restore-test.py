@@ -255,10 +255,25 @@ def sqlite_contents(path: Path) -> str:
             db.execute("PRAGMA trusted_schema = OFF")
             for setting in ("user_version", "application_id"):
                 digest.update(str(db.execute(f"PRAGMA {setting}").fetchone()[0]).encode() + b"\n")
-            for kind, name, schema in db.execute("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name"):
+            schema_rows = db.execute(
+                "SELECT type, name, rootpage, sql FROM sqlite_schema ORDER BY type, name"
+            ).fetchall()
+            stored_tables = {name for kind, name, page, _ in schema_rows if kind == "table" and page > 0}
+            for kind, name, page, schema in schema_rows:
                 digest.update(row_bytes((kind, name, schema)))
                 if kind == "table":
                     quoted = '"' + name.replace('"', '""') + '"'
+                    if page == 0 and re.fullmatch(
+                            rf"CREATE\s+VIRTUAL\s+TABLE\s+(?:{re.escape(name)}|{re.escape(quoted)})\s+"
+                            r"USING\s+vec0\s*\(\s*(?:(?:id|chunk_id)\s+(?:TEXT|INTEGER)\s+PRIMARY\s+KEY\s*,\s*)?"
+                            r"embedding\s+FLOAT\s*\[\s*[1-9][0-9]*\s*\]\s*\)\s*",
+                            schema or "", re.IGNORECASE):
+                        # OpenClaw's single-vector index stores all its data in
+                        # these ordinary tables. The loop hashes them with the DDL.
+                        required = {f"{name}_{suffix}" for suffix in ("info", "chunks", "rowids", "vector_chunks00")}
+                        if not required.issubset(stored_tables):
+                            raise Failed("a durable SQLite database could not be compared")
+                        continue
                     rows = db.execute(f"SELECT * FROM {quoted}")
                     for row_hash in sorted(hashlib.sha256(row_bytes(row)).digest() for row in rows):
                         digest.update(row_hash)
