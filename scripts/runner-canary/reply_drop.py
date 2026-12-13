@@ -98,8 +98,8 @@ class Relay:
         if (type(identity) is not int or identity <= 0
                 or any(created.get(key) != value for key, value in self.expected.items())):
             return 502, b""
-        self.dropped_provider_id = identity
         self.record(identity)
+        self.dropped_provider_id = identity
         return None
 
 
@@ -119,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.command, self.path, self.headers.get("Authorization"),
                     payload, self.headers.get("X-Filter"),
                 )
-        except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        except (OSError, KeyError, ValueError, TypeError, AttributeError, Refused):
             outcome = (502, b"")
         if outcome is None:
             self.close_connection = True

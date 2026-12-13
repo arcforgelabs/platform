@@ -5,6 +5,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/runner-canary-compute.yml
+      - scripts/runner-canary/**
   workflow_dispatch:
     inputs:
       compute:
@@ -42,3 +43,4 @@ jobs:
           python3 -B test-writer.py
           python3 -B test-reply-drop.py
           python3 -B test-staff-approval.py
+          python3 -B test-service.py

@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from urllib.parse import urlsplit
 
 from reply_drop import FIREWALL, INSTANCE, Relay, listen
+from writer import Refused
 
 
 FIELDS = {"label": "pilot-local", "region": "ap-southeast", "type": "g6-standard-2"}
@@ -15,8 +16,9 @@ class ReplyDrop(unittest.TestCase):
     def test_successful_create_reply_is_dropped_once(self):
         upstream = Mock(side_effect=[(200, b'{"id":61}'),
                                      (200, json.dumps(dict(FIELDS, id=901)).encode())])
+        receipt = Mock()
         relay = Relay("fixture-token", **{"label": FIELDS["label"], "region": FIELDS["region"],
-                                         "size": FIELDS["type"], "forward": upstream})
+                                         "size": FIELDS["type"], "forward": upstream, "record": receipt})
         with listen(relay) as endpoint:
             server = urlsplit(endpoint)
 
@@ -35,6 +37,7 @@ class ReplyDrop(unittest.TestCase):
             self.assertEqual(post(INSTANCE, dict(FIELDS, label="other", firewall_id=61)), 403)
             with self.assertRaises(RemoteDisconnected):
                 post(INSTANCE, dict(FIELDS, firewall_id=61))
+            receipt.assert_called_once_with(901)
             self.assertEqual(post(INSTANCE, dict(FIELDS, firewall_id=61)), 409)
             self.assertEqual(post(FIREWALL, firewall), 409)
         self.assertEqual(relay.dropped_provider_id, 901)
@@ -47,6 +50,19 @@ class ReplyDrop(unittest.TestCase):
         relay.route("POST", FIREWALL, "Bearer fixture", json.dumps(firewall).encode())
         request = json.dumps(dict(FIELDS, firewall_id=61)).encode()
         with self.assertRaises(OSError):
+            relay.route("POST", INSTANCE, "Bearer fixture", request)
+        self.assertEqual(relay.route("POST", INSTANCE, "Bearer fixture", request), (409, b""))
+        self.assertIsNone(relay.dropped_provider_id)
+        self.assertEqual(upstream.call_count, 2)
+
+    def test_failed_receipt_commit_keeps_the_create_spent(self):
+        upstream = Mock(side_effect=[(200, b'{"id":61}'), (200, json.dumps(dict(FIELDS, id=901)).encode())])
+        relay = Relay("fixture", label=FIELDS["label"], region=FIELDS["region"], size=FIELDS["type"],
+                      forward=upstream, record=Mock(side_effect=Refused("receipt refused")))
+        firewall = {"label": "pilot-local-fw", "rules": {"inbound_policy": "DROP"}}
+        relay.route("POST", FIREWALL, "Bearer fixture", json.dumps(firewall).encode())
+        request = json.dumps(dict(FIELDS, firewall_id=61)).encode()
+        with self.assertRaises(Refused):
             relay.route("POST", INSTANCE, "Bearer fixture", request)
         self.assertEqual(relay.route("POST", INSTANCE, "Bearer fixture", request), (409, b""))
         self.assertIsNone(relay.dropped_provider_id)
