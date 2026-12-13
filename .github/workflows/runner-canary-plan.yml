@@ -1,0 +1,52 @@
+name: Read private runner canary plan
+
+on:
+  workflow_dispatch:
+    inputs:
+      grant:
+        description: Exact Staff grant ID
+        required: true
+        type: string
+      plan_sha256:
+        description: SHA-256 from the private planning receipt
+        required: true
+        type: string
+      compute:
+        description: Compute for this plan access run
+        type: choice
+        options: [github, blacksmith]
+        default: github
+
+permissions: {}
+
+jobs:
+  read-plan:
+    if: >-
+      github.repository == 'arcforgelabs/platform' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      vars.RUNNER_CANARY_PLAN_ACCESS == 'enabled'
+    environment: runner-canary-production
+    runs-on: ${{ inputs.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ vars.RUNNER_CANARY_TAILSCALE_CLIENT_ID }}
+          audience: ${{ vars.RUNNER_CANARY_TAILSCALE_AUDIENCE }}
+          tags: tag:runner-canary-plan
+      - name: Verify the exact saved plan
+        env:
+          GRANT: ${{ inputs.grant }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+        run: |
+          set -eu
+          umask 077
+          private_dir=$(mktemp -d "$RUNNER_TEMP/runner-canary.XXXXXXXX")
+          trap 'rm -f -- "$private_dir/exact.tfplan"; rmdir -- "$private_dir"' EXIT
+          python3 -B scripts/runner-canary/github_plan.py "$GRANT" "$PLAN_SHA256" "$private_dir/exact.tfplan"

@@ -8,6 +8,46 @@ token or provider credentials. Passing them establishes compute compatibility
 for the code exercised by the checks. Production admission remains separate.
 Non-draft changes to the workflow or canary code use GitHub-hosted compute only.
 
+## Private saved-plan access for GitHub jobs
+
+`Read private runner canary plan` authenticates a manually dispatched job and
+verifies its own saved plan. GitHub is the default. Select Blacksmith explicitly
+for a distinct fallback run. Staff approval and provider permissions are
+separate. This workflow checks the file and removes it when the job exits.
+
+Before setting the repository flag `RUNNER_CANARY_PLAN_ACCESS=enabled`,
+verify the `runner-canary-production` environment restricts deployments to
+`main` and the existing production deployers. Configure a Tailscale federated
+client with Auth Keys Write limited to `tag:runner-canary-plan`. Bind it to
+`workflow_ref=arcforgelabs/platform/.github/workflows/runner-canary-plan.yml@refs/heads/main`,
+`ref=refs/heads/main`, `event_name=workflow_dispatch`, and the immutable environment subject
+`repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-production`.
+Use the reviewed tailnet policy to allow its ephemeral `tag:runner-canary-plan`
+device to reach only OpenBao on TCP 8200. Set the
+client ID and audience as environment variables `RUNNER_CANARY_TAILSCALE_CLIENT_ID`
+and `RUNNER_CANARY_TAILSCALE_AUDIENCE` in GitHub. The job uses OIDC for both
+Tailscale and OpenBao.
+
+The OpenBao owner configures a dedicated JWT auth mount
+`jwt-runner-canary-github` with [GitHub discovery and issuer](openbao/github-discovery.json).
+The planner stores the reviewed
+plan in the private pilot bucket at `plans/<grant-id>/<plan-sha256>.tfplan` and
+records the digest in the private planning receipt. Give the planning operator
+the bucket credentials through the approved route. Do not distribute them to jobs.
+
+Dispatch from `main` with the exact grant ID and planning-receipt digest. With
+the job waiting for environment approval, use the run ID and its exact commit
+to render the OpenBao role and policy with `github_plan_role.py role|policy
+<run-id> <commit> github|blacksmith`. Install the policy under
+`runner-canary-plan-<run-id>` and role under
+`auth/jwt-runner-canary-github/role/plan-<run-id>`. Store the grant, digest, Unix
+expiry and a single-object HTTPS presigned GET as `grant_id`, `plan_sha256`,
+`expires_at` and `download_url` at `runner-canary/github-plans/<run-id>` in KV.
+Publish the pointer privately just before releasing the job, with an expiry
+within ten minutes and a URL that expires no later. Remove the pointer, role
+and policy after the job. Keep the plan and its URLs out of workflow artifacts,
+run inputs and logs. A rerun needs a fresh dispatch and pointer.
+
 `admission.sql` installs or upgrades the private schema for Staff canaries.
 Each admitted job owns one globally unique box slot. A reviewed deployment
 must provide the grant, account, box slot,
