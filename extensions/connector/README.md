@@ -11,10 +11,22 @@ Integrations (HubSpot, Xero and others) stay separate plugins.
 
 ## Settings line
 
-Once a minute the connector reads the console's wanted settings for this box
+The connector reads the console's wanted settings for this box
 (`GET /api/connector/wanted`), applies them through stock OpenClaw config,
 and reports what the box really has (`POST /api/connector/report`). It runs
 only when the box has its console token.
+
+With push enabled, the connector opens an authenticated WebSocket to
+`GET /api/connector/events`. A change in the console wakes the connector.
+The connector checks the active OpenClaw config in memory once a second
+and reports local changes through the same HTTP API. A new report or
+setup change wakes open console tabs to refresh their state.
+
+The connector checks the HTTP API every two minutes while connected. It
+checks immediately on disconnect and reconnect, and polls every minute
+while disconnected. Cloudflare answers keepalive messages while the
+channel is idle. Enable `connector_push` in `tofu/console` after the Worker
+bundle and the version 0.4 connector are available.
 
 The settings contract covers these fields.
 

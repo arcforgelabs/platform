@@ -56,6 +56,7 @@
 import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
 import { parseClaws } from './claws'
+import { signalConnector } from './connector/push'
 import { consoleData, pgBackupData, pgSetupData } from './data'
 import type { ConsoleDb } from './db'
 import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
@@ -246,7 +247,12 @@ export async function handleRunner(
       if (request.method === 'GET') return await oneOrder(db, order[1])
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
-      return await reportOrder(db, order[1], await body(request))
+      return await reportOrder(
+        db,
+        order[1],
+        await body(request),
+        env.CONNECTOR_EVENTS
+      )
     }
     const progress = PROGRESS.exec(path)
     if (progress) {
@@ -846,7 +852,8 @@ async function enrollConnector(
 async function reportOrder(
   db: ConsoleDb,
   orderId: string,
-  value: Record<string, unknown>
+  value: Record<string, unknown>,
+  events?: DurableObjectNamespace
 ): Promise<Response> {
   only(value, ['state', 'stage', 'box_id'])
   const { state, stage } = value
@@ -866,13 +873,13 @@ async function reportOrder(
     throw new BadRequest('a built order names its box at stage 9')
   const paid = await db
     .prepare(
-      `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
+      `SELECT account_id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
          AND account_id IS NOT NULL
          AND (created_by IS NOT NULL OR origin = 'staff-adoption')
          AND agent_name IS NOT NULL`
     )
     .bind(orderId)
-    .first()
+    .first<{ account_id: string }>()
   if (!paid) return json({ error: 'not found' }, 404)
   const now = Date.now()
   const done = await db
@@ -889,6 +896,10 @@ async function reportOrder(
     .run()
   if (!done.meta.changes)
     return json({ error: 'the order is built, or names another box' }, 409)
+  if (state === 'built' && typeof boxId === 'string')
+    await signalConnector(events, paid.account_id, 'setup', boxId)
+  else if (state === 'halted')
+    await signalConnector(events, paid.account_id, 'setup')
   return json({ order_id: orderId, state, stage, box_id: boxId })
 }
 

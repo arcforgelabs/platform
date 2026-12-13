@@ -6,6 +6,7 @@ import {
   saveOrderSetup,
   type OrderProfile,
 } from './connector/order-setup'
+import { signalConnector } from './connector/push'
 import { creditEvent, meterOrder, type CreditsEnv } from './credits'
 import { consoleData, type DataEnv } from './data'
 import type { ConsoleDb } from './db'
@@ -16,6 +17,7 @@ import { reportPurchase, type ErrorsEnv } from './errors'
 export interface CheckoutEnv extends DataEnv {
   ORDER_AGENT_SETUP_ENABLED?: string
   CONNECTOR_ACCESS_AUD?: string
+  CONNECTOR_EVENTS?: DurableObjectNamespace
   PROVISIONING_QUEUE?: Queue<ProvisioningReference>
   CHECKOUT_LIMITER?: {
     limit(input: { key: string }): Promise<{ success: boolean }>
@@ -1141,6 +1143,23 @@ export async function approveAccountOrderSetup(
   const { db } = configured(env)
   if (!(await approveOrderSetup(db, order, uid, account, review, Date.now())))
     reject(409, 'This setup review is no longer available.')
+  if (env.CONNECTOR_EVENTS) {
+    const target = await db
+      .prepare(
+        `SELECT o.account_id, r.box_id FROM checkout_orders o JOIN runner_orders r ON r.order_id = o.id
+       WHERE o.id = ? AND r.state = 'built'`
+      )
+      .bind(order)
+      .first<{ account_id: string; box_id: string }>()
+      .catch(() => null)
+    if (target)
+      await signalConnector(
+        env.CONNECTOR_EVENTS,
+        target.account_id,
+        'setup',
+        target.box_id
+      )
+  }
   return { ok: true }
 }
 

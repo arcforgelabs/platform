@@ -11,7 +11,7 @@
 // until then the answer says pending. Platform-owned fields are never
 // set from here. A custom picture needs the upload route, a later step.
 import { audit } from '../audit'
-import { allowed, authorizeBox, HttpError } from '../authz'
+import { allowed, authorize, authorizeBox, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
 import {
   ContractError,
@@ -20,8 +20,10 @@ import {
   parseChange,
   type FieldName,
 } from '../connector/contract'
+import { signalConnector, watchConnector } from '../connector/push'
 import {
   changeWanted,
+  CONNECTOR_ONLINE_MS,
   publicWanted,
   readReported,
   readWanted,
@@ -34,10 +36,7 @@ import { json, type Route, type RouteContext } from './context'
 const ACCOUNT = '(c[0-9a-hjkmnp-tv-z]{5})'
 const BOX = '([bc][0-9a-hjkmnp-tv-z]{5})'
 const PATH = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX}/connector$`)
-// A box whose connector reported within this time is connected. The
-// connector reports at least once a minute.
-const CONNECTED_MS = 3 * 60 * 1000
-
+const WATCH = new RegExp(`^/api/accounts/${ACCOUNT}/connector/events$`)
 class BadRequest extends Error {}
 
 async function box(
@@ -94,7 +93,7 @@ async function view(db: ConsoleDb, boxId: string, role: Role, now: number) {
           at: reported.reported_at,
         }
       : null,
-    connected: !!reported && now - reported.reported_at < CONNECTED_MS,
+    connected: !!reported && now - reported.reported_at < CONNECTOR_ONLINE_MS,
     pending:
       version > (reported?.applied_version ?? 0) ||
       (wanted?.fields['agent.voice'] !== undefined &&
@@ -136,6 +135,15 @@ async function change(request: Request) {
 }
 
 export const handleConnectorSettings: Route = async (request, ctx) => {
+  const watch = WATCH.exec(ctx.url.pathname)
+  if (watch) {
+    if (!ctx.dir || !ctx.connectorEvents)
+      return json({ error: 'not found' }, 404)
+    if (request.headers.get('Origin') !== ctx.url.origin)
+      return json({ error: 'forbidden' }, 403)
+    await authorize(ctx.dir, ctx.identity, watch[1], 'account.read')
+    return watchConnector(ctx.connectorEvents, request, watch[1])
+  }
   const hit = PATH.exec(ctx.url.pathname)
   if (!hit) return null
   if (!ctx.data || !ctx.dir) return json({ error: 'not connected' }, 404)
@@ -178,6 +186,12 @@ export const handleConnectorSettings: Route = async (request, ctx) => {
           )
         throw e
       }
+      await signalConnector(
+        ctx.connectorEvents,
+        accountId,
+        'wanted',
+        record.name
+      )
       await audit(
         ctx,
         accountId,

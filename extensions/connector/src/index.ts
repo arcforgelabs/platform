@@ -3,10 +3,11 @@ import { defineToolPlugin } from "openclaw/plugin-sdk/tool-plugin";
 import { tryResolveDefaultAgentId } from "openclaw/plugin-sdk/agent-scope-runtime";
 import { callGatewayFromCli } from "openclaw/plugin-sdk/gateway-runtime";
 import { confirmOrderHandoff, orderHandoff } from "./order-setup.js";
+import { startSyncLoop, watchConsole } from "./push.js";
 import { createConsoleClient, runTicketAction, type TicketAccess, type TicketParams, type TicketSessionOrigin } from "./tickets.js";
-import { EVERY_MS, syncOnce, type Box } from "./service.js";
+import { syncOnce, type Box } from "./service.js";
 import { readSessionRevision, registerSupportSession } from "./support-session.js";
-import type { BoxConfig } from "./sync.js";
+import { readFields, type BoxConfig } from "./sync.js";
 
 const PLUGIN_ID = "arcforgelabs-connector";
 const secretRef = Type.Object({ source: Type.Union([Type.Literal("env"), Type.Literal("file"), Type.Literal("exec"), Type.Literal("store")]), provider: Type.String(), id: Type.String() }, { additionalProperties: false });
@@ -163,16 +164,35 @@ entry.register = (api) => {
   registerSupportSession(api);
   const a = api as unknown as Api;
   const box = boxOf(a);
-  let timers: ReturnType<typeof setTimeout>[] = [];
+  let stop: (() => Promise<void>) | undefined;
   a.registerService({
     id: "settings-line",
     reload: { configPrefixes: [`plugins.entries.${PLUGIN_ID}`] },
     start(ctx: ServiceContext) {
-      const run = async () => {
+      function credentials() {
         const cfg = liveConfig(api, {});
         if (!cfg.accessClientId || typeof cfg.accessClientSecret !== "string") return;
-        const client = createConsoleClient({ baseUrl: cfg.consoleUrl ?? "https://platform.arcforge.au", clientId: cfg.accessClientId, clientSecret: cfg.accessClientSecret });
+        return { consoleUrl: cfg.consoleUrl ?? "https://platform.arcforge.au", clientId: cfg.accessClientId, clientSecret: cfg.accessClientSecret };
+      }
+      let agentId: string | undefined;
+      let observed: BoxConfig | undefined;
+      let observedAgent: string | undefined;
+      let fingerprint = "";
+      const observe = () => {
+        const cfg = box.read();
+        const agent = agentId ?? box.agentId(cfg);
+        if (cfg !== observed || agent !== observedAgent) {
+          observed = cfg;
+          observedAgent = agent;
+          fingerprint = JSON.stringify(readFields(cfg, agent, { last: {} }));
+        }
+        return fingerprint;
+      };
+      const run = async () => {
         try {
+          const cfg = credentials();
+          if (!cfg) return;
+          const client = createConsoleClient({ ...cfg, baseUrl: cfg.consoleUrl });
           const setup = await orderHandoff(client, box, ctx.stateDir, (method, params) => {
             const gateway = box.read().gateway as { mode?: string; port?: number } | undefined;
             if (gateway?.mode === "remote") throw new Error("Order setup needs the local Gateway.");
@@ -181,27 +201,26 @@ entry.register = (api) => {
               throw new Error("Invalid local Gateway port.");
             return callGatewayFromCli(method, { port, expectUrl: `ws://127.0.0.1:${port}`, timeout: "120000" }, params, { scopes: ["operator.admin"] });
           });
-          const agentId = setup?.agent_id;
-          if (agentId && setup.state !== "installed" && setup.state !== "complete") return;
-          const target = agentId ? { ...box, agentId: () => agentId } : box;
+          const targetId = setup?.agent_id;
+          agentId = targetId;
+          if (targetId && setup?.state !== "installed" && setup?.state !== "complete") return;
+          const target = targetId ? { ...box, agentId: () => targetId } : box;
           await syncOnce(client, target, ctx.stateDir);
           await confirmOrderHandoff(client, setup);
         } catch (e) {
           ctx.logger.warn(`Arc Forge connector: settings line: ${e instanceof Error ? e.message : String(e)}`);
         }
       };
-      let busy = false;
-      const tick = () => {
-        if (busy) return;
-        busy = true;
-        void run().finally(() => (busy = false));
+      const loop = startSyncLoop(run, observe);
+      const close = watchConsole(credentials, loop.request, loop.connection);
+      stop = async () => {
+        close();
+        await loop.stop();
       };
-      timers = [setTimeout(tick, 5_000), setInterval(tick, EVERY_MS)];
-      for (const t of timers) t.unref?.();
     },
-    stop() {
-      for (const t of timers) clearTimeout(t);
-      timers = [];
+    async stop() {
+      await stop?.();
+      stop = undefined;
     },
   });
 };

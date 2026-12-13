@@ -176,6 +176,10 @@ resource "cloudflare_workers_script" "console" {
   # The bundle imports node:buffer and node:stream (postgres.js,
   # ui/worker/pg/hyperdrive.ts); without this the upload is refused.
   compatibility_flags = ["nodejs_compat"]
+  migrations = local.connector_push ? {
+    new_sqlite_classes = ["ConnectorUpdates"]
+    new_tag            = "connector-push-v1"
+  } : null
 
   assets = {
     directory = "${each.value}/dist"

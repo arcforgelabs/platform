@@ -16,6 +16,7 @@ export type RouteContext = {
   // person is authorised for that account, or system() on staff routes.
   data?: ConsoleData
   connectorEnabled?: boolean
+  connectorEvents?: DurableObjectNamespace
   selfHosted?: Pilot
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace

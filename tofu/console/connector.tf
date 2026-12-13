@@ -10,6 +10,12 @@ variable "order_agent_setup" {
   description = "Offer profile setup in checkout after newly built Gateways can connect."
 }
 
+variable "connector_push" {
+  type        = bool
+  default     = false
+  description = "Enable authenticated push notifications for the existing connector sync routes."
+}
+
 # Both boundaries require a machine identity. Access validates the credential
 # and the Worker permits only the exact client ID already bound to a box.
 resource "cloudflare_zero_trust_access_policy" "connector" {
@@ -38,12 +44,16 @@ resource "cloudflare_zero_trust_access_application" "connector" {
 }
 
 locals {
+  connector_push = var.managed_connector_api && var.connector_push
   connector_bindings = concat(
     var.managed_connector_api ? [
       { type = "plain_text", name = "CONNECTOR_ACCESS_AUD", text = cloudflare_zero_trust_access_application.connector[0].aud },
     ] : [],
     var.managed_connector_api && var.order_agent_setup ? [
       { type = "plain_text", name = "ORDER_AGENT_SETUP_ENABLED", text = "true" },
+    ] : [],
+    local.connector_push ? [
+      { type = "durable_object_namespace", name = "CONNECTOR_EVENTS", class_name = "ConnectorUpdates" },
     ] : [],
   )
 }

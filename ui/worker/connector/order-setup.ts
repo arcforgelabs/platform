@@ -1,6 +1,7 @@
 import type { ConsoleDb } from '../db'
 import { json } from '../routes/context'
 import { parseChange, type FieldName, type Fields } from './contract'
+import { signalConnector } from './push'
 import { changeWanted, readReported, readWanted, StaleError } from './store'
 
 export type OrderProfile = {
@@ -248,7 +249,8 @@ export async function handleOrderSetup(
   db: ConsoleDb,
   account: string,
   box: string,
-  now: number
+  now: number,
+  events?: DurableObjectNamespace
 ): Promise<Response> {
   const row = await forBox(db, account, box)
   if (!row) return new Response(null, { status: 204 })
@@ -292,6 +294,15 @@ export async function handleOrderSetup(
   }
   if (!input) return json({ error: 'invalid setup report' }, 400)
   const { action, id, details, issue } = input
+  async function updated(changes: number, wakeGateway = false) {
+    if (changes)
+      await signalConnector(
+        events,
+        account,
+        'setup',
+        wakeGateway ? box : undefined
+      )
+  }
   if (
     action === 'review' &&
     profile.template &&
@@ -299,13 +310,14 @@ export async function handleOrderSetup(
     digest.test(id) &&
     isReview(details, profile.template)
   ) {
-    await db
+    const result = await db
       .prepare(
         `UPDATE order_agent_setup SET state = 'review', review_id = ?, review = ?, updated_at = ?
         WHERE order_id = ? AND (state = 'pending' OR (state = 'approved' AND review_id <> ?))`
       )
       .bind(id, JSON.stringify(details), now, row.order_id, id)
       .run()
+    await updated(result.meta.changes)
     return json({ ok: true })
   }
   if (
@@ -321,26 +333,29 @@ export async function handleOrderSetup(
       )
       .bind(agentId, now, row.order_id, id)
       .run()
+    await updated(result.meta.changes)
     return json({ claimed: result.meta.changes === 1 })
   }
   if (action === 'installed' && profile.template && id === row.review_id) {
-    await db
+    const result = await db
       .prepare(
         `UPDATE order_agent_setup SET state = 'installed', issue = ?, updated_at = ?
         WHERE order_id = ? AND state = 'applying' AND review_id = ?`
       )
       .bind(issue === 'partial' ? issue : null, now, row.order_id, id)
       .run()
+    await updated(result.meta.changes, true)
     return json({ ok: true })
   }
   if (action === 'blocked' && typeof issue === 'string' && issues.has(issue)) {
-    await db
+    const result = await db
       .prepare(
         `UPDATE order_agent_setup SET state = 'blocked', issue = ?, updated_at = ?
         WHERE order_id = ? AND state IN ('pending', 'approved', 'applying', 'installed')`
       )
       .bind(issue, now, row.order_id)
       .run()
+    await updated(result.meta.changes)
     return json({ ok: true })
   }
   if (
@@ -386,6 +401,7 @@ export async function handleOrderSetup(
         JSON.stringify(reported.results)
       )
       .run()
+    await updated(result.meta.changes)
     return json({ waiting: result.meta.changes !== 1 })
   }
   return json({ error: 'setup state changed' }, 409)

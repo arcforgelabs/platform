@@ -27,6 +27,7 @@ import {
   parseReport,
 } from './connector/contract'
 import { handleOrderSetup } from './connector/order-setup'
+import { signalConnector, watchConnector } from './connector/push'
 import {
   keepReport,
   publicWanted,
@@ -40,6 +41,7 @@ export interface ConnectorEnv extends DataEnv, ChatwootProvisionEnv {
   ACCESS_TEAM_DOMAIN: string
   // The connector Access app's audience. Unset: the API answers 404.
   CONNECTOR_ACCESS_AUD?: string
+  CONNECTOR_EVENTS?: DurableObjectNamespace
   CLAWS: KVNamespace
 }
 
@@ -77,16 +79,19 @@ export async function handleConnector(
     (r) => r.name === box
   )?.account
   if (!account) return json({ error: 'forbidden' }, 403)
-  const db = await data.forAccount(account)
   const url = new URL(request.url)
+  if (url.pathname === '/api/connector/events')
+    return watchConnector(env.CONNECTOR_EVENTS, request, account, box)
   if (url.pathname === '/api/connector/setup')
     return handleOrderSetup(
       request,
       data.system(),
       account,
       box,
-      (deps.now ?? Date.now)()
+      (deps.now ?? Date.now)(),
+      env.CONNECTOR_EVENTS
     )
+  const db = await data.forAccount(account)
   if (url.pathname.startsWith('/api/connector/tickets'))
     return handleConnectorTickets(
       request,
@@ -145,7 +150,14 @@ export async function handleConnector(
       throw e
     }
     try {
-      await keepReport(db, box, report, (deps.now ?? Date.now)())
+      const changed = await keepReport(
+        db,
+        box,
+        report,
+        (deps.now ?? Date.now)()
+      )
+      if (changed)
+        await signalConnector(env.CONNECTOR_EVENTS, account, 'reported')
     } catch (e) {
       if (e instanceof StaleError)
         return json({ error: 'unknown version' }, 409)

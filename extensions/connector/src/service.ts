@@ -1,4 +1,4 @@
-// The connector's background run: once a minute, read the console's wanted
+// The connector's background run reads the console's wanted
 // settings, apply them through stock OpenClaw config, and report back. The
 // box always dials out; the console never calls into a box.
 import { readFile, rename, writeFile } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ConsoleError, type ConsoleClient } from "./tickets.js";
 import { applyWrites, CONTRACT_VERSION, LEGACY_CONTRACT_VERSION, hasActiveName, hasActiveVoice, plan, readFields, receiveWanted, remember, type BoxConfig, type FieldName, type SyncState, type Wanted } from "./sync.js";
 
-export const CONNECTOR_VERSION = "0.3.0";
+export const CONNECTOR_VERSION = "0.4.0";
 export const EVERY_MS = 60_000;
 const STATE_FILE = "connector-sync.json";
 

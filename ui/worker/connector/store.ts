@@ -32,6 +32,7 @@ export type Reported = {
 export class StaleError extends Error {}
 
 type StoredStatus = Report['status'] & { sample_received_at?: number }
+export const CONNECTOR_ONLINE_MS = 3 * 60_000
 
 export async function readWanted(
   db: ConsoleDb,
@@ -157,7 +158,7 @@ async function saveReport(
   boxId: string,
   report: Report,
   now: number
-): Promise<string | null> {
+): Promise<{ status: string; changed: boolean } | null> {
   const observed = report.status.observed_at
   const status = JSON.stringify({ ...report.status, sample_received_at: now })
   const values = [
@@ -177,7 +178,7 @@ async function saveReport(
         )
         .bind(boxId, ...values)
         .run()
-      if (result.meta.changes) return status
+      if (result.meta.changes) return { status, changed: true }
       continue
     }
     const last = JSON.parse(previous.status) as StoredStatus
@@ -239,7 +240,17 @@ async function saveReport(
         report.applied_version
       )
       .run()
-    if (result.meta.changes) return status
+    if (result.meta.changes)
+      return {
+        status,
+        changed:
+          !sameVersion ||
+          previous.fields !== values[1] ||
+          previous.results !== values[2] ||
+          last.openclaw !== report.status.openclaw ||
+          last.connector !== report.status.connector ||
+          now - previous.reported_at >= CONNECTOR_ONLINE_MS,
+      }
   }
   return null
 }
@@ -254,12 +265,13 @@ export async function keepReport(
   boxId: string,
   report: Report,
   now: number
-): Promise<void> {
+): Promise<boolean> {
   const wanted = await readWanted(db, boxId)
   if (report.applied_version > (wanted?.version ?? 0))
     throw new StaleError('applied a version the console never wrote')
   const stored = await saveReport(db, boxId, report, now)
-  if (!stored || !wanted || report.applied_version !== wanted.version) return
+  if (!stored || !wanted || report.applied_version !== wanted.version)
+    return stored?.changed ?? false
   const adopt: Partial<Record<FieldName, Fields[FieldName] | null>> = {}
   for (const [name, result] of Object.entries(report.results) as [
     FieldName,
@@ -281,7 +293,7 @@ export async function keepReport(
       JSON.stringify(wanted.fields[name as FieldName] ?? null) !==
       JSON.stringify(value)
   )
-  if (!changed.length) return
+  if (!changed.length) return stored.changed
   const version = wanted.version + 1
   const name_revision: Wanted['name_revision'] = changed.some(
     ([name]) => name === 'agent.name'
@@ -290,7 +302,7 @@ export async function keepReport(
     : wanted.name_revision
   const fields = mergeFields(wanted.fields, Object.fromEntries(changed))
   // A newer sample or a person changing the same box can invalidate this adoption.
-  await db
+  const result = await db
     .prepare(
       `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = 'box', updated_at = ?
        WHERE box_id = ? AND version = ?
@@ -305,11 +317,12 @@ export async function keepReport(
       wanted.version,
       boxId,
       report.applied_version,
-      stored,
+      stored.status,
       JSON.stringify(report.fields),
       JSON.stringify(report.results)
     )
     .run()
+  return stored.changed || result.meta.changes > 0
 }
 
 export function publicWanted(

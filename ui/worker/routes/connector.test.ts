@@ -279,6 +279,89 @@ const report = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
+it('authorizes push subscriptions and signals changes in both directions', async () => {
+  const calls: unknown[] = []
+  const namespace = {
+    idFromName: (account: string) => account,
+    get: (account: string) => ({
+      fetch: async (url: string, init: RequestInit) => {
+        calls.push({
+          account,
+          path: new URL(url).pathname,
+          body: init.body ? JSON.parse(String(init.body)) : undefined,
+        })
+        return new Response(null, { status: 204 })
+      },
+    }),
+  } as unknown as DurableObjectNamespace
+  const enabled = env({ CONNECTOR_EVENTS: namespace })
+  const browser = (request: Request, uid = OWNER) =>
+    handleApi(request, enabled, {
+      verify: async () => ({
+        email: 'x@quarry.example',
+        name: 'x',
+        uid,
+        orgs: ['cqrs00'],
+      }),
+      directory: dir,
+    })
+  const gateway = (request: Request, client = 'quarry.access') =>
+    handleConnector(request, enabled, {
+      clientId: async () => client,
+      now: () => clock,
+    })
+  const browserWatch = (origin = ORIGIN) =>
+    new Request(ORIGIN + '/api/accounts/cqrs00/connector/events', {
+      headers: { Origin: origin, Upgrade: 'websocket' },
+    })
+  const gatewayWatch = () =>
+    new Request(ORIGIN + '/api/connector/events?box=b4x9tz', {
+      headers: { Upgrade: 'websocket' },
+    })
+  expect(
+    (await browser(browserWatch('https://different.example'))).status
+  ).toBe(403)
+  expect((await browser(browserWatch(), OUTSIDER)).ok).toBe(false)
+  expect((await gateway(gatewayWatch(), 'unknown.access')).status).toBe(403)
+  expect(calls).toEqual([])
+  expect((await browser(browserWatch())).status).toBe(204)
+  expect((await gateway(gatewayWatch())).status).toBe(204)
+  expect(
+    (
+      await browser(
+        new Request(
+          ORIGIN + BASE,
+          init('PUT', {
+            fields: { 'agent.name': 'Quarry' },
+          })
+        )
+      )
+    ).ok
+  ).toBe(true)
+  const message = report({
+    fields: { 'agent.name': 'Quarry' },
+    results: { 'agent.name': 'applied' },
+  })
+  for (let i = 0; i < 2; i++)
+    expect(
+      (
+        await gateway(
+          new Request(ORIGIN + '/api/connector/report', init('POST', message))
+        )
+      ).ok
+    ).toBe(true)
+  expect(calls).toEqual([
+    { account: 'cqrs00', path: '/console' },
+    { account: 'cqrs00', path: '/gateway/cqrs00' },
+    {
+      account: 'cqrs00',
+      path: '/signal',
+      body: { event: 'wanted', box: 'cqrs00' },
+    },
+    { account: 'cqrs00', path: '/signal', body: { event: 'reported' } },
+  ])
+})
+
 type View = {
   can_change: boolean
   wanted: { version: number; fields: Record<string, unknown> }

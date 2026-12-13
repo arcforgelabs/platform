@@ -13,6 +13,7 @@ import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
 import { ContractError, parseChange } from '../connector/contract'
+import { signalConnector } from '../connector/push'
 import { changeWanted, StaleError } from '../connector/store'
 import { json, type Route } from './context'
 
@@ -101,6 +102,12 @@ export const handleAppearance: Route = async (request, ctx) => {
         return json({ error: 'Choose a valid agent name.' }, 400)
       throw e
     }
+    await signalConnector(
+      ctx.connectorEvents,
+      record.account!,
+      'wanted',
+      record.name
+    )
     await audit(ctx, record.account!, 'box.label', record.name)
     return json({ label: target, pending: true })
   }

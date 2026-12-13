@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { Bot } from 'lucide-react'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { type Claw, useClaws } from '@/lib/api'
+import { useConnectorEvents } from '@/lib/connector-events'
 import { cn } from '@/lib/utils'
 import { useSidebar } from '@/components/ui/sidebar'
 
@@ -10,6 +11,7 @@ import { useSidebar } from '@/components/ui/sidebar'
 // vCPU box: how many agents are online now, in Arcforge Petch, and one
 // honest status line under it. The rail shows the number only.
 export function SidebarLive() {
+  useConnectorEvents()
   const { state, isMobile } = useSidebar()
   const { data: claws, isError } = useClaws()
   const total = claws?.length ?? 0
