@@ -1,7 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Claw } from '@/lib/api'
-import { thisSystem } from '@/lib/downloads'
 
 const claws: Claw[] = [
   { name: 'cqrs00', label: 'Quarry', url: 'https://cqrs00.example.test/' },
@@ -86,33 +85,29 @@ describe('Connect a computer', () => {
     const s = await serve('owner', sent)
     await open(s)
     await expect
-      .element(s.getByRole('link', { name: /Download for/ }))
+      .element(s.getByRole('link', { name: 'Windows', exact: true }))
       .toBeVisible()
     await expect
-      .element(
-        s.getByRole('link', { name: 'Arc Forge Desktop for Windows (WSL)' })
-      )
+      .element(s.getByRole('link', { name: 'WSL', exact: true }))
       .toHaveAttribute(
         'href',
         'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-wsl_2026.12.4-arcforge.5_amd64.deb'
       )
     await expect
-      .element(s.getByRole('link', { name: 'Arc Forge Desktop for Ubuntu' }))
+      .element(s.getByRole('link', { name: 'Ubuntu', exact: true }))
       .toHaveAttribute(
         'href',
         'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-linux-native_2026.12.4-arcforge.5_amd64.deb'
       )
     await expect
-      .element(
-        s.getByRole('link', { name: 'Installation instructions and checksums' })
-      )
+      .element(s.getByRole('link', { name: 'Install guide and checksums' }))
       .toHaveAttribute(
         'href',
         'https://github.com/arcforgelabs/openclaw/releases/tag/desktop-v2026.12.4-arcforge.5'
       )
     // The desktop apps pass Access with the person's WARP sign-in.
     await expect
-      .element(s.getByRole('link', { name: 'Get Cloudflare One (WARP)' }))
+      .element(s.getByRole('link', { name: 'Cloudflare One' }))
       .toBeVisible()
     await expect.element(s.getByText('arcforgelabs')).toBeVisible()
     await s.getByRole('button', { name: 'Connect this computer' }).click()
@@ -159,13 +154,28 @@ describe('Connect a computer', () => {
       .toBeVisible()
   })
 
-  it('picks the download for the computer that opens the page', () => {
-    expect(thisSystem('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe(
-      'windows'
-    )
-    expect(thisSystem('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)')).toBe(
-      'mac'
-    )
-    expect(thisSystem('Mozilla/5.0 (X11; Linux x86_64)')).toBe('linux')
+  it('copies Gateway setup details without making a pairing request', async () => {
+    const sent: string[] = []
+    const s = await serve('member', sent)
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
+    try {
+      await open(s)
+      await s.getByRole('button', { name: 'Copy setup prompt' }).click()
+      await expect.element(s.getByText('Prompt copied.')).toBeVisible()
+      expect(writeText).toHaveBeenCalledOnce()
+      const prompt = writeText.mock.calls[0][0]
+      expect(prompt).toContain('https://cqrs00.example.test/')
+      expect(prompt).toContain('openclaw-arcforge-wsl --gateway')
+      expect(prompt).toContain('arc-forge-openclaw-linux-native_')
+      expect(prompt).toContain('ask an Owner or Admin')
+      expect(prompt).toContain(
+        'Keep passwords, tokens, and setup links out of chat'
+      )
+      expect(sent).toEqual([])
+    } finally {
+      writeText.mockRestore()
+    }
   })
 })

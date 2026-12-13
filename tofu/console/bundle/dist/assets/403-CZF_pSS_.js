@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-_4FBusMc.js";var t=e;export{t as component};
