@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from github_plan import Refused
 from github_writer_dispatch import (
@@ -154,16 +155,28 @@ class PendingWriterTests(unittest.TestCase):
             plan = Path(directory) / "plan"
             plan.write_bytes(payload)
             args = dispatch, fixture.get, manifest, manifest.copy(), plan, terms.grant
-            receipt = hosted_create_request(*args, now=1000, nonce="d" * 64)
-            self.assertEqual(receipt["github_run_id"], str(RUN))
-            self.assertEqual(receipt["github_workflow_sha"], SOURCE)
-            self.assertEqual(receipt["source"], "a" * 40)
-            self.assertNotIn("nonce", receipt)
-            other = hosted_create_request(*args, now=1000, nonce="e" * 64)
-            self.assertNotEqual(receipt["request_sha256"], other["request_sha256"])
-            plan.write_bytes(b"changed")
-            with self.assertRaises(Refused):
-                hosted_create_request(*args, now=1000, nonce="d" * 64)
+            with patch("github_writer_dispatch.subprocess.run") as ancestry:
+                ancestry.return_value.returncode = 0
+                options = {"checkout": directory, "now": 1000, "nonce": "d" * 64}
+                receipt = hosted_create_request(*args, **options)
+                self.assertEqual(ancestry.call_args.args[0][-2:], ["a" * 40, SOURCE])
+                self.assertEqual(receipt["github_run_id"], str(RUN))
+                self.assertEqual(receipt["github_workflow_sha"], SOURCE)
+                self.assertEqual(receipt["source"], "a" * 40)
+                self.assertNotIn("nonce", receipt)
+                other = hosted_create_request(*args, **(options | {"nonce": "e" * 64}))
+                self.assertNotEqual(receipt["request_sha256"], other["request_sha256"])
+                ancestry.return_value.returncode = 1
+                with self.assertRaisesRegex(Refused, "outside the writer history"):
+                    hosted_create_request(*args, **options)
+                ancestry.return_value.returncode = 0
+                args[3]["source"] = "c" * 40
+                with self.assertRaisesRegex(Refused, "source is missing"):
+                    hosted_create_request(*args, **options)
+                args[3]["source"] = manifest["source"]
+                plan.write_bytes(b"changed")
+                with self.assertRaisesRegex(Refused, "saved plan differs"):
+                    hosted_create_request(*args, **options)
 
 
 if __name__ == "__main__":

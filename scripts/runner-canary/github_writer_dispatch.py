@@ -9,6 +9,7 @@ from dataclasses import dataclass, asdict
 import hashlib
 import json
 import re
+import subprocess
 
 from github_plan import GRANT_ID, RUN_ID, SHA256, Refused
 from github_plan_role import REPOSITORY, RUNNERS
@@ -173,7 +174,7 @@ def verify_pending(dispatch, get):
     return dispatch
 
 
-def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, entity, *, now, nonce):
+def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, entity, *, checkout, now, nonce):
     """Build the single create request shown to Staff in the attended issuer."""
     verify_pending(dispatch, get)
     if dispatch.inputs.operation != "create" or not matches(SHA256, nonce):
@@ -186,6 +187,19 @@ def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, enti
     if (request["grant"] != dispatch.inputs.grant
             or request["plan_sha256"] != dispatch.inputs.plan_sha256):
         raise Refused("Staff scope differs from the exact GitHub dispatch")
+    # The attended issuer supplies its trusted Platform checkout and a plan
+    # receipt from its approved planner, including the original source SHA.
+    if plan_receipt.get("source") != request["source"]:
+        raise Refused("the original source is missing from the planning receipt")
+    try:
+        result = subprocess.run(
+            ["git", "-C", checkout, "merge-base", "--is-ancestor", request["source"], dispatch.source],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise Refused("the source ancestry could not be verified") from None
+    if result.returncode != 0:
+        raise Refused("the reviewed plan source is outside the writer history")
     with plan_path.open("rb") as saved:
         if hashlib.file_digest(saved, "sha256").hexdigest() != request["plan_sha256"]:
             raise Refused("saved plan differs from the Staff request")
