@@ -184,7 +184,8 @@ Before publishing a new beta or a stable fix, Platform Release runs
 [Console release staging](../.github/workflows/console-release-staging.yml)
 once for the selected commit on a GitHub-hosted runner. The job archives the
 same Console bundle used by the production cut and records its SHA-256.
-It starts a loopback Keycloak with a test account and a disposable Ubuntu
+It takes the Keycloak image and test realm from the selected commit, then
+starts a loopback Keycloak with a test account and a disposable Ubuntu
 container. The browser signs in to the bundled Console and checks that the
 test account sees only its assigned box. The job deletes both containers,
 including after a failed check. A failed job stops publication.

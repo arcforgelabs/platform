@@ -45,6 +45,8 @@ jobs:
           archive="$STAGING_BUNDLE/console.tar"
           git -c tar.umask=0000 archive --format=tar "$SOURCE_SHA" tofu/console/bundle > "$archive"
           tar -xf "$archive" -C "$STAGING_BUNDLE"
+          git show "$SOURCE_SHA:ui/e2e/realm-arcforge.json" > "$STAGING_BUNDLE/realm-source.json"
+          git show "$SOURCE_SHA:ansible/roles/keycloak/defaults/main.yml" > "$STAGING_BUNDLE/keycloak-defaults.yml"
           digest="$(sha256sum "$archive" | cut -d ' ' -f 1)"
           printf 'STAGING_BUNDLE=%s\n' "$STAGING_BUNDLE" >> "$GITHUB_ENV"
           printf 'Console source: %s\n\nBundle SHA-256: %s\n' "$SOURCE_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
@@ -79,13 +81,14 @@ jobs:
                 enabled: true,
                 credentials: [{type: "password", value: "release-only-local-password", temporary: false}]
               }]
-          ' ui/e2e/realm-arcforge.json > "$realm"
+          ' "$STAGING_BUNDLE/realm-source.json" > "$realm"
           docker run -d --name staging-box --network none --read-only --cap-drop ALL \
             docker.io/library/ubuntu@sha256:2260313b31c8c011cd2eebe728008efac1b3982be73eb71348ea2648d2c0e09b sleep infinity
           docker exec staging-box sh -ec '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:26.04'
           box_id="$(docker inspect --format '{{.Id}}' staging-box)"
           printf 'STAGING_BOX_ID=%s\n' "$box_id" >> "$GITHUB_ENV"
-          image="$(yq -r '.keycloak_image' ansible/roles/keycloak/defaults/main.yml)"
+          image="$(yq -r '.keycloak_image' "$STAGING_BUNDLE/keycloak-defaults.yml")"
+          [[ "$image" =~ ^quay\.io/keycloak/keycloak:[a-zA-Z0-9_.-]+@sha256:[0-9a-f]{64}$ ]]
           docker run -d --name staging-keycloak -p 127.0.0.1:8089:8080 -p 127.0.0.1:9000:9000 \
             -v "$realm:/opt/keycloak/data/import/arcforge-realm.json:ro" \
             "$image" start-dev --import-realm --health-enabled=true

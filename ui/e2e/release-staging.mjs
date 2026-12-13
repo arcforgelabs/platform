@@ -58,6 +58,7 @@ const worker = new Miniflare(
           CONSOLE_SIGNIN: 'on',
           CONSOLE_ORIGIN: consoleOrigin,
           KEYCLOAK_ISSUER: identityOrigin + '/realms/arcforge',
+          // The public OIDC client uses PKCE. This binding seals Worker cookies.
           KEYCLOAK_CLIENT_SECRET: randomBytes(32).toString('hex'),
         },
         outboundService: async (request) => {
