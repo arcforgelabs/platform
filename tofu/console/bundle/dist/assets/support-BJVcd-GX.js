@@ -1,0 +1,1 @@
+import{t as e}from"./support-BaZ4Ipug.js";var t=e;export{t as component};

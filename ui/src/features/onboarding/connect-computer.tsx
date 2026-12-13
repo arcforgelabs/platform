@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Copy, Download, Laptop } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
 import {
-  ARCFORGE_LINUX_DESKTOP_RELEASES,
+  ARCFORGE_LINUX_DESKTOP,
   DOWNLOADS,
   type System,
   thisSystem,
@@ -208,13 +208,32 @@ export function BoxDevices({ box }: { box: Box }) {
               <DownloadButton system={thisSystem()} />
               <Button asChild variant='outline'>
                 <a
-                  href={ARCFORGE_LINUX_DESKTOP_RELEASES}
+                  href={ARCFORGE_LINUX_DESKTOP.wsl}
                   target='_blank'
                   rel='noreferrer'
                 >
-                  <Download /> Arc Forge Desktop for Ubuntu or WSL
+                  <Download /> Arc Forge Desktop for Windows (WSL)
                 </a>
               </Button>
+              <Button asChild variant='outline'>
+                <a
+                  href={ARCFORGE_LINUX_DESKTOP.linux}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  <Download /> Arc Forge Desktop for Ubuntu
+                </a>
+              </Button>
+              <p className='text-xs text-muted-foreground'>
+                <a
+                  className='underline underline-offset-2'
+                  href={ARCFORGE_LINUX_DESKTOP.installGuide}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  Installation instructions and checksums
+                </a>
+              </p>
             </Step>
             <Step n={3} title='Add this agent in the app'>
               <CopyAddress url={d.url} />

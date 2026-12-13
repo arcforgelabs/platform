@@ -20,8 +20,17 @@ export const DOWNLOADS = {
 } as const
 export type System = keyof typeof DOWNLOADS
 
-export const ARCFORGE_LINUX_DESKTOP_RELEASES =
+const arcForgeDesktopVersion = '2026.12.4-arcforge.5'
+const arcForgeDesktopReleases =
   'https://github.com/arcforgelabs/openclaw/releases'
+const arcForgeDesktopTag = `desktop-v${arcForgeDesktopVersion}`
+const arcForgeDesktopRelease = `${arcForgeDesktopReleases}/download/${arcForgeDesktopTag}`
+
+export const ARCFORGE_LINUX_DESKTOP = {
+  installGuide: `${arcForgeDesktopReleases}/tag/${arcForgeDesktopTag}`,
+  wsl: `${arcForgeDesktopRelease}/arc-forge-openclaw-wsl_${arcForgeDesktopVersion}_amd64.deb`,
+  linux: `${arcForgeDesktopRelease}/arc-forge-openclaw-linux-native_${arcForgeDesktopVersion}_amd64.deb`,
+} as const
 
 export function thisSystem(agent = navigator.userAgent): System {
   if (/Windows/i.test(agent)) return 'windows'
