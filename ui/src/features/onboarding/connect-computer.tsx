@@ -112,7 +112,7 @@ function SystemLogo({ logo }: { logo: (typeof installers)[number]['logo'] }) {
         </>
       )}
       {logo === 'apple' && (
-        <path d='M16 2c.1 1.4-.5 2.5-1.3 3.4-.8.9-1.9 1.4-3 1.3-.1-1.2.5-2.4 1.2-3.2.8-.9 2-1.5 3.1-1.5ZM19.7 17.6c-.9 2-2.2 4.4-4 4.4-1.2 0-1.6-.8-3.3-.8-1.7 0-2.1.8-3.3.8-1.7 0-3-2.1-4-4.1-1.9-4-1.3-7.5.6-9.4 1.1-1.1 2.4-1.6 3.7-1.6 1.5 0 2.5.8 3.2.8.7 0 1.9-.8 3.6-.8 1.3 0 2.7.7 3.6 1.8-3.3 1.9-2.7 6.4.8 7.9l-.9 1Z' />
+        <path d='M16 2c0.1 1.4 -0.5 2.5 -1.3 3.4 -0.8 0.9 -1.9 1.4 -3 1.3 -0.1 -1.2 0.5 -2.4 1.2 -3.2 0.8 -0.9 2 -1.5 3.1 -1.5ZM19.7 17.6c-0.9 2 -2.2 4.4 -4 4.4 -1.2 0 -1.6 -0.8 -3.3 -0.8 -1.7 0 -2.1 0.8 -3.3 0.8 -1.7 0 -3 -2.1 -4 -4.1 -1.9 -4 -1.3 -7.5 0.6 -9.4 1.1 -1.1 2.4 -1.6 3.7 -1.6 1.5 0 2.5 0.8 3.2 0.8 0.7 0 1.9 -0.8 3.6 -0.8 1.3 0 2.7 0.7 3.6 1.8 -3.3 1.9 -2.7 6.4 0.8 7.9l-0.9 1Z' />
       )}
     </svg>
   )
@@ -297,16 +297,16 @@ export function BoxDevices({ box }: { box: Box }) {
             </Step>
             <Step n={3} title='Add the Gateway'>
               <p className='text-muted-foreground'>
-                In your app, choose an existing or remote Gateway and paste this
-                address.
+                In Windows Companion or Arc Forge Desktop, add this existing
+                Gateway. For Mac pairing, go to step 4.
               </p>
               <CopyAddress url={d.url} />
             </Step>
             <Step n={4} title='Pair the computer'>
               <p className='text-muted-foreground'>
-                Chat is ready after step 3. For device access, use node mode in
-                Windows Companion. On Mac, connect in Remote mode to register
-                the app as a node. On Linux, use the{' '}
+                For device access, use node mode in Windows Companion. On Mac,
+                connect in Remote mode to register the app as a node. On Linux,
+                use the{' '}
                 <a
                   className='underline underline-offset-2'
                   href='https://docs.openclaw.ai/nodes/node-host'
