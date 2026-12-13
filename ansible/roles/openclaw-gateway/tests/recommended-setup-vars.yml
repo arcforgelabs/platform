@@ -15,4 +15,3 @@ openclaw_gateway_backup_prefix: openclaw
 openclaw_gateway_has_openai_key: false
 openclaw_gateway_sandbox_image: openclaw-sandbox:bookworm-slim
 openclaw_gateway_sandbox_browser_image: openclaw-sandbox-browser:platform-2026.12.1
-openclaw_gateway_local_browser_supported: true

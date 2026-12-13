@@ -95,7 +95,9 @@ for openai in false true; do
   ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
     -m ansible.builtin.copy \
     -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
-    -e "@$role/tests/recommended-setup-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e openclaw_gateway_box_stats=true -e ansible_python_interpreter=auto_silent >/dev/null
+    -e "@$role/tests/recommended-setup-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" \
+    -e openclaw_gateway_box_stats=true -e openclaw_gateway_local_browser_ready=true \
+    -e ansible_python_interpreter=auto_silent >/dev/null
   with_plugins "$home"
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
     echo "PASS openai_key=$openai"

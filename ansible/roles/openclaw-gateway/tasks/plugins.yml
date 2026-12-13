@@ -103,6 +103,9 @@
     openclaw_gateway_local_browser_supported: >-
       {{ (openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?'))
          is version('2026.12.4', '>=', version_type='semver') }}
+    openclaw_gateway_local_browser_installed: >-
+      {{ (openclaw_gateway_plugin_inventory.stdout | from_json).plugins
+         | selectattr('id', 'equalto', 'arcforgelabs-robo-local-browser') | list | length > 0 }}
 
 - name: Install Linux Desktop Browser from its reviewed ClawHub release
   ansible.builtin.command:
@@ -115,10 +118,16 @@
   environment: "{{ openclaw_gateway_env }}"
   when:
     - openclaw_gateway_local_browser_supported | bool
-    - (openclaw_gateway_plugin_inventory.stdout | from_json).plugins
-      | selectattr('id', 'equalto', 'arcforgelabs-robo-local-browser') | list | length == 0
+    - not (openclaw_gateway_local_browser_installed | bool)
     - not ansible_check_mode
+  register: openclaw_gateway_local_browser_install
   changed_when: true
+
+- name: Include Linux Desktop Browser settings only when the package is installed
+  ansible.builtin.set_fact:
+    openclaw_gateway_local_browser_ready: >-
+      {{ openclaw_gateway_local_browser_supported | bool
+         and (openclaw_gateway_local_browser_installed | bool or openclaw_gateway_local_browser_install is changed) }}
 
 - name: Install the stock plugins when absent
   ansible.builtin.command:
