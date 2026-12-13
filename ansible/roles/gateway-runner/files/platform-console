@@ -667,6 +667,18 @@ ARCHIVE_SQL_SHA256 = "76abbff9ecef8f7d7c06bf7fb5b740e11db329451b4359c80bc5332e24
 ARCHIVE_MANIFEST_PREFIX_SHA256 = "bc8af9b4311d23b29a6a18c221f5063c7844d406ca08eaf4f6e8c450952f0c9b"
 
 
+CONSOLE_0041_MIGRATOR_SHA256 = "9cc986441b9899ce040d60da3407507f55a1a6f834e556f4325dc31d501bfe7e"
+CONSOLE_0041_MANIFEST_SHA256 = "61e4a67d2a90461dd02aa1ec4c9f496e74758bf8c92cbea38c4332cfa68b164e"
+
+def verify_console_0041_migrator(dest):
+    root = Path(dest)
+    executor = root / "scripts/console/migrate.py"
+    manifest = root / "ui/worker/migrations/SHA256SUMS"
+    if (hashlib.sha256(executor.read_bytes()).hexdigest() != CONSOLE_0041_MIGRATOR_SHA256
+            or hashlib.sha256(manifest.read_bytes()).hexdigest() != CONSOLE_0041_MANIFEST_SHA256):
+        raise ValueError("the Console 0041 migrator or its reviewed migration list differs from the installed approval")
+
+
 def verify_archive_migrator(dest):
     root = Path(dest)
     executor = root / "scripts/console/migrate.py"
@@ -675,7 +687,7 @@ def verify_archive_migrator(dest):
     manifest = (migrations / "SHA256SUMS").read_bytes()
     end = re.search(rb"^[0-9a-f]{64}  0027_box_archives\.sql\n", manifest, flags=re.M)
     if (not end
-            or hashlib.sha256(executor.read_bytes()).hexdigest() != ARCHIVE_MIGRATOR_SHA256
+            or hashlib.sha256(executor.read_bytes()).hexdigest() not in (ARCHIVE_MIGRATOR_SHA256, CONSOLE_0041_MIGRATOR_SHA256)
             or hashlib.sha256(sql.read_bytes()).hexdigest() != ARCHIVE_SQL_SHA256
             or hashlib.sha256(manifest[:end.end()]).hexdigest() != ARCHIVE_MANIFEST_PREFIX_SHA256):
         raise ValueError("the Archive migrator or its reviewed SQL differs from the installed approval")
@@ -703,9 +715,9 @@ def main(argv, *, direct=None):
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
     if direct is not None:
-        if (direct.mode not in ("archive-migrate", "archive-migrate-reconcile") or argv != ["migrate", direct.sha]
+        if (direct.mode not in ("archive-migrate", "archive-migrate-reconcile", "console-d1-0041", "console-d1-0041-reconcile") or argv != ["migrate", direct.sha]
                 or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
-            raise ValueError("direct approval is only for the selected Archive migration")
+            raise ValueError("direct approval is only for the selected Console migration")
     elif argv[0] == "migrate":
         rs.require_owner_go("platform-console", received)
     elif argv[0] == "local-pilot-handoff" and (pairing_id is None or argv[1] == "main"):
@@ -734,12 +746,12 @@ def main(argv, *, direct=None):
             raise ValueError("direct migration requires the Platform repository")
         sha = rs.resolve(tt.github, repo, token, argv[1], trains=False)
         rs.ci_gate_passed(repo, sha)
-        if direct.mode == "archive-migrate":
+        if not direct.mode.endswith("-reconcile"):
             if rs.installed_source().selected() != sha:
-                raise ValueError("the Archive migration requires the active installed source")
+                raise ValueError("the direct migration requires the active installed source")
             direct.qualify(tt.github, repo, token)
         else:
-            attempt = direct.archive_reconciliation()
+            attempt = direct.migration_reconciliation()
     # A crashed transient apply can outlive its parent and host lock (#527).
     units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service", "--state=active,activating,deactivating,reloading", "platform-apply-console-*"], check=True, capture_output=True, text=True)
     if re.search(r"^platform-apply-console-[0-9]+-[0-9]+\.service", units.stdout, re.MULTILINE):
@@ -754,13 +766,19 @@ def main(argv, *, direct=None):
         if argv[0] == "local-pilot-handoff":
             rs.require_owner_go("platform-console", received)
         if direct is not None:
-            verify_archive_migrator(dest)
-            if direct.mode == "archive-migrate-reconcile":
-                result = run_migrations(rs, dest, locks, "--archive-status")
-                direct.finish_archive_reconciliation(attempt, result)
+            archive = direct.mode.startswith("archive-migrate")
+            if archive:
+                verify_archive_migrator(dest)
+            else:
+                verify_console_0041_migrator(dest)
+            if direct.mode.endswith("-reconcile"):
+                result = run_migrations(rs, dest, locks, "--archive-status" if archive else "--support-status")
+                direct.finish_migration_reconciliation(attempt, result)
                 return 0
+            if not archive and run_migrations(rs, dest, locks, "--support-status") not in (0, 4):
+                raise ValueError("the live D1 history could not be verified before approval")
             direct.authorize("arcforge-console-orders", sha)
-            result = run_migrations(rs, dest, locks, "--archive-only")
+            result = run_migrations(rs, dest, locks, "--archive-only" if archive else "--support-only")
             direct.finish(result)
             return result
         context = rs.load("platform_job_context", rs.LIBEXEC + "/platform-job-context") if argv[0] in provider_modes else None

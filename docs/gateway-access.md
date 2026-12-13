@@ -72,6 +72,27 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
+### Direct approval for Console D1 through 0041
+
+Install the reviewed gateway role first. This route adds an exact sudo rule,
+so the tools-only rollout cannot install it. From the enrolled Windows gateway
+session, use
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0041 <active-reviewed-main-SHA> <journal>`.
+Check that the terminal names `arcforge-console-orders`, the migration range
+through 0041, the active commit, and the journal before approving with a fresh
+Staff Keycloak YubiKey sign-in. The gateway checks CI and the exact installed
+migrator and manifest. The migrator requires the existing pinned history
+through 0027 or later and applies only pending migrations through 0041.
+
+Check the receipt with
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0041-status <journal>`.
+If the outcome is uncertain, use
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0041-reconcile <attempted-SHA> <journal>`.
+Reconciliation reads the migration history and records whether the complete
+prefix is present or a fresh approval is needed for the remaining migrations.
+
+### Archive job status
+
 For an interrupted production Archive, copy the request marker
 `archive-<request UUID>` from its Deploy issue. On the existing enrolled
 YubiKey SSH session, use
