@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-vXbCCM_S.js";var t=e;export{t as component};

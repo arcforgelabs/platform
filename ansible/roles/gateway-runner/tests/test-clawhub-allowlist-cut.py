@@ -19,6 +19,12 @@ WORKFLOW = SCRIPT.parents[4] / ".github" / "workflows" / "plugin-clawhub-release
 PIN = "openclaw/clawhub/.github/workflows/package-publish.yml@*"
 
 
+def sure_plan(changes):
+    return dict(resource_changes=changes, output_changes={
+        "sure_finance_activation": dict(actions=["create"], after_sensitive=True),
+    })
+
+
 def plan():
     before = dict(id="platform", repository="platform", enabled=True, allowed_actions="selected",
                   sha_pinning_required=False, allowed_actions_config=[dict(
@@ -49,12 +55,17 @@ main_commit() { [[ "$1" =~ ^[a-f0-9]{40}$ ]]; }
 root_only() { :; }
 lock() { :; }
 main_source() { :; }
-load_env() { echo "provider $*"; }
+load_env() {
+  echo "provider $*"
+  export TF_VAR_sure_owner_email=owner@example.invalid
+}
 box_state() { :; }
 applied_commit() { echo "floor $*"; }
 tofu() {
   if [ "$1" = show ]; then
     if [ -f "$tmp/reissued" ]; then cat "$tmp/replanned.json"; else cat "$tmp/plan.json"; fi
+  elif [ "$*" = 'output -json sure_finance_activation' ]; then
+    printf '%s\n' '{"owner_email":"owner@example.invalid","client_secret":"synthetic","owner_subject":"subject"}'
   else
     [[ "$*" != *-replace=* ]] || touch "$tmp/reissued"
     echo "tofu $*"
@@ -155,6 +166,57 @@ workspace=''
                 result = self.run_apply(plan(), stack, SHA, flag)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
+
+    def test_sure_applies_only_its_client_and_scopes_after_confirmation(self):
+        addresses = (
+            "keycloak_openid_client.sure_finance",
+            "keycloak_openid_client_default_scopes.sure_finance",
+            "keycloak_openid_client_optional_scopes.sure_finance",
+        )
+        args = ("tofu/keycloak", SHA, "--sure-only")
+        data = sure_plan([
+            dict(address=address, mode="managed", change=dict(actions=["create"]))
+            for address in addresses
+        ])
+        result = self.run_apply(data, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for address in addresses:
+            self.assertIn(f"-target={address}", result.stdout)
+        self.assertIn("-target=data.keycloak_user.sure_owner", result.stdout)
+        self.assertIn("tofu apply -input=false", result.stdout)
+        self.assertIn("Sure owner activation data verified.", result.stdout)
+        self.assertNotIn("tofu apply", self.run_apply(data, *args, answer="no\n").stdout)
+
+        # A partial run can leave the client already present.
+        data["resource_changes"][0]["change"]["actions"] = ["no-op"]
+        retry = self.run_apply(data, *args)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+
+    def test_sure_refuses_org_deletion_or_client_mutation(self):
+        client = "keycloak_openid_client.sure_finance"
+        for row in (
+            dict(address="keycloak_organization.golden_test[0]", change=dict(actions=["delete"])),
+            dict(address=client, change=dict(actions=["update"])),
+            dict(address=client, change=dict(actions=["delete", "create"])),
+            dict(address=client, change=dict(actions=["no-op"], importing=dict(id="existing"))),
+        ):
+            with self.subTest(row=row):
+                result = self.run_apply(sure_plan([dict(mode="managed", **row)]),
+                                        "tofu/keycloak", SHA, "--sure-only")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Sure sign-in plan refused", result.stderr)
+                self.assertNotIn("tofu apply", result.stdout)
+
+    def test_sure_refuses_unrelated_drift_and_missing_or_unrelated_outputs(self):
+        drift, missing, unrelated = (sure_plan([]) for _ in range(3))
+        drift["resource_drift"] = [{"address": "keycloak_organization.golden_test[0]"}]
+        missing["output_changes"].clear()
+        unrelated["output_changes"]["organization"] = dict(actions=["delete"])
+        for data in (drift, missing, unrelated):
+            with self.subTest(data=data):
+                result = self.run_apply(data, "tofu/keycloak", SHA, "--sure-only")
+                self.assertIn("Sure sign-in plan refused", result.stderr)
+                self.assertNotIn("tofu apply", result.stdout)
 
     def test_keycloak_peer_applies_only_the_saved_sydney_plan(self):
         host_address = 'linode_instance.peer["prod-keycloak-2"]'

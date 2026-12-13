@@ -6,7 +6,7 @@ import type { Ticket } from '@/lib/support-api'
 afterEach(() => vi.unstubAllGlobals())
 
 const ticket = (over: Partial<Ticket>): Ticket => ({
-  id: 'sa000000000',
+  id: 'sa00000000',
   account: 'cqrs00',
   box: 'cqrs00',
   title: 'Agent stopped answering',
@@ -35,7 +35,7 @@ describe('Support page', () => {
         tickets: [
           ticket({}),
           ticket({
-            id: 'sb000000000',
+            id: 'sb00000000',
             title: 'Invoice email bounced',
             state: 'closed',
           }),
@@ -68,7 +68,7 @@ describe('Support page', () => {
         })
         return Response.json({ ok: true }, { status: 201 })
       }
-      if (path.endsWith('/tickets/sa000000000'))
+      if (path.endsWith('/tickets/sa00000000'))
         return Response.json({
           ticket: ticket({}),
           messages: [
@@ -86,14 +86,28 @@ describe('Support page', () => {
               body: 'Try now please.',
               at: '2026-11-24T01:00:00Z',
             },
+            {
+              id: 3,
+              author: 'Ops',
+              kind: 'agent',
+              originBox: 'bqrsb2',
+              body: 'The channel is responding again.',
+              at: '2026-11-24T01:00:00Z',
+            },
           ],
         })
       return Response.json({ tickets: [ticket({})] })
     })
     const s = await renderRoute('/support', { me })
     await userEvent.click(s.getByText('Agent stopped answering'))
+    expect(s.router.state.location.search).toEqual({
+      account: 'cqrs00',
+      ticket: 'sa00000000',
+    })
     await expect.element(s.getByText('Try now please.')).toBeVisible()
     await expect.element(s.getByText(/Arc Forge support · sam/)).toBeVisible()
+    await expect.element(s.getByText('Sent by OpenClaw')).toBeVisible()
+    await expect.element(s.getByText(/Ops · Box bqrsb2/)).toBeVisible()
     await userEvent.fill(s.getByLabelText('Reply'), 'Works now, thanks')
     await userEvent.click(s.getByRole('button', { name: 'Send', exact: true }))
     await expect
@@ -101,10 +115,75 @@ describe('Support page', () => {
       .toEqual([
         {
           method: 'POST',
-          path: '/api/accounts/cqrs00/tickets/sa000000000/messages',
+          path: '/api/accounts/cqrs00/tickets/sa00000000/messages',
           body: { body: 'Works now, thanks' },
         },
       ])
+  })
+
+  it('opens a closed request directly even when it is outside the current list', async () => {
+    const account = 'cqrs01'
+    const request = ticket({ account, state: 'closed' })
+    const paths: string[] = []
+    vi.stubGlobal('fetch', async (path: string) => {
+      paths.push(path)
+      if (path.endsWith(`/tickets/${request.id}`))
+        return Response.json({ ticket: request, messages: [] })
+      return Response.json({ tickets: [] })
+    })
+    const s = await renderRoute(
+      `/support?account=${account}&ticket=${request.id}`,
+      { me }
+    )
+    await expect
+      .element(s.getByRole('dialog', { name: request.title }))
+      .toBeVisible()
+    expect(paths).toContain(`/api/accounts/${account}/tickets/${request.id}`)
+    await userEvent.click(s.getByRole('button', { name: 'Close', exact: true }))
+    await expect.element(s.getByRole('dialog')).not.toBeInTheDocument()
+    expect(s.router.state.location.search).toEqual({ account })
+  })
+
+  it('shows an unavailable request without exposing another account’s ticket', async () => {
+    vi.stubGlobal('fetch', async (path: string) =>
+      path.endsWith('/tickets/sa00000000')
+        ? Response.json({ error: 'not found' }, { status: 404 })
+        : Response.json({ tickets: [] })
+    )
+    const s = await renderRoute('/support?account=cqrs00&ticket=sa00000000', {
+      me,
+    })
+    await expect
+      .element(s.getByText('This support request is unavailable.'))
+      .toBeVisible()
+    await expect.element(s.getByLabelText('Reply')).not.toBeInTheDocument()
+  })
+
+  it('hides cached request details when access is revoked', async () => {
+    const request = ticket({})
+    let allowed = true
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path.endsWith(`/tickets/${request.id}`))
+        return allowed
+          ? Response.json({ ticket: request, messages: [] })
+          : Response.json({ error: 'not found' }, { status: 404 })
+      return Response.json({ tickets: [] })
+    })
+    const s = await renderRoute(
+      `/support?account=${request.account}&ticket=${request.id}`,
+      { me }
+    )
+    await expect
+      .element(s.getByRole('dialog', { name: request.title }))
+      .toBeVisible()
+    allowed = false
+    await s.router.options.context.queryClient.invalidateQueries({
+      queryKey: ['ticket', request.id],
+    })
+    await expect
+      .element(s.getByRole('dialog', { name: 'Support request' }))
+      .toBeVisible()
+    await expect.element(s.getByText(request.title)).not.toBeInTheDocument()
   })
 
   it('sends a new request for the account', async () => {

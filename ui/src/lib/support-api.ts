@@ -23,6 +23,7 @@ type TicketMessage = {
   id: number
   author: string
   kind: 'customer' | 'staff' | 'agent'
+  originBox?: string
   body: string
   at: string
 }
@@ -42,9 +43,9 @@ async function accountId(client: ReturnType<typeof useQueryClient>) {
 }
 
 // The account's tickets, for ?account= or the person's first account.
-export function useTickets() {
+export function useTickets(selectedAccount?: string) {
   const me = useMe()
-  const account = pickedAccount() ?? me.data?.accounts?.[0]?.id
+  const account = selectedAccount ?? me.data?.accounts?.[0]?.id
   return useQuery({
     queryKey: ['tickets', account],
     enabled: demo || !!account,

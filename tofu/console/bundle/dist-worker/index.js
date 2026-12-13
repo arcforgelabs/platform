@@ -25821,17 +25821,29 @@ async function getTicket(db, id) {
   return row ? toTicket(row) : null;
 }
 __name(getTicket, "getTicket");
-async function ticketMessages(db, id) {
+async function ticketMessages(db, id, maySeeOrigin) {
   const rows2 = await db.prepare(
-    "SELECT id, author_name, author_kind, body, at FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?"
+    "SELECT id, author_uid, author_name, author_kind, body, at FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?"
   ).bind(id, MESSAGES_MAX).all();
-  return rows2.results.map((m) => ({
-    id: m.id,
-    author: m.author_name,
-    kind: m.author_kind,
-    body: m.body,
-    at: new Date(m.at).toISOString()
-  }));
+  return Promise.all(
+    rows2.results.map(async (m) => {
+      const message2 = {
+        id: m.id,
+        author: m.author_name,
+        kind: m.author_kind,
+        body: m.body,
+        at: new Date(m.at).toISOString()
+      };
+      const origin = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/.exec(
+        m.author_uid
+      )?.[1];
+      if (m.author_kind === "agent" && origin && maySeeOrigin) {
+        if (await maySeeOrigin(origin)) message2.originBox = origin;
+        else message2.author = "OpenClaw";
+      }
+      return message2;
+    })
+  );
 }
 __name(ticketMessages, "ticketMessages");
 async function reply(db, ticket, input2, now = Date.now()) {
@@ -26694,6 +26706,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!org) return false;
     const groups = await this.memberGroups(org, uid2);
     return !!groups?.some((g) => g.path === `/${path}`);
+  }
+  async memberGroupPaths(accountId, uid2) {
+    const org = await this.org(accountId);
+    const groups = org ? await this.memberGroups(org, uid2) : null;
+    return new Set(groups?.flatMap((g) => g.path ? [g.path] : []));
   }
   async roleIn(org, uid2) {
     const groups = await this.memberGroups(org, uid2);
@@ -33011,11 +33028,16 @@ async function customerRoute(request, ctx, account2, ticketId, messages2) {
   const uid2 = ctx.identity.uid;
   const db = await ctx.data.forAccount(account2);
   const blocked = /* @__PURE__ */ new Map();
+  let groupPaths;
   const hidden = /* @__PURE__ */ __name(async (box3) => {
     if (!box3 || role === "owner") return false;
-    if (!blocked.has(box3))
-      blocked.set(box3, await blockedFrom(ctx.dir, account2, box3, uid2));
-    return blocked.get(box3);
+    if (uid2 && ctx.dir?.memberGroupPaths) {
+      groupPaths ??= ctx.dir.memberGroupPaths(account2, uid2);
+      return (await groupPaths).has(`/${blockedPath(box3)}`);
+    }
+    const check = blocked.get(box3) ?? blockedFrom(ctx.dir, account2, box3, uid2);
+    blocked.set(box3, check);
+    return check;
   }, "hidden");
   const gone = /* @__PURE__ */ __name(async (t) => await hidden(t.box) || await hidden(t.originBox), "gone");
   const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
@@ -33068,7 +33090,14 @@ async function customerRoute(request, ctx, account2, ticketId, messages2) {
     return json({ ok: true }, 201);
   }
   if (request.method === "GET")
-    return json({ ticket, messages: await ticketMessages(db, ticket.id) });
+    return json({
+      ticket,
+      messages: await ticketMessages(
+        db,
+        ticket.id,
+        async (box3) => !await hidden(box3)
+      )
+    });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
   const v = await readBody(request, ["state", "box"], "send {state} or {box}");
@@ -33122,7 +33151,10 @@ async function staffRoute(request, ctx, ticketId, messages2) {
     return json({ ok: true }, 201);
   }
   if (request.method === "GET")
-    return json({ ticket, messages: await ticketMessages(db, ticket.id) });
+    return json({
+      ticket,
+      messages: await ticketMessages(db, ticket.id, () => true)
+    });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
   const v = await readBody(request, ["state", "box"], "send {state} or {box}");

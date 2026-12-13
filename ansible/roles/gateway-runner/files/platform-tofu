@@ -26,6 +26,8 @@
 #                                             create only the protected environment
 #   platform-tofu apply tofu/keycloak-host <main commit> --keycloak-production-peer-only
 #                                             provision the idle Sydney peer
+#   platform-tofu apply tofu/keycloak <main commit> --sure-only
+#                                             create only the Sure sign-in client and its scopes
 #   platform-tofu leak-guard-environment-plan <main commit>
 #   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
 #   platform-tofu leak-guard-environment-reconcile <main commit> <consumed plan id>
@@ -2416,6 +2418,36 @@ apply_saved_plan() {
   fi
 }
 
+check_keycloak_sure_plan() {
+  python3 -I /dev/fd/3 "$@" 3<<'PY'
+import json
+import sys
+
+targets = {argument.removeprefix("-target=") for argument in sys.argv[1:]}
+plan = json.load(sys.stdin)
+if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift"):
+    sys.exit("Sure sign-in plan contains errors, deferred changes, or drift")
+outputs = plan.get("output_changes", {})
+activation = outputs.get("sure_finance_activation", {})
+if (activation.get("actions") not in (["create"], ["update"], ["no-op"])
+        or activation.get("after_sensitive") is not True):
+    sys.exit("Sure sign-in plan must retain the sensitive activation output")
+if any(name != "sure_finance_activation" and change["actions"] != ["no-op"]
+       for name, change in outputs.items()):
+    sys.exit("Sure sign-in plan contains an unrelated output change")
+for row in plan.get("resource_changes", ()):
+    change = row["change"]
+    actions = change["actions"]
+    if ("previous_address" in row or "importing" in change
+            or row.get("deposed") is not None or "generated_config" in change):
+        sys.exit("Sure sign-in plan contains a state move, import, or deposed resource")
+    if actions == ["no-op"] or (row["mode"] == "data" and actions == ["read"]):
+        continue
+    if row["mode"] != "managed" or row["address"] not in targets or actions != ["create"]:
+        sys.exit("Sure sign-in plan contains a change outside the permitted creations")
+PY
+}
+
 apply() {
   local target=() check= preflight= archive_only=0 peer_state= verified=
   if [ $# -ne 2 ]; then
@@ -2433,6 +2465,12 @@ apply() {
       tofu/keycloak-host:--keycloak-production-peer-only)
         target=('-target=linode_instance.peer["prod-keycloak-2"]')
         check=check_keycloak_production_peer_plan ;;
+      tofu/keycloak:--sure-only)
+        target=(-target=keycloak_openid_client.sure_finance
+                -target=keycloak_openid_client_default_scopes.sure_finance
+                -target=keycloak_openid_client_optional_scopes.sure_finance
+                -target=data.keycloak_user.sure_owner)
+        check=check_keycloak_sure_plan ;;
       *) usage ;;
     esac
   fi
@@ -2473,6 +2511,8 @@ apply() {
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
   elif [ "$check" = check_clawhub_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
+  elif [ "$check" = check_keycloak_sure_plan ]; then
+    tofu show -json "$tmp/tfplan" | "$check" "${target[@]}" || die "Sure sign-in plan refused"
   elif [ "$check" = check_keycloak_production_peer_plan ]; then
     peer_state="$(tofu show -json "$tmp/tfplan" | "$check" initial)" || die "$check refused"
     case "$peer_state" in
@@ -2494,6 +2534,14 @@ apply() {
     [ -z "$verified" ] || die "enrollment changed; replan"
   fi
   apply_saved_plan "$sha" "$state_receipt"
+  if [ "$check" = check_keycloak_sure_plan ]; then
+    tofu output -json sure_finance_activation | jq -e '
+      .owner_email == env.TF_VAR_sure_owner_email
+        and (.client_secret | type == "string" and length > 0)
+        and (.owner_subject | type == "string" and length > 0)
+    ' >/dev/null || die "Sure client apply finished but activation data is unavailable"
+    printf '%s\n' 'Sure owner activation data verified.'
+  fi
   if [ -n "$preflight" ]; then
     leak_guard_preflight verify || die "apply returned success but live verification failed; reconcile before retry"
   fi
