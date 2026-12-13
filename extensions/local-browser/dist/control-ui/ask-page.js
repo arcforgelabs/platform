@@ -204,8 +204,8 @@ function activate({ request, observe }) {
     return window.__OPENCLAW_NATIVE_BROWSER__?.tabs?.find(tab => tab.id === panel.activeHostedTabId);
   }
 
-  function hasPage(tab) {
-    return Boolean(tab?.url && tab.url !== "about:blank");
+  function canAnnotate(tab) {
+    return Boolean(tab?.url && tab.url !== "about:blank" && !tab.loading);
   }
 
   function current(draft) {
@@ -242,7 +242,7 @@ function activate({ request, observe }) {
     const tab = tabFor(panel);
     const root = panel.shadowRoot ?? panel;
     const trigger = root?.querySelector('.bp-toolbar-menu-anchor [aria-haspopup="menu"]');
-    if (!panel.browserPanelIsOpen() || !hasPage(tab) || tab.loading || !trigger) return;
+    if (!panel.browserPanelIsOpen() || !canAnnotate(tab) || !trigger) return;
     if (active) close(active, true);
     if (root.querySelector(".bp-overlay--inspect")) panel.selectHostedTab(tab.id);
 
@@ -974,7 +974,7 @@ function activate({ request, observe }) {
     for (const panel of document.querySelectorAll(`${browserPanelSelector}[data-native-browser-scope]`)) {
       if (!panel.sessionKey || !panel.browserPanelIsOpen()) continue;
       const tab = tabFor(panel);
-      if (panel.activeHostedTabId && !tab) continue;
+      if (!canAnnotate(tab)) continue;
       const root = panel.shadowRoot ?? panel;
       const address = root.querySelector(".bp-toolbar-location");
       if (!address) continue;
@@ -993,17 +993,14 @@ function activate({ request, observe }) {
         panels.set(panel, entry);
       }
       const { control, name, description } = entry;
-      const pageOpen = hasPage(tab);
-      const action = pageOpen ? annotationAction(tab.url, tab.failed) : "Ask Agent";
+      const action = annotationAction(tab.url, tab.failed);
       if (name.textContent !== action) {
         name.textContent = action;
         description.textContent = toolbarInstruction(action);
         control.setAttribute("aria-label", action);
         if (hintOwner === control) showHint(control, toolbarInstruction(action), "Ctrl+Shift+.");
       }
-      control.disabled = active?.panel !== panel && (!pageOpen || tab.loading);
-      if (control.disabled) hideHint(control);
-      else availableToolbar ??= control;
+      availableToolbar ??= control;
     }
     for (const panel of panels.keys()) {
       if (!visible.has(panel)) removeToolbar(panel);

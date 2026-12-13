@@ -25,8 +25,9 @@ openclaw_gateway_support_ssh_lookup: >-
 # OpenClaw stable workflow opens a pull request when npm's `latest` is newer.
 # 2026.11.6 or newer is required for team-storage boxes: older releases refuse
 # the storage drop-in that waits beside the unit at first install (platform#1739).
-# 2026.12.1: npm latest and the official stable release, checked 2 December 2026.
-openclaw_gateway_version: 2026.12.1
+# 2026.12.4 is the minimum for the managed Linux Desktop Browser plugin.
+openclaw_gateway_version: 2026.12.4
+openclaw_gateway_local_browser_version: '0.3.6'
 # true only when the pinned OpenClaw accepts Cloudflare's email-code identity
 # (Access IdP type onetimepin). No release does yet (checked 16 Nov 2026 up to
 # 2026.11.5-beta.4); tasks/identity.yml refuses a login: email_code box until then.
@@ -77,6 +78,9 @@ openclaw_gateway_r2_account_id: fdc03af65091401927c0557d895df743
 # The upstream default sandbox image, from the inline Dockerfile in
 # docs.openclaw.ai/gateway/sandboxing/images-and-setup (read 2026-10-18).
 openclaw_gateway_sandbox_image: openclaw-sandbox:bookworm-slim
+# The stock browser sidecar is built from the reviewed upstream source in
+# tasks/sandbox-browser.yml. Its image is separate from the shell sandbox.
+openclaw_gateway_sandbox_browser_image: openclaw-sandbox-browser:platform-2026.12.1
 
 openclaw_gateway_dreaming_timezone: Australia/Adelaide
 
@@ -137,7 +141,7 @@ openclaw_gateway_box_stats: >-
      and (openclaw_gateway_customer | default({})).box_stats | default(true) is sameas true }}
 # The stock @openclaw plugins tasks/plugins.yml installs on this box.
 openclaw_gateway_stock_plugins: >-
-  {{ (openclaw_gateway_meeting_plugins if openclaw_gateway_meeting_capture | bool else [])
+  {{ ['parallel'] + (openclaw_gateway_meeting_plugins if openclaw_gateway_meeting_capture | bool else [])
      + (['diagnostics-otel'] if openclaw_gateway_box_stats | bool else []) }}
 # Reach Google over IPv4 only (26 Nov 2026). Google refuses work (Workspace)
 # account sign-ins from our hosting IPv6 ranges after the password and MFA
@@ -395,7 +399,9 @@ openclaw_gateway_removed_settings:
 # Seeded only as a whole group: a box that has any value keeps all of it.
 openclaw_gateway_seed_whole:
   - tools.media
+  - tools.web.search
   - agents.defaults.model
+  - agents.defaults.sandbox.browser
   - desktop.host
 
 # Internal hosts use their own profile, not customers/<id>.yaml.

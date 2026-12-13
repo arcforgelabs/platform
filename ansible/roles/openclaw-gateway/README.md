@@ -23,6 +23,7 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `base.yml` | `arcforge` admin (key only, passwordless sudo), `openclaw` service user (docker group, linger; its systemd manager gets upstream's 330 s stop timeout and io delegation for agent-exec isolation, each drop-in written once), Docker from Ubuntu, 2 GB swap, unattended upgrades, sshd on 2222 only with root login off (`ssh.socket` drop-in, daemon-reload and socket restart) |
 | `openclaw.yml` | Node 24 from NodeSource and the GitHub CLI (`gh`) from GitHub's apt repo as root (each key checked by fingerprint; `gh` is installed only, never signed in, so each user connects their own GitHub account in OpenClaw), then as `openclaw`: `install.sh --no-onboard --version <openclaw_gateway_version> --verify` (2026.11.10; a first team-storage install refuses anything older than 2026.11.6), `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
 | `audit-repair.yml` | Reads `security audit --json` first, then repairs two drifts the gate counts: an official `@openclaw/*` plugin that OpenClaw installed with a floating spec is reinstalled pinned at the box's own version (`--no-enable` keeps its enablement), and `config unset` removes `agents.entries.<id>.sandbox.docker` from an agent whose sandbox is off (those settings do nothing). Check runs only report |
+| Linux Desktop Browser | `plugins.yml` installs the pinned ClawHub package on compatible Gateways when absent. Recommended setup enables it and allows `local_browser` in the default policy. The tool requires a turn from the signed-in desktop with a selected WebKit tab. |
 | `hubspot.yml` | Only for a box whose customer file says `hubspot: true` (Samuel, 23 November 2026). ClawHub has no current release (#1644), so the box builds `extensions/hubspot` from the reviewed commit: `npm ci --ignore-scripts` from the package lockfile, `npm run build`, `npm pack` from a copy without `node_modules`, then the stock `openclaw plugins install <archive> --no-enable`. A folder install skips the runtime dependency and the plugin fails to load; the archive install adds it. It runs only when the plugin is absent or its version differs from the reviewed `package.json`, and removes its build folder. The recommended setup turns the plugin on with the store SecretRef `HUBSPOT_TOKEN`; until the admin adds the token, the Gateway starts with the plugin degraded. `checks.yml` accepts the two legacy-extension audit findings only while every extension is a reviewed package (Lossless, and HubSpot on a HubSpot box) |
 | `bitwarden.yml` | Only for a box whose customer file says `bitwarden: true` (Samuel, 27 November 2026: the team server c235hc first). Same build and install path as `hubspot.yml` for `extensions/bitwarden` (no ClawHub release yet), plus the pinned Bitwarden CLI (`@bitwarden/cli`, `openclaw_gateway_bitwarden_cli_version`) in its own npm prefix under `~/.arcforge/bitwarden-cli`. The recommended setup turns the plugin on in member mode with the OpenClaw Approve card, and the store SecretRefs `BW_CLIENTID`, `BW_CLIENTSECRET` and `BW_PASSWORD` that the box admin types. `checks.yml` accepts the plugin as a reviewed extension on such a box |
 | `chrome.yml` | Google Chrome from Google's apt repo (key checked by fingerprint, `/etc/default/google-chrome` stops the package adding a second source), x86_64 only, for the desktop browser on every box and for meeting capture. OpenClaw finds it by itself. A box whose customer file says `meeting_capture: true` (Samuel, 23 November 2026: video meetings, captions only) also gets the stock `@openclaw/zoom-meetings`, `teams-meetings` and `google-meet` packages from `plugins.yml` at the box's own OpenClaw version when absent, and the recommended setup sets `browser.executablePath` and each plugin's `defaultMode: transcribe` (headless only on a box without the desktop). The agent joins a link as a browser guest and reads the platform's captions. No audio bridge, no speech-to-text provider, no auto-start (upstream auto-start is Discord voice only) |
@@ -64,6 +65,23 @@ person sets up their agent.
 Members cannot change any setting: a config write needs `operator.admin`,
 which only owners and administrators have. An owner or administrator may
 change a safe default and takes that risk.
+
+## Web search and the sandbox browser
+
+New Gateways use the official Parallel plugin's `parallel-free` provider for
+`web_search`. It needs no API key. Parallel receives the search objective and
+queries and applies its free service limits. Box administrators can select
+another provider or set `tools.web.search.enabled: false`.
+
+Sandboxed chats can open public pages through the `browser` tool. The Gateway
+starts a separate headless Chromium container on the session's first turn. The
+agent shell keeps its no-network setting, and sandboxed browser calls cannot
+control the host browser. `sandbox-browser.yml` builds the image from checked
+upstream inputs before the config is applied. Box administrators can turn it
+off under `agents.defaults.sandbox.browser` or remove `browser` from
+`tools.sandbox.tools.alsoAllow`. Existing boxes keep their saved browser and
+search settings. The Arc pilot at `b2ka0z` adds the tool once when the role
+first provisions its isolated browser.
 
 ## Memory: Knowledge and Lossless on every box
 

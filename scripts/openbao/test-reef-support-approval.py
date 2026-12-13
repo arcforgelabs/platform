@@ -93,11 +93,12 @@ def exercise(call, root):
     plan = hashlib.sha256(b"fixture plan").hexdigest()
     receipt = {"box": "cw42km", "source": "a" * 40, "plan_sha256": plan, "state_sha256": "b" * 64,
                "tools": "c" * 40, "state_verified": True, "approved": False, "applied": False}
-    request = APPROVAL["job_request"](receipt, "d" * 40, "reef-native-test", plan,
-                                      int(time.time()) + 30, "test nonce")
     wrapped = {}
 
-    def api(method, path, key, body=None):
+    def api(method, path, key, body=None, *, expect_spent_wrap=False):
+        if expect_spent_wrap:
+            assert call(method, path, key, body, 400)["errors"] == ["wrapping token is not valid or does not exist"]
+            return {}
         response = call(method, path, key, body, 204 if method == "DELETE" else 200)
         if method == "GET" and "wrap_info" in response:
             wrapped.update(response["wrap_info"])
@@ -117,13 +118,19 @@ def exercise(call, root):
         assert call("POST", "sys/control-group/authorize", correct, {"accessor": accessor})["data"]["approved"]
         call("POST", "auth/token/revoke-self", correct, {}, 204)
 
-    proof = APPROVAL["wait_for_approval"](api, requester, identity, request, approve)
-    assert proof == request
-    call("POST", "sys/wrapping/unwrap", wrapped["token"], {}, expect=400)
+    expires = int(time.time()) + 30
+    requests = []
+    for operation in (APPROVAL["OPERATION"], APPROVAL["CHECK_OPERATION"]):
+        request = APPROVAL["job_request"](receipt, "d" * 40, "reef-native-test", plan, expires,
+                                          "test nonce", operation=operation)
+        requests.append(request)
+        proof = APPROVAL["wait_for_approval"](api, requester, identity, request, approve)
+        assert proof == request
+    assert requests[0]["request_sha256"] != requests[1]["request_sha256"]
     # A different journal gets a different native request path for the same plan.
     other = APPROVAL["job_request"](receipt, "d" * 40, "reef-other-test", plan,
                                    request["expires_at"], "test nonce")
-    assert other["request_sha256"] != request["request_sha256"]
+    assert other["request_sha256"] != requests[0]["request_sha256"]
 
 
 def native_direct_request(call, root, port):
@@ -225,8 +232,12 @@ def direct_sign_in():
         try:
             APPROVAL["authorize_staff"](api, address, entity, job, request_accessor, deliver,
                                         now=lambda: now[0], sleep=sleep)
-        except ValueError:
+        except ValueError as error:
             assert scenario != "correct", scenario
+            if scenario == "wrong-subject":
+                assert isinstance(error, APPROVAL["StaffSignInRefused"])
+            if scenario == "expired":
+                assert isinstance(error, APPROVAL["ApprovalExpired"])
         else:
             assert scenario == "correct", scenario
         assert ("sys/control-group/authorize" in calls) == (scenario == "correct"), calls

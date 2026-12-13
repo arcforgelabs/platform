@@ -56,12 +56,18 @@
     'workspaceAccess': 'rw',
     'sessionToolsVisibility': 'all',
     'docker': {'network': 'none', 'image': openclaw_gateway_sandbox_image},
+    'browser': {
+      'enabled': true, 'image': openclaw_gateway_sandbox_browser_image,
+      'allowHostControl': false, 'headless': true, 'noVncEnabled': false, 'binds': [],
+    },
   }}},
   'tools': {
     'elevated': {'enabled': false},
     'sessions': {'visibility': 'agent'},
+    'web': {'search': {'provider': 'parallel-free'}},
     'sandbox': {'tools': {'alsoAllow': [
       'group:web', 'group:memory', 'group:plugins', 'automations', 'group:messaging', 'skill_workshop',
+      'browser',
     ]}},
   },
   'session': {'dmScope': 'per-channel-peer'},
@@ -71,6 +77,7 @@
       'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
       'knowledge': {'enabled': true, 'config': {'maintenance': {'timezone': openclaw_gateway_dreaming_timezone}}},
       'memory-core': {'enabled': false},
+      'parallel': {'enabled': true},
       'skill-workshop': {'config': {'autonomous': {'mode': 'off'}}},
     },
   },
@@ -87,6 +94,11 @@
     'encryption': {'passphrase': main_ref | combine({'id': '/storage/offsite/passphrase'})},
   }}},
 } -%}
+{%- if openclaw_gateway_local_browser_ready | default(false) | bool -%}
+{%- set _ = setup.plugins.entries.update({'arcforgelabs-robo-local-browser': {'enabled': true}}) -%}
+{%- set _ = setup.tools.update({'alsoAllow': ['local_browser']}) -%}
+{%- set _ = setup.tools.sandbox.tools.alsoAllow.append('local_browser') -%}
+{%- endif -%}
 {%- if arcforge_box -%}
 {%- set admin_scopes = {c.support_email: ['operator.admin']} -%}
 {%- for email in box_admins -%}

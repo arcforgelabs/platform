@@ -29,6 +29,14 @@ HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.o
 HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
   "${openclaw[@]}" plugins install "npm:@openclaw/diagnostics-otel@$version" \
   --force --pin --no-enable --accept-capabilities >/dev/null
+# The key-free web search provider is part of the official Parallel package.
+HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
+  "${openclaw[@]}" plugins install "npm:@openclaw/parallel-plugin@$version" \
+  --force --pin --no-enable --accept-capabilities >/dev/null
+local_browser_version="$(awk '$1 == "openclaw_gateway_local_browser_version:" {print $2}' "$role/defaults/main.yml" | tr -d "'")"
+HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
+  "${openclaw[@]}" plugins install "clawhub:@arcforgelabs/openclaw-robo-local-browser@$local_browser_version" \
+  --no-enable --accept-capabilities >/dev/null
 
 # Put the rendered setup on top of the installed plugin, as the real merge
 # keeps the installer's records.
@@ -54,7 +62,7 @@ PYTHON
 check_memory() {
   HOME="$1" OPENCLAW_STATE_DIR="$1/.openclaw" OPENCLAW_CONFIG_PATH="$1/.openclaw/openclaw.json" \
     "${openclaw[@]}" plugins list --json >"$work/plugins" 2>>"$work/out" &&
-    python3 - "$work/plugins" "$lossless_version" "$1/.openclaw/openclaw.json" <<'PYTHON'
+    python3 - "$work/plugins" "$lossless_version" "$1/.openclaw/openclaw.json" "$local_browser_version" <<'PYTHON'
 import json, sys
 plugins = {p['id']: p for p in json.load(open(sys.argv[1]))['plugins']}
 config = json.load(open(sys.argv[3]))
@@ -66,6 +74,14 @@ assert config['plugins']['slots'] == {'contextEngine': 'lossless-claw', 'memory'
 assert config['memory']['search'] == {'sources': ['memory'], 'rememberAcrossConversations': False}, config['memory']
 # Box stats: the stock plugin is on, metrics only, to Alloy on the box.
 assert plugins['diagnostics-otel']['enabled'], plugins.get('diagnostics-otel')
+assert plugins['parallel']['enabled'], plugins.get('parallel')
+desktop_browser = plugins['arcforgelabs-robo-local-browser']
+assert desktop_browser['version'] == sys.argv[4] and desktop_browser['enabled'], desktop_browser
+assert 'local_browser' in config['tools']['alsoAllow']
+assert 'local_browser' in config['tools']['sandbox']['tools']['alsoAllow']
+assert config['tools']['web']['search']['provider'] == 'parallel-free'
+browser = config['agents']['defaults']['sandbox']['browser']
+assert browser['enabled'] and not browser['allowHostControl'] and browser['binds'] == [], browser
 otel = config['diagnostics']['otel']
 assert (otel['metrics'], otel['traces'], otel['logs'], otel['captureContent']) == (True, False, False, False), otel
 assert otel['metricsEndpoint'] == 'http://127.0.0.1:4318/v1/metrics', otel
@@ -79,7 +95,9 @@ for openai in false true; do
   ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
     -m ansible.builtin.copy \
     -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
-    -e "@$role/tests/recommended-setup-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e openclaw_gateway_box_stats=true -e ansible_python_interpreter=auto_silent >/dev/null
+    -e "@$role/tests/recommended-setup-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" \
+    -e openclaw_gateway_box_stats=true -e openclaw_gateway_local_browser_ready=true \
+    -e ansible_python_interpreter=auto_silent >/dev/null
   with_plugins "$home"
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
     echo "PASS openai_key=$openai"
@@ -101,7 +119,7 @@ for openai in false true; do
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
     node -e '
       const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sandbox;
-      const need = ["memory_search", "web_search", "automations", "skill_workshop"];
+      const need = ["browser", "memory_search", "web_search", "automations", "skill_workshop"];
       const miss = need.filter((t) => !p.tools.allow.includes(t) || p.tools.deny.includes(t));
       const gateway = p.tools.allow.includes("gateway");
       if (!p.sessionIsSandboxed || p.workspaceAccess !== "rw" || miss.length || gateway) {

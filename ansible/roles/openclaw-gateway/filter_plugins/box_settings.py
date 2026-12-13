@@ -43,6 +43,10 @@ def _seed(have, recommended, path, whole):
     out = copy.deepcopy(have)
     for key, value in recommended.items():
         sub = key if not path else path + '.' + key
+        if sub == 'tools.alsoAllow' and out.get('allow'):
+            # An explicit tool allowlist owns this scope. OpenClaw rejects
+            # a nonempty allow and alsoAllow in the same tool policy.
+            continue
         if out.get(key) is None:
             out[key] = copy.deepcopy(value)
         elif sub not in whole:
@@ -53,6 +57,33 @@ def _seed(have, recommended, path, whole):
 def _on(item, switches):
     name = item.get('when')
     return not name or bool(switches.get(name))
+
+
+def box_browser_defaults(merged, now, first_setup=False, existing_opt_in=False):
+    """Seed the isolated browser only for the first setup or a selected box."""
+    browser_path = 'agents.defaults.sandbox.browser'
+    tools_path = 'tools.sandbox.tools.alsoAllow'
+    agents = _get(now, 'agents.entries')
+    backends = [_get(now, 'agents.defaults.sandbox.backend')]
+    if isinstance(agents, dict):
+        backends.extend(_get(agent, 'sandbox.backend') for agent in agents.values())
+    compatible = all(backend is MISSING or backend == 'docker' for backend in backends)
+    provided = _get(now, browser_path) not in (MISSING, None)
+    result = copy.deepcopy(merged['config'])
+    allowed = _get(result, tools_path)
+    saved_tools = _get(now, tools_path)
+    allow_default = saved_tools in (MISSING, None) or (isinstance(allowed, list) and 'browser' in allowed)
+    provision = compatible and not provided and (existing_opt_in or (first_setup and allow_default))
+    if not provision:
+        if not provided:
+            _drop(result, browser_path)
+        if isinstance(allowed, list) and saved_tools in (MISSING, None):
+            _set(result, tools_path, [tool for tool in allowed if tool != 'browser'])
+    elif isinstance(allowed, list) and 'browser' not in allowed:
+        # An enrolled existing box may already have the standard tool list.
+        # Append once with the browser settings, while preserving saved denies.
+        _set(result, tools_path, [*allowed, 'browser'])
+    return {'config': result, 'reset': merged['reset']}
 
 
 def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=None, removed=None):
@@ -89,4 +120,4 @@ def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=Non
 
 class FilterModule:
     def filters(self):
-        return {'box_settings_merge': box_settings_merge}
+        return {'box_settings_merge': box_settings_merge, 'box_browser_defaults': box_browser_defaults}

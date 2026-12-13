@@ -864,6 +864,47 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(direct.parse_request(["recover", SHA, "prior-reef", "review-reef"]),
                          (SHA, "review-reef", "prior-reef"))
 
+    def test_reef_approval_check_stops_before_the_provider_job(self):
+        direct = rs.load("direct_reef_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        operation = direct.REEF_CHECK
+        plan = "b" * 64
+        args = [operation, SHA, "review-reef", plan]
+        self.assertEqual(direct.parse_request(args), (SHA, "review-reef", None))
+        with self.assertRaises(ValueError):
+            direct.parse_request([operation, SHA, "review-reef", "latest"])
+
+        approval = mock.Mock(argv=args, sha=SHA, journal="review-reef", shelf=Path("/shelf"), session="session")
+        approval.admitted_session.return_value = approval.session
+        approval.trusted.return_value.read_bytes.return_value = b'{"repo":"arcforgelabs/platform"}'
+        installed = approval.role.installed_source.return_value
+        request = mock.Mock(BOX="cw42km", ApprovalExpired=TimeoutError, StaffSignInRefused=PermissionError)
+        source = mock.Mock()
+        address = mock.Mock()
+        imports = {"reef_native_session": mock.Mock(), "reef_native_approval": request,
+                   "reef_github": source, "reef_openbao_address": address}
+        approval.load.side_effect = lambda name, _path: imports[name]
+        request.approve.return_value = {"expires_at": time.time() + 60, "request_sha256": "c" * 64}
+        tempdir = tempfile.TemporaryDirectory
+        with tempdir() as fixture:
+            snapshot = Path(fixture, "verified")
+            for path in ("customers", "tofu/customers", "tofu/modules"):
+                (snapshot / path).mkdir(parents=True)
+            installed.snapshot.return_value = snapshot
+            output = io.StringIO()
+            with (mock.patch.object(direct.tempfile, "TemporaryDirectory", side_effect=lambda **_: tempdir(dir=fixture)),
+                  mock.patch.object(direct.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="{}")) as run,
+                  mock.patch("builtins.open", mock.mock_open()), mock.patch("sys.stdout", output)):
+                self.assertEqual(direct.reef_support(approval, Path("/shelf/sbin/platform-role-direct")), 0)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["/shelf/sbin/platform-tofu", "plan", "tofu/customers",
+                                                "--reef-support-verify", plan])
+        self.assertEqual(request.approve.call_args.kwargs, {"operation": operation})
+        installed.checkout.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()), {
+            "operation": operation, "box": "cw42km", "source": SHA, "journal": "review-reef", "plan_sha256": plan,
+            "result": "checked", "applied": False, "spent_wrap_refused": True, "request_sha256": "c" * 64,
+        })
+
     def test_archive_reconciliation_closes_only_its_own_uncertain_receipt(self):
         direct = rs.load("direct_archive_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         approval = direct.Approval(None, None, Path("/shelf"), ["archive-migrate-reconcile", SHA, "review-archive"])
@@ -999,6 +1040,12 @@ class RoleSelfTests(unittest.TestCase):
                 ("[ERROR]: Task failed: Action failed: Lossless has an unsafe SQLite sidecar\n"
                  "TASK [openclaw-gateway : Require the verified archive receipt] *****",
                  "archive-knowledge-lossless-invalid"),
+                ("[ERROR]: Task failed: Action failed: the recovery payload contains an unsupported file type\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-recovery-file-type-unsupported"),
+                ("[ERROR]: Task failed: Action failed: a durable SQLite database could not be compared\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-recovery-sqlite-compare-failed"),
                 ("[ERROR]: Task failed: Action failed: the restore has 2 manifests, not 1\n"
                  "TASK [openclaw-gateway : Require the verified archive receipt] *****",
                  "archive-recovery-manifest-invalid"),

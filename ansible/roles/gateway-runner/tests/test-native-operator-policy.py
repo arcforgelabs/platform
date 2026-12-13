@@ -86,6 +86,7 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
+                self.assertEqual(route + " ^reef-support-approval-check " in sudo, offered)
                 self.assertNotIn(route + " ^reef-support-apply ", sudo)
                 opted_in = template.render(ansible_managed="fixture", platform_operators=[operator],
                                            platform_mint_scripts=[], inventory_hostname=host,
