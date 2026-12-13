@@ -221,11 +221,15 @@ class RoleCheckCleanupTests(unittest.TestCase):
                                        {old, live, pinned, mounted, newer, symlink, missing, *role_cleanup.PRESERVE}), \
                      mock.patch.object(role_cleanup, "mount_points", return_value=[str(root / mounted / "nested")]), \
                      mock.patch.object(role_cleanup, "live_references", return_value=({live}, {})), \
+                     mock.patch.object(role_cleanup, "available", side_effect=[10, 20, 15]), \
                      mock.patch.dict(role_cleanup.inventory, read_pin=lambda _: "c" * 40), \
                      mock.patch.object(role_cleanup.os, "stat", side_effect=staged_stat):
                     result = role_cleanup.clean(root_fd)
                     self.assertEqual(result["removed"], [old])
-                    self.assertEqual(role_cleanup.clean(root_fd)["status"], "previous-complete")
+                    self.assertEqual(result["root_available_after"], 20)
+                    repeated = role_cleanup.clean(root_fd)
+                    self.assertEqual(repeated["status"], "previous-complete")
+                    self.assertEqual(repeated["root_available_after"], 15)
             finally:
                 os.close(root_fd)
             self.assertFalse((root / old).exists())

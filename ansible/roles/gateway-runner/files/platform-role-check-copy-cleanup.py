@@ -13,23 +13,28 @@ inventory = runpy.run_path(str(Path(__file__).with_name("platform-role-disk-inve
 ROLE_ROOT = inventory["ROLE_ROOT"]
 PROC_ROOT = Path("/proc")
 CHECK_COPY = re.compile(r"check-[0-9a-f]{40}")
-INVENTORY_STARTED_NS = 1796861477 * 1_000_000_000
-RECEIPT = "check-copy-cleanup-2157.jsonl"
-QUARANTINE = "check-copy-cleanup-2157.pending"
-# Measured in job 20261210T043313Z-f95dfcaa. The run still checks each
-# directory's identity, age, mounts and references before it can be moved.
+INVENTORY_STARTED_NS = 1797153600 * 1_000_000_000
+RECEIPT = "check-copy-cleanup-2296.jsonl"
+QUARANTINE = "check-copy-cleanup-2296.pending"
+# Measured in direct-2296-disk-inventory-20261213. The run still checks
+# each directory's identity, age, mounts and references before it moves.
 CHECK_COPIES = frozenset({
-    "check-94f2ff5dcb90b6bf8890990670bb0ea4624a74ae",
-    "check-95a10761770a7c7abee2e171fd59eba39cadad1a",
-    "check-c45aa50263affc28c6a5c556b35a3e090c7e5c7b",
-    "check-cab872dae2e3a1ae4e79cd4d7f49dc6d1d7d2760",
-    "check-e860d1658190791d6e22a8329a00c94b4acbc205",
+    "check-03397d8f54621241876ba7f978f6acd148c21bec",
+    "check-bddbda7129250fb5b5784ac1bc95ffa14d0d7722",
+    "check-626eaebaa40bd54059cc703e4e7e1a6e0cc5b2e6",
+    "check-a60d39b90714c86509434509902f44678f7f2acf",
+    "check-a82e0ec20c670ad647c6354f4c33930911e50b75",
+    "check-437f0996fff870ca7184dc04bbc0c4a4b102996d",
+    "check-c10753b1919d4a99f18fcc6821a3771f038c6a01",
+    "check-244f26df252722a18a8165e225887df389d4251e",
 })
-# The first inventory reported these protected check names in its complete
-# source-reference map. Keep them even if their live references have changed.
+# Keep the earlier protections, the previous rollback copy and the active
+# #2296 inventory copy even if their live references have changed.
 PRESERVE = {
     "check-088f532a9a05938565841690aa6219f29cbf7461",
     "check-beb5c63be135a4495288d22ffbf883614ebe988c",
+    "check-4ae5cca144f29e4811619fd98006fc79ea73c65f",
+    "check-7e9a0a28c1b560dc79da7ddf05500feb2fcbe1d5",
     "check-" + inventory["RETAINED_RELEASE_SOURCE"],
 }
 
@@ -263,6 +268,8 @@ def clean(root_fd):
     device = check_custody(root_fd)
     previous = previous_attempt(root_fd)
     if previous is not None:
+        if previous["status"] == "previous-complete":
+            previous["root_available_after"] = available(root_fd)
         return previous
     if quarantine_exists(root_fd):
         raise CleanupRefused("cleanup quarantine needs reconciliation")

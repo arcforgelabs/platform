@@ -19,6 +19,42 @@
     fail_msg: Initial root retention is only for the fresh replacement with Samuel's operator trust.
   when: platform_bootstrap_keep_root | default(false) | bool
 
+- name: Reclaim the measured check copies before the production role rollout
+  when:
+    - (ansible_run_tags | list) == ['all']
+    - inventory_hostname == 'prod-forge-gateway'
+    - ansible_facts.hostname == 'prod-forge-gateway'
+  block:
+    - name: Remove only eligible check source copies
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/unshare
+          - --mount
+          - --propagation
+          - private
+          - --
+          - /usr/bin/python3
+          - -IB
+          - "{{ platform_repo_root }}/ansible/roles/gateway-runner/files/platform-role-check-copy-cleanup.py"
+      register: platform_role_check_cleanup
+      changed_when: (platform_role_check_cleanup.stdout | from_json).removed | default([]) | length > 0
+      when: not ansible_check_mode
+
+    - name: Report reclaimed disk space and deleted files still held open
+      ansible.builtin.debug:
+        msg: "{{ platform_role_check_cleanup.stdout | from_json }}"
+      when: not ansible_check_mode
+
+    - name: Confirm the measured cleanup left sufficient root space
+      ansible.builtin.assert:
+        that:
+          - cleanup.status in ['complete', 'previous-complete']
+          - (cleanup.root_available_after | default(0)) >= 1610612736
+        fail_msg: Gateway cleanup did not establish enough root space for the role rollout.
+      vars:
+        cleanup: "{{ platform_role_check_cleanup.stdout | from_json }}"
+      when: not ansible_check_mode
+
 # The admitted role-check supplies both --check and --diff. Tools-only
 # preflight supplies --check alone and must not scan the role source store.
 - name: Inventory role source storage on the production gateway
