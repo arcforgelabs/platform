@@ -1,0 +1,1 @@
+import{t as e}from"./support-BOon-jpw.js";var t=e;export{t as component};

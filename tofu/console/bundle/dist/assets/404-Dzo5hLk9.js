@@ -1,0 +1,1 @@
+import{g as e}from"./index-D0L-WUuP.js";var t=e;export{t as component};
