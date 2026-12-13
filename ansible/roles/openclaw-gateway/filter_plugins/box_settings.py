@@ -43,6 +43,10 @@ def _seed(have, recommended, path, whole):
     out = copy.deepcopy(have)
     for key, value in recommended.items():
         sub = key if not path else path + '.' + key
+        if sub == 'tools.alsoAllow' and out.get('allow'):
+            # An explicit tool allowlist owns this scope. OpenClaw rejects
+            # a nonempty allow and alsoAllow in the same tool policy.
+            continue
         if out.get(key) is None:
             out[key] = copy.deepcopy(value)
         elif sub not in whole:

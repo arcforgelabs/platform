@@ -78,6 +78,13 @@ def under(path, roots):
 
 
 class BoxSettings(unittest.TestCase):
+    def test_desktop_browser_default_preserves_an_explicit_tool_allowlist(self):
+        saved = {'tools': {'allow': ['web_search']}}
+        result = self.merge(saved)['want']
+        self.assertTrue(result['plugins']['entries']['arcforgelabs-robo-local-browser']['enabled'])
+        self.assertEqual(result['tools']['allow'], ['web_search'])
+        self.assertNotIn('alsoAllow', result['tools'])
+
     def merge(self, saved, profile='customer', customer=None, limited=False, box_stats=True, existing_browser=False):
         tasks = yaml.safe_load((ROLE / 'tasks/recommended-setup.yml').read_text())
         names = [t.get('name') for t in tasks]
@@ -100,6 +107,7 @@ class BoxSettings(unittest.TestCase):
             'hosts': 'localhost', 'gather_facts': False,
             'vars': {
                 **SYNTHETIC,
+                'openclaw_gateway_local_browser_ready': True,
                 'openclaw_gateway_home': str(work), 'openclaw_gateway_profile': profile,
                 'openclaw_gateway_customer': customer, 'openclaw_gateway_limited_access': limited,
                 'openclaw_gateway_seed_existing_sandbox_browser': existing_browser,
