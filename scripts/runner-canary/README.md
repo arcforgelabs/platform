@@ -30,6 +30,13 @@ Tailscale and OpenBao.
 
 The OpenBao owner configures a dedicated JWT auth mount
 `jwt-runner-canary-github` with [GitHub discovery and issuer](openbao/github-discovery.json).
+After installing the reviewed `platform-openbao` wrapper, use the existing
+OpenBao recovery ceremony from the enrolled workstation with the full reviewed
+main SHA and `staff-ceremony.sh --runner-github-only`. This one setup call uses
+the gateway to reach OpenBao's private recovery listener. The command verifies
+the mount and revokes its temporary root token. It sets no default role and
+installs no job role. If verification fails with an existing mount, reconcile
+that mount before retrying.
 The planner stores the reviewed
 plan in the private pilot bucket at `plans/<grant-id>/<plan-sha256>.tfplan` and
 records the digest in the private planning receipt. Give the planning operator
