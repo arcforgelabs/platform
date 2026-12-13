@@ -1,6 +1,8 @@
 import { Type } from "typebox";
 import { defineToolPlugin } from "openclaw/plugin-sdk/tool-plugin";
 import { tryResolveDefaultAgentId } from "openclaw/plugin-sdk/agent-scope-runtime";
+import { callGatewayFromCli } from "openclaw/plugin-sdk/gateway-runtime";
+import { confirmOrderHandoff, orderHandoff } from "./order-setup.js";
 import { createConsoleClient, runTicketAction, type TicketAccess, type TicketParams, type TicketSessionOrigin } from "./tickets.js";
 import { EVERY_MS, syncOnce, type Box } from "./service.js";
 import { readSessionRevision, registerSupportSession } from "./support-session.js";
@@ -134,6 +136,7 @@ function boxOf(api: Api): Box {
   const version = api.runtime.version ?? "";
   return {
     read: () => (api.runtime.config.current() ?? {}) as BoxConfig,
+    speechReady: () => Boolean(process.env.OPENAI_SPEECH_API_KEY?.trim()),
     write: async (mutate) => {
       await api.runtime.config.mutateConfigFile({ afterWrite: { mode: "auto" }, mutate: (draft) => mutate(draft as BoxConfig) });
     },
@@ -170,7 +173,19 @@ entry.register = (api) => {
         if (!cfg.accessClientId || typeof cfg.accessClientSecret !== "string") return;
         const client = createConsoleClient({ baseUrl: cfg.consoleUrl ?? "https://platform.arcforge.au", clientId: cfg.accessClientId, clientSecret: cfg.accessClientSecret });
         try {
-          await syncOnce(client, box, ctx.stateDir);
+          const setup = await orderHandoff(client, box, ctx.stateDir, (method, params) => {
+            const gateway = box.read().gateway as { mode?: string; port?: number } | undefined;
+            if (gateway?.mode === "remote") throw new Error("Order setup needs the local Gateway.");
+            const port = String(gateway?.port ?? process.env.OPENCLAW_GATEWAY_PORT ?? 18789);
+            if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)
+              throw new Error("Invalid local Gateway port.");
+            return callGatewayFromCli(method, { port, expectUrl: `ws://127.0.0.1:${port}`, timeout: "120000" }, params, { scopes: ["operator.admin"] });
+          });
+          const agentId = setup?.agent_id;
+          if (agentId && setup.state !== "installed" && setup.state !== "complete") return;
+          const target = agentId ? { ...box, agentId: () => agentId } : box;
+          await syncOnce(client, target, ctx.stateDir);
+          await confirmOrderHandoff(client, setup);
         } catch (e) {
           ctx.logger.warn(`Arc Forge connector: settings line: ${e instanceof Error ? e.message : String(e)}`);
         }

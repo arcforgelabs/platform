@@ -1,4 +1,4 @@
-// The box connector contract, version 1 (Samuel, 24 November 2026: one
+// The box connector contract (Samuel, 24 November 2026: one
 // standard way for the console to put settings, names, users, telemetry and
 // the agent picture on a box, fast). The console writes a wanted state per
 // box; the connector on the box applies it through stock OpenClaw and
@@ -17,7 +17,10 @@
 //             settable from a customer route.
 import sprites from '../../src/components/mascots.json'
 
-export const CONTRACT_VERSION = 1
+export const CONTRACT_VERSION = 2
+export const LEGACY_CONTRACT_VERSION = 1
+export const OPENAI_VOICES = ['marin', 'cedar', 'coral', 'alloy'] as const
+type OpenAiVoice = (typeof OPENAI_VOICES)[number]
 
 type Owner = 'user' | 'platform'
 
@@ -38,6 +41,7 @@ type ReportedPicture =
 export type Fields = {
   'agent.picture'?: PictureValue
   'agent.name'?: string
+  'agent.voice'?: OpenAiVoice
   'update.channel'?: 'stable' | 'beta' | 'dev'
   'update.auto'?: boolean
   'telemetry.metrics'?: boolean
@@ -123,6 +127,10 @@ export const FIELDS: Record<FieldName, Rule> = {
     owner: 'user',
     check: (v) => typeof v === 'string' && v.trim() === v && NAME.test(v),
   },
+  'agent.voice': {
+    owner: 'user',
+    check: (v) => OPENAI_VOICES.includes(v as OpenAiVoice),
+  },
   // The box's plan sets the release channel; the gateway role keeps it
   // (openclaw_gateway_enforced_settings), so it is never the user's.
   'update.channel': {
@@ -187,7 +195,10 @@ export function parseReport(input: unknown): Report {
     ])
   )
     throw new ContractError('report has the wrong keys')
-  if (input.contract !== CONTRACT_VERSION)
+  if (
+    input.contract !== CONTRACT_VERSION &&
+    input.contract !== LEGACY_CONTRACT_VERSION
+  )
     throw new ContractError('unknown contract version')
   const applied = input.applied_version
   if (!Number.isSafeInteger(applied) || (applied as number) < 0)
@@ -195,6 +206,11 @@ export function parseReport(input: unknown): Report {
   const { fields, results, status } = input
   if (!isObject(fields) || !isObject(results) || !isObject(status))
     throw new ContractError('report parts must be objects')
+  if (
+    input.contract === LEGACY_CONTRACT_VERSION &&
+    ('agent.voice' in fields || 'agent.voice' in results)
+  )
+    throw new ContractError('voice requires contract 2')
   for (const [name, value] of Object.entries(fields)) {
     if (!isField(name) || !FIELDS[name].check(value, 'box'))
       throw new ContractError(`bad reported field ${name}`)

@@ -95,7 +95,11 @@ async function view(db: ConsoleDb, boxId: string, role: Role, now: number) {
         }
       : null,
     connected: !!reported && now - reported.reported_at < CONNECTED_MS,
-    pending: version > (reported?.applied_version ?? 0),
+    pending:
+      version > (reported?.applied_version ?? 0) ||
+      (wanted?.fields['agent.voice'] !== undefined &&
+        wanted.fields['agent.voice'] !== reported?.fields['agent.voice'] &&
+        reported?.results['agent.voice'] !== 'failed'),
   }
 }
 

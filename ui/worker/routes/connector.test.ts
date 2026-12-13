@@ -2,6 +2,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { handleConnector } from '../connector-api'
+import { approveOrderSetup, orderSetupStatus } from '../connector/order-setup'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
 
@@ -53,10 +54,14 @@ beforeAll(async () => {
     'connector-d1'
   )) as unknown as D1Database
   for (const file of [
+    '0001_checkout.sql',
+    '0002_order_account.sql',
+    '0005_order_runner.sql',
     '0003_account_audit.sql',
     '0020_support_tickets.sql',
     '0021_ticket_agent_access.sql',
     '0022_box_connector.sql',
+    '0042_order_agent_setup.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -75,6 +80,9 @@ afterAll(async () => {
 })
 beforeEach(async () => {
   await db.batch([
+    db.prepare('DELETE FROM order_agent_setup'),
+    db.prepare('DELETE FROM runner_orders'),
+    db.prepare('DELETE FROM checkout_orders'),
     db.prepare('DELETE FROM box_wanted_state'),
     db.prepare('DELETE FROM box_reported_state'),
     db.prepare('DELETE FROM box_connectors'),
@@ -146,6 +154,122 @@ const box = (client: string, path: string, method = 'GET', body?: unknown) =>
     now: () => clock,
   })
 
+it('waits for the matching box, approved native review, and the exact reported profile before marking setup ready', async () => {
+  const order = '8fb40f9a-cfd8-46ec-92e6-70cdc6ea5065'
+  const path = '/api/connector/setup'
+  const id = 'sha256:' + 'a'.repeat(64)
+  const fields = { 'agent.name': 'Quarry', 'agent.voice': 'marin' }
+  const template = {
+    ref: '@openclaw/api-integration-engineer',
+    version: '0.1.5',
+  }
+  const connector = (action?: object) =>
+    box('quarry.access', path, action ? 'POST' : 'GET', action)
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO checkout_orders (id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, paid_at)
+      VALUES (?, 'hash', 'pro', 'price', 1, ?, 'cqrs00', ?, 1)`
+      )
+      .bind(order, ORIGIN, OWNER),
+    db
+      .prepare(
+        'INSERT INTO order_agent_setup (order_id, profile, updated_at) VALUES (?, ?, 1)'
+      )
+      .bind(order, JSON.stringify({ fields, template })),
+    db
+      .prepare(
+        "INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at) VALUES (?, 'building', 8, 'cqrs00', 1)"
+      )
+      .bind(order),
+  ])
+  expect((await connector()).status).toBe(204)
+  await db
+    .prepare(
+      "UPDATE runner_orders SET state = 'built', stage = 9 WHERE order_id = ?"
+    )
+    .bind(order)
+    .run()
+  expect((await box('sales.access', path)).status).toBe(204)
+  expect(await (await connector()).json()).toMatchObject({
+    state: 'pending',
+    template,
+    wanted_version: null,
+  })
+  expect(await (await connector({ action: 'claim', id })).json()).toEqual({
+    claimed: false,
+  })
+  expect(
+    (
+      await connector({
+        action: 'review',
+        id,
+        details: {
+          template,
+          files: ['SOUL.md'],
+          actions: [],
+          plugins: [],
+          skillWarnings: [],
+        },
+      })
+    ).status
+  ).toBe(200)
+  expect(await approveOrderSetup(db, order, ADMIN, 'cqrs00', id, clock)).toBe(
+    false
+  )
+  expect(await approveOrderSetup(db, order, OWNER, 'cqrs00', id, clock)).toBe(
+    true
+  )
+  expect(await (await connector({ action: 'claim', id })).json()).toEqual({
+    claimed: true,
+  })
+  expect(await (await connector({ action: 'claim', id })).json()).toEqual({
+    claimed: false,
+  })
+  expect((await connector({ action: 'installed', id })).status).toBe(200)
+  expect(await (await connector()).json()).toMatchObject({
+    state: 'installed',
+    wanted_version: 1,
+  })
+  expect(await orderSetupStatus(db, order)).toEqual({ setup: 'in_progress' })
+  expect(await (await connector({ action: 'complete' })).json()).toEqual({
+    waiting: true,
+  })
+  const reportPath = '/api/connector/report'
+  expect(
+    (
+      await box(
+        'quarry.access',
+        reportPath,
+        'POST',
+        report({ contract: 2, fields: { ...fields, 'agent.voice': 'cedar' } })
+      )
+    ).status
+  ).toBe(200)
+  expect(await (await connector({ action: 'complete' })).json()).toEqual({
+    waiting: true,
+  })
+  clock++
+  expect(
+    (
+      await box(
+        'quarry.access',
+        reportPath,
+        'POST',
+        report({
+          contract: 2,
+          fields,
+          results: { 'agent.name': 'applied', 'agent.voice': 'applied' },
+        })
+      )
+    ).status
+  ).toBe(200)
+  expect(await (await connector({ action: 'complete' })).json()).toEqual({
+    waiting: false,
+  })
+  expect(await orderSetupStatus(db, order)).toEqual({ setup: 'ready' })
+})
+
 const report = (over: Record<string, unknown> = {}) => ({
   contract: 1,
   applied_version: 1,
@@ -165,6 +289,54 @@ type View = {
 }
 
 describe('box connector contract', () => {
+  it('negotiates voice sync without exposing it to a v1 connector', async () => {
+    const body = { fields: { 'agent.voice': 'coral' } }
+    expect((await person(USER, 'PUT', body)).status).toBe(403)
+    expect(
+      (await person(ADMIN, 'PUT', { fields: { 'agent.voice': 'unknown' } }))
+        .status
+    ).toBe(400)
+    expect((await person(ADMIN, 'PUT', body)).status).toBe(200)
+    const legacy = await box('quarry.access', '/api/connector/wanted?after=0')
+    expect(await legacy.json()).toMatchObject({ contract: 1, fields: {} })
+    const upgraded = await box(
+      'quarry.access',
+      '/api/connector/wanted?after=1&contract=2&refresh_contract=1'
+    )
+    expect(await upgraded.json()).toMatchObject({
+      contract: 2,
+      version: 1,
+      fields: { 'agent.voice': 'coral' },
+    })
+    const voiceReport = {
+      fields: { 'agent.voice': 'coral' },
+      results: { 'agent.voice': 'applied' },
+    }
+    expect(
+      (
+        await box(
+          'quarry.access',
+          '/api/connector/report',
+          'POST',
+          report(voiceReport)
+        )
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await box(
+          'quarry.access',
+          '/api/connector/report',
+          'POST',
+          report({ ...voiceReport, contract: 2 })
+        )
+      ).status
+    ).toBe(200)
+    const view = (await (await person(ADMIN)).json()) as View
+    expect(view.pending).toBe(false)
+    expect(view.reported?.fields['agent.voice']).toBe('coral')
+  })
+
   it('carries a console change to the box and the box report back', async () => {
     let res = await person(ADMIN, 'PUT', {
       fields: {
@@ -370,7 +542,7 @@ describe('box connector contract', () => {
   it('refuses reports outside the contract', async () => {
     await person(OWNER, 'PUT', { fields: { 'update.auto': true } })
     for (const bad of [
-      report({ contract: 2 }),
+      report({ contract: 3 }),
       report({ fields: { 'shell.run': 'x' } }),
       report({ results: { 'agent.name': 'maybe' } }),
       report({

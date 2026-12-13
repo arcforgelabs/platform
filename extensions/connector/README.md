@@ -16,13 +16,13 @@ Once a minute the connector reads the console's wanted settings for this box
 and reports what the box really has (`POST /api/connector/report`). It runs
 only when the box has its console token.
 
-Only these fields exist (contract version 1). A console change can reach
-nothing else on the box:
+The settings contract covers these fields.
 
 | Field | OpenClaw config | Owner |
 | --- | --- | --- |
 | `agent.picture` | `agents.entries.<agent>.identity.avatar` | user |
 | `agent.name` | `agents.entries.<agent>.identity.name` | user |
+| `agent.voice` | `agents.entries.<agent>.tts.providers.openai.speakerVoice` | user |
 | `update.channel` | `update.channel` | Arc Forge (the box's plan) |
 | `update.auto` | `update.auto.enabled` | user |
 | `telemetry.metrics` | `diagnostics.otel.metrics` | Arc Forge |
@@ -31,8 +31,17 @@ nothing else on the box:
   the connector set it, the connector keeps the user's value and reports it
   as `kept`. The console then takes it as its own wish and never sets it back.
 - **Arc Forge fields** always return to the console's value.
-- **The agent** is the box's default agent. With several agents and none
-  marked default, the connector leaves the picture and name alone.
+- **The agent** is the box's default agent. The connector needs a resolved
+  default agent before it can change a profile setting.
+- **Voice.** Contract 2 accepts `marin`, `cedar`, `coral` and `alloy`.
+  The setting selects OpenAI for that agent and points to the gateway's
+  `OPENAI_SPEECH_API_KEY` secret. The settings API carries only the voice ID.
+  The connector waits for that secret before changing the live speech
+  configuration. It can still apply the other settings while speech is unavailable.
+- **Compatibility.** A connector asks for contract 2 on its normal settings
+  poll. Contract 1 continues to serve the original fields. On the first
+  contract 2 poll the Worker can send the current version again so the
+  gateway can pick up a choice made before it upgraded.
 - **The picture.** A mascot is written as a PNG data URI: the console's pixel
   mascot, small with space at the edges, a gap between pixels, and the accent
   at 10% on a clear background, so it follows light and dark mode. A custom
@@ -43,6 +52,27 @@ nothing else on the box:
 - **Name reports.** The connector includes the time it observed the name.
   Deploy the console Worker that accepts `status.observed_at` before installing
   this connector build. The updated Worker still accepts older connectors.
+
+## Order setup
+
+Checkout saves the initial profile and exact ClawHub release in the console's
+setup state. The connector can read the setup after the runner links a built box
+to the paid order. The runner uses the same inventory and build workflow.
+
+For a ClawHub release, the connector asks its local OpenClaw Gateway for its
+native Add review. The buyer approves it on the order page. If the native plan
+changes, the buyer gets a fresh review. The connector claims Add once, keeps its
+receipt locally, and sends the result to the console. If the Gateway response
+is lost, the order stops for inspection so Add cannot create a second agent.
+After Add, the connector uses the new agent ID for the normal settings sync.
+The console waits for the Gateway to report the saved profile at the current
+wanted version before it marks setup ready.
+
+Keep `ORDER_AGENT_SETUP_ENABLED` off until the console database has migration
+`0042`, the connector Access app is configured, and newly built boxes have the
+updated connector and an enrolled box token. A selected voice also needs the
+speech key on the box. Verify those steps with an enrolled staging order before
+enabling new customer orders.
 
 ## Support ticket tool
 

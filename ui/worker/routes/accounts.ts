@@ -18,6 +18,7 @@ import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
 import {
   Rejection,
+  approveAccountOrderSetup,
   accountOrderStatus,
   accountProducts,
   createAccountOrder,
@@ -27,6 +28,7 @@ import {
   type OrderSession,
   type CheckoutEnv,
 } from '../checkout'
+import { parseOrderProfile, type OrderProfile } from '../connector/order-setup'
 import { KeycloakError } from '../keycloak'
 import { json, type Route, type RouteContext } from './context'
 
@@ -61,17 +63,28 @@ export interface OrdersPort {
     agentName: string
     previousDefaultAgentName?: string
     requestId: string
+    profile?: OrderProfile
   }): Promise<{ order_id: string }>
   resume(
     uid: string,
     orderId: string,
     accountId?: string
   ): Promise<OrderSession>
-  status(accountId: string, orderId: string): Promise<{ status: string }>
+  status(
+    accountId: string,
+    orderId: string,
+    uid?: string
+  ): Promise<{ status: string }>
   firstStatus(
     uid: string,
     orderId: string
   ): Promise<{ status: string; account_id?: string | null }>
+  approveSetup?(
+    order: string,
+    uid: string,
+    account: string | undefined,
+    review: unknown
+  ): Promise<{ ok: boolean }>
 }
 
 export function ordersFrom(env: CheckoutEnv): OrdersPort {
@@ -80,8 +93,11 @@ export function ordersFrom(env: CheckoutEnv): OrdersPort {
     resume: (uid, orderId, accountId) =>
       resumeAccountOrder(env, uid, orderId, accountId),
     create: (input) => createAccountOrder(env, input),
-    status: (accountId, orderId) => accountOrderStatus(env, accountId, orderId),
+    status: (accountId, orderId, uid) =>
+      accountOrderStatus(env, accountId, orderId, uid),
     firstStatus: (uid, orderId) => firstBoxStatus(env, uid, orderId),
+    approveSetup: (order, uid, account, review) =>
+      approveAccountOrderSetup(env, order, uid, account, review),
   }
 }
 
@@ -101,9 +117,11 @@ export function accountsRoute(orders: (ctx: RouteContext) => OrdersPort) {
     const path = ctx.url.pathname
     if (path === '/api/accounts') return emptyAccount(request, ctx)
     const order = path.match(
-      /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
+      /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session|\/setup)?)?$/
     )
-    const first = path.match(/^\/api\/orders(?:\/([^/]+)(\/session)?)?$/)
+    const first = path.match(
+      /^\/api\/orders(?:\/([^/]+)(\/session|\/setup)?)?$/
+    )
     if (!order && !first) return null
     if (!ctx.dir || !ctx.identity.uid)
       return json({ error: 'not connected' }, 404)
@@ -119,6 +137,18 @@ export function accountsRoute(orders: (ctx: RouteContext) => OrdersPort) {
         if (order) {
           if (!ACCOUNT_ID.test(order[1])) throw new HttpError(404, 'not found')
           await authorize(ctx.dir, ctx.identity, order[1], 'boxes.buy')
+        }
+        if (session === '/setup') {
+          const approve = orders(ctx).approveSetup
+          if (!approve) return json({ error: 'not connected' }, 404)
+          return json(
+            await approve(
+              orderId,
+              ctx.identity.uid,
+              order?.[1],
+              (await body(request)).review
+            )
+          )
         }
         return json(
           await orders(ctx).resume(ctx.identity.uid, orderId, order?.[1])
@@ -191,7 +221,14 @@ async function firstBox(
     return json({ error: 'A purchase request ID is required' }, 400)
   if (
     Object.keys(input).some(
-      (k) => !['sku', 'agent_name', 'account_name', 'request_id'].includes(k)
+      (k) =>
+        ![
+          'sku',
+          'agent_name',
+          'account_name',
+          'request_id',
+          'profile',
+        ].includes(k)
     )
   )
     return json(
@@ -204,6 +241,13 @@ async function firstBox(
   if (typeof input.sku !== 'string' || !input.sku)
     return json({ error: 'Select an available product' }, 400)
   if (!agentName) return json({ error: AGENT_ERROR }, 400)
+  const profile =
+    'profile' in input ? parseOrderProfile(input.profile, agentName) : undefined
+  if (profile === null)
+    return json(
+      { error: 'Check the template release and profile choices.' },
+      400
+    )
   const owned = (await ctx.dir!.accountsOf(uid)).filter(
     (a) => a.role === 'owner'
   )
@@ -221,6 +265,7 @@ async function firstBox(
       agentName,
       ...previousDefault(input),
       requestId: input.request_id,
+      ...(profile && { profile }),
     }),
     201
   )
@@ -309,7 +354,7 @@ async function orderRoute(
       return json({ error: 'method not allowed' }, 405)
     await authorize(dir, ctx.identity, accountId, 'account.read')
     if (!ORDER_ID.test(orderId)) return json({ error: 'Order not found' }, 404)
-    return json(await orders.status(accountId, orderId))
+    return json(await orders.status(accountId, orderId, ctx.identity.uid))
   }
   if (request.method !== 'GET' && request.method !== 'POST')
     return json({ error: 'method not allowed' }, 405)
@@ -322,7 +367,7 @@ async function orderRoute(
     return json({ error: 'A purchase request ID is required' }, 400)
   if (
     Object.keys(input).some(
-      (k) => !['sku', 'agent_name', 'request_id'].includes(k)
+      (k) => !['sku', 'agent_name', 'request_id', 'profile'].includes(k)
     )
   )
     return json({ error: 'Only a product and an agent name are accepted' }, 400)
@@ -330,6 +375,13 @@ async function orderRoute(
     return json({ error: 'Select an available product' }, 400)
   const agentName = agent(input)
   if (!agentName) return json({ error: AGENT_ERROR }, 400)
+  const profile =
+    'profile' in input ? parseOrderProfile(input.profile, agentName) : undefined
+  if (profile === null)
+    return json(
+      { error: 'Check the template release and profile choices.' },
+      400
+    )
   const made = await orders.create({
     accountId,
     uid: ctx.identity.uid,
@@ -337,6 +389,7 @@ async function orderRoute(
     agentName,
     ...previousDefault(input),
     requestId: input.request_id,
+    ...(profile && { profile }),
   })
   await audit(ctx, accountId, 'order.create', made.order_id)
   return json(made, 201)

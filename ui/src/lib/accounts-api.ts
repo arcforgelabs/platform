@@ -46,6 +46,12 @@ export type Product = {
   gst_australia_only?: boolean
   cancel_anytime?: boolean
   on_sale?: boolean
+  agent_profile?: boolean
+}
+
+export type SetupProfile = {
+  template?: { ref: string; version: string }
+  voice?: 'marin' | 'cedar' | 'coral' | 'alloy'
 }
 
 // No account: a first box, whose account is made when it is paid. An
@@ -73,6 +79,7 @@ export const startOrder = (
     account_name?: string
     agent_name?: string
     request_id: string
+    profile?: SetupProfile
   }
 ) => postJson<{ order_id: string }>(ordersPath(account), order)
 
@@ -104,13 +111,47 @@ export const resumeOrder = (order: string, account?: string) =>
     ordersPath(account) + '/' + encodeURIComponent(order) + '/session',
     {}
   )
+export const approveSetupReview = (
+  order: string,
+  account: string | undefined,
+  review: string
+) =>
+  postJson<{ ok: boolean }>(
+    ordersPath(account) + '/' + encodeURIComponent(order) + '/setup',
+    { review }
+  )
+
+type SetupReview = {
+  id: string
+  details: {
+    template: { ref: string; version: string }
+    files: string[]
+    actions: { id: string; kind: string; action: string }[]
+    plugins: {
+      pluginId: string
+      version?: string
+      ownerAction: string
+      riskWarning?: string
+      declaredCapabilities?: unknown
+      capabilityGrantsByPluginId?: unknown
+    }[]
+    skillWarnings: { ref?: string; path?: string; riskWarning: string }[]
+    capabilities?: { id: string; action: string; reason: string }[]
+    trustWarning?: string
+    scheduledJobs?: unknown
+  }
+}
 export function usePurchaseStatus(order: string, account?: string) {
   return useQuery({
     queryKey: ['purchase-status', order, account],
     queryFn: () =>
-      getJson<{ status: string; setup: string; account_id?: string | null }>(
-        ordersPath(account) + '/' + encodeURIComponent(order)
-      ),
+      getJson<{
+        status: string
+        setup: string
+        account_id?: string | null
+        setup_review?: SetupReview
+        setup_issue?: string
+      }>(ordersPath(account) + '/' + encodeURIComponent(order)),
     refetchInterval: 5000,
   })
 }

@@ -68,7 +68,7 @@ export function createConsoleClient(options: { baseUrl: string; clientId: string
   const fetchImpl = options.fetchImpl ?? fetch;
   return {
     async request(method, path, body) {
-      if (!/^\/api\/connector\/(tickets|wanted|report)(\/|\?|$)/.test(path)) throw new Error("The connector calls only its own console routes.");
+      if (!/^\/api\/connector\/(tickets|wanted|report|setup)(\/|\?|$)/.test(path)) throw new Error("The connector calls only its own console routes.");
       const url = new URL(path, base.origin);
       const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(options.signal ? [options.signal] : [])]);
       if (method !== "GET") options.assertInvocationCurrent?.();

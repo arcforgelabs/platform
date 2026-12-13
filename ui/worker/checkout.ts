@@ -1,5 +1,11 @@
 import Stripe from 'stripe'
 import { cancelWrite } from './cancel-feedback'
+import {
+  approveOrderSetup,
+  orderSetupStatus,
+  saveOrderSetup,
+  type OrderProfile,
+} from './connector/order-setup'
 import { creditEvent, meterOrder, type CreditsEnv } from './credits'
 import { consoleData, type DataEnv } from './data'
 import type { ConsoleDb } from './db'
@@ -8,6 +14,8 @@ import { reportPurchase, type ErrorsEnv } from './errors'
 // Optional until platform activation; missing bindings always fail closed.
 // The database bindings are in DataEnv (data.ts).
 export interface CheckoutEnv extends DataEnv {
+  ORDER_AGENT_SETUP_ENABLED?: string
+  CONNECTOR_ACCESS_AUD?: string
   PROVISIONING_QUEUE?: Queue<ProvisioningReference>
   CHECKOUT_LIMITER?: {
     limit(input: { key: string }): Promise<{ success: boolean }>
@@ -72,6 +80,7 @@ export type Offer = {
   // customer sees AI use as a percentage of the allowance).
   ai_allowance?: boolean
   cancel_anytime?: boolean
+  agent_profile?: boolean
   // false: the buy button would be refused (a live draft price and no
   // grant of the account covers it). The console shows it, not for sale.
   on_sale?: boolean
@@ -898,6 +907,7 @@ export type AccountOrderInput = {
   agentName: string
   previousDefaultAgentName?: string
   requestId: string
+  profile?: OrderProfile
 }
 
 // The public key is non-secret, but must be deliberately placed for this account.
@@ -933,8 +943,16 @@ export async function createAccountOrder(
   )
     reject(400, 'A purchase request ID is required')
   const scope = input.accountId || 'first'
+  const profileHash =
+    input.profile && (await hash(JSON.stringify(input.profile)))
   const selectionFor = (name: string) =>
-    JSON.stringify([scope, input.sku, name, input.accountName ?? null])
+    JSON.stringify([
+      scope,
+      input.sku,
+      name,
+      input.accountName ?? null,
+      ...(profileHash ? [profileHash] : []),
+    ])
   const selection = selectionFor(input.agentName)
   const matches = (saved: Order) =>
     saved.selection === selection ||
@@ -953,6 +971,8 @@ export async function createAccountOrder(
       reject(409, 'Purchase request already used for another selection')
     return { order_id: existing.id }
   }
+  if (input.profile && !orderProfileEnabled(env))
+    reject(503, 'Agent profiles are not available for new orders yet.')
   const product = catalogue(env).find((p) => p.sku === input.sku)
   if (!product) reject(400, 'Select an available product')
   const coupon = await admit(env, db, live, product!, input.accountId)
@@ -993,7 +1013,7 @@ export async function createAccountOrder(
     cancel_url:
       env.CHECKOUT_ORIGIN! + (input.accountId ? '/create-agent' : '/'),
   }
-  await db
+  const insert = db
     .prepare(
       'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING'
     )
@@ -1006,7 +1026,7 @@ export async function createAccountOrder(
       env.CHECKOUT_ORIGIN!,
       input.accountId,
       input.uid,
-      input.agentName,
+      input.profile ? 'OpenClaw' : input.agentName,
       input.accountId ? null : (input.accountName ?? null),
       coupon,
       JSON.stringify(params),
@@ -1014,7 +1034,9 @@ export async function createAccountOrder(
       selection,
       Number(live)
     )
-    .run()
+  if (input.profile)
+    await db.batch([insert, saveOrderSetup(db, id, input.profile, Date.now())])
+  else await insert.run()
   const saved = (await find())!
   if (!matches(saved))
     reject(409, 'Purchase request already used for another selection')
@@ -1093,24 +1115,40 @@ export async function resumeAccountOrder(
     reject(502, 'Provider presentation mismatch')
   return { state: 'hosted', url: session.url! }
 }
-async function setupStatus(db: ConsoleDb, orderId: string) {
+async function setupStatus(db: ConsoleDb, order: Order) {
   const row = await db
     .prepare('SELECT state FROM runner_orders WHERE order_id = ?')
-    .bind(orderId)
+    .bind(order.id)
     .first<{ state: string }>()
   return row?.state === 'built'
-    ? 'ready'
+    ? order.selection && JSON.parse(order.selection).length === 5
+      ? await orderSetupStatus(db, order.id)
+      : { setup: 'ready' }
     : row?.state === 'building'
-      ? 'in_progress'
+      ? { setup: 'in_progress' }
       : row?.state === 'halted'
-        ? 'stopped'
-        : 'pending'
+        ? { setup: 'stopped' }
+        : { setup: 'pending' }
+}
+
+export async function approveAccountOrderSetup(
+  env: CheckoutEnv,
+  order: string,
+  uid: string,
+  account: string | undefined,
+  review: unknown
+) {
+  const { db } = configured(env)
+  if (!(await approveOrderSetup(db, order, uid, account, review, Date.now())))
+    reject(409, 'This setup review is no longer available.')
+  return { ok: true }
 }
 
 export async function accountOrderStatus(
   env: CheckoutEnv,
   accountId: string,
-  orderId: string
+  orderId: string,
+  uid?: string
 ) {
   const { db, stripe, live } = configured(env)
   const order = await db
@@ -1118,9 +1156,10 @@ export async function accountOrderStatus(
     .bind(orderId, accountId)
     .first<Order>()
   if (!order) reject(404, 'Order not found')
+  const progress = await setupStatus(db, order!)
   return {
     ...(await status(order!, stripe, live)),
-    setup: await setupStatus(db, orderId),
+    ...(order!.created_by === uid ? progress : { setup: progress.setup }),
   }
 }
 
@@ -1142,7 +1181,7 @@ export async function firstBoxStatus(
     account_id: order!.account_id,
     // A safe route hint for old /?order= returns, not payment authority.
     purchase_account: order!.account_name ? null : order!.account_id,
-    setup: await setupStatus(db, orderId),
+    ...(await setupStatus(db, order!)),
   }
 }
 
@@ -1187,6 +1226,14 @@ export async function accountProducts(
     ...(p.summary ? { summary: p.summary } : {}),
     ...(p.router_budget_aud_month != null ? { ai_allowance: true } : {}),
     cancel_anytime: cancel,
+    ...(orderProfileEnabled(env) && { agent_profile: true }),
     on_sale: !live || p.price_state === 'locked' || granted.has(p.sku),
   }))
+}
+
+function orderProfileEnabled(env: CheckoutEnv) {
+  return (
+    env.ORDER_AGENT_SETUP_ENABLED === 'true' &&
+    Boolean(env.CONNECTOR_ACCESS_AUD)
+  )
 }

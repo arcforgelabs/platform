@@ -5,6 +5,7 @@
 import type { ConsoleDb } from '../db'
 import {
   CONTRACT_VERSION,
+  LEGACY_CONTRACT_VERSION,
   ownerOf,
   type FieldName,
   type Fields,
@@ -311,12 +312,11 @@ export async function keepReport(
     .run()
 }
 
-export function publicWanted(wanted: Wanted | null) {
-  return wanted
-    ? {
-        contract: CONTRACT_VERSION,
-        version: wanted.version,
-        fields: wanted.fields,
-      }
-    : { contract: CONTRACT_VERSION, version: 0, fields: {} }
+export function publicWanted(
+  wanted: Wanted | null,
+  contract = CONTRACT_VERSION
+) {
+  const fields = { ...wanted?.fields }
+  if (contract === LEGACY_CONTRACT_VERSION) delete fields['agent.voice']
+  return { contract, version: wanted?.version ?? 0, fields }
 }

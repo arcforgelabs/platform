@@ -1,4 +1,6 @@
 // Only non-secret admission identity is retained; payment state stays on the server.
+import type { SetupProfile } from '@/lib/accounts-api'
+
 export type PurchaseIntent = {
   selection: string
   request: string
@@ -40,6 +42,10 @@ export function readPurchaseSelection(account: string | undefined) {
       sku: typeof saved[1] === 'string' ? saved[1] : '',
       accountName: typeof saved[2] === 'string' ? saved[2] : '',
       agentName: typeof saved[3] === 'string' ? saved[3] : '',
+      profile:
+        saved[4] && typeof saved[4] === 'object'
+          ? (saved[4] as SetupProfile)
+          : undefined,
     }
   } catch {
     return null

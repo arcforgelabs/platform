@@ -3,10 +3,20 @@ import type { StripeEmbeddedCheckout } from '@stripe/stripe-js'
 import { loadStripe } from '@stripe/stripe-js/pure'
 import {
   AccountError,
+  approveSetupReview,
   resumeOrder,
   usePurchaseStatus,
 } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog'
 import { readPurchaseIntent } from './purchase-intent'
 
 // No Query cache, storage, URL or telemetry receives a client secret. The
@@ -34,6 +44,27 @@ export function Purchase({
   const [error, setError] = useState('')
   const [state, setState] = useState('loading')
   const [hosted, setHosted] = useState('')
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [approving, setApproving] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+  const review = status.data?.setup_review
+  async function approveReview() {
+    if (!review || approving) return
+    setApproving(true)
+    setReviewError('')
+    try {
+      await approveSetupReview(order, account, review.id)
+      setReviewOpen(false)
+      await refetch()
+    } catch {
+      setReviewError(
+        'Could not approve this review. Check for an updated review and try again.'
+      )
+      await refetch()
+    } finally {
+      setApproving(false)
+    }
+  }
   useEffect(() => {
     let disposed = false
     let page: StripeEmbeddedCheckout | undefined
@@ -99,9 +130,11 @@ export function Purchase({
       ? 'Setup ready.'
       : status.data?.setup === 'in_progress'
         ? 'Setup in progress.'
-        : status.data?.setup === 'stopped'
-          ? 'Setup stopped. Contact support with your order reference.'
-          : 'Setup pending.'
+        : status.data?.setup === 'review'
+          ? 'The template is ready to review.'
+          : status.data?.setup === 'stopped'
+            ? 'Setup stopped. Contact support with your order reference.'
+            : 'Setup pending.'
   return (
     <main id='content' className='mx-auto w-full max-w-4xl p-4 sm:p-8'>
       <h1 className='text-xl font-semibold'>Your agent order</h1>
@@ -115,6 +148,108 @@ export function Purchase({
       <p role='status'>
         {payment} {setup}
       </p>
+      {status.data?.setup_issue === 'partial' && (
+        <p>OpenClaw kept the agent and reported that it still needs setup.</p>
+      )}
+      {review && (
+        <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
+          <DialogTrigger asChild>
+            <Button type='button' variant='outline' className='mt-3'>
+              Review template
+            </Button>
+          </DialogTrigger>
+          <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-2xl'>
+            <DialogHeader>
+              <DialogTitle>Review before adding</DialogTitle>
+              <DialogDescription>
+                {review.details.template.ref} ·{' '}
+                {review.details.template.version}
+              </DialogDescription>
+            </DialogHeader>
+            {review.details.trustWarning && (
+              <p role='alert'>{review.details.trustWarning}</p>
+            )}
+            {review.details.files.length > 0 && (
+              <section>
+                <h2 className='font-semibold'>Workspace files</h2>
+                <ul className='text-sm'>
+                  {review.details.files.map((file) => (
+                    <li key={file}>{file}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            <section>
+              <h2 className='font-semibold'>Setup changes</h2>
+              <ul className='text-sm'>
+                {review.details.actions.map((change, index) => (
+                  <li key={index}>
+                    {change.id} · {change.action} · {change.kind}
+                  </li>
+                ))}
+              </ul>
+            </section>
+            {review.details.plugins.length > 0 && (
+              <section>
+                <h2 className='font-semibold'>Plugins and permissions</h2>
+                {review.details.plugins.map((plugin, index) => (
+                  <details key={index} open>
+                    <summary>
+                      {plugin.pluginId} · {plugin.ownerAction}
+                      {plugin.version && ` · ${plugin.version}`}
+                    </summary>
+                    {plugin.riskWarning && <p>{plugin.riskWarning}</p>}
+                    <pre className='text-xs break-all whitespace-pre-wrap'>
+                      {JSON.stringify(
+                        plugin.capabilityGrantsByPluginId ??
+                          plugin.declaredCapabilities,
+                        null,
+                        2
+                      )}
+                    </pre>
+                  </details>
+                ))}
+              </section>
+            )}
+            {review.details.skillWarnings.map((skill, index) => (
+              <p key={index}>
+                <strong>{skill.ref ?? skill.path}</strong> {skill.riskWarning}
+              </p>
+            ))}
+            {Boolean(review.details.capabilities?.length) && (
+              <section>
+                <h2 className='font-semibold'>Requested access</h2>
+                <ul className='text-sm'>
+                  {review.details.capabilities?.map((capability, index) => (
+                    <li key={index}>
+                      {capability.id} · {capability.action} ·{' '}
+                      {capability.reason}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {review.details.scheduledJobs != null && (
+              <details>
+                <summary>Scheduled jobs</summary>
+                <pre className='text-xs break-all whitespace-pre-wrap'>
+                  {JSON.stringify(review.details.scheduledJobs, null, 2)}
+                </pre>
+              </details>
+            )}
+            {reviewError && <p role='alert'>{reviewError}</p>}
+            <DialogFooter>
+              <Button
+                type='button'
+                disabled={approving}
+                onClick={() => void approveReview()}
+              >
+                {approving ? 'Approving…' : 'Approve and add agent'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {status.error && (
         <p role='alert'>
           Could not read payment status. Reload this order to check.
