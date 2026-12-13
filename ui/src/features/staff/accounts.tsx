@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { Building2, ChevronRight, Search, X } from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
-import { type Me, sendJson, useMe } from '@/lib/api'
+import { type Me, sendJson, useMe, WRITE_OUTCOME_UNKNOWN } from '@/lib/api'
 import {
   STEP_UP_NEEDED,
   HIGH_SIGN_IN_NEEDED,
@@ -148,6 +148,84 @@ export function AccountSearch() {
       )}
       {open && <AccountCard key={open} id={open} workspace />}
     </section>
+  )
+}
+
+export function CreateEmptyAccount() {
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const create = useMutation({
+    mutationFn: async (accountName: string) => {
+      const result = await sendJson<{
+        id: string
+        name: string
+        pending: boolean
+      }>('POST', '/api/accounts', { name: accountName })
+      if (!result?.id || !result.name || result.pending !== true)
+        throw new Error(WRITE_OUTCOME_UNKNOWN)
+      return result
+    },
+  })
+
+  if (create.data)
+    return (
+      <p role='status' className='rounded-xl border bg-card p-4 text-sm'>
+        <strong>{create.data.name}</strong> ({create.data.id}).{' '}
+        {create.data.name === name.trim().replace(/\s+/g, ' ')
+          ? 'Accept the Owner invitation in your email before requesting a computer.'
+          : 'An Owner invitation is already pending for this account. Resolve it before creating another account.'}
+      </p>
+    )
+
+  if (!open)
+    return (
+      <Button variant='outline' onClick={() => setOpen(true)}>
+        Create an account
+      </Button>
+    )
+
+  return (
+    <form
+      className='space-y-3 rounded-xl border bg-card p-4'
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!create.isPending && name.trim()) create.mutate(name.trim())
+      }}
+    >
+      <Label htmlFor='staff-new-account' className='text-base text-strong'>
+        Account name
+      </Label>
+      <Input
+        id='staff-new-account'
+        autoFocus
+        required
+        maxLength={60}
+        value={name}
+        disabled={create.isPending}
+        onChange={(event) => setName(event.target.value)}
+      />
+      <p className='text-sm text-muted-foreground'>
+        Create an empty account and send an Owner invitation to your email.
+      </p>
+      {create.error && <ActionError error={create.error.message} />}
+      <div className='flex gap-2'>
+        <Button type='submit' disabled={create.isPending || !name.trim()}>
+          {create.isPending ? 'Creating…' : 'Create account'}
+        </Button>
+        <Button
+          type='button'
+          variant='ghost'
+          disabled={create.isPending}
+          onClick={() => {
+            setOpen(false)
+            setName('')
+            create.reset()
+          }}
+        >
+          Cancel
+        </Button>
+      </div>
+    </form>
   )
 }
 

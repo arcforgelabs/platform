@@ -18,7 +18,7 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { EmptyState } from '@/components/empty-state'
 import { Page, QueryView } from '@/components/page'
-import { AccountSearch, ActionError } from './accounts'
+import { AccountSearch, ActionError, CreateEmptyAccount } from './accounts'
 import { BoxRequestForm, BoxRequestList } from './box-build-requests'
 import { SupportPeople } from './support'
 
@@ -44,6 +44,7 @@ export function StaffAccounts() {
   return (
     <Page title='Accounts' fluid>
       <div className='space-y-8'>
+        {admin && <CreateEmptyAccount />}
         <AccountSearch />
         {admin && <SupportPeople />}
       </div>
