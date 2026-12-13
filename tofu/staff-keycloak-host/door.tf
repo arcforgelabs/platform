@@ -18,7 +18,7 @@
 variable "door_until" {
   type        = string
   description = "UTC time (RFC 3339, e.g. 2026-11-03T04:00:00Z) when the door closes, or \"\" for closed."
-  default     = "2026-12-13T11:00:00Z"
+  default     = ""
 
   validation {
     condition     = var.door_until == "" || can(formatdate("YYYYMMDDhhmm", var.door_until))
