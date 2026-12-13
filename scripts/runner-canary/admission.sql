@@ -1,15 +1,14 @@
--- Apply to the approved pilot database as its dedicated schema owner.
+-- Install or upgrade the approved pilot database as its dedicated schema owner.
 -- Installation creates no grant, provider credential, or role assignment.
 BEGIN;
 
-CREATE SCHEMA runner_canary;
+CREATE SCHEMA IF NOT EXISTS runner_canary;
 REVOKE ALL ON SCHEMA runner_canary FROM PUBLIC;
 
-CREATE TABLE runner_canary.admission (
-    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+CREATE TABLE IF NOT EXISTS runner_canary.admission (
     grant_id uuid NOT NULL UNIQUE,
     account_id text NOT NULL CHECK (account_id ~ '^c[0-9a-hjkmnp-tv-z]{5}$'),
-    slot text NOT NULL CHECK (slot ~ '^b[0-9a-hjkmnp-tv-z]{5}$'),
+    slot text PRIMARY KEY CHECK (slot ~ '^b[0-9a-hjkmnp-tv-z]{5}$'),
     plan_sha256 text NOT NULL CHECK (plan_sha256 ~ '^[0-9a-f]{64}$'),
     staff_approval_sha256 text NOT NULL UNIQUE CHECK (staff_approval_sha256 ~ '^[0-9a-f]{64}$'),
     effect_id uuid NOT NULL UNIQUE,
@@ -26,6 +25,7 @@ CREATE TABLE runner_canary.admission (
     lease_until timestamptz,
     intent_generation bigint,
     create_exited boolean NOT NULL DEFAULT false CHECK (NOT create_exited OR intent_generation IS NOT NULL),
+    provider_receipt_id bigint UNIQUE CHECK (provider_receipt_id IS NULL OR (provider_receipt_id > 0 AND intent_generation IS NOT NULL)),
     provider_id bigint CHECK (provider_id > 0),
     state_lineage uuid,
     completion_generation bigint,
@@ -34,7 +34,42 @@ CREATE TABLE runner_canary.admission (
 );
 REVOKE ALL ON runner_canary.admission FROM PUBLIC;
 
-CREATE FUNCTION runner_canary.claim(p_grant uuid) RETURNS bigint
+LOCK TABLE runner_canary.admission IN ACCESS EXCLUSIVE MODE;
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT FROM pg_catalog.pg_attribute
+        WHERE attrelid = 'runner_canary.admission'::regclass
+          AND attname = 'singleton' AND NOT attisdropped
+    ) THEN
+        IF EXISTS (SELECT FROM runner_canary.admission WHERE intent_generation IS NOT NULL AND completion_generation IS NULL) THEN
+            RAISE EXCEPTION 'Resolve the existing canary create before upgrading its receipt storage';
+        END IF;
+        ALTER TABLE runner_canary.admission
+            DROP COLUMN singleton,
+            ADD PRIMARY KEY (slot),
+            ADD COLUMN provider_receipt_id bigint UNIQUE CHECK (provider_receipt_id IS NULL OR (provider_receipt_id > 0 AND intent_generation IS NOT NULL));
+        -- The old completion already checked provider and state IDs against each other.
+        UPDATE runner_canary.admission SET provider_receipt_id = provider_id
+        WHERE completion_generation IS NOT NULL;
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION runner_canary.require_fresh_admission() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN
+    IF NEW.generation <> 0 OR NEW.create_exited OR num_nonnulls(
+        NEW.holder, NEW.lease_until, NEW.intent_generation, NEW.provider_receipt_id,
+        NEW.provider_id, NEW.state_lineage, NEW.completion_generation
+    ) <> 0 THEN
+        RAISE EXCEPTION 'Canary admission cannot include an existing claim or receipt' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER fresh_admission
+BEFORE INSERT ON runner_canary.admission FOR EACH ROW
+EXECUTE FUNCTION runner_canary.require_fresh_admission();
+
+CREATE OR REPLACE FUNCTION runner_canary.claim(p_grant uuid) RETURNS bigint
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     UPDATE runner_canary.admission AS job
     SET holder = session_user, generation = generation + 1,
@@ -49,7 +84,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     RETURNING generation;
 $$;
 
-CREATE FUNCTION runner_canary.reserve_create(
+CREATE OR REPLACE FUNCTION runner_canary.reserve_create(
     p_grant uuid, p_runner name, p_generation bigint, p_account text, p_slot text,
     p_plan_sha256 text, p_effect uuid, p_monthly_cents integer,
     p_cap_cents integer, p_expires_at bigint, p_approval_sha256 text
@@ -74,7 +109,23 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT EXISTS (SELECT FROM reserved);
 $$;
 
-CREATE FUNCTION runner_canary.record_create_exit(
+CREATE OR REPLACE FUNCTION runner_canary.record_provider_receipt(
+    p_grant uuid, p_runner name, p_generation bigint, p_effect uuid, p_provider_id bigint
+) RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    WITH recorded AS (
+        UPDATE runner_canary.admission AS job
+        SET provider_receipt_id = p_provider_id
+        WHERE job.grant_id = p_grant AND session_user = writer
+          AND holder = p_runner AND p_runner = runner_a AND generation = p_generation
+          AND effect_id = p_effect AND intent_generation = p_generation AND NOT create_exited
+          AND p_provider_id > 0 AND (provider_receipt_id IS NULL OR provider_receipt_id = p_provider_id)
+        RETURNING 1
+    )
+    SELECT EXISTS (SELECT FROM recorded);
+$$;
+
+CREATE OR REPLACE FUNCTION runner_canary.record_create_exit(
     p_grant uuid, p_runner name, p_generation bigint, p_effect uuid
 ) RETURNS boolean
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -89,7 +140,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT EXISTS (SELECT FROM exited);
 $$;
 
-CREATE FUNCTION runner_canary.finish(
+CREATE OR REPLACE FUNCTION runner_canary.finish(
     p_grant uuid, p_runner name, p_generation bigint, p_effect uuid,
     p_provider_id bigint, p_state_provider_id bigint, p_state_lineage uuid
 ) RETURNS boolean
@@ -102,6 +153,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         WHERE job.grant_id = p_grant AND session_user = writer
           AND holder = p_runner AND generation = p_generation AND lease_until > clock_timestamp()
           AND effect_id = p_effect AND p_runner = runner_b AND create_exited
+          AND provider_receipt_id = p_provider_id
           AND p_provider_id = p_state_provider_id AND p_provider_id > 0
           AND p_state_lineage = expected_state_lineage AND completion_generation IS NULL
         RETURNING 1
@@ -109,7 +161,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT EXISTS (SELECT FROM completed);
 $$;
 
-CREATE FUNCTION runner_canary.can_reconcile(
+CREATE OR REPLACE FUNCTION runner_canary.can_reconcile(
     p_grant uuid, p_runner name, p_generation bigint, p_effect uuid
 ) RETURNS boolean
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$

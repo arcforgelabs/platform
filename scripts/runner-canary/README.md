@@ -6,14 +6,16 @@ defaults to GitHub. It can select Blacksmith or both providers. These jobs
 use fixtures, have read-only source access and do not request an identity
 token or provider credentials. Passing them establishes compute compatibility
 for the code exercised by the checks. Production admission remains separate.
-Non-draft changes to the workflow use GitHub-hosted compute only.
+Non-draft changes to the workflow or canary code use GitHub-hosted compute only.
 
-`admission.sql` creates an empty, private schema for the one-box Staff
-pilot. A reviewed deployment must provide the one grant, account, box slot,
+`admission.sql` installs or upgrades the private schema for Staff canaries.
+Each admitted job owns one globally unique box slot. A reviewed deployment
+must provide the grant, account, box slot,
 plan digest, quote, cost ceiling, effect ID, state lineage and time window.
 The two runner logins and separate writer login must be dedicated to this
 pilot. Give runners execute access to `claim` and give the writer execute
-access to `reserve_create`, `record_create_exit`, `can_reconcile` and `finish`. Keep all three off the admission
+access to `reserve_create`, `record_provider_receipt`, `record_create_exit`,
+`can_reconcile` and `finish`. Keep all three off the admission
 table. Only the writer has provider write access.
 
 1. A runner claims its turn using its database identity. The writer obtains
@@ -23,7 +25,9 @@ table. Only the writer has provider write access.
    against the admitted row. It commits `reserve_create` and receives an affirmative result before
    it can submit one provider create. An uncertain database or provider
    response keeps the permit spent. A new runner cannot spend it again.
-   After OpenTofu exits and the relay has drained, the writer records that
+   The relay commits the returned Linode ID in Postgres against the original
+   grant, effect and generation before dropping the reply. After OpenTofu
+   exits and the relay has drained, the writer records that
    generation's exit. Lease expiry alone cannot permit a takeover while
    the old apply is active. An interrupted writer or unconfirmed exit
    requires operator reconciliation before any further actions.
@@ -31,6 +35,20 @@ table. Only the writer has provider write access.
    Linode ID and OpenTofu state against the admitted lineage, then records
    completion under the current claim. Recovery can continue after the
    create approval expires. Further provider writes need separate approval.
+
+Apply an upgrade with the writer stopped. The migration refuses an existing
+unresolved create and preserves completed rows and existing function grants.
+The database owner grants the new `record_provider_receipt(uuid,name,bigint,uuid,bigint)`
+function only to the approved writer login. For a separately reviewed state repair,
+the owner can export `json_build_object('effect', effect_id, 'provider_id', provider_receipt_id)`
+from the exact admitted grant with a recorded provider ID. Keep that export private.
+The GitHub writer still needs verified workload identity and a way to recover an
+apply whose process exit was never recorded. This schema keeps that slot held.
+
+Grant the admitter `INSERT` only on the input columns in `admit.py`'s `INSERT`.
+Revoke any existing table-wide `INSERT` grant when switching to column grants.
+The insert trigger also rejects initial claim, intent, and receipt fields from
+legacy admitters that still have table-wide `INSERT` during upgrade.
 
 Run `test-admission.sql` only in a disposable PostgreSQL database after
 `admission.sql`. It uses synthetic logins and grant data. Production
@@ -183,7 +201,7 @@ their hosts.
    quote, cap, state scope and expiry. Include the deliberate reply drop.
 3. Use the existing attended hardware approval to bind that exact plan
    and cost to the named writer. A separate authorized operator verifies
-   the approval before populating the singleton admission row. The same
+   the approval before populating the admission row for that slot. The same
    verifier supplies the retained `staff-approval.json` through the writer's
    systemd credentials. Record the SHA-256 of its exact bytes in the row
    along with the approved cap and expiry in whole Unix seconds. The proof
