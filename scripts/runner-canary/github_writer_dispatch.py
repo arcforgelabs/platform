@@ -1,0 +1,167 @@
+"""Read and verify a pending hosted writer run before Staff custody is issued.
+
+Call bind_dispatch with the request and response from the same trusted dispatch
+call. GitHub's run readback does not attest its dispatch inputs. This module
+does not dispatch a run, approve it, or send credentials.
+"""
+
+from dataclasses import dataclass, asdict
+import re
+
+from github_plan import GRANT_ID, RUN_ID, SHA256, Refused
+from github_plan_role import ENVIRONMENT, REPOSITORY, RUNNERS
+
+
+WORKFLOW = "runner-canary-write.yml"
+WORKFLOW_PATH = f".github/workflows/{WORKFLOW}"
+DISPATCH_PATH = f"actions/workflows/{WORKFLOW}/dispatches"
+REPOSITORY_ID = 1409878220
+OWNER_ID = 283047083
+REVIEWER = ("Team", 17535378, "production-deployers")
+MAIN = "main"
+ENVIRONMENT_PATH = f"environments/{ENVIRONMENT}"
+SOURCE = re.compile(r"[0-9a-f]{40}")
+REVISION = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+OPERATIONS = ("create", "reconcile")
+
+
+@dataclass(frozen=True)
+class WriterInputs:
+    grant: str
+    plan_sha256: str
+    operation: str
+    compute: str
+
+    def __post_init__(self):
+        if (not matches(GRANT_ID, self.grant) or not matches(SHA256, self.plan_sha256)
+                or self.operation not in OPERATIONS or self.compute not in tuple(RUNNERS)):
+            raise Refused("invalid exact writer inputs")
+
+    def dispatch_body(self):
+        return {"ref": MAIN, "inputs": asdict(self)}
+
+
+@dataclass(frozen=True)
+class ProtectedEnvironment:
+    id: int
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class Dispatch:
+    run: int
+    source: str
+    inputs: WriterInputs
+    environment: ProtectedEnvironment
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def positive_int(value):
+    return type(value) is int and matches(RUN_ID, str(value))
+
+
+def require(condition, message):
+    if not condition:
+        raise Refused(message)
+
+
+def exact_reviewers(reviewers):
+    if not isinstance(reviewers, list) or len(reviewers) != 1:
+        return False
+    try:
+        entry = reviewers[0]
+        reviewer = entry["reviewer"]
+        return (entry["type"], reviewer["id"], reviewer["slug"]) == REVIEWER
+    except (KeyError, TypeError):
+        return False
+
+
+def protected_environment(get):
+    """Pin the protected environment before and after the trusted dispatch."""
+    try:
+        env = get(ENVIRONMENT_PATH)
+        require(env["name"] == ENVIRONMENT and positive_int(env["id"])
+                and matches(REVISION, env["updated_at"])
+                and env["can_admins_bypass"] is False, "writer environment is not protected")
+        require(env["deployment_branch_policy"] == {
+            "protected_branches": False, "custom_branch_policies": True,
+        }, "writer environment does not use an explicit branch policy")
+        rules = env["protection_rules"]
+        require(len(rules) == 2 and {rule["type"] for rule in rules} == {
+            "branch_policy", "required_reviewers",
+        }, "unexpected writer environment rules")
+        reviewer_rule = next(rule for rule in rules if rule["type"] == "required_reviewers")
+        require(exact_reviewers(reviewer_rule["reviewers"]), "writer environment has different reviewers")
+        branches = get(f"{ENVIRONMENT_PATH}/deployment-branch-policies?per_page=100")
+        require(branches["total_count"] == 1 and len(branches["branch_policies"]) == 1
+                and branches["branch_policies"][0]["name"] == MAIN
+                and branches["branch_policies"][0]["type"] == "branch",
+                "writer environment admits a different branch")
+        return ProtectedEnvironment(env["id"], env["updated_at"])
+    except (KeyError, TypeError, AttributeError):
+        raise Refused("incomplete writer environment evidence") from None
+
+
+def bind_dispatch(request, response, *, expected, source, environment):
+    """Bind reviewed terms to a response from POST DISPATCH_PATH on REPOSITORY."""
+    require(matches(SOURCE, source) and isinstance(environment, ProtectedEnvironment)
+            and positive_int(environment.id) and matches(REVISION, environment.updated_at),
+            "a reviewed source and protected environment are required")
+    require(isinstance(expected, WriterInputs) and request == expected.dispatch_body(),
+            "dispatch inputs differ from the reviewed writer terms")
+    try:
+        run = response["workflow_run_id"]
+        require(positive_int(run)
+                and response["run_url"] == f"https://api.github.com/repos/{REPOSITORY}/actions/runs/{run}"
+                and response["html_url"] == f"https://github.com/{REPOSITORY}/actions/runs/{run}",
+                "dispatch response does not identify an exact Platform run")
+    except (KeyError, TypeError):
+        raise Refused("trusted dispatch response lacks an exact run ID") from None
+    return Dispatch(run, source, expected, environment)
+
+
+def platform_repository(repository):
+    return (repository["id"], repository["full_name"], repository["owner"]["id"]) == (
+        REPOSITORY_ID, REPOSITORY, OWNER_ID,
+    )
+
+
+def verify_pending(dispatch, get):
+    """Verify the immutable dispatch terms against fresh GitHub readback.
+
+    `get` accepts repository-relative REST paths and returns authenticated,
+    decoded responses. Call again before issuing custody if Staff was asked
+    to approve between observations.
+    """
+    try:
+        require(positive_int(dispatch.run) and matches(SOURCE, dispatch.source),
+                "invalid trusted dispatch evidence")
+        path = f"actions/runs/{dispatch.run}"
+        workflow = get(f"actions/workflows/{WORKFLOW}")
+        require(workflow["path"] == WORKFLOW_PATH and workflow["state"] == "active"
+                and positive_int(workflow["id"]), "writer workflow is not the reviewed path")
+        run = get(path)
+        require(run["id"] == dispatch.run and run["workflow_id"] == workflow["id"]
+                and platform_repository(run["repository"]) and platform_repository(run["head_repository"])
+                and run["path"] == WORKFLOW_PATH and run["head_sha"] == dispatch.source
+                and run["head_branch"] == MAIN and run["event"] == "workflow_dispatch"
+                and type(run["run_attempt"]) is int and run["run_attempt"] == 1,
+                "pending run differs from the exact writer dispatch")
+        require(run["status"] == "waiting" and run["conclusion"] is None,
+                "writer run is not waiting for environment approval")
+        require(protected_environment(get) == dispatch.environment,
+                "writer environment changed after dispatch")
+        pending = get(f"{path}/pending_deployments")
+        require(isinstance(pending, list) and len(pending) == 1,
+                "exactly one pending writer approval is required")
+        gate = pending[0]
+        require(gate["environment"]["id"] == dispatch.environment.id
+                and gate["environment"]["name"] == ENVIRONMENT
+                and exact_reviewers(gate["reviewers"]),
+                "pending approval is for a different environment or reviewer")
+    except (KeyError, TypeError, AttributeError):
+        raise Refused("incomplete pending writer run evidence") from None
+    return dispatch
