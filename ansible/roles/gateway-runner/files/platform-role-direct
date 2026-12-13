@@ -95,8 +95,8 @@ ARCHIVE_CAPTURE_STOPS = (
      r"the state asset is not a folder inside the restore|the manifest does not name the source state folder",
      "archive-recovery-manifest-invalid"),
     (r"the backup omits or changes stopped workspace or other agent state", "archive-workspace-mismatch"),
-    (r"the recovery payload contains an unsupported file type|a durable SQLite database could not be compared",
-     "archive-recovery-payload-invalid"),
+    (r"the recovery payload contains an unsupported file type", "archive-recovery-file-type-unsupported"),
+    (r"a durable SQLite database could not be compared", "archive-recovery-sqlite-compare-failed"),
     (r"the archive has external state or a different service home|a recovery path is outside the archived state|"
      r"a recoverable agent path uses a link outside its archived state", "archive-external-state"),
     (r"the archive filesystem could not be synced", "archive-filesystem-sync-failed"),

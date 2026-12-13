@@ -1040,6 +1040,12 @@ class RoleSelfTests(unittest.TestCase):
                 ("[ERROR]: Task failed: Action failed: Lossless has an unsafe SQLite sidecar\n"
                  "TASK [openclaw-gateway : Require the verified archive receipt] *****",
                  "archive-knowledge-lossless-invalid"),
+                ("[ERROR]: Task failed: Action failed: the recovery payload contains an unsupported file type\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-recovery-file-type-unsupported"),
+                ("[ERROR]: Task failed: Action failed: a durable SQLite database could not be compared\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-recovery-sqlite-compare-failed"),
                 ("[ERROR]: Task failed: Action failed: the restore has 2 manifests, not 1\n"
                  "TASK [openclaw-gateway : Require the verified archive receipt] *****",
                  "archive-recovery-manifest-invalid"),
