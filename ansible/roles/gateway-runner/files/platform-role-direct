@@ -1,6 +1,9 @@
 #!/usr/bin/python3 -I
 """Attended gateway jobs through Samuel's native SSH session."""
 
+import base64
+from datetime import datetime, timezone
+import hashlib
 import ipaddress
 import json
 import os
@@ -149,6 +152,12 @@ GRAFANA_WRITE = "grafana-key-dates"
 GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
 REEF_WRITE = "reef-support-apply"
 REEF_CHECK = "reef-support-approval-check"
+ROBOFORGE_RECOVERY = "roboforge-recovery"
+ROBOFORGE_JOURNAL = "roboforge-drill-a7d43421"
+ROBOFORGE_NAMESPACE = "archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d"
+ROBOFORGE_POINT = "20261213T110540Z-a7d43421.tar.gz"
+ROBOFORGE_BUCKET = "c235hc-gw-backups"
+ROBOFORGE_TTL = 10800
 MODES = {
     "check": ("Rehearse gateway role", "role-check"),
     "tools": ("Update gateway tools only", "tools-run"),
@@ -159,6 +168,7 @@ MODES = {
     "console-d1-0041": ("Apply Console D1 migrations through 0041", "console-d1-0041"),
     "console-d1-0041-reconcile": ("Read back Console D1 migrations through 0041", "console-d1-0041-reconcile"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
+    ROBOFORGE_RECOVERY: ("Approve the Robo Forge backup drill", ROBOFORGE_RECOVERY),
 }
 
 
@@ -166,13 +176,17 @@ def parse_request(argv):
     if (len(argv) == 2 and (argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status") or SHA.fullmatch(argv[0]))
             and JOURNAL.fullmatch(argv[1])):
         return argv[0], argv[1], None
-    if len(argv) == 3 and argv[0] in MODES and SHA.fullmatch(argv[1]) and JOURNAL.fullmatch(argv[2]):
+    if (len(argv) == 3 and argv[0] in MODES and argv[0] != ROBOFORGE_RECOVERY
+            and SHA.fullmatch(argv[1]) and JOURNAL.fullmatch(argv[2])):
         return argv[1], argv[2], None
     if (len(argv) == 4 and argv[0] == "recover" and SHA.fullmatch(argv[1])
             and JOURNAL.fullmatch(argv[2]) and JOURNAL.fullmatch(argv[3])):
         return argv[1], argv[3], argv[2]
     if (len(argv) == 4 and argv[0] in (REEF_WRITE, REEF_CHECK) and SHA.fullmatch(argv[1])
             and JOURNAL.fullmatch(argv[2]) and PLAN_SHA.fullmatch(argv[3])):
+        return argv[1], argv[2], None
+    if (len(argv) == 4 and argv[0] == ROBOFORGE_RECOVERY and SHA.fullmatch(argv[1])
+            and argv[2] == ROBOFORGE_JOURNAL and PLAN_SHA.fullmatch(argv[3])):
         return argv[1], argv[2], None
     raise ValueError("invalid fixed direct role argv")
 
@@ -349,6 +363,8 @@ class Approval:
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041")) else ACCOUNT
         if self.mode == SURE_ACTIVATE:
             self.account = SURE_ACCOUNT
+        if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
+            self.account = "samuel-direct-roboforge"
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
@@ -388,7 +404,10 @@ class Approval:
         latest = next((entry for entry in reversed(entries)
                        if entry.get("event") == "start" and entry.get("operation") != GRAFANA_WRITE), None)
         ended = {entry.get("job") for entry in entries if entry.get("event") == "end"}
-        if any(entry.get("journal") == self.journal for entry in entries):
+        used = [entry for entry in entries if entry.get("journal") == self.journal]
+        failed = {entry["job"] for entry in used if entry["event"] == "end" and entry.get("result") == "no-handoff"}
+        retryable = self.mode == ROBOFORGE_RECOVERY and all(entry["job"] in failed for entry in used)
+        if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
         if self.recovery_of is not None:
@@ -438,6 +457,9 @@ class Approval:
                     raise ValueError("Sure approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.mode == ROBOFORGE_RECOVERY:
+                    print(f"Backup {ROBOFORGE_BUCKET}/{ROBOFORGE_NAMESPACE}/{ROBOFORGE_POINT}\n"
+                          f"Ubuntu recipient certificate SHA-256 {self.argv[3]}", file=terminal)
                 if self.recovery_of is not None:
                     print(f"Recovery of unresolved journal {self.recovery_of}\nPrior commit {self.prior_sha}", file=terminal)
                 if self.retry_of is not None:
@@ -463,7 +485,10 @@ class Approval:
         if self.mode is not None:
             who["operation"] = self.mode
         _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
-        journals.journal_append(self.account, {"event": "start", "command": wire + " " + sha, **who}, durable=True)
+        command = f"{wire} {sha}"
+        if self.mode == ROBOFORGE_RECOVERY:
+            command += " " + self.argv[3]
+        journals.journal_append(self.account, {"event": "start", "command": command, **who}, durable=True)
         self.approved = (journals, who)
 
     def migration_reconciliation(self):
@@ -506,16 +531,27 @@ class Approval:
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
+        if self.journal == ROBOFORGE_JOURNAL:
+            for entry in entries:
+                if entry.get("sealed_config") and entry["expires_at"] > time.time():
+                    print(json.dumps({"journal": self.journal, "sealed_config": entry["sealed_config"]}))
+                    return 0
         print(json.dumps(status))
         return 0 if entries else 1
 
-    def finish(self, result):
+    def finish(self, result, recovery_receipt=None):
         if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode == SURE_ACTIVATE):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
             if result != 0 and self.mode == SURE_ACTIVATE:
                 state = "activation-incomplete"
-            journals.journal_append(self.account, {"event": "end", "exit": result, "result": state, **who}, durable=True)
+            if result != 0 and self.mode == ROBOFORGE_RECOVERY:
+                state = "no-handoff"
+            entry = {"event": "end", "exit": result, "result": state, **who}
+            if recovery_receipt is not None:
+                sealed, expires = recovery_receipt
+                entry.update(sealed_config=sealed, expires_at=expires)
+            journals.journal_append(self.account, entry, durable=True)
 
 
 def reef_support(approval, launcher):
@@ -613,6 +649,114 @@ def reef_support(approval, launcher):
             job.close()
 
 
+def roboforge_read_config(mint, customer):
+    """Use a short-lived bucket reader as parent of an exact-object R2 session."""
+    phrase = customer.customer_backup("c235hc", initialize=False)["backup_passphrase"]
+    minter = mint.Api(mint.minter_from_openbao(), owner="user")
+    parent_id = None
+    ready = False
+    try:
+        groups = minter.request("GET", "user/tokens/permission_groups")["result"]
+        token = mint.token_body(
+            ROBOFORGE_JOURNAL, groups, ["Workers R2 Storage Bucket Item Read"], [ROBOFORGE_BUCKET],
+            [], mint.parse_ttl("4h", datetime.now(timezone.utc)), mint.ACCOUNT_ID, any_ip=True,
+        )
+        parent = minter.request("POST", "user/tokens", token)["result"]
+        if not re.fullmatch(r"[0-9a-f]{32}", parent["id"]):
+            raise ValueError("the R2 parent token identity is invalid")
+        parent_id = parent["id"]
+        api = mint.Api(parent["value"], owner="user")
+        try:
+            access = api.request("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
+                "bucket": ROBOFORGE_BUCKET,
+                "parentAccessKeyId": parent_id,
+                "ttlSeconds": ROBOFORGE_TTL,
+                "permission": "object-read-only",
+                "objects": ["openclaw/openclaw-storage.json",
+                            f"openclaw/backups/{ROBOFORGE_NAMESPACE}/{ROBOFORGE_POINT}"],
+            })["result"]
+        finally:
+            api.close()
+        settings = {key: access[key] for key in ("accessKeyId", "secretAccessKey", "sessionToken")}
+        if any(not isinstance(value, str) or not value for value in settings.values()):
+            raise ValueError("R2 did not issue temporary read credentials")
+        ready = True
+    finally:
+        try:
+            if parent_id and not ready:
+                minter.request("DELETE", f"user/tokens/{parent_id}")
+        finally:
+            minter.close()
+    return {"storage": {"locations": {"offsite": {
+        "provider": "r2",
+        "settings": dict(settings, accountId=mint.ACCOUNT_ID, bucket=ROBOFORGE_BUCKET, prefix="openclaw"),
+        "encryption": {"passphrase": phrase},
+    }}}}
+
+
+def seal_recovery_config(recipient, config):
+    result = subprocess.run(
+        ["/usr/bin/openssl", "cms", "-encrypt", "-aes-256-gcm", "-binary", "-outform", "DER",
+         "-recip", str(recipient)],
+        input=json.dumps(config).encode(), capture_output=True, check=False, timeout=15,
+    )
+    if result.returncode or not result.stdout:
+        raise ValueError("the Ubuntu recipient certificate could not encrypt the recovery config")
+    return base64.b64encode(result.stdout).decode("ascii")
+
+
+def roboforge_recovery(approval, launcher):
+    role, shelf = approval.role, approval.shelf
+    tools = {
+        launcher: "ansible/roles/gateway-runner/files/platform-role-direct",
+        shelf / "sbin/platform-ordinary-provider": "ansible/roles/gateway-runner/files/platform-ordinary-provider",
+        shelf / "sbin/platform-customer-gateway": "ansible/roles/gateway-runner/files/platform-customer-gateway",
+        shelf / "sbin/mint-token": "scripts/cloudflare/mint-token",
+    }
+    github = approval.load("roboforge_github", shelf / "libexec/platform-runner/platform-github-token")
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("unexpected Robo Forge source repository")
+    token = github.installation_token({"contents": "read"})
+    role.resolve(github.github, repo, token, approval.sha, trains=False)
+    role.ci_gate_passed(repo, approval.sha)
+    snapshot = Path(role.installed_source().snapshot(approval.sha))
+    for live, relative in tools.items():
+        if approval.trusted(live).read_bytes() != approval.trusted(snapshot / relative).read_bytes():
+            raise ValueError("installed Robo Forge recovery tool differs from the reviewed source")
+
+    certificate = base64.b64decode(sys.stdin.buffer.readline(8192).strip(), validate=True)
+    if not certificate or hashlib.sha256(certificate).hexdigest() != approval.argv[3]:
+        raise ValueError("the Ubuntu recipient certificate differs from the requested certificate")
+    mint = approval.load("roboforge_mint", shelf / "sbin/mint-token")
+    customer = approval.load("roboforge_customer", shelf / "sbin/platform-customer-gateway")
+    with tempfile.TemporaryDirectory(prefix="roboforge-recipient-", dir="/run") as scratch:
+        recipient = Path(scratch) / "recipient.pem"
+        converted = subprocess.run(
+            ["/usr/bin/openssl", "x509", "-inform", "DER", "-out", str(recipient)],
+            input=certificate, capture_output=True, check=False, timeout=15,
+        )
+        if converted.returncode:
+            raise ValueError("the Ubuntu recipient certificate is invalid")
+        seal_recovery_config(recipient, {})
+        lock = role.host_lock(ROBOFORGE_JOURNAL)
+        try:
+            approval.qualify(github.github, repo, token)
+            approval.authorize(TARGET, approval.sha)
+            try:
+                expires = int(time.time()) + ROBOFORGE_TTL
+                sealed = seal_recovery_config(recipient, roboforge_read_config(mint, customer))
+            except (SystemExit, KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+                approval.rehearsal_finished = True
+                approval.finish(1)
+                raise ValueError("the one-time recovery input could not be prepared") from None
+            approval.finish(0, recovery_receipt=(sealed, expires))
+            print(json.dumps({"journal": ROBOFORGE_JOURNAL, "sealed_config": sealed}))
+        finally:
+            os.close(lock)
+    return 0
+
+
 def main(argv):
     if os.geteuid() != 0 or argv[:1] == [SURE_ACTIVATE]:
         return 2
@@ -637,6 +781,8 @@ def main(argv):
     approval.prepare()
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
+    if argv[0] == ROBOFORGE_RECOVERY:
+        return roboforge_recovery(approval, launcher)
     if approval.account == ARCHIVE_ACCOUNT:
         console = approval.load("direct_console", shelf / "sbin/platform-console")
         return console.main(["migrate", sha], direct=approval)

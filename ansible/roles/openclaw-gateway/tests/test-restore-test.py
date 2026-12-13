@@ -424,6 +424,29 @@ class ArchiveCaptureAndStageTests(Fixture):
         self.assertFalse(rt.worktree_payload_path(self.source, self.NAMESPACE).exists())
         self.assertFalse((self.source.parent / ".arcforge" / (self.NAMESPACE + ".json")).exists())
 
+    def test_drills_all_three_components_without_the_source_server(self):
+        (self.worktrees / "notes").write_text("must survive the restore")
+        self.capture()
+        shutil.rmtree(self.source)
+        shutil.rmtree(self.worktrees)
+        self.service_calls.clear()
+        args = ["--namespace", self.NAMESPACE, "--point", self.POINT, "--inspect-only", "--inspect-worktrees"]
+        out = []
+        with mock.patch("builtins.print", lambda line: out.append(json.loads(line))):
+            self.assertEqual(rt.main(args), 0)
+            self.assertEqual(self.calls()[-1], f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}")
+            (rt.Path(self.seen) / rt.worktree_payload_path(self.source, self.NAMESPACE).name).unlink()
+            self.assertEqual(rt.main(args), 1)
+        self.assertEqual(out[0]["point"], self.POINT)
+        self.assertEqual(out[0]["knowledge_stores"], 1)
+        self.assertEqual(out[0]["lossless"]["files"], 1)
+        self.assertEqual(out[0]["worktree_entries"], 1)
+        self.assertEqual(out[1]["reason"], "the offsite copy is missing the worktree payload")
+        self.assertEqual(self.service_calls, [])
+        self.assertFalse(self.source.exists())
+        self.assertFalse(self.worktrees.exists())
+        self.assertFalse(any("drill-" in name or ".openclaw-inspect-" in name for name in os.listdir(self.home)))
+
     def test_worktree_restore_retries_a_partial_promotion_from_the_same_point(self):
         (self.worktrees / "one").write_text("first")
         (self.worktrees / "two").write_text("second")

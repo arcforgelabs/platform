@@ -166,6 +166,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         expected_forms = ((digest + "|status|archive-migrate-status|console-d1-0041-status", journal),
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-0041(?:-reconcile)?", digest, journal),
                           ("reef-support-apply|reef-support-approval-check", digest, journal, r"[0-9a-f]{64}"),
+                          ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),
                           ("recover", digest, journal, journal))
         if fergus or replacement or org_actions or not any(
                 len(argv) == len(form) and all(re.fullmatch(pattern, arg) for pattern, arg in zip(form, argv))
