@@ -74,7 +74,7 @@ class Fake:
                 "spec": {"title": rule["title"], "labels": copy.deepcopy(rule["labels"]),
                          "annotations": copy.deepcopy(rule["annotations"]), **self.extra_spec}}
 
-    def require_version_guard(self, uid, version):
+    def require_version_guard(self, uid, version, *, recovery=False):
         self.probes.append((uid, version))
         if self.fail == "unguarded":
             raise m.Refused("Grafana did not demonstrate resource-version enforcement")
@@ -192,6 +192,69 @@ class Repair(unittest.TestCase):
                 self.assertEqual(self.run_repair(), 1)
                 self.assertEqual(self.api.probes, [("past", "7")])
                 self.assertEqual(self.api.writes, [])
+
+    def test_known_prewrite_probe_can_recover_once_with_a_new_source(self):
+        with patch.object(m, "WORK", self.temp.name):
+            self.api.fail = "unguarded"
+            with self.assertRaises(m.Refused):
+                m.repair(self.api, self.path, m.FIRST_PROBE_SOURCE, warning_receipt=self.prior)
+            initial = Path(self.path).read_bytes()
+            self.assertEqual(m.receipt_target(SHA, reconcile=True), (self.path, None))
+            with self.assertRaisesRegex(m.Refused, "retained"):
+                m.check_write_admission(m.FIRST_PROBE_SOURCE, direct=True)
+            recovered, probe = m.receipt_target(SHA)
+            self.assertEqual(Path(recovered).name, m.RECOVERY_RECEIPT)
+            with self.assertRaisesRegex(m.Refused, "direct Staff Keycloak"):
+                m.check_write_admission(SHA, direct=False)
+            m.check_write_admission(SHA, direct=True)
+            self.api.fail = None
+            self.assertEqual(m.repair(self.api, recovered, SHA, warning_receipt=self.prior, first_probe=probe), 0)
+            self.assertEqual(Path(self.path).read_bytes(), initial)
+            self.assertEqual(json.loads(Path(recovered).read_text())["first_probe_source"], m.FIRST_PROBE_SOURCE)
+            self.assertEqual(m.receipt_target(SHA, reconcile=True), (recovered, None))
+            with self.assertRaisesRegex(m.Refused, "retained"):
+                m.check_write_admission(SHA, direct=True)
+            self.assertEqual(m.repair(self.api, recovered, SHA, True, warning_receipt=self.prior), 0)
+            self.assertEqual(self.api.writes, [("past", "7")])
+
+    def test_unknown_or_write_attempted_receipts_block_recovery(self):
+        with patch.object(m, "WORK", self.temp.name):
+            with self.assertRaisesRegex(m.Refused, "original #2295 version probe receipt"):
+                m.check_write_admission(SHA, direct=True)
+            for source, phase in ((SHA, "version-probe"), (m.FIRST_PROBE_SOURCE, "write-attempted"),
+                                  (m.FIRST_PROBE_SOURCE, "verified")):
+                with self.subTest(source=source, phase=phase):
+                    m.save(self.path, {"source": source, "phase": phase})
+                    with self.assertRaisesRegex(m.Refused, "retained"):
+                        m.check_write_admission("c" * 40, direct=True)
+
+    def test_matching_external_edit_does_not_rewrite_a_probe_receipt(self):
+        self.api.fail = "unguarded"
+        with self.assertRaises(m.Refused):
+            self.run_repair()
+        initial = Path(self.path).read_bytes()
+        self.api.group["rules"][1]["labels"]["severity"] = m.EXPIRY_SEVERITY
+        with self.assertRaisesRegex(m.Refused, "drifted after the version probe"):
+            self.run_repair(reconcile=True)
+        self.assertEqual(Path(self.path).read_bytes(), initial)
+        self.assertEqual(self.api.writes, [])
+
+    def test_changed_rule_and_a_second_probe_failure_block_recovery(self):
+        with patch.object(m, "WORK", self.temp.name):
+            self.api.fail = "unguarded"
+            with self.assertRaises(m.Refused):
+                m.repair(self.api, self.path, m.FIRST_PROBE_SOURCE, warning_receipt=self.prior)
+            recovered, probe = m.receipt_target(SHA)
+            self.api.extra_spec = {"keptModelField": "changed"}
+            with self.assertRaisesRegex(m.Refused, "differ from the retained version probe"):
+                m.repair(self.api, recovered, SHA, warning_receipt=self.prior, first_probe=probe)
+            self.assertFalse(Path(recovered).exists())
+            self.api.extra_spec = {}
+            with self.assertRaisesRegex(m.Refused, "resource-version enforcement"):
+                m.repair(self.api, recovered, SHA, warning_receipt=self.prior, first_probe=probe)
+            with self.assertRaisesRegex(m.Refused, "retained"):
+                m.check_write_admission("c" * 40, direct=True)
+            self.assertEqual(self.api.writes, [])
 
     def test_version_conflict_leaves_the_other_edit_and_never_repeats_patch(self):
         self.api.fail = "conflict"
@@ -360,7 +423,44 @@ class APIBoundary(unittest.TestCase):
         api.expiry_target = m.VERSIONED_RULE + "past"
         with patch.object(api, "request") as request:
             api.require_version_guard("past", "1")
-        request.assert_called_once_with(api.expiry_target, version="9223372036854775807", check_conflict=True)
+        request.assert_called_once_with(api.expiry_target, version="9223372036854775807",
+                                        observed_version="1", recovery_probe=False)
+
+    def test_grafana_sql_conflict_is_bound_to_the_target_and_both_versions(self):
+        api = m.API("test")
+        api.expiry_target = m.VERSIONED_RULE + "fg2nds93p0268f"
+        message = ('Operation cannot be fulfilled on alertrules.rules.alerting.grafana.app "fg2nds93p0268f": '
+                   "version conflict while updating a record in the database with optimistic locking: "
+                   "alert rule UID fg2nds93p0268f version 9223372036854775807 does not match 15")
+        verified = {"kind": "Status", "reason": "Conflict", "code": 409, "status": "Failure",
+                    "details": {"group": "rules.alerting.grafana.app", "kind": "alertrules", "name": "fg2nds93p0268f"},
+                    "message": message}
+        generic = {**verified, "message": (
+            'Operation cannot be fulfilled on alertrules.rules.alerting.grafana.app "fg2nds93p0268f": '
+            "the object has been modified; please apply your changes to the latest version and try again"
+        )}
+        for code, body, accepted in (
+            (409, verified, True),
+            (409, generic, False),
+            (200, verified, False),
+            (409, {**verified, "message": message.replace("does not match 15", "does not match 16")}, False),
+            (409, {**verified, "message": message.replace("9223372036854775807", "9223372036854775806")}, False),
+            (409, {**verified, "details": {**verified["details"], "name": "other"}}, False),
+            (409, {**verified, "message": message.split(": ", 1)[0] + ": wrong provenance"}, False),
+        ):
+            calls = []
+            connection = types.SimpleNamespace(request=lambda *a, **kw: calls.append((a, kw)), close=lambda: None,
+                getresponse=lambda: types.SimpleNamespace(status=code, read=lambda n: json.dumps(body).encode()))
+            with self.subTest(code=code, body=body), patch.object(m.http.client, "HTTPSConnection", return_value=connection):
+                if accepted:
+                    api.require_version_guard("fg2nds93p0268f", "15", recovery=True)
+                else:
+                    with self.assertRaisesRegex(m.Refused, "resource-version enforcement"):
+                        api.require_version_guard("fg2nds93p0268f", "15", recovery=True)
+                self.assertEqual(len(calls), 1)
+                args, kwargs = calls[0]
+                self.assertEqual(args, ("PATCH", api.expiry_target + "?dryRun=All"))
+                self.assertEqual(json.loads(kwargs["body"]), {"metadata": {"resourceVersion": "9223372036854775807"}})
 
     def test_transport_refuses_unqualified_version_conflicts(self):
         api = m.API("test")
@@ -398,10 +498,10 @@ class Custody(unittest.TestCase):
                 patch.object(m.os, "fsync", side_effect=sync), \
                 patch.object(m, "check_source"), patch.object(m, "credential", return_value="test"), \
                 patch.object(m, "repair", side_effect=lambda *a, **kw: events.append("repair") or 0):
-            self.assertEqual(m.run(None, "unused", "unused", ["grafana-key-dates", SHA]), 0)
+            self.assertEqual(m.run(None, "unused", "unused", ["grafana-key-dates-reconcile", SHA]), 0)
             self.assertEqual(events, [parent + "/latch", parent, "repair"])
             events.clear()
-            self.assertEqual(m.run(None, "unused", "unused", ["grafana-key-dates", SHA]), 0)
+            self.assertEqual(m.run(None, "unused", "unused", ["grafana-key-dates-reconcile", SHA]), 0)
             self.assertEqual(events, [parent + "/latch", parent, "repair"])
 
     def test_switched_credentials_never_fall_back(self):
@@ -433,7 +533,7 @@ class Admission(unittest.TestCase):
                 events.append(("lock", name, kw.get("shared", False)))
                 return 123
             source = types.SimpleNamespace(snapshot=lambda sha: events.append("snapshot") or folder)
-            module = types.SimpleNamespace(WORK=folder, EXPIRY_RECEIPT=m.EXPIRY_RECEIPT,
+            module = types.SimpleNamespace(check_write_admission=m.check_write_admission,
                 check_source=lambda *a: events.append("source-bytes"),
                 run=lambda *a: events.append("effect") or 0)
             github = types.SimpleNamespace(github=None, installation_token=lambda *a: "private")
@@ -447,15 +547,14 @@ class Admission(unittest.TestCase):
                     patch.object(ra.importlib.util, "spec_from_loader"), \
                     patch.object(ra.importlib.util, "module_from_spec", return_value=rs), \
                     patch.object(ra, "installed_provider_source", return_value=source), \
-                    patch.object(ra.os, "geteuid", return_value=0), patch.object(ra.os, "close"):
-                self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA]), 0)
-                self.assertLess(events.index("source-bytes"), events.index("hardware"))
-                self.assertLess(events.index("hardware"), events.index("effect"))
-                self.assertEqual(events[:2], [("lock", "grafana", False), ("lock", "gateway-role", True)])
-                events.clear()
-                rs.require_owner_go = lambda *a: (_ for _ in ()).throw(ValueError("denied"))
+                    patch.object(ra.os, "geteuid", return_value=0), patch.object(ra.os, "close"), \
+                    patch.object(m, "WORK", folder), \
+                    patch.object(m, "trusted", side_effect=lambda p, **kw: Path(p).stat()):
                 self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA]), 1)
+                self.assertIn("source-bytes", events)
+                self.assertNotIn("hardware", events)
                 self.assertNotIn("effect", events)
+                self.assertEqual(events[:2], [("lock", "grafana", False), ("lock", "gateway-role", True)])
                 events.clear()
                 self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates-reconcile", SHA]), 0)
                 self.assertNotIn("hardware", events)
@@ -464,6 +563,7 @@ class Admission(unittest.TestCase):
                 direct = types.SimpleNamespace(mode="grafana-key-dates", sha=SHA,
                     qualify=lambda *a: events.append("journal"),
                     authorize=lambda *a: events.append(("direct", a)))
+                m.save(Path(folder) / m.EXPIRY_RECEIPT, {"source": m.FIRST_PROBE_SOURCE, "phase": "version-probe"})
                 self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA], direct=direct), 0)
                 self.assertEqual(events[-5:], ["floor", ("ci", ("arcforgelabs/platform", SHA)), "journal",
                                               ("direct", ("prod-forge-gateway", SHA)), "effect"])
@@ -476,7 +576,7 @@ class Admission(unittest.TestCase):
                 self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA], direct=direct), 1)
                 self.assertNotIn("effect", events)
                 events.clear()
-                (Path(folder) / m.EXPIRY_RECEIPT).touch()
+                (Path(folder) / m.RECOVERY_RECEIPT).touch()
                 self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA], direct=direct), 1)
                 self.assertNotIn("journal", events)
                 self.assertNotIn("effect", events)
