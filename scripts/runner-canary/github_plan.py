@@ -51,7 +51,7 @@ def metadata(opener, url, stage, **kwargs):
         raise Refused(f"{stage} returned invalid metadata") from error
 
 
-def oidc_url(raw):
+def oidc_url(raw, audience=AUDIENCE):
     parsed = urlsplit(raw)
     host = parsed.hostname or ""
     if (
@@ -60,7 +60,7 @@ def oidc_url(raw):
         or "audience" in parse_qs(parsed.query, keep_blank_values=True)
     ):
         raise Refused("GitHub identity endpoint refused")
-    query = "&".join(filter(None, (parsed.query, urlencode({"audience": AUDIENCE}))))
+    query = "&".join(filter(None, (parsed.query, urlencode({"audience": audience}))))
     return urlunsplit(parsed._replace(query=query))
 
 

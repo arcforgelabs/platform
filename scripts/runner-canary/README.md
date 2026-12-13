@@ -56,6 +56,59 @@ within ten minutes and a URL that expires no later. Remove the pointer, role
 and policy after the job. Keep the plan and its URLs out of workflow artifacts,
 run inputs and logs. A rerun needs a fresh dispatch and pointer.
 
+## Hosted create and recovery
+
+The hosted entry point uses the protected `runner-canary-production`
+environment. It has a separate workflow identity and OpenBao audience from
+the plan reader. GitHub is the default compute. Blacksmith can host a
+separate dispatch. The writer workflow has a source hold. Leave it in
+place until the attended Staff approval and database admission tools can
+bind an exact request to `github-actions:arcforgelabs/platform`.
+The existing tools bind to an enrolled Linux host name and cannot issue
+that approval yet.
+
+The OpenBao role renderer accepts `--operation create|reconcile` for this
+workflow. Its role name is `writer-<operation>-<run-id>`. Its only data
+path is `runner-canary/github-writes/<operation>/<run-id>`.
+The read-plan workflow cannot read either write path. Use a dedicated
+Tailscale federated identity pinned to the write workflow and otherwise
+bounded to the same runner-only tag. Set
+`RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID`,
+`RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE`, and the expected PlanetScale
+host `RUNNER_CANARY_JOBS_HOST` on the protected environment.
+
+Before lifting the source hold, review and qualify the independent per-run
+custody issuer. A GitHub job can request its identity token at job scope.
+The issuer must verify the actual run, operation, exact admitted grant,
+Staff receipt and requested plan digest before releasing provider or
+database credentials. Application checks after credential retrieval are
+additional safeguards. Provision a short-lived create credential only for
+one exact Runner A run. A Runner B record has separate read-only provider
+credentials, plus the scoped database connection that can reconcile. No
+write credentials belong in its record. Verify provider-side scopes and
+lifetimes, and remove the exact run's path, JWT role and policy when done.
+
+The intended issuer is an attended, trusted workstation. It checks the
+pending GitHub run and the saved plan, asks Staff Keycloak for the
+native YubiKey approval, and inserts the approved row using the
+insert-only database login. An authorized OpenBao operator then
+installs the exact run's role and publishes its custody record with
+KV check-and-set zero. Use provider credentials that expire or can be
+revoked at the provider. Removing an OpenBao record does not invalidate
+credentials a runner already received.
+
+The custody record pins the run and runtime commit, the operation and
+expiry, the original Staff proof bytes, and the private plan receipt.
+For create, it also names the exact presigned R2 object. The saved-plan
+source can remain an ancestor of the runtime commit when main moves.
+The writer reconstructs that exact source and checks the approved backend
+and configuration digests. PostgreSQL checks the Staff deadline again
+at reservation. A Runner A apply keeps the deliberate one-time reply
+drop and durable provider receipt. A hard process loss before exit
+recording holds the job for reconciliation. A new run cannot repeat
+its create. Runner B finishes only after the provider result and the
+isolated OpenTofu state agree.
+
 `admission.sql` installs or upgrades the private schema for Staff canaries.
 Each admitted job owns one globally unique box slot. A reviewed deployment
 must provide the grant, account, box slot,

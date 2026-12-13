@@ -1,0 +1,80 @@
+name: Run one approved customer canary step
+
+on:
+  workflow_dispatch:
+    inputs:
+      grant:
+        description: Exact Staff grant ID
+        required: true
+        type: string
+      plan_sha256:
+        description: SHA-256 of the exact approved saved plan
+        required: true
+        type: string
+      operation:
+        description: Create as Runner A or reconcile as Runner B
+        required: true
+        type: choice
+        options: [create, reconcile]
+      compute:
+        description: Compute for this writer run
+        required: true
+        type: choice
+        options: [github, blacksmith]
+        default: github
+
+permissions: {}
+
+jobs:
+  writer:
+    # Remove the source hold only in the reviewed PR that installs the
+    # per-run Staff-approved credential issuer and verifies its live controls.
+    if: >-
+      false && github.repository == 'arcforgelabs/platform' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'
+    environment: runner-canary-production
+    runs-on: ${{ inputs.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
+    timeout-minutes: 17
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the protected writer configuration
+        env:
+          CLIENT_ID: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID }}
+          AUDIENCE: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE }}
+        run: |
+          set -eu
+          test -n "$CLIENT_ID" && test -n "$AUDIENCE"
+          test -x /usr/bin/psql
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID }}
+          audience: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE }}
+          tags: tag:runner-canary-plan
+      - name: Execute the approved step
+        env:
+          GRANT: ${{ inputs.grant }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          OPERATION: ${{ inputs.operation }}
+          RUNNER_CANARY_JOBS_HOST: ${{ vars.RUNNER_CANARY_JOBS_HOST }}
+        run: |
+          set -euo pipefail
+          umask 077
+          private=$(mktemp -d "$RUNNER_TEMP/runner-canary-write.XXXXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          url=$(yq -r '.tools.tofu.url' versions.yaml)
+          sum=$(yq -r '.tools.tofu.sha256' versions.yaml)
+          [[ "$url" =~ ^https://github\.com/opentofu/opentofu/releases/download/v[0-9.]+/tofu_[0-9.]+_linux_amd64\.tar\.gz$ ]]
+          [[ "$sum" =~ ^[0-9a-f]{64}$ ]]
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error \
+            --location --max-time 60 -o "$private/tofu.tar.gz" "$url"
+          printf '%s  %s\n' "$sum" "$private/tofu.tar.gz" | sha256sum --check --status
+          tar -xzf "$private/tofu.tar.gz" -C "$private" tofu
+          python3 -B scripts/runner-canary/github_writer.py "$OPERATION" "$GRANT" "$PLAN_SHA256" \
+            --directory "$private" --checkout "$GITHUB_WORKSPACE" --tofu "$private/tofu"
