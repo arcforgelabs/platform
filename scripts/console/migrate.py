@@ -76,13 +76,20 @@ def archive_status(query, entries):
     return expected
 
 
-def apply(query, entries, *, archive_only=False):
+def support_history(query, names):
+    done = history(query)
+    if ARCHIVE_MIGRATION not in done or done != names[:len(done)]:
+        raise ValueError("support deployment requires the pinned history through 0027 or later")
+    return done
+
+
+def apply(query, entries, *, archive_only=False, support_only=False):
     if archive_only:
         entries = archive_entries(entries)
-    else:
+    elif not support_only:
         query("CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);")
     names = [name for name, _ in entries]
-    done = history(query)
+    done = support_history(query, names) if support_only else history(query)
     if done != names[:len(done)]:
         raise ValueError("database migration history is not the pinned prefix")
     if archive_only and len(done) < len(names) - 1:
@@ -97,7 +104,7 @@ def apply(query, entries, *, archive_only=False):
 
 
 def main(argv=()):
-    if list(argv) not in ([], ["--archive-only"], ["--archive-status"]):
+    if list(argv) not in ([], ["--archive-only"], ["--archive-status"], ["--support-only"], ["--support-status"]):
         raise ValueError("invalid fixed D1 migration command")
     if os.geteuid() != 0:
         raise ValueError("root gateway job only")
@@ -127,7 +134,12 @@ def main(argv=()):
         applied = archive_status(query, entries)
         print("verified Archive migration 0027" if applied else "Archive migration 0027 needs a fresh approval")
         return 0 if applied else 4
-    apply(query, entries, archive_only=bool(argv))
+    if list(argv) == ["--support-status"]:
+        names = [name for name, _ in entries]
+        done = support_history(query, names)
+        print(f"verified {len(done)} of {len(names)} pinned migrations")
+        return 0 if done == names else 4
+    apply(query, entries, archive_only=list(argv) == ["--archive-only"], support_only=list(argv) == ["--support-only"])
     return 0
 
 
