@@ -398,6 +398,9 @@ class PlanGate(unittest.TestCase):
             ("", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
             ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["runner-canary"]', True),
             ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
+            ("runner-canary-writer-state-bucket", '-target=cloudflare_r2_bucket.state["runner-canary-writer"]', True),
+            ("runner-canary-writer-state-bucket", '-target=cloudflare_r2_bucket.state["runner-canary"]', False),
+            ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["runner-canary-writer"]', False),
         ):
             with self.subTest(profile=profile, selection=selection):
                 done = subprocess.run(["bash", "-c", fn +
@@ -677,6 +680,45 @@ class Custody(unittest.TestCase):
         self.plans, self.runs, self.minted = [present], [], []
         self.job(m.run, "runner-canary-state-bucket", None, self.root / "tree")
         self.assertNotIn("apply", [r[2] for r in self.runs])
+
+    def test_writer_bucket_cannot_apply_customer_state_or_accept_missing_target(self):
+        mode = "runner-canary-writer-state-bucket"
+        row = bucket("runner-canary-writer")
+        row["values"] = row.pop("change")["after"]
+        present = {**plan(), "planned_values": {"root_module": {"resources": [row]}}}
+        for result in (plan(), plan(bucket("runner-canary"))):
+            self.plans, self.runs, self.minted = [result], [], []
+            with self.subTest(plan=result), self.assertRaises(m.Refused):
+                self.job(m.run, mode, None, self.root / "tree")
+            self.assertNotIn("apply", [r[2] for r in self.runs])
+            self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
+        self.plans, self.runs, self.minted = [plan(bucket("runner-canary-writer")), present], [], []
+        self.job(m.run, mode, None, self.root / "tree")
+        self.assertEqual([r[2] for r in self.runs].count("apply"), 1)
+        self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
+        self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
+
+    def test_writer_and_older_bucket_jobs_cannot_revoke_each_others_token(self):
+        writer = "runner-canary-writer-state-bucket"
+        customer = "runner-canary-state-bucket"
+        name = m.bootstrap_name()
+        m.custody()
+        marker = m.JOB / "state-buckets.pending"
+        for owner, requested in ((None, writer), (writer, customer), (writer, "")):
+            record = {"token": name, "ttl": "1h"}
+            if owner:
+                record["profile"] = owner
+            m.exclusive(marker, json.dumps(record).encode())
+            with self.subTest(owner=owner, requested=requested), self.assertRaisesRegex(m.Refused, "different bucket setup"):
+                self.job(lambda: m.state_buckets(self.root / "tree", profile=requested))
+            self.assertEqual((self.minted, self.runs), ([], []))
+            self.assertEqual(json.loads(marker.read_text()), record)
+            marker.unlink()
+        m.exclusive(marker, json.dumps({"token": name, "ttl": "1h", "profile": writer}).encode())
+        with self.assertRaisesRegex(m.Refused, "earlier run is now revoked"):
+            self.job(lambda: m.state_buckets(self.root / "tree", profile=writer))
+        self.assertEqual([args[0] for args in self.minted], ["revoke"])
+        self.assertFalse(marker.exists())
 
     def test_a_refused_plan_or_a_stopped_tofu_applies_nothing_and_still_ends_the_token(self):
         for plans, fail in (([plan(bucket("stripe"), bucket("gateway-widgets"))], set()), ([plan(bucket("console"))], set()),

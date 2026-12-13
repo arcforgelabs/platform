@@ -626,6 +626,8 @@ order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed comm
       [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["sure-host"] -out=order-setup.tfplan' ]] && return 0 ;;
     runner-canary-state-bucket)
       [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["runner-canary"] -out=order-setup.tfplan' ]] && return 0 ;;
+    runner-canary-writer-state-bucket)
+      [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["runner-canary-writer"] -out=order-setup.tfplan' ]] && return 0 ;;
     *) return 1 ;;
   esac
   [[ "$*" == 'init -input=false -lockfile=readonly -no-color' ]] && return 0

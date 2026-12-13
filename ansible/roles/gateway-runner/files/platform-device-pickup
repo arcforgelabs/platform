@@ -119,6 +119,9 @@ def sure_terminal(RS, argv):
                 elif argv[0] == "runner-canary-state-bucket":
                     operation = ("mint the temporary token to create the private runner canary state bucket"
                                  if action == "mint" else "revoke the temporary runner canary bucket token")
+                elif argv[0] == "runner-canary-writer-state-bucket":
+                    operation = ("mint the temporary token to create the private writer host state bucket"
+                                 if action == "mint" else "revoke the temporary writer host bucket token")
                 print(f"Open the private Staff approval to {operation}.",
                       f"Check the Cloudflare parent and code {record['user_code']}.",
                       record["verification_uri_complete"], sep="\n", file=terminal)

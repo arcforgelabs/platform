@@ -34,7 +34,7 @@ def run(config, operation, *, psql="/usr/bin/psql", ssh="/usr/bin/ssh"):
 
     request = {"generation": int(claim), "operation": operation}
     remote = subprocess.run(
-        [ssh, "-F", "/dev/null", "-T", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+        [ssh, "-F", "/dev/null", "-T", "-p", "2222", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
          "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
          "-o", "ClearAllForwardings=yes", "-o", "GlobalKnownHostsFile=/dev/null",
          "-o", f"UserKnownHostsFile={paths['known_hosts']}", "-i", str(paths["ssh_key"]), f"{user}@{host}"],
