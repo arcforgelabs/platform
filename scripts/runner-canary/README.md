@@ -1,5 +1,13 @@
 # Gatewayless runner canary admission
 
+Use the **Runner canary compute** workflow to check the same writer code on
+GitHub-hosted Ubuntu and the existing Blacksmith runner. The manual workflow
+defaults to GitHub. It can select Blacksmith or both providers. These jobs
+use fixtures, have read-only source access and do not request an identity
+token or provider credentials. Passing them establishes compute compatibility
+for the code exercised by the checks. Production admission remains separate.
+Non-draft changes to the workflow use GitHub-hosted compute only.
+
 `admission.sql` creates an empty, private schema for the one-box Staff
 pilot. A reviewed deployment must provide the one grant, account, box slot,
 plan digest, quote, cost ceiling, effect ID, state lineage and time window.
