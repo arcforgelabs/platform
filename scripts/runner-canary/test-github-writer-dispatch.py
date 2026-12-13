@@ -13,7 +13,7 @@ SOURCE = "b" * 40
 RUN = 58103
 WORKFLOW_ID = 5510
 RUN_PATH = f"actions/runs/{RUN}"
-ENVIRONMENT = "runner-canary-production"
+ENVIRONMENT = "runner-canary-writer-production"
 INPUTS = WriterInputs("706066c1-f59e-40fb-b927-42c5fa8e6f70", "a" * 64, "create", "github")
 REVIEWERS = [{"type": "Team", "reviewer": {"id": 17535378, "slug": "production-deployers"}}]
 
@@ -117,6 +117,7 @@ class PendingWriterTests(unittest.TestCase):
             ][0].update(name="release"),
             lambda f: f.pages[f"{RUN_PATH}/pending_deployments"].clear(),
             lambda f: f.pages[f"{RUN_PATH}/pending_deployments"][0]["environment"].update(id=6101),
+            lambda f: f.pages[f"{RUN_PATH}/pending_deployments"][0]["environment"].update(name="runner-canary-production"),
             lambda f: f.pages[f"{RUN_PATH}/pending_deployments"][0]["reviewers"][0]["reviewer"].update(id=17535379),
         ):
             with self.subTest(change=change.__code__.co_firstlineno):

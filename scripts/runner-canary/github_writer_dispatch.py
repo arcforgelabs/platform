@@ -9,7 +9,7 @@ from dataclasses import dataclass, asdict
 import re
 
 from github_plan import GRANT_ID, RUN_ID, SHA256, Refused
-from github_plan_role import ENVIRONMENT, REPOSITORY, RUNNERS
+from github_plan_role import REPOSITORY, RUNNERS
 
 
 WORKFLOW = "runner-canary-write.yml"
@@ -19,6 +19,7 @@ REPOSITORY_ID = 1409878220
 OWNER_ID = 283047083
 REVIEWER = ("Team", 17535378, "production-deployers")
 MAIN = "main"
+ENVIRONMENT = "runner-canary-writer-production"
 ENVIRONMENT_PATH = f"environments/{ENVIRONMENT}"
 SOURCE = re.compile(r"[0-9a-f]{40}")
 REVISION = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
