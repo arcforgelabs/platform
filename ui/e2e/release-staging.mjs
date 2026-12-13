@@ -149,10 +149,12 @@ try {
         },
       })
     })
-    await page.reload()
-    await page.getByText('Disposable staging box', { exact: true }).first().waitFor({ timeout: 10000 })
-    await page.locator(`a[href="https://${boxHostname}/"]`).first().waitFor({ timeout: 10000 })
+    await page.goto(consoleOrigin + '/agents')
+    const assigned = page.getByRole('link', { name: 'Open Disposable staging box', exact: true })
+    await assigned.waitFor({ timeout: 10000 })
+    assert.equal(await assigned.getAttribute('href'), `https://${boxHostname}/`)
     assert.equal(await page.getByText('Another test user’s box', { exact: true }).count(), 0)
+    assert.equal(await page.locator('a[href="https://another-box.example.test/"]').count(), 0)
     console.log('The release bundle signed in through Keycloak and showed only the assigned box.')
   } finally {
     await browser.close()
