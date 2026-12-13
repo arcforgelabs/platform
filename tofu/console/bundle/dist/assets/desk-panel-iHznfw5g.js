@@ -1,1 +1,0 @@
-import{n as e}from"./support-desk-V79an-fF.js";var t=e;export{t as component};

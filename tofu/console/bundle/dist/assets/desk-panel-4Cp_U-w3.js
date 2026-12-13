@@ -1,0 +1,1 @@
+import{n as e}from"./support-desk-QVhLM-Vh.js";var t=e;export{t as component};

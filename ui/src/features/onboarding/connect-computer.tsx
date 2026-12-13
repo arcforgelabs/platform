@@ -304,8 +304,9 @@ export function BoxDevices({ box }: { box: Box }) {
             </Step>
             <Step n={4} title='Pair the computer'>
               <p className='text-muted-foreground'>
-                Chat is ready after step 3. For device access, pair a node using
-                Windows Companion, the Mac app’s remote connection, or the{' '}
+                Chat is ready after step 3. For device access, use node mode in
+                Windows Companion. On Mac, connect in Remote mode to register
+                the app as a node. On Linux, use the{' '}
                 <a
                   className='underline underline-offset-2'
                   href='https://docs.openclaw.ai/nodes/node-host'
