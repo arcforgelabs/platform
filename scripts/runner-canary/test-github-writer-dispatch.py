@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,6 +12,8 @@ from github_writer_dispatch import (
     ENVIRONMENT_PATH, HOSTED_WRITER, WORKFLOW, WORKFLOW_PATH, WriterInputs, bind_dispatch,
     hosted_create_request, protected_environment, verify_pending,
 )
+from plan_guard import verify_reviewed_source
+from writer import Refused as PlanRefused
 
 
 SOURCE = "b" * 40
@@ -73,6 +76,24 @@ class Fixture:
 
 
 class PendingWriterTests(unittest.TestCase):
+    def test_planner_rejects_an_unreviewed_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "tofu/customers"
+            workspace.mkdir(parents=True)
+            source_file = workspace / "main.tf"
+            source_file.write_text("# reviewed plan source")
+            argv = ["git", "-C", directory]
+            subprocess.run(argv + ["init", "-q"], check=True)
+            subprocess.run(argv + ["add", "tofu/customers/main.tf"], check=True)
+            subprocess.run(argv + ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture",
+                                   "commit", "-qm", "reviewed source"], check=True)
+            commit = subprocess.check_output(argv + ["rev-parse", "HEAD"], text=True).strip()
+            verify_reviewed_source(workspace.resolve(), commit)
+            source_file.write_text("# changed outside review")
+            with self.assertRaises(PlanRefused):
+                verify_reviewed_source(workspace.resolve(), commit)
+
     def test_preserves_inputs_from_trusted_dispatch_without_using_run_input_fields(self):
         fixture = Fixture()
         dispatch = fixture.bind()
