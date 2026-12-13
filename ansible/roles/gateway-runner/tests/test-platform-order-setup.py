@@ -310,7 +310,7 @@ def stat_mode(path):
 
 
 def bucket(stack, **after):
-    return {"address": 'cloudflare_r2_bucket.state["' + stack + '"]', "mode": "managed", "change": {
+    return {"address": 'cloudflare_r2_bucket.state["' + stack + '"]', "mode": "managed", "type": "cloudflare_r2_bucket", "change": {
         "actions": ["create"], "after": {"account_id": "fdc03af65091401927c0557d895df743",
                                          "name": "arcforge-platform-tfstate-" + stack, "location": "oc",
                                          "storage_class": "Standard", **after}}}
@@ -392,10 +392,12 @@ class PlanGate(unittest.TestCase):
         text = (FILES / "platform-tofu").read_text()
         fn = text[text.index("# >>> order-setup-args"):text.index("# <<< order-setup-args")]
         for profile, selection, allowed in (
-            ("sure-state-bucket", "-target=" + m.SURE_BUCKET, True),
+            ("sure-state-bucket", '-target=cloudflare_r2_bucket.state["sure-host"]', True),
             ("sure-state-bucket", "-exclude=" + m.EXCLUDE, False),
             ("sure-state-bucket", "-target=" + m.EXCLUDE, False),
-            ("", "-target=" + m.SURE_BUCKET, False),
+            ("", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
+            ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["runner-canary"]', True),
+            ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
         ):
             with self.subTest(profile=profile, selection=selection):
                 done = subprocess.run(["bash", "-c", fn +
@@ -627,7 +629,7 @@ class Custody(unittest.TestCase):
             approvals.append((child.pid, action))
         self.job(lambda: m.run("sure-state-bucket", None, self.root / "tree", delivery=delivery))
         selections = [args[5] for args in self.runs if args[2] == "plan"]
-        self.assertEqual(selections, ["-target=" + m.SURE_BUCKET] * 2)
+        self.assertEqual(selections, ['-target=cloudflare_r2_bucket.state["sure-host"]'] * 2)
         self.assertEqual([args[2] for args in self.runs], ["init", "plan", "show", "apply", "plan", "show"])
         self.assertEqual(json.loads(self.out), {"stack": "tofu/bootstrap", "made": ["sure-host"], "applied": True})
         self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
@@ -648,6 +650,33 @@ class Custody(unittest.TestCase):
             self.assertEqual([args[2] for args in self.runs], ["init", "plan", "show"])
             self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
             self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
+
+    def test_canary_bucket_owns_only_its_exact_plan_and_revokes(self):
+        row = bucket("runner-canary")
+        row["values"] = row.pop("change")["after"]
+        present = {**plan(), "planned_values": {"root_module": {"resources": [row]}}}
+        wrong = copy.deepcopy(present)
+        wrong["planned_values"]["root_module"]["resources"][0]["values"]["name"] = "another-bucket"
+        for result, allowed in ((plan(bucket("runner-canary")), True),
+                                (plan(bucket("runner-canary"), bucket("sure-host")), False),
+                                (plan(bucket("runner-canary", location="weur")), False),
+                                (plan(), False), (wrong, False)):
+            with self.subTest(plan=result):
+                self.plans, self.runs, self.minted = [result, present], [], []
+                args = ("runner-canary-state-bucket", None, self.root / "tree")
+                if allowed:
+                    self.job(m.run, *args)
+                else:
+                    with self.assertRaises(m.Refused):
+                        self.job(m.run, *args)
+                self.assertEqual("apply" in [r[2] for r in self.runs], allowed)
+                self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
+                self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
+        with self.assertRaises(m.Refused):
+            m.planned_buckets(plan(bucket("runner-canary")))
+        self.plans, self.runs, self.minted = [present], [], []
+        self.job(m.run, "runner-canary-state-bucket", None, self.root / "tree")
+        self.assertNotIn("apply", [r[2] for r in self.runs])
 
     def test_a_refused_plan_or_a_stopped_tofu_applies_nothing_and_still_ends_the_token(self):
         for plans, fail in (([plan(bucket("stripe"), bucket("gateway-widgets"))], set()), ([plan(bucket("console"))], set()),

@@ -88,9 +88,14 @@ The gatewayless runner canary uses
 `arcforge-platform-tfstate-runner-canary` for its encrypted per-box state
 and lock. Keep the pilot writer on an object credential for this bucket
 only. Issue its encryption input separately from the customers state.
-The bootstrap plan for this addition should create only the new state
-bucket. Writer admission, credentials and canary apply follow their
-reviewed routes.
+For this bucket, use the installed `platform-order-setup
+runner-canary-state-bucket FULL_MAIN_SHA` from Samuel's enrolled
+gateway SSH session. Record the exact source and approval in the Deploy.
+The command requests private Staff approval to mint a temporary R2 token.
+It saves and checks a plan fixed to this bucket in shared bootstrap state,
+applies the checked plan if it contains the one allowed create, then checks
+for an empty follow-up plan and requests token revocation. Writer admission,
+bucket object credentials and the one-box apply have their own approvals.
 
 The independent writer initializes the customers stack in a clean
 execution directory with

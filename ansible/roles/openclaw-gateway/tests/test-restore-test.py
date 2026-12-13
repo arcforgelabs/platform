@@ -16,6 +16,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from contextlib import closing
 
 real_sleep = time.sleep
 from unittest import mock
@@ -626,6 +627,35 @@ class ArchiveCaptureAndStageTests(Fixture):
             self.assertNotEqual(rt.sqlite_contents(path), before)
         finally:
             db.close()
+
+    def test_recovery_comparison_hashes_vec0_storage_without_loading_the_extension(self):
+        path = self.source / "vectors.sqlite"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executescript("""
+                CREATE TABLE vectors_info (key TEXT PRIMARY KEY, value);
+                CREATE TABLE vectors_chunks (chunk_id INTEGER PRIMARY KEY, validity BLOB);
+                CREATE TABLE vectors_rowids (rowid INTEGER PRIMARY KEY, chunk_id INTEGER);
+                CREATE TABLE vectors_vector_chunks00 (rowid PRIMARY KEY, vectors BLOB);
+                INSERT INTO vectors_vector_chunks00 VALUES (1, X'0102');
+                PRAGMA writable_schema = ON;
+                INSERT INTO sqlite_schema VALUES
+                    ('table', 'vectors', 'vectors', 0,
+                     'CREATE VIRTUAL TABLE "vectors" USING vec0(id TEXT PRIMARY KEY, embedding float[2])');
+                PRAGMA writable_schema = OFF;
+            """)
+        before = rt.sqlite_contents(path)
+        snapshot = self.source / "snapshot.sqlite"
+        with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(snapshot)) as copy:
+            source.backup(copy)
+        self.assertEqual(rt.sqlite_contents(snapshot), before)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE vectors_vector_chunks00 SET vectors = X'0304'")
+        self.assertNotEqual(rt.sqlite_contents(path), before)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE vectors_vector_chunks00")
+            db.execute("CREATE TABLE vectors_vector_chunks01 (rowid PRIMARY KEY, vectors BLOB)")
+        with self.assertRaisesRegex(rt.Failed, "a durable SQLite database could not be compared"):
+            rt.sqlite_contents(path)
 
     def test_stage_binds_the_replacement_to_one_point_and_never_starts_it(self):
         shutil.rmtree(self.source)

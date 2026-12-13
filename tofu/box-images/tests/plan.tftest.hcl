@@ -18,8 +18,8 @@ mock_provider "vultr" {
 mock_provider "time" {}
 
 variables {
-  image            = "team-cloud-${yamldecode(file("../../ansible/roles/openclaw-gateway/defaults/main.yml")).openclaw_gateway_version}-a"
   state_passphrase = "synthetic-state-passphrase-32-characters"
+  image            = "team-cloud-${yamldecode(file("../../ansible/roles/openclaw-gateway/defaults/main.yml")).openclaw_gateway_version}-a"
 }
 
 run "off_plans_nothing" {
