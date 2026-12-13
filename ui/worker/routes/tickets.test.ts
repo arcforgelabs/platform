@@ -135,6 +135,28 @@ type Wire = any
 
 const base = `/api/accounts/${ACC}/tickets`
 
+it('checks account and staff grants before looking up external support claims', async () => {
+  expect(
+    (
+      await call(USER, 'POST', '/api/staff/tickets/issue-claim', {
+        inboxId: 7,
+        conversationId: 113,
+      })
+    ).status
+  ).toBe(404)
+  expect(
+    (await call(OUTSIDER, 'POST', `${base}/claim`, { code: 'fixture' })).status
+  ).toBe(404)
+  expect(
+    (
+      await call(STAFF, 'POST', '/api/staff/tickets/issue-claim', {
+        inboxId: 7,
+        conversationId: 113,
+      })
+    ).data.error
+  ).toBe('Support inbox is not connected.')
+})
+
 describe('support tickets, customer side', () => {
   it('opens, lists, reads, answers and closes a ticket', async () => {
     const made = await call(USER, 'POST', base, {

@@ -312,7 +312,8 @@ SHA = {SHA!r}
         cases = (("platform-retire-worker", "hooks", "retire", "import.tfplan"),
                  ("platform-gateway-widgets", "apply", "gateway-widgets", "widgets.tfplan"),
                  ("platform-order-setup", "state-buckets", "bootstrap", "order-setup.tfplan"),
-                 ("platform-order-setup", "sure-state-bucket", "bootstrap", "order-setup.tfplan"))
+                 ("platform-order-setup", "sure-state-bucket", "bootstrap", "order-setup.tfplan"),
+                 ("platform-order-setup", "runner-canary-state-bucket", "bootstrap", "order-setup.tfplan"))
         for name, mode, stack, plan in cases:
             with self.subTest(owner=name):
                 self.events.unlink(missing_ok=True)
@@ -320,7 +321,8 @@ SHA = {SHA!r}
                 wrapper = self.base / (name + "-actual.py")
                 shutil.copyfile(FILES / name, wrapper)
                 selections = {"state-buckets": '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]',
-                              "sure-state-bucket": '-target=cloudflare_r2_bucket.state["sure-host"]'}
+                              "sure-state-bucket": '-target=cloudflare_r2_bucket.state["sure-host"]',
+                              "runner-canary-state-bucket": '-target=cloudflare_r2_bucket.state["runner-canary"]'}
                 flags = [selections[mode]] if mode in selections else []
                 commands = [["init", "-input=false", "-lockfile=readonly"],
                             ["plan", "-input=false", *flags, "-out=" + plan],
@@ -342,8 +344,8 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
     for args in {commands!r}:
         if {name!r} == "platform-gateway-widgets":
             actual.tofu(TREE, "tofu/{stack}", *args)
-        elif {mode!r} == "sure-state-bucket":
-            actual.tofu(TREE, *args, sure_only=True)
+        elif {mode!r} in ("sure-state-bucket", "runner-canary-state-bucket"):
+            actual.tofu(TREE, *args, profile={mode!r})
         else:
             actual.tofu(TREE, *args)
 '''
@@ -362,11 +364,15 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
         job.owner, job.sha = str(self.shelf / "sbin/platform-order-setup"), SHA
         job.authority = {"kind": "installed"}
         target = '-target=cloudflare_r2_bucket.state["sure-host"]'
+        canary = '-target=cloudflare_r2_bucket.state["runner-canary"]'
         exclude = '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]'
         env = {"PLATFORM_TOFU_JOB": "order-setup"}
         for mode, profile, selection in (
             ("sure-state-bucket", "", target), ("sure-state-bucket", "sure-state-bucket", exclude),
             ("state-buckets", "sure-state-bucket", target), ("state-buckets", "", target),
+            ("state-buckets", "runner-canary-state-bucket", canary),
+            ("sure-state-bucket", "sure-state-bucket", canary),
+            ("runner-canary-state-bucket", "runner-canary-state-bucket", target),
         ):
             job.owner_args = [mode, SHA]
             args = ["tofu", "tofu/bootstrap", "plan", "-input=false", "-no-color", selection, "-out=order-setup.tfplan"]

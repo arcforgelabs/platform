@@ -1,0 +1,47 @@
+name: Runner canary compute
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/runner-canary-compute.yml
+      - scripts/runner-canary/**
+  workflow_dispatch:
+    inputs:
+      compute:
+        description: Compute for the writer canary checks
+        type: choice
+        options: [github, blacksmith, both]
+        default: github
+
+permissions: {}
+
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'arcforgelabs/platform' &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+       github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    strategy:
+      fail-fast: false
+      matrix:
+        compute: ${{ fromJSON(inputs.compute == 'both' && '["github","blacksmith"]' || inputs.compute == 'blacksmith' && '["blacksmith"]' || '["github"]') }}
+    name: Qualify ${{ matrix.compute }}
+    runs-on: ${{ matrix.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the writer and its receipt boundary
+        working-directory: scripts/runner-canary
+        run: |
+          python3 -B test-runner-client.py
+          python3 -B test-writer.py
+          python3 -B test-reply-drop.py
+          python3 -B test-staff-approval.py
+          python3 -B test-service.py
+          python3 -B test-github-plan.py

@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { ApiError, demo, getJson, type Me, sendJson, useMe } from './api'
 import { pickedAccount } from './console-api'
 
@@ -15,8 +20,22 @@ export type Ticket = {
   openedBy: string
   openedName: string
   source: 'console' | 'agent'
+  channel?: 'email' | 'sms'
   created: string
   updated: string
+}
+
+const requestChannelLabels = {
+  email: 'Email',
+  sms: 'Text',
+  console: 'Console',
+  agent: 'OpenClaw',
+}
+
+export function requestChannelLabel(
+  ticket: Pick<Ticket, 'channel' | 'source'>
+) {
+  return requestChannelLabels[ticket.channel ?? ticket.source]
 }
 
 type TicketMessage = {
@@ -24,11 +43,16 @@ type TicketMessage = {
   author: string
   kind: 'customer' | 'staff' | 'agent'
   originBox?: string
+  sessionLink?: string
   body: string
   at: string
 }
 
-export type TicketThread = { ticket: Ticket; messages: TicketMessage[] }
+export type TicketThread = {
+  ticket: Ticket
+  messages: TicketMessage[]
+  before?: string
+}
 
 const demoNote = 'Demo only. Support tickets are not sent in the demo.'
 
@@ -72,10 +96,22 @@ export function useTicket(
 ) {
   const id = ticket?.id ?? ''
   const account = ticket?.account ?? ''
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['ticket', id, account, staff],
     enabled: !!id && !demo,
-    queryFn: () => getJson<TicketThread>(threadPath({ id, account }, staff)),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const query = pageParam ? `?before=${encodeURIComponent(pageParam)}` : ''
+      return getJson<TicketThread>(threadPath({ id, account }, staff) + query)
+    },
+    getNextPageParam: (page) => page.before,
+    select: ({ pages }) => {
+      const messages = new Map<number, TicketMessage>()
+      for (const page of [...pages].reverse()) {
+        for (const message of page.messages) messages.set(message.id, message)
+      }
+      return { ticket: pages[0]!.ticket, messages: [...messages.values()] }
+    },
   })
 }
 
@@ -101,6 +137,84 @@ export function useCreateTicket() {
   })
 }
 
+export function useClaimSupportRequest(account?: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (code: string) => {
+      if (!account || demo) throw new ApiError(404)
+      return sendJson<{ ticket: { id: string } }>(
+        'POST',
+        `/api/accounts/${account}/tickets/claim`,
+        { code }
+      )
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ['tickets'] }),
+  })
+}
+
+export function useIssueSupportCode() {
+  return useMutation({
+    mutationFn: (input: {
+      accountId?: number
+      inboxId?: number
+      conversationId: number
+    }) =>
+      sendJson<{ code: string; channel: 'email' | 'sms'; expiresAt: number }>(
+        'POST',
+        '/api/staff/tickets/issue-claim',
+        input
+      ),
+  })
+}
+
+export type ChatwootRetry = {
+  id: string
+  kind: 'message' | 'conversation'
+  attemptedAt: number
+}
+
+export type ChatwootPendingSend = {
+  id: string
+  ticketId: string
+  account: string
+  title: string
+  conversationId: number | null
+  contactId: number | null
+  excerpt: string | null
+  canRetry: boolean
+} & (
+  | ChatwootRetry
+  | { kind: 'destination'; attemptedAt: number }
+  | { kind: 'queued'; attemptedAt: null }
+)
+
+const pendingSendsKey = ['chatwoot-pending-sends'] as const
+const recoveryPath = '/api/staff/tickets/chatwoot-recovery'
+export function useChatwootPendingSends() {
+  return useQuery({
+    queryKey: pendingSendsKey,
+    queryFn: () =>
+      getJson<{ accountId: number; sends: ChatwootPendingSend[] }>(
+        recoveryPath
+      ),
+    refetchInterval: 60_000,
+  })
+}
+
+export function useRetryChatwootSend() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, kind, attemptedAt }: ChatwootRetry) =>
+      sendJson<{ result: string }>('POST', recoveryPath, {
+        id,
+        kind,
+        attemptedAt,
+        checked: true,
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: pendingSendsKey }),
+  })
+}
+
 // A reply, or a state change. A staff reply may also set the state.
 export function useTicketAction(
   ticket: Pick<Ticket, 'id' | 'account'>,
@@ -122,6 +236,7 @@ export function useTicketAction(
         client.invalidateQueries({ queryKey: ['ticket', ticket.id] }),
         client.invalidateQueries({ queryKey: ['tickets'] }),
         client.invalidateQueries({ queryKey: ['staff-tickets'] }),
+        client.invalidateQueries({ queryKey: pendingSendsKey }),
       ]),
   })
 }

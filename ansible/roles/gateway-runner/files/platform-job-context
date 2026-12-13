@@ -544,12 +544,15 @@ class Job:
                     raise ValueError("preview owner cannot start an applying child")
             if owner == "platform-order-setup":
                 bucket_mode = self.owner_args[0] if self.owner_args else ""
-                if bucket_mode not in ("state-buckets", "sure-state-bucket") or args[1] != "tofu/bootstrap":
+                selections = {
+                    "state-buckets": '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]',
+                    "sure-state-bucket": '-target=cloudflare_r2_bucket.state["sure-host"]',
+                    "runner-canary-state-bucket": '-target=cloudflare_r2_bucket.state["runner-canary"]',
+                }
+                if bucket_mode not in selections or args[1] != "tofu/bootstrap":
                     raise ValueError("setup provider child differs from its bucket owner")
-                sure_only = bucket_mode == "sure-state-bucket"
-                profile = "sure-state-bucket" if sure_only else ""
-                selection = ('-target=cloudflare_r2_bucket.state["sure-host"]' if sure_only else
-                             '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]')
+                profile = "" if bucket_mode == "state-buckets" else bucket_mode
+                selection = selections[bucket_mode]
                 commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
                             ["plan", "-input=false", "-no-color", selection, "-out=order-setup.tfplan"],
                             ["show", "-json", "order-setup.tfplan"],

@@ -1,11 +1,69 @@
 # Gatewayless runner canary admission
 
-`admission.sql` creates an empty, private schema for the one-box Staff
-pilot. A reviewed deployment must provide the one grant, account, box slot,
+Use the **Runner canary compute** workflow to check the same writer code on
+GitHub-hosted Ubuntu and the existing Blacksmith runner. The manual workflow
+defaults to GitHub. It can select Blacksmith or both providers. These jobs
+use fixtures, have read-only source access and do not request an identity
+token or provider credentials. Passing them establishes compute compatibility
+for the code exercised by the checks. Production admission remains separate.
+Non-draft changes to the workflow or canary code use GitHub-hosted compute only.
+
+## Private saved-plan access for GitHub jobs
+
+`Read private runner canary plan` authenticates a manually dispatched job and
+verifies its own saved plan. GitHub is the default. Select Blacksmith explicitly
+for a distinct fallback run. Staff approval and provider permissions are
+separate. This workflow checks the file and removes it when the job exits.
+
+Before setting the repository flag `RUNNER_CANARY_PLAN_ACCESS=enabled`,
+verify the `runner-canary-production` environment restricts deployments to
+`main` and the existing production deployers. Configure a Tailscale federated
+client with Auth Keys Write limited to `tag:runner-canary-plan`. Bind it to
+`workflow_ref=arcforgelabs/platform/.github/workflows/runner-canary-plan.yml@refs/heads/main`,
+`ref=refs/heads/main`, `event_name=workflow_dispatch`, and the immutable environment subject
+`repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-production`.
+Use the reviewed tailnet policy to allow its ephemeral `tag:runner-canary-plan`
+device to reach only OpenBao on TCP 8200. Set the
+client ID and audience as environment variables `RUNNER_CANARY_TAILSCALE_CLIENT_ID`
+and `RUNNER_CANARY_TAILSCALE_AUDIENCE` in GitHub. The job uses OIDC for both
+Tailscale and OpenBao.
+
+The OpenBao owner configures a dedicated JWT auth mount
+`jwt-runner-canary-github` with [GitHub discovery and issuer](openbao/github-discovery.json).
+After installing the reviewed `platform-openbao` wrapper, use the existing
+OpenBao recovery ceremony from the enrolled workstation with the full reviewed
+main SHA and `staff-ceremony.sh --runner-github-only`. This one setup call uses
+the gateway to reach OpenBao's private recovery listener. The command verifies
+the mount and revokes its temporary root token. It sets no default role and
+installs no job role. A failed configuration can leave an empty mount behind.
+If verification refuses an existing mount, have the OpenBao owner inspect and
+reconcile its settings before retrying.
+The planner stores the reviewed
+plan in the private pilot bucket at `plans/<grant-id>/<plan-sha256>.tfplan` and
+records the digest in the private planning receipt. Give the planning operator
+the bucket credentials through the approved route. Do not distribute them to jobs.
+
+Dispatch from `main` with the exact grant ID and planning-receipt digest. With
+the job waiting for environment approval, use the run ID and its exact commit
+to render the OpenBao role and policy with `github_plan_role.py role|policy
+<run-id> <commit> github|blacksmith`. Install the policy under
+`runner-canary-plan-<run-id>` and role under
+`auth/jwt-runner-canary-github/role/plan-<run-id>`. Store the grant, digest, Unix
+expiry and a single-object HTTPS presigned GET as `grant_id`, `plan_sha256`,
+`expires_at` and `download_url` at `runner-canary/github-plans/<run-id>` in KV.
+Publish the pointer privately just before releasing the job, with an expiry
+within ten minutes and a URL that expires no later. Remove the pointer, role
+and policy after the job. Keep the plan and its URLs out of workflow artifacts,
+run inputs and logs. A rerun needs a fresh dispatch and pointer.
+
+`admission.sql` installs or upgrades the private schema for Staff canaries.
+Each admitted job owns one globally unique box slot. A reviewed deployment
+must provide the grant, account, box slot,
 plan digest, quote, cost ceiling, effect ID, state lineage and time window.
 The two runner logins and separate writer login must be dedicated to this
 pilot. Give runners execute access to `claim` and give the writer execute
-access to `reserve_create`, `record_create_exit`, `can_reconcile` and `finish`. Keep all three off the admission
+access to `reserve_create`, `record_provider_receipt`, `record_create_exit`,
+`can_reconcile` and `finish`. Keep all three off the admission
 table. Only the writer has provider write access.
 
 1. A runner claims its turn using its database identity. The writer obtains
@@ -15,7 +73,9 @@ table. Only the writer has provider write access.
    against the admitted row. It commits `reserve_create` and receives an affirmative result before
    it can submit one provider create. An uncertain database or provider
    response keeps the permit spent. A new runner cannot spend it again.
-   After OpenTofu exits and the relay has drained, the writer records that
+   The relay commits the returned Linode ID in Postgres against the original
+   grant, effect and generation before dropping the reply. After OpenTofu
+   exits and the relay has drained, the writer records that
    generation's exit. Lease expiry alone cannot permit a takeover while
    the old apply is active. An interrupted writer or unconfirmed exit
    requires operator reconciliation before any further actions.
@@ -23,6 +83,20 @@ table. Only the writer has provider write access.
    Linode ID and OpenTofu state against the admitted lineage, then records
    completion under the current claim. Recovery can continue after the
    create approval expires. Further provider writes need separate approval.
+
+Apply an upgrade with the writer stopped. The migration refuses an existing
+unresolved create and preserves completed rows and existing function grants.
+The database owner grants the new `record_provider_receipt(uuid,name,bigint,uuid,bigint)`
+function only to the approved writer login. For a separately reviewed state repair,
+the owner can export `json_build_object('effect', effect_id, 'provider_id', provider_receipt_id)`
+from the exact admitted grant with a recorded provider ID. Keep that export private.
+The GitHub writer still needs verified workload identity and a way to recover an
+apply whose process exit was never recorded. This schema keeps that slot held.
+
+Grant the admitter `INSERT` only on the input columns in `admit.py`'s `INSERT`.
+Revoke any existing table-wide `INSERT` grant when switching to column grants.
+The insert trigger also rejects initial claim, intent, and receipt fields from
+legacy admitters that still have table-wide `INSERT` during upgrade.
 
 Run `test-admission.sql` only in a disposable PostgreSQL database after
 `admission.sql`. It uses synthetic logins and grant data. Production
@@ -175,7 +249,7 @@ their hosts.
    quote, cap, state scope and expiry. Include the deliberate reply drop.
 3. Use the existing attended hardware approval to bind that exact plan
    and cost to the named writer. A separate authorized operator verifies
-   the approval before populating the singleton admission row. The same
+   the approval before populating the admission row for that slot. The same
    verifier supplies the retained `staff-approval.json` through the writer's
    systemd credentials. Record the SHA-256 of its exact bytes in the row
    along with the approved cap and expiry in whole Unix seconds. The proof

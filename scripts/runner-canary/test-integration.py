@@ -1,10 +1,12 @@
 """Exercise writer, peer authentication and committed permits in disposable WSL."""
+from contextlib import contextmanager
 import hashlib
 from io import BytesIO
 import json
 import os
 from pathlib import Path
 import pwd
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -75,8 +77,15 @@ def main():
         recovery = Mock()
         recovery.observe.return_value = Observation(901, 901, UUID("30000000-0000-0000-0000-000000000000"))
         permit = PostgresPermit(psql, dict(os.environ, PGUSER="canary_fixture_writer"))
+
+        @contextmanager
+        def fixture_reply_drop(runner, generation):
+            yield None
+            assert permit.record_provider_receipt(approval, runner, generation, 901)
+
         writer = Writer(approval, permit, tofu, private, plan,
-                        {"TF_WORKSPACE": "box-b4m6qz", "MARKER": str(marker)}, recovery)
+                        {"TF_WORKSPACE": "box-b4m6qz", "MARKER": str(marker)}, recovery,
+                        reply_drop=fixture_reply_drop)
         os_users = {pwd.getpwnam("daemon").pw_uid: "canary_fixture_a", pwd.getpwnam("nobody").pw_uid: "canary_fixture_b"}
 
         def db(role, statement):
@@ -95,10 +104,11 @@ def main():
         claim = f"SELECT runner_canary.claim('{approval.grant}')"
         db("fixture_owner", "TRUNCATE runner_canary.admission")
         assert db("fixture_owner", """
-            SELECT has_table_privilege('canary_fixture_admitter', 'runner_canary.admission', 'INSERT'),
+            SELECT has_column_privilege('canary_fixture_admitter', 'runner_canary.admission', 'slot', 'INSERT'),
+                   has_column_privilege('canary_fixture_admitter', 'runner_canary.admission', 'provider_receipt_id', 'INSERT'),
                    has_table_privilege('canary_fixture_admitter', 'runner_canary.admission', 'UPDATE'),
                    has_table_privilege('canary_fixture_admitter', 'runner_canary.admission', 'DELETE')
-        """) == "t|f|f"
+        """) == "t|f|f|f"
         admitter = dict(os.environ, PGUSER="canary_fixture_admitter")
         assert not admit(psql, admitter, terms | {"expires_at": now - 1})
         assert admit(psql, admitter, terms)
@@ -116,13 +126,34 @@ def main():
             try:
                 assert ask("daemon", 1, "create") == "reconcile"
                 assert marker.read_text().splitlines() == ["apply"]
+                assert db("fixture_owner", "SELECT provider_receipt_id FROM runner_canary.admission") == "901"
+            finally:
+                server.shutdown()
+                loop.join()
+
+        successor = root / "successor"
+        endpoint = root / "successor.sock"
+        successor.mkdir(mode=0o700)
+        shutil.copytree(private / ".terraform", successor / ".terraform")
+        replacement_plan = successor / "reviewed.plan"
+        replacement_plan.write_bytes(b"fixture saved plan")
+        replacement_tofu = Path(shutil.copy2(tofu, successor / "tofu-fixture"))
+        replacement_marker = successor / "apply-calls"
+        replacement = Writer(approval, PostgresPermit(psql, permit.environment), replacement_tofu, successor,
+                             replacement_plan, writer.environment | {"MARKER": str(replacement_marker)}, recovery)
+        with WriterSocket(endpoint, replacement, os_users) as server:
+            endpoint.chmod(0o666)
+            loop = threading.Thread(target=server.serve_forever)
+            loop.start()
+            try:
                 db("fixture_owner", "UPDATE runner_canary.admission SET lease_until = clock_timestamp() - interval '1 second'")
                 assert db("canary_fixture_b", claim) == "2"
                 assert ask("daemon", 1, "reconcile") == "hold"
                 assert ask("nobody", 2, "create") == "hold"
                 assert ask("nobody", 2, "reconcile") == "completed"
                 assert marker.read_text().splitlines() == ["apply"]
-                assert db("fixture_owner", "SELECT provider_id, completion_generation FROM runner_canary.admission") == "901|2"
+                assert not replacement_marker.exists()
+                assert db("fixture_owner", "SELECT provider_receipt_id, provider_id, completion_generation FROM runner_canary.admission") == "901|901|2"
             finally:
                 server.shutdown()
                 loop.join()

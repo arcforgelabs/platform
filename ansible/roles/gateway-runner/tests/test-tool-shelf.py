@@ -434,28 +434,32 @@ class ShelfList(unittest.TestCase):
                         self.assertIs(guard.get("changed_when"), True)
                         self.assertIn("ansible_check_mode", str(guard.get("when")))
 
-    def test_cleanup_runs_only_for_the_production_shelf_apply(self):
+    def test_cleanup_runs_only_for_the_full_production_role_and_checks_headroom(self):
         ansible = shutil.which("ansible-playbook")
         if ansible is None:
             skip("ansible-playbook is required")
-        tasks = yaml.safe_load((ROLE / "tasks/shelf.yml").read_text())
-        cleanup = next(task for task in tasks if task["name"].startswith("Clean the old check source copies"))
-        cleanup["tags"] = ["shelf"]
+        tasks = yaml.safe_load((ROLE / "tasks/preflight.yml").read_text())
+        cleanup = next(task for task in tasks if task["name"].startswith("Reclaim the measured check copies"))
+        command = next(task["ansible.builtin.command"] for task in cleanup["block"]
+                       if "ansible.builtin.command" in task)
         marker = "fixture-cleanup-invoked"
-        cleanup["block"][0]["ansible.builtin.command"]["argv"] = [
-            "/usr/bin/printf", "%s", json.dumps({"status": marker, "removed": []}),
-        ]
+        fixture = {"status": "complete", "removed": [], "marker": marker}
         with tempfile.TemporaryDirectory() as directory:
             playbook = Path(directory) / "cleanup.yml"
             env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCAL_TEMP=str(Path(directory) / "local"),
                        ANSIBLE_REMOTE_TEMP=str(Path(directory) / "remote"))
-            for name, facts_hostname, args, expected in (
-                ("shelf apply", "prod-forge-gateway", ["--tags", "shelf"], True),
-                ("full role", "prod-forge-gateway", [], False),
-                ("check mode", "prod-forge-gateway", ["--tags", "shelf", "--check"], False),
-                ("wrong machine", "test-gateway", ["--tags", "shelf"], False),
+            for name, facts_hostname, args, free, expected_exit, invoked in (
+                ("shelf apply", "prod-forge-gateway", ["--tags", "shelf"], 0, 0, False),
+                ("full role", "prod-forge-gateway", [], 1610612736, 0, True),
+                ("check mode", "prod-forge-gateway", ["--check"], 0, 0, False),
+                ("wrong machine", "test-gateway", [], 0, 2, False),
+                ("insufficient headroom", "prod-forge-gateway", [], 1610612735, 2, True),
             ):
                 with self.subTest(name=name):
+                    command["argv"] = [
+                        "/usr/bin/printf", "%s",
+                        json.dumps(dict(fixture, root_available_after=free)),
+                    ]
                     playbook.write_text(yaml.safe_dump([{
                         "hosts": "all", "gather_facts": False,
                         "vars": {"ansible_facts": {"hostname": facts_hostname}}, "tasks": [cleanup],
@@ -464,8 +468,8 @@ class ShelfList(unittest.TestCase):
                         [ansible, str(playbook), "-i", "prod-forge-gateway,", "-c", "local", *args],
                         cwd=directory, env=env, capture_output=True, text=True, timeout=60,
                     )
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertEqual(marker in result.stdout, expected, result.stdout)
+                    self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
+                    self.assertEqual(marker in result.stdout, invoked, result.stdout)
 
     def test_authentication_floor_check_mode_reports_without_stamping(self):
         tasks = yaml.safe_load((ROLE / "tasks/operators.yml").read_text())

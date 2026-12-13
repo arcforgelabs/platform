@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
+import { useMe } from '@/lib/api'
 import { since } from '@/lib/format'
 import { matches } from '@/lib/search'
-import { type Ticket, useTickets } from '@/lib/support-api'
+import { requestChannelLabel, type Ticket, useTickets } from '@/lib/support-api'
 import {
   Table,
   TableBody,
@@ -15,8 +16,9 @@ import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { EmptyState } from '@/components/empty-state'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
+import { ClaimRequest } from './claim-request'
 import { NewRequest } from './new-request'
-import { StateBadge, TicketSheet } from './ticket'
+import { RequestChannel, StateBadge, TicketSheet } from './ticket'
 
 const route = getRouteApi('/_authenticated/support')
 
@@ -24,6 +26,10 @@ export function Support() {
   const { account, ticket } = route.useSearch()
   const navigate = route.useNavigate()
   const query = useTickets(account)
+  const me = useMe()
+  const selected = account
+    ? me.data?.accounts?.find((entry) => entry.id === account)
+    : me.data?.accounts?.[0]
   const [search, setSearch] = useState('')
   const open = (t: Ticket) => {
     void navigate({ search: { account: t.account, ticket: t.id } })
@@ -35,7 +41,18 @@ export function Support() {
         onSearch={setSearch}
         label='Search requests'
         action={<NewRequest account={account} />}
-      />
+      >
+        {me.data?.supportClaims && selected && (
+          <ClaimRequest
+            key={selected.id}
+            account={selected.id}
+            accountName={selected.name}
+            onClaim={(id) =>
+              void navigate({ search: { account: selected.id, ticket: id } })
+            }
+          />
+        )}
+      </CollectionToolbar>
       <QueryView query={query} what='The support list'>
         {(tickets) => (
           <SupportView tickets={tickets} search={search} onOpen={open} />
@@ -61,7 +78,14 @@ function SupportView({
   onOpen: (t: Ticket) => void
 }) {
   const found = tickets.filter((t) =>
-    matches(search, t.title, t.box ?? '', t.openedName)
+    matches(
+      search,
+      t.title,
+      t.box ?? '',
+      t.openedName,
+      requestChannelLabel(t),
+      t.channel ?? ''
+    )
   )
   const open = found.filter((t) => t.state !== 'closed')
   const closed = found.filter((t) => t.state === 'closed')
@@ -121,7 +145,7 @@ export function TicketTable({
                     <span className='block'>{t.title}</span>
                     <span className='block text-xs font-normal text-muted-foreground'>
                       {t.openedName}
-                      {t.source === 'agent' ? ' (agent)' : ''}
+                      <RequestChannel channel={t.channel} source={t.source} />
                       <span className='sm:hidden'>
                         {' '}
                         · {where} · {since(t.updated)}

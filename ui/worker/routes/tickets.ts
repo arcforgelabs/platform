@@ -19,7 +19,11 @@
 // Each staff change is also written to the customer's audit list.
 import { audit } from '../audit'
 import { authorize, blockedFrom, blockedPath, HttpError } from '../authz'
+import { ChatwootApiError } from '../chatwoot-api'
+import { claimChatwootTicket, issueChatwootClaim } from '../chatwoot-claims'
+import { listChatwootRecovery, retryChatwootSend } from '../chatwoot-recovery'
 import { parseClaws } from '../claws'
+import type { ConsoleDb } from '../db'
 import { authorizeStaff } from '../staff'
 import {
   BODY_MAX,
@@ -33,17 +37,20 @@ import {
   STATES,
   text,
   type Ticket,
-  ticketMessages,
+  ticketMessageSession,
+  ticketMessagePage,
   type TicketState,
   TITLE_MAX,
 } from '../support-tickets'
 import { json, type Route, type RouteContext } from './context'
 
 const T = 's[0-9a-hjkmnp-tv-z]{9}'
+const TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/session)?)?)?$`
 const ACCOUNT = new RegExp(
-  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets(?:/(${T})(/messages)?)?$`
+  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 )
-const STAFF = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`)
+const STAFF = new RegExp(`^/api/staff/tickets${TAIL}`)
+const CLAIM = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/tickets\/claim$/
 const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const PICK_BOX = "Pick one of the account's agents, or none."
 
@@ -66,11 +73,162 @@ async function accountBox(
 
 export const handleTickets: Route = async (request, ctx) => {
   const path = ctx.url.pathname
+  const claim = CLAIM.exec(path)
+  if (path === '/api/staff/tickets/chatwoot-recovery') {
+    try {
+      return await recoveryRoute(request, ctx)
+    } catch (error) {
+      if (error instanceof ChatwootApiError)
+        return json({ error: 'Support inbox is temporarily unavailable.' }, 502)
+      throw error
+    }
+  }
+  if (claim || path === '/api/staff/tickets/issue-claim') {
+    if (request.method !== 'POST')
+      return json({ error: 'method not allowed' }, 405)
+    try {
+      return claim
+        ? await claimRoute(request, ctx, claim[1])
+        : await issueClaimRoute(request, ctx)
+    } catch (error) {
+      if (error instanceof ChatwootApiError)
+        return json({ error: 'Support inbox is temporarily unavailable.' }, 502)
+      throw error
+    }
+  }
   const staff = STAFF.exec(path)
-  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2])
+  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3])
   const m = ACCOUNT.exec(path)
   if (!m) return null
-  return customerRoute(request, ctx, m[1], m[2], !!m[3])
+  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4])
+}
+
+async function recoveryRoute(request: Request, ctx: RouteContext) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
+  const desk = ctx.chatwootClaims?.()
+  if (!ctx.data || !desk)
+    throw new HttpError(404, 'Support inbox is not connected.')
+  const db = ctx.data.system()
+  if (request.method === 'GET') {
+    return json({
+      accountId: desk.accountId,
+      sends: await listChatwootRecovery(db, desk),
+    })
+  }
+  if (request.method !== 'POST')
+    return json({ error: 'method not allowed' }, 405)
+  const body = await readBody(
+    request,
+    ['kind', 'id', 'attemptedAt', 'checked'],
+    'Select a send to review.'
+  )
+  if (body.checked !== true)
+    throw new HttpError(
+      400,
+      'Check the conversation in Chatwoot before retrying.'
+    )
+  return json({
+    result: await retryChatwootSend(
+      db,
+      desk,
+      body.kind,
+      body.id,
+      body.attemptedAt
+    ),
+  })
+}
+
+async function issueClaimRoute(request: Request, ctx: RouteContext) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
+  const desk = ctx.chatwootClaims?.()
+  if (!ctx.data || !desk)
+    throw new HttpError(404, 'Support inbox is not connected.')
+  const body = await readBody(
+    request,
+    ['accountId', 'inboxId', 'conversationId'],
+    'Send the Chatwoot conversation.'
+  )
+  const { accountId, inboxId, conversationId } = body
+  if (
+    typeof conversationId !== 'number' ||
+    !Number.isSafeInteger(conversationId) ||
+    conversationId < 1 ||
+    (inboxId !== undefined &&
+      (typeof inboxId !== 'number' ||
+        !Number.isSafeInteger(inboxId) ||
+        inboxId < 1)) ||
+    (accountId !== undefined && accountId !== desk.accountId) ||
+    (inboxId === undefined && accountId !== desk.accountId)
+  )
+    throw new HttpError(
+      400,
+      'Enter a conversation from the connected Chatwoot account.'
+    )
+  const issued = await issueChatwootClaim(ctx.data.system(), desk.reader, {
+    accountId: desk.accountId,
+    inboxId,
+    conversationId,
+  })
+  return json(issued, 201)
+}
+
+async function claimRoute(
+  request: Request,
+  ctx: RouteContext,
+  account: string
+) {
+  if (!ctx.dir || !ctx.data) throw new HttpError(404, 'not found')
+  const uid = ctx.identity.uid
+  if (!uid) throw new HttpError(404, 'not found')
+  await authorize(ctx.dir, ctx.identity, account, 'support.tickets')
+  const desk = ctx.chatwootClaims?.()
+  if (!desk) throw new HttpError(404, 'Support inbox is not connected.')
+  const body = await readBody(request, ['code'], 'Send a support code.')
+  if (typeof body.code !== 'string' || body.code.length > 64)
+    throw new HttpError(400, 'Enter a support code.')
+  // The code is scoped to one external conversation and must be looked up
+  // before any Platform account ID exists on its row.
+  const ticket = await claimChatwootTicket(ctx.data.system(), desk.reader, {
+    code: body.code,
+    account,
+    uid,
+    name: ctx.identity.name || 'Customer',
+  })
+  await audit(ctx, account, 'support.claim', ticket.id)
+  return json({ ticket }, 201)
+}
+
+async function openTicketSession(
+  request: Request,
+  ctx: RouteContext,
+  db: ConsoleDb,
+  ticket: Ticket,
+  messageId: string,
+  maySeeBox: (box: string) => boolean | Promise<boolean>
+) {
+  if (request.method !== 'GET')
+    return json({ error: 'method not allowed' }, 405)
+  const origin = await ticketMessageSession(db, ticket.id, Number(messageId))
+  if (!origin || !(await maySeeBox(origin.box)))
+    throw new HttpError(404, 'not found')
+  const box = parseClaws(await ctx.claws.get('claws')).find(
+    (r) => r.name === origin.box && r.account === ticket.account
+  )
+  if (!box) throw new HttpError(404, 'not found')
+  const destination = new URL('/plugin', `https://${box.hostname}`)
+  destination.searchParams.set('plugin', 'arcforgelabs-connector')
+  destination.searchParams.set('id', 'support-session')
+  destination.searchParams.set('p.agent', origin.agent)
+  destination.searchParams.set('p.session', origin.session)
+  destination.searchParams.set('p.revision', origin.revision)
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: destination.href,
+      'Cache-Control': 'private, no-store',
+      'Referrer-Policy': 'no-referrer',
+    },
+  })
 }
 
 async function customerRoute(
@@ -78,7 +236,8 @@ async function customerRoute(
   ctx: RouteContext,
   account: string,
   ticketId: string | undefined,
-  messages: boolean
+  messages: boolean,
+  sessionMessageId?: string
 ): Promise<Response> {
   if (!ctx.dir || !ctx.data) return json({ error: 'not connected' }, 404)
   const role = await authorize(
@@ -137,6 +296,7 @@ async function customerRoute(
       by: uid,
       name: ctx.identity.name || 'Customer',
       kind: 'customer',
+      provisionInChatwoot: ctx.provisionInChatwoot,
     })
     await audit(ctx, account, 'support.ticket', ticket.id)
     return json({ ticket }, 201)
@@ -144,6 +304,16 @@ async function customerRoute(
 
   const ticket = await getTicket(db, ticketId)
   if (!ticket || !(await mayRead(ticket))) throw new HttpError(404, 'not found')
+  const maySeeBox = async (box: string) => !(await hidden(box))
+  if (sessionMessageId)
+    return openTicketSession(
+      request,
+      ctx,
+      db,
+      ticket,
+      sessionMessageId,
+      maySeeBox
+    )
   if (messages) {
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
@@ -155,17 +325,20 @@ async function customerRoute(
       body: text(v.body, BODY_MAX, 'a reply'),
       // A customer's reply hands the ticket back to Arc Forge.
       state: 'open',
+      syncStatusInChatwoot: ctx.syncStatusInChatwoot,
     })
     return json({ ok: true }, 201)
   }
   if (request.method === 'GET')
     return json({
       ticket,
-      messages: await ticketMessages(
+      ...(await ticketMessagePage(
         db,
         ticket.id,
-        async (box) => !(await hidden(box))
-      ),
+        maySeeBox,
+        (message) => `${ctx.url.pathname}/messages/${message}/session`,
+        ctx.url.searchParams.get('before')
+      )),
     })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
@@ -180,7 +353,7 @@ async function customerRoute(
   }
   if (v.state !== 'open' && v.state !== 'closed')
     throw new HttpError(400, 'A customer can close or open a ticket again.')
-  await setState(db, ticket.id, v.state)
+  await setState(db, ticket.id, v.state, undefined, ctx.syncStatusInChatwoot)
   await audit(ctx, account, `support.${v.state}`, ticket.id)
   return json({ ok: true })
 }
@@ -189,7 +362,8 @@ async function staffRoute(
   request: Request,
   ctx: RouteContext,
   ticketId: string | undefined,
-  messages: boolean
+  messages: boolean,
+  sessionMessageId?: string
 ): Promise<Response> {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
   if (!ctx.data) return json({ error: 'not connected' }, 404)
@@ -204,6 +378,16 @@ async function staffRoute(
   }
   const ticket = await getTicket(db, ticketId)
   if (!ticket) throw new HttpError(404, 'not found')
+  const maySeeBox = () => true
+  if (sessionMessageId)
+    return openTicketSession(
+      request,
+      ctx,
+      db,
+      ticket,
+      sessionMessageId,
+      maySeeBox
+    )
   const pickState = (value: unknown, fallback?: TicketState) => {
     if (value === undefined && fallback) return fallback
     const state = STATES.find((x) => x === value)
@@ -221,6 +405,7 @@ async function staffRoute(
       kind: 'staff',
       body: text(v.body, BODY_MAX, 'a reply'),
       state,
+      syncStatusInChatwoot: ctx.syncStatusInChatwoot,
     })
     await audit(ctx, ticket.account, 'support.staff.reply', ticket.id)
     return json({ ok: true }, 201)
@@ -228,7 +413,13 @@ async function staffRoute(
   if (request.method === 'GET')
     return json({
       ticket,
-      messages: await ticketMessages(db, ticket.id, () => true),
+      ...(await ticketMessagePage(
+        db,
+        ticket.id,
+        maySeeBox,
+        (message) => `${ctx.url.pathname}/messages/${message}/session`,
+        ctx.url.searchParams.get('before')
+      )),
     })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
@@ -246,7 +437,7 @@ async function staffRoute(
     return json({ ok: true })
   }
   const state = pickState(v.state)
-  await setState(db, ticket.id, state)
+  await setState(db, ticket.id, state, undefined, ctx.syncStatusInChatwoot)
   await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id)
   return json({ ok: true })
 }

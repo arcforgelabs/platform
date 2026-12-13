@@ -115,6 +115,15 @@ together when both change.
 - Tags are annotated, never moved and never deleted. A fix always gets a new version.
 - Dev has no version. Name a dev build by its full commit.
 
+## Update the Console links for a desktop release
+
+After you publish and download both Arc Forge Desktop packages, compare each
+download's SHA-256 with its build receipt. Set `arcForgeDesktopVersion` in
+`ui/src/lib/downloads.ts` to that verified desktop version. Update the
+Connect a computer test for both installer URLs and the pinned release guide.
+Run `scripts/console/check-bundle.sh --write` and rerun it without `--write`
+before merging. Use the Console deployment steps below to put the links live.
+
 ## Prepare a production Console cut in GitHub
 
 Run **Platform Deploy** from `main` and choose a destination and channel.

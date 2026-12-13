@@ -72,6 +72,27 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
+### Direct approval for Console D1 through 0041
+
+Install the reviewed gateway role first. This route adds an exact sudo rule,
+so the tools-only rollout cannot install it. From the enrolled Windows gateway
+session, use
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0041 <active-reviewed-main-SHA> <journal>`.
+Check that the terminal names `arcforge-console-orders`, the migration range
+through 0041, the active commit, and the journal before approving with a fresh
+Staff Keycloak YubiKey sign-in. The gateway checks CI and the exact installed
+migrator and manifest. The migrator requires the existing pinned history
+through 0027 or later and applies only pending migrations through 0041.
+
+Check the receipt with
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0041-status <journal>`.
+If the outcome is uncertain, use
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0041-reconcile <attempted-SHA> <journal>`.
+Reconciliation reads the migration history and records whether the complete
+prefix is present or a fresh approval is needed for the remaining migrations.
+
+### Archive job status
+
 For an interrupted production Archive, copy the request marker
 `archive-<request UUID>` from its Deploy issue. On the existing enrolled
 YubiKey SSH session, use
@@ -699,16 +720,17 @@ for a new reviewed commit. Reconcile refusals or uncertain runs from their
 job receipts. The wrapper stages source before approval and replaces earlier
 staging of the same commit, even when candidate execution never starts.
 
-The approved cleanup of the initial inventory runs in the production
-gateway's `tools-run` shelf phase after its ordinary drift check and exact
-hardware approval. It removes only old `check-<sha>` directories from before
-the #2157 scan, at most 57. It preserves the inventory copy, pinned and retained
-sources, process references and mounted paths. Bare role copies remain outside
-its scope. The cleanup records a one-time receipt under `/var/lib/platform-role`
-before deleting. A private mount namespace prevents new mounts propagating
-into the cleanup. It moves eligible copies away from their live names and
-rechecks process references before deleting. Consult the receipt after an
-uncertain result. The job also
+The #2296 cleanup runs before the rest of the approved full role on
+`prod-forge-gateway`. It uses the eight named `check-<sha>` copies
+from `direct-2296-disk-inventory-20261213`. It preserves the inventory
+copy, prior rollback copy, pinned and retained sources, process references,
+and mounted paths. Bare role copies remain outside its scope.
+The cleanup records its own one-time receipt under `/var/lib/platform-role`.
+The original #2157 receipt stays in place. A private mount namespace blocks
+mount propagation during cleanup. The job moves eligible copies away from
+their live names and rechecks process references before deletion. It checks
+for at least 1.5 GiB currently available before continuing the role.
+Consult the receipt after an uncertain result. The job also
 reports allocated bytes visible in deleted, open files on the root filesystem.
 Interpret that count alongside any unreadable process entries.
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer

@@ -2787,14 +2787,11 @@ def key_dates_dispatch(argv, *, direct=None):
             rs.not_older(token_tool.github, REPO, token, argv[1],
                          path=os.path.join(APPLIED_DIR, "grafana"),
                          fallback=os.path.join(APPLIED_DIR, "grafana"), shelves="/nonexistent")
+            # The stack lock spans receipt selection through the durable latch.
+            module.check_write_admission(argv[1], direct=direct is not None)
             if direct is None:
                 rs.require_owner_go("platform-reviewed-apply", argv)
             else:
-                # The stack lock spans this check through the provider's
-                # durable latch. A retained attempt can only be reconciled.
-                if os.path.lexists(os.path.join(module.WORK, module.EXPIRY_RECEIPT)):
-                    print("platform-reviewed-apply: retained key-date receipt; reconcile the original source", file=sys.stderr)
-                    return 1
                 rs.ci_gate_passed(REPO, argv[1])
                 direct.qualify(token_tool.github, REPO, token)
                 direct.authorize("prod-forge-gateway", argv[1])

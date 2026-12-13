@@ -133,4 +133,202 @@ ALTER TABLE local_gateways ADD COLUMN tunnel_seen_at BIGINT;
 ALTER TABLE local_gateways ADD COLUMN remote_seen_at BIGINT;
 `,
   },
+  {
+    version: 5,
+    d1: ['0029'],
+    sql: `
+ALTER TABLE support_messages ADD COLUMN origin_session_key TEXT;
+ALTER TABLE support_messages ADD COLUMN origin_session_id TEXT;
+ALTER TABLE support_messages ADD COLUMN origin_session_revision TEXT;
+`,
+  },
+  {
+    version: 6,
+    d1: ['0030'],
+    sql: `
+CREATE TABLE support_chatwoot_inbound (
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  revision TEXT NOT NULL,
+  available_at BIGINT NOT NULL,
+  lease_token TEXT,
+  lease_until BIGINT,
+  PRIMARY KEY (account_id, inbox_id, conversation_id)
+);
+CREATE INDEX support_chatwoot_inbound_ready
+  ON support_chatwoot_inbound (available_at, lease_until);
+ALTER TABLE support_chatwoot_inbound ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_inbound FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_inbound TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_inbound TO console_system;
+`,
+  },
+  {
+    version: 7,
+    d1: ['0031'],
+    sql: `
+CREATE TABLE support_chatwoot_links (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  contact_id BIGINT NOT NULL,
+  remote_updated_at DOUBLE PRECISION,
+  applied_revision TEXT,
+  UNIQUE (account_id, conversation_id)
+);
+ALTER TABLE support_messages ADD COLUMN chatwoot_message_id BIGINT;
+ALTER TABLE support_messages ADD COLUMN chatwoot_seen_revision TEXT;
+CREATE UNIQUE INDEX support_messages_chatwoot_id
+  ON support_messages (ticket_id, chatwoot_message_id);
+ALTER TABLE support_chatwoot_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_links FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_links TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_links TO console_system;
+`,
+  },
+  {
+    version: 8,
+    d1: ['0032'],
+    sql: `
+CREATE TABLE support_chatwoot_delivery (
+  message_id BIGINT PRIMARY KEY REFERENCES support_messages (id),
+  source_id TEXT NOT NULL UNIQUE,
+  attempted_at BIGINT,
+  remote_message_id BIGINT,
+  check_at BIGINT NOT NULL DEFAULT 0
+);
+ALTER TABLE support_chatwoot_delivery ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_delivery FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_delivery TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_delivery TO console_system;
+`,
+  },
+  {
+    version: 9,
+    d1: ['0033'],
+    sql: `
+CREATE TABLE support_chatwoot_provision (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
+  ticket_ref TEXT NOT NULL UNIQUE,
+  contact_id BIGINT,
+  attempted_at BIGINT,
+  check_at BIGINT NOT NULL
+);
+CREATE INDEX support_chatwoot_provision_ready ON support_chatwoot_provision (check_at, ticket_id);
+ALTER TABLE support_chatwoot_provision ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_provision FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_provision TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_enqueue ON support_chatwoot_provision FOR INSERT TO console_app
+  WITH CHECK (EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = ticket_id));
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_provision TO console_system;
+GRANT INSERT (ticket_id, ticket_ref, check_at) ON support_chatwoot_provision TO console_app;
+`,
+  },
+  {
+    version: 10,
+    d1: ['0034'],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_revision TEXT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_check_at BIGINT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease TEXT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease_until BIGINT;
+CREATE INDEX support_tickets_chatwoot_status_ready
+  ON support_tickets (chatwoot_status_check_at)
+  WHERE chatwoot_status_revision IS NOT NULL;
+
+ALTER TABLE support_chatwoot_links ADD COLUMN remote_status_updated_at DOUBLE PRECISION;
+UPDATE support_chatwoot_links SET remote_status_updated_at = remote_updated_at;
+`,
+  },
+  {
+    version: 11,
+    d1: ['0035'],
+    sql: `
+CREATE TABLE support_chatwoot_claims (
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  contact_id BIGINT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  code_digest TEXT NOT NULL UNIQUE,
+  expires_at BIGINT NOT NULL,
+  claimed_ticket_id TEXT,
+  PRIMARY KEY (account_id, conversation_id)
+);
+ALTER TABLE support_chatwoot_claims ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_claims FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_claims TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_claims TO console_system;
+`,
+  },
+  {
+    version: 12,
+    d1: ['0036'],
+    sql: `
+CREATE INDEX support_messages_ticket_time ON support_messages (ticket_id, at, id);
+`,
+  },
+  {
+    version: 13,
+    d1: ['0037'],
+    sql: `
+ALTER TABLE support_chatwoot_links ADD COLUMN reconcile_after BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX support_chatwoot_links_reconcile
+  ON support_chatwoot_links (account_id, reconcile_after, inbox_id, conversation_id);
+`,
+  },
+  {
+    version: 14,
+    d1: ['0038'],
+    sql: `
+ALTER TABLE support_chatwoot_claims ADD COLUMN address_proof TEXT;
+`,
+  },
+  {
+    version: 15,
+    d1: ['0039'],
+    sql: `
+ALTER TABLE support_chatwoot_links ADD COLUMN destination_proof TEXT;
+ALTER TABLE support_chatwoot_links ADD COLUMN destination_blocked BIGINT NOT NULL DEFAULT 0;
+`,
+  },
+  {
+    version: 16,
+    d1: ['0040'],
+    sql: `
+CREATE TABLE support_chatwoot_webhook_receipts (
+  receipt TEXT PRIMARY KEY,
+  revision TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX support_chatwoot_webhook_receipts_expiry
+  ON support_chatwoot_webhook_receipts (expires_at);
+ALTER TABLE support_chatwoot_webhook_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_webhook_receipts FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_webhook_receipts TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_webhook_receipts TO console_system;
+`,
+  },
+  {
+    version: 17,
+    d1: ['0041'],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN request_channel TEXT
+  CHECK (request_channel IN ('email', 'sms'));
+
+UPDATE support_tickets
+   SET request_channel = claims.channel
+  FROM support_chatwoot_claims AS claims
+ WHERE support_tickets.id = claims.claimed_ticket_id
+   AND support_tickets.source = 'console';
+`,
+  },
 ]

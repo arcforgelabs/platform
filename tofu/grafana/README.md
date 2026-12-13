@@ -58,9 +58,23 @@ original source. The receipt prevents further provider writes through this opera
 
 The owner saves the receipt and then sends a metadata-only patch with a
 stale resource version. It requires the same live endpoint to reject it
-as a stale write before sending any rule fields. An accepted or uncertain
-probe leaves the receipt in place for reconciliation.
-Legacy storage that ignores the version stops at this check. The owner also
+as a stale write before sending any rule fields. It accepts the Kubernetes
+stale-object response or Grafana's database conflict for the same rule and
+the two exact versions. An accepted or uncertain probe leaves the receipt in
+place for reconciliation. Storage that ignores the version stops here.
+
+For [#2295](https://github.com/arcforgelabs/platform/issues/2295), the original
+receipt on source `bfd585aac3a6f1c50f00af028871fabcb2f804f6` reached only
+`version-probe`. The write requires that receipt and fresh direct Staff
+Keycloak approval. The new reviewed source can make one recovery
+attempt if both key-date rules and the versioned overdue rule still match
+that receipt. The recovery probe uses `dryRun=All` and requires Grafana's
+database conflict with both exact versions before the live severity patch.
+The original receipt stays in place. The recovery has its own receipt
+at `/var/lib/platform-grafana-key-dates/expiry-paging-2295-receipt.json`.
+After that receipt exists, use the reconcile command with the recovery source.
+
+The owner also
 checks the full group around the write and reports unrelated drift separately
 from a verified severity change.
 After deployment, check live routing for a recorded expiry and a maintenance

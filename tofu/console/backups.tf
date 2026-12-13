@@ -59,14 +59,17 @@ locals {
   ] : []
 }
 
-# The Worker's only schedule. ui/worker/index.ts runs the copy on this
-# cron and nothing else on it (pg/backup.ts BACKUP_CRON, same value).
+# This resource owns every schedule for the console script. The Worker
+# dispatches each schedule to its own workflow.
 resource "cloudflare_workers_cron_trigger" "console" {
-  for_each = var.console_pg_backups ? local.bundle : {}
+  for_each = var.console_pg_backups || local.chatwoot_bridge_on ? local.bundle : {}
 
   account_id  = var.account_id
   script_name = cloudflare_workers_script.console[each.key].script_name
-  schedules   = [{ cron = "30 16 * * *" }]
+  schedules = concat(
+    var.console_pg_backups ? [{ cron = "30 16 * * *" }] : [],
+    local.chatwoot_bridge_on ? [{ cron = "* * * * *" }] : [],
+  )
 }
 
 # The copy key, for `platform-console pg-backup-key` only: root reads it and

@@ -86,6 +86,7 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
+                self.assertEqual(route + " ^console-d1-0041(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^reef-support-approval-check " in sudo, offered)
                 self.assertNotIn(route + " ^reef-support-apply ", sudo)
                 opted_in = template.render(ansible_managed="fixture", platform_operators=[operator],
@@ -96,7 +97,9 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual("!use_pty, !log_input, !log_output" in "\n".join(
                     line for line in sudo.splitlines() if "platform-role-direct" in line), offered)
                 self.assertEqual("Defaults!SURE_PRIVATE_APPROVAL !use_pty, !log_input, !log_output" in sudo, offered)
+                self.assertEqual("Defaults!SURE_ACTIVATION !use_pty, !log_input, !log_output" in sudo, offered)
                 if offered:
+                    self.assertIn("/usr/local/sbin/platform-keycloak ^sure-activate [0-9a-f]{40}$", sudo)
                     self.assertIn("/usr/local/sbin/platform-order-setup ^sure-state-bucket [0-9a-f]{40}$", sudo)
                     self.assertIn("/usr/local/sbin/platform-stack-setup ^keys sure-host [0-9a-f]{40}$", sudo)
                     self.assertNotIn("/usr/local/sbin/platform-device-pickup", sudo)

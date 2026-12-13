@@ -151,19 +151,20 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     if sure_setup:
         digest = bool(argv and re.fullmatch(r"[0-9a-f]{40}", argv[-1]))
         direct_tools = {("sure-state-bucket",): "platform-order-setup",
+                        ("runner-canary-state-bucket",): "platform-order-setup",
                         ("keys", "sure-host"): "platform-stack-setup"}
         public_tool = direct_tools.get(tuple(argv[:-1]))
         if not digest or public_tool is None or any((fergus, replacement, org_actions, direct_role, keycloak)):
             raise ValueError("invalid fixed Sure setup operation")
     if keycloak and (fergus or replacement or org_actions or direct_role or len(argv) != 2
-            or not re.fullmatch(r"postgres-(intake|grant|prepare|cutover|recover|verify|retire)", argv[0])
+            or not re.fullmatch(r"sure-activate|postgres-(intake|grant|prepare|cutover|recover|verify|retire)", argv[0])
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise ValueError("invalid fixed native Keycloak operation")
     if direct_role:
         digest = r"[0-9a-f]{40}"
         journal = r"[a-z0-9][a-z0-9-]{2,63}"
-        expected_forms = ((digest + "|status|archive-migrate-status", journal),
-                          ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile", digest, journal),
+        expected_forms = ((digest + "|status|archive-migrate-status|console-d1-0041-status", journal),
+                          ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-0041(?:-reconcile)?", digest, journal),
                           ("reef-support-apply|reef-support-approval-check", digest, journal, r"[0-9a-f]{64}"),
                           ("recover", digest, journal, journal))
         if fergus or replacement or org_actions or not any(

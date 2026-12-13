@@ -10,7 +10,7 @@ from uuid import UUID
 
 from bridge import SOCKET
 from recovery import Recovery
-from reply_drop import DropReceipt, Relay, listen
+from reply_drop import Relay, listen
 from transport import WriterSocket
 from writer import Approval, PLAN_INPUTS, PostgresPermit, Refused, Writer, runner_bindings
 from staff_approval import OPERATION, SCOPE_FIELDS
@@ -80,11 +80,17 @@ def configuration(credentials: Path, state_root=STATE_ROOT):
         region=manifest["linode_region"], size=manifest["linode_size"],
         read_token=read_token, creates=scope["creates"],
     )
-    receipt = DropReceipt(workspace / "reply-drop.json", approval.effect)
-    relay = Relay(environment[LINODE_INPUT], label=manifest["linode_label"],
-                  region=manifest["linode_region"], size=manifest["linode_size"], record=receipt.record)
+
+    def reply_drop(runner, generation):
+        def record(provider_id):
+            if not permit.record_provider_receipt(approval, runner, generation, provider_id):
+                raise Refused("provider receipt did not match the reserved create")
+
+        return listen(Relay(environment[LINODE_INPUT], label=manifest["linode_label"],
+                            region=manifest["linode_region"], size=manifest["linode_size"], record=record))
+
     return Writer(approval, permit, tofu, workspace, plan, environment, recovery,
-                  reply_drop=lambda: listen(relay), drop_receipt=receipt, approved_backend=scope["backend_sha256"],
+                  reply_drop=reply_drop, approved_backend=scope["backend_sha256"],
                   approved_configuration=scope["configuration_sha256"]), runners
 
 

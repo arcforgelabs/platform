@@ -221,11 +221,15 @@ class RoleCheckCleanupTests(unittest.TestCase):
                                        {old, live, pinned, mounted, newer, symlink, missing, *role_cleanup.PRESERVE}), \
                      mock.patch.object(role_cleanup, "mount_points", return_value=[str(root / mounted / "nested")]), \
                      mock.patch.object(role_cleanup, "live_references", return_value=({live}, {})), \
+                     mock.patch.object(role_cleanup, "available", side_effect=[10, 20, 15]), \
                      mock.patch.dict(role_cleanup.inventory, read_pin=lambda _: "c" * 40), \
                      mock.patch.object(role_cleanup.os, "stat", side_effect=staged_stat):
                     result = role_cleanup.clean(root_fd)
                     self.assertEqual(result["removed"], [old])
-                    self.assertEqual(role_cleanup.clean(root_fd)["status"], "previous-complete")
+                    self.assertEqual(result["root_available_after"], 20)
+                    repeated = role_cleanup.clean(root_fd)
+                    self.assertEqual(repeated["status"], "previous-complete")
+                    self.assertEqual(repeated["root_available_after"], 15)
             finally:
                 os.close(root_fd)
             self.assertFalse((root / old).exists())
@@ -235,6 +239,27 @@ class RoleCheckCleanupTests(unittest.TestCase):
             ledger = [json.loads(line) for line in (root / role_cleanup.RECEIPT).read_text().splitlines()]
             self.assertEqual(ledger[0]["planned"], [old])
             self.assertEqual(ledger[-1]["status"], "complete")
+
+    def test_full_role_protects_measured_pins_when_launcher_clears_success(self):
+        pins = role_cleanup.inventory["PINS"]
+
+        def read_pin(path):
+            if path == pins["last-successful-full-role"]:
+                raise FileNotFoundError()
+            return "e" * 40
+
+        with mock.patch.dict(role_cleanup.inventory, read_pin=read_pin), \
+             mock.patch.object(role_cleanup, "live_references", return_value=(set(), {})), \
+             mock.patch.object(role_cleanup, "eligible", return_value=[]) as eligible:
+            with self.assertRaisesRegex(role_cleanup.CleanupRefused, "last-successful-full-role"):
+                role_cleanup.cleanup_candidates(3, 1)
+            self.assertEqual(role_cleanup.cleanup_candidates(3, 1, full_role=True), [])
+            self.assertTrue(role_cleanup.PRESERVE.issubset(eligible.call_args.args[2]))
+            self.assertIn("check-" + "e" * 40, eligible.call_args.args[2])
+
+        with mock.patch.dict(role_cleanup.inventory, read_pin=mock.Mock(side_effect=FileNotFoundError)):
+            with self.assertRaisesRegex(role_cleanup.CleanupRefused, "installed-floor"):
+                role_cleanup.cleanup_candidates(3, 1, full_role=True)
 
     def test_staging_restores_every_copy_if_process_visibility_is_incomplete(self):
         name = "check-" + "a" * 40
@@ -844,7 +869,7 @@ class RoleSelfTests(unittest.TestCase):
     def test_direct_check_and_tools_requests_are_exact_and_keep_old_forms(self):
         direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         for mode in ("check", "tools", "grafana-key-dates", "grafana-key-dates-reconcile",
-                     "archive-migrate", "archive-migrate-reconcile"):
+                     "archive-migrate", "archive-migrate-reconcile", "console-d1-0041", "console-d1-0041-reconcile"):
             args = [mode, SHA, "review-reef"]
             self.assertEqual(direct.parse_request(args), (SHA, "review-reef", None))
             self.assertEqual(direct.Approval(None, None, None, args).mode, mode)
@@ -852,9 +877,16 @@ class RoleSelfTests(unittest.TestCase):
         status = direct.Approval(None, None, None, ["archive-migrate-status", "archive-console"])
         self.assertEqual(migration.account, "samuel-direct-console")
         self.assertEqual(status.account, migration.account)
+        status = direct.Approval(None, None, None, ["console-d1-0041-status", "support-console"])
+        self.assertEqual(status.account, migration.account)
+        sure = direct.Approval(None, None, None, ["sure-activate", SHA, "sure-fixture"])
+        self.assertEqual(sure.account, "samuel-direct-sure")
+        self.assertEqual(direct.main(["sure-activate", SHA, "sure-fixture"]), 2)
         for args in (["apply", SHA, "review-reef"], ["check", "main", "review-reef"],
                      ["grafana-key-dates", "main", "review-grafana"],
                      ["grafana-key-dates-reconcile", SHA, "review-grafana", "--write"],
+                     ["console-d1-0041", "main", "support-console"],
+                     ["console-d1-0041", SHA, "support-console", "--sql"],
                      ["check", SHA, "Bad Journal"], ["tools", SHA, "review-reef", "--extra"],
                      ["recover", "tools", SHA, "prior-reef", "review-reef"]):
             with self.subTest(args=args), self.assertRaises(ValueError):
@@ -863,6 +895,41 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(direct.parse_request(["status", "review-reef"]), ("status", "review-reef", None))
         self.assertEqual(direct.parse_request(["recover", SHA, "prior-reef", "review-reef"]),
                          (SHA, "review-reef", "prior-reef"))
+
+    def test_sure_approval_is_attended_and_does_not_share_the_role_journal(self):
+        direct = rs.load("direct_sure_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        native = mock.Mock()
+        journals = mock.Mock()
+        staff = mock.Mock()
+        address = mock.Mock()
+        address.openbao_addr.return_value = "https://synthetic.example"
+        role = mock.Mock()
+        role.load.side_effect = lambda name, _: {"direct_native": native, "direct_journal": journals,
+                                                "direct_staff": staff, "direct_address": address}[name]
+        trusted = mock.Mock()
+        staff.login.side_effect = lambda deliver, **kwargs: deliver("https://synthetic.example/device")
+        for foreground, sessions in ((False, ["bound"]), (True, ["bound", "changed"])):
+            with self.subTest(foreground=foreground), mock.patch("builtins.open", mock.mock_open()), \
+                    mock.patch.object(direct.os, "tcgetpgrp", return_value=10 if foreground else 20), \
+                    mock.patch.object(direct.os, "getpgrp", return_value=10):
+                approval = direct.Approval(role, trusted, Path("/shelf"), ["sure-activate", SHA, "sure-new"])
+                approval.admitted_session = mock.Mock(side_effect=sessions)
+                approval.session = "bound"
+                approval.ledger = journals, []
+                with self.assertRaises(ValueError):
+                    approval.authorize("sure-1", SHA)
+        journals.journal_append.assert_not_called()
+        approval = direct.Approval(role, trusted, Path("/shelf"), ["sure-activate", SHA, "sure-new"])
+        approval.journal_owner = mock.Mock(return_value=journals)
+        journals.journal_entries.return_value = [{"event": "start", "operation": "sure-activate",
+            "source": "b" * 40, "target": "sure-1", "job": "job-old", "journal": "sure-old"}]
+        github = mock.Mock(return_value={"status": "behind"})
+        with self.assertRaises(ValueError):
+            approval.qualify(github, "arcforgelabs/platform", "fixture")
+        github.return_value = {"status": "ahead"}
+        approval.qualify(github, "arcforgelabs/platform", "fixture")
+        self.assertEqual(approval.retry_of, "sure-old")
+        journals.journal_entries.assert_called_with("samuel-direct-sure", strict=True)
 
     def test_reef_approval_check_stops_before_the_provider_job(self):
         direct = rs.load("direct_reef_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
@@ -915,17 +982,17 @@ class RoleSelfTests(unittest.TestCase):
               mock.patch.object(approval, "load"),
               mock.patch.object(approval, "admitted_session", return_value=approval.session)):
             journal.journal_entries.return_value = [start]
-            attempt = approval.archive_reconciliation()
+            attempt = approval.migration_reconciliation()
             with self.assertRaisesRegex(ValueError, "still uncertain"):
-                approval.finish_archive_reconciliation(attempt, 1)
+                approval.finish_migration_reconciliation(attempt, 1)
             journal.journal_append.assert_not_called()
-            approval.finish_archive_reconciliation(attempt, 4)
+            approval.finish_migration_reconciliation(attempt, 4)
             account, receipt = journal.journal_append.call_args.args
             self.assertEqual((account, receipt["job"], receipt["result"]),
                              ("samuel-direct-console", "archive-attempt", "reconciled-pending"))
             journal.journal_entries.return_value = [start, receipt]
             with self.assertRaisesRegex(ValueError, "latest unresolved"):
-                approval.archive_reconciliation()
+                approval.migration_reconciliation()
 
     def test_archive_stop_status_is_for_one_request_and_never_prints_log_text(self):
         direct = rs.load("direct_archive_stop", os.path.join(HERE, "..", "files", "platform-role-direct"))

@@ -43,8 +43,11 @@ the named resources for the intended step.
    gateway's SSH pin for `sure-1`. Compare the Ed25519 public key's
    fingerprint against the Vultr first-boot console. Set
    `platform_sure_ssh_host_key` to the verified public key through reviewed
-   gateway inventory and run the role. Run `1212 keycloak-sure-activate SHA` through its
-   normal gateway approval. It sends the OIDC client secret and verified
+   gateway inventory and run the role. From Samuel's enrolled workstation,
+   run `sudo -n /usr/local/sbin/platform-keycloak sure-activate FULL_MAIN_SHA`
+   in the gateway SSH terminal. Verify the Sure target, SHA and journal
+   before approving the Staff Keycloak page with the YubiKey. This sends the
+   OIDC client secret and verified
    Keycloak subject over that pinned connection to the root-only file.
 4. The activation starts `sure.service` and validates loopback health.
    Before the web app starts, it binds the sole

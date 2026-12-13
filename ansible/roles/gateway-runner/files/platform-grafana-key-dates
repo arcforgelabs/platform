@@ -16,6 +16,8 @@ GROUP = "/api/v1/provisioning/folder/arcforge-security/rule-groups/security"
 NAMES = ("Key due within 30 days", "Key past its date")
 WORK = "/var/lib/platform-grafana-key-dates"
 EXPIRY_RECEIPT = "expiry-paging-receipt.json"
+RECOVERY_RECEIPT = "expiry-paging-2295-receipt.json"
+FIRST_PROBE_SOURCE = "bfd585aac3a6f1c50f00af028871fabcb2f804f6"
 EXPIRY_SEVERITY = '{{ if eq $labels.why "expires" }}critical{{ else }}warning{{ end }}'
 SHA = re.compile(r"[0-9a-f]{40}")
 KEY = "/etc/arcforge/secrets/platform/apply/grafana.env"
@@ -139,43 +141,40 @@ class API:
             raise Refused("the versioned expiry rule identity differs")
         return rule
 
-    def require_version_guard(self, uid, version):
-        # Probe the same live endpoint and method without sending any rule
-        # fields. Legacy storage can ignore a resourceVersion in the patch.
+    def require_version_guard(self, uid, version, *, recovery=False):
+        # Probe without sending rule fields. The known Grafana SQL check also
+        # runs during dryRun, which keeps the recovery probe from writing.
         sentinel = "9223372036854775807"
         stale = sentinel if version != sentinel else "1"
-        self.request(VERSIONED_RULE + uid, version=stale, check_conflict=True)
+        self.request(VERSIONED_RULE + uid, version=stale, observed_version=version, recovery_probe=recovery)
 
     def patch_expiry(self, uid, version):
         return self.request(VERSIONED_RULE + uid, version=version)
 
-    def request(self, path, *, version=None, check_conflict=False):
+    def request(self, path, *, version=None, observed_version=None, recovery_probe=False):
         reading = version is None and (path == GROUP or path in self.targets or path == self.expiry_target)
         writing = version is not None and self.expiry_target is not None and path == self.expiry_target
-        if not (reading or writing) or (check_conflict and not writing):
+        if (not (reading or writing) or (observed_version is not None and not writing)
+                or (recovery_probe and observed_version is None)):
             raise Refused("unexpected Grafana endpoint")
         body = None
         headers = {"Authorization": "Bearer " + self.auth, "Accept": "application/json"}
         if writing:
             patch = {"metadata": {"resourceVersion": version}}
-            if not check_conflict:
+            if observed_version is None:
                 patch["spec"] = {"labels": {"severity": EXPIRY_SEVERITY}}
             body = json.dumps(patch).encode()
             headers["Content-Type"] = "application/merge-patch+json"
         connection = http.client.HTTPSConnection(HOST, timeout=30)
         try:
-            connection.request("PATCH" if writing else "GET", path, body=body, headers=headers)
+            endpoint = path + "?dryRun=All" if recovery_probe else path
+            connection.request("PATCH" if writing else "GET", endpoint, body=body, headers=headers)
             response = connection.getresponse()
             raw = response.read(LIMIT + 1)
-            if check_conflict:
+            if observed_version is not None:
                 if response.status == 409 and len(raw) <= LIMIT:
-                    status = decode(raw)
                     uid = path.rsplit("/", 1)[-1]
-                    message = (f"Operation cannot be fulfilled on alertrules.rules.alerting.grafana.app "
-                               f"{json.dumps(uid)}: the object has been modified; "
-                               "please apply your changes to the latest version and try again")
-                    if (isinstance(status, dict) and status.get("kind") == "Status"
-                            and status.get("reason") == "Conflict" and status.get("message") == message):
+                    if version_conflict(decode(raw), uid, version, observed_version, recovery_probe):
                         return
                 raise Refused("Grafana did not demonstrate resource-version enforcement; no rule write attempted")
             if response.status != 200 or len(raw) > LIMIT:
@@ -186,6 +185,25 @@ class API:
             return data
         finally:
             connection.close()
+
+
+def version_conflict(status, uid, stale, observed, recovery_probe):
+    group = "rules.alerting.grafana.app"
+    prefix = f"Operation cannot be fulfilled on alertrules.{group} {json.dumps(uid)}: "
+    if (not isinstance(status, dict) or status.get("kind") != "Status"
+            or status.get("reason") != "Conflict"):
+        return False
+    message = status.get("message")
+    if not recovery_probe and message == prefix + (
+            "the object has been modified; please apply your changes to the latest version and try again"):
+        return True
+    # Grafana's alert-rule store exposes the SQL optimistic lock as a K8s
+    # Conflict. Accept only the target and both versions from this probe.
+    return (status.get("code") == 409 and status.get("status") == "Failure"
+            and status.get("details") == {"group": group, "kind": "alertrules", "name": uid}
+            and message == prefix + ("version conflict while updating a record in the database with "
+                                     f"optimistic locking: alert rule UID {uid} version {stale} "
+                                     f"does not match {observed}"))
 
 
 def inventory(group):
@@ -229,11 +247,43 @@ def key_date_rules(group):
     return normalized({"rules": [rows[uid] for uid in names.values()]})
 
 
-def check_warning_baseline(group, path):
+def read_receipt(path):
     if not stat.S_ISREG(trusted(path, private=True).st_mode):
-        raise Refused("warning receipt is not a regular file")
+        raise Refused("key-date receipt is not a regular file")
     with open(path) as stream:
-        receipt = decode(stream.read(LIMIT + 1))
+        raw = stream.read(LIMIT + 1)
+    if len(raw) > LIMIT:
+        raise Refused("key-date receipt exceeds limit")
+    receipt = decode(raw)
+    if not isinstance(receipt, dict):
+        raise Refused("key-date receipt is not an object")
+    return receipt
+
+
+def receipt_target(sha, reconcile=False):
+    initial = os.path.join(WORK, EXPIRY_RECEIPT)
+    recovery = os.path.join(WORK, RECOVERY_RECEIPT)
+    if os.path.lexists(recovery):
+        return recovery, None
+    if not reconcile and sha != FIRST_PROBE_SOURCE and os.path.lexists(initial):
+        first = read_receipt(initial)
+        if first.get("source") == FIRST_PROBE_SOURCE and first.get("phase") == "version-probe":
+            return recovery, first
+    return initial, None
+
+
+def check_write_admission(sha, *, direct):
+    if not direct:
+        raise Refused("expiry paging recovery requires direct Staff Keycloak approval")
+    path, first_probe = receipt_target(sha)
+    if os.path.lexists(path):
+        raise Refused("retained key-date receipt; reconcile the original source")
+    if first_probe is None:
+        raise Refused("the original #2295 version probe receipt is required")
+
+
+def check_warning_baseline(group, path):
+    receipt = read_receipt(path)
     if receipt["phase"] != "verified" or not SHA.fullmatch(receipt["source"]):
         raise Refused("the warning-only deployment is unverified")
     before = key_date_rules(receipt["after"])
@@ -263,6 +313,11 @@ def save(path, receipt):
 
 def verify_outcome(api, receipt, path):
     live = api()
+    if receipt["phase"] == "version-probe":
+        if key_date_rules(live) != key_date_rules(receipt["before"]):
+            raise Refused("live rules drifted after the version probe; retain the original receipt")
+        print("The Grafana version probe needs reconciliation.", file=sys.stderr)
+        return 1
     if key_date_rules(live) == key_date_rules(receipt["after"]):
         if api.expiry_rule(receipt["uid"]).get("spec") != receipt["versioned_spec"]:
             raise Refused("versioned expiry rule readback differs; reconcile-only")
@@ -273,17 +328,12 @@ def verify_outcome(api, receipt, path):
             return 0
         print("Expiry severity verified; unrelated Grafana rule drift needs review.", file=sys.stderr)
         return 1
-    if receipt["phase"] == "version-probe" and key_date_rules(live) == key_date_rules(receipt["before"]):
-        print("The Grafana version probe needs reconciliation.", file=sys.stderr)
-        return 1
     raise Refused("repair unresolved; reconcile-only, no repeat write")
 
 
-def repair(api, path, sha, reconcile=False, *, warning_receipt):
+def repair(api, path, sha, reconcile=False, *, warning_receipt, first_probe=None):
     if os.path.lexists(path):
-        trusted(path, private=True)
-        with open(path) as stream:
-            receipt = decode(stream.read())
+        receipt = read_receipt(path)
         if receipt["source"] != sha:
             raise Refused("retained repair source differs; reconcile original source")
         return verify_outcome(api, receipt, path)
@@ -298,6 +348,10 @@ def repair(api, path, sha, reconcile=False, *, warning_receipt):
     if (wanted_spec.get("labels") or {}).get("severity") != "warning":
         raise Refused("versioned expiry rule differs from the warning baseline")
     wanted_spec["labels"]["severity"] = EXPIRY_SEVERITY
+    if first_probe is not None and (first_probe["uid"] != uid
+            or key_date_rules(first_probe["before"]) != key_date_rules(before)
+            or first_probe["versioned_spec"] != wanted_spec):
+        raise Refused("the live key-date rules differ from the retained version probe")
     version = versioned["metadata"]["resourceVersion"]
     after = copy.deepcopy(before)
     next(row for row in after["rules"] if row["uid"] == uid)["labels"]["severity"] = EXPIRY_SEVERITY
@@ -305,8 +359,10 @@ def repair(api, path, sha, reconcile=False, *, warning_receipt):
         raise Refused("Grafana group changed before write")
     receipt = {"source": sha, "phase": "version-probe", "before": before, "after": after,
                "uid": uid, "versioned_spec": wanted_spec}
+    if first_probe is not None:
+        receipt["first_probe_source"] = first_probe["source"]
     save(path, receipt)
-    api.require_version_guard(uid, version)
+    api.require_version_guard(uid, version, recovery=first_probe is not None)
     receipt["phase"] = "write-attempted"
     save(path, receipt)
     reply = api.patch_expiry(uid, version)
@@ -349,7 +405,9 @@ def receipt_directory():
 def run(rs, root, owner, argv):
     check_source(root, owner)
     receipt_directory()
-    # Preserve the verified warning change and retain a single fixed receipt
-    # for the newly authorized expiry policy.
-    return repair(API(credential(rs)), os.path.join(WORK, EXPIRY_RECEIPT), argv[1],
-                  argv[0].endswith("-reconcile"), warning_receipt=os.path.join(WORK, "receipt.json"))
+    reconcile = argv[0].endswith("-reconcile")
+    path, first_probe = receipt_target(argv[1], reconcile)
+    if not reconcile and first_probe is None:
+        raise Refused("the original #2295 version probe receipt is required")
+    return repair(API(credential(rs)), path, argv[1], reconcile,
+                  warning_receipt=os.path.join(WORK, "receipt.json"), first_probe=first_probe)

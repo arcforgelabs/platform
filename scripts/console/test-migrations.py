@@ -61,6 +61,28 @@ class Migrations(unittest.TestCase):
         self.assertIn("box_archives", tables)
         self.assertNotIn("later", tables)
 
+    def test_support_migration_requires_existing_archive_history(self):
+        names = [name for name, _ in self.entries]
+        archive = names.index(m.ARCHIVE_MIGRATION)
+        with self.assertRaises(sqlite3.OperationalError):
+            m.apply(self.query, self.entries, support_only=True)
+        m.apply(self.query, self.entries[:archive])
+        before = self.db.total_changes
+        with self.assertRaisesRegex(ValueError, "history through 0027"):
+            m.apply(self.query, self.entries, support_only=True)
+        self.assertEqual(self.db.total_changes, before)
+        m.apply(self.query, self.entries[:archive + 1])
+        before = self.db.total_changes
+        self.assertEqual(m.support_history(self.query, names), names[:archive + 1])
+        self.assertEqual(self.db.total_changes, before)
+        m.apply(self.query, self.entries, support_only=True)
+        before = self.db.total_changes
+        self.assertEqual(m.support_history(self.query, names), names)
+        self.assertEqual(self.db.total_changes, before)
+        self.db.execute("DELETE FROM d1_migrations WHERE name = ?", (names[archive + 1],))
+        with self.assertRaisesRegex(ValueError, "pinned history"):
+            m.support_history(self.query, names)
+
     def test_attended_migration_refuses_a_receipt_without_the_archive_table(self):
         archive_prefix = [entry for entry in self.entries if entry[0] <= m.ARCHIVE_MIGRATION]
         m.apply(self.query, archive_prefix)

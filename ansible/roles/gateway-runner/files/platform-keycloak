@@ -61,10 +61,12 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
-from contextlib import nullcontext
+import tempfile
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 
@@ -83,6 +85,9 @@ TOOLS = tools_root(__file__)
 ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
 PLAYBOOK_LOCK = "/run/platform-keycloak-playbook.lock"
+SURE_LOCK = "/run/platform-sure-activate.lock"
+CURRENT_SHELF = Path("/opt/platform-tools/current")
+PLATFORM_REPO = "arcforgelabs/platform"
 REF = re.compile(r"main|[0-9a-f]{40}")
 STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "sure-activate", "migrate-management", "check-management", "retire-bootstrap", "master-events", "master-frontend", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 EMERGENCY_ADMIN_STEPS = ("master-admin-enroll", "master-admin-activate")
@@ -106,14 +111,16 @@ def parse(argv: list[str]) -> tuple[str, str]:
     return argv[0], argv[1]
 
 
-def fetch(rs, ref: str, step: str) -> tuple[str, str]:
+def fetch(rs, ref: str, step: str, *, approval=None, private=None) -> tuple[str, str]:
     """The commit's tree in a fresh root-only folder; returns its path and the
     commit ("main" read once)."""
     with open(rs.CONFIG) as f:
         repo = json.load(f)["repo"]
+    if approval is not None and repo != PLATFORM_REPO:
+        raise ValueError("unexpected repository for Sure activation")
     token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
     token = token_tool.installation_token({"contents": "read"})
-    sha = rs.resolve(token_tool.github, repo, token, ref)
+    sha = rs.resolve(token_tool.github, repo, token, ref, trains=approval is None)
     approved = rs.installed_source()
     approved.snapshot(sha)
     fence = Path(WORK, "planetscale-source-floor")
@@ -131,20 +138,27 @@ def fetch(rs, ref: str, step: str) -> tuple[str, str]:
         native = rs.load("keycloak_native", f"{TOOLS}/sbin/platform-ordinary-provider")
         direct = rs.load("keycloak_tailnet", f"{TOOLS}/sbin/platform-role-direct")
         direct.require_tailnet(native, native.native_admission([step, sha], keycloak=True))
-    if rs.operation_requires_go("platform-keycloak", [step, sha]):
+    if approval is not None:
+        if approved.selected() != sha or rs.installed_status(sha)["full_role_success"] != sha:
+            raise ValueError("Sure activation requires the completed full gateway role at this SHA")
+        rs.ci_gate_passed(repo, sha)
+        approval.qualify(token_tool.github, repo, token)
+    elif rs.operation_requires_go("platform-keycloak", [step, sha]):
         rs.require_owner_go("platform-keycloak", [step, sha])
     os.makedirs(WORK, mode=0o700, exist_ok=True)
-    dest = os.path.join(WORK, sha)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.makedirs(dest, 0o700)
+    dest = private if private is not None else os.path.join(WORK, sha)
+    if private is None:
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest, 0o700)
     approved.checkout(sha, dest)
     return dest, sha
 
 
-def run_step(step: str, sha: str) -> int:
-    rs = load_role_self()
+def run_checked(rs, step, sha, *, approval=None, private=None):
     try:
-        dest, sha = fetch(rs, sha, step)
+        dest, sha = fetch(rs, sha, step, approval=approval, private=private)
+        if approval is not None:
+            approval.authorize("sure-1", sha)
     except rs.Refused as reason:
         print(f"platform-keycloak: refused: {reason}", file=sys.stderr)
         return 1
@@ -157,7 +171,32 @@ def run_step(step: str, sha: str) -> int:
     helper = rs.load("platform_job_context", f"{rs.LIBEXEC}/platform-job-context")
     lifetime = helper.start(__file__, sha, dest, authority="installed")
     with lifetime as context:
-        return context.run_keycloak(step, env=env).returncode
+        result = context.run_keycloak(step, env=env).returncode
+    if approval is not None:
+        approval.finish(result)
+    return result
+
+
+def run_step(step: str, sha: str) -> int:
+    rs = load_role_self()
+    if step != "sure-activate" or os.environ.get("SUDO_USER") != "samuel":
+        return run_checked(rs, step, sha)
+    try:
+        with ExitStack() as stack:
+            stack.callback(os.close, rs.host_lock(rs.TOOLS_LOCK))
+            stack.callback(os.close, rs.host_lock(rs.ROLE_LOCK, shared=True))
+            if CURRENT_SHELF.resolve(strict=True) != Path(TOOLS):
+                raise ValueError("Sure activation did not start from the current gateway shelf")
+            direct = rs.load("sure_native_approval", f"{TOOLS}/sbin/platform-role-direct")
+            journal = f"sure-activate-{sha[:12]}-{secrets.token_hex(8)}"
+            approval = direct.Approval(rs, direct.trusted_file, Path(TOOLS), [step, sha, journal])
+            approval.prepare()
+            os.makedirs(WORK, mode=0o700, exist_ok=True)
+            private = stack.enter_context(tempfile.TemporaryDirectory(prefix="sure-activate-", dir=WORK))
+            return run_checked(rs, step, sha, approval=approval, private=private)
+    except (rs.Refused, KeyError, OSError, ValueError, RuntimeError):
+        print("platform-keycloak: native Sure activation refused or incomplete", file=sys.stderr)
+        return 1
 
 
 def main(argv: list[str]) -> int:
@@ -166,11 +205,17 @@ def main(argv: list[str]) -> int:
         raise SystemExit("run as root")
     if step in EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS and (os.environ.get("SUDO_USER") != "samuel" or not sys.stdin.isatty()):
         raise SystemExit("this Customer Keycloak job requires Samuel's attended hardware operator session")
+    if step == "sure-activate" and os.environ.get("SUDO_USER") == "samuel" and not sys.stdin.isatty():
+        raise SystemExit("native Sure activation requires the attended gateway terminal")
     # The normal playbook can restart the original connector. Serialize it
     # with connector installation and the one-at-a-time stop test.
-    serialized = step in ("playbook", *CONNECTOR_STEPS, *EMERGENCY_ADMIN_STEPS, *POSTGRES_STEPS)
-    with (open(PLAYBOOK_LOCK, "a") if serialized else nullcontext()) as lock:
-        if serialized:
+    lock_path = None
+    if step == "sure-activate":
+        lock_path = SURE_LOCK
+    elif step in ("playbook", *CONNECTOR_STEPS, *EMERGENCY_ADMIN_STEPS, *POSTGRES_STEPS):
+        lock_path = PLAYBOOK_LOCK
+    with (open(lock_path, "a") if lock_path else nullcontext()) as lock:
+        if lock_path:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:

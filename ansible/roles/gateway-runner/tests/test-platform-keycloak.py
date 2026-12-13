@@ -8,6 +8,7 @@ import os
 import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -124,6 +125,75 @@ class PlatformKeycloakTests(unittest.TestCase):
                 self.assertEqual(pk.main(["connector-failover", SHA]), 1)
             run.assert_not_called()
 
+    def test_native_sure_approval_precedes_the_activation_and_owns_its_result(self):
+        rs, work = self.fake_role_self()
+        approval = mock.Mock()
+        record = mock.Mock()
+        record.attach_mock(approval, "approval")
+        record.installed_status.return_value = {"full_role_success": SHA}
+        rs.installed_status = record.installed_status
+        rs.host_lock = mock.Mock(side_effect=lambda *a, **kw: os.open(os.devnull, os.O_RDONLY))
+        rs.ci_gate_passed = record.ci_gate
+        rs.require_owner_go = mock.Mock()
+        direct = types.SimpleNamespace(Approval=mock.Mock(return_value=approval), trusted_file=mock.Mock())
+        load_default = rs.load
+        rs.load = lambda name, path: direct if name == "sure_native_approval" else load_default(name, path)
+        with self.patched(rs, work), mock.patch.dict(os.environ, {"SUDO_USER": "samuel"}), \
+                mock.patch.object(pk.sys, "stdin", types.SimpleNamespace(isatty=lambda: True)), \
+                mock.patch.object(pk.subprocess, "run", record.run):
+            record.run.return_value.returncode = 3
+            self.assertEqual(pk.main(["sure-activate", SHA]), 3)
+        self.assertEqual([call[0] for call in record.mock_calls], [
+            "approval.prepare", "installed_status", "ci_gate", "approval.qualify", "approval.authorize",
+            "run", "approval.finish",
+        ])
+        approval.authorize.assert_called_once_with("sure-1", SHA)
+        approval.finish.assert_called_once_with(3)
+        rs.require_owner_go.assert_not_called()
+        self.assertEqual(rs.host_lock.call_args_list, [mock.call(rs.TOOLS_LOCK), mock.call(rs.ROLE_LOCK, shared=True)])
+        self.assertFalse(os.path.exists(record.run.call_args.kwargs["cwd"]))
+
+    def test_native_sure_refusal_never_uses_arc_claim_or_runs_script(self):
+        rs, work = self.fake_role_self()
+        approval = mock.Mock()
+        approval.prepare.side_effect = ValueError("non-native session")
+        direct = types.SimpleNamespace(Approval=lambda *a: approval, trusted_file=None)
+        load_default = rs.load
+        rs.load = lambda name, path: direct if name == "sure_native_approval" else load_default(name, path)
+        rs.require_owner_go = mock.Mock()
+        with self.patched(rs, work), mock.patch.dict(os.environ, {"SUDO_USER": "samuel"}), \
+                mock.patch.object(pk.sys, "stdin", types.SimpleNamespace(isatty=lambda: True)), \
+                mock.patch.object(pk.subprocess, "run") as run:
+            self.assertEqual(pk.main(["sure-activate", SHA]), 1)
+        approval.authorize.assert_not_called()
+        rs.require_owner_go.assert_not_called()
+        run.assert_not_called()
+
+    def test_certificate_sure_activation_still_requires_arc_claim(self):
+        rs, work = self.fake_role_self()
+        rs.operation_requires_go = lambda *a: True
+        rs.require_owner_go = mock.Mock(side_effect=rs.Refused("no exact hardware approval"))
+        with self.patched(rs, work), mock.patch.dict(os.environ, {"SUDO_USER": "arc-operator"}), \
+                mock.patch.object(pk.subprocess, "run") as run:
+            self.assertEqual(pk.main(["sure-activate", SHA]), 1)
+        rs.require_owner_go.assert_called_once_with("platform-keycloak", ["sure-activate", SHA])
+        run.assert_not_called()
+
+    def test_native_sure_requires_the_platform_repository_and_active_full_role(self):
+        for repo, active in (("outside/repo", SHA), ("arcforgelabs/platform", "b" * 40)):
+            with self.subTest(repo=repo, active=active):
+                rs, work = self.fake_role_self()
+                with open(rs.CONFIG, "w", encoding="utf-8") as config:
+                    json.dump({"repo": repo}, config)
+                source = rs.installed_source()
+                source.selected = lambda: active
+                rs.installed_source = lambda: source
+                approval = mock.Mock()
+                with self.patched(rs, work), mock.patch.object(pk.subprocess, "run") as run:
+                    self.assertEqual(pk.run_checked(rs, "sure-activate", SHA, approval=approval), 1)
+                approval.authorize.assert_not_called()
+                run.assert_not_called()
+
     def test_postgres_source_fence_refuses_old_playbook_and_single_host_connector(self):
         rs, work = self.fake_role_self()
         with open(os.path.join(work, "planetscale-source-floor"), "w", encoding="ascii") as fence:
@@ -157,14 +227,16 @@ class PlatformKeycloakTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
+            ROLE_LOCK="fixture-role", TOOLS_LOCK="fixture-tools",
+            host_lock=lambda *a, **kw: os.open(os.devnull, os.O_RDONLY),
             # This dispatch fixture replaces hardware, never the child channel.
             require_owner_go=lambda tool, args: None,
             provider_job=lambda owner, sha, dest, args: contextlib.nullcontext(types.SimpleNamespace(
                 run_keycloak=lambda step, env: pk.subprocess.run(["scripts/keycloak/gateway-deploy.sh", step], cwd=dest, env=env))),
             load=lambda name, path: types.SimpleNamespace(owner_wire=lambda *a: "fixture") if name == "platform_owner_claim" else types.SimpleNamespace(start=lambda *a, **kw: contextlib.nullcontext(types.SimpleNamespace(run_keycloak=lambda step, env: pk.subprocess.run(["scripts/keycloak/gateway-deploy.sh", step], cwd=a[2], env=env)))) if name == "platform_job_context" else tools,
-            installed_source=lambda: types.SimpleNamespace(snapshot=lambda sha: "/fixture/installed", checkout=lambda sha, dest: None),
+            installed_source=lambda: types.SimpleNamespace(selected=lambda: SHA, snapshot=lambda sha: "/fixture/installed", checkout=lambda sha, dest: None),
             operation_requires_go=lambda *a: False, on_main=on_main,
-            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=lambda stream, dest, tops: None,
+            resolve=lambda github, repo, token, ref, **kw: on_main(github, repo, token, ref) or ref, unpack=lambda stream, dest, tops: None,
         )
         return rs, work
 
@@ -173,6 +245,8 @@ class PlatformKeycloakTests(unittest.TestCase):
         with mock.patch.object(pk, "load_role_self", return_value=rs), \
                 mock.patch.object(pk, "WORK", work), \
                 mock.patch.object(pk, "PLAYBOOK_LOCK", os.path.join(work, "playbook.lock")), \
+                mock.patch.object(pk, "SURE_LOCK", os.path.join(work, "sure.lock")), \
+                mock.patch.object(pk, "CURRENT_SHELF", types.SimpleNamespace(resolve=lambda **kw: Path(pk.TOOLS))), \
                 mock.patch.object(pk.os, "geteuid", return_value=0), \
                 mock.patch.dict(os.environ, {"BAO_TOKEN": "caller-token"}):
             yield

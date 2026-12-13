@@ -19,6 +19,7 @@ mock_provider "time" {}
 
 variables {
   state_passphrase = "synthetic-state-passphrase-32-characters"
+  image            = "team-cloud-${yamldecode(file("../../ansible/roles/openclaw-gateway/defaults/main.yml")).openclaw_gateway_version}-a"
 }
 
 run "off_plans_nothing" {
@@ -58,7 +59,7 @@ run "test_builder_has_no_way_in_and_no_secret" {
   }
 
   assert {
-    condition     = vultr_firewall_group.image[0].description == "box-images team-cloud-2026.12.1-a: no inbound rule (tofu/box-images)"
+    condition     = vultr_firewall_group.image[0].description == "box-images ${var.image}: no inbound rule (tofu/box-images)"
     error_message = "The builder's firewall group has no inbound rule."
   }
 
@@ -104,7 +105,7 @@ run "builder_still_on_stops_the_snapshot" {
 
   variables {
     stage = "test"
-    image = "team-cloud-2026.12.1-b"
+    image = "team-cloud-${yamldecode(file("../../ansible/roles/openclaw-gateway/defaults/main.yml")).openclaw_gateway_version}-b"
   }
 
   override_data {

@@ -112,6 +112,8 @@ beforeAll(async () => {
     '0003_account_audit.sql',
     '0020_support_tickets.sql',
     '0021_ticket_agent_access.sql',
+    '0029_support_message_sessions.sql',
+    '0033_chatwoot_provision.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /--.*$/gm,
@@ -131,6 +133,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await db.batch([
     db.prepare('DELETE FROM account_audit'),
+    db.prepare('DELETE FROM support_chatwoot_provision'),
     db.prepare('DELETE FROM support_messages'),
     db.prepare('DELETE FROM support_tickets'),
     db.prepare('DELETE FROM ticket_agent_access'),
@@ -143,7 +146,8 @@ async function agent(
   box: string,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  provision = false
 ): Promise<{ status: number; data: Wire }> {
   const res = await handleConnectorTickets(
     new Request(`${ORIGIN}${path}`, {
@@ -156,7 +160,8 @@ async function agent(
       records.find((r) => r.name === box)!.account
     ),
     box,
-    claws
+    claws,
+    provision
   )
   return { status: res.status, data: await res.json().catch(() => null) }
 }
@@ -176,7 +181,8 @@ async function person(
   uid: string,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  provision = false
 ) {
   const text = body === undefined ? undefined : JSON.stringify(body)
   const res = await handleApi(
@@ -198,6 +204,17 @@ async function person(
       ACCESS_AUD: 'aud',
       CONSOLE_ORIGIN: ORIGIN,
       CHECKOUT_DB: db,
+      ...(provision
+        ? {
+            CHATWOOT_BRIDGE_ACCOUNT_ID: '42',
+            CHATWOOT_BRIDGE_INBOX_IDS: '7',
+            CHATWOOT_BRIDGE_PLATFORM_INBOX_ID: '7',
+            CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY: 'fixture-key',
+            CHATWOOT_BRIDGE_URL: 'https://chatwoot.example',
+            CHATWOOT_BRIDGE_API_TOKEN: 'fixture-token',
+            CHATWOOT_WEBHOOK_SECRET: 'fixture-secret',
+          }
+        : {}),
     } as unknown as Env,
     {
       verify: async () => ({
@@ -212,10 +229,44 @@ async function person(
   return {
     status: res.status,
     data: (await res.json().catch(() => null)) as Wire,
+    location: res.headers.get('location'),
   }
 }
 
 const accessPath = (box: string) => `/api/claws/${box}/ticket-access`
+
+it('queues new signed-in and OpenClaw requests when the bridge is configured', async () => {
+  const payload = { title: 'Support request', body: 'Please take a look.' }
+  const older = await person(
+    OWNER,
+    'POST',
+    `/api/accounts/${ACC}/tickets`,
+    payload
+  )
+  const console = await person(
+    OWNER,
+    'POST',
+    `/api/accounts/${ACC}/tickets`,
+    payload,
+    true
+  )
+  const connector = await agent(
+    A,
+    'POST',
+    '/api/connector/tickets',
+    payload,
+    true
+  )
+  expect([older.status, console.status, connector.status]).toEqual([
+    201, 201, 201,
+  ])
+  const rows = await db
+    .prepare('SELECT ticket_id FROM support_chatwoot_provision')
+    .all<{ ticket_id: string }>()
+  expect(rows.results.map((row) => row.ticket_id).sort()).toEqual(
+    [console.data.ticket.id, connector.data.ticket.id].sort()
+  )
+})
 
 describe('agent tickets through the connector', () => {
   it('opens and follows its own tickets by default, and sees no others', async () => {
@@ -270,6 +321,141 @@ describe('agent tickets through the connector', () => {
     ])
   })
 
+  it('stores the transcript for each agent message without exposing it on reads', async () => {
+    const key = 'agent:main:main'
+    const first = {
+      key,
+      id: '13b581e7-ba46-4400-8b4a-dcf7fea7c000',
+      revision: '13b581e7-ba46-4400-8b4a-dcf7fea7c001',
+    }
+    const next = { ...first, revision: '13b581e7-ba46-4400-8b4a-dcf7fea7c002' }
+    const path = '/api/connector/tickets'
+    const info = await agent(A, 'GET', `${path}?session-origin=1`)
+    expect(info.status).toBe(200)
+    expect(info.data.acceptsSessionOrigin).toBe(true)
+    const made = await agent(A, 'POST', path, {
+      title: 'Support request',
+      body: 'First conversation',
+      originSession: first,
+    })
+    expect(made.status).toBe(201)
+    const id = made.data.ticket.id
+    const reply = await agent(A, 'POST', `${path}/${id}/messages`, {
+      body: 'After a reset',
+      originSession: next,
+    })
+    expect(reply.status).toBe(201)
+    const invalid = await agent(A, 'POST', `${path}/${id}/messages`, {
+      body: 'Invalid provenance',
+      originSession: { ...next, box: B },
+    })
+    expect(invalid.status).toBe(400)
+    const stored = await db
+      .prepare(
+        'SELECT author_uid, origin_session_key, origin_session_id, origin_session_revision FROM support_messages WHERE ticket_id = ? ORDER BY id'
+      )
+      .bind(id)
+      .all()
+    expect(stored.results).toEqual(
+      [first, next].map((origin) => ({
+        author_uid: `agent:${A}`,
+        origin_session_key: origin.key,
+        origin_session_id: origin.id,
+        origin_session_revision: origin.revision,
+      }))
+    )
+    const customer = await person(
+      OWNER,
+      'GET',
+      `/api/accounts/${ACC}/tickets/${id}`
+    )
+    const connector = await agent(A, 'GET', `${path}/${id}`)
+    expect(customer.status).toBe(200)
+    expect(connector.status).toBe(200)
+    const link = customer.data.messages[1].sessionLink as string
+    expect(link).toMatch(/\/messages\/[1-9][0-9]*\/session$/)
+    const redirect = await person(OWNER, 'GET', link)
+    expect(redirect.status).toBe(302)
+    const destination = new URL(redirect.location!)
+    expect(destination.origin).toBe('https://a.example')
+    expect(destination.pathname).toBe('/plugin')
+    expect(destination.searchParams.get('plugin')).toBe(
+      'arcforgelabs-connector'
+    )
+    expect(destination.searchParams.get('id')).toBe('support-session')
+    expect(destination.searchParams.get('p.session')).toBe(next.id)
+    expect(destination.searchParams.get('p.revision')).toBe(next.revision)
+    expect(destination.searchParams.get('p.agent')).toBe('main')
+    expect(connector.data.messages[1]).not.toHaveProperty('sessionLink')
+    const visible = JSON.stringify([customer.data, connector.data])
+    expect(visible).not.toContain(first.id)
+    expect(visible).not.toContain(first.revision)
+    expect(visible).not.toContain(next.revision)
+  })
+
+  it.each([
+    ['before the migration', ['key', 'id', 'revision']],
+    ['with only the original columns', ['revision']],
+  ])('preserves agent ticket writes %s', async (_scenario, columns) => {
+    const fixture = db as D1Database & {
+      alterTestSchema?: (sql: string) => Promise<unknown>
+    }
+    async function alter(...statements: string[]) {
+      if (fixture.alterTestSchema)
+        await fixture.alterTestSchema(
+          statements
+            .map((sql) =>
+              sql.replace('support_messages', 'console.support_messages')
+            )
+            .join('; ')
+        )
+      else await db.batch(statements.map((sql) => db.prepare(sql)))
+    }
+    await alter(
+      ...columns.map(
+        (column) =>
+          `ALTER TABLE support_messages DROP COLUMN origin_session_${column}`
+      )
+    )
+    try {
+      const path = '/api/connector/tickets'
+      const list = await agent(A, 'GET', `${path}?session-origin=1`)
+      expect(list.status).toBe(200)
+      expect(list.data.acceptsSessionOrigin).toBe(false)
+      const created = await agent(A, 'POST', path, {
+        title: 'Before the migration',
+        body: 'This ticket should still open.',
+        originSession: {
+          key: 'agent:main:main',
+          id: '13b581e7-ba46-4400-8b4a-dcf7fea7c000',
+          revision: '13b581e7-ba46-4400-8b4a-dcf7fea7c001',
+        },
+      })
+      expect(created.status).toBe(201)
+      const reply = await agent(
+        A,
+        'POST',
+        `${path}/${created.data.ticket.id}/messages`,
+        {
+          body: 'Replies keep working too.',
+          originSession: {
+            key: 'agent:main:main',
+            id: '13b581e7-ba46-4400-8b4a-dcf7fea7c000',
+            revision: '13b581e7-ba46-4400-8b4a-dcf7fea7c001',
+          },
+        }
+      )
+      expect(reply.status).toBe(201)
+    } finally {
+      await alter(
+        ...columns.map(
+          (column) =>
+            `ALTER TABLE support_messages ADD COLUMN origin_session_${column} TEXT`
+        )
+      )
+    }
+  })
+
   it('shows each reply origin only to people who can see that box', async () => {
     const tickets = `/api/accounts/${ACC}/tickets`
     const made = await person(USER, 'POST', tickets, {
@@ -301,6 +487,11 @@ describe('agent tickets through the connector', () => {
       (
         await agent(B, 'POST', `${connector}/messages`, {
           body: 'Ops replied.',
+          originSession: {
+            key: 'agent:main:main',
+            id: '13b581e7-ba46-4400-8b4a-dcf7fea7c000',
+            revision: '13b581e7-ba46-4400-8b4a-dcf7fea7c001',
+          },
         })
       ).status
     ).toBe(201)
@@ -314,6 +505,9 @@ describe('agent tickets through the connector', () => {
       member.data.messages.map((m: { originBox?: string }) => m.originBox)
     ).toEqual([undefined, A, undefined])
     expect(member.data.messages[2].author).toBe('OpenClaw')
+    expect(member.data.messages[2]).not.toHaveProperty('sessionLink')
+    const blockedLink = owner.data.messages[2].sessionLink as string
+    expect((await person(USER, 'GET', blockedLink)).status).toBe(404)
     const agentRead = await agent(A, 'GET', connector)
     expect(agentRead.data.messages[1]).not.toHaveProperty('originBox')
   })

@@ -1,8 +1,9 @@
 import { Type } from "typebox";
 import { defineToolPlugin } from "openclaw/plugin-sdk/tool-plugin";
 import { tryResolveDefaultAgentId } from "openclaw/plugin-sdk/agent-scope-runtime";
-import { createConsoleClient, runTicketAction, type TicketAccess, type TicketParams } from "./tickets.js";
+import { createConsoleClient, runTicketAction, type TicketAccess, type TicketParams, type TicketSessionOrigin } from "./tickets.js";
 import { EVERY_MS, syncOnce, type Box } from "./service.js";
+import { readSessionRevision, registerSupportSession } from "./support-session.js";
 import type { BoxConfig } from "./sync.js";
 
 const PLUGIN_ID = "arcforgelabs-connector";
@@ -64,12 +65,20 @@ function fullLimit(l: Partial<TicketAccess> | undefined): TicketAccess | undefin
   return { own: l.own ?? "none", for: l.for ?? "none", boxes, anyBox: l.anyBox ?? "none", account: l.account ?? "none" };
 }
 
-export async function supportTicket(cfg: Config, p: TicketParams, signal?: AbortSignal, fetchImpl?: typeof fetch): Promise<unknown> {
+export async function supportTicket(cfg: Config, p: TicketParams, signal?: AbortSignal, fetchImpl?: typeof fetch, originSession?: TicketSessionOrigin, assertInvocationCurrent?: () => void): Promise<unknown> {
   if (!cfg.tickets?.enabled) throw new Error("Support tickets are off for this box. A box user can turn them on in the Arc Forge connector settings.");
   if (!cfg.accessClientId || typeof cfg.accessClientSecret !== "string") throw new Error("The connector has no console token yet. Ask Arc Forge support to connect this box.");
-  const client = createConsoleClient({ baseUrl: cfg.consoleUrl ?? "https://platform.arcforge.au", clientId: cfg.accessClientId, clientSecret: cfg.accessClientSecret, signal, fetchImpl });
-  return runTicketAction(client, p, fullLimit(cfg.tickets.limit));
+  const client = createConsoleClient({ baseUrl: cfg.consoleUrl ?? "https://platform.arcforge.au", clientId: cfg.accessClientId, clientSecret: cfg.accessClientSecret, signal, fetchImpl, assertInvocationCurrent });
+  return runTicketAction(client, p, fullLimit(cfg.tickets.limit), originSession);
 }
+
+const ticketTool = {
+  name: "arcforge_support_ticket",
+  label: "Arc Forge support ticket",
+  description:
+    "Open, list, read, answer, close or reopen Arc Forge support tickets for this box or account. Use 'open' when the user asks for help from Arc Forge or something on the box is broken that the agent cannot fix. The Arc Forge console decides which tickets this agent may see and change.",
+  parameters: params,
+};
 
 const entry = defineToolPlugin({
   id: PLUGIN_ID,
@@ -78,14 +87,27 @@ const entry = defineToolPlugin({
   configSchema,
   tools: (tool) => [
     tool({
-      name: "arcforge_support_ticket",
-      label: "Arc Forge support ticket",
-      description:
-        "Open, list, read, answer, close or reopen Arc Forge support tickets for this box or account. Use 'open' when the user asks for help from Arc Forge or something on the box is broken that the agent cannot fix. The Arc Forge console decides which tickets this agent may see and change.",
-      parameters: params,
-      async execute(p, c, context): Promise<unknown> {
-        context.signal?.throwIfAborted();
-        return { data: await supportTicket(liveConfig(context.api, c as Config), p as TicketParams, context.signal) };
+      ...ticketTool,
+      factory({ api, config, toolContext }) {
+        // The host supplies these out of band. They are never tool arguments.
+        return {
+          ...ticketTool,
+          async execute(_id, input, signal) {
+            signal?.throwIfAborted();
+            const action = input as TicketParams;
+            const assertCurrent = toolContext.assertInvocationCurrent;
+            assertCurrent?.();
+            const originSession = assertCurrent && (action.action === "open" || action.action === "reply")
+              ? await readSessionRevision(api, toolContext)
+              : undefined;
+            assertCurrent?.();
+            signal?.throwIfAborted();
+            const result = {
+              data: await supportTicket(liveConfig(api, config as Config), action, signal, undefined, originSession, assertCurrent),
+            };
+            return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+          },
+        };
       },
     }),
   ],
@@ -135,6 +157,7 @@ type ServiceContext = { stateDir: string; logger: { warn(msg: string): void } };
 const register = entry.register;
 entry.register = (api) => {
   register(api);
+  registerSupportSession(api);
   const a = api as unknown as Api;
   const box = boxOf(a);
   let timers: ReturnType<typeof setTimeout>[] = [];

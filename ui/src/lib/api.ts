@@ -19,6 +19,7 @@ export type Me = {
   accounts?: { id: string; name: string; role: 'owner' | 'admin' | 'member' }[]
   // The support desk's address, or null when it is off (worker/support-desk.ts).
   supportDesk?: string | null
+  supportClaims?: boolean
   // The chat widget's settings for a customer; null for staff or when off.
   supportChat?: {
     url: string
