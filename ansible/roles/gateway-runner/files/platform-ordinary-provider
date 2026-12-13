@@ -151,6 +151,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     if sure_setup:
         digest = bool(argv and re.fullmatch(r"[0-9a-f]{40}", argv[-1]))
         direct_tools = {("sure-state-bucket",): "platform-order-setup",
+                        ("runner-canary-state-bucket",): "platform-order-setup",
                         ("keys", "sure-host"): "platform-stack-setup"}
         public_tool = direct_tools.get(tuple(argv[:-1]))
         if not digest or public_tool is None or any((fergus, replacement, org_actions, direct_role, keycloak)):

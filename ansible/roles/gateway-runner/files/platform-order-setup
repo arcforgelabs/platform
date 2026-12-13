@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed set-up jobs of the first team server order (handover #1166). Root only.
 
-    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|sure-state-bucket|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
+    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|sure-state-bucket|runner-canary-state-bucket|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
     platform-order-setup minter-check <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
@@ -168,7 +168,7 @@ VULTR_IDENTITIES = {
     "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host"),
     "vultr-keys-sure-host": ("sure-host-read", "sure-host"),
 }
-MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
+MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "runner-canary-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
@@ -258,7 +258,7 @@ STATE_BUCKETS = ("chatwoot-host", "ci-runner", "clawrouter-access", "clawrouter-
 # arcforge.au site's build output (tofu/website, #1365).
 SITE_BUCKETS = {"cloudflare_r2_bucket.website": "arcforge-website"}
 EXCLUDE = 'cloudflare_r2_bucket.state["gateway-widgets"]'
-SURE_BUCKET = 'cloudflare_r2_bucket.state["sure-host"]'
+EXACT_BUCKETS = {"sure-state-bucket": "sure-host", "runner-canary-state-bucket": "runner-canary"}
 PLAN = "order-setup.tfplan"
 RS = None
 LOCKS = []  # the host locks main() holds, for a child that must keep them if this process ends
@@ -568,13 +568,13 @@ def stop_cause(stderr):
     return kind, says
 
 
-def tofu(dest, *args, sure_only=False):
+def tofu(dest, *args, profile=""):
     # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal,
     # for tofu/bootstrap and only the four commands order_setup_args admits.
     tries = INIT_TRIES if args[0] == "init" else 1
     child_env = {**env(), "PLATFORM_TOFU_JOB": "order-setup"}
-    if sure_only:
-        child_env["PLATFORM_TOFU_PROFILE"] = "sure-state-bucket"
+    if profile:
+        child_env["PLATFORM_TOFU_PROFILE"] = profile
     for attempt in range(1, tries + 1):
         result = provider_run([PLATFORM_TOFU, "tofu", "tofu/bootstrap", *args], cwd=dest,
                                 env=child_env,
@@ -590,7 +590,7 @@ def tofu(dest, *args, sure_only=False):
     raise Refused(f"tofu {args[0]} stopped: {says}")
 
 
-def planned_buckets(plan):
+def planned_buckets(plan, *, exact_bucket=None):
     """The bucket names the saved plan makes. Refuse every other effect."""
     if plan.get("errored") or plan.get("deferred_changes"):
         raise Refused("the plan is not complete")
@@ -602,9 +602,11 @@ def planned_buckets(plan):
             raise Refused("the plan imports or moves a resource")
         if actions == ["no-op"] or (row.get("mode") == "data" and actions == ["read"]):
             continue
+        if exact_bucket and (row.get("mode") != "managed" or row.get("type") != "cloudflare_r2_bucket"):
+            raise Refused("the fixed bucket route requires a managed R2 bucket")
         made = re.fullmatch(r'cloudflare_r2_bucket\.state\["([a-z0-9-]+)"\]', row["address"])
         site = SITE_BUCKETS.get(row["address"])
-        if actions != ["create"] or not (site or (made and made[1] in STATE_BUCKETS)):
+        if actions != ["create"] or not (site or (made and (made[1] in STATE_BUCKETS or made[1] == exact_bucket))):
             raise Refused("the plan holds an address or an action that this job may not make")
         expected = {"account_id": ACCOUNT, "name": site or "arcforge-platform-tfstate-" + made[1],
                     "location": "oc", "storage_class": "Standard"}
@@ -616,14 +618,27 @@ def planned_buckets(plan):
     return sorted(names)
 
 
-def saved_plan(dest, *, sure_only=False):
-    selection = "-target=" + SURE_BUCKET if sure_only else "-exclude=" + EXCLUDE
-    tofu(dest, "plan", "-input=false", "-no-color", selection, "-out=" + PLAN, sure_only=sure_only)
-    plan = tofu(dest, "show", "-json", PLAN, sure_only=sure_only)
-    names = planned_buckets(plan)
-    if sure_only:
-        if names not in ([], ["sure-host"]) or plan.get("resource_drift"):
-            raise Refused("the Sure bucket plan contains another resource effect or drift")
+def saved_plan(dest, *, profile=""):
+    bucket = EXACT_BUCKETS[profile] if profile else None
+    selection = f'-target=cloudflare_r2_bucket.state["{bucket}"]' if bucket else "-exclude=" + EXCLUDE
+    tofu(dest, "plan", "-input=false", "-no-color", selection, "-out=" + PLAN, profile=profile)
+    plan = tofu(dest, "show", "-json", PLAN, profile=profile)
+    names = planned_buckets(plan, exact_bucket=bucket)
+    if bucket:
+        if names not in ([], [bucket]) or plan.get("resource_drift"):
+            raise Refused("the single-bucket plan contains another resource effect or drift")
+        if bucket == "runner-canary" and not names:
+            # An empty change list alone cannot distinguish an existing bucket
+            # from a reviewed revision that does not declare the target.
+            address = 'cloudflare_r2_bucket.state["runner-canary"]'
+            values = plan.get("planned_values", {}).get("root_module", {}).get("resources", [])
+            matches = [row for row in values if row.get("address") == address]
+            expected = {"account_id": ACCOUNT, "name": "arcforge-platform-tfstate-runner-canary",
+                        "location": "oc", "storage_class": "Standard"}
+            if (len(matches) != 1 or matches[0].get("mode") != "managed"
+                    or matches[0].get("type") != "cloudflare_r2_bucket"
+                    or any(matches[0].get("values", {}).get(key) != value for key, value in expected.items())):
+                raise Refused("the empty plan does not verify the existing runner canary bucket")
         for name, change in plan.get("output_changes", {}).items():
             actions = change["actions"]
             if actions == ["no-op"]:
@@ -632,9 +647,9 @@ def saved_plan(dest, *, sure_only=False):
             if actions == ["create"] and before is None:
                 before = {}
             if (name != "state_buckets" or not names or actions not in (["create"], ["update"])
-                    or not isinstance(before, dict) or "sure-host" in before or change.get("after_unknown")
-                    or change.get("after") != {**before, "sure-host": "arcforge-platform-tfstate-sure-host"}):
-                raise Refused("the Sure bucket plan changes outputs beyond adding the Sure entry")
+                    or not isinstance(before, dict) or bucket in before or change.get("after_unknown")
+                    or change.get("after") != {**before, bucket: "arcforge-platform-tfstate-" + bucket}):
+                raise Refused("the single-bucket plan changes outputs beyond adding its bucket entry")
     return names
 
 
@@ -676,7 +691,7 @@ def bootstrap_revoke(name):
     return ["revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok"]
 
 
-def state_buckets(dest, name=None, *, sure_only=False, delivery=None):
+def state_buckets(dest, name=None, *, profile="", delivery=None):
     custody()
     marker = JOB / "state-buckets.pending"
     path = JOB / "bootstrap.env"
@@ -702,13 +717,13 @@ def state_buckets(dest, name=None, *, sure_only=False, delivery=None):
         except Stopped as stopped:
             maybe_made = stopped.maybe_made
             raise
-        tofu(dest, "init", "-input=false", "-lockfile=readonly", "-no-color", sure_only=sure_only)
-        names = saved_plan(dest, sure_only=sure_only)
+        tofu(dest, "init", "-input=false", "-lockfile=readonly", "-no-color", profile=profile)
+        names = saved_plan(dest, profile=profile)
         receipt["made"] = names
         if names:
-            tofu(dest, "apply", "-input=false", "-no-color", PLAN, sure_only=sure_only)
+            tofu(dest, "apply", "-input=false", "-no-color", PLAN, profile=profile)
             receipt["applied"] = True
-            if saved_plan(dest, sure_only=sure_only):
+            if saved_plan(dest, profile=profile):
                 raise Refused("the buckets were made, but the second plan is not empty")
         # Before the revoke: a revoke that stops must not hide what was made.
         print(json.dumps(receipt), flush=True)
@@ -1225,8 +1240,8 @@ def run(mode, box, dest, *, delivery=None):
     elif mode == "stripe-state-key":
         sys.stdout.buffer.write(stripe_state_key(dest))
         sys.stdout.buffer.flush()
-    elif mode in ("state-buckets", "sure-state-bucket"):
-        state_buckets(dest, sure_only=mode == "sure-state-bucket", delivery=delivery)
+    elif mode == "state-buckets" or mode in EXACT_BUCKETS:
+        state_buckets(dest, profile=mode if mode in EXACT_BUCKETS else "", delivery=delivery)
     elif mode == "stripe-state-keys":
         stripe_state_keys()
     elif mode == "state-setup":
@@ -1284,10 +1299,12 @@ def main(argv):
     token = tt.installation_token({"contents": "read"})
     sha = RS.resolve(tt.github, repo, token, commit)
     delivery = None
-    if mode == "sure-state-bucket" and os.environ.get("SUDO_USER") == "samuel":
+    if mode == "runner-canary-state-bucket" and os.environ.get("SUDO_USER") != "samuel":
+        raise Refused("the runner canary bucket requires the attended Staff operator")
+    if mode in EXACT_BUCKETS and os.environ.get("SUDO_USER") == "samuel":
         pickup = RS.load("sure_pickup", RS.LIBEXEC + "/platform-device-pickup")
         delivery = pickup.sure_terminal(RS, argv)
-    if mode in ("backup-key", "archive-backup-key", "state-buckets", "sure-state-bucket", *VULTR_IDENTITIES):
+    if mode in ("backup-key", "archive-backup-key", "state-buckets", *EXACT_BUCKETS, *VULTR_IDENTITIES):
         approved = RS.installed_source()
         approved.snapshot(sha)
         context = RS.load("platform_job_context", RS.LIBEXEC + "/platform-job-context")
