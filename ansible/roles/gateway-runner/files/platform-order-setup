@@ -1297,7 +1297,10 @@ def main(argv):
         repo = json.load(stream)["repo"]
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    sha = RS.resolve(tt.github, repo, token, commit)
+    if mode == "runner-canary-state-bucket":
+        sha = RS.resolve(tt.github, repo, token, commit, trains=False)
+    else:
+        sha = RS.resolve(tt.github, repo, token, commit)
     delivery = None
     if mode == "runner-canary-state-bucket" and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("the runner canary bucket requires the attended Staff operator")
