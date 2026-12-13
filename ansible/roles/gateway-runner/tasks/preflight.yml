@@ -43,6 +43,7 @@
           - --full-role
       register: platform_role_check_cleanup
       changed_when: (platform_role_check_cleanup.stdout | from_json).removed | default([]) | length > 0
+      when: not ansible_check_mode
 
     - name: Report reclaimed disk space and deleted files still held open
       ansible.builtin.debug:
