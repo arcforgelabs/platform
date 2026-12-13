@@ -241,6 +241,18 @@ export function BoxDevices({ box }: { box: Box }) {
                   <Download /> Cloudflare One
                 </a>
               </Button>
+              <p className='text-muted-foreground'>
+                Only need chat? After signing in,{' '}
+                <a
+                  className='underline underline-offset-2'
+                  href={d.url}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  open browser chat
+                </a>
+                .
+              </p>
             </Step>
             <Step n={2} title='Install the app'>
               <p className='text-muted-foreground'>

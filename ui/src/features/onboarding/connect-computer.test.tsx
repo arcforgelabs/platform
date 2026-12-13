@@ -110,6 +110,9 @@ describe('Connect a computer', () => {
       .element(s.getByRole('link', { name: 'Cloudflare One' }))
       .toBeVisible()
     await expect.element(s.getByText('arcforgelabs')).toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'open browser chat' }))
+      .toHaveAttribute('href', 'https://cqrs00.example.test/')
     await s.getByRole('button', { name: 'Connect this computer' }).click()
     await s.getByRole('button', { name: 'Approve Sam laptop' }).click()
     await s.getByRole('button', { name: 'Remove Office PC' }).click()
