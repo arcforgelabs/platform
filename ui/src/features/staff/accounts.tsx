@@ -160,18 +160,30 @@ export function CreateEmptyAccount() {
         id: string
         name: string
         pending: boolean
-      }>('POST', '/api/accounts', { name: accountName })
-      if (!result?.id || !result.name || result.pending !== true)
+      }>('POST', '/api/accounts', { name: accountName }).catch(
+        (error: unknown) => {
+          if (error instanceof TypeError) throw new Error(WRITE_OUTCOME_UNKNOWN)
+          throw error
+        }
+      )
+      if (
+        typeof result?.id !== 'string' ||
+        !result.id ||
+        typeof result.name !== 'string' ||
+        !result.name ||
+        result.pending !== true
+      )
         throw new Error(WRITE_OUTCOME_UNKNOWN)
       return result
     },
   })
+  const outcomeUnknown = create.error?.message === WRITE_OUTCOME_UNKNOWN
 
   if (create.data)
     return (
       <p role='status' className='rounded-xl border bg-card p-4 text-sm'>
         <strong>{create.data.name}</strong> ({create.data.id}).{' '}
-        {create.data.name === name.trim().replace(/\s+/g, ' ')
+        {create.data.name === name.normalize('NFC').trim().replace(/\s+/g, ' ')
           ? 'Accept the Owner invitation in your email before requesting a computer.'
           : 'An Owner invitation is already pending for this account. Resolve it before creating another account.'}
       </p>
@@ -189,7 +201,8 @@ export function CreateEmptyAccount() {
       className='space-y-3 rounded-xl border bg-card p-4'
       onSubmit={(event) => {
         event.preventDefault()
-        if (!create.isPending && name.trim()) create.mutate(name.trim())
+        if (!create.isPending && !outcomeUnknown && name.trim())
+          create.mutate(name.trim())
       }}
     >
       <Label htmlFor='staff-new-account' className='text-base text-strong'>
@@ -207,9 +220,20 @@ export function CreateEmptyAccount() {
       <p className='text-sm text-muted-foreground'>
         Create an empty account and send an Owner invitation to your email.
       </p>
-      {create.error && <ActionError error={create.error.message} />}
+      {create.error && (
+        <ActionError
+          error={
+            outcomeUnknown
+              ? 'The account creation result is unknown. Check for an Owner invitation or search Staff Accounts before trying again.'
+              : create.error.message
+          }
+        />
+      )}
       <div className='flex gap-2'>
-        <Button type='submit' disabled={create.isPending || !name.trim()}>
+        <Button
+          type='submit'
+          disabled={create.isPending || outcomeUnknown || !name.trim()}
+        >
           {create.isPending ? 'Creating…' : 'Create account'}
         </Button>
         <Button

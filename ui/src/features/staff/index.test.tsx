@@ -74,6 +74,58 @@ describe('Staff page', () => {
     ).toBeNull()
   })
 
+  it('recognizes the requested account after server name normalization', async () => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      url === '/api/accounts'
+        ? Response.json(
+            { id: 'c7k2mq', name: 'Café', pending: true },
+            { status: 201 }
+          )
+        : Response.json([])
+    )
+    const s = await renderRoute('/staff/accounts', { me: staff })
+    await s.getByRole('button', { name: 'Create an account' }).click()
+    await userEvent.fill(
+      s.getByRole('textbox', { name: 'Account name' }),
+      'Cafe\u0301'
+    )
+    await s.getByRole('button', { name: 'Create account', exact: true }).click()
+    await expect
+      .element(s.getByText(/Accept the Owner invitation/))
+      .toBeVisible()
+  })
+
+  it.each(['connection lost', 'malformed receipt'])(
+    'holds a single POST when the result is unknown: %s',
+    async (failure) => {
+      let writes = 0
+      vi.stubGlobal('fetch', async (url: string) => {
+        if (url !== '/api/accounts') return Response.json([])
+        writes++
+        if (failure === 'connection lost')
+          throw new TypeError('Failed to fetch')
+        return Response.json(
+          { id: {}, name: {}, pending: true },
+          { status: 201 }
+        )
+      })
+      const s = await renderRoute('/staff/accounts', { me: staff })
+      await s.getByRole('button', { name: 'Create an account' }).click()
+      const input = s.getByRole('textbox', { name: 'Account name' })
+      const submit = s.getByRole('button', {
+        name: 'Create account',
+        exact: true,
+      })
+      await userEvent.fill(input, 'Runner Takeover Pilot')
+      await submit.click()
+      await expect
+        .element(s.getByText(/Check for an Owner invitation/))
+        .toBeVisible()
+      await expect.element(submit).toBeDisabled()
+      expect(writes).toBe(1)
+    }
+  )
+
   it('opens one of your accounts directly and keeps Staff access collapsed', async () => {
     const account = { id: 'c7k2mq', name: 'Acme', role: 'owner' }
     const paths: string[] = []
