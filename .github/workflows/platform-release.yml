@@ -37,19 +37,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  resolve:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       actions: read
-      contents: write
-      attestations: write
-      id-token: write
+      contents: read
+    outputs:
+      tag: ${{ steps.name.outputs.tag }}
+      branch: ${{ steps.name.outputs.branch }}
+      target: ${{ steps.name.outputs.target }}
     env:
       KIND: ${{ inputs.kind }}
       COMMIT: ${{ inputs.commit }}
       TRAIN: ${{ inputs.train }}
-      DRY_RUN: ${{ inputs.dry_run }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -93,25 +94,45 @@ jobs:
         python3 -I scripts/release/resolve-platform-deploy.py check-cut "$target" "$source_branch"
         printf 'tag=%s\nbranch=%s\ntarget=%s\n' "$tag" "$branch" "$target" >> "$GITHUB_OUTPUT"
         echo "Release $tag at $target on $branch"
+
+  staging:
+    needs: resolve
+    # Stable promotion already requires the commit of the published beta.
+    if: ${{ !inputs.dry_run && inputs.kind != 'stable' }}
+    uses: $/.github/workflows/console-release-staging.yml
+    permissions:
+      contents: read
+    with:
+      source_sha: ${{ needs.resolve.outputs.target }}
+
+  release:
+    needs: [resolve, staging]
+    if: >-
+      !cancelled() && !inputs.dry_run && needs.resolve.result == 'success' &&
+      (needs.staging.result == 'success' ||
+       (inputs.kind == 'stable' && needs.staging.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    env:
+      KIND: ${{ inputs.kind }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      BRANCH: ${{ needs.resolve.outputs.branch }}
+      TARGET: ${{ needs.resolve.outputs.target }}
+    steps:
     - name: Record the exact release cut
-      if: ${{ !inputs.dry_run }}
-      env:
-        TAG: ${{ steps.name.outputs.tag }}
-        BRANCH: ${{ steps.name.outputs.branch }}
-        TARGET: ${{ steps.name.outputs.target }}
       run: |
         jq -n --arg tag "$TAG" --arg branch "$BRANCH" --arg sha "$TARGET" --argjson run_id "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '{tag: $tag, branch: $branch, source_sha: $sha, run_id: $run_id, attempt: $attempt}' > "$RUNNER_TEMP/platform-release.json"
     - name: Attest the publication record
-      if: ${{ !inputs.dry_run }}
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-path: ${{ runner.temp }}/platform-release.json
     - name: Make the tag and the release
-      if: ${{ !inputs.dry_run }}
-      env:
-        TAG: ${{ steps.name.outputs.tag }}
-        BRANCH: ${{ steps.name.outputs.branch }}
-        TARGET: ${{ steps.name.outputs.target }}
       run: |
         set -euo pipefail
         # The API makes the tag object, so the checkout keeps no credentials.

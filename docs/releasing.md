@@ -180,6 +180,24 @@ Keycloak roles pin its SHA-256. See `ui/theme/README.md`, Deploy.
 
 ## Cut a beta
 
+Before publishing a new beta or a stable fix, Platform Release runs
+[Console release staging](../.github/workflows/console-release-staging.yml)
+once for the selected commit on a GitHub-hosted runner. The job archives the
+same Console bundle used by the production cut and records its SHA-256.
+It takes the Keycloak image and test realm from the selected commit, then
+starts a loopback Keycloak with a test account and a disposable Ubuntu
+container. The browser signs in to the bundled Console, supplies a synthetic
+account, and checks that the Console links only to its assigned box.
+The job deletes both containers,
+including after a failed check. A failed job stops publication.
+
+Stable promotion uses the same commit as its published beta. The ordinary
+release dry run still checks the proposed tag without starting staging.
+For a standalone rehearsal, dispatch **Console release staging** from
+`main`. The test box runs in the GitHub job and the Console uses local
+bindings. Hosted staging, payment acceptance and provider-backed customer
+provisioning require their own admitted deployment route.
+
 Run the manual workflow **Platform Release** from `main`. Its first run is a
 dry run (`dry_run` is on by default): it names the tag and checks the commit,
 and makes nothing. Run it again with `dry_run` off to cut.
