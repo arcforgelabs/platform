@@ -1,0 +1,103 @@
+name: Console release staging
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/console-release-staging.yml
+      - .github/workflows/platform-release.yml
+      - ui/e2e/release-staging.mjs
+
+permissions: {}
+
+jobs:
+  staging:
+    if: >-
+      github.repository == 'arcforgelabs/platform' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Extract the exact production Console bundle
+        run: |
+          set -euo pipefail
+          STAGING_BUNDLE="$RUNNER_TEMP/console-release-staging"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$SOURCE_SHA:tofu/console/bundle/dist/index.html"
+          git cat-file -e "$SOURCE_SHA:tofu/console/bundle/dist-worker/index.js"
+          mkdir "$STAGING_BUNDLE"
+          archive="$STAGING_BUNDLE/console.tar"
+          git -c tar.umask=0000 archive --format=tar "$SOURCE_SHA" tofu/console/bundle > "$archive"
+          tar -xf "$archive" -C "$STAGING_BUNDLE"
+          digest="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          printf 'STAGING_BUNDLE=%s\n' "$STAGING_BUNDLE" >> "$GITHUB_ENV"
+          printf 'Console source: `%s`\n\nBundle SHA-256: `%s`\n' "$SOURCE_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install frozen rehearsal dependencies
+        working-directory: ui
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec playwright install chromium
+      - name: Start the isolated sign-in and disposable Ubuntu box
+        run: |
+          set -euo pipefail
+          realm="$STAGING_BUNDLE/arcforge-realm.json"
+          jq '
+            del(.loginTheme, .emailTheme, .smtpServer)
+            | .clients[0] |= (.clientId = "console-signin"
+                | .redirectUris = ["http://127.0.0.1:4173/auth/callback"]
+                | .webOrigins = ["http://127.0.0.1:4173"]
+                | .optionalClientScopes = ["organization"])
+            | .users = [{
+                username: "release-test",
+                email: "release-test@example.test",
+                firstName: "Release",
+                lastName: "Test",
+                emailVerified: true,
+                enabled: true,
+                credentials: [{type: "password", value: "release-only-local-password", temporary: false}]
+              }]
+          ' ui/e2e/realm-arcforge.json > "$realm"
+          docker run -d --name staging-box --network none --read-only --cap-drop ALL \
+            docker.io/library/ubuntu@sha256:2260313b31c8c011cd2eebe728008efac1b3982be73eb71348ea2648d2c0e09b sleep infinity
+          docker exec staging-box sh -ec '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:26.04'
+          image="$(yq -r '.keycloak_image' ansible/roles/keycloak/defaults/main.yml)"
+          docker run -d --name staging-keycloak -p 127.0.0.1:8089:8080 -p 127.0.0.1:9000:9000 \
+            -v "$realm:/opt/keycloak/data/import/arcforge-realm.json:ro" \
+            "$image" start-dev --import-realm --health-enabled=true
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 2 --max-time 3 \
+            http://127.0.0.1:9000/health/ready >/dev/null
+      - name: Check real sign-in and the assigned box in the release bundle
+        working-directory: ui
+        run: node e2e/release-staging.mjs "$STAGING_BUNDLE/tofu/console/bundle"
+      - name: Remove the isolated services
+        if: always()
+        run: |
+          set -euo pipefail
+          for container in staging-box staging-keycloak; do
+            if docker container inspect "$container" >/dev/null 2>&1; then
+              docker rm --force "$container"
+            fi
+          done
+          remaining="$(docker ps -aq --filter name=^/staging-box$ --filter name=^/staging-keycloak$)"
+          test -z "$remaining"

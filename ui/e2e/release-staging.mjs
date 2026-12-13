@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { extname, resolve, sep } from 'node:path'
+import { chromium } from '@playwright/test'
+import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare'
+
+const consoleOrigin = 'http://127.0.0.1:4173'
+const identityOrigin = 'http://127.0.0.1:8089'
+const email = 'release-test@example.test'
+const bundle = process.argv[2]
+assert.ok(bundle, 'Pass the extracted Console release bundle')
+
+const assetRoot = resolve(bundle, 'dist')
+const contentTypes = {
+  '.css': 'text/css',
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json',
+  '.woff2': 'font/woff2',
+}
+
+async function serveAsset(request) {
+  const path = decodeURIComponent(new URL(request.url).pathname)
+  const file = resolve(assetRoot, extname(path) ? '.' + path : 'index.html')
+  if (!file.startsWith(assetRoot + sep)) return new Response(null, { status: 404 })
+  try {
+    return new Response(await readFile(file), {
+      headers: { 'content-type': contentTypes[extname(file)] || 'application/octet-stream' },
+    })
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return new Response(null, { status: 404 })
+  }
+}
+
+const worker = new Miniflare(
+  convertV4MiniflareOptions({
+    host: '127.0.0.1',
+    port: 4173,
+    workers: [
+      {
+        name: 'release-staging',
+        modules: [
+          { type: 'ESModule', path: resolve(bundle, 'dist-worker/index.js') },
+        ],
+        modulesRoot: resolve(bundle, 'dist-worker'),
+        compatibilityDate: '2026-10-01',
+        compatibilityFlags: ['nodejs_compat'],
+        serviceBindings: { ASSETS: serveAsset },
+        kvNamespaces: ['CLAWS'],
+        bindings: {
+          CONSOLE_SIGNIN: 'on',
+          CONSOLE_ORIGIN: consoleOrigin,
+          KEYCLOAK_ISSUER: identityOrigin + '/realms/arcforge',
+          KEYCLOAK_CLIENT_SECRET: randomBytes(32).toString('hex'),
+        },
+        outboundService: async (request) => {
+          if (new URL(request.url).origin !== identityOrigin) {
+            return new Response('Outside the rehearsal', { status: 502 })
+          }
+          const response = await fetch(request.url, {
+            method: request.method,
+            headers: request.headers,
+            body: request.body ? await request.arrayBuffer() : undefined,
+            redirect: 'error',
+          })
+          return new Response(response.body, response)
+        },
+      },
+    ],
+  })
+)
+
+try {
+  const claws = await worker.getKVNamespace('CLAWS')
+  await claws.put(
+    'claws',
+    JSON.stringify([
+      {
+        name: 'b5t9k2',
+        label: 'Disposable staging box',
+        hostname: 'release-box.example.test',
+        emails: [email],
+      },
+      {
+        name: 'b5t9k3',
+        label: 'Another test user’s box',
+        hostname: 'another-box.example.test',
+        emails: ['other-test@example.test'],
+      },
+    ])
+  )
+  const browser = await chromium.launch()
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    await context.route('**/*', (route) => {
+      const origin = new URL(route.request().url()).origin
+      return origin === consoleOrigin || origin === identityOrigin
+        ? route.continue()
+        : route.abort()
+    })
+    assert.equal((await context.request.get(consoleOrigin + '/api/me')).status(), 401)
+    const page = await context.newPage()
+    await page.goto(consoleOrigin + '/')
+    assert.equal(new URL(page.url()).origin, identityOrigin)
+    await page.locator('#username').fill(email)
+    await page.locator('#password').fill('release-only-local-password')
+    await page.locator('#kc-login').click()
+    await page.waitForURL(consoleOrigin + '/')
+    const me = await context.request.get(consoleOrigin + '/api/me')
+    assert.equal(me.status(), 200)
+    assert.equal((await me.json()).email, email)
+
+    const boxes = await context.request.get(consoleOrigin + '/api/me/claws')
+    assert.equal(boxes.status(), 200)
+    assert.deepEqual(
+      (await boxes.json()).claws.map(({ name }) => name),
+      ['b5t9k2']
+    )
+    await page.getByText('Disposable staging box', { exact: true }).first().waitFor()
+    console.log('The release bundle signed in through Keycloak and showed only the assigned box.')
+  } finally {
+    await browser.close()
+  }
+} finally {
+  await worker.dispose()
+}
