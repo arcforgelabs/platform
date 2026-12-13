@@ -959,6 +959,7 @@ class RoleSelfTests(unittest.TestCase):
         with (mock.patch.object(status, "load"), mock.patch.object(status, "journal_owner", return_value=journal),
               mock.patch.object(direct, "require_tailnet"), mock.patch("builtins.print") as output):
             self.assertEqual(status.status(), 0)
+            output.assert_called_once()
             payload = json.loads(output.call_args.args[0])
         self.assertEqual(payload, {"journal": direct.ROBOFORGE_JOURNAL, "sealed_config": "synthetic-sealed-input"})
 

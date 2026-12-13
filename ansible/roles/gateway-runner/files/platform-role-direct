@@ -531,11 +531,12 @@ class Approval:
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
-        print(json.dumps(status))
         if self.journal == ROBOFORGE_JOURNAL:
             for entry in entries:
                 if entry.get("sealed_config") and entry["expires_at"] > time.time():
                     print(json.dumps({"journal": self.journal, "sealed_config": entry["sealed_config"]}))
+                    return 0
+        print(json.dumps(status))
         return 0 if entries else 1
 
     def finish(self, result, recovery_receipt=None):
