@@ -221,11 +221,15 @@ class RoleCheckCleanupTests(unittest.TestCase):
                                        {old, live, pinned, mounted, newer, symlink, missing, *role_cleanup.PRESERVE}), \
                      mock.patch.object(role_cleanup, "mount_points", return_value=[str(root / mounted / "nested")]), \
                      mock.patch.object(role_cleanup, "live_references", return_value=({live}, {})), \
+                     mock.patch.object(role_cleanup, "available", side_effect=[10, 20, 15]), \
                      mock.patch.dict(role_cleanup.inventory, read_pin=lambda _: "c" * 40), \
                      mock.patch.object(role_cleanup.os, "stat", side_effect=staged_stat):
                     result = role_cleanup.clean(root_fd)
                     self.assertEqual(result["removed"], [old])
-                    self.assertEqual(role_cleanup.clean(root_fd)["status"], "previous-complete")
+                    self.assertEqual(result["root_available_after"], 20)
+                    repeated = role_cleanup.clean(root_fd)
+                    self.assertEqual(repeated["status"], "previous-complete")
+                    self.assertEqual(repeated["root_available_after"], 15)
             finally:
                 os.close(root_fd)
             self.assertFalse((root / old).exists())
@@ -235,6 +239,27 @@ class RoleCheckCleanupTests(unittest.TestCase):
             ledger = [json.loads(line) for line in (root / role_cleanup.RECEIPT).read_text().splitlines()]
             self.assertEqual(ledger[0]["planned"], [old])
             self.assertEqual(ledger[-1]["status"], "complete")
+
+    def test_full_role_protects_measured_pins_when_launcher_clears_success(self):
+        pins = role_cleanup.inventory["PINS"]
+
+        def read_pin(path):
+            if path == pins["last-successful-full-role"]:
+                raise FileNotFoundError()
+            return "e" * 40
+
+        with mock.patch.dict(role_cleanup.inventory, read_pin=read_pin), \
+             mock.patch.object(role_cleanup, "live_references", return_value=(set(), {})), \
+             mock.patch.object(role_cleanup, "eligible", return_value=[]) as eligible:
+            with self.assertRaisesRegex(role_cleanup.CleanupRefused, "last-successful-full-role"):
+                role_cleanup.cleanup_candidates(3, 1)
+            self.assertEqual(role_cleanup.cleanup_candidates(3, 1, full_role=True), [])
+            self.assertTrue(role_cleanup.PRESERVE.issubset(eligible.call_args.args[2]))
+            self.assertIn("check-" + "e" * 40, eligible.call_args.args[2])
+
+        with mock.patch.dict(role_cleanup.inventory, read_pin=mock.Mock(side_effect=FileNotFoundError)):
+            with self.assertRaisesRegex(role_cleanup.CleanupRefused, "installed-floor"):
+                role_cleanup.cleanup_candidates(3, 1, full_role=True)
 
     def test_staging_restores_every_copy_if_process_visibility_is_incomplete(self):
         name = "check-" + "a" * 40
