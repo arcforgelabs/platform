@@ -162,10 +162,14 @@ async function agent(
 }
 
 const roles: Record<string, Role> = { [OWNER]: 'owner', [USER]: 'member' }
+const blockedB = `boxes/${B}/blocked`
 const dir = {
   roleOf: async (account: string, uid: string) =>
     account === ACC ? (roles[uid] ?? null) : null,
-  inGroup: async () => false,
+  inGroup: async (account: string, uid: string, path: string) =>
+    account === ACC && uid === USER && path === blockedB,
+  memberGroupPaths: async (account: string, uid: string) =>
+    new Set(account === ACC && uid === USER ? [`/${blockedB}`] : []),
 } as unknown as AccountsDirectory
 
 async function person(
@@ -264,6 +268,54 @@ describe('agent tickets through the connector', () => {
       'agent',
       'agent',
     ])
+  })
+
+  it('shows each reply origin only to people who can see that box', async () => {
+    const tickets = `/api/accounts/${ACC}/tickets`
+    const made = await person(USER, 'POST', tickets, {
+      title: 'Reef is slow',
+      body: 'The channel is delayed.',
+      box: A,
+    })
+    expect(made.status).toBe(201)
+    const id = made.data.ticket.id
+    const connector = `/api/connector/tickets/${id}`
+    expect(
+      (await person(OWNER, 'PUT', accessPath(A), { for: 'write' })).status
+    ).toBe(200)
+    expect(
+      (
+        await person(OWNER, 'PUT', accessPath(B), {
+          boxes: { [A]: { for: 'write' } },
+        })
+      ).status
+    ).toBe(200)
+    expect(
+      (
+        await agent(A, 'POST', `${connector}/messages`, {
+          body: 'Reef replied.',
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await agent(B, 'POST', `${connector}/messages`, {
+          body: 'Ops replied.',
+        })
+      ).status
+    ).toBe(201)
+
+    const owner = await person(OWNER, 'GET', `${tickets}/${id}`)
+    expect(
+      owner.data.messages.map((m: { originBox?: string }) => m.originBox)
+    ).toEqual([undefined, A, B])
+    const member = await person(USER, 'GET', `${tickets}/${id}`)
+    expect(
+      member.data.messages.map((m: { originBox?: string }) => m.originBox)
+    ).toEqual([undefined, A, undefined])
+    expect(member.data.messages[2].author).toBe('OpenClaw')
+    const agentRead = await agent(A, 'GET', connector)
+    expect(agentRead.data.messages[1]).not.toHaveProperty('originBox')
   })
 
   it('follows the levels an Owner sets, read apart from write', async () => {

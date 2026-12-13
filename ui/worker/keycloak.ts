@@ -59,6 +59,10 @@ export interface AccountsDirectory {
   // path without the leading slash ("staff/support"). False for a
   // non-member or a missing group.
   inGroup(accountId: string, uid: string, path: string): Promise<boolean>
+  memberGroupPaths?(
+    accountId: string,
+    uid: string
+  ): Promise<ReadonlySet<string>>
   // The members of one account group, and a change to it. The group is made
   // on the first add. Citadel uses them for the staff/support group.
   groupMemberIds(accountId: string, path: string): Promise<string[]>
@@ -455,6 +459,12 @@ export class KeycloakDirectory implements AccountsDirectory {
     if (!org) return false
     const groups = await this.memberGroups(org, uid)
     return !!groups?.some((g) => g.path === `/${path}`)
+  }
+
+  async memberGroupPaths(accountId: string, uid: string) {
+    const org = await this.org(accountId)
+    const groups = org ? await this.memberGroups(org, uid) : null
+    return new Set(groups?.flatMap((g) => (g.path ? [g.path] : [])))
   }
 
   private async roleIn(org: Org, uid: string): Promise<Role | null> {

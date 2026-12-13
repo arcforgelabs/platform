@@ -37,6 +37,7 @@ describe('Staff support tickets', () => {
               id: 1,
               author: 'Reef',
               kind: 'agent',
+              originBox: 'b4x9tz',
               body: 'WhatsApp link dropped.',
               at: '2026-11-24T00:00:00Z',
             },
@@ -53,7 +54,8 @@ describe('Staff support tickets', () => {
     )
     await userEvent.click(s.getByText('Agent stopped answering'))
     await expect.element(s.getByText('WhatsApp link dropped.')).toBeVisible()
-    await expect.element(s.getByText(/Agent · Reef/)).toBeVisible()
+    await expect.element(s.getByText('Sent by OpenClaw')).toBeVisible()
+    await expect.element(s.getByText(/Reef · Box b4x9tz/)).toBeVisible()
     await userEvent.fill(s.getByLabelText('Reply'), 'Fixed the link.')
     await userEvent.click(s.getByRole('button', { name: 'Send and close' }))
     await expect

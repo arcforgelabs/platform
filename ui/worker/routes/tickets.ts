@@ -18,7 +18,7 @@
 //   PUT  /api/staff/tickets/:t  {state} or {box: <box ID> | null}
 // Each staff change is also written to the customer's audit list.
 import { audit } from '../audit'
-import { authorize, blockedFrom, HttpError } from '../authz'
+import { authorize, blockedFrom, blockedPath, HttpError } from '../authz'
 import { parseClaws } from '../claws'
 import { authorizeStaff } from '../staff'
 import {
@@ -90,12 +90,17 @@ async function customerRoute(
   const uid = ctx.identity.uid
   const db = await ctx.data.forAccount(account)
   // Owners see every box; others lose the boxes they are blocked from.
-  const blocked = new Map<string, boolean>()
+  const blocked = new Map<string, Promise<boolean>>()
+  let groupPaths: Promise<ReadonlySet<string>> | undefined
   const hidden = async (box: string | null) => {
     if (!box || role === 'owner') return false
-    if (!blocked.has(box))
-      blocked.set(box, await blockedFrom(ctx.dir!, account, box, uid))
-    return blocked.get(box)!
+    if (uid && ctx.dir?.memberGroupPaths) {
+      groupPaths ??= ctx.dir.memberGroupPaths(account, uid)
+      return (await groupPaths).has(`/${blockedPath(box)}`)
+    }
+    const check = blocked.get(box) ?? blockedFrom(ctx.dir!, account, box, uid)
+    blocked.set(box, check)
+    return check
   }
   const gone = async (t: Ticket) =>
     (await hidden(t.box)) || (await hidden(t.originBox))
@@ -154,7 +159,14 @@ async function customerRoute(
     return json({ ok: true }, 201)
   }
   if (request.method === 'GET')
-    return json({ ticket, messages: await ticketMessages(db, ticket.id) })
+    return json({
+      ticket,
+      messages: await ticketMessages(
+        db,
+        ticket.id,
+        async (box) => !(await hidden(box))
+      ),
+    })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
   const v = await readBody(request, ['state', 'box'], 'send {state} or {box}')
@@ -214,7 +226,10 @@ async function staffRoute(
     return json({ ok: true }, 201)
   }
   if (request.method === 'GET')
-    return json({ ticket, messages: await ticketMessages(db, ticket.id) })
+    return json({
+      ticket,
+      messages: await ticketMessages(db, ticket.id, () => true),
+    })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
   const v = await readBody(request, ['state', 'box'], 'send {state} or {box}')
