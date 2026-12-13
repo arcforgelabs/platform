@@ -44,3 +44,4 @@ jobs:
           python3 -B test-reply-drop.py
           python3 -B test-staff-approval.py
           python3 -B test-service.py
+          python3 -B test-github-plan.py

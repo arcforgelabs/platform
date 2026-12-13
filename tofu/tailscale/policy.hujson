@@ -66,6 +66,7 @@
     // (tofu/keycloak-host, #215 step 5.1). Both send Wazuh agent events
     // from first boot; their own grants are below.
     "tag:openbao": ["autogroup:owner"],
+    "tag:runner-canary-plan": ["autogroup:owner"],
     // The transit unseal box prod-forge-openbao-unseal (platform#675). It
     // holds the one key that unseals the OpenBao nodes. Only the gateway
     // (SSH and API) and the OpenBao nodes (API) reach it; it reaches nothing.
@@ -80,6 +81,12 @@
   },
 
   "grants": [
+    {
+      // Ephemeral GitHub Actions job. OpenBao separately authenticates the exact run.
+      "src": ["tag:runner-canary-plan"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
     {
       // RoboForge Agent certificate auth/renewal and its own SSH signer only.
       "src": ["tag:deploy-lane"],
@@ -364,6 +371,11 @@
   "ssh": [],
 
   "tests": [
+    {
+      "src": "tag:runner-canary-plan",
+      "accept": ["tag:openbao:8200"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:openbao-unseal:8200", "tag:gateway:2222", "tag:staff-keycloak:8443"],
+    },
     {
       "src": "tag:deploy-lane",
       "accept": ["tag:openbao:8200", "tag:gateway:2222"],
