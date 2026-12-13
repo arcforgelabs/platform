@@ -2,6 +2,7 @@
 """Attended gateway jobs through Samuel's native SSH session."""
 
 import base64
+from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import json
@@ -402,7 +403,10 @@ class Approval:
         latest = next((entry for entry in reversed(entries)
                        if entry.get("event") == "start" and entry.get("operation") != GRAFANA_WRITE), None)
         ended = {entry.get("job") for entry in entries if entry.get("event") == "end"}
-        if any(entry.get("journal") == self.journal for entry in entries):
+        used = [entry for entry in entries if entry.get("journal") == self.journal]
+        failed = {entry["job"] for entry in used if entry["event"] == "end" and entry.get("result") == "no-handoff"}
+        retryable = self.mode == ROBOFORGE_RECOVERY and all(entry["job"] in failed for entry in used)
+        if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
         if self.recovery_of is not None:
@@ -535,6 +539,8 @@ class Approval:
             state = "done" if result == 0 else "rehearsal-failed"
             if result != 0 and self.mode == SURE_ACTIVATE:
                 state = "activation-incomplete"
+            if result != 0 and self.mode == ROBOFORGE_RECOVERY:
+                state = "no-handoff"
             journals.journal_append(self.account, {"event": "end", "exit": result, "result": state, **who}, durable=True)
 
 
@@ -634,26 +640,43 @@ def reef_support(approval, launcher):
 
 
 def roboforge_read_config(mint, customer):
-    """Request S3 reads for this backup and its encryption marker only."""
-    api = mint.Api(mint.minter_from_openbao(), owner="user")
-    try:
-        parent = api.request("GET", "user/tokens/verify")["result"]["id"]
-        if not re.fullmatch(r"[0-9a-f]{32}", parent):
-            raise ValueError("the R2 parent token identity is invalid")
-        access = api.request("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
-            "bucket": ROBOFORGE_BUCKET,
-            "parentAccessKeyId": parent,
-            "ttlSeconds": 10800,
-            "actions": ["HeadBucket", "HeadObject", "GetObject"],
-            "objects": ["openclaw/openclaw-storage.json",
-                        f"openclaw/backups/{ROBOFORGE_NAMESPACE}/{ROBOFORGE_POINT}"],
-        })["result"]
-    finally:
-        api.close()
-    settings = {key: access[key] for key in ("accessKeyId", "secretAccessKey", "sessionToken")}
-    if any(not isinstance(value, str) or not value for value in settings.values()):
-        raise ValueError("R2 did not issue temporary read credentials")
+    """Use a short-lived bucket reader as parent of an exact-object R2 session."""
     phrase = customer.customer_backup("c235hc", initialize=False)["backup_passphrase"]
+    minter = mint.Api(mint.minter_from_openbao(), owner="user")
+    parent_id = None
+    ready = False
+    try:
+        groups = minter.request("GET", "user/tokens/permission_groups")["result"]
+        token = mint.token_body(
+            ROBOFORGE_JOURNAL, groups, ["Workers R2 Storage Bucket Item Read"], [ROBOFORGE_BUCKET],
+            [], mint.parse_ttl("4h", datetime.now(timezone.utc)), mint.ACCOUNT_ID, any_ip=True,
+        )
+        parent = minter.request("POST", "user/tokens", token)["result"]
+        if not re.fullmatch(r"[0-9a-f]{32}", parent["id"]):
+            raise ValueError("the R2 parent token identity is invalid")
+        parent_id = parent["id"]
+        api = mint.Api(parent["value"], owner="user")
+        try:
+            access = api.request("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
+                "bucket": ROBOFORGE_BUCKET,
+                "parentAccessKeyId": parent_id,
+                "ttlSeconds": 10800,
+                "permission": "object-read-only",
+                "objects": ["openclaw/openclaw-storage.json",
+                            f"openclaw/backups/{ROBOFORGE_NAMESPACE}/{ROBOFORGE_POINT}"],
+            })["result"]
+        finally:
+            api.close()
+        settings = {key: access[key] for key in ("accessKeyId", "secretAccessKey", "sessionToken")}
+        if any(not isinstance(value, str) or not value for value in settings.values()):
+            raise ValueError("R2 did not issue temporary read credentials")
+        ready = True
+    finally:
+        try:
+            if parent_id and not ready:
+                minter.request("DELETE", f"user/tokens/{parent_id}")
+        finally:
+            minter.close()
     return {"storage": {"locations": {"offsite": {
         "provider": "r2",
         "settings": dict(settings, accountId=mint.ACCOUNT_ID, bucket=ROBOFORGE_BUCKET, prefix="openclaw"),

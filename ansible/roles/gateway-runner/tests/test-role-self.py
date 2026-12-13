@@ -910,26 +910,41 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(status.account, approval.account)
 
         mint = mock.Mock(ACCOUNT_ID="a" * 32)
-        api = mint.Api.return_value
-        api.request.side_effect = [{"result": {"id": "b" * 32}},
-                                   {"result": {"accessKeyId": "read", "secretAccessKey": "temporary",
-                                               "sessionToken": "session"}}]
+        minter, api = mock.Mock(), mock.Mock()
+        mint.Api.side_effect = [minter, api]
+        minter.request.side_effect = [{"result": []}, {"result": {"id": "b" * 32, "value": "synthetic-parent"}}]
+        api.request.return_value = {"result": {"accessKeyId": "read", "secretAccessKey": "temporary",
+                                               "sessionToken": "session"}}
         customer = mock.Mock()
         customer.customer_backup.return_value = {"backup_passphrase": "synthetic"}
         config = direct.roboforge_read_config(mint, customer)["storage"]["locations"]["offsite"]
         self.assertEqual(config["encryption"]["passphrase"], "synthetic")
         self.assertEqual(config["settings"]["bucket"], "c235hc-gw-backups")
         customer.customer_backup.assert_called_once_with("c235hc", initialize=False)
+        self.assertEqual(mint.token_body.call_args.args[2:4],
+                         (["Workers R2 Storage Bucket Item Read"], ["c235hc-gw-backups"]))
         api.request.assert_called_with("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
             "bucket": "c235hc-gw-backups",
             "parentAccessKeyId": "b" * 32,
             "ttlSeconds": 10800,
-            "actions": ["HeadBucket", "HeadObject", "GetObject"],
+            "permission": "object-read-only",
             "objects": ["openclaw/openclaw-storage.json",
                         "openclaw/backups/archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d/"
                         "20261213T110540Z-a7d43421.tar.gz"],
         })
         api.close.assert_called_once_with()
+        minter.close.assert_called_once_with()
+
+        start = {"journal": direct.ROBOFORGE_JOURNAL, "operation": direct.ROBOFORGE_RECOVERY,
+                 "event": "start", "job": "job-1"}
+        journal = mock.Mock()
+        with mock.patch.object(approval, "journal_owner", return_value=journal):
+            journal.journal_entries.return_value = [start, dict(start, event="end", result="no-handoff")]
+            approval.qualify(None, None, None)
+            for entries in ([start], [start, dict(start, event="end", result="done")]):
+                journal.journal_entries.return_value = entries
+                with self.assertRaisesRegex(ValueError, "already used"):
+                    approval.qualify(None, None, None)
 
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for the recovery handoff")
     def test_roboforge_recovery_config_can_only_be_opened_by_the_recipient(self):
