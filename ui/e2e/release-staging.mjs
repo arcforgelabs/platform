@@ -135,7 +135,25 @@ try {
     )
     // The test identity has no paid account, so the UI lands at onboarding.
     await page.getByText('Create an agent', { exact: true }).first().waitFor({ timeout: 10000 })
-    console.log('The release bundle signed in through Keycloak and returned only the assigned box.')
+
+    // Give the browser a synthetic account to exercise the paid account view.
+    // The sign-in and both box records still go through the real Worker.
+    await page.route(consoleOrigin + '/api/me', async (route) => {
+      const response = await route.fetch()
+      const person = await response.json()
+      await route.fulfill({
+        response,
+        json: {
+          ...person,
+          accounts: [{ id: 'c7k2mq', name: 'Staging test account', role: 'owner' }],
+        },
+      })
+    })
+    await page.reload()
+    await page.getByText('Disposable staging box', { exact: true }).first().waitFor({ timeout: 10000 })
+    await page.locator(`a[href="https://${boxHostname}/"]`).first().waitFor({ timeout: 10000 })
+    assert.equal(await page.getByText('Another test user’s box', { exact: true }).count(), 0)
+    console.log('The release bundle signed in through Keycloak and showed only the assigned box.')
   } finally {
     await browser.close()
   }

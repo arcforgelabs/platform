@@ -186,8 +186,9 @@ once for the selected commit on a GitHub-hosted runner. The job archives the
 same Console bundle used by the production cut and records its SHA-256.
 It takes the Keycloak image and test realm from the selected commit, then
 starts a loopback Keycloak with a test account and a disposable Ubuntu
-container. The browser signs in to the bundled Console and checks that the
-test account sees only its assigned box. The job deletes both containers,
+container. The browser signs in to the bundled Console, supplies a synthetic
+account, and checks that the Console links only to its assigned box.
+The job deletes both containers,
 including after a failed check. A failed job stops publication.
 
 Stable promotion uses the same commit as its published beta. The ordinary
