@@ -157,7 +157,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         if not digest or public_tool is None or any((fergus, replacement, org_actions, direct_role, keycloak)):
             raise ValueError("invalid fixed Sure setup operation")
     if keycloak and (fergus or replacement or org_actions or direct_role or len(argv) != 2
-            or not re.fullmatch(r"postgres-(intake|grant|prepare|cutover|recover|verify|retire)", argv[0])
+            or not re.fullmatch(r"sure-activate|postgres-(intake|grant|prepare|cutover|recover|verify|retire)", argv[0])
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise ValueError("invalid fixed native Keycloak operation")
     if direct_role:
