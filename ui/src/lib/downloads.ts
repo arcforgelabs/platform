@@ -21,8 +21,7 @@ export const DOWNLOADS = {
 export type System = keyof typeof DOWNLOADS
 
 const arcForgeDesktopVersion = '2026.12.4-arcforge.5'
-const arcForgeDesktopRelease =
-  `https://github.com/arcforgelabs/openclaw/releases/download/desktop-v${arcForgeDesktopVersion}`
+const arcForgeDesktopRelease = `https://github.com/arcforgelabs/openclaw/releases/download/desktop-v${arcForgeDesktopVersion}`
 
 export const ARCFORGE_LINUX_DESKTOP = {
   wsl: `${arcForgeDesktopRelease}/arc-forge-openclaw-wsl_${arcForgeDesktopVersion}_amd64.deb`,
