@@ -232,6 +232,7 @@ CHATWOOT_BRIDGE_SECRETS = (
     "TF_VAR_chatwoot_bridge_api_token",
     "TF_VAR_chatwoot_bridge_platform_identity_key",
 )
+CHATWOOT_BRIDGE_FIELDS = (CHATWOOT_BRIDGE_CONFIG, *CHATWOOT_BRIDGE_SECRETS)
 for field in CHATWOOT_BRIDGE_SECRETS:
     VALUE_RES[field] = re.compile(r"\A[A-Za-z0-9._-]{24,200}\Z")
 VALUE_RES["TF_VAR_self_hosted_pilot"] = re.compile(
@@ -464,7 +465,7 @@ def valid_chatwoot_bridge(value: str) -> bool:
     if not isinstance(inboxes, list) or not inboxes or len(inboxes) > 20:
         return False
     identifiers = [config["account_id"], config["platform_inbox_id"], *inboxes]
-    return (all(type(entry) is int and 0 < entry < 10**16 for entry in identifiers)
+    return (all(type(entry) is int and 0 < entry <= 9_007_199_254_740_991 for entry in identifiers)
             and len(set(inboxes)) == len(inboxes)
             and config["platform_inbox_id"] in inboxes)
 
@@ -555,7 +556,7 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
 def remove_env(secrets: str, target: str, name: str) -> str:
     """Take one allowed name's line out of an env file. Nothing is read from
     stdin and nothing is printed but the name."""
-    if name in ("TF_VAR_self_hosted_pilot", CHATWOOT_BRIDGE_CONFIG, *CHATWOOT_BRIDGE_SECRETS):
+    if name in ("TF_VAR_self_hosted_pilot", *CHATWOOT_BRIDGE_FIELDS):
         check_name(target, name)
     if not ENV_FILE_RE.match(target):
         die("the target must be plan/<stack>.env or apply/<stack>.env")
@@ -582,7 +583,7 @@ def remove_env(secrets: str, target: str, name: str) -> str:
 
 def read_env_value(secrets: str, source: str, name: str) -> str:
     """The value of one allowed name in another env file, never printed."""
-    if name in ("TF_VAR_self_hosted_pilot", CHATWOOT_BRIDGE_CONFIG, *CHATWOOT_BRIDGE_SECRETS):
+    if name in ("TF_VAR_self_hosted_pilot", *CHATWOOT_BRIDGE_FIELDS):
         check_name(source, name)
     if not ENV_FILE_RE.match(source):
         die("the source must be plan/<stack>.env or apply/<stack>.env")
@@ -818,7 +819,7 @@ INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/
 INFRA_ENV_NAMES = frozenset((SSH_SUPPORT_MEMBERS, "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
 
 def infrastructure_slot(target, name=None):
-    return target in INFRA_KEY_FILES or name in INFRA_ENV_NAMES
+    return target in INFRA_KEY_FILES or name in INFRA_ENV_NAMES or name in CHATWOOT_BRIDGE_FIELDS
 
 
 def require_local_owner_slot():
@@ -857,7 +858,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if argv[:1] == ["--remove"]:
         if len(argv) != 3:
             die(__doc__.split("\n\n")[1])
-        if argv[2] == SSH_SUPPORT_MEMBERS:
+        if argv[2] in (SSH_SUPPORT_MEMBERS, *CHATWOOT_BRIDGE_FIELDS):
             check_name(argv[1], argv[2])
             require_local_owner_slot()
         action = remove_env(secrets, argv[1], argv[2])
@@ -871,6 +872,9 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
             die("a write key never goes into a plan file")
         if ENV_FILE_RE.match(source) and switched(source):
             die(f"{source} is a switched stack: its keys are in OpenBao, and its old file can be out of date")
+        if name in CHATWOOT_BRIDGE_FIELDS:
+            check_name(source, name)
+            check_name(target, name)
         if infrastructure_slot(target, name):
             require_local_owner_slot()
         action = place_env(secrets, target, name, read_env_value(secrets, source, name), False)
@@ -880,6 +884,8 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     args = [a for a in argv if a != "--replace"]
     if not args or len(args) > 2:
         die(__doc__.split("\n\n")[1])
+    if len(args) == 2 and args[1] in CHATWOOT_BRIDGE_FIELDS:
+        check_name(args[0], args[1])
     if infrastructure_slot(args[0], args[1] if len(args) == 2 else None):
         require_local_owner_slot()
     data = stdin if stdin is not None else sys.stdin.read(MAX_INPUT + 1)

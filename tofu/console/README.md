@@ -462,6 +462,7 @@ as each channel is ready for testing.
    `plan/console.env` and `apply/console.env`. Include `account_id`,
    `inbox_ids` and `platform_inbox_id`. The gateway uses the default
    Chatwoot Cloud origin. Use the value `null` to turn the bridge off.
+   The gateway requires its existing staff approval for these input changes.
    Apply database migrations through `0041` before enabling the bridge, then
    apply the console configuration. Start live test traffic after the Worker
    has the signing secret. The Worker verifies signed deliveries, keeps retry
