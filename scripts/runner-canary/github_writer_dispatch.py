@@ -8,10 +8,13 @@ does not dispatch a run, approve it, or send credentials.
 from dataclasses import dataclass, asdict
 import hashlib
 import json
+import os
 import re
+import stat
 import subprocess
+import time
 
-from github_plan import GRANT_ID, RUN_ID, SHA256, Refused
+from github_plan import GRANT_ID, MAX_PLAN_BYTES, R2_HOST, RUN_ID, SHA256, Refused
 from github_plan_role import REPOSITORY, RUNNERS
 from staff_approval import checked_scope, verify_plan_receipt
 from writer import Refused as StaffRefused
@@ -174,18 +177,18 @@ def verify_pending(dispatch, get):
     return dispatch
 
 
-def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, entity, *, checkout, now, nonce):
+def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, entity, *, checkout, nonce, clock=time.time):
     """Build the single create request shown to Staff in the attended issuer."""
     verify_pending(dispatch, get)
     if dispatch.inputs.operation != "create" or not matches(SHA256, nonce):
         raise Refused("the attended request must be for a fresh create")
     try:
-        request = checked_scope(manifest, entity, hostname=HOSTED_WRITER, now=now)
+        request = checked_scope(manifest, entity, hostname=HOSTED_WRITER, now=int(clock()))
         verify_plan_receipt(plan_receipt, request)
     except (StaffRefused, ValueError, TypeError, KeyError):
         raise Refused("the reviewed Staff scope or plan receipt is invalid") from None
-    if (request["grant"] != dispatch.inputs.grant
-            or request["plan_sha256"] != dispatch.inputs.plan_sha256):
+    if (request["grant"] != dispatch.inputs.grant or request["plan_sha256"] != dispatch.inputs.plan_sha256
+            or request["state_endpoint"] != f"https://{R2_HOST}"):
         raise Refused("Staff scope differs from the exact GitHub dispatch")
     # The attended issuer supplies its trusted Platform checkout and a plan
     # receipt from its approved planner, including the original source SHA.
@@ -200,9 +203,18 @@ def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, enti
         raise Refused("the source ancestry could not be verified") from None
     if result.returncode != 0:
         raise Refused("the reviewed plan source is outside the writer history")
-    with plan_path.open("rb") as saved:
-        if hashlib.file_digest(saved, "sha256").hexdigest() != request["plan_sha256"]:
-            raise Refused("saved plan differs from the Staff request")
+    try:
+        with os.fdopen(os.open(plan_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as saved:
+            storage = os.fstat(saved.fileno())
+            if not stat.S_ISREG(storage.st_mode) or storage.st_mode & 0o077:
+                raise Refused("saved plan is not a private regular file")
+            content = saved.read(MAX_PLAN_BYTES + 1)
+    except OSError:
+        raise Refused("saved plan could not be read privately") from None
+    if not 0 < len(content) <= MAX_PLAN_BYTES or hashlib.sha256(content).hexdigest() != request["plan_sha256"]:
+        raise Refused("saved plan differs from the Staff request")
+    if clock() >= request["expires_at"]:
+        raise Refused("Staff request expired while checking the saved plan")
     request.update(
         github_run_id=str(dispatch.run),
         github_run_attempt=1,

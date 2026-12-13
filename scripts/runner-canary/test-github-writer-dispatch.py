@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from github_plan import Refused
+from github_plan import R2_HOST, Refused
 from github_writer_dispatch import (
     ENVIRONMENT_PATH, HOSTED_WRITER, WORKFLOW, WORKFLOW_PATH, WriterInputs, bind_dispatch,
     hosted_create_request, protected_environment, verify_pending,
@@ -143,7 +143,7 @@ class PendingWriterTests(unittest.TestCase):
         manifest = {
             "grant": terms.grant, "account": "c23456", "slot": "b23456",
             "plan_sha256": digest, "effect": terms.grant, "monthly_quote_cents": 2900,
-            "monthly_cap_cents": 2900, "state_endpoint": "https://fixture.invalid",
+            "monthly_cap_cents": 2900, "state_endpoint": f"https://{R2_HOST}",
             "state_lineage": terms.grant, "expires_at": 1200, "linode_label": "fixture",
             "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
             "writer": HOSTED_WRITER, "source": "a" * 40, "deploy": 1,
@@ -154,10 +154,11 @@ class PendingWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             plan = Path(directory) / "plan"
             plan.write_bytes(payload)
+            plan.chmod(0o600)
             args = dispatch, fixture.get, manifest, manifest.copy(), plan, terms.grant
             with patch("github_writer_dispatch.subprocess.run") as ancestry:
                 ancestry.return_value.returncode = 0
-                options = {"checkout": directory, "now": 1000, "nonce": "d" * 64}
+                options = {"checkout": directory, "clock": lambda: 1000, "nonce": "d" * 64}
                 receipt = hosted_create_request(*args, **options)
                 self.assertEqual(ancestry.call_args.args[0][-2:], ["a" * 40, SOURCE])
                 self.assertEqual(receipt["github_run_id"], str(RUN))
@@ -174,6 +175,8 @@ class PendingWriterTests(unittest.TestCase):
                 with self.assertRaisesRegex(Refused, "source is missing"):
                     hosted_create_request(*args, **options)
                 args[3]["source"] = manifest["source"]
+                with self.assertRaisesRegex(Refused, "expired while checking"):
+                    hosted_create_request(*args, **(options | {"clock": iter([1000, 1200]).__next__}))
                 plan.write_bytes(b"changed")
                 with self.assertRaisesRegex(Refused, "saved plan differs"):
                     hosted_create_request(*args, **options)
