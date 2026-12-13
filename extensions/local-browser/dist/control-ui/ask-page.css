@@ -57,16 +57,24 @@
   stroke-linecap: round;
 }
 
-.oc-ask-button:disabled {
-  color: var(--muted, #a1a1aa);
-}
-
 .oc-ask-button:enabled:hover {
   border-color: var(--border, #41444b);
 }
 
 .oc-ask-button[aria-pressed="true"] {
   background: var(--accent-glow, #34313b);
+}
+
+/* The host composer sizes generic image previews by percentage. Give the
+   annotation preview a definite grid area for WebKit to resolve those sizes. */
+.chat-attachment-thumb--browser-annotation .chat-browser-annotation-card__preview {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.chat-attachment-thumb--browser-annotation .chat-browser-annotation-card__preview img {
+  display: block;
+  object-fit: contain;
 }
 
 .bp-toolbar[data-oc-ask-toolbar] {
