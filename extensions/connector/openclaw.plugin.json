@@ -2,7 +2,7 @@
   "id": "arcforgelabs-connector",
   "name": "Arc Forge connector",
   "description": "The box line to the Arc Forge console. Applies the console's agent picture, name, update and telemetry settings, and gives the agent a support ticket tool.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "configSchema": {
     "type": "object",
     "properties": {

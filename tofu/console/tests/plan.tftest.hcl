@@ -47,6 +47,22 @@ run "console_behind_arc_forge_sign_in" {
   }
 }
 
+run "connector_only_uses_its_own_access_path_and_can_stage_enrollment_first" {
+  command = plan
+  variables {
+    managed_connector_api = true
+    order_agent_setup     = false
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_application.connector[0].domain == "platform.arcforge.au/api/connector" && cloudflare_zero_trust_access_policy.connector[0].decision == "non_identity"
+    error_message = "A connector credential enters only the connector service-auth application."
+  }
+  assert {
+    condition     = [for binding in local.connector_bindings : binding.name] == ["CONNECTOR_ACCESS_AUD"]
+    error_message = "The connector may enroll while profile checkout stays gated."
+  }
+}
+
 run "claw_list_from_customer_files" {
   command = plan
 

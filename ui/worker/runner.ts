@@ -55,6 +55,7 @@
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
+import { parseClaws } from './claws'
 import { consoleData, pgBackupData, pgSetupData } from './data'
 import type { ConsoleDb } from './db'
 import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
@@ -83,6 +84,8 @@ const SUPPORT_RECEIPT = new RegExp(
 const STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID}$`)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
 const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
+const CONNECTOR = new RegExp(`^/api/runner/orders/${UUID}/connector$`)
+const CONNECTOR_CLIENT = /^[a-zA-Z0-9_-]{8,128}\.access$/
 // platform-order-runner MAX_PROGRESS: one order's signed progress.
 export const MAX_PROGRESS = 24 * 1024
 const HALT_TAGS = ['console', 'orders', 'manual'] as const
@@ -253,6 +256,18 @@ export async function handleRunner(
         db,
         progress[1],
         await body(request, MAX_PROGRESS + MAX_BODY)
+      )
+    }
+    const connector = CONNECTOR.exec(path)
+    if (connector) {
+      if (!env.CONNECTOR_ACCESS_AUD) return json({ error: 'not found' }, 404)
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await enrollConnector(
+        db,
+        env.CLAWS,
+        connector[1],
+        await body(request)
       )
     }
     if (path === '/api/runner/pg/backups') {
@@ -787,6 +802,47 @@ async function setHalt(
 // The runner's report on one order. A built order stays built: only the
 // same built report again is accepted (a retry after a lost answer), so a
 // replay cannot undo what the console shows.
+async function enrollConnector(
+  db: ConsoleDb,
+  claws: KVNamespace | undefined,
+  order: string,
+  value: Record<string, unknown>
+) {
+  only(value, ['box_id', 'client_id'])
+  const { box_id: box, client_id: client } = value
+  if (
+    typeof box !== 'string' ||
+    !BOX_ID.test(box) ||
+    typeof client !== 'string' ||
+    !CONNECTOR_CLIENT.test(client)
+  )
+    throw new BadRequest('invalid connector binding')
+  const account = parseClaws((await claws?.get('claws')) ?? null).find(
+    (row) => row.name === box
+  )?.account
+  if (!account) return json({ error: 'box listing has not arrived' }, 503)
+  const paidBox = `SELECT 1 FROM checkout_orders o JOIN runner_orders r ON r.order_id = o.id
+                    WHERE o.id = ? AND o.account_id = ? AND o.paid_at IS NOT NULL
+                      AND r.box_id = ? AND r.stage >= 5 AND r.state IN ('building', 'built')`
+  const bindings = [order, account, box]
+  await db
+    .prepare(
+      `INSERT INTO box_connectors (client_id, box_id, created_at)
+     SELECT ?, ?, ? WHERE EXISTS (${paidBox}) ON CONFLICT DO NOTHING`
+    )
+    .bind(client, box, Date.now(), ...bindings)
+    .run()
+  const present = await db
+    .prepare(
+      `SELECT 1 FROM box_connectors WHERE client_id = ? AND box_id = ? AND EXISTS (${paidBox})`
+    )
+    .bind(client, box, ...bindings)
+    .first()
+  return present
+    ? json({ enrolled: true })
+    : json({ error: 'connector binding refused' }, 409)
+}
+
 async function reportOrder(
   db: ConsoleDb,
   orderId: string,

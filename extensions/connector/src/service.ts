@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ConsoleError, type ConsoleClient } from "./tickets.js";
 import { applyWrites, CONTRACT_VERSION, LEGACY_CONTRACT_VERSION, hasActiveName, hasActiveVoice, plan, readFields, receiveWanted, remember, type BoxConfig, type FieldName, type SyncState, type Wanted } from "./sync.js";
 
-export const CONNECTOR_VERSION = "0.2.0";
+export const CONNECTOR_VERSION = "0.3.0";
 export const EVERY_MS = 60_000;
 const STATE_FILE = "connector-sync.json";
 

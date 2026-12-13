@@ -32,6 +32,10 @@ output "host_secrets" {
   value = {
     for k, g in merge(module.gateway, module.team_server, module.team_cloud) : k => merge(
       g.host_secrets,
+      contains(keys(cloudflare_zero_trust_access_service_token.connector), k) ? {
+        connector_client_id     = cloudflare_zero_trust_access_service_token.connector[k].client_id
+        connector_client_secret = cloudflare_zero_trust_access_service_token.connector[k].client_secret
+      } : {},
       k == "b2ka0z" && local.rehearsal_ssh_email != null ? { ssh_support_email = local.rehearsal_ssh_email } : {},
     )
   }

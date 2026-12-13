@@ -68,11 +68,17 @@ After Add, the connector uses the new agent ID for the normal settings sync.
 The console waits for the Gateway to report the saved profile at the current
 wanted version before it marks setup ready.
 
-Keep `ORDER_AGENT_SETUP_ENABLED` off until the console database has migration
-`0042`, the connector Access app is configured, and newly built boxes have the
-updated connector and an enrolled box token. A selected voice also needs the
-speech key on the box. Verify those steps with an enrolled staging order before
-enabling new customer orders.
+Use the normal console and customers cuts to turn on enrollment. Apply console
+database migration `0042` and enable `managed_connector_api` in `tofu/console`.
+Then enable `managed_connector_enrollment` in `tofu/customers` and promote the
+runner and Gateway role from the same reviewed source. The box's own state
+mints its token. The runner registers the client ID against the paid box before
+the role installs the connector, passes its secret through the protected
+provider file, and checks the box can authenticate to the sync API.
+
+Verify a newly built staging box through the normal order flow. Set
+`order_agent_setup` in `tofu/console` after that succeeds. A selected voice also
+needs the separate speech key on the box.
 
 ## Support ticket tool
 

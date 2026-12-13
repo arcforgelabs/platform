@@ -23,6 +23,7 @@ Keeps every other value already in the file
 """
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -101,6 +102,15 @@ if twilio_token is not None:
     if not (isinstance(twilio_token, str) and len(twilio_token) == 32 and twilio_token.isalnum()):
         raise SystemExit("the Twilio auth token is not valid")
     data.setdefault("voiceCall", {})["twilioAuthToken"] = twilio_token
+
+connector_id, connector_secret = given.get("connector_client_id"), given.get("connector_client_secret")
+if (connector_id is None) != (connector_secret is None):
+    raise SystemExit("the connector client ID and secret come together")
+if connector_secret is not None:
+    if not (isinstance(connector_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{8,128}\.access", connector_id)
+            and isinstance(connector_secret, str) and re.fullmatch(r"[a-zA-Z0-9_+/=-]{24,256}", connector_secret)):
+        raise SystemExit("the connector credential has an invalid shape")
+    data.setdefault("connector", {})["clientSecret"] = connector_secret
 
 changed = json.dumps(data, sort_keys=True) != before
 if changed:

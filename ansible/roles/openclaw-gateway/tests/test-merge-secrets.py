@@ -39,6 +39,20 @@ class MergeSecretsTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
                 self.assertEqual(list(path.parent.glob(".secrets.*")), [])
 
+    def test_connector_secret_stays_outside_the_openclaw_backup_and_requires_an_id(self):
+        given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
+        token = "synthetic-connector-key-value"
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / ".arcforge/secrets.json"
+            self.assertNotEqual(self.merge(home, {**given, "connector_client_secret": token}).returncode, 0)
+            self.assertFalse(path.exists())
+            enrolled = {**given, "connector_client_id": "synthetic-box.access", "connector_client_secret": token}
+            self.assertEqual(self.merge(home, enrolled).returncode, 0)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(path.read_text())["connector"], {"clientSecret": token})
+            self.assertFalse((Path(home) / ".openclaw/secrets.json").exists())
+            self.assertFalse(json.loads(self.merge(home, enrolled).stdout)["changed"])
+
     def test_refuses_without_custody_and_keeps_unrelated_secrets(self):
         with tempfile.TemporaryDirectory() as home:
             self.assertNotEqual(self.merge(home, PROVIDER).returncode, 0)

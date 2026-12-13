@@ -3,6 +3,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AccessError, verifyService } from './access'
+import { handleConnector } from './connector-api'
 import { handleRunner, type RunnerEnv } from './runner'
 
 const ORIGIN = 'https://platform.example'
@@ -41,6 +42,7 @@ beforeAll(async () => {
     '0012_box_imports.sql',
     '0013_box_support_jobs.sql',
     '0018_runner_progress.sql',
+    '0022_box_connector.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -64,6 +66,7 @@ beforeEach(async () => {
     db.prepare('DELETE FROM account_audit'),
     db.prepare('DELETE FROM runner_orders'),
     db.prepare('DELETE FROM runner_halt'),
+    db.prepare('DELETE FROM box_connectors'),
     db.prepare('DELETE FROM stripe_events'),
     db.prepare('DELETE FROM checkout_orders'),
   ])
@@ -111,6 +114,81 @@ const call = (
   }
   return handleRunner(new Request(`${ORIGIN}${path}`, init), e, { verify })
 }
+
+it('enrolls only the reserved paid box and immediately admits its connector', async () => {
+  const order = '/api/runner/orders/' + ORDER
+  const route = order + '/connector'
+  const binding = { box_id: 'cqrs00', client_id: 'first-box-client.access' }
+  let listed = false
+  const claws = {
+    get: async () =>
+      JSON.stringify(
+        listed
+          ? [
+              {
+                name: 'cqrs00',
+                account: 'cqrs00',
+                hostname: 'cqrs00.arcforge.space',
+              },
+            ]
+          : []
+      ),
+  } as unknown as KVNamespace
+  const enabled = env({ CLAWS: claws, CONNECTOR_ACCESS_AUD: 'connector-aud' })
+  expect((await call(route, 'POST', binding)).status).toBe(404)
+  expect((await call(route, 'POST', binding, enabled)).status).toBe(503)
+  listed = true
+  expect((await call(route, 'POST', binding, enabled)).status).toBe(409)
+  await call(
+    order,
+    'POST',
+    { state: 'building', stage: 5, box_id: 'cqrs00' },
+    enabled
+  )
+  expect(
+    (
+      await call(
+        '/api/runner/orders/' + UNPAID + '/connector',
+        'POST',
+        binding,
+        enabled
+      )
+    ).status
+  ).toBe(409)
+  expect(
+    (
+      await call(route, 'POST', binding, enabled, async () => {
+        throw new AccessError('wrong identity')
+      })
+    ).status
+  ).toBe(403)
+  expect(await (await call(route, 'POST', binding, enabled)).json()).toEqual({
+    enrolled: true,
+  })
+  expect(await (await call(route, 'POST', binding, enabled)).json()).toEqual({
+    enrolled: true,
+  })
+  expect(
+    (
+      await call(
+        route,
+        'POST',
+        { ...binding, client_id: 'another-client.access' },
+        enabled
+      )
+    ).status
+  ).toBe(409)
+  const check = (id: string) =>
+    handleConnector(
+      new Request(ORIGIN + '/api/connector/wanted'),
+      { ...enabled, CLAWS: claws },
+      {
+        clientId: async () => id,
+      }
+    )
+  expect((await check(binding.client_id)).status).toBe(204)
+  expect((await check('another-client.access')).status).toBe(403)
+})
 
 describe('historical c235hc support receipt', () => {
   const path = '/api/runner/support-receipt-1534'

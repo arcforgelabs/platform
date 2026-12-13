@@ -1,6 +1,6 @@
 {
   "name": "@arcforgelabs/openclaw-connector",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Arc Forge box connector for OpenClaw: the box's line to the Arc Forge console. Applies the console's box settings and gives the agent support ticket tools.",
   "scripts": {

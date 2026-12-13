@@ -5,7 +5,7 @@ import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { MASCOTS } from "./mascots.js";
 import { describePicture, mascotAvatar, mascotPng } from "./picture.js";
-import { syncOnce, type Box } from "./service.js";
+import { CONNECTOR_VERSION, syncOnce, type Box } from "./service.js";
 import type { BoxConfig, Wanted } from "./sync.js";
 import { ConsoleError, createConsoleClient, type ConsoleClient } from "./tickets.js";
 
@@ -122,7 +122,7 @@ describe("settings line", () => {
     const report = c.reports[0];
     expect(report.fields["agent.picture"]).toEqual({ source: "mascot", mascot: "lobster" });
     expect(Object.values(report.results)).toEqual(["applied", "applied", "applied", "applied", "applied"]);
-    expect(report.status).toEqual({ openclaw: "2026.11.10", connector: "0.2.0", observed_at: expect.any(Number) });
+    expect(report.status).toEqual({ openclaw: "2026.11.10", connector: CONNECTOR_VERSION, observed_at: expect.any(Number) });
   });
 
   it("reports a later OpenClaw identity change and keeps it on subsequent polls", async () => {

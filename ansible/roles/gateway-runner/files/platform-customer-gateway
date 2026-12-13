@@ -1400,6 +1400,17 @@ def tunnel_token(outputs: dict, client: str) -> str:
     return value
 
 
+def connector_token(outputs: dict, client: str) -> dict:
+    host = ((outputs.get("host_secrets") or {}).get("value") or {}).get(client) or {}
+    identifier, key = host.get("connector_client_id"), host.get("connector_client_secret")
+    if identifier is None and key is None:
+        return {}
+    if (not isinstance(identifier, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{8,128}\.access", identifier)
+            or not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_+/=-]{24,256}", key)):
+        raise ValueError("the box connector credential has an invalid shape")
+    return {"connector_client_id": identifier, "connector_client_secret": key}
+
+
 SSH_CA = re.compile(r"(ecdsa-sha2-nistp256|ssh-ed25519|ssh-rsa) [A-Za-z0-9+/=]{16,4096}( [\x20-\x7e]{0,200})?")
 
 
@@ -2472,6 +2483,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 secrets = {"tunnel_token": tunnel_token(outputs, client), **keys,
                            **customer_backup(client, initialize=mode != "check" and not archive_job),
                            **router_key(client), **twilio_box(client)}
+                if mode in ("check", "apply", "restore-test", "archive-restore"):
+                    secrets.update(connector_token(outputs, client))
             if mode != "users" and account == "c235hc" and client == "b2ka0z":
                 host = ((outputs.get("host_secrets") or {}).get("value") or {}).get(client) or {}
                 named_ssh_email = host.get("ssh_support_email")
