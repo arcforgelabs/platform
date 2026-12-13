@@ -153,6 +153,10 @@ and A's lease expires. A separate invocation can check a waiting claim.
 For an unknown result, inspect the private receipt and claim state before
 choosing the next action.
 
+The client dials OpenSSH port 2222. Pin the host as `[writer-host]:2222`
+in each runner's private known-hosts file, using the public host key
+verified against the authenticated provider console.
+
 Keep the unit stopped until the pilot deployment provisions the distinct
 writer and runner users, restricts SSH to the bridge, verifies the
 installed gateway exclusion, and admits the exact plan. The unit does

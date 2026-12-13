@@ -162,6 +162,12 @@ servers:
     job: The maintenance Gateway (Aegis).
     issue: 848
 
+  arcforge-runner-canary-writer:
+    vendor: linode
+    state: code
+    stack: tofu/runner-canary-writer
+    job: Temporary independent writer for one Staff-approved customer box canary.
+
 # Not in this register on purpose, so that the first live plan names them:
 #   - The recovery drill box (infrastructure#302). If it exists, rule 2
 #     applies: delete it.

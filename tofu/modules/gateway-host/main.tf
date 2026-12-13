@@ -41,7 +41,7 @@ resource "linode_instance" "gateway" {
   # password reset.
   authorized_keys = [trimspace(var.gateway_ssh_public_key)]
 
-  backups_enabled = true
+  backups_enabled = var.backups_enabled
 
   # In place before first boot: the host is never reachable from the internet.
   firewall_id = linode_firewall.gateway.id
@@ -51,6 +51,7 @@ resource "linode_instance" "gateway" {
       hostname               = var.hostname
       tailnet_tag            = var.tailnet_tag
       gateway_ssh_public_key = trimspace(var.gateway_ssh_public_key)
+      verify_operator        = var.verify_operator
       tailscale_version      = var.tailscale_version
       # Package signing keys, checked with gpg --show-keys before each repo
       # is trusted. Re-read on 2026-10-26 from pkgs.tailscale.com (ubuntu/resolute)

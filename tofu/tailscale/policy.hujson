@@ -36,6 +36,8 @@
     "tag:customer": ["autogroup:owner"],
     // Aegis is a separate maintenance host, not a customer or an operator workstation.
     "tag:maint-gateway": ["autogroup:owner"],
+    "tag:runner-canary-writer": ["autogroup:owner"],
+    "tag:runner-canary-boat": ["autogroup:owner"],
     // The deploy lane (Samuel, 26 Nov 2026): the one internal team box whose
     // agent, RoboForge, is the deploy operator until a separate agent owns
     // deploys. Dated exception (docs/tag-exceptions.md). An Owner signs it in
@@ -80,6 +82,22 @@
   },
 
   "grants": [
+    {
+      // Pilot bridge and operator SSH. The writer's SSH rules bind each Boat key.
+      "src": ["group:operators", "tag:workstation", "tag:runner-canary-boat"],
+      "dst": ["tag:runner-canary-writer"],
+      "ip": ["tcp:2222"],
+    },
+    {
+      "src": ["tag:runner-canary-writer"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
+    {
+      "src": ["tag:runner-canary-writer"],
+      "dst": ["tag:staff-keycloak"],
+      "ip": ["tcp:8443"],
+    },
     {
       // RoboForge Agent certificate auth/renewal and its own SSH signer only.
       "src": ["tag:deploy-lane"],
@@ -364,6 +382,16 @@
   "ssh": [],
 
   "tests": [
+    {
+      "src": "tag:runner-canary-boat",
+      "accept": ["tag:runner-canary-writer:2222"],
+      "deny": ["tag:runner-canary-writer:22", "tag:runner-canary-boat:2222", "tag:openbao:8200", "tag:staff-keycloak:8443", "tag:gateway:2222"],
+    },
+    {
+      "src": "tag:runner-canary-writer",
+      "accept": ["tag:openbao:8200", "tag:staff-keycloak:8443"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:staff-keycloak:22", "tag:gateway:2222", "tag:runner-canary-boat:2222"],
+    },
     {
       "src": "tag:deploy-lane",
       "accept": ["tag:openbao:8200", "tag:gateway:2222"],

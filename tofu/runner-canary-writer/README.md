@@ -1,0 +1,7 @@
+# Temporary runner canary writer
+
+This stack describes one temporary Sydney Linode with 1 shared vCPU, 2 GiB RAM and 50 GiB disk. Backups are off. The attached Cloud Firewall drops inbound traffic from first boot. The host joins Tailscale using its dedicated writer tag. The approved operator's FIDO SSH key requires user verification on the host. Only root can read the instance metadata containing the bootstrap join key.
+
+The gateway bootstraps this host once. Its infrastructure state stays in its own encrypted R2 bucket. The worker-facing writer and one-box customer state use a separate bucket. Never grant the writer or either Boat runner access to this host stack's state or Linode bootstrap credential.
+
+Before any live plan, land the private Tailscale tag and policy, create the host state backend, and admit the stack and its limited credentials through the existing gateway route. Check the account settings for automatic backups and interface type. Check that Linode accepts the enrolled FIDO public key as instance disk authentication. Do not substitute an operator's software key or a reusable password. The reviewed bootstrap plan may create only the one host, its firewall and its single-use enrollment key. Record the exact plan and provider quote. Read back the attached firewall and verify the host key through the provider console before installing the writer. Keep the service stopped until the independent [production admission](../../scripts/runner-canary/README.md#production-admission) is complete.

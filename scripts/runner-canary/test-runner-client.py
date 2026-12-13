@@ -45,6 +45,8 @@ class RunnerClient(unittest.TestCase):
             self.assertEqual(claim.kwargs["env"]["PGSERVICE"], "canary_runner")
             self.assertEqual(remote.args[0][-1], f"runner-canary-{user}@writer.fixture.invalid")
             self.assertIn("StrictHostKeyChecking=yes", remote.args[0])
+            port_flag = remote.args[0].index("-p")
+            self.assertEqual(remote.args[0][port_flag + 1], "2222")
             self.assertIn("IdentityAgent=none", remote.args[0])
             self.assertNotIn("PGPASSFILE", remote.kwargs["env"])
             self.assertEqual(json.loads(remote.kwargs["input"]), {"generation": generation, "operation": operation})

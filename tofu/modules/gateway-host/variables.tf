@@ -53,6 +53,18 @@ variable "image" {
   default     = "linode/ubuntu26.04"
 }
 
+variable "backups_enabled" {
+  type        = bool
+  description = "Enable Linode Backups. Disable only for an explicitly disposable host."
+  default     = true
+}
+
+variable "verify_operator" {
+  type        = bool
+  description = "Require FIDO user verification on the bootstrap admin key and restrict access to instance metadata."
+  default     = false
+}
+
 variable "tailscale_version" {
   type        = string
   description = "Tailscale package installed at first boot."
