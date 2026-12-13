@@ -47,9 +47,9 @@ Keep a previous release available for recovery.
    patch in the notes. Use an explicit source tag in the fork and include the
    reviewed patch with the release. Publish only after the pilot passes.
    Download the public asset and verify its SHA-256 against the CI receipt.
-4. Platform's **Connect a computer** dialog links to the release page. Deploy
-   that Platform change through the normal Platform route. The Windows
-   Companion and upstream downloads keep their existing links.
+4. Update the version in `ui/src/lib/downloads.ts` to point **Connect a
+   computer** to the two published installers. Deploy the Platform change
+   through the normal Platform route.
 
 ## Install and update
 
@@ -64,6 +64,12 @@ Then use **Arc Forge OpenClaw Desktop (Ubuntu)** from Start to reopen that profi
 same Ubuntu and Windows user accounts on later launches. The launcher
 keeps its keyring encrypted and uses Windows user protection to unlock it.
 Run `openclaw-arcforge-wsl --self-test` for an isolated unlock and reopen check.
+
+Linux Desktop Browser 0.3.6 is installed and enabled on compatible Arc Forge
+cloud Gateways by default. When using a separately managed Gateway, install
+[Linux Desktop Browser 0.3.6 from ClawHub](https://clawhub.ai/arcforgelabs/openclaw-robo-local-browser)
+on that Gateway and allow `local_browser` in the intended agent’s tool policy.
+Both desktop installers use the plugin on the connected Gateway.
 
 The WSL launcher starts standard Linux accessibility (AT-SPI) before OpenClaw.
 It shares the accessibility socket with assistive tools running as the same
