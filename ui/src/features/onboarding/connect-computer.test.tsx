@@ -90,11 +90,17 @@ describe('Connect a computer', () => {
       .toBeVisible()
     await expect
       .element(
-        s.getByRole('link', { name: 'Arc Forge Desktop for Ubuntu or WSL' })
+        s.getByRole('link', { name: 'Arc Forge Desktop for Windows (WSL)' })
       )
       .toHaveAttribute(
         'href',
-        'https://github.com/arcforgelabs/openclaw/releases'
+        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-wsl_2026.12.4-arcforge.5_amd64.deb'
+      )
+    await expect
+      .element(s.getByRole('link', { name: 'Arc Forge Desktop for Ubuntu' }))
+      .toHaveAttribute(
+        'href',
+        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-linux-native_2026.12.4-arcforge.5_amd64.deb'
       )
     // The desktop apps pass Access with the person's WARP sign-in.
     await expect

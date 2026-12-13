@@ -78,6 +78,12 @@ def under(path, roots):
 
 
 class BoxSettings(unittest.TestCase):
+    def test_desktop_browser_default_preserves_an_explicit_tool_allowlist(self):
+        saved = {'tools': {'allow': ['web_search']}}
+        result = self.merge(saved)['want']
+        self.assertEqual(result['tools']['allow'], ['web_search'])
+        self.assertNotIn('alsoAllow', result['tools'])
+
     def merge(self, saved, profile='customer', customer=None, limited=False, box_stats=True, existing_browser=False):
         tasks = yaml.safe_load((ROLE / 'tasks/recommended-setup.yml').read_text())
         names = [t.get('name') for t in tasks]

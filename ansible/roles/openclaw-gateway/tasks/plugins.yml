@@ -82,7 +82,7 @@
 # box's own OpenClaw version, installed once. Later versions are the stock
 # update's job (`openclaw update` updates installed plugins), so no drift
 # check here.
-- name: Read the running OpenClaw version for the stock plugins
+- name: Read the running OpenClaw version for managed plugins
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['--version'] }}"
   become: true
@@ -91,14 +91,34 @@
   register: openclaw_gateway_running_version
   changed_when: false
   check_mode: false
-  when: openclaw_gateway_stock_plugins | length > 0
 
 - name: The running OpenClaw version reads as a release
   ansible.builtin.assert:
     that: openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+') is not none
     fail_msg: "No release version in: {{ openclaw_gateway_running_version.stdout }}"
     quiet: true
-  when: openclaw_gateway_stock_plugins | length > 0
+
+- name: Check whether this Gateway supports Linux Desktop Browser
+  ansible.builtin.set_fact:
+    openclaw_gateway_local_browser_supported: >-
+      {{ (openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?'))
+         is version('2026.12.4', '>=', version_type='semver') }}
+
+- name: Install Linux Desktop Browser from its reviewed ClawHub release
+  ansible.builtin.command:
+    argv: >-
+      {{ openclaw_gateway_cli + ['plugins', 'install',
+         'clawhub:@arcforgelabs/openclaw-robo-local-browser@' ~ openclaw_gateway_local_browser_version,
+         '--no-enable', '--accept-capabilities'] }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  when:
+    - openclaw_gateway_local_browser_supported | bool
+    - (openclaw_gateway_plugin_inventory.stdout | from_json).plugins
+      | selectattr('id', 'equalto', 'arcforgelabs-robo-local-browser') | list | length == 0
+    - not ansible_check_mode
+  changed_when: true
 
 - name: Install the stock plugins when absent
   ansible.builtin.command:
