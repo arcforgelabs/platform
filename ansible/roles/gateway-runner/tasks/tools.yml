@@ -33,6 +33,11 @@
     owner: root
     group: root
     mode: "0644"
+    timeout: 30
+  register: platform_tool_archive_download
+  until: platform_tool_archive_download is succeeded
+  retries: 2
+  delay: 5
   when: platform_tool_archive | bool
 
 - name: Unpack {{ platform_tool.key }}
