@@ -89,13 +89,35 @@ run "private_single_user_service" {
 
   assert {
     condition = (
-      length(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress) == 2 &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].service == "http://127.0.0.1:3000" &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].origin_request.access.required &&
-      one(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].origin_request.access.aud_tag) == cloudflare_zero_trust_access_application.sure.aud &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].service == "http_status:404"
+      length(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress) == 3 &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].origin_request == null &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].service == "http://127.0.0.1:3000" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].origin_request.access.required &&
+      one(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].origin_request.access.aud_tag) == cloudflare_zero_trust_access_application.sure.aud &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].service == "http_status:404"
     )
-    error_message = "Every request reaching Sure must carry its own Access audience."
+    error_message = "The MCP ingress must come first, followed by the owner-only browser ingress and a 404 fallback."
+  }
+
+  assert {
+    condition = (
+      cloudflare_zero_trust_access_policy.mcp_client.decision == "bypass" &&
+      toset([for destination in cloudflare_zero_trust_access_application.mcp_client.destinations : destination.uri]) == toset([
+        "money.arcforge.au/.well-known/oauth-authorization-server",
+        "money.arcforge.au/.well-known/oauth-protected-resource",
+        "money.arcforge.au/.well-known/oauth-protected-resource/mcp",
+        "money.arcforge.au/mcp",
+        "money.arcforge.au/oauth/token",
+        "money.arcforge.au/register",
+      ]) &&
+      alltrue([for path in local.mcp_client_paths :
+        can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].path, path))
+      ]) &&
+      alltrue([for path in ["/", "/transactions", "/oauth/authorize", "/auth/openid_connect/callback", "/mcp/", "/mcp-extra", "/api/v1/accounts"] :
+        !can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].path, path))
+      ])
+    )
+    error_message = "Only the exact non-browser MCP protocol paths can use Sure's native OAuth without a Cloudflare Access cookie."
   }
 
   assert {

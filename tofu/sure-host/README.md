@@ -6,15 +6,40 @@ The authorized base plan is US$20 a month before tax. Vultr backups are disabled
 
 Cloudflare Access sends visitors to Arc Forge sign-in at
 `accounts.arcforge.au` and admits only the designated owner. The tunnel
-checks the Access audience on every request for `money.arcforge.au` before
-sending it to Sure on loopback. The origin accepts only gateway SSH over
-Tailscale. PostgreSQL and Redis have no published ports.
+checks the Access audience on browser and API requests before sending
+them to Sure on loopback. Sure handles its native MCP protocol paths as
+described below. The origin accepts only gateway SSH over Tailscale.
+PostgreSQL and Redis have no published ports.
 
 Sure has a dedicated confidential OIDC client in `tofu/keycloak`. Its
 callback is `https://money.arcforge.au/auth/openid_connect/callback`.
 The app button says **Sign in with Arc Forge** and starts an authorization
 flow in the same realm, so the browser can reuse its Keycloak session.
 Local passwords, Sure passkeys, and local registration are disabled.
+
+## Sure MCP
+
+Register `https://money.arcforge.au/mcp` as a Streamable HTTP server in
+Codex. Sign in to the Sure dashboard through Arc Forge in the browser
+used for the OAuth prompt, then authorise the Codex client. That browser
+session belongs to the sole Sure user bound to Arc Forge during activation.
+Sure handles discovery, public client registration, code exchange and
+refresh, and requires its own `read_write` bearer token on MCP tool
+requests. The browser authorisation step at `/oauth/authorize` still
+requires the owner-only Cloudflare Access session. Keep the MCP routes
+listed explicitly in both Access and tunnel ingress.
+
+In Codex, set `default_tools_approval_mode = "prompt"` for this server
+before authenticating. Sure grants MCP read/write access. Codex can
+allow individual tools that only read data without a prompt. In sessions
+with interactive approvals disabled, Codex blocks tools that require
+approval.
+
+Check that unauthenticated `POST /mcp` returns Sure's bearer challenge,
+OAuth discovery returns JSON, and the dashboard, `/oauth/authorize` and
+the REST API still require Cloudflare Access. Then authorise the owner,
+test a read-only tool from Codex, and verify the saved connection works
+after restarting the client.
 
 ## Deployment
 
