@@ -3,6 +3,8 @@ import fcntl
 import hashlib
 import http.client
 import os
+import pwd
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -85,7 +87,14 @@ def transact(mode, candidate):
             and b"/etc/alloy" in (proc / "cmdline").read_bytes().split(b"\0"), "unexpected service")
     require(subprocess.check_output(["pgrep", "-x", "alloy"], text=True).split() == [pid],
             "unexpected Alloy process count")
-    env = dict(x.split(b"=", 1) for x in (proc / "environ").read_bytes().split(b"\0") if x)
+    account = pwd.getpwnam("alloy")
+    require(account.pw_uid > 0 and account.pw_gid > 0 and proc.stat().st_uid == account.pw_uid,
+            "unexpected service account")
+    # Only forward explicit sys.env references from the hash-pinned candidate.
+    keys = set(re.findall(rb'sys[.]env\("([A-Z0-9_]+)"\)', b"\n".join(candidate)))
+    service_env = dict(x.split(b"=", 1) for x in (proc / "environ").read_bytes().split(b"\0") if x)
+    env = {key: service_env[key] for key in keys if key in service_env}
+    require(keys == env.keys(), "missing service setting")
     require(env.get(b"ARCFORGE_HOST") == b"prod-staff-keycloak", "wrong host")
     before = read(ROOT)
     print("Current SHA256", *hashes(before), flush=True)
@@ -99,9 +108,12 @@ def transact(mode, candidate):
         require(not SAVE.exists(), "prior transaction exists")
     with tempfile.TemporaryDirectory(dir="/run") as stage:
         write(Path(stage), candidate)
+        os.chown(stage, 0, account.pw_gid)
+        os.chmod(stage, 0o750)
         for folder in ((stage,) if mode.startswith("restore") else (ROOT, stage)):
             result = subprocess.run(["/usr/bin/alloy", "validate", str(folder)], env=env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                                    user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+                                    cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
             require(result.returncode == 0, "validation failed")
     if mode.endswith("preview"):
         print("Validated candidate SHA256", *hashes(candidate))
