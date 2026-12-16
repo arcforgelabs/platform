@@ -23,6 +23,12 @@ class Refused(RuntimeError):
     """The request must stop without starting an apply."""
 
 
+def require_pilot_access(value, account, slot, grant):
+    expected = {"account": "cggeyr", "slot": "bgav8q", "grant": "a12170db-2a1a-414b-8b88-96a48d72b2c1"}
+    if value != expected or value != {"account": account, "slot": slot, "grant": grant}:
+        raise Refused("canary access differs from the reviewed Staff request")
+
+
 def backend_fingerprint(workspace, endpoint, slot, environment):
     try:
         backend = json.loads((workspace / ".terraform/terraform.tfstate").read_bytes())["backend"]

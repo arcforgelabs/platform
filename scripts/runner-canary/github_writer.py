@@ -22,7 +22,7 @@ from reply_drop import Relay, listen
 from runner_client import CLAIM
 from service import LINODE_INPUT, PROVIDER_ENV, PROVIDER_IDENTITIES, TAILSCALE_INPUT
 from staff_approval import OPERATION, SCOPE_FIELDS, verify_plan_receipt
-from writer import Approval, PLAN_INPUTS, PostgresPermit, Refused, Writer, runner_bindings
+from writer import Approval, PLAN_INPUTS, PostgresPermit, Refused, Writer, require_pilot_access, runner_bindings
 
 
 AUDIENCE = "arcforge-runner-canary-writer"
@@ -192,8 +192,8 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
         record["plan_env"], PLAN_INPUTS - {"TF_VAR_customers_dir"},
         {"TF_VAR_state_passphrase", "TF_VAR_runner_canary_access"},
     )
-    if json.loads(definitions["TF_VAR_runner_canary_access"]) != {"account": approval.account, "slot": approval.slot}:
-        raise Refused("hosted configuration does not match the approved account and slot")
+    require_pilot_access(json.loads(definitions["TF_VAR_runner_canary_access"]),
+                         approval.account, approval.slot, grant)
     required = PROVIDER_IDENTITIES | {LINODE_INPUT, TAILSCALE_INPUT}
     allowed = PROVIDER_ENV | {LINODE_INPUT, TAILSCALE_INPUT}
     readonly = inputs(record["read_env"], allowed, required)

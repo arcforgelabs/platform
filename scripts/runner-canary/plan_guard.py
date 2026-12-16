@@ -9,13 +9,13 @@ import subprocess
 import tempfile
 from uuid import UUID
 
-from writer import Refused, backend_fingerprint, configuration_fingerprint
+from writer import Refused, backend_fingerprint, configuration_fingerprint, require_pilot_access
 
 
 PROVIDER_SECRETS = ("linode_token", "tailscale_oauth_client")
 
 
-def check(plan, *, account, slot, label, region, size, public_key, support):
+def check(plan, *, account, slot, grant, label, region, size, public_key, support):
     if not re.fullmatch(r"b[0-9a-hjkmnp-tv-z]{5}", slot) or not re.fullmatch(r"c[0-9a-hjkmnp-tv-z]{5}", account):
         raise Refused("invalid canary box slot or account")
     if (plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes")
@@ -27,8 +27,7 @@ def check(plan, *, account, slot, label, region, size, public_key, support):
         raise Refused("the saved plan does not use ephemeral provider inputs")
     if plan["variables"].get("vultr_api_key", {}).get("value") not in (None, "unset"):
         raise Refused("a Standard canary cannot carry a Vultr credential")
-    if plan["variables"]["runner_canary_access"]["value"] != {"account": account, "slot": slot}:
-        raise Refused("the saved plan does not select the reviewed canary access scope")
+    require_pilot_access(plan["variables"]["runner_canary_access"]["value"], account, slot, grant)
 
     box = f'module.gateway["{slot}"]'
     instance = f"{box}.module.host.linode_instance.gateway"
@@ -80,7 +79,7 @@ def read_state(workspace):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
-    for option in ("account", "slot", "label", "region", "size"):
+    for option in ("account", "slot", "grant", "label", "region", "size"):
         parser.add_argument(f"--{option}", required=True)
     parser.add_argument("--public-key", required=True, type=Path)
     parser.add_argument("--state-endpoint", required=True)
@@ -109,7 +108,7 @@ def main():
                 ["/usr/bin/tofu", "show", "-json", str(planned)], cwd=workspace,
                 capture_output=True, timeout=60, check=True,
             )
-            proof = check(json.loads(result.stdout), account=args.account, slot=args.slot, label=args.label,
+            proof = check(json.loads(result.stdout), account=args.account, slot=args.slot, grant=args.grant, label=args.label,
                           region=args.region, size=args.size, public_key=args.public_key.read_text().strip(),
                           support=args.support)
             if digest(planned) != original or backend_fingerprint(
