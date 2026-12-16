@@ -16,13 +16,35 @@ locals {
   # one box that keeps the client ID, so its addresses do not move. A box
   # takes the file's fields, then its own: agent_name, instance,
   # backup_prefix and support_access are per box.
-  boxes_by_file = {
+  inventory = {
     for k, c in local.customers : k => {
       for b, box in try(c.boxes, { (k) = {} }) :
       b => merge({ for f, v in c : f => v if !contains(["boxes", "removed"], f) }, box, { account = k })
     }
   }
-  boxes = merge(values(local.boxes_by_file)...)
+  # Only the reviewed pilot checkout overrides this map. The files remain
+  # the sole source of shared support group members.
+  pilot         = {}
+  boxes_by_file = merge(local.inventory, local.pilot)
+  boxes         = merge(values(local.boxes_by_file)...)
+
+  pilot_valid = alltrue(flatten([
+    for account, slots in local.pilot : [
+      for slot, box in slots : try(
+        !contains(keys(local.customers), account) &&
+        alltrue([for k, c in local.customers :
+          !contains(keys(local.inventory[k]), slot) &&
+          !contains(keys(try(c.removed, {})), slot)
+        ]) &&
+        terraform.workspace == "box-${slot}" &&
+        var.customers_dir == "../../customers" &&
+        var.runner_canary_access.account == account &&
+        var.runner_canary_access.slot == slot &&
+        var.runner_canary_access.grant == box.grant,
+        false
+      )
+    ]
+  ]))
 
   # One state for each box (customers README, One state for each box). The
   # OpenTofu workspace names the state. "default" is the shared state: the
@@ -78,6 +100,10 @@ data "cloudflare_zone" "space" {
   # Every plan reads the zone, so a state with a wrong name stops here,
   # before any change.
   lifecycle {
+    precondition {
+      condition     = local.pilot_valid
+      error_message = "The pilot needs a new account and slot and the exact reviewed workspace and Staff request."
+    }
     precondition {
       condition     = local.shared || can(regex("^box-[bc][0-9a-hjkmnp-tv-z]{5}$", terraform.workspace))
       error_message = "The workspace is default (the shared state) or box-<box id> (the own state of one box)."

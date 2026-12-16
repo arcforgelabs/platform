@@ -181,8 +181,18 @@ module. The disposable box runs no backup jobs and creates no protected
 backup bucket. Its separately provisioned encrypted state bucket remains
 required. Keep this override with the private checkout through cleanup.
 
-Set `runner_canary_access` to the reviewed account and its exact Standard
-box slot. OpenTofu requires that slot's workspace. The canary creates a
+Only the pilot override adds the Standard box to the private planning
+inventory. It leaves the customer files and shared support group unchanged.
+Set `TF_VAR_runner_canary_access` to
+`{"account":"cggeyr","slot":"bgav8q","grant":"a12170db-2a1a-414b-8b88-96a48d72b2c1"}`.
+Pass the same request UUID to `plan_guard.py --grant`. This identifies
+the Staff request. Spend and execution still require separate approval.
+Use workspace `box-bgav8q`. Stop if the account or box already exists,
+including a removed slot. Never add a duplicate customer file.
+Run `node scripts/runner-canary/test-inventory.mjs` with OpenTofu on PATH
+for the local inventory and refusal checks.
+
+The canary creates a
 24-hour Cloudflare Access token used only by the box's SSH policy. The
 existing support group is read by ID. Keep the canary token secret in the
 encrypted per-box state and use the independent writer's public SSH key

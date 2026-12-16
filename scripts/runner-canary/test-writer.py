@@ -10,7 +10,21 @@ from unittest.mock import Mock, patch
 from uuid import UUID
 
 from recovery import Observation, Recovery, match
-from writer import Approval, BUCKET, PostgresPermit, Refused, Writer, backend_fingerprint
+from writer import Approval, BUCKET, PostgresPermit, Refused, Writer, backend_fingerprint, require_pilot_access
+
+
+class PilotAccess(unittest.TestCase):
+    def test_only_one_exact_staff_request(self):
+        access = {"account": "cggeyr", "slot": "bgav8q", "grant": "a12170db-2a1a-414b-8b88-96a48d72b2c1"}
+        require_pilot_access(access, **access)
+        for field in access:
+            wrong = access | {field: "different"}
+            with self.assertRaises(Refused):
+                require_pilot_access(wrong, **access)
+            with self.assertRaises(Refused):
+                require_pilot_access(access, **wrong)
+            with self.assertRaises(Refused):
+                require_pilot_access(wrong, **wrong)
 
 
 class SavedPlan(unittest.TestCase):
