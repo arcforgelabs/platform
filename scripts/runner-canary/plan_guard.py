@@ -77,6 +77,46 @@ def read_state(workspace):
     ).stdout
 
 
+def verify_reviewed_source(workspace, expected):
+    """Bind a hosted planning receipt to its clean, pinned Platform checkout."""
+    if not re.fullmatch(r"[0-9a-f]{40}", expected):
+        raise Refused("a full reviewed planning commit is required")
+
+    def git(*arguments):
+        return subprocess.run(
+            ["/usr/bin/git", *arguments], cwd=workspace, text=True, env={"PATH": "/usr/bin:/bin"},
+            capture_output=True, timeout=15, check=True,
+        ).stdout.strip()
+
+    root = Path(git("rev-parse", "--show-toplevel")).resolve()
+    if (workspace != root / "tofu/customers" or git("rev-parse", "HEAD") != expected
+            or git("status", "--porcelain", "--untracked-files=no")):
+        raise Refused("the planning checkout does not match the reviewed source")
+    overrides = {
+        "tofu/customers/runner-canary-credentials_override.tf":
+            "tofu/customers/runner-canary-credentials.tfoverride",
+        "tofu/modules/gateway-edge/runner-canary-r2_override.tf":
+            "tofu/modules/gateway-edge/runner-canary-r2.tfoverride",
+    }
+    for target, source in overrides.items():
+        copy = root / target
+        original = root / source
+        if copy.is_symlink() or original.is_symlink() or copy.read_bytes() != original.read_bytes():
+            raise Refused("a pilot override differs from its reviewed source")
+    unexpected = git(
+        "-C", str(root), "status", "--porcelain=v1", "--ignored=matching", "--untracked-files=all", "-z",
+        "--", "tofu/customers", "tofu/modules", "customers",
+    ).split("\0")
+    for entry in filter(None, unexpected):
+        path = entry[3:]
+        if entry[:3] not in {"?? ", "!! "} or (
+            path not in overrides and not path.startswith("tofu/customers/.terraform/")
+        ):
+            raise Refused("the planning checkout contains an extra input")
+    if "TF_VAR_customers_dir" in os.environ:
+        raise Refused("the hosted plan must use the reviewed customer inventory")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
@@ -84,6 +124,7 @@ def main():
         parser.add_argument(f"--{option}", required=True)
     parser.add_argument("--public-key", required=True, type=Path)
     parser.add_argument("--state-endpoint", required=True)
+    parser.add_argument("--reviewed-source", help="Full pinned planning checkout commit for a hosted receipt")
     parser.add_argument("--support", action="append", default=[])
     args = parser.parse_args()
     try:
@@ -91,6 +132,8 @@ def main():
         workspace = Path.cwd().resolve()
         if saved.exists():
             raise Refused("the approved plan output already exists")
+        if args.reviewed_source:
+            verify_reviewed_source(workspace, args.reviewed_source)
         backend = backend_fingerprint(workspace, args.state_endpoint, args.slot, os.environ)
         configuration = configuration_fingerprint(workspace, os.environ)
         state = read_state(workspace)
@@ -120,13 +163,16 @@ def main():
                 raise Refused("configuration changed during planning")
             if read_state(workspace) != state:
                 raise Refused("the admitted state changed during planning")
+            if args.reviewed_source:
+                verify_reviewed_source(workspace, args.reviewed_source)
             os.chmod(planned, 0o600)
             os.link(planned, saved)
     except Refused as exc:
         raise SystemExit(f"Canary plan refused: {exc}") from None
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         raise SystemExit("Canary plan could not be verified") from None
-    print(json.dumps(proof | {"plan_sha256": original, "backend_sha256": backend,
+    source = {"source": args.reviewed_source} if args.reviewed_source else {}
+    print(json.dumps(proof | source | {"plan_sha256": original, "backend_sha256": backend,
                               "configuration_sha256": configuration, "account": args.account,
                               "state_endpoint": args.state_endpoint, "state_lineage": lineage,
                               "linode_label": args.label, "linode_region": args.region, "linode_size": args.size}))

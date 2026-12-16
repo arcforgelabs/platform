@@ -33,7 +33,7 @@ jobs:
       false && github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'
-    environment: runner-canary-production
+    environment: runner-canary-writer-production
     runs-on: ${{ inputs.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
     timeout-minutes: 17
     permissions:

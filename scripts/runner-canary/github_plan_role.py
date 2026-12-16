@@ -28,6 +28,7 @@ def configurations(run, commit, compute, *, operation=None):
         policy_name = f"runner-canary-writer-{operation}-{run}"
         path = f"runner-canary/data/github-writes/{operation}/{run}"
         workflow = ".github/workflows/runner-canary-write.yml"
+        subject = "repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-writer-production"
         audience = writer_audience
     role = {
         "role_type": "jwt",

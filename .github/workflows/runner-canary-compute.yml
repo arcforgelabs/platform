@@ -46,3 +46,4 @@ jobs:
           python3 -B test-service.py
           python3 -B test-github-plan.py
           python3 -B test-github-writer.py
+          python3 -B test-github-writer-dispatch.py

@@ -58,7 +58,7 @@ run inputs and logs. A rerun needs a fresh dispatch and pointer.
 
 ## Hosted create and recovery
 
-The hosted entry point uses the protected `runner-canary-production`
+The hosted entry point uses the protected `runner-canary-writer-production`
 environment. It has a separate workflow identity and OpenBao audience from
 the plan reader. GitHub is the default compute. Blacksmith can host a
 separate dispatch. The writer workflow has a source hold. Leave it in

@@ -42,9 +42,20 @@ def hosted_record():
 
 
 class HostedWriter(unittest.TestCase):
+    def test_workflow_and_openbao_use_the_attended_writer_environment(self):
+        from github_writer_dispatch import ENVIRONMENT
+        workflow = (Path(__file__).resolve().parents[2] / WORKFLOW).read_text()
+        self.assertIn(f"    environment: {ENVIRONMENT}", workflow.splitlines())
+        for operation in ("create", "reconcile"):
+            role, _ = configurations(RUN, SHA, "github", operation=operation)
+            self.assertTrue(role["bound_subject"].endswith(f":environment:{ENVIRONMENT}"))
+
     def test_writer_policy_is_separate_from_the_plan_reader(self):
         read_role, read_policy = configurations(RUN, SHA, "github")
         role, policy = configurations(RUN, SHA, "blacksmith", operation="reconcile")
+        self.assertNotEqual(role["bound_subject"], read_role["bound_subject"])
+        self.assertEqual(role["bound_subject"],
+                         "repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-writer-production")
         self.assertNotEqual(role["bound_audiences"], read_role["bound_audiences"])
         self.assertEqual(role["bound_audiences"], [AUDIENCE])
         claims = role["bound_claims"]
