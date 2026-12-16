@@ -62,7 +62,7 @@ def request_for(manifest, entity, *, hostname, now, nonce):
 
 def verify_plan_receipt(plan_receipt, request):
     if any(plan_receipt[field] != request[field] for field in (
-        "account", "slot", "plan_sha256", "state_endpoint", "backend_sha256", "configuration_sha256",
+        "grant", "account", "slot", "plan_sha256", "state_endpoint", "backend_sha256", "configuration_sha256",
         "resource_changes_sha256", "creates", "state_lineage", "linode_label", "linode_region", "linode_size",
     )):
         raise Refused("the trusted plan receipt differs from the requested approval")

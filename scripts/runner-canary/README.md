@@ -64,8 +64,8 @@ the plan reader. GitHub is the default compute. Blacksmith can host a
 separate dispatch. The writer workflow has a source hold. Leave it in
 place until the attended Staff approval and database admission tools can
 bind an exact request to `github-actions:arcforgelabs/platform`.
-The existing tools bind to an enrolled Linux host name and cannot issue
-that approval yet.
+The original local tools require an enrolled host. The staged hosted
+admission program below still needs live owner qualification.
 
 The OpenBao role renderer accepts `--operation create|reconcile` for this
 workflow. Its role name is `writer-<operation>-<run-id>`. Its only data
@@ -375,3 +375,58 @@ changed plan or failed request holds the operation for reconciliation.
 This draft supplies the writer-side verifier. Its Staff client, policy,
 requester enrollment and installed browser flow still need review and
 qualification before production.
+
+## Attended GitHub admission (held)
+
+Keep the workflow source hold. The staged Linux workstation program
+`hosted_admission.py` handles only the primary create. It does not start
+a recovery job, approve the GitHub environment or mint provider keys.
+The old local workstation prototype is superseded. Replan any receipt
+without the grant field. Never add that field to an existing receipt.
+
+Before activation the owner must qualify the separate Staff OIDC client,
+native approval group and requester policy, writer federation, the Deploy
+and old-writer exclusion in Production admission. Install the reviewed
+modules and native approval helper in root-owned read-only locations.
+Use isolated Python with the modules on its trusted installation path.
+Use a dedicated operator login for /usr/bin/gh and private GitHub access.
+Keep root-owned mode 0600 inputs in the existing CONFIG directory and
+requester token in REQUESTER. The native file reader limits each to 4096
+bytes. Keep ephemeral files on private memory-backed storage. Preserve
+the non-secret receipts separately. Require the exact saved plan, checkout
+at CONFIG/platform, approval.json and plan-receipt.json. In addition to
+the existing Staff and database settings, bind runtime_sha, deploy,
+plan_sha256, quote and cap in US cents and jobs_host to the approved
+private record. Refresh only the deadline after dispatch.
+
+An independently authorized OpenBao owner uses the existing JWT mount
+and github_plan_role.configurations for the exact run, SHA, github and
+create. Install its read policy and writer-create-RUN role. Give the
+separate verifier and publisher only their respective policies from
+github_custody.policies(RUN). Never grant role or policy administration
+to either. Require KV v2 CAS, automatic deletion within ten minutes on
+the two exact keys, fresh metadata and no inherited grants. Never change
+shared mount defaults to achieve this. No token or role goes in GitHub
+secrets. The production owner route for this installation is still pending.
+
+Stage publisher-RUN and one PART-RUN.json per bundle field in CONFIG.
+Use provider-qualified separate temporary R2 sessions including session
+tokens, a presigned GET for the exact plan, separately revocable scoped
+read and write credentials and limited PlanetScale logins. Check actual
+provider scope and expiry independently. KV deletion cannot revoke them.
+The admission login has INSERT only. The separate verifier checks the
+actual native receipt and Deploy independently and writes only the
+displayed digest record to github-admissions/RUN via KV v2 CAS zero.
+Confirm verification before the Staff deadline. The publisher checks
+that first version, validates the bundle, inserts the row, checks the
+waiting job again and creates the first custody version. A KV read is
+repeatable within its lifetime. The database permit enforces one create.
+
+On any uncertain result leave GitHub pending. The authorized owner must
+compare the exact grant, slot, effect and proof digest against Postgres,
+the GitHub run status, OpenBao audit events and both KV versions. A
+retained file alone never proves admission. Do not reinsert, redispatch,
+overwrite, delete a reservation or repeat create. Hold mismatches for
+independent recovery. Even on success revoke vendor credentials, retire
+the exact role and policies, destroy both private KV versions and check
+the cleanup receipt at job end. Record no credentials in the diary.
