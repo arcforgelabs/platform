@@ -11,6 +11,17 @@ data "cloudflare_zero_trust_access_identity_providers" "all" {
 
 locals {
   sign_in = one([for p in data.cloudflare_zero_trust_access_identity_providers.all.result : p.id if p.type == "oidc" && p.name == "Arc Forge sign-in"])
+
+  # These requests come from MCP clients without an Access browser cookie.
+  # Sure serves discovery and validates the OAuth grant or bearer token.
+  mcp_client_paths = [
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/mcp",
+    "/oauth/token",
+    "/register",
+  ]
 }
 
 resource "cloudflare_zero_trust_access_policy" "owner" {
@@ -51,6 +62,28 @@ resource "cloudflare_zero_trust_access_application" "sure" {
   ]
 }
 
+resource "cloudflare_zero_trust_access_policy" "mcp_client" {
+  account_id = var.account_id
+  name       = "Sure MCP: native OAuth endpoints"
+  decision   = "bypass"
+  include    = [{ everyone = {} }]
+}
+
+resource "cloudflare_zero_trust_access_application" "mcp_client" {
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "Sure MCP protocol"
+  destinations = [for path in local.mcp_client_paths : {
+    type = "public"
+    uri  = "${var.hostname}${path}"
+  }]
+
+  app_launcher_visible = false
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.mcp_client.id, precedence = 1 },
+  ]
+}
+
 # A rebuild (local.build in main.tf) makes a new join key, and with it a new
 # tunnel: the old tunnel token stops working with the old box.
 resource "cloudflare_zero_trust_tunnel_cloudflared" "sure" {
@@ -71,9 +104,13 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "sure" {
     ingress = [
       {
         hostname = var.hostname
+        path     = "^(${join("|", [for path in local.mcp_client_paths : replace(path, ".", "[.]")])})$"
         service  = "http://127.0.0.1:3000"
-        # cloudflared itself refuses a request without a valid Access token
-        # for this app, so the tunnel is no way around Access.
+      },
+      {
+        hostname = var.hostname
+        service  = "http://127.0.0.1:3000"
+        # The browser and all other paths still require the owner-only Access JWT.
         origin_request = {
           access = {
             required  = true
@@ -86,6 +123,8 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "sure" {
       { service = "http_status:404" },
     ]
   }
+
+  depends_on = [cloudflare_zero_trust_access_application.mcp_client]
 }
 
 # Waits for the Access app and the ingress rule: the address never resolves

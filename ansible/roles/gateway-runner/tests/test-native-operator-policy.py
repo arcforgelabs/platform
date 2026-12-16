@@ -33,6 +33,20 @@ def environment():
 
 
 class RehearsalPolicy(unittest.TestCase):
+    def test_direct_console_sudo_escapes_journal_range_once(self):
+        template = environment().get_template("sudoers-operators.j2")
+        hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
+        sudo = template.render(ansible_managed="fixture", platform_operators=[hardware],
+                               platform_mint_scripts=[], inventory_hostname="prod-forge-gateway",
+                               platform_direct_role_enabled=True)
+        command = "/usr/local/sbin/platform-role-direct"
+        journal = r"[a-z0-9][a-z0-9-]{2\,63}$"
+        self.assertIn(
+            f"samuel ALL=(root) NOPASSWD: {command} ^console-d1-0041(-reconcile)? [0-9a-f]{{40}} {journal}, "
+            f"{command} ^console-d1-0041-status {journal}",
+            sudo.splitlines(),
+        )
+
     def test_rehearsal_sudo_requires_its_own_opt_in_on_the_production_gateway(self):
         template = environment().get_template("sudoers-operators.j2")
         hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")

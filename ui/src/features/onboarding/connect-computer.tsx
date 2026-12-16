@@ -1,14 +1,8 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronDown, Copy, Download, Laptop } from 'lucide-react'
+import { Check, Copy, Download, Laptop, Terminal } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
-import {
-  ARCFORGE_LINUX_DESKTOP,
-  DOWNLOADS,
-  type System,
-  thisSystem,
-  WARP,
-} from '@/lib/downloads'
+import { ARCFORGE_LINUX_DESKTOP, DOWNLOADS, WARP } from '@/lib/downloads'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -18,18 +12,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { computerSetupPrompt } from './computer-setup-prompt'
 
 // Connect a computer to an agent box: the stock OpenClaw app in node mode,
 // stock device pairing on the box (worker/routes/devices.ts). An Owner or
@@ -88,37 +77,86 @@ async function request<T>(
   return response.json()
 }
 
-export function DownloadButton({ system }: { system: System }) {
-  const first = DOWNLOADS[system]
+const installers = [
+  { name: 'Windows', href: DOWNLOADS.windows.href, logo: 'windows' },
+  { name: 'WSL', href: ARCFORGE_LINUX_DESKTOP.wsl, logo: 'terminal' },
+  { name: 'Ubuntu', href: ARCFORGE_LINUX_DESKTOP.linux, logo: 'ubuntu' },
+  { name: 'macOS', href: DOWNLOADS.mac.href, logo: 'apple' },
+] as const
+
+function SystemLogo({ logo }: { logo: (typeof installers)[number]['logo'] }) {
+  if (logo === 'terminal') return <Terminal aria-hidden className='size-4' />
   return (
-    <div className='flex'>
-      <Button asChild className='rounded-e-none'>
-        <a href={first.href} target='_blank' rel='noreferrer'>
-          <Download /> Download for {first.label}
-        </a>
+    <svg aria-hidden className='size-4' viewBox='0 0 24 24' fill='currentColor'>
+      {logo === 'windows' && (
+        <path d='M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z' />
+      )}
+      {logo === 'ubuntu' && (
+        <>
+          <circle
+            cx='12'
+            cy='12'
+            r='6'
+            fill='none'
+            stroke='currentColor'
+            strokeWidth='2'
+          />
+          <path
+            d='M6 12H3m12-5 2-3m-2 13 2 3'
+            stroke='currentColor'
+            strokeWidth='2'
+          />
+          <circle cx='3' cy='12' r='2' />
+          <circle cx='17' cy='4' r='2' />
+          <circle cx='17' cy='20' r='2' />
+        </>
+      )}
+      {logo === 'apple' && (
+        <path d='M16 2c0.1 1.4 -0.5 2.5 -1.3 3.4 -0.8 0.9 -1.9 1.4 -3 1.3 -0.1 -1.2 0.5 -2.4 1.2 -3.2 0.8 -0.9 2 -1.5 3.1 -1.5ZM19.7 17.6c-0.9 2 -2.2 4.4 -4 4.4 -1.2 0 -1.6 -0.8 -3.3 -0.8 -1.7 0 -2.1 0.8 -3.3 0.8 -1.7 0 -3 -2.1 -4 -4.1 -1.9 -4 -1.3 -7.5 0.6 -9.4 1.1 -1.1 2.4 -1.6 3.7 -1.6 1.5 0 2.5 0.8 3.2 0.8 0.7 0 1.9 -0.8 3.6 -0.8 1.3 0 2.7 0.7 3.6 1.8 -3.3 1.9 -2.7 6.4 0.8 7.9l-0.9 1Z' />
+      )}
+    </svg>
+  )
+}
+
+function CopySetupPrompt({
+  url,
+  canApprove,
+}: {
+  url: string
+  canApprove: boolean
+}) {
+  const [message, setMessage] = useState('')
+  return (
+    <div className='flex flex-wrap items-center justify-between gap-x-5 gap-y-3 rounded-lg border bg-muted/30 px-4 py-3'>
+      <div>
+        <p className='font-medium'>Set up with an AI assistant</p>
+        <p className='text-muted-foreground'>
+          Paste the prompt on the computer you want to set up.
+        </p>
+      </div>
+      <Button
+        variant='outline'
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(
+              computerSetupPrompt(url, canApprove)
+            )
+            setMessage('Prompt copied.')
+          } catch {
+            setMessage(
+              'Clipboard unavailable. Allow clipboard access and try again.'
+            )
+          }
+        }}
+      >
+        <Copy /> Copy setup prompt
       </Button>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size='icon'
-            aria-label='Other systems'
-            className='rounded-s-none border-s border-primary-foreground/20'
-          >
-            <ChevronDown />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align='end'>
-          {(Object.keys(DOWNLOADS) as System[])
-            .filter((s) => s !== system)
-            .map((s) => (
-              <DropdownMenuItem key={s} asChild>
-                <a href={DOWNLOADS[s].href} target='_blank' rel='noreferrer'>
-                  <Download /> {DOWNLOADS[s].label}: {DOWNLOADS[s].file}
-                </a>
-              </DropdownMenuItem>
-            ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <p
+        role='status'
+        className={message ? 'w-full text-muted-foreground' : 'sr-only'}
+      >
+        {message}
+      </p>
     </div>
   )
 }
@@ -182,7 +220,7 @@ export function BoxDevices({ box }: { box: Box }) {
   const d = data.data
   const working = !!d?.job
   return (
-    <div className='min-w-0 space-y-4 text-sm'>
+    <div className='min-w-0 space-y-6 text-sm'>
       {data.isError && (
         <p role='alert' className='text-destructive'>
           Could not load the computers for this agent.
@@ -190,61 +228,95 @@ export function BoxDevices({ box }: { box: Box }) {
       )}
       {d && (
         <>
-          <ol className='space-y-4'>
-            <Step n={1} title='Sign this computer in to Arc Forge'>
+          <CopySetupPrompt url={d.url} canApprove={d.can_approve} />
+          <ol className='divide-y'>
+            <Step n={1} title='Sign in'>
+              <p className='text-muted-foreground'>
+                In Cloudflare One, choose Zero Trust. Enter{' '}
+                <code className='font-mono'>{WARP.team}</code> and sign in with
+                your Arc Forge account.
+              </p>
               <Button asChild variant='outline'>
                 <a href={WARP.href} target='_blank' rel='noreferrer'>
-                  <Download /> Get Cloudflare One (WARP)
+                  <Download /> Cloudflare One
                 </a>
               </Button>
-              <p className='text-xs text-muted-foreground'>
-                Install it once. Choose Zero Trust, enter the team name{' '}
-                <code className='font-mono'>{WARP.team}</code>, and sign in with
-                the same login as this console. Only Arc Forge addresses go
-                through it.
+              <p className='text-muted-foreground'>
+                Only need chat? After signing in,{' '}
+                <a
+                  className='underline underline-offset-2'
+                  href={d.url}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  open browser chat
+                </a>
+                .
               </p>
             </Step>
-            <Step n={2} title='Download the OpenClaw app'>
-              <DownloadButton system={thisSystem()} />
-              <Button asChild variant='outline'>
-                <a
-                  href={ARCFORGE_LINUX_DESKTOP.wsl}
-                  target='_blank'
-                  rel='noreferrer'
-                >
-                  <Download /> Arc Forge Desktop for Windows (WSL)
-                </a>
-              </Button>
-              <Button asChild variant='outline'>
-                <a
-                  href={ARCFORGE_LINUX_DESKTOP.linux}
-                  target='_blank'
-                  rel='noreferrer'
-                >
-                  <Download /> Arc Forge Desktop for Ubuntu
-                </a>
-              </Button>
-              <p className='text-xs text-muted-foreground'>
+            <Step n={2} title='Install the app'>
+              <p className='text-muted-foreground'>
+                Use Windows for Companion. Use WSL or Ubuntu for Arc Forge
+                Desktop.
+              </p>
+              <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+                {installers.map(({ name, href, logo }) => (
+                  <Button
+                    key={name}
+                    asChild
+                    variant='outline'
+                    className='h-11 justify-start'
+                  >
+                    <a href={href} target='_blank' rel='noreferrer'>
+                      <span className='text-primary'>
+                        <SystemLogo logo={logo} />
+                      </span>
+                      {name}
+                    </a>
+                  </Button>
+                ))}
+              </div>
+              <div className='flex flex-wrap gap-x-4 gap-y-2 text-muted-foreground'>
                 <a
                   className='underline underline-offset-2'
                   href={ARCFORGE_LINUX_DESKTOP.installGuide}
                   target='_blank'
                   rel='noreferrer'
                 >
-                  Installation instructions and checksums
+                  Install guide and checksums
                 </a>
-              </p>
+                <a
+                  className='underline underline-offset-2'
+                  href={DOWNLOADS.linux.href}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  Other Linux builds
+                </a>
+              </div>
             </Step>
-            <Step n={3} title='Add this agent in the app'>
+            <Step n={3} title='Add the Gateway'>
+              <p className='text-muted-foreground'>
+                In Windows Companion or Arc Forge Desktop, add this existing
+                Gateway. For Mac pairing, go to step 4.
+              </p>
               <CopyAddress url={d.url} />
-              <p className='text-xs text-muted-foreground'>
-                Then turn on node mode.
-              </p>
             </Step>
-            <Step
-              n={4}
-              title={d.can_approve ? 'Connect this computer' : 'Ask to connect'}
-            >
+            <Step n={4} title='Pair the computer'>
+              <p className='text-muted-foreground'>
+                For device access, use node mode in Windows Companion. On Mac,
+                connect in Remote mode to register the app as a node. On Linux,
+                use the{' '}
+                <a
+                  className='underline underline-offset-2'
+                  href='https://docs.openclaw.ai/nodes/node-host'
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  OpenClaw node host
+                </a>
+                .
+              </p>
               {d.can_approve ? (
                 <>
                   <Button
@@ -255,13 +327,14 @@ export function BoxDevices({ box }: { box: Box }) {
                   >
                     <Laptop /> Connect this computer
                   </Button>
-                  <p className='text-xs text-muted-foreground'>
-                    For 10 minutes, the one new computer that asks is connected
-                    with no approval step.
+                  <p className='text-muted-foreground'>
+                    For 10 minutes, a single new request is approved
+                    automatically. To verify the device first, skip this button
+                    and approve it below.
                   </p>
                 </>
               ) : (
-                <p className='text-xs text-muted-foreground'>
+                <p className='text-muted-foreground'>
                   An Owner or Admin must approve your computer. It shows below
                   as waiting.
                 </p>
@@ -272,13 +345,16 @@ export function BoxDevices({ box }: { box: Box }) {
           {working && (
             <p role='status' className='text-muted-foreground'>
               {d.job!.kind === 'device-auto'
-                ? 'Waiting for your computer to ask. Turn on node mode in the app.'
+                ? 'Waiting for a pairing request. Start the node connection on your computer.'
                 : 'The agent box is working on it. This takes about a minute.'}
             </p>
           )}
           {d.last && !working && <LastResult last={d.last} devices={d} />}
 
-          <section aria-label='Waiting computers' className='space-y-2'>
+          <section
+            aria-label='Waiting computers'
+            className='space-y-3 border-t pt-5'
+          >
             <div className='flex items-center justify-between gap-2'>
               <h3 className='font-medium'>Waiting for approval</h3>
               <Button
@@ -352,7 +428,10 @@ export function BoxDevices({ box }: { box: Box }) {
             )}
           </section>
 
-          <section aria-label='Connected computers' className='space-y-2'>
+          <section
+            aria-label='Connected computers'
+            className='space-y-3 border-t pt-5'
+          >
             <h3 className='font-medium'>Connected computers</h3>
             {d.devices.length === 0 ? (
               <p className='text-muted-foreground'>No computer yet.</p>
@@ -480,15 +559,15 @@ function Step({
   children: React.ReactNode
 }) {
   return (
-    <li className='flex gap-3'>
+    <li className='flex gap-3 py-5 first:pt-0 last:pb-0 sm:gap-4'>
       <span
         aria-hidden
-        className='flex size-6 shrink-0 items-center justify-center rounded-full border font-number text-xs'
+        className='flex size-7 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-primary/10 font-number text-xs text-primary'
       >
         {n}
       </span>
-      <div className='min-w-0 flex-1 space-y-2'>
-        <p className='font-medium'>{title}</p>
+      <div className='min-w-0 flex-1 space-y-3'>
+        <p className='pt-0.5 text-base font-medium'>{title}</p>
         {children}
       </div>
     </li>
@@ -530,8 +609,8 @@ export function ConnectComputerDialog({
   const selected = list.find((b) => b.id === chosen) ?? list[0]
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-xl [&>*]:min-w-0'>
-        <DialogHeader>
+      <DialogContent className='max-h-[90dvh] gap-6 overflow-y-auto sm:max-w-2xl sm:p-8 [&>*]:min-w-0'>
+        <DialogHeader className='text-start'>
           <DialogTitle className='flex items-center gap-2'>
             <Laptop className='size-5 text-primary' /> Connect a computer
           </DialogTitle>
