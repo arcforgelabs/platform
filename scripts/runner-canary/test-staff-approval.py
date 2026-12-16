@@ -110,7 +110,8 @@ class StaffApproval(unittest.TestCase):
     def test_staff_refuses_provider_or_lineage_not_in_the_plan_receipt(self):
         request = self.request()
         verify_plan_receipt(request, request)
-        for changed in ({"linode_size": "g6-standard-4"}, {"linode_region": "other-region"},
+        for changed in ({"grant": "00000000-0000-0000-0000-000000000000"},
+                        {"linode_size": "g6-standard-4"}, {"linode_region": "other-region"},
                         {"state_lineage": "20000000-0000-0000-0000-000000000009"}):
             with self.subTest(changed=changed), self.assertRaisesRegex(Refused, "trusted plan receipt"):
                 verify_plan_receipt(request, request | changed)

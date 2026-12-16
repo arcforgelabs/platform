@@ -61,7 +61,7 @@ def check(plan, *, account, slot, grant, label, region, size, public_key, suppor
     if creates != expected:
         raise Refused("the plan is missing an approved create")
     encoded = json.dumps(changes, sort_keys=True, separators=(",", ":")).encode()
-    return {"slot": slot, "creates": sorted(creates), "resource_changes_sha256": hashlib.sha256(encoded).hexdigest()}
+    return {"grant": grant, "slot": slot, "creates": sorted(creates), "resource_changes_sha256": hashlib.sha256(encoded).hexdigest()}
 
 
 def digest(path):
