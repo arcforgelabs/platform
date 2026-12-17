@@ -36,7 +36,7 @@
               - /usr/bin/python3
               - -c
               - "{{ lookup('ansible.builtin.file', playbook_dir + '/staff-alloy-1476.py') }}"
-              - "{{ 'preview' if ansible_check_mode else 'apply' }}"
+              - "{{ 'restore-preview' if ansible_check_mode else 'restore' }}"
             stdin: |
               {{ lookup('ansible.builtin.file', playbook_dir + '/../roles/security-agent/files/alloy/base.alloy', rstrip=false) | b64encode }}
               {{ lookup('ansible.builtin.file', playbook_dir + '/../roles/security-agent/files/alloy/keycloak.alloy', rstrip=false) | b64encode }}
