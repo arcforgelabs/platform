@@ -1512,6 +1512,22 @@ async function query(read2, promql, fetcher) {
   return out;
 }
 __name(query, "query");
+async function gatewayCheck(env, box3, fetcher = fetch) {
+  const read2 = parseRead(env.BOX_STATUS_READ);
+  if (!read2 || !/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(box3)) return null;
+  try {
+    const metric = `probe_success{collector="alloy-status",box="${box3}",host="prod-gw-${box3}-01"}`;
+    const result = await query(
+      read2,
+      `timestamp(${metric}) and (${metric} == 1)`,
+      fetcher
+    );
+    return result.get(box3) ?? null;
+  } catch {
+    return null;
+  }
+}
+__name(gatewayCheck, "gatewayCheck");
 async function history(read2, end, fetcher) {
   const start2 = end - (CHECKS - 1) * STEP;
   const res = await fetcher(
@@ -35691,6 +35707,7 @@ var SUPPORT_RECEIPT = new RegExp(
 );
 var STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID4}$`);
 var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
+var HEALTH = new RegExp(`^/api/runner/orders/${UUID4}/health$`);
 var PROGRESS = new RegExp(`^/api/runner/orders/${UUID4}/progress$`);
 var MAX_PROGRESS = 24 * 1024;
 var HALT_TAGS = ["console", "orders", "manual"];
@@ -35819,6 +35836,21 @@ async function handleRunner(request, env, deps = {}) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ orders: await openOrders(db), ...await latch(db) });
+    }
+    const health = HEALTH.exec(path);
+    if (health) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      const row = await db.prepare(
+        `SELECT r.box_id FROM runner_orders r JOIN checkout_orders o ON r.order_id = o.id
+         WHERE r.order_id = ? AND o.paid_at IS NOT NULL AND r.state = 'building' AND r.stage = 8`
+      ).bind(health[1]).first();
+      if (!row?.box_id || !BOX_ID5.test(row.box_id))
+        return json({ error: "not found" }, 404);
+      return json({
+        box_id: row.box_id,
+        checked_at: await gatewayCheck(env, row.box_id)
+      });
     }
     const order = ORDER.exec(path);
     if (order) {
