@@ -263,7 +263,7 @@ sys.exit(9)
                 assert s not in text, "a secret reached the output"
             assert "stray root tokens revoked: 1" in text, text
             assert re.search(r"revoked a stray root token: \S+ issued 20\d\d-\d\d-\d\dT", text), text
-            assert "root token revoked; no other root token is left" in text, text
+            assert "root token revoked; stray root cleanup completed" in text, text
             assert call([BAO, "token", "lookup"], extra={"BAO_ADDR": addr[active], "BAO_TOKEN": stray}).returncode != 0
             listed = json.loads(checked([BAO, "list", "-format=json", "auth/token/accessors"],
                                         extra={"BAO_ADDR": addr[active], "BAO_TOKEN": auditor}))

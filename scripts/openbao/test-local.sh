@@ -14,6 +14,9 @@
 
 need_tools bao openssl jq tar python3 curl
 
+# Exercise the cleanup decision without any live credentials or transport.
+python3 -I "$REPO/scripts/openbao/test-revoke-evidence.py"
+
 work="$(mktemp -d)"
 pid="" agent_pid=""
 cleanup() {

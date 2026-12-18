@@ -91,15 +91,21 @@ genroot() {
 genroot GET attempt </dev/null | jq -e '.started == false' >/dev/null ||
   die "cannot reach the recovery listener, or a root token generation is already open; find who started it before you cancel it"
 
-# Retry for 30 s: a leader change can refuse requests briefly.
+# Only retry revoking this process's own token. A denied lookup alone cannot
+# distinguish a lost reply from a refusal. Require a positive revoke receipt
+# AND the pinned CLI's subsequent denial. This is not independent observation.
 revoke_root() {
-  local _ out
+  local _ out rc
+  local denied='^Error looking up token: Error making API request\.[[:space:]]+URL: GET (https?://[^/[:space:]]+)/v1/auth/token/lookup-self[[:space:]]+Code: 403\. Errors:[[:space:]]+\* permission denied$'
+  [ -n "${BAO_TOKEN:-}" ] || return 1
   for _ in $(seq 15); do
-    bao token revoke -self >/dev/null 2>&1 && return 0
-    # An earlier try may have worked with its answer lost: a revoked token
-    # gets "permission denied" on its own lookup.
-    if ! out="$(bao token lookup 2>&1 >/dev/null)" && grep -q 'permission denied' <<<"$out"; then
-      return 0
+    if bao token revoke -self >/dev/null 2>&1; then
+      rc=0
+      out="$(bao token lookup 2>&1 >/dev/null)" || rc=$?
+      if [[ "$rc" = 2 && "$out" =~ $denied ]] && [[ "${BASH_REMATCH[1]}" = "${BAO_ADDR%/}" ]]; then
+        return 0
+      fi
+      return 1
     fi
     sleep 2
   done
@@ -145,7 +151,10 @@ nonce=
 on_exit() {
   local rc=$?
   case "$mode" in mint|revoke) drill_token_failure_cleanup "$rc" ;; esac
-  if [ "$stage" = generate ]; then
+  if [[ "$stage" = generate || "$stage" = issuing ]]; then
+    if [ "$stage" = issuing ]; then
+      say "WARNING: root issuance uncertain; reconcile before any further recovery" >&2
+    fi
     if genroot GET attempt </dev/null 2>/dev/null | jq -e --arg nonce "$nonce" ' .started == true and .nonce == $nonce' >/dev/null; then
       genroot DELETE attempt </dev/null >/dev/null 2>&1 ||
         say "WARNING: owned root generation could not be cancelled; reconcile its nonce" >&2
@@ -164,6 +173,7 @@ nonce="$(jq -er '.nonce | select(type == "string" and length > 0)' <<<"$attempt"
 stage=generate
 otp="$(jq -r .otp <<<"$attempt")"
 unset attempt
+stage=issuing
 encoded="$(printf '%s' "$key" | jq -Rc --arg nonce "$nonce" '{key: ., nonce: $nonce}' | genroot PUT update |
   jq -r '.encoded_token // empty')" || true
 unset key
@@ -193,8 +203,7 @@ else
   drill_token_change
 fi
 
-revoke_root || die "root token revoke failed for 30 s; it may still be valid"
-if bao token lookup >/dev/null 2>&1; then die "root token still valid after revoke"; fi
+revoke_root || die "root token removal unconfirmed; reconcile before any further recovery"
 unset BAO_TOKEN
 stage=finished
 case "$mode" in mint|revoke) drill_committed=true ;; esac
@@ -205,7 +214,7 @@ elif [ "$mode" = gateway_role ]; then
 elif [ "$mode" = runner_github ]; then
   say "root token revoked; GitHub runner JWT mount verified"
 elif [ "$mode" = strayroot ]; then
-  say "root token revoked; no other root token is left"
+  say "root token revoked; stray root cleanup completed"
 else
   say "root token revoked; drill token $mode complete"
 fi
