@@ -31,7 +31,8 @@ locals {
 }
 
 resource "grafana_dashboard" "fleet" {
-  folder = grafana_folder.box.uid
+  folder    = grafana_folder.box.uid
+  overwrite = false
   config_json = jsonencode({
     uid           = "managed-box-health"
     title         = "Managed VPS health"

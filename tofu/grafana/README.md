@@ -1,5 +1,20 @@
 # Grafana Cloud alerts
 
+## Private fleet dashboard creation
+
+Use `sudo -n platform-tofu apply tofu/grafana <installed commit> --fleet-dashboard-only`
+for #2338. Verify the reviewed source, CI and the active gateway tools first.
+Do not activate a shelf with unrelated changes. The console health endpoint
+must be live before activating the new order runner.
+
+Confirm that the private folder already exists and `managed-box-health` does
+not. Inspect the saved plan before approving. The only permitted action is
+creating `grafana_dashboard.fleet` in `arcforge-box`. No replacement, import,
+output change or full stack marker update is allowed. Afterward read the
+dashboard by UID, confirm its private folder and nine panels, and compare
+with the existing measurements. If the outcome is uncertain, inspect the
+dashboard and state before any retry. Never fall back to a full stack apply.
+
 ## Key-date-only deployment
 
 Use the fixed installed route when unrelated stack changes prevent a full apply:
