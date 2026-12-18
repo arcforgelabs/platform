@@ -64,7 +64,7 @@ applied_commit() { echo "floor $*"; }
 tofu() {
   if [ "$1" = show ]; then
     if [ -f "$tmp/reissued" ]; then cat "$tmp/replanned.json"; else cat "$tmp/plan.json"; fi
-  elif [ "$*" = 'output -json sure_finance_activation' ]; then
+  elif [ "$*" = 'output -json sure_finance_activation' ] || [ "$*" = 'output -json sure_personal_activation' ]; then
     printf '%s\n' '{"owner_email":"owner@example.invalid","client_secret":"synthetic","owner_subject":"subject"}'
   else
     [[ "$*" != *-replace=* ]] || touch "$tmp/reissued"
@@ -166,6 +166,20 @@ workspace=''
                 result = self.run_apply(plan(), stack, SHA, flag)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
+
+    def test_personal_sure_only(self):
+        data = sure_plan([dict(address="keycloak_openid_client.sure_personal",
+                               mode="managed", change=dict(actions=["create"]))])
+        outputs = data["output_changes"]
+        outputs["sure_personal_activation"] = outputs.pop("sure_finance_activation")
+        args = ("tofu/keycloak", SHA, "--sure-personal-only")
+        result = self.run_apply(data, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-target=keycloak_openid_client.sure_personal", result.stdout)
+        self.assertNotIn("-target=keycloak_openid_client.sure_finance", result.stdout)
+        data["resource_changes"][0]["address"] = "keycloak_openid_client.sure_finance"
+        self.assertNotEqual(self.run_apply(data, *args).returncode, 0)
+        self.assertNotEqual(self.run_apply(sure_plan([]), *args).returncode, 0)
 
     def test_sure_applies_only_its_client_and_scopes_after_confirmation(self):
         addresses = (

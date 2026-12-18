@@ -1,0 +1,19 @@
+[Unit]
+Description=Sure personal finance
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionFileNotEmpty=/etc/sure-personal/oidc.env
+ConditionFileNotEmpty=/etc/sure-personal/redbark_boundary.rb
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/etc/sure-personal
+ExecStartPre=/usr/bin/docker compose up -d --wait postgres redis
+ExecStartPre=/usr/bin/docker compose run --rm --no-deps web ./bin/rails db:prepare
+ExecStartPre=/usr/bin/docker compose run --rm --no-deps web ./bin/rails runner /opt/sure/bind-owner.rb
+ExecStart=/usr/bin/docker compose up -d
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=600
+[Install]
+WantedBy=multi-user.target

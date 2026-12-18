@@ -119,6 +119,18 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "sure" {
           }
         }
       },
+      {
+        hostname = "personal-money.arcforge.au"
+        service  = "http://127.0.0.1:3001"
+        # The browser and all other paths still require the owner-only Access JWT.
+        origin_request = {
+          access = {
+            required  = true
+            team_name = var.team_name
+            aud_tag   = [cloudflare_zero_trust_access_application.personal.aud]
+          }
+        }
+      },
       # Anything else gets a 404 at the edge.
       { service = "http_status:404" },
     ]
@@ -149,4 +161,38 @@ resource "cloudflare_dns_record" "finance" {
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "sure" {
   account_id = var.account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.sure.id
+}
+
+resource "cloudflare_zero_trust_access_application" "personal" {
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "Sure personal"
+  domain     = "personal-money.arcforge.au"
+  destinations = [{
+    type = "public"
+    uri  = "personal-money.arcforge.au"
+  }]
+
+  allowed_idps              = [local.sign_in]
+  auto_redirect_to_identity = true
+
+  app_launcher_visible       = false
+  http_only_cookie_attribute = true
+  session_duration           = "8h"
+
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.owner.id, precedence = 1 },
+  ]
+}
+
+resource "cloudflare_dns_record" "personal" {
+  zone_id = data.cloudflare_zone.site.zone_id
+  name    = "personal-money.arcforge.au"
+  type    = "CNAME"
+  content = "${cloudflare_zero_trust_tunnel_cloudflared.sure.id}.cfargotunnel.com"
+  proxied = true
+  ttl     = 1
+  comment = "Sure personal, tofu/sure-host"
+
+  depends_on = [cloudflare_zero_trust_tunnel_cloudflared_config.sure]
 }

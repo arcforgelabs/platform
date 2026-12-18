@@ -43,10 +43,10 @@ tofu_apply() { # <stack>
 }
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|sure-activate|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync|postgres-intake|postgres-grant|postgres-prepare|postgres-cutover|postgres-recover|postgres-verify|postgres-retire"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|sure-activate|sure-personal|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync|postgres-intake|postgres-grant|postgres-prepare|postgres-cutover|postgres-recover|postgres-verify|postgres-retire"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | sure-activate | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync | postgres-intake | postgres-grant | postgres-prepare | postgres-cutover | postgres-recover | postgres-verify | postgres-retire) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | sure-activate | sure-personal | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync | postgres-intake | postgres-grant | postgres-prepare | postgres-cutover | postgres-recover | postgres-verify | postgres-retire) ;; *) usage ;; esac
 
 need_root
 # Keep this exact bash invocation in place until the gateway has attached
@@ -59,6 +59,10 @@ fi
 
 # This handoff only needs the reviewed Keycloak state read and the pinned
 # SSH connection to the dedicated Sure host.
+if [[ "$step" == sure-personal ]]; then
+  "$PLATFORM_TOFU" output tofu/keycloak | python3 -IB "$REPO/tofu/sure-host/personal/activate.py"
+  exit
+fi
 if [[ "$step" == sure-activate ]]; then
   credentials="$("$PLATFORM_TOFU" output tofu/keycloak |
     jq -er '

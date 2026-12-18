@@ -52,6 +52,39 @@ the REST API still require Cloudflare Access. Then authorise the owner,
 test a read-only tool from Codex, and verify the saved connection works
 after restarting the client.
 
+## Personal instance on the existing host
+
+Use the full gateway role on the reviewed main commit. Use
+`sudo -n /usr/local/sbin/platform-tofu apply tofu/keycloak FULL_MAIN_SHA --sure-personal-only`
+and review the plan for the separate sure-personal client and its default and optional scopes.
+Check the existing owner is enabled and verified. Apply that client before
+running the attended `sudo -n /usr/local/sbin/platform-keycloak sure-personal FULL_MAIN_SHA`
+as Samuel. This operation requires the native session and Staff approval.
+The personal service uses loopback port 3001 and a separate Compose project.
+It checks the business owner, available memory, disk and business health
+before startup. The four container caps total 1280 MiB. Allow additional
+host overhead and monitor large imports. Keep AI and demo data off.
+
+Review the sure-host plan for just the personal Access application, proxied
+DNS record and one existing tunnel configuration update. Stop on any VM
+replacement or business policy change. Apply the edge last. Check that
+personal-money.arcforge.au requires the owner even for MCP paths and the
+existing business MCP still challenges anonymous callers.
+
+Verify personal login and a new empty household before placing the separate
+read-only Redbark key in personal settings. The key can list all banks.
+The personal importer requires one connection each for ubank and ING Australia,
+matching account institutions, and pins a fingerprint of the first accepted
+account set in personal storage. Review the mapping before linking. Missing
+or changed accounts require manual review. Back up the fingerprint with the
+personal storage and database. Never copy the business database or secrets.
+
+If activation fails, check the journal and personal service. A retry checks
+the same files and identity and preserves existing volumes. For rollback
+remove the personal edge in a reviewed change, stop and disable only
+sure-personal.service through an approved host operation and revoke the
+personal credentials. Retain all data for reviewed recovery.
+
 ## Deployment
 
 Use the installed production gateway and the reviewed apply route. The

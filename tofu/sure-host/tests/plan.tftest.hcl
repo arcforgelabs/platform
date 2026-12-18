@@ -89,14 +89,23 @@ run "private_single_user_service" {
 
   assert {
     condition = (
-      length(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress) == 3 &&
+      length(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress) == 4 &&
       cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].origin_request == null &&
       cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].service == "http://127.0.0.1:3000" &&
       cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].origin_request.access.required &&
       one(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].origin_request.access.aud_tag) == cloudflare_zero_trust_access_application.sure.aud &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].service == "http_status:404"
+      cloudflare_dns_record.personal.name == "personal-money.arcforge.au" &&
+      cloudflare_dns_record.personal.proxied &&
+      cloudflare_zero_trust_access_application.personal.auto_redirect_to_identity &&
+      one(cloudflare_zero_trust_access_application.personal.allowed_idps) == "idp-sign-in" &&
+      one(cloudflare_zero_trust_access_application.personal.policies).id == cloudflare_zero_trust_access_policy.owner.id &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].hostname == cloudflare_dns_record.personal.name &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].service == "http://127.0.0.1:3001" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].origin_request.access.required &&
+      one(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].origin_request.access.aud_tag) == cloudflare_zero_trust_access_application.personal.aud &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[3].service == "http_status:404"
     )
-    error_message = "The MCP ingress must come first, followed by the owner-only browser ingress and a 404 fallback."
+    error_message = "The MCP ingress must come first, followed by both owner-only browser routes and a 404 fallback."
   }
 
   assert {

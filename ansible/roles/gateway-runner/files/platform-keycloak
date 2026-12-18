@@ -89,6 +89,7 @@ SURE_LOCK = "/run/platform-sure-activate.lock"
 CURRENT_SHELF = Path("/opt/platform-tools/current")
 PLATFORM_REPO = "arcforgelabs/platform"
 REF = re.compile(r"main|[0-9a-f]{40}")
+SURE_STEPS = ("sure-activate", "sure-personal")
 STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "sure-activate", "migrate-management", "check-management", "retire-bootstrap", "master-events", "master-frontend", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 EMERGENCY_ADMIN_STEPS = ("master-admin-enroll", "master-admin-activate")
 CONNECTOR_STEPS = ("connector-install", "connector-failover", "connector-token-check", "connector-token-sync")
@@ -104,9 +105,9 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) != 2 or argv[0] not in STEPS + CONNECTOR_STEPS + EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS or not REF.fullmatch(argv[1]):
+    if len(argv) != 2 or argv[0] not in STEPS + SURE_STEPS + CONNECTOR_STEPS + EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS or not REF.fullmatch(argv[1]):
         raise SystemExit(__doc__.split("\n\n")[1])
-    if argv[0] in CONNECTOR_STEPS + EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS + ("sure-activate",) and argv[1] == "main":
+    if argv[0] in CONNECTOR_STEPS + EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS + SURE_STEPS and argv[1] == "main":
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -179,7 +180,7 @@ def run_checked(rs, step, sha, *, approval=None, private=None):
 
 def run_step(step: str, sha: str) -> int:
     rs = load_role_self()
-    if step != "sure-activate" or os.environ.get("SUDO_USER") != "samuel":
+    if step not in SURE_STEPS or os.environ.get("SUDO_USER") != "samuel":
         return run_checked(rs, step, sha)
     try:
         with ExitStack() as stack:
@@ -203,14 +204,16 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
+    if step == "sure-personal" and os.environ.get("SUDO_USER") != "samuel":
+        raise SystemExit("personal Sure requires Samuel")
     if step in EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS and (os.environ.get("SUDO_USER") != "samuel" or not sys.stdin.isatty()):
         raise SystemExit("this Customer Keycloak job requires Samuel's attended hardware operator session")
-    if step == "sure-activate" and os.environ.get("SUDO_USER") == "samuel" and not sys.stdin.isatty():
+    if step in SURE_STEPS and os.environ.get("SUDO_USER") == "samuel" and not sys.stdin.isatty():
         raise SystemExit("native Sure activation requires the attended gateway terminal")
     # The normal playbook can restart the original connector. Serialize it
     # with connector installation and the one-at-a-time stop test.
     lock_path = None
-    if step == "sure-activate":
+    if step in SURE_STEPS:
         lock_path = SURE_LOCK
     elif step in ("playbook", *CONNECTOR_STEPS, *EMERGENCY_ADMIN_STEPS, *POSTGRES_STEPS):
         lock_path = PLAYBOOK_LOCK
