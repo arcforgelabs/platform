@@ -20,7 +20,19 @@
   hosts: security_agents:security_agents_customers
   # Temporary #1476 cut. Retire after the attended window.
   gather_facts: "{{ (ansible_limit | default('')) != 'prod-staff-keycloak' }}"
+  vars:
+    # Temporary #1949 repair. Retire after confirming the leader scrape.
+    node5_scrape_only: >-
+      {{ (ansible_limit | default('')) == 'prod-forge-openbao-5'
+         and not (security_agent_grafana_token_from_tofu | default(true) | bool) }}
   pre_tasks:
+    - name: Repair only the existing OpenBao collector on node 5
+      when: node5_scrape_only | bool
+      block:
+        - name: Apply the pinned collector transition
+          ansible.builtin.include_tasks: node5-alloy-1949.yml
+        - name: Finish before agent configuration or credential lookup
+          ansible.builtin.meta: end_host
     - name: Restrict the exact Staff job to the reviewed collector transaction
       when: (ansible_limit | default('')) == 'prod-staff-keycloak'
       block:
@@ -50,4 +62,4 @@
           ansible.builtin.meta: end_host
   roles:
     - role: security-agent
-      when: (ansible_limit | default('')) != 'prod-staff-keycloak'
+      when: (ansible_limit | default('')) != 'prod-staff-keycloak' and not (node5_scrape_only | bool)
