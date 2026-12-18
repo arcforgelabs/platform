@@ -62,6 +62,11 @@ def test(call, root, port):
             raise AssertionError("unexpected state mapping")
         refused(dict(plan, node=6), credentials)
         refused(dict(plan, node=True), credentials)
+        health = call("GET", "sys/health", None)
+        for version in ("2.7.3", None):
+            with patch.object(service, "api", return_value=(200, dict(health, version=version))) as old:
+                refused(plan, credentials)
+                old.assert_called_once_with(5, "GET", "sys/health", None)
         with patch.object(service, "api", return_value=(429, {"standby": True})) as standby:
             refused(plan, credentials)
             standby.assert_called_once_with(5, "GET", "sys/health", None)

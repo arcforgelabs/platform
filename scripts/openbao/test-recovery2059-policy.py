@@ -33,7 +33,7 @@ def main():
             result = subprocess.run(argv, input=data, capture_output=True, env=env, timeout=10)
             assert result.returncode == 0, 'Native fixture command failed; output withheld'
             return result.stdout
-        assert b'v2.7.3 ' in command([bao, 'version']), 'This proof pins native OpenBao 2.7.3'
+        assert b'v2.7.4 ' in command([bao, 'version']), 'This proof pins native OpenBao 2.7.4'
         def port():
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))

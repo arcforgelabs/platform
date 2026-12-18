@@ -10,8 +10,8 @@
   vars:
     # Let a partially provisioned cluster finish joining on its pinned release
     # before requiring a healthy, full voter set for the version change.
-    openbao_previous_version: "2.7.1"
-    openbao_previous_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6af0add"
+    openbao_previous_version: "2.7.3"
+    openbao_previous_deb_sha256: "0800c71469c1d7a5d5c9fb37ce0e441cad97d9fe122dab70391c8371e290b935"
   tasks:
     # A voter restart can move leadership. While any voter is listed at a
     # loopback address, a leader move stops the vault (#1216, 14 Nov 2026).

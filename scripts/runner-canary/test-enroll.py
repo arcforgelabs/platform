@@ -94,6 +94,17 @@ def check(base, call, root):
             raise AssertionError("untrusted enrollment")
     assert not (base / "reserved").exists()
     real = enroll.api
+    health = call("GET", "sys/health", None)
+    for version in ("2.7.3", None):
+        with patch.object(enroll, "api", return_value=(200, dict(health, version=version))) as old:
+            try:
+                enroll.enroll(plan, source, token)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("unqualified server accepted")
+            old.assert_called_once_with(5, "GET", "sys/health", None)
+            assert not (base / "reserved").exists()
     def save(method, path):
         return method == "GET" and path == mount + "/role/" + reader
 
@@ -139,10 +150,13 @@ def check(base, call, root):
         sessions[name] = login["client_token"]
         direct[field] = login["entity_id"]
     path, text = next(iter(policies().items()))
-    call("POST", path, sessions[reader], {"cas": "0", "policy": text}, 403)
-    call("POST", path, sessions[writer], {"cas": "0", "policy": text + "# drift"}, 403)
-    call("POST", path, sessions[writer], {"cas": "1", "policy": text}, 403)
+    call("POST", path, sessions[reader], {"cas": 0, "policy": text}, 403)
+    call("POST", path, sessions[writer], {"cas": 0, "policy": text + "# drift"}, 403)
+    call("POST", path, sessions[writer], {"cas": 1, "policy": text}, 403)
+    call("POST", path, sessions[writer], {"policy": text}, 403)
     assert len(install(service.Service(direct, sessions))["installed"]) == 2
+    call("POST", path, sessions[writer], {"cas": 0, "policy": text}, 400)
+    assert call("GET", path, sessions[reader])["data"]["version"] == 1
 
 
 if __name__ == "__main__":
