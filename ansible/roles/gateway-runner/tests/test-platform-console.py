@@ -20,6 +20,13 @@ loader.exec_module(m)
 ROOT = PATH.parents[4]
 
 
+def manifest_0041(path):
+    """Reconstruct the historical input. The installed digest must still match exactly."""
+    lines = path.read_bytes().splitlines(keepends=True)
+    last = next(i for i, line in enumerate(lines) if line.endswith(b"  0041_support_request_channel.sql\n"))
+    path.write_bytes(b"".join(lines[:last + 1]))
+
+
 class Job(unittest.TestCase):
     def test_pilot_handoff_checks_the_pairing_and_only_writes_ciphertext(self):
         pairing = "11111111-2222-4333-8444-555555555555"
@@ -142,6 +149,8 @@ class Job(unittest.TestCase):
                         target = Path(dest, file)
                         target.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(ROOT / file, target)
+                        if operation == "console-d1-0041" and target.name == "SHA256SUMS":
+                            manifest_0041(target)
 
                 source.checkout.side_effect = checkout
                 if operation == "console-d1-0041":
@@ -197,6 +206,10 @@ class Job(unittest.TestCase):
                 target = Path(work, file)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / file, target)
+            # A previous approval must never admit the new 0042 migration.
+            with self.assertRaisesRegex(ValueError, "reviewed migration list"):
+                m.verify_console_0041_migrator(work)
+            manifest_0041(Path(work, files[1]))
             m.verify_console_0041_migrator(work)
             for file in files:
                 with self.subTest(file=file):
