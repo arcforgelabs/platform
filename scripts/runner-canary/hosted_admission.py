@@ -28,6 +28,7 @@ from github_custody import create_once, paths, verified_admission
 from github_plan import BAO, check_pointer
 from github_writer import authorization
 from writer import require_pilot_access
+from writer_permissions import verify_installed
 
 
 class PlatformAPI:
@@ -109,6 +110,7 @@ def approve_and_admit(
     bundle,
     publisher,
     *,
+    inspector,
     clock=time.time,
 ):
     """Run inside the trusted attended terminal with private, verified inputs."""
@@ -147,6 +149,13 @@ def approve_and_admit(
     )
     bao = native["make_api"](address, scope=scope)
 
+    require(inspector and inspector not in (requester, publisher), "distinct metadata reader required")
+
+    def check_permissions():
+        verify_installed(dispatch, get, lambda path: bao("GET", path, inspector))
+
+    check_permissions()
+
     def authorize(terms, accessor):
         require(encode(terms) == original, "approval terms changed")
         native["authorize_staff"](
@@ -177,6 +186,7 @@ def approve_and_admit(
         },
     )
     require(encode(current()) == original, "run or plan changed during verification")
+    check_permissions()
     record = validated_record(dispatch, payload, receipt, settings, bundle)
     environment = {
         "PATH": "/usr/bin:/bin",
@@ -186,6 +196,7 @@ def approve_and_admit(
     }
     require(admit(Path("/usr/bin/psql"), environment, fields), "database admission refused")
     require(encode(current()) == original, "run or plan changed after admission")
+    check_permissions()
     check_pointer(record["plan_pointer"], dispatch.inputs.grant, dispatch.inputs.plan_sha256)
     require(clock() < manifest["expires_at"], "Staff approval elapsed")
     create_once(bao, publisher, paths(str(dispatch.run))[1], record)
@@ -280,10 +291,12 @@ def main():
     client = PlatformAPI()
     dispatch = dispatch_create(client, settings["runtime_sha"], manifest, receipt, settings)
     run = str(dispatch.run)
-    print("Waiting run", run, "must remain pending. Prepare separate exact-run roles.")
+    print("Waiting run", run, "must remain pending. Prepare separate exact-run roles and a metadata reader.")
     input("Press Enter when the verifier and publisher are ready. ")
     publisher = read(CONFIG / f"publisher-{run}").decode("ascii").strip()
     require(native["ACCESSOR"].fullmatch(publisher) and publisher != requester, "separate publisher required")
+    inspector = read(CONFIG / f"inspector-{run}").decode("ascii").strip()
+    require(native["ACCESSOR"].fullmatch(inspector), "invalid metadata reader")
     refreshed = load("approval.json")
     require(refreshed == dict(manifest, expires_at=refreshed["expires_at"]), "manifest changed")
     manifest = refreshed
@@ -322,6 +335,7 @@ def main():
         verify,
         bundle,
         publisher,
+        inspector=inspector,
     )
     print("First custody version published. GitHub approval remains separate.")
 

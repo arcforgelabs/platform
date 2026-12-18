@@ -409,7 +409,20 @@ the two exact keys, fresh metadata and no inherited grants. Never change
 shared mount defaults to achieve this. No token or role goes in GitHub
 secrets. The production owner route for this installation is still pending.
 
-Stage publisher-RUN and one PART-RUN.json per bundle field in CONFIG.
+Stage inspector-RUN and publisher-RUN plus one PART-RUN.json per bundle field in CONFIG.
+Use a separate short-lived inspector with read access only to the exact
+auth/jwt-runner-canary-github/role/writer-create-RUN and the three
+sys/policies/acl/ entries named runner-canary-writer-create-RUN,
+runner-canary-verifier-RUN and runner-canary-publisher-RUN. Never
+give it KV access. Verify effective token grants and automatic deletion
+independently. The inspector checks only the role and policy metadata.
+Different token strings alone cannot establish separate identities.
+The workstation checks the installed role and policy contents before
+Staff approval, before database admission and immediately before custody
+publication. Keep the installation fixed across this window. These reads
+cannot prevent an administrator changing a role after the check.
+On a refusal after database admission, reconcile the existing row and
+the job before any further action. Never redispatch as a retry.
 Use provider-qualified separate temporary R2 sessions including session
 tokens, a presigned GET for the exact plan, separately revocable scoped
 read and write credentials and limited PlanetScale logins. Check actual
