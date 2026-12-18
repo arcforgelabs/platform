@@ -61,8 +61,8 @@ run inputs and logs. A rerun needs a fresh dispatch and pointer.
 The hosted entry point uses the protected `runner-canary-writer-production`
 environment. It has a separate workflow identity and OpenBao audience from
 the plan reader. GitHub is the default compute. Blacksmith can host a
-separate dispatch. The writer workflow has a source hold. Leave it in
-place until the attended Staff approval and database admission tools can
+separate dispatch. The writer checks a reviewed release list before entering the protected
+environment and again after approval. Leave it empty until the attended Staff approval and database admission tools can
 bind an exact request to `github-actions:arcforgelabs/platform`.
 The original local tools require an enrolled host. The staged hosted
 admission program below still needs live owner qualification.
@@ -77,7 +77,7 @@ bounded to the same runner-only tag. Set
 `RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE`, and the expected PlanetScale
 host `RUNNER_CANARY_JOBS_HOST` on the protected environment.
 
-Before lifting the source hold, review and qualify the independent per-run
+Before adding a release, review and qualify the independent per-run
 custody issuer. A GitHub job can request its identity token at job scope.
 The issuer must verify the actual run, operation, exact admitted grant,
 Staff receipt and requested plan digest before releasing provider or
@@ -378,7 +378,7 @@ qualification before production.
 
 ## Attended GitHub admission (held)
 
-Keep the workflow source hold. The staged Linux workstation program
+Keep the release list empty until live qualification. The staged Linux workstation program
 `hosted_admission.py` handles only the primary create. It does not start
 a recovery job, approve the GitHub environment or mint provider keys.
 The old local workstation prototype is superseded. Replan any receipt
@@ -443,3 +443,24 @@ overwrite, delete a reservation or repeat create. Hold mismatches for
 independent recovery. Even on success revoke vendor credentials, retire
 the exact role and policies, destroy both private KV versions and check
 the cleanup receipt at job end. Record no credentials in the diary.
+
+## First installation and release
+
+The one-time owner adapter for first_install.py must be independently admitted.
+It must attest separate short-lived identities, enforce an exclusive install
+window, verify target and custody, reject inherited access, and durably reserve
+a single use. Its reader must distinguish confirmed absence from a denial.
+Never replay an uncertain attempt. The function only installs the two reviewed
+pilot ACL texts. It cannot enroll the first owner or certify session cleanup.
+The ordinary gateway service policy stays unchanged.
+
+Keep ISSUER_QUALIFICATION unset until independent live qualification of the
+per-run Staff issuer. Pin its receipt digest in a reviewed source change.
+Before adding a tuple to writer_release.RELEASES, reviewers must verify the
+private Deploy and SHA-256 of the independent issuer qualification receipt.
+The tuple contains grant, plan SHA-256, operation, compute, Deploy number,
+receipt SHA-256 and UTC start and end in epoch seconds. Require a separate
+entry for each operation and provider. The one-hour maximum bounds the
+reviewed dispatch window. This is a source review record, not cryptographic
+verification of a live issuer. The protected environment, exact job identity,
+Staff approval, per-run custody and database checks remain mandatory.

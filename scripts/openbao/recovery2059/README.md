@@ -1,6 +1,6 @@
 # Bounded OpenBao recovery source — #2059
 
-## Result: installable hardware-entry source; recovery stays held
+## Scope of the hardware entry and certificate signer
 
 - This source supplies public request checks, local custody and an inert requester policy.
 - Native OpenBao 2.7.3 tests qualify signing, token limits and external-group approval primitives.
@@ -151,7 +151,7 @@ Installation, actual hardware login and full recovery remain separate results.
 Setting the opt-in false removes the account from AllowUsers and removes its Match block on the next role run.
 It does not delete the account or keys, terminate existing sessions, or prove complete withdrawal.
 Do not claim withdrawal without a separately owned session cutoff and live residual-access check.
-Root generation and the full requester/approval lifecycle stay held.
+This hardware entry only reports status. It cannot issue credentials or approve requests.
 The source-only certificate signer has a separate finite nonroot bootstrap prerequisite; see [SIGNER.md](SIGNER.md).
 
 Focused proof from the repository root, using the existing pinned Ansible environment on PATH:
@@ -301,7 +301,8 @@ The full requester lifecycle exceeds this bounded certificate-only source subset
 [SIGNER.md](SIGNER.md) defines the implemented signing/withdrawal cut and its missing bootstrap authority.
 No installed invocation, requester enrollment or secret read follows from this source.
 
-1. Root generation stays HELD: a lost final native reply can leave unknown, non-expiring root authority.
+1. This certificate signer accepts an existing, finite nonroot delegation only.
+   If the response to an emergency issuance is lost, a non-expiring credential may remain active.
    Do not call generate-root, staff-setup.sh or configure-staff.sh for this recovery cut.
    A separately admitted bootstrap owner must supply the finite nonroot signer delegation in SIGNER.md.
    No existing token or permission is assumed. The helper installs and creates none of this authority.
