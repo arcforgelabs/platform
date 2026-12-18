@@ -106,12 +106,20 @@ esac
 ''',
                     'bao':'''#!/bin/bash
 set -eu
+expected_addr="§{BAO_ADDR:-}"
 export BAO_ADDR="§REAL_API"
 if [[ "§{1:-} §{2:-}" = 'token create' ]]; then
   receipt="§("§REAL_BAO" "§@")"
   printf '%s' "§receipt" > "§FIXTURE/issued.json"
   printf '%s' "§receipt"
 elif [[ "§{1:-} §{2:-}" = 'token lookup' && "§*" != *-accessor* ]]; then
+  # Mirror the fixture address mapping on the CLI lookup error only.
+  if [[ "§#" = 2 ]]; then
+    rc=0
+    result="§("§REAL_BAO" "§@" 2>&1 >/dev/null)" || rc=§?
+    printf '%s' "§{result//§REAL_API/§expected_addr}" >&2
+    exit "§rc"
+  fi
   receipt="§("§REAL_BAO" "§@" -format=json)"
   if jq -e '.data.policies == ["root"]' <<<"§receipt" >/dev/null; then
     printf '%s' "§BAO_TOKEN" > "§FIXTURE/recovered.token"
