@@ -364,6 +364,25 @@ describe('runner orders', () => {
     ).toBe(404)
   })
 
+  it('only checks the assigned box during installation and fails closed without Grafana', async () => {
+    const url = `/api/runner/orders/${ORDER}`
+    expect((await call(url + '/health')).status).toBe(404)
+    expect(
+      (
+        await call(url, 'POST', {
+          state: 'building',
+          stage: 8,
+          box_id: 'cqrs00',
+        })
+      ).status
+    ).toBe(200)
+    expect(await (await call(url + '/health')).json()).toEqual({
+      box_id: 'cqrs00',
+      checked_at: null,
+    })
+    expect((await call(url + '/health', 'POST')).status).toBe(405)
+  })
+
   it('records each stage, then a built order leaves the list and stays built', async () => {
     const step = (body: unknown) =>
       call(`/api/runner/orders/${ORDER}`, 'POST', body)

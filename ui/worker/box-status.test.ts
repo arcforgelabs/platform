@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boxStatuses } from './box-status'
+import { boxStatuses, gatewayCheck } from './box-status'
 
 const read = JSON.stringify({
   url: 'https://prometheus.example.grafana.net/api/prom',
@@ -45,6 +45,39 @@ function grafana(
   }) as typeof fetch
   return { fetcher, asked }
 }
+
+describe('gatewayCheck', () => {
+  it('reads the sample time of the latest successful check for this instance only', async () => {
+    const metric =
+      'probe_success{collector="alloy-status",box="cqrs00",host="prod-gw-cqrs00-01"}'
+    let query = ''
+    const fetcher = (async (input: RequestInfo | URL) => {
+      query = new URL(String(input)).searchParams.get('query') ?? ''
+      return Response.json({
+        data: {
+          result: [{ metric: { box: 'cqrs00' }, value: [200, '123.5'] }],
+        },
+      })
+    }) as typeof fetch
+    expect(
+      await gatewayCheck({ BOX_STATUS_READ: read }, 'cqrs00', fetcher)
+    ).toBe(123.5)
+    expect(query).toBe(`timestamp(${metric}) and (${metric} == 1)`)
+  })
+  it('returns no proof for missing data, another box or a failed reader', async () => {
+    for (const fetcher of [
+      grafana({}, {}).fetcher,
+      grafana({ b4x9tz: '123' }, {}).fetcher,
+      (async () => {
+        throw new Error('offline')
+      }) as typeof fetch,
+    ]) {
+      expect(
+        await gatewayCheck({ BOX_STATUS_READ: read }, 'cqrs00', fetcher)
+      ).toBeNull()
+    }
+  })
+})
 
 describe('boxStatuses', () => {
   it('is online when the Gateway answers, offline when it stopped, and unknown when it never reported', async () => {
