@@ -15,6 +15,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ReefRpc } from '@/components/reef-rpc'
 
 const sections = [
   { id: 'overview', label: 'Overview', icon: Info },
@@ -221,6 +222,7 @@ export function AccountWorkspace({
                     {box.label}
                   </h4>
                   <BoxStatus status={box.status} />
+                  {id === 'cw42km' && box.id === 'cw42km' && <ReefRpc staff />}
                 </div>
                 <dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t pt-4 text-sm'>
                   <dt className='text-muted-foreground'>Computer ID</dt>

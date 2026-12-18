@@ -73,6 +73,7 @@ import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
+import { handleReef, runnerReef } from './routes/reef-rpc'
 import { FRESH_PREFIX, freshSignIn, handleRemovals } from './routes/removals'
 import { handleResizes } from './routes/resizes'
 import { handleStaffAccounts } from './routes/staff-accounts'
@@ -163,6 +164,7 @@ export interface Env
   ACCOUNTS_URL?: string
   // The Arc Forge account: its members are staff (tofu/keycloak internal.tf).
   STAFF_ACCOUNT_ID?: string
+  REEF_DIAGNOSTICS?: string
   // The aud tag of the staff step-up Access app (tofu/console/step-up.tf),
   // on paths /api/staff/high and /api/high. Unset: no staff big action and
   // no box delete is possible.
@@ -192,6 +194,7 @@ const routes: Route[] = [
   handleTeam,
   handleBoxes,
   handleSupport,
+  handleReef,
   handleSupportAccess,
   handleTickets,
   handleTicketAccess,
@@ -419,6 +422,7 @@ async function routeApi(
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
+    reefDiagnostics: env.REEF_DIAGNOSTICS === 'cw42km',
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === 'on',
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
@@ -651,7 +655,19 @@ export default {
                 handleSignOut(request, env) ??
                 (await env.ASSETS.fetch(request)))
               : url.pathname.startsWith('/api/runner/')
-                ? await handleRunner(request, env)
+                ? await handleRunner(request, env, {
+                    reef:
+                      env.REEF_DIAGNOSTICS === 'cw42km'
+                        ? (db) =>
+                            runnerReef(
+                              request,
+                              db,
+                              env.CLAWS,
+                              directoryFrom(env),
+                              env.STAFF_ACCOUNT_ID
+                            )
+                        : undefined,
+                  })
                 : url.pathname.startsWith('/api/connector/')
                   ? await handleConnector(request, env)
                   : url.pathname.startsWith('/api/')

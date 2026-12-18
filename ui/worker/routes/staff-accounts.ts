@@ -10,6 +10,7 @@ import { parseClaws } from '../claws'
 import type { AccountRef } from '../keycloak'
 import { authorizeStaff } from '../staff'
 import { json, type Route } from './context'
+import { reefRequest } from './reef-rpc'
 
 const SEARCH = '/api/staff/accounts'
 const CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/
@@ -21,6 +22,9 @@ const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export const handleStaffAccounts: Route = async (request, ctx) => {
   const path = ctx.url.pathname
+  // Cross-account job access only after the live support membership check.
+  if (path === '/api/staff/reef-diagnostics')
+    return reefRequest(request, ctx, () => ctx.data!.system())
   const card = CARD.exec(path)
   if (path !== SEARCH && !card) return null
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.read')

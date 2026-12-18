@@ -160,6 +160,7 @@ platform_order_runner_enabled: false
 # gateway). It reads the order runner's runner API token. This default
 # stays false.
 platform_backup_runner_enabled: false
+platform_reef_diagnostics_enabled: false
 
 # The standing backup minter (#812 Route A; tasks/order-runner.yml). Off: each
 # box's backup key needs a person's approval (stage 7 waits). Its activation
@@ -265,6 +266,8 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-order-runner, dir: libexec, dest: platform-order-runner, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-billing-watch, dir: libexec, dest: platform-billing-watch, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-backup-runner, dir: libexec, dest: platform-backup-runner, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-reef-diagnostics, dir: libexec, dest: platform-reef-diagnostics, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/reef_diagnostics.py, dir: libexec, dest: reef_diagnostics.py, mode: "0600"}
   # The job-owned staff device flow and its public issuer pins (mint-token).
   - {src: ansible/files/c235hc-git-repair.py, dir: libexec, dest: c235hc-git-repair.py, mode: "0644"}
   - {src: scripts/openbao/staff-login.py, dir: libexec, dest: staff-login.py, mode: "0644"}

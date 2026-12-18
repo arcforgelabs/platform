@@ -14,10 +14,10 @@ https://claude.ai/artifact/7EJH49BNXuxH9aHDe4avqW
   certificates after the end.
 - Citadel staff can ask for access. Sign-in as a customer is out of scope.
 
-## Reef channel diagnostics (inactive)
+## Reef channel diagnostics (off by default)
 
 The first RPC check is separate from SSH, pairing and the online light.
-Neither helper is installed. No Console action issues this grant yet.
+The Console switch and the gateway timer are independent and start off.
 Existing support levels must never stand in for it.
 
 1. The Console must verify the current box owner or admin and record a
@@ -30,8 +30,9 @@ Existing support levels must never stand in for it.
    even on timeout. Read current ownership, membership and authorization
    independently of the request. Record the named actor and outcome.
    Bind the destination independently through pinned deployment inventory.
-   Queue cancellation, active connection shutdown and result delivery
-   require their own integration. Recheck before displaying any stored result.
+   A closed grant blocks pickup and result retrieval. During the call the
+   gateway polls for revocation and closes its SSH client on failure.
+   A delivered result may remain visible until the next refresh.
 3. Only after admission, the trusted runner can invoke the
    [local helper](../ansible/roles/openclaw-gateway/files/support-diagnostics.py)
    as the box service user with a role-controlled CLI and no job arguments.
@@ -45,6 +46,27 @@ Existing support levels must never stand in for it.
 Before activation, prove the installed client and disabled-probe response,
 one-use claim under contention, time limits, cancellation, and refusal on
 the wrong account or box. Use a separate test fixture. Leave Arc unchanged.
+
+### Trial steps for #2128
+
+1. Record the reviewed main commit and installed gateway source. Check the
+   Console database in use. Apply [0042 on D1](gateway-access.md#reef-console-d1-update-0042) or 18 on PostgreSQL
+   through the normal migration job. Confirm the three rpc tables before
+   enabling the Worker. Install the reviewed bundle with diagnostics off.
+2. Review the gateway role plan for that same source. Stop on unrelated
+   permissions or changes to other boxes. Check the existing deployment
+   host key for cw42km, owner mapping, runner service identity, and that
+   the installed gateway and tools both match the approved source.
+3. Enable platform_reef_diagnostics_enabled for the gateway timer and
+   reef_diagnostics for the Console through reviewed changes. Verify the
+   timer can poll and that no job starts without a fresh permission.
+4. In Reef settings choose **Allow for 15 minutes**. From the staff account
+   page choose **Check channels**. Record the single claim, named staff
+   subject, result state and time. Check denial for a non-member and after
+   **End diagnostics**. Verify that a repeated claim fails. Never record
+   message data or tokens. Leave existing SSH sessions and grants alone.
+5. To stop, end the grant, turn both switches off, confirm the timer is
+   stopped and no service is still running. Keep the audit rows.
 
 ## Rules
 

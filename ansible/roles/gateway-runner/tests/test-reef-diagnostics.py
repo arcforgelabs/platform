@@ -154,5 +154,65 @@ print(json.dumps({'channelAccounts': {'sample': [{'connected': True, 'name': 'pr
             self.assertEqual(reply["state"], "unknown")
 
 
+class TimerTests(unittest.TestCase):
+    def test_owner_and_real_process_arguments(self):
+        import runpy
+        import shlex
+        files = ROLES / "gateway-runner/files"
+        unit = (files / "platform-reef-diagnostics.service").read_text()
+        owner, *args = shlex.split(unit.split("ExecStart=")[1].splitlines()[0])
+        self.assertEqual(owner, "/usr/local/sbin/platform-customer-gateway")
+        self.assertEqual(args, ["reef-rpc", "cw42km", "main"])
+        gateway = runpy.run_path(str(files / Path(owner).name))
+        poll = Mock(return_value=0)
+        with patch("os.geteuid", return_value=0), patch("runpy.run_path", return_value={"poll":poll}):
+            self.assertEqual(gateway["main"](args), 0)
+            poll.assert_called_once_with(gateway["run_gateway"])
+            with self.assertRaises(SystemExit):
+                gateway["main"](["reef-rpc", "c11111", "main"])
+        # Exercise the actual Linux interpreter and /proc argument check.
+        # Only replace the production path custody check in this fixture.
+        with tempfile.TemporaryDirectory() as root:
+            script = Path(root) / Path(owner).name
+            script.write_text("import time\nprint('ready', flush=True)\ntime.sleep(10)\n")
+            ctx = runpy.run_path(str(files / "platform-job-context"))
+            with subprocess.Popen(["/usr/bin/python3","-I",str(script),*args],stdout=subprocess.PIPE) as proc:
+                try:
+                    self.assertEqual(proc.stdout.readline(), b"ready\n")
+                    with patch.dict(ctx["invocation"].__globals__, trusted=os.path.realpath, UID=os.geteuid()):
+                        self.assertEqual(ctx["invocation"](ctx["process"](proc.pid),str(script)),args)
+                finally:
+                    proc.kill()
+
+    def test_stalled_console_stops_at_expiry(self):
+        import runpy
+        import time
+        timer = runpy.run_path(str(ROLES / "gateway-runner/files/platform-reef-diagnostics"))
+        client = Mock()
+        client.json.side_effect = lambda *_: time.sleep(2)
+        remote = timer["Remote"](client, vars(gate))
+        with self.assertRaises(TimeoutError):
+            remote.current(replace(JOB, expires_ms=timer["now"]()+60))
+
+    def test_fixed_ssh_and_local_command(self):
+        import runpy
+        import shlex
+        timer = runpy.run_path(str(ROLES / "gateway-runner/files/platform-reef-diagnostics"))
+        remote = Mock()
+        remote.gate = {"run":lambda job, **kw:kw["read_channels"]()}
+        remote.send.return_value = {"ok":True}
+        with patch("subprocess.Popen") as launch:
+            proc = launch.return_value.__enter__.return_value
+            proc.returncode = 0
+            proc.communicate.return_value = (b'{"state":"unknown","checkedAt":1}', None)
+            job = replace(JOB, expires_ms=timer["now"]()+60000)
+            self.assertEqual(timer["diagnostic"](job,remote,ROLES.parents[1],{}, "key","proxy"),0)
+            cmd = launch.call_args.args[0]
+            self.assertIn("StrictHostKeyChecking=yes", cmd)
+            self.assertEqual(cmd[-2], "arcforge@cw42km-ssh.arcforge.space")
+            argv = shlex.split(cmd[-1])
+            self.assertEqual(json.loads(argv[6].split("=",1)[1]), ["bash","-lc",'exec openclaw "$@"',"openclaw"])
+
+
 if __name__ == "__main__":
     unittest.main()

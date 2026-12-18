@@ -5,6 +5,12 @@
 # order database is bound, the Worker gets none of them, its account routes
 # answer 404 and the Team page stays on demo data.
 
+variable "reef_diagnostics" {
+  type        = bool
+  description = "Enable the Reef channel check only after the database and runner are ready."
+  default     = false
+}
+
 variable "keycloak_admin_origin" {
   type        = string
   description = "tofu/keycloak-host output admin_api_origin, e.g. https://accounts-admin.arcforge.au. Empty: no account routes."
@@ -76,5 +82,6 @@ locals {
     { type = "secret_text", name = "KEYCLOAK_ACCESS_CLIENT_SECRET", text = var.keycloak_access_client_secret },
     ], var.staff_account_id == "" ? [] : [
     { type = "plain_text", name = "STAFF_ACCOUNT_ID", text = var.staff_account_id },
+    { type = "plain_text", name = "REEF_DIAGNOSTICS", text = var.reef_diagnostics ? "cw42km" : "off" },
   ]) : []
 }
