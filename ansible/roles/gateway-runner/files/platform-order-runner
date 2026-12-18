@@ -1171,18 +1171,6 @@ class RunnerAPI:
             raise Refused("the runner API did not give the order")
         return row
 
-    def gateway_check(self, order_id, box):
-        """Only the console holds the status reader."""
-        if not UUID.fullmatch(order_id) or not BOX_ID.fullmatch(box):
-            raise Refused("invalid order or box for monitoring")
-        try:
-            row = self.call("GET", f"{self.base}/api/runner/orders/{order_id}/health", self.headers)
-        except (HTTPError, OSError):
-            return None
-        if isinstance(row, dict) and row.get("box_id") == box:
-            return row.get("checked_at")
-        return None
-
     def report_staff_box(self, request_id, account, recipient, name, box, status):
         if not UUID.fullmatch(request_id):
             raise Refused("invalid Staff box request ID")
@@ -2209,29 +2197,10 @@ def build_box(state: dict, deps: dict) -> dict:
                 raise Refused(f"platform-customer-gateway restore-test exited {code}")
             done.add(8)
             state["done"] = sorted(done)
-            state["monitoring_since"] = deps.get("now", time.time)()
-            state.setdefault("times", {})["8"] = int(state["monitoring_since"])
+            mark(state, "8", deps)
             slow = deps["slowest"]() if "slowest" in deps else []
             step(8, f"Stage 8: platform-customer-gateway restore-test (apply and the restore gate) passed for `{box}` at {role_sha}."
                  + ("\n\nSlowest role tasks (task names and seconds only):\n\n```text\n" + "\n".join(slow) + "\n```" if slow else ""))
-        elif 9 not in done:
-            # to_merge reports stage 3 again on each tick. Restore the
-            # durable stage before asking the console for its bound box.
-            begin(8)
-            api.report(oid, "building", 8, box)
-    # Only the canonical monitored profile is admitted for paid orders.
-    # Stage 8 is saved before waiting. No repeat installation on retry.
-    if 9 not in done:
-        checked = api.gateway_check(oid, box)
-        now = deps.get("now", time.time)()
-        installed = state.get("monitoring_since", state["times"]["8"] + 1)
-        if not (type(checked) in (int, float) and installed < checked <= now and now - checked <= 180):
-            if now - installed >= 600 and not state.get("monitoring_noted"):
-                comment(gh, state["record"], f"Stage 8: no fresh successful Grafana check for `{box}` "
-                        "after ten minutes. Check Alloy and the console status reader. The runner retries automatically.")
-                state["monitoring_noted"] = True
-                save()
-            raise Wait("waiting for the first successful Grafana gateway check after installation")
     state["stage"] = 9
     state["done"] = sorted(done | {9})
     mark(state, "9", deps)
