@@ -15,6 +15,16 @@ dashboard by UID, confirm its private folder and nine panels, and compare
 with the existing measurements. If the outcome is uncertain, inspect the
 dashboard and state before any retry. Never fall back to a full stack apply.
 
+## Long outage support alerts
+
+After the same source checks, confirm the gateway inventory timestamp is
+fresh, all expected IDs match the active managed list and two hours of
+history are available. Check that the fleet group does not already exist.
+Use `sudo -n platform-tofu apply tofu/grafana <installed commit> --fleet-alerts-only`.
+Approve only a single new `grafana_rule_group.group["fleet"]` in
+`arcforge-box`. Review both queries and the email route before approval.
+Check both evaluations afterwards. This leaves the full stack marker alone.
+
 ## Key-date-only deployment
 
 Use the fixed installed route when unrelated stack changes prevent a full apply:

@@ -106,6 +106,36 @@ workspace=''
             self.assertNotEqual(refused.returncode, 0)
             self.assertNotIn("tofu apply", refused.stdout)
 
+    def test_only_the_two_support_rules_in_the_private_fleet_group(self):
+        args = ("tofu/grafana", SHA, "--fleet-alerts-only")
+        address = 'grafana_rule_group.group["fleet"]'
+        rules = [{"name": name, "labels": {"class": "fleet", "severity": level}, "for": "5m"}
+                 for name, level in (("Box offline for a day", "high"), ("Box inventory stale", "warning"))]
+        group = dict(name="fleet", folder_uid="arcforge-box", interval_seconds=60, rule=rules)
+        row = dict(mode="managed", address=address, change=dict(actions=["create"], before=None, after=group))
+        data = dict(resource_changes=[row])
+        result = self.run_apply(data, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-target=" + address, result.stdout)
+        self.assertEqual(result.stdout.count("tofu apply -input=false"), 1)
+        self.assertNotIn("floor ", result.stdout)
+        for bad in (
+            dict(resource_changes=[row, dict(row, address="grafana_dashboard.fleet")]),
+            dict(resource_changes=[dict(row, address="grafana_dashboard.fleet")]),
+            dict(resource_changes=[dict(row, change=dict(row["change"], actions=["update"]))]),
+            *[dict(resource_changes=[dict(row, change=dict(row["change"], after=dict(group, **delta)))])
+              for delta in (dict(folder_uid="other"), dict(name="health"), dict(rule=rules[:1]),
+                            dict(rule=rules * 2), dict(rule=[rules[0], rules[0]]),
+                            dict(rule=[rules[0], dict(rules[1], labels={"class": "fleet", "severity": "critical"})]),
+                            dict(rule=[rules[0], dict(rules[1], notification_settings=[{}])]))],
+        ):
+            refused = self.run_apply(bad, *args)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertNotIn("tofu apply", refused.stdout)
+        refused = self.run_apply(data, *args, answer="no\n")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertNotIn("tofu apply", refused.stdout)
+
     def targeted(self, data, **kwargs):
         return self.run_apply(data, "tofu/github", SHA, "--clawhub-allowlist-only", **kwargs)
 
