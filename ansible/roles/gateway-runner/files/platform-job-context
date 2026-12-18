@@ -633,6 +633,7 @@ class Job:
         step = self.owner_args[0] if self.owner_args else ""
         outputs = {"keys": ("tofu/keycloak-host",), "management-handoff": ("tofu/keycloak",),
                    "console-handoff": ("tofu/keycloak", "tofu/keycloak-host"),
+                   "sure-personal": ("tofu/keycloak",),
                    "sure-activate": ("tofu/keycloak",),
                    "staff-status": ("tofu/keycloak",), "staff-invite": ("tofu/keycloak",)}
         if args[:1] == ["output"] and len(args) == 2 and args[1] in outputs.get(step, ()):

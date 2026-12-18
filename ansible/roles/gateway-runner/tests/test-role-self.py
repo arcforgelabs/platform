@@ -1014,6 +1014,12 @@ class RoleSelfTests(unittest.TestCase):
         github.return_value = {"status": "ahead"}
         approval.qualify(github, "arcforgelabs/platform", "fixture")
         self.assertEqual(approval.retry_of, "sure-old")
+        personal = direct.Approval(role, trusted, Path("/shelf"), ["sure-personal", SHA, "sure-next"])
+        self.assertEqual(personal.account, direct.SURE_ACCOUNT)
+        personal.journal_owner = mock.Mock(return_value=journals)
+        with self.assertRaises(ValueError):
+            personal.qualify(github, "arcforgelabs/platform", "fixture")
+        self.assertEqual(direct.main(["sure-personal", SHA, "sure-next"]), 2)
         journals.journal_entries.assert_called_with("samuel-direct-sure", strict=True)
 
     def test_reef_approval_check_stops_before_the_provider_job(self):

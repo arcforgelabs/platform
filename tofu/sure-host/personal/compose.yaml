@@ -1,0 +1,67 @@
+name: sure-personal
+
+x-sure: &sure
+  image: ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67
+  env_file:
+    - /etc/sure-personal/sure.env
+    - /etc/sure-personal/oidc.env
+  volumes:
+    - /etc/sure-personal/redbark_boundary.rb:/rails/config/initializers/redbark_boundary.rb:ro
+    - storage:/rails/storage
+    - /etc/sure-personal/bind-owner.rb:/opt/sure/bind-owner.rb:ro
+  restart: on-failure
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_started
+
+services:
+  web:
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpu_shares: 256
+    <<: *sure
+    ports:
+      - "127.0.0.1:3001:3000"
+
+  worker:
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpu_shares: 256
+    <<: *sure
+    command: ["bundle", "exec", "sidekiq"]
+
+  postgres:
+    mem_limit: 192m
+    memswap_limit: 192m
+    cpu_shares: 256
+    image: postgres:16.14@sha256:95206741a5b214807675e14165369d05b93a9cf692223b616d07cca227e74b0b
+    restart: always
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=25", "-c", "work_mem=2MB"]
+    env_file: /etc/sure-personal/postgres.env
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sure_user", "-d", "sure_production"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpu_shares: 256
+    image: redis:8.4.8-alpine@sha256:ff72f74e4f471df79ed920aa8bbc35efe72ff8a1f8acdc50aad5dbb9b14a4034
+    restart: always
+    env_file: /etc/sure-personal/redis.env
+    # $$ is one $ to compose: the shell in the container reads the password
+    # from its environment, so it is never in this file.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redis:/data
+
+volumes:
+  storage:
+  postgres:
+  redis:

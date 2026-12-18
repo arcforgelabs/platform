@@ -70,7 +70,7 @@ class PlatformKeycloakTests(unittest.TestCase):
 
     def test_private_jobs_require_samuel_and_an_attended_terminal(self):
         rs, work = self.fake_role_self()
-        private_steps = pk.EMERGENCY_ADMIN_STEPS + pk.POSTGRES_STEPS
+        private_steps = pk.EMERGENCY_ADMIN_STEPS + pk.POSTGRES_STEPS + ("sure-personal",)
         with self.patched(rs, work), mock.patch.object(pk, "run_step", return_value=0) as run:
             for user, tty in (("another-user", True), ("samuel", False)):
                 with mock.patch.dict(pk.os.environ, {"SUDO_USER": user}), mock.patch.object(
