@@ -100,6 +100,27 @@ def current_state(outputs=None):
 
 
 class ReefPlan(unittest.TestCase):
+    def test_runner_template_cannot_be_activated_in_an_approved_tree(self):
+        guard = runpy.run_path(str(GUARD))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for scope in guard["REEF_PATHS"]:
+                (root / scope).mkdir(parents=True)
+            stack = root / "tofu/customers"
+            template = stack / "runner-canary-credentials.tfoverride"
+            template.write_text("locals { pilot = {} }\n")
+            tool = root / "guard"
+            digest = guard["source_digest"](root, scopes=guard["REEF_PATHS"])
+            tool.write_text(GUARD.read_text().replace(guard["REEF_APPLY_SOURCE_DIGESTS"][-1], digest))
+            command = [sys.executable, "-I", tool, "--match-apply-source", root]
+            self.assertEqual(subprocess.run(command).returncode, 0)
+            override = stack / "runner-canary-credentials_override.tf"
+            override.write_bytes(template.read_bytes())
+            self.assertEqual(subprocess.run(command).returncode, 1)
+            override.unlink()
+            template.write_text("locals { pilot = { unexpected = {} } }\n")
+            self.assertEqual(subprocess.run(command).returncode, 1)
+
     def test_reports_only_reef_additions(self):
         result = check(plan())
         self.assertEqual(result.returncode, 0, result.stderr)
