@@ -5,7 +5,7 @@ import type { ConsoleDb } from '../db'
 import type { AccountsDirectory } from '../keycloak'
 import { claim, current, diagnostics, record, type Job } from '../reef-rpc'
 import { SUPPORT_GROUP } from '../staff'
-import { json, type Route } from './context'
+import { json, type Route, type RouteContext } from './context'
 
 const box = 'cw42km'
 const scope = { account: box, box }
@@ -53,9 +53,17 @@ async function grant(db: ConsoleDb) {
 }
 
 export const handleReef: Route = async (request, ctx) => {
+  if (ctx.url.pathname !== '/api/claws/cw42km/diagnostics') return null
+  return reefRequest(request, ctx)
+}
+
+export async function reefRequest(
+  request: Request,
+  ctx: RouteContext,
+  staffDb?: () => ConsoleDb
+) {
   const staff = ctx.url.pathname === '/api/staff/reef-diagnostics'
-  if (!staff && ctx.url.pathname !== '/api/claws/cw42km/diagnostics')
-    return null
+  if (staff !== !!staffDb) return hidden()
   if (
     !ctx.reefDiagnostics ||
     !ctx.data ||
@@ -65,13 +73,13 @@ export const handleReef: Route = async (request, ctx) => {
   )
     return hidden()
   const uid = ctx.identity.uid
-  const db = ctx.data.system()
   const live = directory(ctx.claws, ctx.dir, ctx.staffAccount)
   await live.owner()
   if (staff) {
     if (!(await live.supportMember(uid))) return hidden()
   } else
     await authorizeBox(ctx.dir, ctx.identity, box, box, 'boxes.support.manage')
+  const db = staffDb ? staffDb() : await ctx.data.forAccount(scope.account)
   const row = await grant(db)
   const until =
     row && row.ended_ms === null && row.ends_ms > Date.now()

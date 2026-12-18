@@ -56,6 +56,37 @@ const backup = (box: string) =>
    VALUES ('r-${box}', 'cacct0', '${box}', 'delete', 'u', 1, 1)`
 
 describe('row-level security', () => {
+  it('limits Reef permission to its account and box and keeps jobs private', async () => {
+    const reef = pgDatabase(pools.app, {
+      role: 'app',
+      account: 'cw42km',
+      boxes: ['cw42km'],
+    })
+    const unassigned = pgDatabase(pools.app, {
+      role: 'app',
+      account: 'cw42km',
+      boxes: [],
+    })
+    const insert = `INSERT INTO rpc_grants (account_id, box_id, id, action, approved_by, starts_ms, ends_ms)
+      VALUES ('cw42km', 'cw42km', 'grant', 'support.channels.status', 'owner', 1, 2)`
+    await expect(a.prepare(insert).run()).rejects.toThrow(/row-level security/)
+    await reef.prepare(insert).run()
+    for (const other of [a, unassigned]) {
+      expect(
+        (await other.prepare('SELECT id FROM rpc_grants').all()).results
+      ).toEqual([])
+      expect(
+        (await other.prepare('UPDATE rpc_grants SET ended_ms=2').run()).meta
+          .changes
+      ).toBe(0)
+    }
+    for (const table of ['rpc_jobs', 'rpc_events']) {
+      await expect(
+        reef.prepare(`SELECT * FROM ${table}`).all()
+      ).rejects.toThrow(/permission denied/)
+    }
+  })
+
   it('shows an account only its own rows when the query has no filter', async () => {
     expect(
       (await a.prepare('SELECT account_id FROM account_audit').all()).results

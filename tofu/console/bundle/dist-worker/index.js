@@ -30053,6 +30053,10 @@ ALTER TABLE rpc_grants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rpc_grants FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON rpc_grants TO console_system USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT, UPDATE ON rpc_grants TO console_system;
+CREATE POLICY account_grant ON rpc_grants TO console_app
+  USING (account_id = app_account() AND box_id = ANY (app_boxes()) AND box_id = 'cw42km' AND account_id = 'cw42km')
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()) AND box_id = 'cw42km' AND account_id = 'cw42km');
+GRANT SELECT, INSERT, UPDATE (id, approved_by, starts_ms, ends_ms, ended_ms) ON rpc_grants TO console_app;
 ALTER TABLE rpc_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rpc_jobs FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON rpc_jobs TO console_system USING (app_system()) WITH CHECK (app_system());
@@ -34374,19 +34378,22 @@ async function grant(db) {
 }
 __name(grant, "grant");
 var handleReef = /* @__PURE__ */ __name(async (request, ctx) => {
+  if (ctx.url.pathname !== "/api/claws/cw42km/diagnostics") return null;
+  return reefRequest(request, ctx);
+}, "handleReef");
+async function reefRequest(request, ctx, staffDb) {
   const staff = ctx.url.pathname === "/api/staff/reef-diagnostics";
-  if (!staff && ctx.url.pathname !== "/api/claws/cw42km/diagnostics")
-    return null;
+  if (staff !== !!staffDb) return hidden();
   if (!ctx.reefDiagnostics || !ctx.data || !ctx.dir || !ctx.identity.uid || ctx.url.search)
     return hidden();
   const uid2 = ctx.identity.uid;
-  const db = ctx.data.system();
   const live = directory(ctx.claws, ctx.dir, ctx.staffAccount);
   await live.owner();
   if (staff) {
     if (!await live.supportMember(uid2)) return hidden();
   } else
     await authorizeBox(ctx.dir, ctx.identity, box4, box4, "boxes.support.manage");
+  const db = staffDb ? staffDb() : await ctx.data.forAccount(scope.account);
   const row = await grant(db);
   const until = row && row.ended_ms === null && row.ends_ms > Date.now() ? row.ends_ms : null;
   if (request.method === "GET") {
@@ -34437,7 +34444,8 @@ var handleReef = /* @__PURE__ */ __name(async (request, ctx) => {
     box4
   );
   return json({ ok: true });
-}, "handleReef");
+}
+__name(reefRequest, "reefRequest");
 async function runnerReef(request, db, claws, dir, staff) {
   if (!dir || !staff || new URL(request.url).search || request.method !== "POST")
     return hidden();
@@ -34817,6 +34825,8 @@ var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var UID5 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
+  if (path === "/api/staff/reef-diagnostics")
+    return reefRequest(request, ctx, () => ctx.data.system());
   const card = CARD.exec(path);
   if (path !== SEARCH && !card) return null;
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");

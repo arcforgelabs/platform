@@ -374,6 +374,10 @@ ALTER TABLE rpc_grants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rpc_grants FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON rpc_grants TO console_system USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT, UPDATE ON rpc_grants TO console_system;
+CREATE POLICY account_grant ON rpc_grants TO console_app
+  USING (account_id = app_account() AND box_id = ANY (app_boxes()) AND box_id = 'cw42km' AND account_id = 'cw42km')
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()) AND box_id = 'cw42km' AND account_id = 'cw42km');
+GRANT SELECT, INSERT, UPDATE (id, approved_by, starts_ms, ends_ms, ended_ms) ON rpc_grants TO console_app;
 ALTER TABLE rpc_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rpc_jobs FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON rpc_jobs TO console_system USING (app_system()) WITH CHECK (app_system());
