@@ -20,7 +20,7 @@ def test(call, root, port):
     call("POST", "sys/auth/userpass", root, {"type": "userpass"}, 204)
     credentials = {}
     now = int(time())
-    plan = dict(release=service.release_digest(), cluster=call("GET", "sys/health", None)["cluster_id"], deploy=2059,
+    plan = dict(node=5, release=service.release_digest(), cluster=call("GET", "sys/health", None)["cluster_id"], deploy=2059,
                 target="prod-forge-openbao", grant=PILOT, start=now-5, end=now+240,
                 digests={k: sha256(v.encode()).hexdigest() for k, v in policies().items()})
     for role, action, field in zip(service.ROLES, ("update", "read"), ("writer", "reader")):
@@ -37,7 +37,7 @@ def test(call, root, port):
         plan[field] = auth["entity_id"]
 
     def loopback(host, remote_port, timeout):
-        assert host == service.HOST and remote_port == 8200
+        assert host == "prod-forge-openbao-5.tail652898.ts.net" and remote_port == 8200
         return HTTPConnection("127.0.0.1", port, timeout=timeout)
 
     def refused(candidate, sessions):
@@ -60,6 +60,11 @@ def test(call, root, port):
             pass
         else:
             raise AssertionError("unexpected state mapping")
+        refused(dict(plan, node=6), credentials)
+        refused(dict(plan, node=True), credentials)
+        with patch.object(service, "api", return_value=(429, {"standby": True})) as standby:
+            refused(plan, credentials)
+            standby.assert_called_once_with(5, "GET", "sys/health", None)
         refused(dict(plan, unknown="invalid"), credentials)
         refused(dict(plan, release="0"*64), credentials)
         refused(dict(plan, end=now-1), credentials)
@@ -70,8 +75,8 @@ def test(call, root, port):
         assert not (Path(folder) / "reserved").exists()
         original = service.api
 
-        def lose(method, path, token, body=None):
-            result = original(method, path, token, body)
+        def lose(node, method, path, token, body=None):
+            result = original(node, method, path, token, body)
             if method == "POST" and path in policies():
                 assert result == (204, None)
                 raise TimeoutError

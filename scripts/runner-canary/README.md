@@ -480,13 +480,14 @@ under /opt/runner-policy-install, owned by root and read-only to the unit.
 The unit itself must also be reviewed and installed root-owned mode 0644.
 Use the trusted deployment record to pin the digest of the ordered file
 hashes, computed from the reviewed source outside the installation host.
-Verify MAIN is the active leader of the expected cluster. A standby,
+Pin the current leader by node number (1 through 5) within the expected cluster.
+The logical target stays prod-forge-openbao. No hostname input is accepted. A standby,
 redirect, untrusted TLS chain or different cluster stops the attempt.
 Do not follow a redirect or change the target to get past a refusal.
 
 Systemd supplies a private plan, runner-pilot-installer and
 runner-pilot-inspector from a protected ephemeral directory. The plan
-contains only target, cluster, grant, deploy, start, end, writer, reader,
+contains only target, node, cluster, grant, deploy, start, end, writer, reader,
 release and digests. The writer and reader are separate entity UUIDs.
 Both must be issued within the same five-minute maximum window and have
 absolute session limits inside it. Require the corresponding single policy,

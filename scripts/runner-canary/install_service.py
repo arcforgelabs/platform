@@ -13,7 +13,8 @@ from uuid import UUID
 from first_install import install, policies
 from writer_release import PILOT
 
-HOST = "prod-forge-openbao.tail652898.ts.net"
+NODES = {i: "prod-forge-openbao" + ("" if i == 1 else f"-{i}") + ".tail652898.ts.net"
+         for i in range(1, 6)}
 STATE = Path("/var/lib/runner-policy-install")
 ROLES = ("runner-pilot-installer", "runner-pilot-inspector")
 
@@ -23,9 +24,10 @@ def require(ok):
         raise RuntimeError("Policy installation refused")
 
 
-def api(method, path, token, body=None):
+def api(node, method, path, token, body=None):
     # No redirects, proxy settings, retries, or configurable destination.
-    conn = HTTPSConnection(HOST, 8200, timeout=5)
+    require(type(node) is int and node in NODES)
+    conn = HTTPSConnection(NODES[node], 8200, timeout=5)
     try:
         headers = {"Content-Type": "application/json"}
         if token:
@@ -62,6 +64,7 @@ def release_digest():
 class Service:
     def __init__(self, plan, credentials):
         self.plan = plan
+        self.node = plan["node"]
         self.credentials = credentials
         self.rules = policies()
         self.reserved = False
@@ -73,7 +76,7 @@ class Service:
 
     def healthy(self):
         self.current()
-        status, data = api("GET", "sys/health", None)
+        status, data = api(self.node, "GET", "sys/health", None)
         require(status == 200 and data["initialized"] is True and data["sealed"] is False
                 and data["standby"] is False and data["cluster_id"] == self.plan["cluster"]
                 and abs(data["server_time_utc"] - time.time()) < 10)
@@ -81,7 +84,7 @@ class Service:
     @contextmanager
     def exclusive(self, target, pilot):
         p = self.plan
-        require(set(p) == {"start", "end", "cluster", "target", "grant", "digests", "writer",
+        require(set(p) == {"start", "end", "node", "cluster", "target", "grant", "digests", "writer",
                            "reader", "deploy", "release"})
         require(p["release"] == release_digest())
         require(target == p["target"] == "prod-forge-openbao" and pilot == p["grant"] == PILOT)
@@ -97,13 +100,13 @@ class Service:
             yield
             self.healthy()
             record(STATE, "verified", {"grant": PILOT, "deploy": p["deploy"],
-                                       "cluster": p["cluster"], "digests": p["digests"],
+                                       "node": self.node, "cluster": p["cluster"], "digests": p["digests"],
                                        "result": "policy readback only"})
 
     def identity(self, role):
         self.current()
         token = self.credentials[role]
-        status, result = api("GET", "auth/token/lookup-self", token)
+        status, result = api(self.node, "GET", "auth/token/lookup-self", token)
         require(status == 200)
         data = result["data"]
         entity = self.plan["writer" if role == ROLES[0] else "reader"]
@@ -122,14 +125,14 @@ class Service:
         require(path in self.rules)
         role = ROLES[0] if entity == self.plan["writer"] else ROLES[1]
         require(entity == self.identity(role))
-        status, result = api("POST", "sys/capabilities-self", self.credentials[role],
+        status, result = api(self.node, "POST", "sys/capabilities-self", self.credentials[role],
                              {"paths": list(self.rules)})
         require(status == 200)
         return set(result["data"][path])
 
     def read_policy(self, entity, path):
         require(path in self.rules and entity == self.identity(ROLES[1]))
-        status, result = api("GET", path, self.credentials[ROLES[1]])
+        status, result = api(self.node, "GET", path, self.credentials[ROLES[1]])
         if status == 404 and result == {"errors": []}:
             return None
         require(status == 200)
@@ -143,7 +146,7 @@ class Service:
     def reserve(self, grant, digests):
         require(grant == PILOT and digests == self.plan["digests"])
         self.healthy()
-        record(STATE, "reserved", {key: self.plan[key] for key in ("cluster", "deploy", "release",
+        record(STATE, "reserved", {key: self.plan[key] for key in ("node", "cluster", "deploy", "release",
                                                                    "grant", "digests", "start", "end")})
         self.reserved = True
         return True
@@ -152,7 +155,7 @@ class Service:
         require(self.reserved and self.rules[path] == text and entity == self.identity(ROLES[0]))
         self.healthy()
         self.current()
-        status, result = api("POST", path, self.credentials[ROLES[0]], {"cas": 0, "policy": text})
+        status, result = api(self.node, "POST", path, self.credentials[ROLES[0]], {"cas": 0, "policy": text})
         return status == 204 and result is None
 
 
