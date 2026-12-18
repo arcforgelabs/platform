@@ -181,6 +181,46 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(made)).st_mode), 0o755)
         self.assertEqual(stat.S_IMODE(os.stat(made).st_mode), 0o644)
 
+    def test_enrollment_refuses_unclaimed_and_machine_routes(self):
+        rs, work = self.fake_role_self()
+        rs.operation_requires_go.return_value = False
+        rs.require_owner_go.side_effect = rs.Refused("missing hardware turn")
+        args = ["runner-enroll", SHA]
+        with self.patched(rs, work), mock.patch.dict(os.environ, SUDO_USER="samuel"):
+            self.assertEqual(po.main(args), 1)
+        rs.require_owner_go.assert_called_once_with("platform-openbao", args)
+        self.assertEqual(rs.locks, [])
+        forced = load("enrollment_forced", os.path.join(FILES, "platform-operator-command"))
+        claim = load("enrollment_claim", os.path.join(FILES, "platform-go-claim"))
+        with mock.patch.object(claim, "forced_routes", return_value=forced):
+            wire = claim.owner_wire("platform-openbao", args)
+        self.assertEqual(wire, "2059 openbao-runner-enroll " + SHA)
+        self.assertTrue(forced.needs_go(forced.route(wire)))
+        for form in (wire, "sitting - - | " + wire):
+            for account in ("arc-operator", "roboforge-operator"):
+                self.assertFalse(forced.admitted(forced.commands(form), account))
+
+    def test_exact_attended_enrollment_only(self):
+        with self.assertRaises(SystemExit):
+            po.parse(["runner-enroll", "main"])
+        rs, work = self.fake_role_self()
+        rs.host_lock = mock.Mock(side_effect=[10, 11])
+        rs.resolve = mock.Mock(return_value=SHA)
+        rs.not_older = mock.Mock()
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run:
+            with mock.patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(SystemExit):
+                po.main(["runner-enroll", SHA])
+            run.assert_not_called()
+            with mock.patch.dict(os.environ, SUDO_USER="samuel"):
+                run.return_value.returncode = 0
+                self.assertEqual(po.main(["runner-enroll", SHA]), 0)
+        self.assertIs(rs.resolve.call_args.kwargs["trains"], False)
+        self.assertEqual(rs.not_older.call_args.args[-1], SHA)
+        self.assertEqual(run.call_args.args[0][-1], SHA)
+        self.assertEqual(run.call_args.kwargs["pass_fds"], (10,))
+        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "LANG"})
+
     def test_runner_github_keeps_the_openbao_lock_during_recovery(self):
         rs, work = self.fake_role_self()
         rs.host_lock = mock.Mock(side_effect=[10, 11])

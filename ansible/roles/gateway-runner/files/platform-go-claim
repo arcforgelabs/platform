@@ -39,6 +39,9 @@ FORCED_COMMAND = "/usr/local/libexec/platform-runner/platform-operator-command"
 def _owner_wire(tool, args):
     """Canonical source-bound wires for installed privileged owners only."""
     sha = r"[0-9a-f]{40}"
+    if (tool == "platform-openbao" and len(args) == 2 and args[0] == "runner-enroll"
+            and re.fullmatch(sha, args[1])):
+        return "2059 openbao-runner-enroll " + args[1]
     if tool == "platform-role-self":
         if len(args) == 1 and re.fullmatch(sha, args[0]):
             return "role-run " + args[0]

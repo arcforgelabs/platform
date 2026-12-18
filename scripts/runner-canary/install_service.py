@@ -155,7 +155,7 @@ class Service:
         require(self.reserved and self.rules[path] == text and entity == self.identity(ROLES[0]))
         self.healthy()
         self.current()
-        status, result = api(self.node, "POST", path, self.credentials[ROLES[0]], {"cas": 0, "policy": text})
+        status, result = api(self.node, "POST", path, self.credentials[ROLES[0]], {"cas": "0", "policy": text})
         return status == 204 and result is None
 
 
