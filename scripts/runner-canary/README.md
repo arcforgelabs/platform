@@ -464,3 +464,42 @@ entry for each operation and provider. The one-hour maximum bounds the
 reviewed dispatch window. This is a source review record, not cryptographic
 verification of a live issuer. The protected environment, exact job identity,
 Staff approval, per-run custody and database checks remain mandatory.
+
+### One-shot service for the two pilot policies
+
+The service runs on one independently admitted Linux installation host.
+It opens no port and needs no gateway connection. Keep the unit uninstalled
+until the deployment owner has verified the release, target, exclusive
+maintenance window, global one-use record and two independently enrolled
+short-lived sessions. The installer cannot create its own administrator,
+issue tokens or verify emergency root removal. The inspector checks only
+the policy texts. A separate authority must verify token cleanup.
+
+The owner must place the reviewed files listed in install_service.release_digest
+under /opt/runner-policy-install, owned by root and read-only to the unit.
+The unit itself must also be reviewed and installed root-owned mode 0644.
+Use the trusted deployment record to pin the digest of the ordered file
+hashes, computed from the reviewed source outside the installation host.
+Pin the current leader by node number (1 through 5) within the expected cluster.
+The logical target stays prod-forge-openbao. No hostname input is accepted. A standby,
+redirect, untrusted TLS chain or different cluster stops the attempt.
+Do not follow a redirect or change the target to get past a refusal.
+
+Systemd supplies a private plan, runner-pilot-installer and
+runner-pilot-inspector from a protected ephemeral directory. The plan
+contains only target, node, cluster, grant, deploy, start, end, writer, reader,
+release and digests. The writer and reader are separate entity UUIDs.
+Both must be issued within the same five-minute maximum window and have
+absolute session limits inside it. Require the corresponding single policy,
+independently verify its complete text and all role bindings before use,
+and exclude inherited or unrelated privileges. The installer needs update
+and the inspector read on the two exact policy paths. Both need self-lookup
+and self-capability checks. Never send token values through workflow inputs.
+
+The unit locks a single persistent state directory. It records a reservation
+before the first mutation and uses create-only version checks on the server.
+The lock is local. Keep all other installers excluded externally. A reserved
+or verified record blocks replay even after reboot. Preserve the records.
+On interruption independently reconcile both policy versions and session
+expiry. Never retry to discover the outcome. A verified record proves
+policy readback only. It does not release the GitHub workflow.

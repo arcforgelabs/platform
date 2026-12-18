@@ -24,7 +24,7 @@ POLICY = ROOT / "scripts/openbao/reef-support-approval"
 APPROVAL = runpy.run_path(str(FILES / "platform-reef-native-approval"))
 
 
-def fixture(bao, checks=None):
+def fixture(bao, checks=None, *, with_port=False):
     with socket.socket() as reserved:
         reserved.bind(("127.0.0.1", 0))
         port = reserved.getsockname()[1]
@@ -63,7 +63,7 @@ def fixture(bao, checks=None):
                     exercise(call, token)
                     native_direct_request(call, token, port)
                 else:
-                    checks(call, token)
+                    checks(call, token, port) if with_port else checks(call, token)
             finally:
                 server.terminate()
 

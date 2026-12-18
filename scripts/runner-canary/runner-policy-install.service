@@ -1,0 +1,30 @@
+[Unit]
+Description=Verify and install the two reviewed runner pilot policies once
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=runner-policy-install
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=plan:/run/runner-policy-install/plan
+LoadCredential=runner-pilot-installer:/run/runner-policy-install/runner-pilot-installer
+LoadCredential=runner-pilot-inspector:/run/runner-policy-install/runner-pilot-inspector
+ExecStart=/usr/bin/python3 -I -B -c 'import sys,runpy; sys.path.insert(0,"/opt/runner-policy-install"); runpy.run_module("install_service",run_name="__main__")'
+TimeoutStartSec=240
+Restart=no
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0
