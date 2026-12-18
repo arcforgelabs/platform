@@ -19,6 +19,33 @@ locals {
   box     = "collector=\"alloy-box\""
   box_doc = "https://github.com/arcforgelabs/platform/blob/main/docs/handover/box-telemetry.md"
 
+  # Keep the existing ten-minute alarm. Look back at reports instead of
+  # holding a pending alert for a day, so a short gap cannot reset the clock.
+  # The users job can take two hours. Allow ten minutes for its next tick.
+  inventory_source = "host=\"prod-forge-gateway\",job=\"integrations/unix\""
+  inventory_age    = "time() - max(arcforge_box_inventory_timestamp_seconds{${local.inventory_source}})"
+  expected_metric  = "arcforge_box_expected{${local.inventory_source}}"
+  # Require membership now and before the two-hour provisioning grace period.
+  expected_live = "(max by (box) (${local.expected_metric} == 1) and on (box) present_over_time(${local.expected_metric}[2h] offset 2h) and on () ((${local.inventory_age}) >= 0 and (${local.inventory_age}) < 7800))"
+  fleet_rules = {
+    "Box offline for a day" = [
+      local.prom,
+      "(${local.expected_live} unless on (box) present_over_time(up{collector=\"alloy-status\"}[23h45m])) or on (box) (0 * ${local.expected_live})",
+      "high", "5m", "OK",
+      "Box {{ $labels.box }} is expected but has no report in the past 23h45m. Check its lifecycle and monitoring.",
+      "gt",
+      { runbook = local.box_doc },
+    ]
+    "Box inventory stale" = [
+      local.prom,
+      "((${local.inventory_age}) >= bool 7800) + ((${local.inventory_age}) < bool 0) or max(absent(arcforge_box_inventory_timestamp_seconds{${local.inventory_source}}))",
+      "warning", "5m", "Alerting",
+      "The gateway is not refreshing the box inventory. Check the sync timer and host scrape before acting on missing boxes.",
+      "gt",
+      { runbook = local.box_doc },
+    ]
+  }
+
   # Same shape as local.security_rules.
   box_rules = {
     # A box that reported in the last day and has gone quiet. A box that never

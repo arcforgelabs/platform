@@ -44,6 +44,49 @@ ANN = {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]
 
 
 class Boxes(unittest.TestCase):
+    def test_inventory_is_limited_and_uses_only_the_current_box_map(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "box_inventory.prom")
+            s.publish_expected([("c7k2mq", "id: c7k2mq\nbox_status: false\nboxes:\n"
+                               "  b4x9tz:\n    box_status: true\nremoved:\n  c7k2mq: {}\n")], directory)
+            previous = path.read_text()
+            self.assertNotIn("c7k2mq", previous)
+            self.assertIn("b4x9tz", previous)
+            with self.assertRaises(ValueError):
+                s.publish_expected([(f"c{i:05}", f"id: c{i:05}\n") for i in range(101)], directory)
+            self.assertEqual(path.read_text(), previous)
+
+    def test_inventory_lifecycle_and_privacy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "box_inventory.prom")
+            def emit(text):
+                s.publish_expected([("c7k2mq", text)], directory)
+                return path.read_text()
+            initial = emit(V2)
+            self.assertEqual(initial.count("arcforge_box_expected"), 2)
+            self.assertNotIn("Sales", initial)
+            self.assertIn("arcforge_box_inventory_timestamp_seconds", initial)
+            for extra in ("archive: request", "box_status: false"):
+                current = emit(V2.replace("  b4x9tz:", "  b4x9tz:\n    " + extra))
+                self.assertIn('box="c7k2mq"', current)
+                self.assertNotIn('box="b4x9tz"', current)
+            self.assertIn('box="b4x9tz"', emit(V2))
+            self.assertNotIn("arcforge_box_expected", emit("id: c7k2mq\nboxes: {}\n"))
+            self.assertNotIn("arcforge_box_expected", emit("id: c7k2mq\nbox_status: false\n"))
+            self.assertIn('box="c7k2mq"', emit("id: c7k2mq\n"))
+            saved = path.read_text()
+            with self.assertRaises(ValueError):
+                emit("id: c7k2mq\nboxes:\n  bad-id: {}\n")
+            self.assertEqual(path.read_text(), saved)
+            s.publish_expected([], directory)
+            self.assertNotIn("arcforge_box_expected", path.read_text())
+
+    def test_incomplete_listing_never_replaces_inventory(self):
+        for listing in (None, [], [{"name": "README.md"}] * 1000, [{"type": "file", "name": "bad.yaml"}]):
+            result = []
+            s.boxes_on_main(lambda *_: listing, "repo", "fake", "sha", inventory=result)
+            self.assertEqual(result, [])
+
     def test_only_arcforge_files_give_boxes(self):
         self.assertEqual(s.arcforge_boxes("c7k2mq", V2), ["c7k2mq", "b4x9tz"])
         self.assertEqual(s.arcforge_boxes("c7k2mq", "id: c7k2mq\nlogin: arcforge\n"), ["c7k2mq"])
