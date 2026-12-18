@@ -14,6 +14,27 @@
     owner: root
     group: root
     mode: "0755"
+  register: platform_tool_directory
+
+# In check mode file predicts creation but get_url still requires the parent.
+# A permission change on an existing directory must keep the normal checks.
+- name: Check whether the version directory exists for {{ platform_tool.key }}
+  ansible.builtin.stat:
+    path: "{{ platform_tool_dir }}"
+  register: platform_tool_existing
+  when: ansible_check_mode and platform_tool_directory.changed
+
+- name: Identify a new version in check mode for {{ platform_tool.key }}
+  ansible.builtin.set_fact:
+    platform_tool_preview_only: "{{ ansible_check_mode and platform_tool_directory.changed and not platform_tool_existing.stat.exists }}"
+
+- name: Check the download URL before installing {{ platform_tool.key }}
+  ansible.builtin.uri:
+    url: "{{ platform_tool.value.url }}"
+    method: HEAD
+  check_mode: false
+  changed_when: false
+  when: platform_tool_preview_only
 
 - name: Download the single binary {{ platform_tool.key }}
   ansible.builtin.get_url:
@@ -23,7 +44,7 @@
     owner: root
     group: root
     mode: "0755"
-  when: not (platform_tool_archive | bool)
+  when: not platform_tool_preview_only and not (platform_tool_archive | bool)
 
 - name: Download the archive for {{ platform_tool.key }}
   ansible.builtin.get_url:
@@ -33,7 +54,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: platform_tool_archive | bool
+  when: not platform_tool_preview_only and platform_tool_archive | bool
 
 - name: Unpack {{ platform_tool.key }}
   ansible.builtin.unarchive:
@@ -44,7 +65,7 @@
     owner: root
     group: root
     creates: "{{ platform_tool_dir }}/{{ platform_tool.value.files | first }}"
-  when: platform_tool_archive | bool
+  when: not platform_tool_preview_only and platform_tool_archive | bool
   # In check mode get_url downloads nothing, so there is nothing to unpack.
   ignore_errors: "{{ ansible_check_mode }}"
 
@@ -56,6 +77,7 @@
     group: root
     mode: "0755"
   loop: "{{ platform_tool.value.files | default([platform_tool.key]) }}"
+  when: not platform_tool_preview_only
   ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Link into the tools path, {{ platform_tool.key }}
@@ -67,3 +89,4 @@
     owner: root
     group: root
   loop: "{{ platform_tool.value.files | default([platform_tool.key]) }}"
+  when: not platform_tool_preview_only
