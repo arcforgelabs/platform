@@ -26,7 +26,7 @@
 #                                             create only the protected environment
 #   platform-tofu apply tofu/keycloak-host <main commit> --keycloak-production-peer-only
 #                                             provision the idle Sydney peer
-#   platform-tofu apply tofu/keycloak <main commit> --sure-only
+#   platform-tofu apply tofu/keycloak <main commit> --sure-only|--sure-personal-only
 #                                             create only the Sure sign-in client and its scopes
 #   platform-tofu leak-guard-environment-plan <main commit>
 #   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
@@ -2430,11 +2430,13 @@ plan = json.load(sys.stdin)
 if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift"):
     sys.exit("Sure sign-in plan contains errors, deferred changes, or drift")
 outputs = plan.get("output_changes", {})
-activation = outputs.get("sure_finance_activation", {})
+output = ("sure_personal_activation" if "keycloak_openid_client.sure_personal" in targets
+          else "sure_finance_activation")
+activation = outputs.get(output, {})
 if (activation.get("actions") not in (["create"], ["update"], ["no-op"])
         or activation.get("after_sensitive") is not True):
     sys.exit("Sure sign-in plan must retain the sensitive activation output")
-if any(name != "sure_finance_activation" and change["actions"] != ["no-op"]
+if any(name != output and change["actions"] != ["no-op"]
        for name, change in outputs.items()):
     sys.exit("Sure sign-in plan contains an unrelated output change")
 for row in plan.get("resource_changes", ()):
@@ -2467,6 +2469,12 @@ apply() {
       tofu/keycloak-host:--keycloak-production-peer-only)
         target=('-target=linode_instance.peer["prod-keycloak-2"]')
         check=check_keycloak_production_peer_plan ;;
+      tofu/keycloak:--sure-personal-only)
+        target=(-target=keycloak_openid_client.sure_personal
+                -target=keycloak_openid_client_default_scopes.sure_personal
+                -target=keycloak_openid_client_optional_scopes.sure_personal
+                -target=data.keycloak_user.sure_owner)
+        check=check_keycloak_sure_plan ;;
       tofu/keycloak:--sure-only)
         target=(-target=keycloak_openid_client.sure_finance
                 -target=keycloak_openid_client_default_scopes.sure_finance
@@ -2537,7 +2545,11 @@ apply() {
   fi
   apply_saved_plan "$sha" "$state_receipt"
   if [ "$check" = check_keycloak_sure_plan ]; then
-    tofu output -json sure_finance_activation | jq -e '
+    local activation_output=sure_finance_activation
+    if [ "${target[0]}" = "-target=keycloak_openid_client.sure_personal" ]; then
+      activation_output=sure_personal_activation
+    fi
+    tofu output -json "$activation_output" | jq -e '
       .owner_email == env.TF_VAR_sure_owner_email
         and (.client_secret | type == "string" and length > 0)
         and (.owner_subject | type == "string" and length > 0)

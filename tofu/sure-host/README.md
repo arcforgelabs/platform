@@ -54,8 +54,9 @@ after restarting the client.
 
 ## Personal instance on the existing host
 
-Use the full gateway role on the reviewed main commit. Review the Keycloak
-plan for the separate sure-personal client and its default and optional scopes.
+Use the full gateway role on the reviewed main commit. Use
+`sudo -n /usr/local/sbin/platform-tofu apply tofu/keycloak FULL_MAIN_SHA --sure-personal-only`
+and review the plan for the separate sure-personal client and its default and optional scopes.
 Check the existing owner is enabled and verified. Apply that client before
 running the attended `sudo -n /usr/local/sbin/platform-keycloak sure-personal FULL_MAIN_SHA`
 as Samuel. This operation requires the native session and Staff approval.
