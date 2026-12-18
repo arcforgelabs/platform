@@ -41,6 +41,7 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
                 scripts/openbao/staff-ceremony.sh on a YubiKey workstation
     gateway-role  staff-setup.sh --gateway-role-only, with the recovery key
                   on stdin through staff-ceremony.sh --gateway-role-only
+    runner-enroll  fixed pilot identities with a separately admitted owner and exact source
     runner-github staff-setup.sh --runner-github-only, with the recovery key
                   on stdin through staff-ceremony.sh --runner-github-only
     agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
@@ -214,8 +215,8 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not REF.fullmatch(argv[1]) \
-            or (argv[0] in ("publish", "gateway-role", "runner-github", *CLIENT_STEPS) and argv[1] == "main"):
+    if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish", "runner-enroll") or not REF.fullmatch(argv[1]) \
+            or (argv[0] in ("publish", "gateway-role", "runner-github", "runner-enroll", *CLIENT_STEPS) and argv[1] == "main"):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -261,11 +262,13 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
+    if step == "runner-enroll" and os.environ.get("SUDO_USER") != "samuel":
+        raise SystemExit("only the admitted human operator can launch enrollment")
     if step == "publish":
         return publish_all(sha)
     rs = load_role_self()
     try:
-        if step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
+        if step == "runner-enroll" or step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
             rs.require_owner_go("platform-openbao", argv)
         openbao_lock = rs.host_lock("openbao")  # target first: a waiter holds no role lock
         staff_write = step in ("staff", "raft-staff")
@@ -276,12 +279,12 @@ def main(argv: list[str]) -> int:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
-        strict_main = step in CLIENT_STEPS or step in ("gateway-role", "runner-github")
+        strict_main = step in CLIENT_STEPS or step in ("gateway-role", "runner-github", "runner-enroll")
         sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if strict_main
                else rs.resolve(token_tool.github, repo, token, sha))
         if step in CLIENT_STEPS:
             rs.not_older(token_tool.github, repo, token, sha)
-        if staff_write or step in ("gateway-role", "runner-github"):
+        if staff_write or step in ("gateway-role", "runner-github", "runner-enroll"):
             # Credential changes must not run from an older installed source.
             rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
@@ -289,6 +292,20 @@ def main(argv: list[str]) -> int:
         shutil.rmtree(dest, ignore_errors=True)
         os.makedirs(dest, 0o700)
         rs.installed_source().checkout(sha, dest)
+        if step == "runner-enroll":
+            # Fixed installed source only. Never pass the SOPS environment, root
+            # recovery input, output publishing or a caller-selected command.
+            command = ["/usr/bin/python3", "-I", "-B", "-c",
+                       'import sys; sys.path.insert(0, "."); import enroll; enroll.main(sys.argv[1])', sha]
+            result = subprocess.run(command, cwd=os.path.join(dest, "scripts", "runner-canary"),
+                                    env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, pass_fds=(openbao_lock,))
+            if result.returncode:
+                print("Pilot enrollment unconfirmed. Reconcile before any further attempt.", file=sys.stderr)
+                return 1
+            print("Pilot policy and role readback complete. Verify sessions independently.", file=sys.stderr)
+            return 0
         if step in CLIENT_STEPS:
             # Entire executable closure comes only from the verified installed
             # snapshot. No token/Agent/SOPS/output-publishing environment here.

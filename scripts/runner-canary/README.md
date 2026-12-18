@@ -503,3 +503,47 @@ or verified record blocks replay even after reboot. Preserve the records.
 On interruption independently reconcile both policy versions and session
 expiry. Never retry to discover the outcome. A verified record proves
 policy readback only. It does not release the GitHub workflow.
+
+### One gateway enrollment for the two policy logins
+
+The installed `platform-openbao` operation `runner-enroll` takes an exact
+reviewed main commit and runs under the gateway OpenBao lock. It requires the direct human operator and the exact hardware approval
+for this operation and commit. Forced machine commands and nested
+machine requests are refused. It accepts
+no stdin, SOPS material, root token, user-supplied role text or CLI identity.
+It creates two named ACLs and two JWT role bindings. It is a delegated
+configuration operation. It cannot create the initial owner or change
+the authentication mount, Staff account list, gateway permissions or writer
+release. Do not mistake either login for a root-token auditor.
+
+The deployment owner must first independently approve the finite
+runner-enrollment-owner session, the isolated jwt-runner-install mount
+and its ES256 verification keys. Require an exclusive maintenance window,
+fresh empty role names, no policy consumers or inherited privileges, and
+evidence of independent control for both identities. Confirm the Staff
+issuer and actual subjects, unique fresh JWT IDs and expiry against the
+signed login records before sealing the plan. Allow for the full 120-second
+session lifetime after the last possible login and require that deadline
+within the approved window. Confirm an independent cutoff and cleanup route
+before enrollment. Role bindings persist until removed by the owner. Never derive these from
+an email, a Google login or an unverified token. The two identities are
+the writer and readback identities. They are separate from code review.
+No second human PR vote is requested by this operation.
+
+Only the trusted deployment owner stages the protected, short-lived
+plan and owner session in memory. The plan binds the source, service
+release, Deploy, grant, active node, cluster, owner, time window, mount
+configuration digest and the two subject and JWT ID pairs. The authorized
+owner must independently limit access to those four objects, verify
+mount trust, prevent concurrent role edits and ensure that the temporary
+files are removed even if the gateway disconnects. OpenBao JWT role
+writes lack the ACL create-only check. The local lock does not exclude
+other administrators. The token ID binding limits which login can be
+exchanged, but does not make a JWT single-use. The reservation makes
+the gateway operation single-use.
+
+Preserve the reservation on interruption. Reconcile the four objects,
+login expiry, any issued sessions and revocation independently. Never
+replay a partial attempt. An enrollment receipt proves configuration
+readback only. Subsequent installation runs directly with the two short
+sessions. The writer needs separate per-run issuer qualification.

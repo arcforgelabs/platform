@@ -1107,6 +1107,7 @@ jobs:
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-recovery2059-policy.py
         python3 -I scripts/openbao/test-reef-support-approval.py "$RUNNER_TEMP/bao"
         python3 -I -B scripts/runner-canary/test-install-service.py "$RUNNER_TEMP/bao"
+        python3 -I -B scripts/runner-canary/test-enroll.py "$RUNNER_TEMP/bao"
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
         # Stack keys (#756): the pinned bao CLI makes one CAS write, with no

@@ -214,6 +214,10 @@ def sitting_rows(original):
 
 
 def route(original):
+    # Canonical approval name for the direct human owner only.
+    pilot = re.fullmatch(r"2059 openbao-runner-enroll ([0-9a-f]{40})", original)
+    if pilot:
+        return [("/usr/local/sbin/platform-openbao", "runner-enroll", pilot[1])]
     listing = re.fullmatch(r"console-list-b2ka0z ([0-9a-f]{40})", original)
     if listing:
         return [("/usr/local/sbin/platform-reviewed-apply", "console-list-b2ka0z", listing[1])]
@@ -506,6 +510,8 @@ def local_pilot_placement(row):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][:2] == ("/usr/local/sbin/platform-openbao", "runner-enroll"):
+        return False
     if rows[0][:2] == ("/usr/local/sbin/platform-console", "local-pilot-handoff"):
         return account == "arc-operator"
     if local_pilot_placement(rows[0]):
@@ -535,6 +541,8 @@ def admitted(rows, account):
             if wire.startswith("1580 console-local-pilot-handoff ") and account != "arc-operator":
                 return False
             nested = route(wire)[0]
+            if nested[:2] == ("/usr/local/sbin/platform-openbao", "runner-enroll"):
+                return False
             if (nested[1] in KEYCLOAK_TUNNEL_STEPS or local_pilot_placement(nested)) and account != "arc-operator":
                 return False
             if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "console-list-b2ka0z ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
