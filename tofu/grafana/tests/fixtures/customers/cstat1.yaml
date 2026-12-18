@@ -6,3 +6,5 @@ boxes:
     agent_name: Status box
   bquiet:
     box_status: false
+  barch1:
+    archive: archived-test
