@@ -28,6 +28,10 @@ REEF_APPLY_SOURCE_DIGESTS = (
     # support configuration are unchanged. The canary inputs default off
     # and its separate backend and overrides are not used by this job.
     "4409462e48126663d3ced8e4d54acaad77b597262e11930e4bf9c24348d18278",
+    # 4dbe6202 (#2331): the runner pilot map defaults to empty. Its
+    # .tfoverride is inert unless copied to an override .tf file. Pin the
+    # entire tree including that template. A copied override must fail.
+    "d0e67bdecd99d6584f9965feb219df8b15706cdd5496dfdc527c1b0ab0720e4a",
 )
 REEF_PATHS = ("customers", "tofu/customers", "tofu/modules")
 APPROVAL_LIMIT = 4096
