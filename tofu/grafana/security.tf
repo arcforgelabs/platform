@@ -317,6 +317,7 @@ resource "grafana_rule_group" "group" {
     keycloak = { folder = grafana_folder.keycloak.uid, rules = merge(local.keycloak_rules, local.public_signin_rules) }
     health   = { folder = grafana_folder.health.uid, rules = merge(local.health_rules, local.public_page_rules, local.console_backup_rules) }
     box      = { folder = grafana_folder.box.uid, rules = local.box_rules }
+    fleet    = { folder = grafana_folder.box.uid, rules = local.fleet_rules }
   }
 
   name             = each.key

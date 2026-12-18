@@ -4,6 +4,22 @@
 
 mock_provider "grafana" {}
 
+run "long_outages_are_separate_from_the_existing_ten_minute_alert" {
+  command = plan
+
+  assert {
+    condition = (
+      length(grafana_rule_group.group["fleet"].rule) == 2 &&
+      alltrue([for r in grafana_rule_group.group["fleet"].rule : contains(["warning", "high"], r.labels.severity)]) &&
+      strcontains(local.fleet_rules["Box offline for a day"][1], "arcforge_box_expected") &&
+      strcontains(local.fleet_rules["Box offline for a day"][1], "23h45m") &&
+      strcontains(local.fleet_rules["Box offline for a day"][1], "arcforge_box_inventory_timestamp_seconds") &&
+      strcontains(local.fleet_rules["Box inventory stale"][1], "absent(")
+    )
+    error_message = "Long outages need a current inventory and a separate email when that inventory is missing."
+  }
+}
+
 mock_provider "grafana" {
   alias = "sm"
 }

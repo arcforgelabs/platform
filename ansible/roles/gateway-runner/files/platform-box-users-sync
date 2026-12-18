@@ -117,10 +117,51 @@ def arcforge_boxes(client: str, text: str) -> list[str]:
     return boxes
 
 
-def boxes_on_main(github, repo: str, token: str, sha: str) -> list[tuple[str, str]]:
+def publish_expected(files, directory="/var/lib/arcforge/metrics"):
+    """Publish an entire successful inventory or retain the last good file."""
+    import tempfile
+    import yaml
+
+    expected = set()
+    for account, text in files:
+        customer = yaml.safe_load(text)
+        if not isinstance(customer, dict) or customer.get("id") != account:
+            raise ValueError("invalid customer inventory")
+        for box, config in customer.get("boxes", {account: {}}).items():
+            if not BOX_ID.fullmatch(box) or not isinstance(config, dict):
+                raise ValueError("invalid box inventory")
+            enabled = config.get("box_status", customer.get("box_status", True))
+            if type(enabled) is not bool:
+                raise ValueError("invalid box monitoring flag")
+            if enabled and config.get("archive", customer.get("archive")) is None:
+                expected.add(box)
+    # Keep headroom in the gateway's shared host scrape. A stale inventory
+    # alerts separately. Never silently truncate or publish a partial list.
+    if len(expected) > 100:
+        raise ValueError("box inventory budget reached")
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as out:
+        try:
+            out.write(f"arcforge_box_inventory_timestamp_seconds {int(time.time())}\n")
+            for box in sorted(expected):
+                out.write(f'arcforge_box_expected{{box="{box}"}} 1\n')
+            os.fchmod(out.fileno(), 0o644)
+            out.close()
+            os.replace(out.name, os.path.join(directory, "box_inventory.prom"))
+        finally:
+            if os.path.exists(out.name):
+                os.unlink(out.name)
+
+
+def boxes_on_main(github, repo: str, token: str, sha: str, *, inventory=None) -> list[tuple[str, str]]:
     """[(account, box)] for every arcforge box in customers/ at the commit."""
     import base64
     listing = github("GET", f"/repos/{repo}/contents/customers?ref={sha}", token)
+    complete = (isinstance(listing, list) and 0 < len(listing) < 1000 and
+                all(isinstance(row, dict) and isinstance(row.get("name"), str) and
+                    (not row["name"].endswith(".yaml") or
+                     (row.get("type") == "file" and CLIENT_ID.fullmatch(row["name"][:-5])))
+                    for row in listing))
+    files = []
     out = []
     for entry in listing if isinstance(listing, list) else []:
         name = entry.get("name", "") if isinstance(entry, dict) else ""
@@ -128,7 +169,10 @@ def boxes_on_main(github, repo: str, token: str, sha: str) -> list[tuple[str, st
             continue
         blob = github("GET", f"/repos/{repo}/contents/customers/{name}?ref={sha}", token)
         text = base64.b64decode(blob.get("content", "")).decode()
+        files.append((name[:-5], text))
         out += [(name[:-5], box) for box in arcforge_boxes(name[:-5], text)]
+    if inventory is not None and complete:
+        inventory.append(files)
     return out
 
 
@@ -313,10 +357,19 @@ def main(argv: list[str]) -> int:
         approved = rs.installed_source()
         approved.snapshot(sha)  # the pin selects installed code; never proves it
         data = rs.resolve(token_tool.github, repo, token, "main")
-        boxes = boxes_on_main(token_tool.github, repo, token, data)
+        inventory = []
+        boxes = boxes_on_main(token_tool.github, repo, token, data, inventory=inventory)
     except Exception as error:  # GitHub, the lock or no commit: try again next tick.
         say(f"refused: {type(error).__name__}: {error if isinstance(error, ValueError) else ''}; nothing ran")
         return 1
+    try:
+        if inventory:
+            publish_expected(inventory[0])
+        else:
+            say("box monitoring inventory empty or truncated; retaining the last snapshot")
+    except Exception as error:
+        # Never block a user change or log customer file contents.
+        say(f"box monitoring inventory not refreshed: {type(error).__name__}")
     pcg = load("platform_customer_gateway", GATEWAY_JOB)
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
     internal = internal_boxes(token_tool.github, repo, token, sha, pcg)

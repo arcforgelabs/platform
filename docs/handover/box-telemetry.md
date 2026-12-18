@@ -118,3 +118,14 @@ All six rule queries were run against the measured series in a local Prometheus.
 3. Check Grafana: `count by (box) ({collector="alloy-box"})` is 31 or less for each box.
 4. Set the "Work stuck" and "Memory pressure" limits again after one week of real data.
 
+
+## Long outages and inventory freshness
+
+The gateway user sync reads the current customer files every two minutes after its previous run completes. After a complete read it atomically replaces the local Alloy text file. The file contains one timestamp and one expected signal per opaque monitored box ID. It excludes deleted, archived and opted-out boxes. The user sync still runs when monitoring cannot publish. The existing ten-minute alarm stays in place.
+
+Before enabling the two fleet rules, verify the gateway collector, its sample budget, the inventory timestamp and the active box count. Allow two hours for historical samples. Use only a plan for the new fleet group. Never apply unrelated Grafana changes. The new rules use support email only.
+
+- **Box offline for a day.** The box is expected now and was expected between two and four hours ago. It has sent no status in 23 hours and 45 minutes. Confirm an outage using the console and lifecycle record before intervening. A recently restored box may already have earlier inventory samples. A box that never reported can also match.
+- **Box inventory stale.** The list is missing, dated in the future or at least 130 minutes old. Check the box users sync timer, its GitHub read and the gateway host scrape. The job may take up to two hours. The long-outage rule suppresses stale membership until a fresh read succeeds.
+
+A partial read, a truncated listing or more than 100 expected boxes leaves the previous file in place. Plan a separate collector before reaching the limit. Do not raise the host scrape limit as part of this rollout.
