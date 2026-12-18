@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ReefRpc } from '@/components/reef-rpc'
 import { SettingRow } from '../components/content-section'
 
 // Support access (lane #1534): a box Owner or Admin lets Arc Forge support
@@ -270,6 +271,7 @@ function AgentSupport({ box }: { box: ClawBackups }) {
         {end ? 'Change or end' : 'Allow'}
       </Button>
       <SupportDialog box={box} open={open} onOpenChange={setOpen} />
+      {box.claw === 'cw42km' && <ReefRpc />}
     </div>
   )
 }

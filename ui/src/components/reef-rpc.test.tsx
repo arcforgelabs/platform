@@ -1,0 +1,54 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, expect, it, vi } from 'vitest'
+import { render } from 'vitest-browser-react'
+import { ReefRpc } from './reef-rpc'
+
+afterEach(() => vi.unstubAllGlobals())
+const screen = (staff = false) =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ReefRpc staff={staff} />
+    </QueryClientProvider>
+  )
+it('opens and ends a separate grant without asking for SSH', async () => {
+  let version: string | null = null
+  let until: number | null = null
+  const writes: string[] = []
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
+    expect(path).toBe('/api/claws/cw42km/diagnostics')
+    if (options.method) {
+      writes.push(options.method)
+      expect(JSON.parse(String(options.body))).toEqual({ version })
+      version = 'new'
+      until = options.method === 'PUT' ? Date.now() + 900000 : null
+    }
+    return Response.json({ version, until, job: null })
+  })
+  const s = await screen()
+  await s.getByRole('button', { name: 'Allow for 15 minutes' }).click()
+  await s.getByRole('button', { name: 'End diagnostics' }).click()
+  await expect
+    .element(s.getByRole('button', { name: 'Allow for 15 minutes' }))
+    .toBeVisible()
+  expect(writes).toEqual(['PUT', 'DELETE'])
+})
+it('requests a fixed check and displays the filtered response', async () => {
+  let sent = false
+  vi.stubGlobal('fetch', async (path: string, opts: RequestInit) => {
+    expect(path).toBe('/api/staff/reef-diagnostics')
+    if (opts.method === 'POST') {
+      expect(JSON.parse(String(opts.body))).toEqual({ version: 'test' })
+      sent = true
+    }
+    return Response.json({
+      version: 'test',
+      until: Date.now() + 900000,
+      job: sent ? { state: 'connected', checkedAt: Date.now() } : null,
+    })
+  })
+  const s = await screen(true)
+  await s.getByRole('button', { name: 'Check channels' }).click()
+  await expect
+    .element(s.getByRole('status'))
+    .toHaveTextContent('Channels connected')
+})

@@ -2086,6 +2086,10 @@ def overlay_customers(code: str, data: str) -> None:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["reef-rpc", "cw42km", "main"] and os.geteuid() == 0:
+        import runpy
+        timer = runpy.run_path(f"{TOOLS}/libexec/platform-runner/platform-reef-diagnostics")
+        return timer["poll"](run_gateway)
     argv, data = split_data(argv)
     mode, client, sha, point = parse(argv)
     return run_gateway(mode, client, sha, point=point, data=data)
@@ -2134,11 +2138,11 @@ def start_provider_job(rs, sha, dest, tool):
 
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
-                point: str = "", data: str = "") -> int:
+                point: str = "", data: str = "", *, diagnostics=None) -> int:
     made, jobs = [], []
     result = None
     try:
-        result = _run_gateway(mode, client, sha, maintenance, team, made, point, data, jobs)
+        result = _run_gateway(mode, client, sha, maintenance, team, made, point, data, jobs, diagnostics)
         return result
     finally:
         for job in jobs:
@@ -2157,7 +2161,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
 
 
 def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "",
-                 data: str = "", jobs=None) -> int:
+                 data: str = "", jobs=None, diagnostics=None) -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
     # A team or maintenance host updates through its reviewed release pin, not this job.
     base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m not in DEVICE_JOBS
@@ -2165,6 +2169,11 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     # restore takes a backup key; the device modes take the id that parse() checked.
     archive_job = mode in ARCHIVE_MODES
+    # Only the fixed root timer supplies this callback. No operator sudo rule.
+    if diagnostics is not None:
+        if (mode, client, sha, maintenance, team, point, data) != ("reef-rpc", "cw42km", "main", False, False, "", ""):
+            raise SystemExit("invalid Reef request")
+        modes = (*modes, "reef-rpc")
     if archive_job and (maintenance or team or not data or not ARCHIVE_INPUTS[mode].fullmatch(point)):
         raise SystemExit("invalid archive Gateway deployment request")
     with_point = ("git-repair", "restore", "device-approve", "device-reject", "device-remove", *ARCHIVE_MODES)
@@ -2229,6 +2238,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         os.makedirs(target_work, mode=0o700, exist_ok=True)
         archive_hold = os.path.join(target_work, "archive-hold")
         if os.path.lexists(archive_hold):
+            if diagnostics is not None:
+                raise ValueError("Reef is held for archive")
             if os.path.islink(archive_hold) or not os.path.isfile(archive_hold):
                 raise ValueError("the archive hold is unsafe")
             with open(archive_hold) as stream:
@@ -2237,7 +2248,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     or mode not in READ_MODES and
                     (not archive_job or held_namespace != point.partition(":")[0])):
                 raise ValueError("the box is held for its confirmed archive operation")
-        if mode in READ_MODES:
+        if mode in READ_MODES or diagnostics is not None:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
             made.append((dest, False))
@@ -2311,6 +2322,15 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     if stream.read(12) != b"stage-only\n":
                         raise ValueError("invalid support host staging selection")
                 return stage_support_host(dest, env)
+        if diagnostics is not None:
+            if (account != "cw42km" or login != "arcforge" or repo != "arcforgelabs/platform"
+                    or os.path.realpath(approved.CURRENT) != TOOLS or approved.selected() != sha):
+                raise ValueError("Reef identity or installed source changed")
+            outputs = customer_outputs(dest, env, client)
+            built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
+            if built.get("account") != account:
+                raise ValueError("Reef owner not confirmed")
+            return diagnostics(dest, ssh_env(outputs, env), DEPLOY_KEY, PROXY)
         if groups_job:
             if account != "c235hc" or login != "arcforge":
                 raise ValueError("c235hc manifest does not match the reviewed owner")

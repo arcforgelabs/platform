@@ -29,6 +29,7 @@ export type RouteContext = {
   // The Arc Forge account ID (tofu/keycloak output internal_account_id).
   // Its members are staff; the staff roster owns its member list.
   staffAccount?: string
+  reefDiagnostics?: boolean
   // The Owner's box delete is open (tofu/console box_removals). Unset: the
   // delete routes answer 404 (routes/removals.ts).
   removalsOpen?: boolean

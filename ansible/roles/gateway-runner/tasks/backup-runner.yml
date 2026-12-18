@@ -42,3 +42,21 @@
     daemon_reload: "{{ platform_backup_runner_units is changed }}"
   # In check mode a new unit is not on disk yet, so systemd would not know it.
   when: not (ansible_check_mode and platform_backup_runner_units is changed)
+
+- name: Install the separate Reef diagnostics units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [platform-reef-diagnostics.service, platform-reef-diagnostics.timer]
+  register: reef_units
+
+- name: Run Reef diagnostics only after approved activation
+  ansible.builtin.systemd_service:
+    name: platform-reef-diagnostics.timer
+    enabled: "{{ platform_reef_diagnostics_enabled }}"
+    state: "{{ 'started' if platform_reef_diagnostics_enabled else 'stopped' }}"
+    daemon_reload: "{{ reef_units is changed }}"
+  when: not (ansible_check_mode and reef_units is changed)

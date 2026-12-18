@@ -203,7 +203,10 @@ function only(value: Record<string, unknown>, keys: string[]) {
 export async function handleRunner(
   request: Request,
   env: RunnerEnv,
-  deps: { verify?: typeof verifyService } = {}
+  deps: {
+    verify?: typeof verifyService
+    reef?: (db: ConsoleDb) => Promise<Response>
+  } = {}
 ): Promise<Response> {
   // Fail closed: no runner app, no token or no order table, no API.
   const db = consoleData(env)?.system()
@@ -222,6 +225,8 @@ export async function handleRunner(
   const url = new URL(request.url)
   const path = url.pathname
   try {
+    if (path === '/api/runner/reef-diagnostics' && deps.reef)
+      return await deps.reef(db)
     const staffBox = STAFF_BOX.exec(path)
     if (staffBox) {
       if (request.method !== 'POST')

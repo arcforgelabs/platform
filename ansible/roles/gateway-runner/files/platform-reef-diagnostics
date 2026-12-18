@@ -1,0 +1,109 @@
+#!/usr/bin/python3 -I
+"""One Reef diagnostic. No operator arguments or sudo entry."""
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import signal
+import time
+from dataclasses import asdict
+
+LIB = Path(__file__).resolve().parent
+ENDPOINT = "/api/runner/reef-diagnostics"
+
+
+def now():
+    return time.time_ns() // 1_000_000
+
+
+class Remote:
+    def __init__(self, client, gate):
+        self.client = client
+        self.gate = gate
+
+    def send(self, op, job=None, value=None):
+        body = {"op": op}
+        if job is not None:
+            body["job"] = asdict(job)
+        if value is not None:
+            body["value"] = value
+        def expired(*_):
+            raise TimeoutError("Console deadline")
+        limit = 5 if job is None else min(5, (job.expires_ms - now()) / 1000)
+        if limit <= 0:
+            raise TimeoutError("job expired")
+        previous = signal.signal(signal.SIGALRM, expired)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, limit)
+            return self.client.json("POST", ENDPOINT, body)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def claim(self, job):
+        return self.send("claim", job)["claimed"]
+
+    def current(self, job):
+        return self.gate["Access"](**self.send("current", job))
+
+    def record(self, job, outcome):
+        if self.send("record", job, outcome).get("ok") is not True:
+            raise ValueError("missing receipt")
+
+
+def diagnostic(job, remote, dest, env, key, proxy):
+    # Only the installed source supplies the program. No job text reaches SSH.
+    program = (Path(dest) / "ansible/roles/openclaw-gateway/files/support-diagnostics.py").read_bytes()
+    command = [
+        "/usr/bin/ssh", "-F", "/dev/null", "-T", "-i", key,
+        "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
+        "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none",
+        "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no", "-o", "ConnectTimeout=6",
+        "-o", proxy, "arcforge@cw42km-ssh.arcforge.space",
+        """sudo -n -H -u openclaw /usr/bin/env OPENCLAW_CLI_JSON='["bash","-lc","exec openclaw \\"$@\\"","openclaw"]' /usr/bin/python3 -I -""",
+    ]
+
+    def read():
+        deadline = time.monotonic() + min(24, (job.expires_ms - now()) / 1000)
+        if deadline <= time.monotonic():
+            raise ValueError("expired")
+        with subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as proc:
+            try:
+                payload = program
+                while True:
+                    try:
+                        output, _ = proc.communicate(payload, timeout=min(2, deadline - time.monotonic()))
+                        break
+                    except subprocess.TimeoutExpired:
+                        payload = None
+                        if (time.monotonic() + 5 >= deadline or
+                                not remote.gate["permitted"](job, remote.current(job), now())):
+                            raise ValueError("access ended")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        if proc.returncode or len(output) > 256:
+            raise ValueError("no diagnostic")
+        return json.loads(output)
+
+    result = remote.gate["run"](job, target_box="cw42km", console=remote, read_channels=read, clock_ms=now)
+    return 0 if remote.send("finish", job, result).get("ok") is True else 1
+
+
+def poll(run_gateway):
+    if os.geteuid() != 0:
+        return 1
+    backup = runpy.run_path(str(LIB / "platform-backup-runner"))
+    gate = runpy.run_path(str(LIB / "reef_diagnostics.py"))
+    with open(backup["RUNNER_API_TOKEN"]) as stream:
+        remote = Remote(backup["Console"](json.load(stream)), gate)
+    raw = remote.send("next")["job"]
+    if raw is None:
+        return 0
+    job = gate["Job"](**raw)
+    if job.box != "cw42km" or job.account != "cw42km" or job.action != gate["ACTION"]:
+        return 1
+    return run_gateway("reef-rpc", "cw42km", "main",
+                       diagnostics=lambda *args: diagnostic(job, remote, *args))

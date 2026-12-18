@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for a customer-approved Reef diagnostic
+After=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=65s
+ExecStart=/usr/local/sbin/platform-customer-gateway reef-rpc cw42km main
