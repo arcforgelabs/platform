@@ -670,6 +670,21 @@ ARCHIVE_MANIFEST_PREFIX_SHA256 = "bc8af9b4311d23b29a6a18c221f5063c7844d406ca08ea
 CONSOLE_0041_MIGRATOR_SHA256 = "9cc986441b9899ce040d60da3407507f55a1a6f834e556f4325dc31d501bfe7e"
 CONSOLE_0041_MANIFEST_SHA256 = "61e4a67d2a90461dd02aa1ec4c9f496e74758bf8c92cbea38c4332cfa68b164e"
 
+CONSOLE_0042_MIGRATOR_SHA256 = "a510e6721a545a203af56de2d396a978c35259ec8d9531ec9b09d0755199788a"
+CONSOLE_0042_MANIFEST_SHA256 = "6a83a2173137e9f29550468914c8322034d4ef890bab7de38ea946439d9f38b5"
+
+
+def verify_console_0042_migrator(dest):
+    root = Path(dest)
+    executor = root / "scripts/console/migrate.py"
+    manifest = root / "ui/worker/migrations/SHA256SUMS"
+    reef = root / "scripts/console/migrate-reef.py"
+    if (hashlib.sha256(reef.read_bytes()).hexdigest() != CONSOLE_0042_MIGRATOR_SHA256
+            or hashlib.sha256(executor.read_bytes()).hexdigest() != CONSOLE_0041_MIGRATOR_SHA256
+            or hashlib.sha256(manifest.read_bytes()).hexdigest() != CONSOLE_0042_MANIFEST_SHA256):
+        raise ValueError("Console 0042 requires the reviewed migrator and pinned manifest")
+
+
 def verify_console_0041_migrator(dest):
     root = Path(dest)
     executor = root / "scripts/console/migrate.py"
@@ -715,7 +730,8 @@ def main(argv, *, direct=None):
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
     if direct is not None:
-        if (direct.mode not in ("archive-migrate", "archive-migrate-reconcile", "console-d1-0041", "console-d1-0041-reconcile") or argv != ["migrate", direct.sha]
+        if (direct.mode not in ("archive-migrate", "archive-migrate-reconcile", "console-d1-0041", "console-d1-0041-reconcile",
+                                "console-d1-0042", "console-d1-0042-reconcile") or argv != ["migrate", direct.sha]
                 or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
             raise ValueError("direct approval is only for the selected Console migration")
     elif argv[0] == "migrate":
@@ -767,18 +783,24 @@ def main(argv, *, direct=None):
             rs.require_owner_go("platform-console", received)
         if direct is not None:
             archive = direct.mode.startswith("archive-migrate")
+            reef = direct.mode.startswith("console-d1-0042")
             if archive:
                 verify_archive_migrator(dest)
+                status, write = "--archive-status", "--archive-only"
+            elif reef:
+                verify_console_0042_migrator(dest)
+                status, write = "--reef-status", "--reef-only"
             else:
                 verify_console_0041_migrator(dest)
+                status, write = "--support-status", "--support-only"
             if direct.mode.endswith("-reconcile"):
-                result = run_migrations(rs, dest, locks, "--archive-status" if archive else "--support-status")
+                result = run_migrations(rs, dest, locks, status)
                 direct.finish_migration_reconciliation(attempt, result)
                 return 0
-            if not archive and run_migrations(rs, dest, locks, "--support-status") not in (0, 4):
+            if not archive and run_migrations(rs, dest, locks, status) not in ((4,) if reef else (0, 4)):
                 raise ValueError("the live D1 history could not be verified before approval")
             direct.authorize("arcforge-console-orders", sha)
-            result = run_migrations(rs, dest, locks, "--archive-only" if archive else "--support-only")
+            result = run_migrations(rs, dest, locks, write)
             direct.finish(result)
             return result
         context = rs.load("platform_job_context", rs.LIBEXEC + "/platform-job-context") if argv[0] in provider_modes else None
@@ -822,7 +844,8 @@ def dispatch(rs, argv, dest, locks, stamp, sha):
 
 
 def run_migrations(rs, dest, locks, *args):
-    argv = ["/usr/bin/python3", "-I", "scripts/console/migrate.py", *args]
+    script = "migrate-reef.py" if args in (("--reef-status",), ("--reef-only",)) else "migrate.py"
+    argv = ["/usr/bin/python3", "-I", "scripts/console/" + script, *args]
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU": PLATFORM_TOFU}
     return subprocess.run(argv, cwd=dest, env=env, pass_fds=locks).returncode
 

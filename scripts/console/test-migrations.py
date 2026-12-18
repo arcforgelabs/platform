@@ -28,6 +28,32 @@ class Migrations(unittest.TestCase):
             raise
         return [{"results": []}]
 
+    def test_reef_only_requires_0041_and_never_runs_later_sql(self):
+        spec = importlib.util.spec_from_file_location("reef", ROOT / "scripts/console/migrate-reef.py")
+        reef = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(reef)
+        entries = [entry for entry in self.entries if entry[0] <= "0042_reef_diagnostics.sql"]
+        m.apply(self.query, entries[:-2])
+        before = self.db.total_changes
+        with self.assertRaisesRegex(ValueError, "0041"):
+            reef.run(self.query, entries, False)
+        self.assertEqual(before, self.db.total_changes)
+        m.apply(self.query, entries[:-1])
+        with self.assertRaisesRegex(ValueError, "exact Reef"):
+            reef.run(self.query, entries + [("0043_future.sql", "SELECT 1")], False)
+        self.assertEqual(reef.run(self.query, entries, True), 4)
+        self.query("CREATE TABLE rpc_events (id TEXT);")
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            reef.run(self.query, entries, False)
+        self.query("DROP TABLE rpc_events;")
+        self.assertEqual(reef.run(self.query, entries, False), 0)
+        self.assertEqual(reef.run(self.query, entries, True), 0)
+        with self.assertRaisesRegex(ValueError, "already applied"):
+            reef.run(self.query, entries, False)
+        self.query("DROP INDEX rpc_jobs_pending;")
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            reef.run(self.query, entries, True)
+
     def test_every_migration_once_and_resume(self):
         m.apply(self.query, self.entries[:2])
         m.apply(self.query, self.entries)

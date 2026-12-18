@@ -167,6 +167,8 @@ MODES = {
     GRAFANA_RECONCILE: ("Read back Grafana key-date reminders", "2117 grafana-key-dates-reconcile"),
     "archive-migrate": ("Apply Console migration 0027 for Archive", "archive-migrate"),
     "archive-migrate-reconcile": ("Read back Console migration 0027", "archive-migrate-reconcile"),
+    "console-d1-0042": ("Apply only Console D1 migration 0042 for Reef diagnostics", "console-d1-0042"),
+    "console-d1-0042-reconcile": ("Read back Console D1 migration 0042", "console-d1-0042-reconcile"),
     "console-d1-0041": ("Apply Console D1 migrations through 0041", "console-d1-0041"),
     "console-d1-0041-reconcile": ("Read back Console D1 migrations through 0041", "console-d1-0041-reconcile"),
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
@@ -176,7 +178,7 @@ MODES = {
 
 
 def parse_request(argv):
-    if (len(argv) == 2 and (argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status") or SHA.fullmatch(argv[0]))
+    if (len(argv) == 2 and (argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status") or SHA.fullmatch(argv[0]))
             and JOURNAL.fullmatch(argv[1])):
         return argv[0], argv[1], None
     if (len(argv) == 3 and argv[0] in MODES and argv[0] != ROBOFORGE_RECOVERY
@@ -363,7 +365,7 @@ class Approval:
         self.argv = argv
         self.sha, self.journal, self.recovery_of = parse_request(argv)
         self.mode = argv[0] if argv[0] in MODES else None
-        self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041")) else ACCOUNT
+        self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
@@ -436,7 +438,7 @@ class Approval:
         self.ledger = journals, entries
 
     def authorize(self, target, sha):
-        expected = ARCHIVE_TARGET if self.mode in ("archive-migrate", "console-d1-0041") else TARGET
+        expected = ARCHIVE_TARGET if self.mode in ("archive-migrate", "console-d1-0041", "console-d1-0042") else TARGET
         if self.mode in SURE_MODES:
             expected = SURE_TARGET
         if target != expected or sha != self.sha or self.approved is not None or self.ledger is None:
@@ -495,7 +497,7 @@ class Approval:
         self.approved = (journals, who)
 
     def migration_reconciliation(self):
-        if self.mode not in ("archive-migrate-reconcile", "console-d1-0041-reconcile"):
+        if self.mode not in ("archive-migrate-reconcile", "console-d1-0041-reconcile", "console-d1-0042-reconcile"):
             raise ValueError("direct request differs from the selected operation")
         journals = self.journal_owner()
         entries = journals.journal_entries(ARCHIVE_ACCOUNT, strict=True)
@@ -779,7 +781,7 @@ def main(argv):
     role = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(role)
     approval = Approval(role, trusted_file, shelf, argv)
-    if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status"):
+    if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status"):
         return approval.status()
     approval.prepare()
     if argv[0] in (REEF_WRITE, REEF_CHECK):

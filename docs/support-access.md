@@ -50,7 +50,7 @@ the wrong account or box. Use a separate test fixture. Leave Arc unchanged.
 ### Trial steps for #2128
 
 1. Record the reviewed main commit and installed gateway source. Check the
-   Console database in use. Apply migration 0042 on D1 or 18 on PostgreSQL
+   Console database in use. Apply [0042 on D1](gateway-access.md#reef-console-d1-update-0042) or 18 on PostgreSQL
    through the normal migration job. Confirm the three rpc tables before
    enabling the Worker. Install the reviewed bundle with diagnostics off.
 2. Review the gateway role plan for that same source. Stop on unrelated

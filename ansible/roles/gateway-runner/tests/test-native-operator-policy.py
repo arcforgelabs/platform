@@ -96,6 +96,11 @@ class RehearsalPolicy(unittest.TestCase):
             f"{command} ^console-d1-0041-status {journal}",
             sudo.splitlines(),
         )
+        self.assertIn(
+            f"samuel ALL=(root) NOPASSWD: {command} ^console-d1-0042(-reconcile)? [0-9a-f]{{40}} {journal}, "
+            f"{command} ^console-d1-0042-status {journal}",
+            sudo.splitlines(),
+        )
 
     def test_rehearsal_sudo_requires_its_own_opt_in_on_the_production_gateway(self):
         template = environment().get_template("sudoers-operators.j2")
@@ -151,6 +156,7 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
                 self.assertEqual(route + " ^console-d1-0041(-reconcile)? " in sudo, offered)
+                self.assertEqual(route + " ^console-d1-0042(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^reef-support-approval-check " in sudo, offered)
                 self.assertNotIn(route + " ^reef-support-apply ", sudo)
                 opted_in = template.render(ansible_managed="fixture", platform_operators=[operator],

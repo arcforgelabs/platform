@@ -91,6 +91,25 @@ If the outcome is uncertain, use
 Reconciliation reads the migration history and records whether the complete
 prefix is present or a fresh approval is needed for the remaining migrations.
 
+### Reef Console D1 update 0042
+
+Install the reviewed gateway role and check the installed source and receipt.
+This separate command is available only to the named hardware operator.
+It checks the exact migrator, SQL manifest, CI and live history before
+asking for approval. If 0041 is missing, stop. The 0042 job cannot fill
+gaps, replay a completed change or run a later migration.
+
+From the pinned gateway session run
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0042 <active-reviewed-main-SHA> <journal>`.
+Check that the prompt says only 0042 for Reef diagnostics, the database is
+`arcforge-console-orders`, and the commit and journal match. Follow the
+Staff link and touch the YubiKey when asked. Check
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0042-status <journal>`.
+If the outcome is uncertain, use
+`sudo -n /usr/local/sbin/platform-role-direct console-d1-0042-reconcile <attempted-SHA> <journal>`
+to read back the result before considering a new attempt. This step leaves
+the diagnostics timer and customer feature off.
+
 ### Archive job status
 
 For an interrupted production Archive, copy the request marker
