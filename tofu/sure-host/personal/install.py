@@ -35,7 +35,7 @@ def upgrade_filter(project, unit, contents, replacement):
     previous = pending.read_bytes() if pending.exists() else current
     if (pending.is_symlink() or path.is_symlink() or unit.is_symlink() or unit.read_text() != contents or
             current not in (previous, replacement.encode()) or hashlib.sha256(previous).hexdigest() !=
-             "267928d012e362c30f4a90db916d17088708e547e90d512222fc02c7a56e7981"):
+             "baa0d135bba5e0c586459aa0885e63c6cea477618cb4d37e70c92ddeac68fae5"):
         raise RuntimeError()
     run("/usr/bin/systemctl", "is-active", "--quiet", unit.name)
     if not pending.exists() and not healthy(3001):

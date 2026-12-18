@@ -26,7 +26,7 @@ module PersonalRedbarkBoundary
     # Stop before pruning when either institution is missing.
     raise Denied unless selected.map { |r| bank_name(r) }.uniq.sort == BANKS.sort
 
-    pin_accounts(selected)
+    selected = household_accounts(selected, connections)
     @personal_pairs = selected.to_h { |r| [r[:id].to_s, r[:connectionId].to_s] }
     selected
   end
@@ -50,10 +50,58 @@ module PersonalRedbarkBoundary
 
   private
 
-  def pin_accounts(rows)
+  def household_accounts(rows, connections)
+    base = Rails.root.join("storage", ".personal-redbark.sha256")
+    expanded = Rails.root.join("storage", ".personal-redbark-household.sha256")
+    if connections.size == 2
+      raise Denied if expanded.exist?
+
+      pin_accounts(rows, base)
+      return rows
+    end
+
+    # Identify the original feed by its existing pin, never by ordering or suffix.
+    raise Denied unless base.file?
+
+    expected = base.read
+    groups = rows.select { |r| bank_name(r) == "ing australia" }.group_by { |r| r[:connectionId].to_s }
+    raise Denied unless groups.size == 2
+
+    extra_ids = groups.keys.select do |id|
+      fingerprint(rows.reject { |r| r[:connectionId].to_s == id }) == expected
+    end
+    raise Denied unless extra_ids.one?
+
+    extra = groups.delete(extra_ids.first)
+    original = groups.values.first
+    savings, copies = extra.partition { |r| product(r) == "savings maximiser" }
+    raise Denied unless original.size == 2 && copies.size == 2 && savings.one? && rows.size == 8
+    raise Denied unless (original + copies).all? { |r| product(r) == "orange everyday" }
+
+    endings = original.map { |r| ending(r) }
+    raise Denied unless endings.uniq.size == 2 && copies.map { |r| ending(r) }.sort == endings.sort
+    raise Denied if endings.include?(ending(savings.first))
+
+    selected = (rows - extra) + savings
+    pin_accounts(selected, expanded)
+    selected
+  end
+
+  def product(row)
+    row[:name].to_s.strip.downcase.delete_prefix("ing australia ")
+  end
+
+  def ending(row)
+    row[:accountNumber].to_s.strip[/[0-9]{4}\z/] || raise(Denied)
+  end
+
+  def fingerprint(rows)
     identities = rows.map { |r| [bank_name(r), r[:connectionId].to_s, r[:id].to_s] }.sort
-    fingerprint = Digest::SHA256.hexdigest(JSON.generate(identities))
-    path = Rails.root.join("storage", ".personal-redbark.sha256")
+    Digest::SHA256.hexdigest(JSON.generate(identities))
+  end
+
+  def pin_accounts(rows, path)
+    fingerprint = fingerprint(rows)
     begin
       File.open(path, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |file|
         file.write(fingerprint)
@@ -75,7 +123,8 @@ module PersonalRedbarkBoundary
       raise Denied unless rows.map { |r| r[:id].to_s }.uniq.size == rows.size
 
       approved = rows.select { |r| BANKS.include?(bank_name(r)) }
-      raise Denied unless approved.map { |r| bank_name(r) }.sort == BANKS.sort
+      counts = approved.map { |r| bank_name(r) }.tally
+      raise Denied unless counts["ubank"] == 1 && [1, 2].include?(counts["ing australia"])
       raise Denied if approved.any? { |r| r[:id].to_s.empty? }
 
       approved.to_h { |r| [r[:id].to_s, r] }

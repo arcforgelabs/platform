@@ -59,9 +59,7 @@ class TestInstall(unittest.TestCase):
                 self.assertEqual(env.read_text(), saved)
                 boundary = env.parent / "redbark_boundary.rb"
                 updated = boundary.read_text()
-                old = updated.replace("name = row[:institutionName].to_s.strip.downcase\n"
-                                      '    name == "ing bank (australia) ltd" ? "ing australia" : name',
-                                      "row[:institutionName].to_s.strip.downcase")
+                old = (ROOT / "fixtures/previous_boundary.rb.txt").read_text()
                 boundary.write_text("unrecognised")
                 with self.assertRaises(RuntimeError):
                     invoke()
