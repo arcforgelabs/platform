@@ -65,11 +65,14 @@ It checks the business owner, available memory, disk and business health
 before startup. The four container caps total 1280 MiB. Allow additional
 host overhead and monitor large imports. Keep AI and demo data off.
 
-Review the sure-host plan for just the personal Access application, proxied
-DNS record and one existing tunnel configuration update. Stop on any VM
-replacement or business policy change. Apply the edge last. Check that
-personal-money.arcforge.au requires the owner even for MCP paths and the
-existing business MCP still challenges anonymous callers.
+For an existing personal installation, run the attended personal activation
+to update only the recognised Redbark initializer. The helper recreates the
+personal web and worker containers, retaining storage and database, and
+restores the old filter on a failed health check. Review the edge plan for
+one new personal MCP application and one tunnel change. First installs also
+need personal browser Access and DNS. Stop on any VM or business policy change.
+Repeat the MCP checks above for each hostname, including browser protection
+of authorisation. Use separate Codex registrations and verify account isolation.
 
 Verify personal login and a new empty household before placing the separate
 read-only Redbark key in personal settings. The key can list all banks.

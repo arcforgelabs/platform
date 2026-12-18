@@ -15,12 +15,13 @@ end
 
 class Provider
   class Redbark
-    attr_accessor :mix, :missing, :conflict, :duplicate, :new_account
+    attr_accessor :mix, :missing, :conflict, :duplicate, :new_account, :ing_name
 
     def list_connections
       rows = ["ubank", "ING Australia", "NAB", "Wise", "Unknown"].map.with_index do |bank, id|
         { id: "bank-#{id}", institutionName: bank }
       end
+      rows[1][:institutionName] = ing_name if ing_name
       rows << rows.first if duplicate
       rows
     end
@@ -52,6 +53,12 @@ end
 client = Provider::Redbark.new
 abort unless client.list_accounts.map { |r| r[:id] } == ["0", "1"]
 abort unless client.list_connections.map { |r| r[:id] } == ["bank-0", "bank-1"]
+alias_client = Provider::Redbark.new
+alias_client.ing_name = "ING BANK (Australia) Ltd"
+abort unless alias_client.list_accounts.map { |r| r[:id] } == ["0", "1"]
+unknown = Provider::Redbark.new
+unknown.ing_name = "ING BANK (Australia) Ltd Other"
+denied { unknown.list_accounts }
 [:duplicate, :missing, :conflict, :new_account].each do |fault|
   broken = Provider::Redbark.new
   broken.public_send("#{fault}=", true)

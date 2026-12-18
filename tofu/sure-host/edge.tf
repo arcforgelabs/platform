@@ -84,6 +84,21 @@ resource "cloudflare_zero_trust_access_application" "mcp_client" {
   ]
 }
 
+resource "cloudflare_zero_trust_access_application" "personal_mcp" {
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "Sure personal MCP protocol"
+  destinations = [for path in local.mcp_client_paths : {
+    type = "public"
+    uri  = "personal-money.arcforge.au${path}"
+  }]
+
+  app_launcher_visible = false
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.mcp_client.id, precedence = 1 },
+  ]
+}
+
 # A rebuild (local.build in main.tf) makes a new join key, and with it a new
 # tunnel: the old tunnel token stops working with the old box.
 resource "cloudflare_zero_trust_tunnel_cloudflared" "sure" {
@@ -121,6 +136,11 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "sure" {
       },
       {
         hostname = "personal-money.arcforge.au"
+        path     = "^(${join("|", [for path in local.mcp_client_paths : replace(path, ".", "[.]")])})$"
+        service  = "http://127.0.0.1:3001"
+      },
+      {
+        hostname = "personal-money.arcforge.au"
         service  = "http://127.0.0.1:3001"
         # The browser and all other paths still require the owner-only Access JWT.
         origin_request = {
@@ -136,7 +156,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "sure" {
     ]
   }
 
-  depends_on = [cloudflare_zero_trust_access_application.mcp_client]
+  depends_on = [cloudflare_zero_trust_access_application.mcp_client, cloudflare_zero_trust_access_application.personal_mcp]
 }
 
 # Waits for the Access app and the ingress rule: the address never resolves
