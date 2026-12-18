@@ -26,12 +26,40 @@ on:
 permissions: {}
 
 jobs:
-  writer:
-    # Remove the source hold only in the reviewed PR that installs the
-    # per-run Staff-approved credential issuer and verifies its live controls.
+  release:
     if: >-
-      false && github.repository == 'arcforgelabs/platform' &&
+      github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      github.event_name == 'workflow_dispatch' &&
+      vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'
+    outputs:
+      issuer: ${{ steps.approved.outputs.issuer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require reviewed release for this exact plan
+        id: approved
+        env:
+          GRANT: ${{ inputs.grant }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          OPERATION: ${{ inputs.operation }}
+          COMPUTE: ${{ inputs.compute }}
+        run: python3 -I -B scripts/runner-canary/writer_release.py
+  writer:
+    needs: release
+    # Only a reviewed change after live per-run Staff issuer verification
+    # can pin the qualification receipt. No repository variable unlocks it.
+    if: >-
+      needs.release.result == 'success' &&
+      needs.release.outputs.issuer != '' &&
+      github.repository == 'arcforgelabs/platform' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      github.event_name == 'workflow_dispatch' &&
       vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'
     environment: runner-canary-writer-production
     runs-on: ${{ inputs.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
@@ -44,6 +72,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require reviewed release for this exact plan
+        env:
+          GRANT: ${{ inputs.grant }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          OPERATION: ${{ inputs.operation }}
+          COMPUTE: ${{ inputs.compute }}
+        run: python3 -I -B scripts/runner-canary/writer_release.py
       - name: Check the protected writer configuration
         env:
           CLIENT_ID: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID }}
