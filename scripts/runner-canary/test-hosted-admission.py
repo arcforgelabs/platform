@@ -96,6 +96,42 @@ class Check(unittest.TestCase):
             native.update(wait_for_approval=wait, make_api=Mock(), authorize_staff=Mock())
             api = native["make_api"].return_value
 
+            from writer_permissions import preview
+            permissions = preview(dispatch, fixture.get)
+            role_path, role = next(iter(permissions["job_role"].items()))
+            reads = []
+
+            def metadata(method, path, token, *args):
+                if token != "inspector":
+                    return api.return_value
+                self.assertEqual(method, "GET")
+                reads.append(path)
+                if path == role_path:
+                    data = dict(
+                        role, allowed_redirect_uris=None, bound_claims_type="string", callback_mode="client",
+                        claim_mappings=None, clock_skew_leeway=0, expiration_leeway=0, groups_claim="",
+                        max_age=0, not_before_leeway=0, oauth2_metadata=None, oidc_disable_confirmation=False,
+                        oidc_scopes=None, token_bound_cidrs=[], token_max_ttl=0, token_num_uses=0,
+                        token_period=0, token_policies_template_claims=False, token_strictly_bind_ip=False,
+                        user_claim_json_pointer=False, verbose_oidc_logging=False,
+                    )
+                    if fault == "ttl":
+                        data["token_explicit_max_ttl"] = 120
+                    if fault == "late" and len(reads) == 9:
+                        data["bound_subject"] = "another-job"
+                    return {"data": data}
+                name = path.removeprefix("sys/policies/acl/")
+                text = permissions["policies"][name]
+                if fault == "acl" and len(reads) == 6:
+                    text += "# changed"
+                return {"data": dict(
+                    name=name, policy=text, version=1, cas_required=False,
+                    allow_slashes_in_identity_templates=False, allow_wildcards_in_identity_templates=False,
+                    modified="2026-12-18T11:00:00Z",
+                )}
+
+            api.side_effect = metadata
+
             def verify(bao, run, expected):
                 api.return_value = {
                     "data": {"metadata": {"version": 1}, "data": {} if fault == "verifier" else expected}
@@ -152,10 +188,16 @@ class Check(unittest.TestCase):
                         verify,
                         bundle,
                         "publisher",
+                        inspector="publisher" if fault == "shared" else "inspector",
                         clock=lambda: 1000,
                     )
 
-                if fault == "sql":
+                if fault == "late":
+                    with self.assertRaises(Refused):
+                        run()
+                    db.assert_called_once()
+                    self.assertFalse(any(c.args[0] == "POST" for c in api.call_args_list))
+                elif fault == "sql":
                     db.return_value = False
                     with self.assertRaises(Refused):
                         run()
@@ -165,11 +207,14 @@ class Check(unittest.TestCase):
                     with self.assertRaises(Refused):
                         run()
                     db.assert_not_called()
+                    if fault in ("ttl", "shared"):
+                        native["authorize_staff"].assert_not_called()
                 else:
                     self.assertEqual(run(), (Path(td) / "staff-approval.json").read_bytes())
                     with self.assertRaises(Refused):
                         run()
                     db.assert_called_once()
+                    self.assertEqual(len(reads), 12)
                     self.assertEqual(
                         api.call_args.args[:3],
                         ("POST", "runner-canary/data/github-writes/create/58103", "publisher"),
@@ -177,7 +222,7 @@ class Check(unittest.TestCase):
                     self.assertEqual(api.call_args.args[3]["options"], {"cas": 0})
 
     def test_workstation(self):
-        for fault in (None, "proof", "cancel", "file", "sql", "verifier", "bundle"):
+        for fault in (None, "proof", "cancel", "file", "sql", "verifier", "bundle", "ttl", "shared", "acl", "late"):
             with self.subTest(fault=fault):
                 self.exercise(fault)
 
