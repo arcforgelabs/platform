@@ -67,3 +67,22 @@ run "box_stats_rules_email_only_and_name_the_box" {
     error_message = "Each box rule names the box id."
   }
 }
+
+run "fleet_uses_status_inventory_without_archived_or_opted_out_boxes" {
+  command = plan
+
+  assert {
+    condition     = local.expected_boxes == tolist(["cstat1"]) && strcontains(local.missing_now, "or on (box)") && strcontains(local.missing_now, "cstat1")
+    error_message = "Keep the expected box even without a day of samples."
+  }
+
+  assert {
+    condition = (
+      length(jsondecode(grafana_dashboard.fleet.config_json).panels) == 9 &&
+      jsondecode(grafana_dashboard.fleet.config_json).panels[8].targets[0].expr == local.missing_now &&
+      !strcontains(grafana_dashboard.fleet.config_json, "bquiet") &&
+      !strcontains(grafana_dashboard.fleet.config_json, "barch1")
+    )
+    error_message = "The fleet snapshot must leave out archived and opted-out inventory entries."
+  }
+}
