@@ -24,7 +24,9 @@ locals {
   # The users job can take two hours. Allow ten minutes for its next tick.
   inventory_source = "host=\"prod-forge-gateway\",job=\"integrations/unix\""
   inventory_age    = "time() - max(arcforge_box_inventory_timestamp_seconds{${local.inventory_source}})"
-  expected_metric  = "arcforge_box_expected{${local.inventory_source}}"
+  # Ultra was deleted before the inventory was reconciled (#2222).
+  # Remove this exception before reusing the ID or restoring the VPS.
+  expected_metric = "arcforge_box_expected{${local.inventory_source},box!=\"c235hc\"}"
   # Require membership now and before the two-hour provisioning grace period.
   expected_live = "(max by (box) (${local.expected_metric} == 1) and on (box) present_over_time(${local.expected_metric}[2h] offset 2h) and on () ((${local.inventory_age}) >= 0 and (${local.inventory_age}) < 7800))"
   fleet_rules = {
