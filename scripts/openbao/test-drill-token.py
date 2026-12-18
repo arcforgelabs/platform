@@ -108,6 +108,16 @@ esac
 set -eu
 expected_addr="§{BAO_ADDR:-}"
 export BAO_ADDR="§REAL_API"
+if [[ "§*" = 'list -format=json auth/token/accessors' ]]; then
+  case "§{BAD_INVENTORY:-}" in
+    unavailable) exit 1 ;;
+    wrong) echo '["unrelated"]'; exit 0 ;;
+    malformed) echo 'not-json'; exit 0 ;;
+    after)
+      if [[ -f "§FIXTURE/list-seen" ]]; then exit 1; fi
+      touch "§FIXTURE/list-seen" ;;
+  esac
+fi
 if [[ "§{1:-} §{2:-}" = 'token create' ]]; then
   receipt="§("§REAL_BAO" "§@")"
   printf '%s' "§receipt" > "§FIXTURE/issued.json"
@@ -173,10 +183,24 @@ printf '%s' "§input" | "§REAL_SOPS" --age "§RECIPIENT" "§@"
                 assert operation('mint').returncode != 0, 'Duplicate orphan mint succeeded'
                 assert token_valid(payload['token']), 'Duplicate refusal revoked the existing drill token'
                 credential.write_text(ciphertext)
+                for bad in ('unavailable', 'wrong', 'malformed'):
+                    assert operation('revoke', {'BAD_INVENTORY':bad}).returncode != 0
+                    assert token_valid(payload['token']), 'Unverified inventory allowed a revoke'
+                    assert not token_valid((work/'recovered.token').read_text())
                 assert operation('revoke').returncode == 0, 'Fixed revoke failed'
                 assert not token_valid(payload['token']), 'Drill token remains valid after exact revoke'
+                absent = operation('revoke')
+                assert absent.returncode == 0 and 'already absent' in absent.stdout + absent.stderr
+                assert not token_valid((work/'recovered.token').read_text())
                 assert token_valid(canary['client_token']), 'Exact revoke affected the main canary'
                 print('PASS: exact-accessor revoke rejects drill token and preserves main canary')
+                credential.unlink()
+                assert operation('mint').returncode == 0
+                uncertain = operation('revoke', {'BAD_INVENTORY':'after'})
+                assert uncertain.returncode != 0 and 'cleanup receipt incomplete' in uncertain.stdout + uncertain.stderr
+                assert not token_valid((work/'recovered.token').read_text())
+                assert operation('revoke').returncode == 0
+                print('PASS: post-revoke inventory failure requires separate reconciliation')
                 # A file that names the main token must not authorize its revocation.
                 ciphertext = checked([SOPS, '--encrypt', '--age', recipient, '--input-type', 'json',
                     '--output-type', 'json', '--filename-override', str(credential), '/dev/stdin'],

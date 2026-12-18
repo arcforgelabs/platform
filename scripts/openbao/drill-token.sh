@@ -31,6 +31,22 @@ drill_token_preflight() {
   fi
 }
 
+# Never infer expiry from a denied lookup. Require a successful inventory
+# containing this ceremony's own root accessor. Only return a fixed verdict.
+drill_token_inventory() {
+  local own inventory
+  own="$(bao token lookup -format=json 2>/dev/null |
+    jq -er '.data | select(.policies == ["root"]) | .accessor | strings')" || return 1
+  [[ "$own" =~ ^[A-Za-z0-9_-]{8,128}$ && "$own" != "$drill_accessor" ]] || return 1
+  inventory="$(bao list -format=json auth/token/accessors 2>/dev/null)" || return 1
+  printf '%s\n' "$own" "$drill_accessor" "$inventory" | jq -erR '
+    . as $own | input as $target | [inputs] | join("\n") | fromjson |
+    if type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9_-]{8,128}$"))
+       and length == (unique | length) and index($own) != null then
+      if index($target) == null then "absent" else "present" end
+    else error("unverified inventory") end' 2>/dev/null
+}
+
 drill_token_change() {
   local receipt token accessor accessors
   if [ "$mode" = mint ]; then
@@ -59,6 +75,13 @@ drill_token_change() {
     unset receipt token
     drill_token_publish
   else
+    local verdict
+    verdict="$(drill_token_inventory)" || die "cannot verify token inventory; no revocation attempted"
+    if [ "$verdict" = absent ]; then
+      say "exact drill accessor already absent from verified unseal inventory; no revocation needed"
+      return 0
+    fi
+    [ "$verdict" = present ] || die "ambiguous drill inventory; no revocation attempted"
     receipt="$(bao token lookup -accessor -format=json "$drill_accessor" 2>/dev/null)" ||
       die "cannot identify this drill token; no revocation attempted"
     jq -e '.data | .display_name == "token-openbao-restore-drill" and .orphan == true and
@@ -66,9 +89,8 @@ drill_token_change() {
       die "accessor does not identify a drill token; no revocation attempted"
     unset receipt
     bao token revoke -accessor "$drill_accessor" >/dev/null 2>&1 || die "exact drill revocation failed"
-    if bao token lookup -accessor "$drill_accessor" >/dev/null 2>&1; then die "drill accessor still valid"; fi
-    bao token lookup -format=json 2>/dev/null | jq -e '.data.policies == ["root"]' >/dev/null ||
-      die "cannot verify the server after revocation; cleanup receipt incomplete"
+    verdict="$(drill_token_inventory)" || die "cannot verify inventory after revocation; cleanup receipt incomplete"
+    [ "$verdict" = absent ] || die "drill accessor still listed; cleanup receipt incomplete"
     say "exact drill accessor revoked; unseal API remains available"
   fi
 }
