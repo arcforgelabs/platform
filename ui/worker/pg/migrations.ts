@@ -331,4 +331,26 @@ UPDATE support_tickets
    AND support_tickets.source = 'console';
 `,
   },
+  {
+    version: 18,
+    d1: ['0042'],
+    sql: `
+CREATE TABLE order_agent_setup (
+  order_id TEXT PRIMARY KEY REFERENCES checkout_orders (id),
+  profile TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK (state IN ('pending', 'review', 'approved', 'applying', 'installed', 'complete', 'blocked')),
+  review_id TEXT,
+  review TEXT,
+  agent_id TEXT,
+  wanted_version BIGINT,
+  issue TEXT,
+  updated_at BIGINT NOT NULL
+);
+ALTER TABLE order_agent_setup ENABLE ROW LEVEL SECURITY;
+ALTER TABLE order_agent_setup FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON order_agent_setup USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON order_agent_setup TO console_system;
+`,
+  },
 ]

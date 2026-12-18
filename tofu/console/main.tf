@@ -176,6 +176,10 @@ resource "cloudflare_workers_script" "console" {
   # The bundle imports node:buffer and node:stream (postgres.js,
   # ui/worker/pg/hyperdrive.ts); without this the upload is refused.
   compatibility_flags = ["nodejs_compat"]
+  migrations = local.connector_push ? {
+    new_sqlite_classes = ["ConnectorUpdates"]
+    new_tag            = "connector-push-v1"
+  } : null
 
   assets = {
     directory = "${each.value}/dist"
@@ -196,7 +200,7 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.chatwoot_bridge_bindings, local.chatwoot_bridge_destination_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings, local.self_hosted_bindings)
+  ], local.account_bindings, local.runner_bindings, local.connector_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.chatwoot_bridge_bindings, local.chatwoot_bridge_destination_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings, local.self_hosted_bindings)
 }
 
 # Error reports: the page and the Worker send errors to Sentry through the

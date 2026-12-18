@@ -60,6 +60,47 @@ const input = (accountId: string | null = null) => ({
   requestId: crypto.randomUUID(),
 })
 const rejectStatus = (status: number) => expect.objectContaining({ status })
+
+it('commits the profile with the purchase intent and keeps the runner input generic', async () => {
+  const profile = {
+    template: { ref: '@openclaw/api-integration-engineer', version: '0.1.5' },
+    fields: { 'agent.name': 'Helper', 'agent.voice': 'marin' as const },
+  }
+  const order = { ...input('c7k2mq'), profile }
+  await expect(createAccountOrder(env(), order)).rejects.toEqual(
+    rejectStatus(503)
+  )
+  const enabled = {
+    ...env(),
+    ORDER_AGENT_SETUP_ENABLED: 'true',
+    CONNECTOR_ACCESS_AUD: 'synthetic',
+  }
+  const [first, again] = await Promise.all([
+    createAccountOrder(enabled, order),
+    createAccountOrder(enabled, order),
+  ])
+  expect(first).toEqual(again)
+  const saved = await db
+    .prepare(
+      `
+    SELECT o.agent_name, s.profile FROM checkout_orders o
+    JOIN order_agent_setup s ON s.order_id = o.id WHERE o.id = ?
+  `
+    )
+    .bind(first.order_id)
+    .first<{ agent_name: string; profile: string }>()
+  expect(saved?.agent_name).toBe('OpenClaw')
+  expect(JSON.parse(saved!.profile)).toEqual(profile)
+  await expect(
+    createAccountOrder(enabled, {
+      ...order,
+      profile: {
+        ...profile,
+        fields: { ...profile.fields, 'agent.voice': 'cedar' },
+      },
+    })
+  ).rejects.toEqual(rejectStatus(409))
+})
 beforeAll(async () => {
   mf = new Miniflare(
     convertV4MiniflareOptions({

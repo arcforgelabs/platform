@@ -954,6 +954,9 @@ def check_merge(changed: list, path: str, blob: bytes, rendered: str) -> None:
 def changes(plan: dict) -> list:
     return [c for c in plan.get("resource_changes", []) if c["change"]["actions"] not in (["no-op"], ["read"])]
 
+def connector_address(box: str) -> str:
+    return f'cloudflare_zero_trust_access_service_token.connector["{box}"]'
+
 
 def check_customers_plan(plan: dict, box: str, build: str = STANDARD) -> list:
     """The addresses a one-box plan creates, or Refused.
@@ -972,7 +975,13 @@ def check_customers_plan(plan: dict, box: str, build: str = STANDARD) -> list:
     made, other = [], []
     for c in changes(plan):
         address, actions = c["address"], c["change"]["actions"]
-        if address.startswith(prefix) and actions == ["create"] and c.get("type") in types:
+        if (address == connector_address(box) and actions == ["create"]
+                and c.get("type") == "cloudflare_zero_trust_access_service_token"):
+            client = c["change"].get("after") or {}
+            if client.get("name") != f"Arc Forge console connector ({box})" or client.get("duration") != "2160h":
+                raise Refused("the new connector token has the wrong name or lifetime")
+            made.append(address)
+        elif address.startswith(prefix) and actions == ["create"] and c.get("type") in types:
             made.append(address)
         else:
             other.append((address, actions))
@@ -1170,6 +1179,20 @@ class RunnerAPI:
         if not isinstance(row, dict):
             raise Refused("the runner API did not give the order")
         return row
+
+    def enroll_connector(self, order_id: str, box: str, client_id: str) -> None:
+        if (not UUID.fullmatch(order_id) or not BOX_ID.fullmatch(box)
+                or not isinstance(client_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{8,128}\.access", client_id)):
+            raise Refused("invalid connector binding")
+        try:
+            answer = self.call("POST", f"{self.base}/api/runner/orders/{order_id}/connector", self.headers,
+                               {"box_id": box, "client_id": client_id})
+        except HTTPError as error:
+            if error.status == 503:
+                raise Wait("the console box listing or enrollment is still getting ready") from None
+            raise
+        if answer != {"enrolled": True}:
+            raise Refused("the console did not confirm the connector binding")
 
     def report_staff_box(self, request_id, account, recipient, name, box, status):
         if not UUID.fullmatch(request_id):
@@ -2163,6 +2186,14 @@ def build_box(state: dict, deps: dict) -> dict:
             backup_key()
         if 8 not in done:
             begin(8)
+            if connector_address(box) in (state.get("customers_plan") or []):
+                # Read only the public ID from the box's own reviewed state.
+                # The host role independently reads the paired private value.
+                try:
+                    client = json.loads(deps["tofu"](dest, box_state(box), "output", "-json", "connector_client_id", out=True))
+                except (ValueError, TypeError):
+                    raise Refused("the box connector ID is not available") from None
+                api.enroll_connector(oid, box, client)
             # The box's router policy, budget and key before its role run
             # (platform-clawrouter ensure-box). Off until its own activation.
             note = deps["router"](box, account, order["sku"], dest) if "router" in deps else None
@@ -2655,7 +2686,9 @@ def check_removal_plan(plan: dict, box: str, build: str) -> list:
     gone, other = [], []
     for c in changes(plan):
         address, actions = c["address"], c["change"]["actions"]
-        if address.startswith(prefix) and actions == ["delete"] and c.get("type") != BUCKET:
+        if address == connector_address(box) and actions == ["delete"] and c.get("type") == "cloudflare_zero_trust_access_service_token":
+            gone.append(address)
+        elif address.startswith(prefix) and actions == ["delete"] and c.get("type") != BUCKET:
             gone.append(address)
         else:
             other.append((address, actions))

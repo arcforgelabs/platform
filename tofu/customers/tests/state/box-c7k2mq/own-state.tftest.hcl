@@ -95,3 +95,18 @@ run "retired_bucket_stays_out_of_this_box" {
     error_message = "This box must not manage the retained c0test bucket."
   }
 }
+
+run "managed_enrollment_only_mints_this_paid_box_token" {
+  command = plan
+  variables {
+    managed_connector_enrollment = true
+  }
+  assert {
+    condition     = keys(cloudflare_zero_trust_access_service_token.connector) == ["c7k2mq"] && length(cloudflare_zero_trust_access_service_token.build) == 0
+    error_message = "A paid Gateway creates one connector token in its own state."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_service_token.connector["c7k2mq"].duration == "2160h"
+    error_message = "The token must have a 90-day lifetime."
+  }
+}

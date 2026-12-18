@@ -151,6 +151,12 @@
     - not ansible_check_mode
   changed_when: true
 
+- name: Install the Arc Forge connector for the enrolled managed box
+  ansible.builtin.import_tasks: connector.yml
+  vars:
+    connector_source: "{{ role_path }}/../../../extensions/connector"
+  when: (openclaw_gateway_provider_secrets | default({})).connector_client_id is defined
+
 # HubSpot (customer file `hubspot: true`, defaults/main.yml).
 - name: HubSpot plugin from the reviewed source
   ansible.builtin.import_tasks: hubspot.yml

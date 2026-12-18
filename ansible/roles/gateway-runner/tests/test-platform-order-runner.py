@@ -662,6 +662,18 @@ class PlatformTofuAdmitsOnlyTheRunnersCommands(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertFalse(self.allowed("tofu/customers", *args))
 
+    def test_only_the_public_connector_identity_is_readable(self):
+        own = "tofu/customers@box-b4x9tz"
+        self.assertTrue(self.allowed(own, "output", "-json", "connector_client_id"))
+        for stack, args in (
+            (own, ["output", "-json"]),
+            (own, ["output", "-json", "host_secrets"]),
+            ("tofu/customers", ["output", "-json", "connector_client_id"]),
+            ("tofu/console", ["output", "-json", "connector_client_id"]),
+        ):
+            with self.subTest(stack=stack, args=args):
+                self.assertFalse(self.allowed(stack, *args))
+
     def test_a_box_state_is_named_only_by_the_checked_argument(self):
         # The caller's TF_WORKSPACE never counts.
         self.assertEqual(self.split("tofu/customers@box-b4x9tz"), (0, "tofu/customers box-b4x9tz "))
@@ -1692,6 +1704,36 @@ class BuildBox(unittest.TestCase):
             self.assertEqual({tree for stack, _, tree in tofu.trees if stack == BOX_STATE}, {os.path.join(d, MERGE[:1])})
             self.assertEqual({tree for stack, _, tree in tofu.trees if stack == "tofu/console"}, {os.path.join(d, NEWEST[:1])})
             self.assertEqual(self.console_lock, ["taken", "free"])
+
+    def test_new_connector_is_enrolled_before_the_gateway_role(self):
+        seen = []
+        plan = box_plan(self.BOX)
+        address = r.connector_address(self.BOX)
+        plan["resource_changes"].append(change(
+            address, ["create"], "cloudflare_zero_trust_access_service_token",
+            before={},
+            after={"name": f"Arc Forge console connector ({self.BOX})", "duration": "2160h"},
+        ))
+
+        class Tofu(FakeTofu):
+            def __call__(self, dest, stack, *args, out=False):
+                if args[0] == "output":
+                    self.assert_public_output(stack, args, out)
+                    return b'"synthetic-box.access"'
+                return super().__call__(dest, stack, *args, out=out)
+
+            @staticmethod
+            def assert_public_output(stack, args, out):
+                if (stack, args, out) != (BOX_STATE, ("output", "-json", "connector_client_id"), True):
+                    raise AssertionError("expected only the public connector ID from the box state")
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(
+            FakeAPI, "enroll_connector", create=True,
+            new=lambda _api, *binding: seen.append(binding),
+        ):
+            tofu = Tofu({BOX_STATE: [plan], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            self.run_build(d, tofu, gateway=lambda mode, box, sha: seen.append((mode, box, sha)) or 0)
+        self.assertEqual(seen, [(ORDER_A, self.BOX, "synthetic-box.access"), ("restore-test", self.BOX, MERGE)])
 
     def test_stage_5_waits_while_another_order_has_the_console_stage(self):
         # The lock is busy: no wait under the role lock, the order goes on later.

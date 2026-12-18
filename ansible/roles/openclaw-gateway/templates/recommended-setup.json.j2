@@ -99,6 +99,13 @@
 {%- set _ = setup.tools.update({'alsoAllow': ['local_browser']}) -%}
 {%- set _ = setup.tools.sandbox.tools.alsoAllow.append('local_browser') -%}
 {%- endif -%}
+{%- set connector_id = (openclaw_gateway_provider_secrets | default({})).connector_client_id | default('') -%}
+{%- if connector_id -%}
+{%- set _ = setup.plugins.entries.update({'arcforgelabs-connector': {'enabled': true, 'config': {
+  'accessClientId': connector_id,
+  'accessClientSecret': main_ref | combine({'id': '/connector/clientSecret'}),
+}}}) -%}
+{%- endif -%}
 {%- if arcforge_box -%}
 {%- set admin_scopes = {c.support_email: ['operator.admin']} -%}
 {%- for email in box_admins -%}

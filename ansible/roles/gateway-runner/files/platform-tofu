@@ -520,6 +520,9 @@ order_runner_args() { # <stack> <tofu args...>: return 0 only for an allowed com
   [[ "$*" =~ ^plan\ -input=false(\ -no-color)?${target}\ -out=${plan}$ ]] && return 0
   [[ "$*" =~ ^show\ -json\ ${plan}$ ]] && return 0
   [[ "$*" =~ ^apply\ -input=false(\ -no-color)?\ ${plan}$ ]] && return 0
+  if [ "$stack" = tofu/customers ] && [ "$*" = "output -json connector_client_id" ]; then
+    return 0
+  fi
   if [ "$stack" = tofu/customers ] && [[ "$*" =~ ^state\ rm\ module\.(gateway|team_server|team_cloud)\[\"([bc][0-9abcdefghjkmnpqrstvwxyz]{5})\"\]\.module\.edge\.cloudflare_r2_bucket\.backups$ ]]; then
     [ "box-${BASH_REMATCH[2]}" = "${workspace:-}" ] && return 0
   fi

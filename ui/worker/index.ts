@@ -392,7 +392,7 @@ async function pageGate(
 }
 
 function withCookie(res: Response, cookie: string | undefined): Response {
-  if (!cookie) return res
+  if (!cookie || res.webSocket) return res
   const out = new Response(res.body, res)
   out.headers.append('set-cookie', cookie)
   return out
@@ -413,6 +413,7 @@ async function routeApi(
     dir,
     data,
     connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
+    connectorEvents: env.CONNECTOR_EVENTS,
     selfHosted: selfHostedPilot(env),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
@@ -522,6 +523,7 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         // get no widget: they answer in the desk.
         supportDesk: configuredDeskOrigin(env),
         supportClaims: ctx.syncStatusInChatwoot ? true : undefined,
+        connectorPush: ctx.connectorEvents ? true : undefined,
         supportChat: staff ? null : await supportChat(env, identity.uid),
       })
     }
@@ -676,6 +678,7 @@ export default {
         res = json({ error: 'internal error' }, 500)
       }
     }
+    if (res.webSocket) return res
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v)
     const buy =
@@ -683,6 +686,8 @@ export default {
       url.pathname === '/buy/' ||
       url.pathname === '/buy/status'
     let csp = security['content-security-policy']
+    if (env.CONNECTOR_EVENTS && url.protocol === 'https:')
+      csp = csp.replace('connect-src ', `connect-src wss://${url.host} `)
     if (buy)
       csp = csp
         .replace(
@@ -739,3 +744,5 @@ export default {
     await flushCheckoutOutbox(env)
   },
 } satisfies ExportedHandler<Env>
+
+export { ConnectorUpdates } from './connector/push'

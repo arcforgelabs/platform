@@ -20,6 +20,7 @@ export type Me = {
   // The support desk's address, or null when it is off (worker/support-desk.ts).
   supportDesk?: string | null
   supportClaims?: boolean
+  connectorPush?: boolean
   // The chat widget's settings for a customer; null for staff or when off.
   supportChat?: {
     url: string

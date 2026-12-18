@@ -5,20 +5,20 @@ import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { MASCOTS } from "./mascots.js";
 import { describePicture, mascotAvatar, mascotPng } from "./picture.js";
-import { syncOnce, type Box } from "./service.js";
+import { CONNECTOR_VERSION, syncOnce, type Box } from "./service.js";
 import type { BoxConfig, Wanted } from "./sync.js";
 import { ConsoleError, createConsoleClient, type ConsoleClient } from "./tickets.js";
 
 // A fake console that keeps the wanted state and the last report, with the
 // same rules as the platform worker: 204 when nothing is newer, and a user
 // change reported as "kept" becomes the next wanted version.
-function fakeConsole(fields: Record<string, unknown>) {
+function fakeConsole(fields: Record<string, unknown>, contract = 1) {
   const c = { version: 1, fields: { ...fields }, reports: [] as any[], name_revision: undefined as Wanted["name_revision"] };
   const client: ConsoleClient = {
     async request(method, path, body) {
       if (method === "GET") {
         const after = Number(new URL(path, "https://x").searchParams.get("after"));
-        return c.version > after ? { box: "cqrs00", contract: 1, version: c.version, fields: { ...c.fields }, name_revision: c.name_revision } : null;
+        return c.version > after ? { box: "cqrs00", contract, version: c.version, fields: { ...c.fields }, name_revision: c.name_revision } : null;
       }
       const r = body as any;
       if (r.applied_version > c.version) throw new ConsoleError(409, "stale");
@@ -47,6 +47,7 @@ function fakeBox(cfg: BoxConfig): Box & { cfg: BoxConfig; writes: number } {
       b.writes++;
     },
     agentId: (c: BoxConfig) => Object.keys(c.agents?.entries ?? {})[0],
+    speechReady: () => true,
     openclawVersion: "2026.11.10",
   };
   return b;
@@ -55,6 +56,58 @@ function fakeBox(cfg: BoxConfig): Box & { cfg: BoxConfig; writes: number } {
 const dir = () => mkdtempSync(join(tmpdir(), "connector-"));
 
 describe("settings line", () => {
+  it("leaves the gateway config usable while the dedicated speech secret is missing", async () => {
+    const { c, client } = fakeConsole({ "agent.voice": "coral", "update.auto": true }, 2);
+    const box = fakeBox({ agents: { entries: { main: {} } } });
+    const state = dir();
+    box.speechReady = () => false;
+    await syncOnce(client, box, state);
+    expect(box.cfg.agents?.entries?.main.tts).toBeUndefined();
+    expect(box.cfg.update?.auto?.enabled).toBe(true);
+    expect(c.reports[0].results).toEqual({ "agent.voice": "failed", "update.auto": "applied" });
+    box.speechReady = () => true;
+    await syncOnce(client, box, state);
+    expect(c.reports[1].results["agent.voice"]).toBe("applied");
+  });
+
+  it("sets the chosen OpenAI voice on the existing agent and keeps a later gateway edit", async () => {
+    const { c, client } = fakeConsole({ "agent.voice": "coral" }, 2);
+    const box = fakeBox({
+      agents: { entries: { main: {
+        name: "Keel",
+        workspace: "/state/workspace",
+        agentDir: "/state/agents/main",
+        tts: { auto: "tagged", providers: { openai: { speed: 0.9 } } },
+      } } },
+    });
+    const state = dir();
+    await syncOnce(client, box, state);
+    const agent = box.cfg.agents!.entries!.main;
+    expect(agent).toMatchObject({
+      name: "Keel",
+      workspace: "/state/workspace",
+      agentDir: "/state/agents/main",
+      tts: {
+        auto: "tagged",
+        provider: "openai",
+        providers: { openai: {
+          speed: 0.9,
+          speakerVoice: "coral",
+          apiKey: { source: "env", provider: "default", id: "OPENAI_SPEECH_API_KEY" },
+        } },
+      },
+    });
+    expect(c.reports[0]).toMatchObject({
+      contract: 2, fields: { "agent.voice": "coral" }, results: { "agent.voice": "applied" },
+    });
+    agent.tts!.providers!.openai!.speakerVoice = "cedar";
+    await syncOnce(client, box, state);
+    await syncOnce(client, box, state);
+    expect(c.reports[1]).toMatchObject({ fields: { "agent.voice": "cedar" }, results: { "agent.voice": "kept" } });
+    expect(c.fields["agent.voice"]).toBe("cedar");
+    expect(box.writes).toBe(1);
+  });
+
   it("applies the console's wanted settings and reports them", async () => {
     const { c, client } = fakeConsole({ "agent.name": "Reef", "agent.picture": { source: "mascot", mascot: "lobster" }, "update.channel": "beta", "update.auto": true, "telemetry.metrics": true });
     const box = fakeBox({ agents: { entries: { main: { workspace: "/state/workspace", agentDir: "/state/agents/main" } } } });
@@ -69,7 +122,7 @@ describe("settings line", () => {
     const report = c.reports[0];
     expect(report.fields["agent.picture"]).toEqual({ source: "mascot", mascot: "lobster" });
     expect(Object.values(report.results)).toEqual(["applied", "applied", "applied", "applied", "applied"]);
-    expect(report.status).toEqual({ openclaw: "2026.11.10", connector: "0.2.0", observed_at: expect.any(Number) });
+    expect(report.status).toEqual({ openclaw: "2026.11.10", connector: CONNECTOR_VERSION, observed_at: expect.any(Number) });
   });
 
   it("reports a later OpenClaw identity change and keeps it on subsequent polls", async () => {

@@ -4,6 +4,7 @@ import { CheckIcon } from 'lucide-react'
 import {
   AccountError,
   type Product,
+  type SetupProfile,
   startOrder,
   useProducts,
 } from '@/lib/accounts-api'
@@ -49,6 +50,15 @@ export function BuyBox({ account }: { account?: string }) {
   const [picked, setPicked] = useState(saved?.sku ?? '')
   const [name, setName] = useState(saved?.accountName ?? '')
   const [agentName, setAgentName] = useState(saved?.agentName ?? '')
+  const [templateRef, setTemplateRef] = useState(
+    saved?.profile?.template?.ref ?? ''
+  )
+  const [templateVersion, setTemplateVersion] = useState(
+    saved?.profile?.template?.version ?? ''
+  )
+  const [voice, setVoice] = useState<SetupProfile['voice']>(
+    saved?.profile?.voice
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -63,6 +73,7 @@ export function BuyBox({ account }: { account?: string }) {
       ? list[0].sku
       : ''
   const priced = list.some((p) => p.price_aud_month != null)
+  const hasProfile = list.some((p) => p.sku === sku && p.agent_profile)
   const canResume =
     saved?.sku && products.isSuccess && !list.some((p) => p.sku === saved.sku)
   const notConnected =
@@ -74,14 +85,21 @@ export function BuyBox({ account }: { account?: string }) {
     try {
       // Store only the purchase intent/UUID, never a Stripe client secret.
       // A lost admission response and a reload reuse this same request.
+      const template = templateRef.trim()
+        ? { ref: templateRef.trim(), version: templateVersion.trim() }
+        : undefined
+      const profile = hasProfile
+        ? { ...(template && { template }), ...(voice && { voice }) }
+        : undefined
       const order =
-        resume && saved ? saved : { sku, accountName: name, agentName }
+        resume && saved ? saved : { sku, accountName: name, agentName, profile }
       const chosenName = order.agentName.trim()
       const selection = JSON.stringify([
         account ?? null,
         order.sku,
         account ? null : order.accountName.trim(),
-        ...(chosenName ? [chosenName] : []),
+        ...(chosenName || order.profile ? [chosenName] : []),
+        ...(order.profile ? [order.profile] : []),
       ])
       const previous = readPurchaseIntent()
       if (resume && previous?.selection !== selection)
@@ -98,6 +116,7 @@ export function BuyBox({ account }: { account?: string }) {
             ...(!account ? { account_name: order.accountName } : {}),
             ...(chosenName ? { agent_name: chosenName } : {}),
             request_id: intent.request,
+            ...(order.profile && { profile: order.profile }),
           })
       // Acknowledged admission survives a failed navigation. Do not replace a
       // different purchase started while this response was in flight.
@@ -238,6 +257,50 @@ export function BuyBox({ account }: { account?: string }) {
                 Leave blank to get an OpenClaw-themed name.
               </p>
             </div>
+            {hasProfile && (
+              <fieldset className='grid gap-2'>
+                <legend className='text-sm font-medium'>Profile</legend>
+                <Label htmlFor='template-ref'>
+                  ClawHub template (optional)
+                </Label>
+                <Input
+                  id='template-ref'
+                  value={templateRef}
+                  maxLength={166}
+                  placeholder='@publisher/template'
+                  onChange={(e) => setTemplateRef(e.target.value)}
+                />
+                {templateRef.trim() && (
+                  <>
+                    <Label htmlFor='template-version'>Template version</Label>
+                    <Input
+                      id='template-version'
+                      value={templateVersion}
+                      maxLength={64}
+                      required
+                      onChange={(e) => setTemplateVersion(e.target.value)}
+                    />
+                  </>
+                )}
+                <Label htmlFor='profile-voice'>Spoken voice</Label>
+                <select
+                  id='profile-voice'
+                  className='rounded-md border bg-background p-2'
+                  value={voice ?? ''}
+                  onChange={(e) =>
+                    setVoice(
+                      (e.target.value || undefined) as SetupProfile['voice']
+                    )
+                  }
+                >
+                  <option value=''>Gateway default</option>
+                  <option value='marin'>Warm</option>
+                  <option value='cedar'>Steady</option>
+                  <option value='coral'>Bright</option>
+                  <option value='alloy'>Clear</option>
+                </select>
+              </fieldset>
+            )}
             {error && (
               <p className='text-sm text-destructive' role='alert'>
                 {error}
