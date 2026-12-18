@@ -27,6 +27,7 @@
 #   platform-tofu apply tofu/keycloak-host <main commit> --keycloak-production-peer-only
 #                                             provision the idle Sydney peer
 #   platform-tofu apply tofu/keycloak <main commit> --sure-only|--sure-personal-only
+#   platform-tofu apply tofu/grafana <installed commit> --fleet-dashboard-only
 #                                             create only the Sure sign-in client and its scopes
 #   platform-tofu leak-guard-environment-plan <main commit>
 #   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
@@ -2452,11 +2453,46 @@ for row in plan.get("resource_changes", ()):
 PY
 }
 
+check_fleet_dashboard_plan() {
+  python3 -I /dev/fd/3 3<<'PY'
+import json
+import sys
+
+plan = json.load(sys.stdin)
+if plan.get("resource_drift") or plan.get("deferred_changes") or plan.get("errored"):
+    sys.exit("unexpected drift or incomplete dashboard plan")
+if any(item["actions"] != ["no-op"] for item in plan.get("output_changes", {}).values()):
+    sys.exit("dashboard plan would change an output")
+created = 0
+for row in plan["resource_changes"]:
+    change = row["change"]
+    if ("previous_address" in row or "deposed" in row or "importing" in change
+            or "generated_config" in change):
+        sys.exit("dashboard plan would change resource ownership")
+    if change["actions"] == ["no-op"] or (row["mode"] == "data" and change["actions"] == ["read"]):
+        continue
+    if (row["mode"] != "managed" or row["address"] != "grafana_dashboard.fleet"
+            or change["actions"] != ["create"] or change.get("before") is not None):
+        sys.exit("only a new fleet dashboard is allowed")
+    dashboard = change["after"]
+    if (dashboard.get("folder") != "arcforge-box" or dashboard.get("overwrite") is not False
+            or json.loads(dashboard["config_json"]).get("uid") != "managed-box-health"):
+        sys.exit("wrong dashboard destination or overwrite policy")
+    created += 1
+if created != 1:
+    sys.exit("expected exactly one fleet dashboard creation")
+PY
+}
+
 apply() {
   local target=() check= preflight= archive_only=0 peer_state= verified=
   if [ $# -ne 2 ]; then
     [ $# -eq 3 ] || usage
     case "$1:$3" in
+      tofu/grafana:--fleet-dashboard-only)
+        [ -z "$workspace" ] || usage
+        target=(-target=grafana_dashboard.fleet)
+        check=check_fleet_dashboard_plan ;;
       tofu/customers:--approve-archive)
         [ -n "$workspace" ] || usage
         archive_only=1 ;;
@@ -2519,6 +2555,8 @@ apply() {
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
+  elif [ "$check" = check_fleet_dashboard_plan ]; then
+    tofu show -json "$tmp/tfplan" | "$check" || die "fleet dashboard plan refused"
   elif [ "$check" = check_clawhub_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
   elif [ "$check" = check_keycloak_sure_plan ]; then
@@ -2542,6 +2580,12 @@ apply() {
   if [ "$check" = check_keycloak_production_peer_plan ]; then
     verified="$(tofu show -json "$tmp/tfplan" | "$check" "${peer_state:-initial}")" || die "$check refused"
     [ -z "$verified" ] || die "enrollment changed; replan"
+  fi
+  if [ "$check" = check_fleet_dashboard_plan ]; then
+    # The order runner uses the last full Grafana apply as its code floor.
+    # A single dashboard creation must leave that marker alone.
+    tofu apply -input=false "$tmp/tfplan"
+    return
   fi
   apply_saved_plan "$sha" "$state_receipt"
   if [ "$check" = check_keycloak_sure_plan ]; then
