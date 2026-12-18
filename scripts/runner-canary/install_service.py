@@ -17,6 +17,7 @@ NODES = {i: "prod-forge-openbao" + ("" if i == 1 else f"-{i}") + ".tail652898.ts
          for i in range(1, 6)}
 STATE = Path("/var/lib/runner-policy-install")
 ROLES = ("runner-pilot-installer", "runner-pilot-inspector")
+QUALIFIED_VERSION = "2.7.4"
 
 
 def require(ok):
@@ -77,7 +78,8 @@ class Service:
     def healthy(self):
         self.current()
         status, data = api(self.node, "GET", "sys/health", None)
-        require(status == 200 and data["initialized"] is True and data["sealed"] is False
+        require(status == 200 and data.get("version") == QUALIFIED_VERSION
+                and data["initialized"] is True and data["sealed"] is False
                 and data["standby"] is False and data["cluster_id"] == self.plan["cluster"]
                 and abs(data["server_time_utc"] - time.time()) < 10)
 
@@ -155,7 +157,7 @@ class Service:
         require(self.reserved and self.rules[path] == text and entity == self.identity(ROLES[0]))
         self.healthy()
         self.current()
-        status, result = api(self.node, "POST", path, self.credentials[ROLES[0]], {"cas": "0", "policy": text})
+        status, result = api(self.node, "POST", path, self.credentials[ROLES[0]], {"cas": 0, "policy": text})
         return status == 204 and result is None
 
 

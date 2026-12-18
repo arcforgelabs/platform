@@ -12,7 +12,7 @@ import time
 from uuid import UUID
 
 from first_install import policies
-from install_service import api, record, require, ROLES, release_digest
+from install_service import api, record, require, ROLES, release_digest, QUALIFIED_VERSION
 from writer_release import PILOT
 
 
@@ -32,7 +32,7 @@ def enrollment_rules():
         read += 'path "' + path + '" { capabilities = ["read"] }\n'
         write += ('path "' + path + '" {\n capabilities = ["update"]\n'
                   ' required_parameters = ["cas", "policy"]\n'
-                  ' allowed_parameters = { "cas" = ["0"], "policy" = [' + json.dumps(text) + '] }\n}\n')
+                  ' allowed_parameters = { "cas" = [0], "policy" = [' + json.dumps(text) + '] }\n}\n')
     return {ROLES[0]: write, ROLES[1]: read}
 
 
@@ -70,7 +70,8 @@ def enroll(plan, source, session):
     def active():
         checked(plan, source)
         code, health = api(node, "GET", "sys/health", None)
-        require(code == 200 and health["initialized"] is True and health["sealed"] is False
+        require(code == 200 and health.get("version") == QUALIFIED_VERSION
+                and health["initialized"] is True and health["sealed"] is False
                 and health["standby"] is False and health["cluster_id"] == plan["cluster"]
                 and abs(health["server_time_utc"] - time.time()) < 10)
 

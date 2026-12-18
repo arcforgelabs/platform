@@ -341,7 +341,7 @@ passkey authentication. Keep the approver token limited to authorization
 and self-revoke. The Staff client is absent from the default OpenTofu plan.
 Use the reviewed configuration in `openbao/oidc-role.json`, replacing
 `UNCONFIGURED` with the approved Staff subject only in private setup.
-Qualify the voter with OpenBao 2.7.3's single-use unwrap behavior before
+Qualify the voter with OpenBao 2.7.4's single-use unwrap behavior before
 enrolling the writer.
 
 Bind the short-lived writer requester to create and controlled read at
@@ -505,6 +505,15 @@ expiry. Never retry to discover the outcome. A verified record proves
 policy readback only. It does not release the GitHub workflow.
 
 ### One gateway enrollment for the two policy logins
+
+Finish the reviewed five-voter upgrade to 2.7.4 before enrolling either role.
+Both enrollment and installation check the active server version before
+reserving a change. The create-only version `cas` must be the number zero
+in both the policy and the request. A 2.7.3 string-valued rule must not be
+reused. A refusal stops the attempt. Check the journal and policy versions
+before any recovery. Do not relax the exact policy allowlist or retry a write.
+The version check complements the deployment record for the checksum-pinned package.
+It cannot establish package provenance, owner access or revocation.
 
 The installed `platform-openbao` operation `runner-enroll` takes an exact
 reviewed main commit and runs under the gateway OpenBao lock. It requires the direct human operator and the exact hardware approval

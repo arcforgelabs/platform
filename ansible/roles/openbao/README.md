@@ -9,7 +9,7 @@ Configures the five production Raft voters (three until voters 4 and 5 are built
 
 | Part | How |
 |---|---|
-| OpenBao | 2.7.3 from the GitHub release `.deb`, checked by sha256, held at that version. Own systemd unit: user `openbao`, no core dumps, read-only system |
+| OpenBao | 2.7.4 from the GitHub release `.deb`, checked by sha256, held at that version. Own systemd unit: user `openbao`, no core dumps, read-only system |
 | Storage | Integrated Raft at `/var/lib/openbao/raft`, three production voters; standalone unseal/drill |
 | Seal | `shamir` (unseal box): OpenBao's default seal, no seal stanza. Its one share is in `secrets/recovery/openbao-unseal-init-<UTC>.sops.json`, for the YubiKeys only, so after a restart it waits for `scripts/openbao/unseal-ceremony.sh`. `static` (main host, `tasks/static-seal.yml`): the 32-byte key comes from `secrets/openbao/seal-key.sops.yaml`, decrypted on the gateway and passed on stdin to `/etc/openbao/seal/<id>.key` (`root:openbao 0440`). It is never in argv, a log or a diff. The play stops if the host holds a key with another id, or a file whose sha256 differs from the SOPS key. `migrate` (main host): a fresh snapshot first, then the static stanza marked `disabled = "true"` plus `seal "transit"` (the unseal box, key `openbao-autounseal`); OpenBao restarts sealed in migration mode, and `platform-openbao seal-migrate` finishes it with the recovery key. `transit` (main host, after the move): the transit stanza only. Its token comes from `secrets/openbao/transit-token.sops.yaml` to `/etc/openbao/seal/transit.env` (`root 0600`, `BAO_TOKEN`, `tasks/transit-seal.yml`) |
 | TLS | Tailscale HTTPS certificate for the tailnet name, renewed weekly. The private key is made on the host |

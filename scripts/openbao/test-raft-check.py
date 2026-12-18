@@ -14,6 +14,21 @@ HERE = Path(__file__).resolve().parent
 
 
 class RaftCheckTest(unittest.TestCase):
+    def test_reviewed_rollout_package_pair(self):
+        # The previous pin also selects the standby-first upgrade branch.
+        ansible = HERE.parents[1] / "ansible"
+        for source, prefix, version, digest in (
+            ("playbooks/openbao-raft.yml", "openbao_previous", "2.7.3",
+             "0800c71469c1d7a5d5c9fb37ce0e441cad97d9fe122dab70391c8371e290b935"),
+            ("roles/openbao/defaults/main.yml", "openbao", "2.7.4",
+             "7798f67147dbde874f3169ded29fa1fb9978034a5eda2f03c190e2f8e4361816"),
+        ):
+            lines = (ansible / source).read_text().splitlines()
+            for field, value in (("version", version), ("deb_sha256", digest)):
+                key = f"{prefix}_{field}:"
+                self.assertEqual([line.strip() for line in lines if line.strip().startswith(key)],
+                                 [f'{key} "{value}"'])
+
     def test_voters_and_secret_free_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

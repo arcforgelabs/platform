@@ -3,7 +3,7 @@
 ## Scope of the hardware entry and certificate signer
 
 - This source supplies public request checks, local custody and an inert requester policy.
-- Native OpenBao 2.7.3 tests qualify signing, token limits and external-group approval primitives.
+- Native OpenBao 2.7.4 tests qualify signing, token limits and external-group approval primitives.
 - The [fixed certificate owner](SIGNER.md) supplies source-only signing and exact certificate withdrawal.
 - Requester enrollment, token cleanup and independent approval are **not implemented**.
 - The existing OpenBao role now installs a fixed non-root hardware login on MAIN only.
@@ -350,6 +350,6 @@ Run from the repository root with already installed tools:
 - git diff --check
 
 Public tests use real OpenSSL and reject damaged CSR signatures even if OpenSSL exits zero.
-Native tests start one disposable TLS loopback OpenBao 2.7.3 server and stop it in finally.
+Native tests start one disposable TLS loopback OpenBao 2.7.4 server and stop it in finally.
 The native suite is positive primitive proof plus explicit gap reproductions, not an activation test.
 Required CI and independent review remain pending. No commit, publication, live operation or hardware prompt occurred.

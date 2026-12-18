@@ -36,7 +36,8 @@ def exercise(call, root):
     call("POST", "identity/group/name/runner-canary-approvers", root,
          {"type": "internal", "member_entity_ids": [entity]})
     prefix = f"runner-canary/data/jobs/{GRANT}"
-    request = {"request_sha256": "a" * 64, "expires_at": int(time.time()) + 90, "monthly_cap_cents": 3000}
+    request = {"operation": "runner-canary-create", "request_sha256": "a" * 64,
+               "expires_at": int(time.time()) + 90, "monthly_cap_cents": 3000}
     other_path = "runner-canary/data/jobs/20000000-0000-0000-0000-000000000003/attempt"
     call("POST", other_path, requester, {"options": {"cas": 0}, "data": request}, 403)
     call("POST", "sys/control-group/authorize", requester, {"accessor": "fixture-invalid"}, 403)
