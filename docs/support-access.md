@@ -14,6 +14,38 @@ https://claude.ai/artifact/7EJH49BNXuxH9aHDe4avqW
   certificates after the end.
 - Citadel staff can ask for access. Sign-in as a customer is out of scope.
 
+## Reef channel diagnostics (inactive)
+
+The first RPC check is separate from SSH, pairing and the online light.
+Neither helper is installed. No Console action issues this grant yet.
+Existing support levels must never stand in for it.
+
+1. The Console must verify the current box owner or admin and record a
+   timed customer grant for `support.channels.status`. Use a fresh grant
+   UUID for every replacement. A support request names the verified Staff
+   subject, current account, box ID, action, grant UUID and a fresh job UUID.
+   Limit the job to 60 seconds and the remaining grant lifetime.
+2. The runner [admission check](../ansible/roles/gateway-runner/files/reef_diagnostics.py)
+   needs a durable Console claim that consumes the exact issued job once,
+   even on timeout. Read current ownership, membership and authorization
+   independently of the request. Record the named actor and outcome.
+   Bind the destination independently through pinned deployment inventory.
+   Queue cancellation, active connection shutdown and result delivery
+   require their own integration. Recheck before displaying any stored result.
+3. Only after admission, the trusted runner can invoke the
+   [local helper](../ansible/roles/openclaw-gateway/files/support-diagnostics.py)
+   as the box service user with a role-controlled CLI and no job arguments.
+   The helper follows the device job's loopback pattern. The password has
+   full local power. Never expose it, the CLI environment or raw output.
+   Allow no browser-provided method, inputs or target. Do not enable HTTP admin.
+4. The helper reports a state and UTC milliseconds. Mixed or uncertain
+   accounts report unknown. A late result, changed grant or unavailable
+   roster must withhold the reply. Ending access cannot undo a call already sent.
+
+Before activation, prove the installed client and disabled-probe response,
+one-use claim under contention, time limits, cancellation, and refusal on
+the wrong account or box. Use a separate test fixture. Leave Arc unchanged.
+
 ## Rules
 
 1. Each staff person uses their own Arc Forge sign-in. There is no shared

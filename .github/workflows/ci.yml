@@ -1061,6 +1061,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
+        python3 -I ansible/roles/gateway-runner/tests/test-reef-diagnostics.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
       if: matrix.part == 'base'
       run: |
