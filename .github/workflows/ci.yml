@@ -969,6 +969,7 @@ jobs:
       if: matrix.part == 'base'
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+        python3 -I ansible/roles/gateway-runner/tests/test-tool-preview.py
         sudo install -d -m 0755 /run/sshd
         python3 -I ansible/roles/gateway-runner/tests/test-native-operator-policy.py
         python3 -I ansible/roles/openbao/tests/test-recovery2059-status.py
