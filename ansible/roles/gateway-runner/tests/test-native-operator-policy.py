@@ -33,6 +33,52 @@ def environment():
 
 
 class RehearsalPolicy(unittest.TestCase):
+    def test_sure_capacity_only_for_named_gateway_operator(self):
+        template = environment().get_template("sudoers-operators.j2")
+        for host, enabled, name, offered in [
+            ("prod-forge-gateway", True, "samuel", True),
+            ("prod-forge-gateway", False, "samuel", False),
+            ("prod-forge-gateway-next", True, "samuel", False),
+            ("prod-forge-gateway", True, "other", False),
+        ]:
+            operator = dict(name=name, ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
+            sudo = template.render(ansible_managed="fixture", platform_operators=[operator],
+                                   platform_mint_scripts=[], inventory_hostname=host,
+                                   platform_direct_role_enabled=enabled)
+            lines = [line for line in sudo.splitlines() if "platform-sure-capacity" in line]
+            self.assertEqual(lines, ['samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-sure-capacity ""'] if offered else [])
+            visudo = "/usr/sbin/visudo.ws" if Path("/usr/sbin/visudo.ws").exists() else "/usr/sbin/visudo"
+            subprocess.run([visudo, "-cf", "-"], input=sudo, text=True, check=True)
+
+    def test_capacity_snapshot(self):
+        loader = importlib.machinery.SourceFileLoader("capacity", str(ROLE / "files/platform-sure-capacity"))
+        capacity = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(capacity)
+        with mock.patch.object(subprocess, "run") as run:
+            good = dict.fromkeys(capacity.FIELDS, 1)
+            run.return_value.stdout = json.dumps(good)
+            self.assertEqual(capacity.snapshot(), good)
+            self.assertEqual(run.call_args.args[0][-2:], ["root@sure-1", "/usr/bin/python3 -IB -"])
+            self.assertEqual(run.call_args.kwargs["input"], capacity.PROBE)
+            self.assertIn("StrictHostKeyChecking=yes", run.call_args.args[0])
+            for bad in [{}, dict(good, extra=1), dict(good, ram_mib=True), dict(good, cpu_count=-1)]:
+                run.return_value.stdout = json.dumps(bad)
+                with self.assertRaises(ValueError):
+                    capacity.snapshot()
+        stats = iter(["cpu 1 0 0 1", "cpu 2 0 0 4"])
+        def read(path):
+            if path.name == "stat":
+                return next(stats) + " 0 0 0 0"
+            return {"hostname": "sure-1", "vmstat": "oom_kill 0",
+                    "meminfo": "MemTotal: 4096\nMemAvailable: 2048\nSwapTotal: 0\nSwapFree: 0"}[path.name]
+        with mock.patch.object(Path, "read_text", read), mock.patch("time.sleep"), \
+                mock.patch("os.statvfs", return_value=types.SimpleNamespace(f_bavail=512, f_frsize=4096)), \
+                mock.patch("builtins.print") as output:
+            exec(capacity.PROBE, {})
+        data = json.loads(output.call_args.args[0])
+        self.assertEqual(data.keys(), capacity.FIELDS)
+        self.assertEqual((data["available_mib"], data["cpu_busy_pct"], data["docker_free_mib"]), (2, 25, 2))
+
     def test_direct_console_sudo_escapes_journal_range_once(self):
         template = environment().get_template("sudoers-operators.j2")
         hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")

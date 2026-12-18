@@ -1,0 +1,59 @@
+#!/usr/bin/python3 -IB
+"""One read-only resource snapshot of the pinned Sure host. No application data."""
+import json
+import subprocess
+import sys
+
+PROBE = """
+import json, os, pathlib, time
+
+def read(name):
+    return pathlib.Path('/proc', name).read_text()
+
+def cpu():
+    ticks = list(map(int, read('stat').splitlines()[0].split()[1:9]))
+    return sum(ticks), ticks[3] + ticks[4]
+
+assert read('sys/kernel/hostname').strip() == 'sure-1'
+mem = {line.split(':')[0]: int(line.split()[1]) for line in read('meminfo').splitlines()}
+disk = os.statvfs('/var/lib/docker')
+total, idle = cpu()
+time.sleep(3)
+end, rest = cpu()
+print(json.dumps(dict(
+    cpu_count=os.cpu_count(),
+    cpu_busy_pct=round(100 * (1 - (rest-idle)/(end-total))),
+    load15_x100=round(os.getloadavg()[2]*100),
+    ram_mib=mem['MemTotal']//1024,
+    available_mib=mem['MemAvailable']//1024,
+    swap_used_mib=(mem['SwapTotal']-mem['SwapFree'])//1024,
+    docker_free_mib=disk.f_bavail*disk.f_frsize//1048576,
+    oom_kills_since_boot=int(dict(line.split() for line in read('vmstat').splitlines())['oom_kill'])
+)))
+"""
+FIELDS = {"cpu_count", "cpu_busy_pct", "load15_x100", "ram_mib", "available_mib",
+          "swap_used_mib", "docker_free_mib", "oom_kills_since_boot"}
+
+
+def snapshot():
+    reply = subprocess.run([
+        "/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        "-o", "HostKeyAlias=sure-1", "-o", "ConnectTimeout=10", "-o", "ForwardAgent=no",
+        "-o", "ClearAllForwardings=yes", "-o", "UpdateHostKeys=no",
+        "root@sure-1", "/usr/bin/python3 -IB -"
+    ], input=PROBE, capture_output=True, text=True, timeout=25, check=True,
+        env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
+    data = json.loads(reply.stdout)
+    if (type(data) is not dict or data.keys() != FIELDS or
+            any(type(x) is not int or not 0 <= x < 2**63 for x in data.values())):
+        raise ValueError("invalid capacity response")
+    return data
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 1:
+        sys.exit(2)
+    try:
+        print(json.dumps(snapshot(), sort_keys=True))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        sys.exit("Sure capacity unavailable")
