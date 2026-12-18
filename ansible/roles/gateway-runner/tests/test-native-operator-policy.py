@@ -41,7 +41,7 @@ class RehearsalPolicy(unittest.TestCase):
             ("prod-forge-gateway-next", True, "samuel", False),
             ("prod-forge-gateway", True, "other", False),
         ]:
-            operator = dict(name=name, ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
+            operator = dict(self.hardware_operator(), name=name)
             sudo = template.render(ansible_managed="fixture", platform_operators=[operator],
                                    platform_mint_scripts=[], inventory_hostname=host,
                                    platform_direct_role_enabled=enabled)
@@ -79,9 +79,13 @@ class RehearsalPolicy(unittest.TestCase):
         self.assertEqual(data.keys(), capacity.FIELDS)
         self.assertEqual((data["available_mib"], data["cpu_busy_pct"], data["docker_free_mib"]), (2, 25, 2))
 
+    def hardware_operator(self):
+        hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
+        return hardware
+
     def test_direct_console_sudo_escapes_journal_range_once(self):
         template = environment().get_template("sudoers-operators.j2")
-        hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
+        hardware = self.hardware_operator()
         sudo = template.render(ansible_managed="fixture", platform_operators=[hardware],
                                platform_mint_scripts=[], inventory_hostname="prod-forge-gateway",
                                platform_direct_role_enabled=True)
