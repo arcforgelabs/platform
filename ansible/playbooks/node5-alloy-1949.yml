@@ -1,0 +1,77 @@
+---
+# Exact node and --no-alloy-token only. The regular agent job stays available.
+- name: Check the single inventory target and reviewed source
+  ansible.builtin.assert:
+    that:
+      - ansible_play_hosts_all == ['prod-forge-openbao-5']
+      - ansible_host == 'prod-forge-openbao-5'
+      - ansible_facts['hostname'] == 'prod-forge-openbao-5'
+      - ansible_user == 'root'
+      - not (security_agent_grafana_token_from_tofu | bool)
+      - >-
+        lookup('ansible.builtin.file', playbook_dir + '/../roles/security-agent/files/alloy/openbao.alloy',
+               rstrip=false) | hash('sha256') == 'a103ebd2bb880114d5541bf61618d5f48cb30b8672f077f1bd3de5fa4be12c6a'
+
+- name: Inspect the existing collector file
+  ansible.builtin.stat:
+    path: /etc/alloy/openbao.alloy
+    checksum_algorithm: sha256
+    get_mime: false
+  register: collector
+
+- name: Refuse unexpected versions or ownership
+  ansible.builtin.assert:
+    that:
+      - collector.stat.isreg
+      - collector.stat.uid == 0 and collector.stat.gid == 0
+      - collector.stat.mode == '0644'
+      - collector.stat.checksum == '8a5dbc9269929302a643c0a6901ffbcb1765db61c11f3180aa36d6390930e6c8'
+    fail_msg: Check for drift or a previous install. Confirm live metrics before any further action.
+
+- name: Verify Alloy is healthy before changing its configuration
+  ansible.builtin.uri:
+    url: http://127.0.0.1:12345/-/healthy
+    use_proxy: false
+    follow_redirects: none
+  check_mode: false
+
+- name: Replace only the reviewed old collector
+  block:
+    - name: Install the reviewed OpenBao sample limit
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../roles/security-agent/files/alloy/openbao.alloy"
+        dest: /etc/alloy/openbao.alloy
+        backup: true
+        mode: '0644'
+      register: installed_collector
+
+    - name: Activate and verify the collector
+      when: not ansible_check_mode and installed_collector.changed
+      block:
+        - name: Reload Alloy
+          ansible.builtin.uri:
+            url: http://127.0.0.1:12345/-/reload
+            method: POST
+            use_proxy: false
+            follow_redirects: none
+        - name: Check Alloy after reload
+          ansible.builtin.uri:
+            url: http://127.0.0.1:12345/-/healthy
+            use_proxy: false
+            follow_redirects: none
+      rescue:
+        - name: Restore the previous collector on reload failure
+          ansible.builtin.copy:
+            remote_src: true
+            src: "{{ installed_collector.backup_file }}"
+            dest: /etc/alloy/openbao.alloy
+            mode: '0644'
+        - name: Reload the restored collector
+          ansible.builtin.uri:
+            url: http://127.0.0.1:12345/-/reload
+            method: POST
+            use_proxy: false
+            follow_redirects: none
+        - name: Report the failed transition
+          ansible.builtin.fail:
+            msg: Alloy rejected the change. Previous collector restored and reloaded.
