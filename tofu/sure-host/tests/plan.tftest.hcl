@@ -89,7 +89,7 @@ run "private_single_user_service" {
 
   assert {
     condition = (
-      length(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress) == 4 &&
+      length(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress) == 5 &&
       cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].origin_request == null &&
       cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].service == "http://127.0.0.1:3000" &&
       cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[1].origin_request.access.required &&
@@ -99,13 +99,19 @@ run "private_single_user_service" {
       cloudflare_zero_trust_access_application.personal.auto_redirect_to_identity &&
       one(cloudflare_zero_trust_access_application.personal.allowed_idps) == "idp-sign-in" &&
       one(cloudflare_zero_trust_access_application.personal.policies).id == cloudflare_zero_trust_access_policy.owner.id &&
+      one(cloudflare_zero_trust_access_application.personal_mcp.policies).id == cloudflare_zero_trust_access_policy.mcp_client.id &&
+      toset([for d in cloudflare_zero_trust_access_application.personal_mcp.destinations : d.uri]) == toset([for path in local.mcp_client_paths : "personal-money.arcforge.au${path}"]) &&
       cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].hostname == cloudflare_dns_record.personal.name &&
       cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].service == "http://127.0.0.1:3001" &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].origin_request.access.required &&
-      one(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].origin_request.access.aud_tag) == cloudflare_zero_trust_access_application.personal.aud &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[3].service == "http_status:404"
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].origin_request == null &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[2].path == cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[0].path &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[3].hostname == cloudflare_dns_record.personal.name &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[3].service == "http://127.0.0.1:3001" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[3].origin_request.access.required &&
+      one(cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[3].origin_request.access.aud_tag) == cloudflare_zero_trust_access_application.personal.aud &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.sure.config.ingress[4].service == "http_status:404"
     )
-    error_message = "The MCP ingress must come first, followed by both owner-only browser routes and a 404 fallback."
+    error_message = "Each exact MCP route must precede its owner-only browser route with a final 404."
   }
 
   assert {

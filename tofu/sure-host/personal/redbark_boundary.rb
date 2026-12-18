@@ -65,7 +65,8 @@ module PersonalRedbarkBoundary
   end
 
   def bank_name(row)
-    row[:institutionName].to_s.strip.downcase
+    name = row[:institutionName].to_s.strip.downcase
+    name == "ing bank (australia) ltd" ? "ing australia" : name
   end
 
   def personal_connections

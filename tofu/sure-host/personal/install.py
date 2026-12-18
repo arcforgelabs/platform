@@ -1,4 +1,4 @@
-"""Initial install only. Never change an existing project or any business files."""
+"""Install personal Sure or upgrade the known personal bank filter only."""
 import os
 import hashlib
 from pathlib import Path
@@ -28,6 +28,46 @@ def env_digest(files):
                                       ("sure.env", "postgres.env", "redis.env"))).hexdigest()
 
 
+def upgrade_filter(project, unit, contents, replacement):
+    path = project / "redbark_boundary.rb"
+    current = path.read_bytes()
+    pending = project / ".redbark-update"
+    previous = pending.read_bytes() if pending.exists() else current
+    if (pending.is_symlink() or path.is_symlink() or unit.is_symlink() or unit.read_text() != contents or
+            current not in (previous, replacement.encode()) or hashlib.sha256(previous).hexdigest() !=
+             "267928d012e362c30f4a90db916d17088708e547e90d512222fc02c7a56e7981"):
+        raise RuntimeError()
+    run("/usr/bin/systemctl", "is-active", "--quiet", unit.name)
+    if not pending.exists() and not healthy(3001):
+        raise RuntimeError()
+
+    def deploy(data):
+        with tempfile.NamedTemporaryFile(dir=project, delete=False) as stage:
+            stage.write(data)
+            stage.flush()
+            os.fsync(stage.fileno())
+        os.chmod(stage.name, 0o644)
+        os.replace(stage.name, path)
+        compose = ("/usr/bin/docker", "compose", "-f", str(project / "compose.yaml"))
+        run(*compose, "up", "-d", "--no-deps", "--force-recreate", "web", "worker")
+        for _ in range(40):
+            if healthy(3001) and healthy(3000) and set(run(
+                    *compose, "ps", "--status", "running", "--services").splitlines()) >= {"web", "worker"}:
+                return
+            time.sleep(2)
+        raise RuntimeError()
+
+    if not pending.exists():
+        os.link(path, pending)
+    try:
+        deploy(replacement.encode())
+    except Exception:
+        deploy(previous)
+        pending.unlink()
+        raise
+    pending.unlink()
+
+
 def install(files, auth):
     os.umask(0o077)
     project = Path("/etc/sure-personal")
@@ -43,7 +83,7 @@ def install(files, auth):
             raise RuntimeError()
     mem = int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0])
     disk = os.statvfs("/var/lib/docker")
-    if mem < 1600 * 1024 or disk.f_bavail * disk.f_frsize < 10 * 1024**3:
+    if disk.f_bavail * disk.f_frsize < 10 * 1024**3:
         raise RuntimeError()
     contents = files.pop(service)
     oidc = ("OIDC_CLIENT_SECRET=" + auth["client_secret"] +
@@ -52,7 +92,7 @@ def install(files, auth):
         if project.is_symlink() or project.stat().st_uid or project.stat().st_mode & 0o077:
             raise RuntimeError()
         for name, expected in files.items():
-            if name != "sure.env.tftpl" and (project / name).read_text() != expected:
+            if name not in ("sure.env.tftpl", "redbark_boundary.rb") and (project / name).read_text() != expected:
                 raise RuntimeError()
         if (project / "oidc.env").read_text() != oidc:
             raise RuntimeError()
@@ -61,8 +101,17 @@ def install(files, auth):
             raise RuntimeError()
         if (project / "template.sha256").read_text() != hashlib.sha256(files["sure.env.tftpl"].encode()).hexdigest():
             raise RuntimeError()
+        boundary = project / "redbark_boundary.rb"
+        if boundary.is_symlink():
+            raise RuntimeError()
+        if (project / ".redbark-update").exists() or boundary.read_bytes() != files[boundary.name].encode():
+            return upgrade_filter(project, unit, contents, files[boundary.name])
+        if healthy(3001) and not unit.is_symlink() and unit.read_text() == contents:
+            return
+        if mem < 1600 * 1024:
+            raise RuntimeError()
         return start(project, unit, contents)
-    if os.path.lexists(unit):
+    if mem < 1600 * 1024 or os.path.lexists(unit):
         raise RuntimeError()
     for args in [("ps", "-aq"), ("volume", "ls", "-q"), ("network", "ls", "-q")]:
         if run("/usr/bin/docker", *args, "--filter", "label=com.docker.compose.project=sure-personal"):

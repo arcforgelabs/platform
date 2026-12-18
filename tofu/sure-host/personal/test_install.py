@@ -45,6 +45,7 @@ class TestInstall(unittest.TestCase):
             exec(source, context)
             context.update(Path=lambda path: Path(path) if path.startswith(folder) else root / path.lstrip("/"), healthy=lambda port: True,
                            run=lambda *args: "", tempfile=types.SimpleNamespace(
+                               NamedTemporaryFile=tempfile.NamedTemporaryFile,
                                TemporaryDirectory=lambda dir: tempfile.TemporaryDirectory(dir=root / "etc")))
             def invoke():
                 exec("install(" + call, context)
@@ -55,6 +56,46 @@ class TestInstall(unittest.TestCase):
                 env = root / "etc/sure-personal/sure.env"
                 saved = env.read_text()
                 invoke()
+                self.assertEqual(env.read_text(), saved)
+                boundary = env.parent / "redbark_boundary.rb"
+                updated = boundary.read_text()
+                old = updated.replace("name = row[:institutionName].to_s.strip.downcase\n"
+                                      '    name == "ing bank (australia) ltd" ? "ing australia" : name',
+                                      "row[:institutionName].to_s.strip.downcase")
+                boundary.write_text("unrecognised")
+                with self.assertRaises(RuntimeError):
+                    invoke()
+                boundary.write_text(old)
+                (root / "proc/meminfo").write_text("MemAvailable: 800000 kB")
+                calls = []
+
+                def compose(*args):
+                    calls.append(args)
+                    if "--force-recreate" in args and boundary.read_text() == updated and len(calls) == 2:
+                        raise RuntimeError()
+                    return "web\nworker" if "ps" in args else ""
+
+                context["run"] = compose
+                with self.assertRaises(RuntimeError):
+                    invoke()
+                self.assertEqual(boundary.read_text(), old)
+                invoke()
+                self.assertEqual(boundary.read_text(), updated)
+                self.assertEqual(env.read_text(), saved)
+                changes = [args for args in calls if "--force-recreate" in args]
+                self.assertEqual(len(changes), 3)
+                pending = env.parent / ".redbark-update"
+                pending.write_text(old)
+                invoke()
+                self.assertFalse(pending.exists())
+                self.assertEqual(sum("--force-recreate" in args for args in calls), 4)
+                self.assertTrue(all(args[-2:] == ("web", "worker") and "--no-deps" in args for args in changes))
+                pending.write_text(old)
+                calls.clear()
+                with self.assertRaises(RuntimeError):
+                    invoke()
+                self.assertFalse(pending.exists())
+                self.assertEqual(boundary.read_text(), old)
                 self.assertEqual(env.read_text(), saved)
                 env.write_text(saved + "DB_HOST=other\n")
                 with self.assertRaises(RuntimeError):
