@@ -27,3 +27,6 @@ openbao_groups = {
 
 # One reviewed full-role operation on prod-forge-gateway, for Samuel.
 gateway_role_approval_enabled = true
+
+# Separate credential for the native support SSH approval flow.
+support_ssh_approval_client_enabled = true

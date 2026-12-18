@@ -231,6 +231,51 @@
   changed_when: false
   when: not ansible_check_mode
 
+- name: Verify Staff discovery through this voter's private OpenBao route
+  when:
+    - openbao_support_oidc_backchannel_enabled is true
+    - not ansible_check_mode
+  vars:
+    staff_issuer: https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff
+  block:
+    - name: Read Staff discovery as the OpenBao system user
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - --user
+          - openbao
+          - --
+          - /usr/bin/curl
+          - --disable
+          - --ipv4
+          - --fail
+          - --silent
+          - --show-error
+          - --noproxy
+          - '*'
+          - --proto
+          - '=https'
+          - --cacert
+          - /etc/ssl/certs/ca-certificates.crt
+          - --max-time
+          - '10'
+          - --max-filesize
+          - '65536'
+          - "{{ staff_issuer }}/.well-known/openid-configuration"
+      register: openbao_support_staff_discovery
+      changed_when: false
+
+    - name: Require the reviewed Staff issuer and endpoints before continuing the rollout
+      ansible.builtin.assert:
+        that:
+          - discovery.issuer == staff_issuer
+          - discovery.authorization_endpoint == staff_issuer ~ '/protocol/openid-connect/auth'
+          - discovery.jwks_uri == staff_issuer ~ '/protocol/openid-connect/certs'
+          - discovery.token_endpoint == staff_issuer ~ '/protocol/openid-connect/token'
+        quiet: true
+      vars:
+        discovery: "{{ openbao_support_staff_discovery.stdout | from_json }}"
+
 - name: Make the package cache directory
   ansible.builtin.file:
     path: /var/cache/openbao
