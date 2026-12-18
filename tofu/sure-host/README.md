@@ -4,6 +4,17 @@ Issue [#2250](https://github.com/arcforgelabs/platform/issues/2250). Sure runs o
 `sure-1`, a dedicated Vultr instance in Sydney with 2 vCPU and 4 GB RAM.
 The authorized base plan is US$20 a month before tax. Vultr backups are disabled.
 
+### Capacity before adding workloads
+
+After the full gateway role installs the command and sudo policy, Samuel can
+run `sudo -n /usr/local/sbin/platform-sure-capacity` in a hardware-authenticated
+production gateway session. It accepts no arguments. The pinned host reports
+CPU count, busy percentage over three seconds, 15-minute load multiplied by
+100, total and available RAM, swap in use, free Docker filesystem space (all
+sizes in MiB), and kernel OOM kills since boot. No finance records are read.
+Sample during a sync and at idle. Allow for concurrent workers, upgrades and
+database growth. A single idle reading cannot establish sustained headroom.
+
 Cloudflare Access sends visitors to Arc Forge sign-in at
 `accounts.arcforge.au` and admits only the designated owner. The tunnel
 checks the Access audience on browser and API requests before sending
