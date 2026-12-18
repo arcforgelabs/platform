@@ -83,6 +83,29 @@ async function query(
   return out
 }
 
+// Require the latest check to be good. Return its sample time so the
+// runner can reject a success from before the install.
+export async function gatewayCheck(
+  env: BoxStatusEnv,
+  box: string,
+  fetcher: typeof fetch = fetch
+): Promise<number | null> {
+  const read = parseRead(env.BOX_STATUS_READ)
+  if (!read || !/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(box)) return null
+  try {
+    const metric = `probe_success{collector="alloy-status",box="${box}",host="prod-gw-${box}-01"}`
+    // Applying timestamp() to a comparison returns the evaluation time.
+    const result = await query(
+      read,
+      `timestamp(${metric}) and (${metric} == 1)`,
+      fetcher
+    )
+    return result.get(box) ?? null
+  } catch {
+    return null
+  }
+}
+
 // The last CHECKS steps of RANGE: box id -> (step time in s -> value).
 async function history(
   read: Read,

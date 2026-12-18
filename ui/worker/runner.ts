@@ -54,6 +54,7 @@
 // show it. Box user changes need no route: platform-box-users-sync on the
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
+import { gatewayCheck, type BoxStatusEnv } from './box-status'
 import type { CheckoutEnv } from './checkout'
 import { consoleData, pgBackupData, pgSetupData } from './data'
 import type { ConsoleDb } from './db'
@@ -64,7 +65,7 @@ import { reportStaffBoxBuild } from './routes/box-build-requests'
 import { json } from './routes/context'
 import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
 
-export interface RunnerEnv extends CheckoutEnv {
+export interface RunnerEnv extends CheckoutEnv, BoxStatusEnv {
   ACCESS_TEAM_DOMAIN: string
   // tofu/console runner.tf: the runner Access app's audience and the
   // service token's client ID. With either unset the API answers 404.
@@ -82,6 +83,7 @@ const SUPPORT_RECEIPT = new RegExp(
 )
 const STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID}$`)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
+const HEALTH = new RegExp(`^/api/runner/orders/${UUID}/health$`)
 const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
 // platform-order-runner MAX_PROGRESS: one order's signed progress.
 export const MAX_PROGRESS = 24 * 1024
@@ -237,6 +239,24 @@ export async function handleRunner(
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
       return json({ orders: await openOrders(db), ...(await latch(db)) })
+    }
+    const health = HEALTH.exec(path)
+    if (health) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      const row = await db
+        .prepare(
+          `SELECT r.box_id FROM runner_orders r JOIN checkout_orders o ON r.order_id = o.id
+         WHERE r.order_id = ? AND o.paid_at IS NOT NULL AND r.state = 'building' AND r.stage = 8`
+        )
+        .bind(health[1])
+        .first<{ box_id: string | null }>()
+      if (!row?.box_id || !BOX_ID.test(row.box_id))
+        return json({ error: 'not found' }, 404)
+      return json({
+        box_id: row.box_id,
+        checked_at: await gatewayCheck(env, row.box_id),
+      })
     }
     const order = ORDER.exec(path)
     if (order) {

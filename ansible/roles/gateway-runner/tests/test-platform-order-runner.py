@@ -17,6 +17,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -811,6 +812,11 @@ def stopped(api):
 
 
 class FakeAPI:
+    def gateway_check(self, order_id, box):
+        if self.runner.get(order_id) != ("building", 8, box):
+            return None
+        return time.time()
+
     """The console runner API: order rows, reports, the signed progress of
     each order and the halt latch, as runner.ts keeps them in D1."""
 
@@ -1685,6 +1691,26 @@ class BuildBox(unittest.TestCase):
                 "main": lambda: NEWEST, "console_lock": console_lock}
         return r.build_box(state, deps), gh, api, kc
 
+    def test_missing_gateway_check_retries_only_monitoring_before_completion(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            calls = []
+            def gateway(*args):
+                calls.append(args)
+                return 0
+            with mock.patch.object(FakeAPI, "gateway_check", return_value=None), self.assertRaises(r.Wait):
+                self.run_build(d, tofu, gateway)
+            self.assertEqual(self.store_state()["done"], [4, 5, 6, 7, 8])
+            for bad in (0, self.store_state()["times"]["8"], time.time() + 900, "1", True):
+                with mock.patch.object(FakeAPI, "gateway_check", return_value=bad), self.assertRaises(r.Wait):
+                    self.run_build(d, tofu, gateway, state=self.store_state())
+            resumed = self.store_state()
+            resumed["stage"] = 3
+            state, _, api, _ = self.run_build(d, tofu, gateway, state=resumed)
+            self.assertEqual(api.reports[0], (ORDER_A, "building", 8, self.BOX))
+            self.assertIn(9, state["done"])
+            self.assertEqual(len(calls), 1)
+
     def test_stage_5_runs_alone_at_the_newest_main(self):
         with tempfile.TemporaryDirectory() as d:
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
@@ -1924,7 +1950,7 @@ class BuildBox(unittest.TestCase):
     def test_the_closing_record_gives_the_time_of_each_stage(self):
         with tempfile.TemporaryDirectory() as d:
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            clock = iter(range(1_800_000_600, 1_800_090_000, 600))
+            clock = iter([*range(1_800_000_600, 1_800_003_600, 600), 1_800_003_590, 1_800_003_600])
             state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
                      "times": {"paid": 1_800_000_000, "1": 1_800_000_060, "3": 1_800_000_300}}
             gh, api = FakeGitHub(), FakeAPI()
@@ -1936,6 +1962,7 @@ class BuildBox(unittest.TestCase):
 
             deps = {"api": api, "progress": r.Progress(api, KEY), "gh": gh, "state": d, "checkout": checkout, "tofu": tofu, "now": lambda: next(clock),
                     "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: None, "gateway": lambda *a: 0}
+            api.gateway_check = lambda *_: 1_800_003_580
             done = r.build_box(state, deps)
             self.assertEqual(sorted(done["times"], key=lambda k: (k != "paid", k)), ["paid", "1", "3", "4", "5", "6", "7", "8", "9"])
             lines = r.timing_lines(done["times"])
