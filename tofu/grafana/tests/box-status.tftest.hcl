@@ -12,6 +12,9 @@ run "long_outages_are_separate_from_the_existing_ten_minute_alert" {
       length(grafana_rule_group.group["fleet"].rule) == 2 &&
       alltrue([for r in grafana_rule_group.group["fleet"].rule : contains(["warning", "high"], r.labels.severity)]) &&
       strcontains(local.fleet_rules["Box offline for a day"][1], "arcforge_box_expected") &&
+      local.expected_metric == "arcforge_box_expected{${local.inventory_source},box!=\"c235hc\"}" &&
+      length(regexall("c235hc", local.expected_live)) == 2 &&
+      !strcontains(local.fleet_rules["Box inventory stale"][1], "c235hc") &&
       strcontains(local.fleet_rules["Box offline for a day"][1], "23h45m") &&
       strcontains(local.fleet_rules["Box offline for a day"][1], "arcforge_box_inventory_timestamp_seconds") &&
       strcontains(local.fleet_rules["Box inventory stale"][1], "absent(")
