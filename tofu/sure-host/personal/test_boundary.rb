@@ -76,4 +76,64 @@ client.mix = false
 client.get_transactions(connection_id: "bank-1", account_id: "1", include_pending: true)
 denied { client.get_transactions(connection_id: "bank-1", account_id: "0") }
 denied { client.get_transactions(connection_id: "bank-2", account_id: "2") }
+
+class Household
+  prepend PersonalRedbarkBoundary
+  def get_transactions(connection_id:, account_id:, **options) = [{ accountId: account_id }]
+  attr_accessor :second, :changed, :third
+
+  def list_connections
+    rows = Provider::Redbark.new.method(__method__).super_method.call
+    rows << rows[1].merge(id: "second") if second
+    rows << rows[1].merge(id: "third") if third
+    rows.reverse
+  end
+
+  def list_accounts
+    rows = Provider::Redbark.new.method(__method__).super_method.call
+    rows << rows.first.merge(id: "u2") << rows.first.merge(id: "u3")
+    rows[1].merge!(name: "ING Australia Orange Everyday", accountNumber: "****1111")
+    rows << rows[1].merge(id: "joint", accountNumber: "****2222")
+    if second
+      rows << rows[1].merge(id: "copy1", connectionId: "second")
+      rows << rows[-2].merge(id: "copy2", connectionId: "second")
+      rows << rows.last.merge(id: "save", name: "ING Australia Savings Maximiser", accountNumber: "****3333")
+    end
+    changed&.call(rows)
+    rows.reverse
+  end
+end
+
+base = Rails.root.join("storage", ".personal-redbark.sha256")
+base.delete
+def household
+  Household.new.tap { |h| h.second = true }
+end
+denied { household.list_accounts }
+original = Household.new.list_accounts
+pin = base.read
+[
+  ->(r) { r.last[:name] = "Unknown" },
+  ->(r) { r.last[:accountNumber] = nil },
+  ->(r) { r.last[:accountNumber] = "1111" },
+  ->(r) { r[-2][:accountNumber] = "4444" },
+  ->(r) { r.delete_at(-2) },
+  ->(r) { r.first[:id] = "replacement" },
+  ->(r) { r << r.last.merge(id: "unexpected") }
+].each do |fault|
+  h = household
+  h.changed = fault
+  denied { h.list_accounts }
+end
+denied { household.tap { |h| h.third = true }.list_accounts }
+h = household
+abort unless h.list_accounts.map { |r| r[:id] } == original.map { |r| r[:id] } + ["save"]
+abort unless base.read == pin
+h.get_transactions(connection_id: "second", account_id: "save")
+denied { h.get_transactions(connection_id: "bank-1", account_id: "save") }
+denied { h.get_balances(account_ids: ["copy1"]) }
+denied { h.get_account_details(account_ids: ["copy2"]) }
+denied { Household.new.list_accounts }
+denied { household.tap { |c| c.changed = ->(r) { r.last[:id] = "other" } }.list_accounts }
+abort unless household.list_accounts.size == 6
 puts "Personal Redbark boundary passed"

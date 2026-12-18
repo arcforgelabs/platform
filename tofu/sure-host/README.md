@@ -76,11 +76,14 @@ of authorisation. Use separate Codex registrations and verify account isolation.
 
 Verify personal login and a new empty household before placing the separate
 read-only Redbark key in personal settings. The key can list all banks.
-The personal importer requires one connection each for ubank and ING Australia,
-matching account institutions, and pins a fingerprint of the first accepted
-account set in personal storage. Review the mapping before linking. Missing
-or changed accounts require manual review. Back up the fingerprint with the
-personal storage and database. Never copy the business database or secrets.
+The personal importer pins the original ubank and ING Australia accounts in
+personal storage. A second ING connection requires that original five-account
+pin, two Orange Everyday copies matching both distinct original suffixes and
+one distinct Savings Maximiser. Review this shape before the first expanded
+sync. Only the original IDs and the saver are admitted. Back up both
+.personal-redbark*.sha256 files with storage and the database. A missing
+connection or changed admitted IDs will stop sync before pruning. Never
+copy the business database or secrets.
 
 If activation fails, check the journal and personal service. A retry checks
 the same files and identity and preserves existing volumes. For rollback
