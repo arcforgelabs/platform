@@ -39,6 +39,20 @@ def check(base, call, root, interrupt):
         public_keys={"fixture": {"public_key": "".join(pub.splitlines()[1:-1])}})))
     call("POST", "sys/" + setup.GITHUB, root, {"type": "jwt"}, 204)
     call("POST", setup.GITHUB + "/config", root, enroll.staff_config(), 204)
+    call("POST", "sys/auth/cert", root, {"type": "cert"}, 204)
+    certificate = subprocess.check_output(["openssl", "req", "-x509", "-key", str(key), "-days", "1",
+                                           "-subj", "/CN=isolated-test"]).decode()
+    call("POST", "auth/cert/certs/site-test", root,
+         dict(certificate=certificate, token_policies=["default"], token_ttl="1h"), 204)
+    call("POST", setup.GITHUB + "/role/fixture", root,
+         dict(role_type="jwt", bound_audiences=["openbao"], user_claim="sub", groups_claim="groups",
+              bound_claims={"azp": "openbao-cli", "groups": ["staff-write", "staff-approve"]}, token_ttl="15m"), 204)
+    call("POST", "auth/token/roles/fixture", root, {"allowed_policies": ["default"]}, 204)
+    entity = call("POST", "identity/entity", root, {"name": "fixture", "policies": ["default"]})["data"]
+    call("POST", "identity/group", root, {"name": "fixture", "policies": []})
+    accessor = call("GET", "sys/auth", root)["data"][setup.GITHUB[5:] + "/"]["accessor"]
+    call("POST", "identity/entity-alias", root, {"name": "9876", "canonical_id": entity["id"],
+                                                 "mount_accessor": accessor})
     now = int(time())
     user = dict(subject=str(uuid4()), jti=str(uuid4()), iat=now-140, exp=now+160, address="127.0.0.1")
     plan = dict(cluster=call("GET", "sys/health", None)["cluster_id"], source="c"*40,
@@ -85,7 +99,7 @@ def check(base, call, root, interrupt):
         assert setup.STAFF.removeprefix("auth/") + "/" not in call("GET", "sys/auth", root)["data"]
 
     def api(method, path, body):
-        if method != "GET":
+        if method not in ("GET", "LIST") and path != "auth/token/lookup-accessor":
             mutations.append(path)
         code, result = service.api(1, method, path, root, body)
         if path == setup.GITHUB + "/config" and method == "GET":
@@ -102,6 +116,30 @@ def check(base, call, root, interrupt):
         raise AssertionError("unsafe admission")
 
     refused(plan | {"run": "12346"})
+    def contaminated(method, path, body):
+        status, result = api(method, path, body)
+        if path == "auth/token/lookup-accessor":
+            result["data"]["policies"].append("runner-canary-approver")
+        return status, result
+    refused(plan, contaminated)
+    def unreadable(method, path, body):
+        if path == "identity/group/id":
+            return 403, {"errors": ["permission denied"]}
+        return api(method, path, body)
+    refused(plan, unreadable)
+    for field in ("alias", "wildcard", "other-root", "mount"):
+        def conflict(method, path, body):
+            status, result = api(method, path, body)
+            if field == "alias" and path.startswith("identity/entity-alias/id/"):
+                result["data"]["name"] = plan["run"]
+            if field == "wildcard" and path == "auth/token/roles/fixture":
+                result["data"]["allowed_policies_glob"] = ["runner-*"]
+            if field == "other-root" and path == "auth/token/lookup-accessor":
+                result["data"]["policies"] = ["default"]
+            if field == "mount" and path == "sys/auth":
+                result["data"]["unknown/"] = {"type": "unknown"}
+            return status, result
+        refused(plan, conflict)
     refused(plan, lambda method, path, body: service.api(1, method, path, root, body))
     for path in policies():
         def occupied(method, route, body):

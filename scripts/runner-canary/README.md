@@ -607,10 +607,19 @@ Check all of the following before opening the recovery kit.
 
 * Verify all five voters and a new backup on leader 1. Check clock sync
   and confirm the cluster UUID independently. Stop if leadership changes.
-* Confirm an exclusive maintenance window. Check for existing consumers
-  of every proposed policy name, including roles, token grants, groups
-  and aliases. Confirm that the temporary mount and role names are unused.
-  Exclude other administrators and reconcilers until cleanup is confirmed.
+* Confirm an exclusive maintenance window. Bind the reviewed inventory
+  scope, issuance history and exclusion of other administrators and
+  reconcilers through cleanup. Include evidence covering outstanding batch
+  tokens, which the live token list cannot enumerate. If their scope or
+  maximum lifetime cannot be established, stop. Do not treat an empty
+  source search as proof of the live state.
+* The first owner session checks live metadata before any grant. It reads
+  auth mounts, certificate and JWT roles, token roles, token accessors,
+  identity groups, entities and aliases. It rejects unrecognized mounts,
+  conflicting references, an existing inspector identity for the run,
+  missing reads and additional root sessions. The local receipt contains
+  counts only. A failed check consumes the attempt and requires verifying
+  revocation even when no grant was created.
 * Keep the protected GitHub verification job waiting. Check its immutable
   dispatch, environment and identity as described above. Do not approve
   any other job. Use an independent read of the Staff signing keys, signed
@@ -624,6 +633,12 @@ Check all of the following before opening the recovery kit.
   external evidence by hash. A release needs separate workstation proof.
 
 The approval name is `2059 openbao-runner-first SOURCE PLAN_SHA256`.
+Use the direct human SSH terminal for `platform-openbao runner-first-approval`
+with the exact source and digest. This starts a single approval without
+key entries. The installed helper checks the job PID, start time, Staff
+origin and foreground operator before showing the private link. Keep
+that terminal open. Use a separate non-PTY session for the input pipe.
+Never deliver a recovery share through a PTY or the approval session.
 The supervised gateway receives only the approved plan line followed by
 the existing ceremony input through a private pipe. The plan contains no
 policies, commands, bearer credentials, paths or destination overrides.

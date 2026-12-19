@@ -83,13 +83,22 @@ def read_link(pid):
 
 def sure_terminal(RS, argv):
     """Private terminal delivery to the exact admitted Sure setup invocation."""
+    return _terminal(RS, argv, first=False)
+
+
+def first_terminal(RS, argv):
+    """One GO-only window in the admitted human's own foreground terminal."""
+    return _terminal(RS, argv, first=True)
+
+
+def _terminal(RS, argv, *, first):
     native = RS.load("sure_native", RS.TOOLS + "/sbin/platform-ordinary-provider")
     direct = RS.load("sure_direct", RS.TOOLS + "/sbin/platform-role-direct")
 
     def admitted():
         if direct.trusted_file(direct.SWITCH).read_text(encoding="ascii") != direct.TARGET + "\n":
             raise ValueError("direct Sure approval is disabled")
-        session = native.native_admission(argv, sure_setup=True)
+        session = native.native_admission(argv, first_approval=True) if first else native.native_admission(argv, sure_setup=True)
         return session, direct.require_tailnet(native, session)
 
     session = admitted()
@@ -119,6 +128,11 @@ def sure_terminal(RS, argv):
                 elif argv[0] == "runner-canary-state-bucket":
                     operation = ("mint the temporary token to create the private runner canary state bucket"
                                  if action == "mint" else "revoke the temporary runner canary bucket token")
+                if first:
+                    print("Staff approval for one OpenBao first grant only. No parent key read.",
+                          "Source " + argv[1], "Plan " + argv[2], "Code " + record["user_code"],
+                          record["verification_uri_complete"], sep="\n", file=terminal)
+                    return
                 print(f"Open the private Staff approval to {operation}.",
                       f"Check the Cloudflare parent and code {record['user_code']}.",
                       record["verification_uri_complete"], sep="\n", file=terminal)
