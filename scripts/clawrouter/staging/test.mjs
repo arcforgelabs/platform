@@ -43,5 +43,7 @@ if(process.env.TEST_WRAPPED) test('built Worker returns real staging health',asy
  const {default:wrapped}=await import(process.env.TEST_WRAPPED)
  const response=await wrapped.fetch(new Request(host+'/status',{headers:{authorization:good}}),env,{waitUntil(){}})
  assert.equal(response.status,200)
- assert.equal((await response.json()).environment,'staging')
+ const result=await response.json()
+ assert.equal(result.environment,'staging')
+ if(process.env.EXPECT_VERSION)assert.equal(result.version,process.env.EXPECT_VERSION)
 })
