@@ -31,7 +31,11 @@ export default defineConfig({
         // the browser test run hangs until the job times out. Listing them
         // here bundles them before the first test.
         optimizeDeps: {
-          include: ['@sentry/react', 'react-dom/client'],
+          include: [
+            '@radix-ui/react-radio-group',
+            '@sentry/react',
+            'react-dom/client',
+          ],
         },
         test: {
           name: 'ui',

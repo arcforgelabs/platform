@@ -1,0 +1,6 @@
+[
+  { "id": "warm", "speakerVoice": "marin", "label": "Warm", "summary": "Soft and friendly." },
+  { "id": "steady", "speakerVoice": "cedar", "label": "Steady", "summary": "A low, even voice." },
+  { "id": "bright", "speakerVoice": "coral", "label": "Bright", "summary": "Light and lively." },
+  { "id": "clear", "speakerVoice": "alloy", "label": "Clear", "summary": "Crisp and easy to hear." }
+]

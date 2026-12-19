@@ -32,9 +32,14 @@ export function readPurchaseIntent(): PurchaseIntent | null {
   }
 }
 
-export function readPurchaseSelection(account: string | undefined) {
+export function readPurchaseSelection(
+  account: string | undefined,
+  order?: string
+) {
   try {
-    const saved = JSON.parse(readPurchaseIntent()?.selection ?? 'null')
+    const intent = readPurchaseIntent()
+    if (order && intent?.order_id !== order) return null
+    const saved = JSON.parse(intent?.selection ?? 'null')
     if (!Array.isArray(saved) || saved[0] !== (account ?? null)) return null
     return {
       sku: typeof saved[1] === 'string' ? saved[1] : '',

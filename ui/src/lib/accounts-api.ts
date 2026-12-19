@@ -78,6 +78,7 @@ export const startOrder = (
 
 export type FirstOrder = {
   status: string
+  agent_name?: string
   account_id?: string | null
   purchase_account?: string | null
 }
@@ -108,7 +109,7 @@ export function usePurchaseStatus(order: string, account?: string) {
   return useQuery({
     queryKey: ['purchase-status', order, account],
     queryFn: () =>
-      getJson<{ status: string; setup: string; account_id?: string | null }>(
+      getJson<FirstOrder & { setup: string }>(
         ordersPath(account) + '/' + encodeURIComponent(order)
       ),
     refetchInterval: 5000,

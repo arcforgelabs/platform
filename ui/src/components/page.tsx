@@ -11,6 +11,8 @@ import { SoonContext, soonProps } from '@/components/soon-context'
 
 type PageProps = {
   title: string
+  titleRef?: React.Ref<HTMLHeadingElement>
+  contentClassName?: string
   fluid?: boolean
   description?: React.ReactNode
   actions?: React.ReactNode
@@ -19,6 +21,8 @@ type PageProps = {
 
 export function Page({
   title,
+  titleRef,
+  contentClassName,
   fluid,
   description,
   actions,
@@ -33,17 +37,26 @@ export function Page({
       {/* A page that is not connected yet uses the whole panel: the title
           at its left edge, the art in its middle (Samuel, 25 Nov 2026: the
           rule for every Coming soon page). */}
-      <Main fluid={soon || fluid}>
+      <Main id='content' fluid={soon || fluid}>
         {/* A content page: title and content in one centred column, as the
             Blacksmith console's Usage & Billing. A page that is not
             connected yet: the title stays at the top left and the art sits
             in the middle (Samuel, 24 Nov 2026). */}
-        <div className={cn(!soon && !fluid && 'mx-auto w-full max-w-5xl')}>
+        <div
+          className={cn(
+            !soon && !fluid && 'mx-auto w-full max-w-5xl',
+            contentClassName
+          )}
+        >
           <div className='mb-4 flex flex-wrap items-end justify-between gap-4'>
             <div className='min-w-0'>
               <div className='flex items-center gap-2'>
                 {/* Phones show the title in the header; it stays for screen readers. */}
-                <h1 className='text-xl font-normal tracking-tight text-strong max-md:sr-only'>
+                <h1
+                  ref={titleRef}
+                  tabIndex={titleRef ? -1 : undefined}
+                  className='text-xl font-normal tracking-tight text-strong max-md:sr-only'
+                >
                   {title}
                 </h1>
                 {demo && <Badge variant='outline'>Demo data</Badge>}

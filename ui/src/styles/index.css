@@ -167,6 +167,17 @@
   stroke-width: 1.75;
 }
 
+@keyframes naming-strip {
+  0%,
+  26%,
+  100% {
+    opacity: 0.6;
+  }
+  12% {
+    opacity: 1;
+  }
+}
+
 /* A new check in the agent status timeline fades in on the right-hand mark
    (claw-card.tsx StatusStrip). */
 @keyframes check-in {

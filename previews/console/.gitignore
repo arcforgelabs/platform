@@ -1,0 +1,4 @@
+*-dist/
+*.sqlite*
+profile-gateway-builds/
+*.log

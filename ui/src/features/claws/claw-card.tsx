@@ -39,21 +39,34 @@ import { DeleteBox } from './delete-box'
 import { MascotPicker } from './mascot-picker'
 import { ResizeBox } from './resize-box'
 
+const OPEN_AGENT =
+  'group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none'
+
 // The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
 // box's latest checks in a fixed number of marks, newest on the right. Green
 // is online, yellow is "could not tell", red is offline. Marks with no check
 // yet are grey, so every card always shows the same count. Each new check
 // takes the right-hand mark and the older ones step left. An agent with no
 // checks yet shows its single status, if any.
-function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
+function StatusStrip({
+  claw,
+  row,
+  preview,
+  naming,
+}: {
+  claw: Claw
+  row: boolean
+  preview: boolean
+  naming: boolean
+}) {
   if (claw.archive && claw.archive !== 'available') return null
   const checks: Check[] =
     claw.checks && claw.checks.length > 0
       ? claw.checks.slice(-CHECKS_MAX)
-      : claw.status
+      : !preview && claw.status
         ? [{ at: '', state: claw.status === 'online' ? 'ok' : 'down' }]
         : []
-  if (checks.length === 0) return null
+  if (!preview && checks.length === 0) return null
   const empty = CHECKS_MAX - checks.length
   return (
     <div
@@ -71,9 +84,12 @@ function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
             // The newest mark is keyed by its time, so it alone fades in (in
             // steps, as all console motion) when a check arrives.
             key={newest ? `new-${c?.at}` : i}
+            style={naming ? { animationDelay: `${i * 100}ms` } : undefined}
             className={cn(
               'min-w-0 flex-1',
               c ? lineColor[c.state] : 'bg-muted-foreground/25',
+              naming &&
+                'motion-safe:animate-[naming-strip_4s_ease-in-out_infinite_both]',
               newest && c && 'animate-[check-in_450ms_steps(3)]'
             )}
           />
@@ -84,14 +100,14 @@ function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
 }
 
 // The last backup of this agent, as "2 h", or undefined.
-function useLastBackup(name: string) {
+function LastBackup({ name }: { name: string }) {
   const { data } = useBackups()
   const times = data
     ?.find((b) => b.claw === name)
     ?.points.map((p) => p.at)
     .sort()
   const last = times?.[times.length - 1]
-  return last ? ago(last) : undefined
+  return last ? `Last backup ${ago(last)} ago` : 'No backup yet'
 }
 
 // Whether the person manages this agent (an Owner or
@@ -179,26 +195,32 @@ function CardPicture({
 export function ClawCard({
   claw,
   layout = 'poster',
+  preview = false,
+  previewName,
 }: {
   claw: Claw
   // feature: the poster with a taller picture, for the main agent on Home.
   layout?: 'poster' | 'row' | 'feature'
+  preview?: boolean
+  previewName?: { control: React.ReactNode; message: React.ReactNode }
 }) {
   const row = layout === 'row'
   const { data: me } = useMe()
   const canRename =
-    demo ||
-    me?.accounts?.some(
-      (account) =>
-        account.id === claw.account &&
-        (account.role === 'owner' || account.role === 'admin')
-    ) === true
-  const last = useLastBackup(claw.name)
+    !preview &&
+    (demo ||
+      me?.accounts?.some(
+        (account) =>
+          account.id === claw.account &&
+          (account.role === 'owner' || account.role === 'admin')
+      ) === true)
   const picture = useAgentPicture()
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
   return (
     <Card
+      role={preview ? 'figure' : undefined}
+      aria-label={preview ? 'Agent preview' : undefined}
       onPointerEnter={() => {
         pointer.current.inside = true
         setHover(true)
@@ -235,47 +257,86 @@ export function ClawCard({
         {/* The more menu at the top right, shown on hover or focus. */}
         {!row && (
           <div className='absolute inset-0'>
-            <ClawActions claw={claw} split />
+            {preview ? (
+              <Corner split at='end-4'>
+                <Button
+                  variant='outline'
+                  size='icon'
+                  className='rounded-full'
+                  aria-label={`More for ${claw.label}`}
+                  disabled
+                >
+                  <Ellipsis />
+                </Button>
+              </Corner>
+            ) : (
+              <ClawActions claw={claw} split />
+            )}
           </div>
         )}
       </CardPicture>
-      <StatusStrip claw={claw} row={row} />
+      <StatusStrip
+        claw={claw}
+        row={row}
+        preview={preview}
+        naming={!!previewName}
+      />
       <div
-        className={
+        className={cn(
           row
             ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3 p-4'
-            : 'p-5'
-        }
+            : 'p-5',
+          preview && (previewName ? 'min-h-[10.875rem]' : 'min-h-[9.375rem]')
+        )}
       >
         <div className={cn('min-w-0', row && 'flex-1')}>
           <div className='flex min-w-0 items-center gap-3'>
             {/* Only this button opens the agent; the card does not
                 (Samuel, 25 Nov 2026). At rest the grey OpenClaw mark; on
                 card hover, keyboard focus, or touch it says Open. */}
-            {(!claw.archive || claw.archive === 'available') && (
-              <a
-                href={claw.url}
-                target='_blank'
-                rel='noopener noreferrer'
+            {preview ? (
+              <button
+                type='button'
+                disabled
                 aria-label={`Open ${claw.label}`}
-                className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none group-hover/card:border-primary/60 group-hover/card:bg-primary/15 group-hover/card:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
+                className={cn(OPEN_AGENT, 'opacity-60')}
               >
                 <OpenClawMark outline className='size-4 shrink-0' />
-                <span
-                  aria-hidden
-                  className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/card:ms-1.5 group-hover/card:me-1 group-hover/card:max-w-16 group-hover/card:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 [@media(hover:none)]:ms-1.5 [@media(hover:none)]:me-1 [@media(hover:none)]:max-w-16 [@media(hover:none)]:opacity-100'
+              </button>
+            ) : (
+              (!claw.archive || claw.archive === 'available') && (
+                <a
+                  href={claw.url}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  aria-label={`Open ${claw.label}`}
+                  className={cn(
+                    OPEN_AGENT,
+                    'group-hover/card:border-primary/60 group-hover/card:bg-primary/15 group-hover/card:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
+                  )}
                 >
-                  Open
-                </span>
-              </a>
+                  <OpenClawMark outline className='size-4 shrink-0' />
+                  <span
+                    aria-hidden
+                    className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/card:ms-1.5 group-hover/card:me-1 group-hover/card:max-w-16 group-hover/card:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 [@media(hover:none)]:ms-1.5 [@media(hover:none)]:me-1 [@media(hover:none)]:max-w-16 [@media(hover:none)]:opacity-100'
+                  >
+                    Open
+                  </span>
+                </a>
+              )
             )}
-            <AgentName
-              claw={claw}
-              canRename={canRename}
-              className={row ? 'text-lg' : 'text-xl'}
-            />
-            {row && <ClawStatus claw={claw} />}
+            {previewName ? (
+              previewName.control
+            ) : (
+              <AgentName
+                claw={claw}
+                canRename={canRename}
+                className={row ? 'text-lg' : 'text-xl'}
+              />
+            )}
+            {row && <ClawStatus claw={claw} preview={preview} />}
           </div>
+          {previewName?.message}
           {claw.nameUpdate && (
             <p className='mt-1 text-xs text-muted-foreground' role='status'>
               {claw.nameUpdate.state === 'failed'
@@ -283,12 +344,14 @@ export function ClawCard({
                 : `Waiting for OpenClaw to save “${claw.nameUpdate.target}”.`}
             </p>
           )}
-          <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
-            {new URL(claw.url).host}
-            {claw.version && ` · v${claw.version}`}
-          </p>
+          {!preview && (
+            <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
+              {new URL(claw.url).host}
+              {claw.version && ` · v${claw.version}`}
+            </p>
+          )}
           <p className='mt-1 text-xs text-muted-foreground'>
-            {last ? `Last backup ${last} ago` : 'No backup yet'}
+            {preview ? 'No backup yet' : <LastBackup name={claw.name} />}
           </p>
         </div>
         <div
@@ -297,9 +360,9 @@ export function ClawCard({
             row ? 'w-full sm:w-auto' : 'mt-4'
           )}
         >
-          {row && <ClawActions claw={claw} />}
+          {row && !preview && <ClawActions claw={claw} />}
           {(!row || (claw.archive && claw.archive !== 'available')) && (
-            <ClawStatus claw={claw} />
+            <ClawStatus claw={claw} preview={preview} />
           )}
         </div>
       </div>
@@ -308,7 +371,13 @@ export function ClawCard({
 }
 
 // A small tag, as Blacksmith's "Peak" and "Coming soon" tags.
-export function ClawStatus({ claw }: { claw: Claw }) {
+export function ClawStatus({
+  claw,
+  preview = false,
+}: {
+  claw: Claw
+  preview?: boolean
+}) {
   const archiveLabel = {
     archiving: 'Archiving',
     archived: 'Archived',
@@ -328,12 +397,18 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   const online = claw.status === 'online'
   return (
     <span
-      className='flex shrink-0 items-center gap-1.5 rounded-md border bg-background/80 px-2 py-0.5 text-xs text-strong capitalize backdrop-blur-sm'
+      className={cn(
+        'flex shrink-0 items-center gap-1.5 rounded-md border bg-background/80 px-2 py-0.5 text-xs text-strong backdrop-blur-sm',
+        !preview && 'capitalize'
+      )}
       title={claw.version ? `Version ${claw.version}` : undefined}
     >
       <span
         aria-hidden
-        className={cn('size-1.5 rounded-full', online ? 'bg-ok' : 'bg-warn')}
+        className={cn(
+          'size-1.5 rounded-full',
+          preview ? 'bg-muted-foreground' : online ? 'bg-ok' : 'bg-warn'
+        )}
       />
       {claw.status}
     </span>

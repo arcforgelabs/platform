@@ -88,6 +88,7 @@ type Order = {
   selection?: string | null
   created_by?: string | null
   account_name?: string | null
+  agent_name?: string | null
   id: string
   capability_hash: string
   sku: string
@@ -1120,6 +1121,7 @@ export async function accountOrderStatus(
   if (!order) reject(404, 'Order not found')
   return {
     ...(await status(order!, stripe, live)),
+    ...(order!.agent_name ? { agent_name: order!.agent_name } : {}),
     setup: await setupStatus(db, orderId),
   }
 }
@@ -1139,6 +1141,7 @@ export async function firstBoxStatus(
   if (!order) reject(404, 'Order not found')
   return {
     ...(await status(order!, stripe, live)),
+    ...(order!.agent_name ? { agent_name: order!.agent_name } : {}),
     account_id: order!.account_id,
     // A safe route hint for old /?order= returns, not payment authority.
     purchase_account: order!.account_name ? null : order!.account_id,

@@ -311,9 +311,13 @@ for (const width of [390, 1280]) {
         expect(csp).toContain("frame-ancestors 'none'")
         expect(csp).not.toContain('unsafe-eval')
         expect(csp).not.toContain('*')
+        await page
+          .getByLabel('Team or business name', { exact: true })
+          .fill('Example')
+        await page.getByLabel('Agent name').fill('Barnacle')
+        await page.getByRole('button', { name: 'See plans' }).click()
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page.getByLabel('Account name', { exact: true }).fill('Example')
-        await page.getByRole('button', { name: 'Continue to payment' }).click()
+        await page.getByRole('button', { name: 'Pay with Stripe' }).click()
         await expect(page.getByRole('alert')).toContainText(
           'Synthetic admission response lost'
         )
@@ -325,19 +329,24 @@ for (const width of [390, 1280]) {
           sessionStorage.getItem('purchase-intent')
         )
         await page.reload()
+        await page.getByRole('button', { name: 'Back' }).click()
+        await expect(
+          page.getByLabel('Team or business name', { exact: true })
+        ).toHaveValue('Example')
+        await expect(page.getByLabel('Agent name')).toHaveValue('Barnacle')
+        await page.getByRole('button', { name: 'See plans' }).click()
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page.getByLabel('Account name', { exact: true }).fill('Example')
         expect(
           await page.evaluate(() => sessionStorage.getItem('purchase-intent'))
         ).toBe(uncertain)
-        await page.getByRole('button', { name: 'Continue to payment' }).click()
+        await page.getByRole('button', { name: 'Pay with Stripe' }).click()
         await expect(page).toHaveURL(/\/purchase\/[0-9a-f-]+$/)
         await expect(
-          page.getByRole('button', { name: 'Resume this order' })
+          page.getByRole('button', { name: 'Resume order' })
         ).toBeVisible()
         const order = new URL(page.url()).pathname.split('/').at(-1)!
         const purchaseUrl = page.url()
-        await page.getByRole('button', { name: 'Resume this order' }).click()
+        await page.getByRole('button', { name: 'Resume order' }).click()
         // Stripe's own payment page (Samuel, 17 Nov 2026), not a frame.
         await expect(page).toHaveURL('https://checkout.stripe.com/c/' + order)
         await expect(
@@ -355,8 +364,12 @@ for (const width of [390, 1280]) {
         await page.getByRole('link', { name: 'Synthetic complete' }).click()
         await expect(page).toHaveURL(purchaseUrl)
         await expect(page.getByRole('status')).toHaveText(
-          'Payment not confirmed yet. Setup pending.'
+          'Payment not confirmed yet. Waiting to start setup.',
+          { useInnerText: true }
         )
+        await expect(
+          page.getByRole('figure', { name: 'Agent preview' })
+        ).toContainText('Barnacle')
         const storage = await page.evaluate(() =>
           JSON.stringify([localStorage, sessionStorage])
         )
@@ -388,10 +401,11 @@ for (const width of [390, 1280]) {
           .run()
         await page.reload()
         await expect(
-          page.getByRole('heading', { name: 'Your agent order' })
+          page.getByRole('heading', { name: 'Your order' })
         ).toBeVisible()
         await expect(page.getByRole('status')).toContainText(
-          'Payment confirmed. Setup stopped.'
+          'Payment confirmed. Setup stopped.',
+          { useInnerText: true }
         )
         await expect(page.locator('iframe')).toHaveCount(0)
         await page.screenshot({
@@ -399,8 +413,8 @@ for (const width of [390, 1280]) {
           fullPage: true,
         })
         for (const [runner, expected] of [
-          ['building', 'Setup in progress.'],
-          ['built', 'Setup ready.'],
+          ['building', 'We’re setting up your agent.'],
+          ['built', 'Your agent is ready.'],
         ]) {
           await db
             .prepare('UPDATE runner_orders SET state = ? WHERE order_id = ?')
@@ -412,7 +426,7 @@ for (const width of [390, 1280]) {
         failed = true
         await page.reload()
         await expect(page.getByRole('status')).toContainText(
-          'Payment needs attention. Check this order before trying again.'
+          'Payment needs attention. Check this order before you pay again.'
         )
         await expect(page.getByRole('status')).not.toContainText(
           'Nothing was charged'
@@ -426,11 +440,13 @@ for (const width of [390, 1280]) {
           .getByRole('link', { name: 'Create agent', exact: true })
           .click()
         await expect(page).toHaveURL(/\/create-agent$/)
-        await page.getByRole('radio', { name: 'Personal' }).check()
         await expect(
-          page.getByLabel('Account name', { exact: true })
+          page.getByLabel('Team or business name', { exact: true })
         ).toHaveCount(0)
-        await page.getByRole('button', { name: 'Continue to payment' }).click()
+        await page.getByLabel('Agent name').fill('Clawdia')
+        await page.getByRole('button', { name: 'See plans' }).click()
+        await page.getByRole('radio', { name: 'Personal' }).check()
+        await page.getByRole('button', { name: 'Pay with Stripe' }).click()
         await expect(page).toHaveURL(/^https:\/\/checkout\.stripe\.com\/c\//)
         const second = new URL(page.url()).pathname.split('/').at(-1)!
         const secondUrl = origin + '/purchase/' + second + '?account=c7k2mq'
@@ -441,7 +457,7 @@ for (const width of [390, 1280]) {
         )
         expect(JSON.parse(pendingIntent!).order_id).toBe(second)
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page.getByRole('button', { name: 'Continue to payment' }).click()
+        await page.getByRole('button', { name: 'Pay with Stripe' }).click()
         await expect(page).toHaveURL('https://checkout.stripe.com/c/' + second)
         expect(sessionCreates).toBe(3)
         complete = true
@@ -468,12 +484,17 @@ for (const width of [390, 1280]) {
         await expect(page.getByRole('status')).toContainText(
           'Payment confirmed.'
         )
+        await expect(
+          page.getByRole('figure', { name: 'Agent preview' })
+        ).toContainText('Clawdia')
         // A later explicit purchase with exactly the same inputs is a new intent.
         complete = false
         paid = false
         await page.goto(origin + '/create-agent')
+        await page.getByLabel('Agent name').fill('Clawdia')
+        await page.getByRole('button', { name: 'See plans' }).click()
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page.getByRole('button', { name: 'Continue to payment' }).click()
+        await page.getByRole('button', { name: 'Pay with Stripe' }).click()
         await expect(page).toHaveURL(/^https:\/\/checkout\.stripe\.com\/c\//)
         const third = new URL(page.url()).pathname.split('/').at(-1)!
         expect(third).not.toBe(second)

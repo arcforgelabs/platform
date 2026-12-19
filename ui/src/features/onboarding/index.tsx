@@ -1,5 +1,6 @@
 import { Link, useLocation } from '@tanstack/react-router'
 import { useAccounts, useFirstOrder } from '@/lib/accounts-api'
+import { AgentSetup } from './agent-setup'
 import { BuyBox } from './buy-box'
 
 // After Stripe: the first payment makes the account and Keycloak emails the
@@ -7,21 +8,17 @@ import { BuyBox } from './buy-box'
 export function FirstOrder({ order }: { order: string }) {
   const { data, error } = useFirstOrder(order)
   const text = error
-    ? 'Could not read the order. Reload the page to try again.'
+    ? 'Couldn’t check your order. Reload this page.'
     : data?.account_id && ['confirmed', 'paid'].includes(data.status)
       ? data.purchase_account
-        ? 'Payment confirmed. Continue this order to check setup.'
-        : 'Payment received. Open the link we sent to your email to finish your account.'
+        ? 'Payment confirmed. Open your order to check setup.'
+        : 'Payment confirmed. Check your email for a link to finish setup.'
       : data?.status === 'failure'
-        ? 'Payment needs attention. Check this order before trying again.'
-        : 'Waiting for the payment to finish.'
+        ? 'Payment needs attention. Check this order before you pay again.'
+        : 'Waiting for payment.'
   return (
-    <main
-      id='content'
-      className='flex flex-1 items-center justify-center p-4 sm:p-8'
-    >
-      <div className='flex w-full max-w-sm flex-col gap-4'>
-        <h1 className='text-xl font-semibold'>Your agent order</h1>
+    <AgentSetup step='Pay' title='Your order' name={data?.agent_name}>
+      <div className='flex flex-col gap-4'>
         <p className='text-sm' role='status'>
           {text}
         </p>
@@ -30,10 +27,10 @@ export function FirstOrder({ order }: { order: string }) {
           params={{ order }}
           search={{ account: data?.purchase_account ?? undefined }}
         >
-          Continue this order
+          Open order
         </Link>
       </div>
-    </main>
+    </AgentSetup>
   )
 }
 

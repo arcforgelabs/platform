@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import type { StripeEmbeddedCheckout } from '@stripe/stripe-js'
 import { loadStripe } from '@stripe/stripe-js/pure'
+import { Check, LoaderCircle } from 'lucide-react'
 import {
   AccountError,
   resumeOrder,
   usePurchaseStatus,
 } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
-import { readPurchaseIntent } from './purchase-intent'
+import { AgentSetup } from './agent-setup'
+import { readPurchaseIntent, readPurchaseSelection } from './purchase-intent'
 
 // No Query cache, storage, URL or telemetry receives a client secret. The
 // authenticated POST is the only source; a callback never confirms payment.
@@ -19,6 +22,9 @@ export function Purchase({
   account?: string
 }) {
   const status = usePurchaseStatus(order, account)
+  const [submittedName] = useState(
+    () => readPurchaseSelection(account, order)?.agentName
+  )
   const { refetch } = status
   useEffect(() => {
     // Only server-confirmed payment finishes this intent. Stripe completion,
@@ -78,7 +84,7 @@ export function Purchase({
           setError(
             e instanceof AccountError
               ? e.message
-              : 'Payment could not be loaded. Resume this order; do not start another purchase.'
+              : 'Couldn’t load payment. Resume this order to try again.'
           )
       }
     }
@@ -92,75 +98,99 @@ export function Purchase({
     status.data?.status === 'confirmed'
       ? 'Payment confirmed.'
       : status.data?.status === 'failure'
-        ? 'Payment needs attention. Check this order before trying again.'
+        ? 'Payment needs attention. Check this order before you pay again.'
         : 'Payment not confirmed yet.'
   const setup =
     status.data?.setup === 'ready'
-      ? 'Setup ready.'
+      ? 'Your agent is ready.'
       : status.data?.setup === 'in_progress'
-        ? 'Setup in progress.'
+        ? 'We’re setting up your agent.'
         : status.data?.setup === 'stopped'
-          ? 'Setup stopped. Contact support with your order reference.'
-          : 'Setup pending.'
+          ? 'Setup stopped. Send your order number to support.'
+          : 'Waiting to start setup.'
   return (
-    <main id='content' className='mx-auto w-full max-w-4xl p-4 sm:p-8'>
-      <h1 className='text-xl font-semibold'>Your agent order</h1>
-      {state !== 'complete' && state !== 'expired' && (
-        <p className='my-2 text-sm'>
-          Review the plan, discount and GST in the payment summary before
-          confirming. The plan is billed each month until you cancel. Your bank
-          may ask you to authenticate.
-        </p>
-      )}
-      <p role='status'>
-        {payment} {setup}
-      </p>
-      {status.error && (
-        <p role='alert'>
-          Could not read payment status. Reload this order to check.
-        </p>
-      )}
-      {status.data?.account_id && !account && (
-        <p>Open the link sent to your email to finish your account.</p>
-      )}
-      {state === 'expired' && (
-        <p>
-          This checkout expired. Contact support before starting another
-          purchase.
-        </p>
-      )}
-      {state === 'loading' && !error && <p>Loading payment…</p>}
-      {hosted && (
-        <p>
-          Opening the Stripe payment page.{' '}
+    <AgentSetup
+      step='Pay'
+      title={state === 'hosted' ? 'Opening Stripe…' : 'Your order'}
+      name={status.data?.agent_name ?? submittedName}
+      cardStatus={
+        status.data?.setup === 'in_progress'
+          ? 'Setting up'
+          : status.data?.setup === 'ready'
+            ? 'Setup done'
+            : status.data?.setup === 'stopped'
+              ? 'Setup stopped'
+              : undefined
+      }
+      footer={<div ref={mount} className='mt-4 min-w-0' />}
+    >
+      <div className='flex flex-col items-start gap-4 text-sm'>
+        <div role='status' className='flex flex-col gap-2'>
+          <p className='flex items-center gap-2 font-medium'>
+            {status.data?.status === 'confirmed' && (
+              <Check aria-hidden className='size-4 text-primary' />
+            )}
+            {payment}
+          </p>
+          <p className='flex items-center gap-2 text-muted-foreground'>
+            {status.data?.setup === 'in_progress' && (
+              <LoaderCircle
+                aria-hidden
+                className='size-4 motion-safe:animate-spin'
+              />
+            )}
+            {setup}
+          </p>
+        </div>
+        {status.error && (
+          <p role='alert'>Couldn’t check payment. Reload this page.</p>
+        )}
+        {status.data?.account_id && !account && (
+          <p>Check your email for a link to finish setup.</p>
+        )}
+        {state === 'expired' && (
+          <p>This checkout expired. Ask support before you pay again.</p>
+        )}
+        {state === 'loading' && !error && <p>Loading payment…</p>}
+        {state === 'embedded' && (
+          <p>Check your plan, discount and tax before you pay.</p>
+        )}
+        {hosted && (
           <a
             href={hosted}
             referrerPolicy='no-referrer'
-            className='underline underline-offset-2'
+            className='text-primary underline underline-offset-2'
           >
-            Continue to payment
+            Open Stripe
           </a>
-        </p>
-      )}
-      {error && (
-        <div>
-          <p role='alert'>{error}</p>
+        )}
+        {error && (
+          <>
+            <p role='alert' className='text-destructive'>
+              {error}
+            </p>
+            <Button
+              onClick={() => {
+                setError('')
+                setState('loading')
+                setHosted('')
+                setAttempt((a) => a + 1)
+              }}
+            >
+              Resume order
+            </Button>
+          </>
+        )}
+        {account && status.data?.status === 'confirmed' && (
           <Button
-            onClick={() => {
-              setError('')
-              setState('loading')
-              setHosted('')
-              setAttempt((a) => a + 1)
-            }}
+            asChild
+            variant={status.data.setup === 'ready' ? 'default' : 'outline'}
           >
-            Resume this order
+            <Link to='/agents'>Go to Agents</Link>
           </Button>
-        </div>
-      )}
-      <div ref={mount} className='mt-4 min-w-0' />
-      <p className='mt-4 text-xs break-all text-muted-foreground'>
-        Order reference: {order}
-      </p>
-    </main>
+        )}
+        <p className='text-xs break-all text-muted-foreground'>Order {order}</p>
+      </div>
+    </AgentSetup>
   )
 }

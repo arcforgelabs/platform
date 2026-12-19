@@ -1,0 +1,30 @@
+/* OpenClaw's navigation rail, secondary surface and content canvas.
+   Keep popovers, raised cards and interactive states on their own tokens. */
+:root {
+  --console-rail: var(--sidebar-rail-surface, color-mix(in srgb, var(--foreground) 4%, var(--background)));
+  --console-panel: var(--bg, color-mix(in srgb, var(--console-rail) 50%, var(--background)));
+}
+[data-slot="sidebar-wrapper"]:has([data-variant="inset"]),
+[data-slot="sidebar-inner"],
+[data-slot="sidebar"][data-mobile="true"] {
+  background-color: var(--console-rail);
+}
+.console-panel,
+.console-section-sidebar,
+[data-slot="table-header"],
+[data-slot="table-footer"],
+[data-slot="card-content"] .recharts-responsive-container,
+main :is(pre, code).bg-muted,
+main [role="status"].bg-muted,
+.profile-catalog-sidebar,
+.native-template-review-section,
+.template-personality,
+.draft-settings-list,
+.oc-workspace .oc-settings-list,
+.oc-workspace .oc-settings textarea,
+.oc-detail {
+  background-color: var(--console-panel);
+}
+[data-slot="card-content"] .recharts-responsive-container,
+.oc-detail { border-radius:var(--radius-lg); }
+.oc-detail { padding:1rem; }

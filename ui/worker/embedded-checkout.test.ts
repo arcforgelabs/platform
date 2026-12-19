@@ -315,6 +315,7 @@ describe('durable integrated checkout', () => {
     expect(await accountOrderStatus(e, 'c7k2mq', id)).toEqual({
       status: 'pending',
       setup: 'pending',
+      agent_name: i.agentName,
     })
     expect(JSON.stringify(await firstBoxStatus(e, i.uid, id))).not.toContain(
       'synthetic-private'
@@ -339,11 +340,13 @@ describe('durable integrated checkout', () => {
     expect(await accountOrderStatus(e, i.accountId!, id)).toEqual({
       status: 'pending',
       setup: 'pending',
+      agent_name: i.agentName,
     })
     subscribed = true
     expect(await accountOrderStatus(e, i.accountId!, id)).toEqual({
       status: 'confirmed',
       setup: 'pending',
+      agent_name: i.agentName,
     })
     for (const [runner, setup] of [
       ['building', 'in_progress'],

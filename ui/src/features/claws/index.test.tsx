@@ -301,6 +301,7 @@ describe('Agents page', () => {
   })
 
   it('tells a person with no agents how to get one', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ products: [] }))
     const s = await renderRoute('/agents', {
       claws: [],
       me: {
@@ -320,7 +321,7 @@ describe('Agents page', () => {
       .toHaveAttribute('href', '/create-agent')
     await s.getByRole('link', { name: 'Create agent' }).click()
     await expect
-      .element(s.getByRole('heading', { name: 'Create an agent' }))
+      .element(s.getByRole('textbox', { name: 'Agent name' }))
       .toBeVisible()
   })
 

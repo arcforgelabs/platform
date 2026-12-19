@@ -1,5 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { demoUsage } from '@/lib/demo-data'
 
 const base = {
   email: 'jordan@acme.example',
@@ -9,13 +10,14 @@ const base = {
 const products = { products: [{ sku: 'personal', label: 'Personal' }] }
 
 afterEach(() => {
+  sessionStorage.removeItem('purchase-intent')
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
 // Onboarding: a new person's account is made on purchase of a box.
 describe('First box (a person with no account)', () => {
-  it('asks for a plan and an account name, no agent name, then opens the same-origin durable order', async () => {
+  it('asks for an account name and an optional agent name before the plan and durable order', async () => {
     const sent: unknown[] = []
     vi.stubGlobal(
       'fetch',
@@ -30,18 +32,23 @@ describe('First box (a person with no account)', () => {
         )
       })
     )
-    const s = await renderRoute('/', { me: { ...base, accounts: [] } })
+    const s = await renderRoute('/', {
+      me: { ...base, accounts: [] },
+      claws: [],
+      usage: demoUsage,
+    })
     await expect
-      .element(s.getByRole('heading', { name: 'Create an agent' }))
+      .element(s.getByRole('heading', { name: 'Name your agent' }))
       .toBeVisible()
     await expect
       .element(s.getByRole('heading', { name: 'Name your account' }))
       .not.toBeInTheDocument()
-    const pay = s.getByRole('button', { name: 'Continue to payment' })
+    const plans = s.getByRole('button', { name: 'See plans' })
+    await expect.element(plans).toBeDisabled()
+    await s.getByLabelText('Team or business name').fill('Acme')
+    await plans.click()
     await s.getByRole('radio', { name: 'Personal' }).click()
-    await expect.element(pay).toBeDisabled()
-    await s.getByLabelText('Organisation name').fill('Acme')
-    await pay.click()
+    await s.getByRole('button', { name: 'Pay with Stripe' }).click()
     await vi.waitFor(() =>
       expect(s.router.state.location.pathname).toBe(
         '/purchase/0b0e7d3c-1111-4222-8333-444455556666'
@@ -53,6 +60,7 @@ describe('First box (a person with no account)', () => {
         body: {
           sku: 'personal',
           account_name: 'Acme',
+          agent_name: expect.any(String),
           request_id: expect.any(String),
         },
       },
@@ -70,7 +78,7 @@ describe('First box (a person with no account)', () => {
     await expect
       .element(s.getByRole('status'))
       .toHaveTextContent(
-        'Payment received. Open the link we sent to your email to finish your account.'
+        'Payment confirmed. Check your email for a link to finish setup.'
       )
   })
 
@@ -84,7 +92,7 @@ describe('First box (a person with no account)', () => {
     })
     await expect
       .element(s.getByRole('status'))
-      .toHaveTextContent('Waiting for the payment to finish.')
+      .toHaveTextContent('Waiting for payment.')
   })
 
   it("shows the Worker's reason when it refuses", async () => {
@@ -100,9 +108,10 @@ describe('First box (a person with no account)', () => {
       )
     )
     const s = await renderRoute('/', { me: { ...base, accounts: [] } })
+    await s.getByLabelText('Team or business name').fill('Acme')
+    await s.getByRole('button', { name: 'See plans' }).click()
     await s.getByRole('radio', { name: 'Personal' }).click()
-    await s.getByLabelText('Organisation name').fill('Acme')
-    await s.getByRole('button', { name: 'Continue to payment' }).click()
+    await s.getByRole('button', { name: 'Pay with Stripe' }).click()
     await expect
       .element(s.getByRole('alert'))
       .toHaveTextContent('You own 5 accounts, the most allowed')
@@ -120,7 +129,7 @@ describe('First box (a person with no account)', () => {
       .element(s.getByRole('heading', { name: /^Agents/ }))
       .toBeVisible()
     await expect
-      .element(s.getByRole('heading', { name: 'Create an agent' }))
+      .element(s.getByRole('heading', { name: 'Name your agent' }))
       .not.toBeInTheDocument()
   })
 
@@ -151,9 +160,9 @@ it('keeps an old authenticated order return reachable after accounts appear with
   })
   await expect
     .element(s.getByRole('status'))
-    .toHaveTextContent('Waiting for the payment to finish.')
+    .toHaveTextContent('Waiting for payment.')
   await expect
-    .element(s.getByRole('link', { name: 'Continue this order' }))
+    .element(s.getByRole('link', { name: 'Open order' }))
     .toHaveAttribute(
       'href',
       '/purchase/0b0e7d3c-1111-4222-8333-444455556666?account=c7k2mq'

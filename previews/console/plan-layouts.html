@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create an agent</title>
+  <script>
+    const previousView = new URLSearchParams(location.search).get('compare')
+    const setup = new URL('/create-agent', location.origin)
+    setup.searchParams.set('preview', previousView === 'panels' || previousView === 'local' ? 'plan' : 'name')
+    setup.searchParams.set('layout', 'hybrid')
+    setup.searchParams.set('badge', 'character')
+    if (previousView === 'local') setup.searchParams.set('local', 'guided')
+    else if (previousView !== 'panels') setup.searchParams.set('details', 'open')
+    location.replace(setup)
+  </script>
+</head>
+<body>
+  <a href="/create-agent?preview=name&amp;layout=hybrid&amp;badge=character&amp;details=open">Open agent setup</a>
+</body>
+</html>

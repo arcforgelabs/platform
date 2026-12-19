@@ -14,6 +14,11 @@
 //   GET  /api/accounts/:id/orders/:orderId -> {status} (any member)
 // index.ts runs the write guard (Origin, JSON, 8 KB) and maps HttpError,
 // ConflictError and KeycloakError. With no directory every route is 404.
+import {
+  AGENT_NAMES,
+  AGENT_NAME_ERROR,
+  AGENT_NAME_PATTERN,
+} from '../../src/lib/agent-names'
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
 import {
@@ -36,9 +41,6 @@ export const MAX_OWNED = 5
 // Letters, digits, spaces and plain punctuation; 1 to 60 characters. The
 // name shows in the console and Keycloak only, never in a host name.
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u
-// The agent's name goes into the box's OpenClaw setup and the order: a
-// short plain pattern (design review Part 3, Security).
-const AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/
 const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
 const ORDER_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -203,7 +205,7 @@ async function firstBox(
   const agentName = agent(input)
   if (typeof input.sku !== 'string' || !input.sku)
     return json({ error: 'Select an available product' }, 400)
-  if (!agentName) return json({ error: AGENT_ERROR }, 400)
+  if (!agentName) return json({ error: AGENT_NAME_ERROR }, 400)
   const owned = (await ctx.dir!.accountsOf(uid)).filter(
     (a) => a.role === 'owner'
   )
@@ -226,9 +228,6 @@ async function firstBox(
   )
 }
 
-const AGENT_ERROR =
-  'Name the agent with 1 to 40 letters, digits, spaces or dashes'
-
 // The previous pool is only used to recognize in-flight checkout retries.
 const PREVIOUS_NAMES = [
   'Aspen',
@@ -247,25 +246,6 @@ const PREVIOUS_NAMES = [
   'Sage',
   'Tasman',
   'Wren',
-] as const
-
-const AGENT_NAMES = [
-  'Rock Lobster',
-  'Clawdia',
-  'Coral',
-  'Crabcake',
-  'Pincer',
-  'Barnacle',
-  'Scuttle',
-  'Mantis',
-  'Snapper',
-  'Pebble',
-  'Reef',
-  'Tidepool',
-  'Shelly',
-  'Lobster Roll',
-  'Crusty',
-  'Crawdad',
 ] as const
 
 function pickName(requestId: string, pool: readonly string[]): string {
@@ -292,7 +272,7 @@ function agent(input: Record<string, unknown>): string | null {
     return pickName(input.request_id as string, AGENT_NAMES)
   const name =
     typeof input.agent_name === 'string' ? input.agent_name.trim() : ''
-  return AGENT.test(name) ? name : null
+  return AGENT_NAME_PATTERN.test(name) ? name : null
 }
 
 async function orderRoute(
@@ -329,7 +309,7 @@ async function orderRoute(
   if (typeof input.sku !== 'string' || !input.sku)
     return json({ error: 'Select an available product' }, 400)
   const agentName = agent(input)
-  if (!agentName) return json({ error: AGENT_ERROR }, 400)
+  if (!agentName) return json({ error: AGENT_NAME_ERROR }, 400)
   const made = await orders.create({
     accountId,
     uid: ctx.identity.uid,

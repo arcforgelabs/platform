@@ -18,11 +18,19 @@ describe('Create an agent page', () => {
       me: me([account('c7k2mq', 'Acme')]),
     })
     await expect
-      .element(s.getByRole('heading', { name: 'Create an agent' }))
+      .element(s.getByRole('heading', { name: 'Name your agent' }))
       .toBeVisible()
     expect(
       s.getByRole('combobox', { name: 'Account' }).elements()
     ).toHaveLength(0)
+    await s.getByRole('button', { name: 'Local setup' }).click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Local setup' }))
+      .toBeVisible()
+    await s.getByRole('button', { name: 'Cloud setup' }).click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Name your agent' }))
+      .toBeVisible()
   })
 
   it('lets a person with two accounts pick one by its name', async () => {
