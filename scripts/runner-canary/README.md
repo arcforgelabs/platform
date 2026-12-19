@@ -542,7 +542,14 @@ No second human PR vote is requested by this operation.
 Only the trusted deployment owner stages the protected, short-lived
 plan and owner session in memory. The plan binds the source, service
 release, Deploy, grant, active node, cluster, owner, time window, mount
-configuration digest and the two subject and JWT ID pairs. The authorized
+configuration digest and the two signed login records. Each record contains
+`subject`, `jti`, numeric `iat` and `exp` in epoch seconds and `address`
+as a single verified Tailscale IPv4 address. Verify the signed records
+before staging these fields. A 300-second Staff JWT can be issued before
+the window. Wait until at most 170 seconds remain before opening the
+five-minute window. Allow ten seconds for clock differences in addition
+to the full session lifetime. Enrollment checks the full mount
+configuration against the reviewed Staff pins. The authorized
 owner must independently limit access to those four objects, verify
 mount trust, prevent concurrent role edits and ensure that the temporary
 files are removed even if the gateway disconnects. OpenBao JWT role
@@ -556,3 +563,31 @@ login expiry, any issued sessions and revocation independently. Never
 replay a partial attempt. An enrollment receipt proves configuration
 readback only. Subsequent installation runs directly with the two short
 sessions. The writer needs separate per-run issuer qualification.
+
+### Independent GitHub readback for a supervised first install
+
+The protected plan workflow has a separate verification mode. Its only
+OpenBao grant is read on the two pilot policy paths. It cannot replace a
+local session in the two-Staff installer above. The supervised installer
+must first check absence and exclude other consumers and competing writes.
+This job checks only the result. It cannot prove root revocation.
+
+Keep the repository variable `RUNNER_CANARY_POLICY_READBACK` off outside
+the attended check. Use the protected `runner-canary-production` environment,
+GitHub compute and the first manual attempt on reviewed main. Pass the
+pilot grant, an empty plan digest and `verify_target` in the form
+`DEPLOY-VOTER-SHA256`. Hash the lowercase cluster UUID without a newline.
+Capture the request and exact run ID from a single trusted dispatch.
+Check the main SHA, pending environment and reviewer team, and that
+`verify-policies` is the only eligible job before authorizing any login.
+GitHub's workflow identity alone does not prove the dispatch inputs.
+
+The authorized owner must bind only that run and SHA using
+`github_inspector.configuration` on the existing GitHub JWT mount.
+It returns the name for both role and policy, the role and the ACL text.
+Exclude inherited access. Never mix this run with plan or writer grants.
+Approve the environment only after confirming the two writes. Check the
+receipt against the trusted dispatch and reviewed policy hashes. Remove
+the per-run role and policy, turn off the variable and allow issued batch
+tokens to expire (at most 60 seconds after the final login). A failure or
+missing receipt needs independent reconciliation. Do not replay writes.

@@ -9,7 +9,11 @@ on:
         type: string
       plan_sha256:
         description: SHA-256 from the private planning receipt
-        required: true
+        required: false
+        type: string
+      verify_target:
+        description: Policy readback only. Deploy number, voter and cluster digest separated by hyphens
+        required: false
         type: string
       compute:
         description: Compute for this plan access run
@@ -24,6 +28,7 @@ jobs:
     if: >-
       github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      inputs.verify_target == '' && inputs.plan_sha256 != '' &&
       vars.RUNNER_CANARY_PLAN_ACCESS == 'enabled'
     environment: runner-canary-production
     runs-on: ${{ inputs.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
@@ -50,3 +55,31 @@ jobs:
           private_dir=$(mktemp -d "$RUNNER_TEMP/runner-canary.XXXXXXXX")
           trap 'rm -f -- "$private_dir/exact.tfplan"; rmdir -- "$private_dir"' EXIT
           python3 -B scripts/runner-canary/github_plan.py "$GRANT" "$PLAN_SHA256" "$private_dir/exact.tfplan"
+  verify-policies:
+    if: >-
+      github.repository == 'arcforgelabs/platform' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      github.event_name == 'workflow_dispatch' && inputs.compute == 'github' &&
+      inputs.verify_target != '' && inputs.plan_sha256 == '' &&
+      inputs.grant == 'a12170db-2a1a-414b-8b88-96a48d72b2c1' &&
+      vars.RUNNER_CANARY_POLICY_READBACK == 'enabled'
+    environment: runner-canary-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ vars.RUNNER_CANARY_TAILSCALE_CLIENT_ID }}
+          audience: ${{ vars.RUNNER_CANARY_TAILSCALE_AUDIENCE }}
+          tags: tag:runner-canary-plan
+      - name: Read back the two installed policies
+        env:
+          GRANT: ${{ inputs.grant }}
+          VERIFY_TARGET: ${{ inputs.verify_target }}
+        run: python3 -B scripts/runner-canary/github_inspector.py
