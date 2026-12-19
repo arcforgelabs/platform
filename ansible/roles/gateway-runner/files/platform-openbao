@@ -42,6 +42,7 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
     gateway-role  staff-setup.sh --gateway-role-only, with the recovery key
                   on stdin through staff-ceremony.sh --gateway-role-only
     runner-enroll  fixed pilot identities with a separately admitted owner and exact source
+    runner-first   supervised first grant, exact main SHA and approved plan SHA-256
     runner-github staff-setup.sh --runner-github-only, with the recovery key
                   on stdin through staff-ceremony.sh --runner-github-only
     agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
@@ -215,6 +216,9 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
+    if (len(argv) == 3 and argv[0] == "runner-first" and re.fullmatch("[0-9a-f]{40}", argv[1])
+            and re.fullmatch("[0-9a-f]{64}", argv[2])):
+        return argv[0], argv[1]
     if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish", "runner-enroll") or not REF.fullmatch(argv[1]) \
             or (argv[0] in ("publish", "gateway-role", "runner-github", "runner-enroll", *CLIENT_STEPS) and argv[1] == "main"):
         raise SystemExit(__doc__.split("\n\n")[1])
@@ -262,13 +266,14 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    if step == "runner-enroll" and os.environ.get("SUDO_USER") != "samuel":
+    enrollment = step in ("runner-first", "runner-enroll")
+    if enrollment and os.environ.get("SUDO_USER") != "samuel":
         raise SystemExit("only the admitted human operator can launch enrollment")
     if step == "publish":
         return publish_all(sha)
     rs = load_role_self()
     try:
-        if step == "runner-enroll" or step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
+        if enrollment or step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
             rs.require_owner_go("platform-openbao", argv)
         openbao_lock = rs.host_lock("openbao")  # target first: a waiter holds no role lock
         staff_write = step in ("staff", "raft-staff")
@@ -279,19 +284,43 @@ def main(argv: list[str]) -> int:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
-        strict_main = step in CLIENT_STEPS or step in ("gateway-role", "runner-github", "runner-enroll")
+        strict_main = enrollment or step in CLIENT_STEPS or step in ("gateway-role", "runner-github")
         sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if strict_main
                else rs.resolve(token_tool.github, repo, token, sha))
+        if step == "runner-first" and sha != rs.resolve(token_tool.github, repo, token, "main", trains=False):
+            raise rs.Refused("first grant requires the current reviewed main")
         if step in CLIENT_STEPS:
             rs.not_older(token_tool.github, repo, token, sha)
-        if staff_write or step in ("gateway-role", "runner-github", "runner-enroll"):
+        if staff_write or enrollment or step in ("gateway-role", "runner-github"):
             # Credential changes must not run from an older installed source.
             rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
-        dest = os.path.join(WORK, "src", sha)
-        shutil.rmtree(dest, ignore_errors=True)
+        if step == "runner-first":
+            # The supervised unit must keep its immutable checkout even if
+            # the SSH client goes away and another job uses the same SHA.
+            dest = os.path.join(WORK, "runner-first-source", sha)
+        else:
+            dest = os.path.join(WORK, "src", sha)
+            shutil.rmtree(dest, ignore_errors=True)
         os.makedirs(dest, 0o700)
         rs.installed_source().checkout(sha, dest)
+        if step == "runner-first":
+            if sha != argv[1]:
+                raise rs.Refused("approved source changed")
+            # Use only the installed supervised ceremony. No SOPS files, checkout
+            # credentials or publishing. First line is the exact approved plan.
+            command = ["/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect",
+                       "--service-type=exec", "--unit=platform-runner-first",
+                       "--property=LimitCORE=0", "--property=UMask=0077", "--working-directory=" + dest,
+                       "/usr/bin/env", "-i", "PATH=" + rs.PATH, "LANG=C.UTF-8", "HOME=/root",
+                       "PILOT_SOURCE=" + sha, "PILOT_DIGEST=" + argv[2],
+                       "/usr/bin/bash", "scripts/openbao/staff-setup.sh", "--runner-first"]
+            rc = subprocess.run(command, cwd=dest, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                                start_new_session=True, pass_fds=(openbao_lock,)).returncode
+            print("First grant and self-revocation recorded. Verify revocation independently." if not rc
+                  else "First grant unconfirmed. Reconcile the unit, journal and audit. Do not repeat.",
+                  file=sys.stderr)
+            return rc
         if step == "runner-enroll":
             # Fixed installed source only. Never pass the SOPS environment, root
             # recovery input, output publishing or a caller-selected command.

@@ -591,3 +591,68 @@ receipt against the trusted dispatch and reviewed policy hashes. Remove
 the per-run role and policy, turn off the variable and allow issued batch
 tokens to expire (at most 60 seconds after the final login). A failure or
 missing receipt needs independent reconciliation. Do not replay writes.
+
+### Supervised first grant for the pilot
+
+The separate `runner-first` operation uses the existing emergency ceremony
+on the main cluster once. Keep ordinary gateway permissions unchanged.
+Only the direct human operator can use it. It requires current installed
+main, the OpenBao lock and a hardware approval for both the exact source
+and the SHA-256 of the canonical private plan. The delegated two-Staff
+operation remains separate. Never run both for the same installation.
+
+Before approval, an independent operator must check the actual dispatch
+and inventory evidence. A hash alone does not establish either fact.
+Check all of the following before opening the recovery kit.
+
+* Verify all five voters and a new backup on leader 1. Check clock sync
+  and confirm the cluster UUID independently. Stop if leadership changes.
+* Confirm an exclusive maintenance window. Check for existing consumers
+  of every proposed policy name, including roles, token grants, groups
+  and aliases. Confirm that the temporary mount and role names are unused.
+  Exclude other administrators and reconcilers until cleanup is confirmed.
+* Keep the protected GitHub verification job waiting. Check its immutable
+  dispatch, environment and identity as described above. Do not approve
+  any other job. Use an independent read of the Staff signing keys, signed
+  subject, group, client, audience, JWT ID, issuance, expiry and workstation
+  address. No bearer token or email address belongs in the plan.
+* Bind the source, service release digest, Deploy, pilot grant, cluster,
+  node 1, window, run, Staff login fields and digests of both evidence
+  records. Use canonical sorted compact JSON. The workstation must
+  independently validate this packet before the hardware ceremony.
+  The gateway checks its exact digest and limits but cannot authenticate
+  external evidence by hash. A release needs separate workstation proof.
+
+The approval name is `2059 openbao-runner-first SOURCE PLAN_SHA256`.
+The supervised gateway receives only the approved plan line followed by
+the existing ceremony input through a private pipe. The plan contains no
+policies, commands, bearer credentials, paths or destination overrides.
+The root-only journal under `/var/lib/platform-openbao/runner-first`
+reserves the attempt before recovery. Never repeat a partial run. A
+connection loss after issuance can still leave an unknown non-expiring
+root token. This needs the explicit supervised exception and an independent
+audit observer. Never start without an available reconciliation owner.
+
+The parent checks the two final names are absent, arms an independent
+one-shot retirement unit and sets up the per-run permissions. The Staff
+login can create only the two exact reviewed policies at version zero.
+The separate GitHub job reads those policies only. Confirm root
+self-revocation and the subsequent denied self-lookup against the same
+masked identity in the independent main cluster audit **before** using
+the workstation permission. Confirm the direct Staff session has no
+inherited rights. Use the signed workstation login for the two create-only
+writes and revoke it immediately. Confirm that session closed separately.
+Verify the protected job and compare the signed-off dispatch with the
+receipt. This is not a release of the provider writer.
+
+The independent cleanup unit receives an in-memory, nonrenewable batch
+credential lasting seven minutes. It can inspect and remove only this
+installation's temporary ACLs, JWT roles and dedicated Staff mount. It
+has no rights on the two final policies, secret data or shared auth mount
+configuration. It starts removal ten seconds after the window and removes
+its own policy last. Require the private retirement receipt and reconcile
+the audit independently. Check `cleanup-uncertain` or `reconcile` on any
+failure. Check the exact affected names even when no receipt exists. An
+interrupted handoff can leave an unused cleanup ACL. An expired credential
+cannot remove an object. Preserve changed or uncertain objects and the
+journal for a separate reviewed repair. Do not delete the reservation.
