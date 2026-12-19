@@ -3,6 +3,7 @@
 The gateway is a courier. A separate approved OpenBao owner must supply
 the enrollment session and identity pins. No recovery, mount or token creation.
 """
+from ipaddress import IPv4Address, IPv4Network
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,20 @@ MOUNT = "auth/jwt-runner-install"
 DIRECTORY = Path("/run/runner-enrollment")
 JOURNAL = Path("/var/lib/platform-openbao/runner-enrollment")
 OWNER = "runner-enrollment-owner"
+STAFF_PINS = Path(__file__).resolve().parents[1] / "openbao/staff-jwt.json"
+STAFF_ISSUER = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
+TAILNET = IPv4Network("100.64.0.0/10")
+SESSION_SECONDS = 120
+
+
+def staff_config():
+    """Trust only the keys in the reviewed snapshot, even with a matching plan hash."""
+    pins = json.loads(STAFF_PINS.read_bytes())
+    require(pins["bound_issuer"] == STAFF_ISSUER and pins["bound_audiences"] == ["openbao"])
+    keys = ["-----BEGIN PUBLIC KEY-----\n" + row["public_key"] + "\n-----END PUBLIC KEY-----"
+            for row in pins["public_keys"].values()]
+    require(keys and len(set(keys)) == len(keys))
+    return dict(bound_issuer=STAFF_ISSUER, jwt_supported_algs=["ES256"], jwt_validation_pubkeys=keys)
 
 
 def enrollment_rules():
@@ -48,16 +63,23 @@ def checked(plan, source):
     pins = [plan["cluster"], plan["owner"]]
     for role in ROLES:
         user = plan[role]
-        require(set(user) == {"subject", "jti"})
+        require(set(user) == {"subject", "jti", "iat", "exp", "address"})
+        require(type(user["iat"]) is int and type(user["exp"]) is int
+                and user["iat"] <= time.time() < user["exp"] <= user["iat"] + 300
+                and user["exp"] + SESSION_SECONDS + 10 <= plan["end"])
+        require(isinstance(user["address"], str) and IPv4Address(user["address"]) in TAILNET
+                and str(IPv4Address(user["address"])) == user["address"])
         pins.extend([user["subject"], user["jti"]])
     require(len(set(pins)) == len(pins) and all(UUID(v).int and str(UUID(v)) == v for v in pins))
 
 
 def binding(role, user):
     return dict(role_type="jwt", user_claim="sub", bound_subject=user["subject"],
-                bound_claims_type="string", bound_claims={"azp": "openbao-cli", "jti": user["jti"]},
+                bound_claims_type="string", bound_claims={"azp": "openbao-cli", "jti": user["jti"],
+                                                        "iat": user["iat"], "exp": user["exp"]},
                 bound_audiences=["openbao"], token_no_default_policy=True,
-                token_type="service", token_ttl=120, token_max_ttl=120, token_explicit_max_ttl=120,
+                token_type="service", token_ttl=SESSION_SECONDS, token_max_ttl=SESSION_SECONDS,
+                token_explicit_max_ttl=SESSION_SECONDS, token_bound_cidrs=[user["address"]],
                 token_policies=[role], clock_skew_leeway=-1, expiration_leeway=-1,
                 not_before_leeway=-1)
 
@@ -93,9 +115,10 @@ def enroll(plan, source, session):
                 and plan["start"] <= owner["creation_time"]
                 and owner["creation_time"] + owner["explicit_max_ttl"] <= plan["end"])
         config = read(MOUNT + "/config")
-        require(config["bound_issuer"] == "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
-                and config["jwt_supported_algs"] == ["ES256"] and config["jwt_validation_pubkeys"]
-                and not any(config.get(k) for k in ("default_role", "jwks_url", "oidc_discovery_url")))
+        require(config == dict(default_role="", jwks_ca_pem="", jwks_url="", namespace_in_state=True,
+                              oidc_client_id="", oidc_discovery_ca_pem="", oidc_discovery_url="",
+                              oidc_response_mode="", oidc_response_types=[], override_allowed_server_names=[],
+                              provider_config={}, status="valid", **staff_config()))
         encoded = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
         require(sha256(encoded).hexdigest() == plan["config_sha256"])
 
@@ -122,7 +145,7 @@ def enroll(plan, source, session):
         else:
             expected = dict(allowed_redirect_uris=None, callback_mode="client", claim_mappings=None,
                             groups_claim="", max_age=0, oauth2_metadata=None, oidc_disable_confirmation=False,
-                            oidc_scopes=None, token_bound_cidrs=[], token_num_uses=0, token_period=0,
+                            oidc_scopes=None, token_num_uses=0, token_period=0,
                             token_policies_template_claims=False, token_strictly_bind_ip=False,
                             user_claim_json_pointer=False, verbose_oidc_logging=False) | payload
         require(canonical(data) == canonical(expected))
