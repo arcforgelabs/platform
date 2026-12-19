@@ -288,10 +288,12 @@ class NativePolicy(unittest.TestCase):
         # covered separately, never replaced in actual-proc negatives.
         with mock.patch.object(owner,'system_sudo',return_value=sudo_image), mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name=account,pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
             return owner.native_admission(argv, fergus=fergus, replacement=replacement, org_actions=org_actions,
-                                          sure_setup=sure_args is not None)
+                                          sure_setup=sure_args is not None and argv[0] != "runner-first-approval",
+                                          first_approval=argv[0] == "runner-first-approval")
 
-    def test_sure_hardware_lineage_accepts_only_the_two_fixed_setup_operations(self):
+    def test_hardware_lineage_accepts_only_fixed_setup_operations(self):
         for tool, argv in (("platform-order-setup", ["sure-state-bucket", SHA]),
+                           ("platform-openbao", ["runner-first-approval", SHA, "a"*64]),
                            ("platform-stack-setup", ["keys", "sure-host", SHA])):
             with self.subTest(tool=tool):
                 rows, floor = self.model(split=True)

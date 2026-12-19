@@ -43,6 +43,7 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
                   on stdin through staff-ceremony.sh --gateway-role-only
     runner-enroll  fixed pilot identities with a separately admitted owner and exact source
     runner-first   supervised first grant, exact main SHA and approved plan SHA-256
+    runner-first-approval   private Staff approval for that one source and plan
     runner-github staff-setup.sh --runner-github-only, with the recovery key
                   on stdin through staff-ceremony.sh --runner-github-only
     agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
@@ -216,7 +217,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if (len(argv) == 3 and argv[0] == "runner-first" and re.fullmatch("[0-9a-f]{40}", argv[1])
+    if (len(argv) == 3 and argv[0] in ("runner-first", "runner-first-approval") and re.fullmatch("[0-9a-f]{40}", argv[1])
             and re.fullmatch("[0-9a-f]{64}", argv[2])):
         return argv[0], argv[1]
     if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish", "runner-enroll") or not REF.fullmatch(argv[1]) \
@@ -262,16 +263,39 @@ def publish_all(sha: str) -> int:
     return 1 if sum(publish(os.path.join(base, n)) for n in outs) else 0
 
 
+def first_approval(rs, argv):
+    import base64
+    pickup = rs.load("first_pickup", rs.LIBEXEC + "/platform-device-pickup")
+    deliver = pickup.first_terminal(rs, argv)
+    claim = rs.load("first_claim", rs.TOOLS + "/sbin/platform-go-claim")
+    wire = claim.owner_wire("platform-openbao", ["runner-first", *argv[1:]])
+    if wire != "2059 openbao-runner-first " + " ".join(argv[1:]):
+        raise ValueError("first grant route not installed")
+    encoded = base64.urlsafe_b64encode(wire.encode("ascii")).decode("ascii").rstrip("=")
+    with subprocess.Popen([rs.TOOLS + "/sbin/platform-key-window", "-", "-", encoded],
+                          stdin=subprocess.DEVNULL, env={"PATH": rs.PATH, "LANG": "C.UTF-8"}) as window:
+        deliver(window, "approve")
+        return window.wait()
+
+
 def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     enrollment = step in ("runner-first", "runner-enroll")
-    if enrollment and os.environ.get("SUDO_USER") != "samuel":
+    if (enrollment or step == "runner-first-approval") and os.environ.get("SUDO_USER") != "samuel":
         raise SystemExit("only the admitted human operator can launch enrollment")
+    if step == "runner-first" and os.isatty(0):
+        raise SystemExit("first grant requires a private non-PTY pipe")
     if step == "publish":
         return publish_all(sha)
     rs = load_role_self()
+    if step == "runner-first-approval":
+        try:
+            return first_approval(rs, argv)
+        except Exception:
+            print("Private Staff approval unavailable. Check window status.", file=sys.stderr)
+            return 1
     try:
         if enrollment or step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
             rs.require_owner_go("platform-openbao", argv)

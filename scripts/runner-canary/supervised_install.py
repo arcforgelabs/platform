@@ -148,6 +148,12 @@ def install(plan, source, approved, journal, request, arm):
     for path in changes:
         if not path.startswith(STAFF + "/"):
             absent(path)
+    from first_inventory import inspect
+    proposed = {path[len(ACL):] for path in [*policies(), *changes] if path.startswith(ACL)}
+    proposed.add("runner-first-retire-" + plan["run"])
+    counts = inspect(request, proposed, AUTH_MOUNT, plan["run"])
+    receipt["inventory"] = counts
+    receipt["inventory_sha256"] = plan["inventory_sha256"]
     record(journal, "reserved", receipt)
     trust(False)
     try:

@@ -200,6 +200,36 @@ class PlatformOpenbaoTests(unittest.TestCase):
             for account in ("arc-operator", "roboforge-operator"):
                 self.assertFalse(forced.admitted(forced.commands(form), account))
 
+    def test_single_human_approval_without_key_entries(self):
+        import base64
+        args = ["runner-first-approval", SHA, "a"*64]
+        wire = f"2059 openbao-runner-first {SHA} " + "a"*64
+        self.assertEqual(po.parse(args), (args[0], SHA))
+        for invalid in [args[:2], args + ["extra"], [args[0], "main", args[-1]]]:
+            with self.assertRaises(SystemExit):
+                po.parse(invalid)
+        rs, pickup, claim = mock.Mock(), mock.Mock(), mock.Mock()
+        rs.TOOLS, rs.LIBEXEC, rs.PATH = "/s", "/l", "/bin"
+        rs.load.side_effect = [pickup, claim, pickup, claim]
+        claim.owner_wire.side_effect = [None, wire]
+        with mock.patch.object(po.subprocess, "Popen") as spawn:
+            with self.assertRaises(ValueError):
+                po.first_approval(rs, args)
+            spawn.assert_not_called()
+            child = spawn.return_value.__enter__.return_value
+            child.wait.return_value = 0
+            self.assertEqual(po.first_approval(rs, args), 0)
+            self.assertEqual(spawn.call_args.args[0], ["/s/sbin/platform-key-window", "-", "-",
+                             base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=")])
+            self.assertEqual(spawn.call_args.kwargs["stdin"], subprocess.DEVNULL)
+            pickup.first_terminal.return_value.assert_called_once_with(child, "approve")
+        with mock.patch.dict(os.environ, SUDO_USER="arc-operator"), mock.patch.object(po.os, "geteuid", return_value=0):
+            with self.assertRaises(SystemExit):
+                po.main(args)
+        with mock.patch.dict(os.environ, SUDO_USER="samuel"), mock.patch.object(po.os, "geteuid", return_value=0), \
+                mock.patch.object(po.os, "isatty", return_value=True), self.assertRaisesRegex(SystemExit, "non-PTY"):
+            po.main(["runner-first", *args[1:]])
+
     def test_first_grant_has_distinct_exact_human_approval(self):
         digest = "b"*64
         args = ["runner-first", SHA, digest]
@@ -221,7 +251,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
         rs.resolve = mock.Mock(side_effect=[SHA, "d"*40, SHA, SHA])
         rs.not_older = mock.Mock()
         rs.PATH = "/usr/bin:/bin"
-        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run:
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run, mock.patch.object(po.os, "isatty", return_value=False):
             with mock.patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(SystemExit):
                 po.main(args)
             rs.require_owner_go.assert_not_called()
