@@ -269,7 +269,7 @@ def route(original):
         args = ("support-plan", "tofu/customers@box-c235hc", support[2]) if support[1] == "plan" else (
             "tofu/customers@box-c235hc", support[2], "0", "1")
         return [("/usr/local/sbin/platform-reviewed-apply", *args)]
-    plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|sure-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
+    plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|sure-host|ci-runner|clawrouter-access|clawrouter-router|clawrouter-staging|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
     retire_key = re.fullmatch(r"199 (retire-read-key(?:-resend)?) ([0-9a-f]{40})", original)
     if retire_key:
         return [("/usr/local/sbin/platform-stack-setup", retire_key[1], "retire", retire_key[2])]
