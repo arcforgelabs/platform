@@ -59,10 +59,10 @@ export interface AccountsDirectory {
   // path without the leading slash ("staff/support"). False for a
   // non-member or a missing group.
   inGroup(accountId: string, uid: string, path: string): Promise<boolean>
-  verifiedMemberInGroup?(
+  verifiedMemberInAnyGroup?(
     accountId: string,
     uid: string,
-    path: string
+    paths: readonly string[]
   ): Promise<boolean>
   memberGroupPaths?(
     accountId: string,
@@ -459,7 +459,11 @@ export class KeycloakDirectory implements AccountsDirectory {
     )
   }
 
-  async verifiedMemberInGroup(accountId: string, uid: string, path: string) {
+  async verifiedMemberInAnyGroup(
+    accountId: string,
+    uid: string,
+    paths: readonly string[]
+  ) {
     if (!USER_ID.test(uid)) return false
     const org = await this.org(accountId)
     if (!org) return false
@@ -477,7 +481,9 @@ export class KeycloakDirectory implements AccountsDirectory {
     )
       return false
     const groups = await this.memberGroups(org, uid)
-    return groups?.some((g) => g.path === `/${path}`) === true
+    return (
+      groups?.some((g) => paths.some((path) => g.path === `/${path}`)) === true
+    )
   }
 
   async inGroup(accountId: string, uid: string, path: string) {

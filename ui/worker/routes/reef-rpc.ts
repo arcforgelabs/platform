@@ -22,11 +22,15 @@ function directory(claws: KVNamespace, dir: AccountsDirectory, staff?: string) {
         throw new HttpError(404, 'not found')
       return scope.account
     },
+    // Staff admins are owners of the Staff account, never customer admins.
     async supportMember(uid: string) {
       return (
         !!uid &&
         !!staff &&
-        (await dir.verifiedMemberInGroup?.(staff, uid, SUPPORT_GROUP)) === true
+        (await dir.verifiedMemberInAnyGroup?.(staff, uid, [
+          SUPPORT_GROUP,
+          'owners',
+        ])) === true
       )
     },
   }

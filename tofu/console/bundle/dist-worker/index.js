@@ -28774,7 +28774,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       on ? "add to group" : "take from group"
     );
   }
-  async verifiedMemberInGroup(accountId, uid2, path) {
+  async verifiedMemberInAnyGroup(accountId, uid2, paths) {
     if (!USER_ID.test(uid2)) return false;
     const org = await this.org(accountId);
     if (!org) return false;
@@ -28787,7 +28787,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (u.id !== uid2 || u.enabled !== true || u.emailVerified !== true || !u.email?.trim())
       return false;
     const groups = await this.memberGroups(org, uid2);
-    return groups?.some((g) => g.path === `/${path}`) === true;
+    return groups?.some((g) => paths.some((path) => g.path === `/${path}`)) === true;
   }
   async inGroup(accountId, uid2, path) {
     const org = await this.org(accountId);
@@ -34361,8 +34361,12 @@ function directory(claws, dir, staff) {
         throw new HttpError(404, "not found");
       return scope.account;
     },
+    // Staff admins are owners of the Staff account, never customer admins.
     async supportMember(uid2) {
-      return !!uid2 && !!staff && await dir.verifiedMemberInGroup?.(staff, uid2, SUPPORT_GROUP) === true;
+      return !!uid2 && !!staff && await dir.verifiedMemberInAnyGroup?.(staff, uid2, [
+        SUPPORT_GROUP,
+        "owners"
+      ]) === true;
     }
   };
 }

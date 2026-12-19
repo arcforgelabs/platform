@@ -494,3 +494,40 @@ describe('staff support group changes', () => {
     ])
   })
 })
+
+it.each([
+  ['/owners', true, true, true],
+  ['/staff/support', true, true, true],
+  ['/admins', true, true, false],
+  ['/owners', false, true, false],
+  ['/owners', true, false, false],
+  ['/owners/other', true, true, false],
+] as const)(
+  'checks exact Staff group %s, enabled %s and verified email %s',
+  async (path, enabled, emailVerified, allowed) => {
+    const id = '22222222-2222-4222-8222-222222222222'
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/token'))
+        return Response.json({ access_token: 't', expires_in: 60 })
+      if (url.includes('alias%3Ac11111'))
+        return Response.json([{ id: 'staff', alias: 'c11111' }])
+      if (url.endsWith('/staff/members/' + id))
+        return Response.json({
+          id,
+          enabled,
+          emailVerified,
+          email: 'person@example.test',
+        })
+      if (url.includes('/staff/members/' + id + '/groups?'))
+        return Response.json([{ path }])
+      throw new Error('unexpected directory request')
+    })
+    expect(
+      await directoryFrom(env)!.verifiedMemberInAnyGroup!('c11111', id, [
+        'staff/support',
+        'owners',
+      ])
+    ).toBe(allowed)
+  }
+)
