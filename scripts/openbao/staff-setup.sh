@@ -24,6 +24,7 @@
 # and OPENBAO_RECOVERY_SSH= (empty: call it here) from the environment.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
+set +x
 
 need_tools bao jq curl python3
 mode=staff
@@ -31,12 +32,31 @@ case "$#:$*" in
   0:) ;;
   1:--gateway-role-only) mode=gateway_role ;;
   1:--runner-github-only) mode=runner_github ;;
+  1:--runner-first) mode=runner_first ;;
   1:--drill-token-mint) mode=mint ;;
   1:--drill-token-revoke) mode=revoke ;;
   1:--revoke-stray-root) mode=strayroot ;;
-  *) die "use staff-setup.sh with no arguments, or a fixed gateway-role, runner-github, drill-token or revoke-stray-root operation" ;;
+  *) die "use staff-setup.sh with no arguments, or a fixed gateway-role, runner-github, runner-first, drill-token or revoke-stray-root operation" ;;
 esac
 [ ! -t 0 ] || die "pipe the recovery key on stdin (scripts/openbao/staff-ceremony.sh); never type it"
+pilot_step() {
+  printf '%s' "$pilot_plan" | python3 -I -B -c '
+import sys
+sys.path.insert(0, "scripts/runner-canary")
+import supervised_install
+supervised_install.main(sys.argv[1])' "$1" >/dev/null 2>&1
+}
+if [ "$mode" = runner_first ]; then
+  need_root
+  [ -z "${BAO_ADDR:-}${BAO_TOKEN:-}${OPENBAO_RECOVERY_ADDR:-}${OPENBAO_RECOVERY_SSH:-}" ] ||
+    die "unexpected owner environment"
+  [ "$OPENBAO_HOST" = prod-forge-openbao ] || die "unexpected owner host"
+  BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
+  [ "$BAO_ADDR" = https://prod-forge-openbao.tail652898.ts.net:8200 ] || die "wrong cluster endpoint"
+  export BAO_ADDR
+  IFS= read -r -n 4097 pilot_plan || die "missing approved first grant plan"
+  [ "${#pilot_plan}" -le 4096 ] && pilot_step check || die "first grant preflight refused"
+fi
 IFS= read -r key || true
 [[ "$key" =~ ^[A-Za-z0-9+/]{20,}={0,2}$ ]] || die "stdin is not a base64 recovery key; nothing done"
 if [ "$mode" = staff ]; then
@@ -48,6 +68,9 @@ if [ "$mode" = staff ]; then
 elif [ "$mode" = gateway_role ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --check
 elif [ "$mode" = runner_github ]; then
+  bash "$REPO/scripts/openbao/configure-runner-github.sh" --check
+elif [ "$mode" = runner_first ]; then
+  bash "$REPO/scripts/openbao/configure-staff.sh" --check
   bash "$REPO/scripts/openbao/configure-runner-github.sh" --check
 elif [ "$mode" = strayroot ]; then
   :
@@ -66,7 +89,7 @@ if [ "$mode" = strayroot ] && [ -z "${BAO_ADDR:-}" ]; then
 fi
 export BAO_ADDR
 unset BAO_TOKEN
-if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = strayroot ]]; then
+if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = runner_first || "$mode" = strayroot ]]; then
   RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
   RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
   recovery_ssh_args=(-o BatchMode=yes)
@@ -168,6 +191,13 @@ trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if [ "$mode" = runner_first ]; then
+  pilot_step reserve || die "first grant reservation refused; reconcile before any recovery"
+  # Keep a broken SSH output pipe from interrupting revocation. The parent
+  # reports the unit exit code. The private journal records each phase.
+  exec </dev/null >/dev/null 2>&1
+fi
+
 attempt="$(printf '{}' | genroot PUT attempt)"
 nonce="$(jq -er '.nonce | select(type == "string" and length > 0)' <<<"$attempt")"
 stage=generate
@@ -197,6 +227,8 @@ elif [ "$mode" = gateway_role ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --gateway-role-only
 elif [ "$mode" = runner_github ]; then
   bash "$REPO/scripts/openbao/configure-runner-github.sh"
+elif [ "$mode" = runner_first ]; then
+  pilot_step install || die "first grant uncertain; reconcile the reservation and audit"
 elif [ "$mode" = strayroot ]; then
   stray_root_revoke
 else
@@ -213,6 +245,9 @@ elif [ "$mode" = gateway_role ]; then
   say "root token revoked; dedicated gateway approval rule set up"
 elif [ "$mode" = runner_github ]; then
   say "root token revoked; GitHub runner JWT mount verified"
+elif [ "$mode" = runner_first ]; then
+  pilot_step finish || die "first grant receipt incomplete; reconcile independently"
+  say "first grant configured; self-revocation and denied lookup confirmed; verify independently before use"
 elif [ "$mode" = strayroot ]; then
   say "root token revoked; stray root cleanup completed"
 else

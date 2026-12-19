@@ -51,6 +51,15 @@ def enrollment_rules():
     return {ROLES[0]: write, ROLES[1]: read}
 
 
+def check_login(user, end):
+    require(set(user) == {"subject", "jti", "iat", "exp", "address"})
+    require(type(user["iat"]) is int and type(user["exp"]) is int
+            and user["iat"] <= time.time() < user["exp"] <= user["iat"] + 300
+            and user["exp"] + SESSION_SECONDS + 10 <= end)
+    require(isinstance(user["address"], str) and IPv4Address(user["address"]) in TAILNET
+            and str(IPv4Address(user["address"])) == user["address"])
+
+
 def checked(plan, source):
     require(set(plan) == {"deploy", "cluster", "grant", "node", "start", "end", "source",
                           "release", "owner", "config_sha256", *ROLES})
@@ -63,12 +72,7 @@ def checked(plan, source):
     pins = [plan["cluster"], plan["owner"]]
     for role in ROLES:
         user = plan[role]
-        require(set(user) == {"subject", "jti", "iat", "exp", "address"})
-        require(type(user["iat"]) is int and type(user["exp"]) is int
-                and user["iat"] <= time.time() < user["exp"] <= user["iat"] + 300
-                and user["exp"] + SESSION_SECONDS + 10 <= plan["end"])
-        require(isinstance(user["address"], str) and IPv4Address(user["address"]) in TAILNET
-                and str(IPv4Address(user["address"])) == user["address"])
+        check_login(user, plan["end"])
         pins.extend([user["subject"], user["jti"]])
     require(len(set(pins)) == len(pins) and all(UUID(v).int and str(UUID(v)) == v for v in pins))
 

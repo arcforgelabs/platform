@@ -200,6 +200,51 @@ class PlatformOpenbaoTests(unittest.TestCase):
             for account in ("arc-operator", "roboforge-operator"):
                 self.assertFalse(forced.admitted(forced.commands(form), account))
 
+    def test_first_grant_has_distinct_exact_human_approval(self):
+        digest = "b"*64
+        args = ["runner-first", SHA, digest]
+        for bad in (args[:2], [args[0], "main", digest], args + ["other"], [*args[:2], "f"*63]):
+            with self.assertRaises(SystemExit):
+                po.parse(bad)
+        forced = load("first_grant_forced", os.path.join(FILES, "platform-operator-command"))
+        claim = load("first_grant_claim", os.path.join(FILES, "platform-go-claim"))
+        with mock.patch.object(claim, "forced_routes", return_value=forced):
+            wire = claim.owner_wire("platform-openbao", args)
+        self.assertEqual(wire, f"2059 openbao-runner-first {SHA} {digest}")
+        self.assertTrue(forced.needs_go(forced.route(wire)))
+        for form in (wire, "sitting - - | " + wire):
+            for account in ("arc-operator", "roboforge-operator"):
+                self.assertFalse(forced.admitted(forced.commands(form), account))
+        rs, work = self.fake_role_self()
+        rs.host_lock = mock.Mock(side_effect=[10, 11, 12, 13])
+        rs.operation_requires_go.return_value = False
+        rs.resolve = mock.Mock(side_effect=[SHA, "d"*40, SHA, SHA])
+        rs.not_older = mock.Mock()
+        rs.PATH = "/usr/bin:/bin"
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run:
+            with mock.patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(SystemExit):
+                po.main(args)
+            rs.require_owner_go.assert_not_called()
+            with mock.patch.dict(os.environ, SUDO_USER="samuel"):
+                rs.require_owner_go.side_effect = rs.Refused("not authorized")
+                self.assertEqual(po.main(args), 1)
+                rs.require_owner_go.assert_called_once_with("platform-openbao", args)
+                rs.resolve.assert_not_called()
+                rs.require_owner_go.side_effect = None
+                self.assertEqual(po.main(args), 1)
+                run.assert_not_called()
+                run.return_value.returncode = 0
+                self.assertEqual(po.main(args), 0)
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], "/usr/bin/systemd-run")
+        self.assertIn("--unit=platform-runner-first", command)
+        self.assertIs(run.call_args.kwargs["start_new_session"], True)
+        self.assertEqual(command[-5:], ["PILOT_SOURCE=" + SHA, "PILOT_DIGEST=" + digest,
+                                       "/usr/bin/bash", "scripts/openbao/staff-setup.sh", "--runner-first"])
+        self.assertIn("runner-first-source", run.call_args.kwargs["cwd"])
+        self.assertEqual(run.call_args.kwargs["env"], dict(PATH="/usr/bin:/bin", LANG="C.UTF-8"))
+        self.assertEqual(run.call_args.kwargs["pass_fds"], (12,))
+
     def test_exact_attended_enrollment_only(self):
         with self.assertRaises(SystemExit):
             po.parse(["runner-enroll", "main"])
