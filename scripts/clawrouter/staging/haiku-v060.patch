@@ -1,0 +1,113 @@
+diff --git a/providers/openrouter.provider.yaml b/providers/openrouter.provider.yaml
+index 7e76c5c..bf268fa 100644
+--- a/providers/openrouter.provider.yaml
++++ b/providers/openrouter.provider.yaml
+@@ -82,6 +82,28 @@ models:
+       # The live catalog advertises the endpoint, but routing/plugin fees and
+       # actual billed usage still need qualification. Do not inherit direct rates.
+       pricingRef: openrouter-gpt-6-1-terra-unqualified-2026-11-03
++    - id: openrouter/anthropic/claude-haiku-5.5
++      upstream: anthropic/claude-haiku-5.5
++      capabilities: [llm.chat]
++      pricingRef: arc-haiku-55-vertex-global-2026-12-20
++      pricing:
++        effectiveAt: "2026-12-20"
++        checkedAt: "2026-12-20"
++        source: https://openrouter.ai/anthropic/claude-haiku-5.5
++        inputMicrosPerMillion: 100000
++        cachedInputMicrosPerMillion: 10000
++        outputMicrosPerMillion: 500000
++        cacheWrite5mInputMicrosPerMillion: 125000
++        cacheWrite1hInputMicrosPerMillion: 200000
++        longContext:
++          thresholdInputTokens: 99999
++          inputMicrosPerMillion: 500000
++          cachedInputMicrosPerMillion: 50000
++          cacheWrite5mInputMicrosPerMillion: 625000
++          cacheWrite1hInputMicrosPerMillion: 1000000
++          outputMicrosPerMillion: 2500000
++        maxInputTokens: 1048576
++        defaultMaxOutputTokens: 4096
+ billing:
+   meter: clawrouter.tokens
+   dimensions: [provider, model, key, service, subject]
+diff --git a/worker/proxy.ts b/worker/proxy.ts
+index 929c2bd..2da9a4a 100644
+--- a/worker/proxy.ts
++++ b/worker/proxy.ts
+@@ -1563,6 +1563,57 @@ export async function prepareSelected(request: Request, env: Env, selection: Pro
+   }
+ }
+
++// Dedicated Arc Forge route. The proxy key, never request fields, selects the tenant.
++function arcHaiku(request: Request, auth: AuthorizedIdentity, selection: ProxySelection,
++  upstream: UpstreamAuth, query: ProxyQuery, transport: string) {
++  const id = "openrouter/anthropic/claude-haiku-5.5";
++  const policy = auth.policy;
++  const model = selection.model;
++  const scoped = policy.models?.includes(id);
++  if (!scoped && !(selection.provider.id === "openrouter" &&
++      model?.upstream.toLowerCase().startsWith("anthropic/claude-haiku-5.5"))) return false;
++  const deny = () => { throw new HttpError(403, "haiku_policy", "restricted synthetic chat route"); };
++  if (!scoped || policy.models?.length !== 1 || policy.providers.length !== 1 ||
++      policy.providers[0] !== "openrouter" || selection.provider.id !== "openrouter" ||
++      model?.id !== id || model.upstream !== "anthropic/claude-haiku-5.5" ||
++      policy.retainRequestContent !== false || policy.budgetMode !== "reserve" ||
++      !policy.monthlyBudgetMicros || policyRequestCost(policy, "llm.chat") != null ||
++      !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(policy.tenantId ?? "") ||
++      upstream.grantKey !== "oauth/tenants/" + policy.tenantId + "/openrouter" ||
++      upstream.grant?.kind !== "api_key" || upstream.transport !== null ||
++      transport !== "http" || hasProxyQuery(query) || selection.endpoint.id !== "chat_completions" ||
++      request.method !== "POST" || new URL(request.url).pathname !== "/v1/chat/completions" ||
++      new URL(request.url).search || request.headers.has("x-openrouter-cache")) deny();
++  const b = selection.body;
++  const only = (v: unknown, keys: string[]): v is Record<string, unknown> =>
++    !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(k => keys.includes(k));
++  const safePart = (part: unknown) =>
++    (only(part, ["type", "text"]) && part.type === "text" && typeof part.text === "string") ||
++    (only(part, ["type", "image_url"]) && part.type === "image_url" &&
++      only(part.image_url, ["url"]) && typeof part.image_url.url === "string" &&
++      /^data:image\/(?:png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(part.image_url.url));
++  if (!only(b, ["model", "messages", "max_tokens", "stream"]) ||
++      b.model !== model?.upstream || (b.stream !== undefined && b.stream !== false) ||
++      typeof b.max_tokens !== "number" || !Number.isSafeInteger(b.max_tokens) ||
++      b.max_tokens < 1 || b.max_tokens > 4096 ||
++      !Array.isArray(b.messages) || !b.messages.length || !b.messages.every((m: unknown) =>
++        only(m, ["role", "content"]) && (m.role === "user" || m.role === "system") &&
++        (typeof m.content === "string" || (Array.isArray(m.content) && m.content.length && m.content.every(safePart))))) deny();
++  // Keep the pilot to one image and a short instruction. No long prompts.
++  const messages = (b as {messages: Array<{role:string,content:unknown}>}).messages;
++  const parts = messages[0].content;
++  if (messages.length !== 1 || messages[0].role !== "user" || !Array.isArray(parts) ||
++      parts.length !== 2 || parts[0].type !== "text" || parts[1].type !== "image_url" ||
++      new TextEncoder().encode(parts[0].text).length > 4096 ||
++      parts[1].image_url.url.length > 3000000) deny();
++  selection.body = { ...b, provider: {
++    only: ["google-vertex/global"], order: ["google-vertex/global"],
++    allow_fallbacks: false, zdr: true, data_collection: "deny",
++    max_price: { prompt: 0.10, completion: 0.50 },
++  } };
++  return true;
++}
++
+ async function prepareSingleSelected(request: Request, env: Env, selection: ProxySelection, queryInput: ProxyQuery, auth: AuthorizedIdentity, excludedGrantKeys: ReadonlySet<string> = new Set(), recordSelection = true, resolvedConnection?: ProviderConnection, pinned?: PinnedGrant, transport: "http" | "websocket" = "http", recoverBackground = false, wan?: WanManagedOperation, searchOwner?: MiniMaxSearchOperation, video?: MiniMaxVideoOperation, preparation?: PreparationAdmission, signal = request.signal): Promise<PreparedUpstream> {
+   assertPolicyModel(auth.policy, selection);
+   if (isModelDiscovery(selection.endpoint)) {
+@@ -1602,6 +1653,7 @@ async function prepareSingleSelected(request: Request, env: Env, selection: Prox
+     if (compact) await assertCompactAccount(auth, env, upstream);
+     if (search) await assertSingleOpenAiAccount(auth, env, upstream, "search");
+     assertPolicyModel(auth.policy, selection);
++    const arcRestricted = arcHaiku(request, auth, selection, upstream, queryInput, transport);
+     assertServiceTier(auth, selection, upstream.transport);
+     if (publicCatalogProvider(selection.endpoint.request_format)) {
+       if (transport !== "http") throw new HttpError(400, "invalid_model_discovery", "public model catalogs require HTTP");
+@@ -1644,6 +1696,9 @@ async function prepareSingleSelected(request: Request, env: Env, selection: Prox
+       ? await prepareVertexAnthropicDispatch(request, env, auth, selection, upstream, hasProxyQuery(queryInput), transport) : undefined;
+     if (wanCreate(selection.endpoint)) { preflightWanJson(selection.body); assertWanHeaders(request.headers); assertWanHeaders(upstream.headers); }
+     const { headers, url, configuredOwnerUrl, requestBody, streamBody } = vertexAnthropic?.prepared ?? prepareUpstreamRequest(request, env, selection, queryInput, upstream, transport, preparation);
++    if (arcRestricted && (url.href !== "https://openrouter.ai/api/v1/chat/completions" ||
++        headers.has("x-openrouter-cache") || headers.has("x-openrouter-plugins")))
++      throw new HttpError(403, "haiku_destination", "unexpected upstream options");
+     if (minimaxAnthropic) preparation?.headers(upstream.headers, true);
+     minimaxAnthropic?.apply(url, headers);
+     preparation?.headers(headers); preparation?.text(url.href, 16384);

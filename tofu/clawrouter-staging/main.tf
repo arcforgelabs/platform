@@ -52,6 +52,8 @@ resource "cloudflare_workers_script" "stage" {
   logpush             = false
   migrations          = { new_tag = "stage-v1", new_sqlite_classes = values(local.classes) }
   bindings = concat([for k, v in local.classes : { type = "durable_object_namespace", name = k, class_name = v }], [
+    { type = "plain_text", name = "LARGE_HTTP_ENABLED", text = "0" },
+    { type = "plain_text", name = "LARGE_HTTP_INGRESS_ENABLED", text = "0" },
     { type = "plain_text", name = "CLAWROUTER_DEPLOY_ENV", text = "staging" },
     { type = "plain_text", name = "CLAWROUTER_CONTENT_RETENTION_DEFAULT", text = "false" },
     { type = "plain_text", name = "STAFF_KEY", text = jsonencode(var.staff_public_key) },

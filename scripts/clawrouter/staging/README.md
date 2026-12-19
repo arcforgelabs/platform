@@ -1,6 +1,6 @@
 # Claw Router staging · #2377
 
-Run **Claw Router staging** manually on main. This secretless build applies the staging Haiku patch after the pinned patches, wraps the upstream Worker and tests the status route. The artifact expires in one day. The normal release build stays separate. No inference, deployments, subscriptions or billing events run on dispatch.
+Run **Claw Router staging** manually on main. This secretless build pins upstream v0.6.0 and applies only the staging Haiku patch. A staging source PR checks the candidate without publishing it. Only a manual dispatch from main produces a release artifact. The Worker uses the canonical worker/index.ts entry with large HTTP disabled. No container, runtime image or associated billing is required. The artifact expires in one day. The normal release build stays separate. No inference, deployments, subscriptions or billing events run on dispatch.
 
 ## Operator sequence
 
