@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claw Router · Staging</title>
+<style nonce="NONCE_VALUE">
+*{box-sizing:border-box}body{margin:0;background:#0b0f14;color:#f2f5fa;font:16px/1.6 system-ui}
+main{margin:10vh auto;padding:24px;max-width:700px}small,dt{font:13px monospace;letter-spacing:.08em;color:#9eabbc}
+h1{font-size:clamp(32px,6vw,52px);line-height:1.1;letter-spacing:-.055em}button{cursor:pointer;border:0;padding:14px 22px;border-radius:32px;font-weight:bold;background:#eef4f9;color:#121820}
+section{margin:30px 0;padding:20px;border:1px solid #374250;border-radius:16px}p{color:#bcc7d5}
+dd{margin:6px 0 18px;overflow-wrap:anywhere}strong{color:#70e4b1}
+</style>
+<main><small>ARC FORGE / STAFF</small><h1>Claw Router · Staging</h1>
+<section><strong id="state">Sign in to view status</strong>
+<p id="note">Connect to the staff network and use your security key. This dashboard is read-only.</p>
+<dl hidden id="data"><dt>Router version</dt><dd id="version"></dd><dt>Worker content retention</dt><dd>Off</dd><dt>Release SHA-256</dt><dd id="release"></dd></dl>
+<button id="login">Sign in with staff Keycloak</button></section>
+<small>SYNTHETIC TESTS ONLY</small></main>
+<script nonce="NONCE_VALUE">
+const at=id=>document.getElementById(id)
+const issuer='https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff'
+const base=issuer+'/protocol/openid-connect/'
+const client_id='clawrouter-staging',redirect_uri=location.origin+'/dashboard'
+const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
+const rand=()=>b64(crypto.getRandomValues(new Uint8Array(32)))
+at('login').onclick=async()=>{
+  const verifier=rand(),state=rand()
+  const code_challenge=b64(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)))
+  sessionStorage.setItem('stage-flow',JSON.stringify({state,verifier,when:Date.now()}))
+  location.assign(base+'auth?'+new URLSearchParams({client_id,redirect_uri,response_type:'code',scope:'openid',state,code_challenge,code_challenge_method:'S256'}))
+}
+async function callback(){
+  const q=new URLSearchParams(location.search)
+  if(!q.size)return
+  history.replaceState(null,'','/dashboard')
+  const flow=JSON.parse(sessionStorage.getItem('stage-flow'))
+  sessionStorage.removeItem('stage-flow')
+  if(!flow||q.get('state')!==flow.state||!q.get('code')||Date.now()-flow.when>300000||(q.has('iss')&&q.get('iss')!==issuer))throw Error()
+  const r=await fetch(base+'token',{method:'POST',redirect:'error',credentials:'omit',cache:'no-store',body:new URLSearchParams({client_id,redirect_uri,grant_type:'authorization_code',code:q.get('code'),code_verifier:flow.verifier})})
+  if(!r.ok)throw Error()
+  const {access_token}=await r.json()
+  const response=await fetch('/status',{headers:{Authorization:'Bearer '+access_token},redirect:'error',cache:'no-store',credentials:'omit'})
+  if(!response.ok)throw Error()
+  const status=await response.json()
+  if(status.environment!=='staging'||status.retention!==false)throw Error()
+  at('state').textContent='Staging Worker online'
+  at('version').textContent=status.version
+  at('release').textContent=status.release
+  at('note').textContent='Checked '+new Date().toLocaleString()+'. Sign in again to refresh.'
+  at('data').hidden=false
+  at('login').textContent='Close dashboard'
+  at('login').onclick=()=>location.replace('/dashboard')
+  setTimeout(at('login').onclick,300000)
+}
+addEventListener('pagehide',()=>{at('data').hidden=true})
+callback().catch(()=>{at('state').textContent='Unable to verify access. Check your staff connection and sign in again.'})
+</script></html>

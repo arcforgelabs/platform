@@ -47,6 +47,7 @@ STACKS = tuple("tofu/" + s for s in (
     "ci-runner",
     "clawrouter-access",
     "clawrouter-router",
+    "clawrouter-staging",
     "clawsweeper-worker",
     "console",
     "crabbox-coordinator",

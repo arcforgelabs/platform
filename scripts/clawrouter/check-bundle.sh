@@ -12,6 +12,15 @@ set -euo pipefail
 
 bundle="${1:-tofu/clawrouter-router/bundle}"
 out="${2:-$(mktemp -d)}"
+# Only the manually dispatched stage builds with the extra patch. Its output
+# is never compared with or written to the production release directory.
+stage=false
+if [ "$bundle" = --staging ]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "$#" == 1 ]]
+  stage=true
+  bundle=tofu/clawrouter-router/bundle
+  out="${RUNNER_TEMP:?}/stage-build"
+fi
 release="$bundle/RELEASE"
 [ -f "$release" ] || { echo "missing $release" >&2; exit 1; }
 
@@ -50,6 +59,12 @@ if [ -d "$patches" ]; then
   done
 fi
 
+if "$stage"; then
+  extra="$(realpath scripts/clawrouter/staging/0003-haiku-zdr.patch)"
+  git -C "$work/src" apply --check "$extra"
+  git -C "$work/src" apply "$extra"
+fi
+
 # The checked-in wrangler config with no routes: tofu owns the custom domain
 # and every binding. Upstream's build hook makes the provider snapshot and
 # admin/dist.
@@ -66,6 +81,12 @@ cp -R "$work/src/admin/dist" "$out/assets"
 cp "$work/src/wrangler.toml" "$out/upstream-wrangler.toml"
 (cd "$out" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 echo "built $repo $tag ($commit) into $out"
+
+if "$stage"; then
+  grep -Fq 'anthropic/claude-haiku-5.5' "$out/index.js"
+  grep -Fq 'google-vertex/global' "$out/index.js"
+  exit 0
+fi
 
 [ -f "$bundle/index.js" ] || { echo "no $bundle/index.js: commit the artifact clawrouter-edge-bundle" >&2; exit 1; }
 # Plain files only, and exactly the build's files.
