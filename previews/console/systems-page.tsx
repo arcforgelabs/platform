@@ -86,13 +86,11 @@ export function SystemsPage() {
   const systems = inventoryItems.filter(m=>!scope.id || (m.host || m.id)===hostId)
   const [sort,sortBy] = useState('Online first')
   const [status,setStatus] = useState('All')
-  const [kind,setKind] = useState('All')
   const [selected,select] = useState(()=>new URLSearchParams(location.search).get('system'))
   const [search,find] = useState('')
 
   const [compact,collapse] = useState(false)
-  const visible = systems.filter(m=>(kind==='All' || systemGroup(m)===kind) &&
-    (status==='All' || systemState(m)===status) &&
+  const visible = systems.filter(m=>(status==='All' || systemState(m)===status) &&
     [m.name,m.os,m.agent,m.id].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a,b)=>{
       const priority=sort==='Online first'?'Online':'Offline'
@@ -116,11 +114,10 @@ export function SystemsPage() {
       <aside aria-label="Systems">
         <header><strong>Systems</strong>{scope.picker}<button className="oc-fold" aria-label="Collapse systems" onClick={()=>collapse(true)}><CatalogPanel /></button></header>
         <div className="sys-search"><Search /><input type="search" placeholder="Find a device…" aria-label="Find a device" value={search} onChange={e=>find(e.target.value)} />
-          <Popover><PopoverTrigger asChild><button aria-label="Filter & sort devices" data-filtered={kind!=='All'||status!=='All'||sort!=='Online first'}><SystemFilter /></button></PopoverTrigger>
-          <PopoverContent align="end" className="sys-filter">
-            <small>Type</small>{['All',...systemGroups].map(k=><button key={k} aria-label={'Type: '+k} aria-pressed={kind===k} onClick={()=>setKind(k)}>{k}{kind===k && <Check size={14}/>}</button>)}
-            <small>Sort by</small>{['Alphabetical','Online first','Offline first'].map(k=><button key={k} aria-pressed={sort===k} onClick={()=>sortBy(k)}>{k}{sort===k && <Check size={14}/>}</button>)}
-            <small>Status</small>{['All','Online','Offline'].map(k=><button key={k} aria-pressed={status===k} onClick={()=>setStatus(k)}>{k}{status===k && <Check size={14}/>}</button>)}
+          <Popover><PopoverTrigger asChild><button aria-label="Filter & sort devices" data-filtered={status!=='All'||sort!=='Online first'}><SystemFilter /></button></PopoverTrigger>
+          <PopoverContent align="end" sideOffset={0} collisionPadding={8} className="sys-filter">
+            <small>Sort by</small>{['Alphabetical','Online first','Offline first'].map(k=><button key={k} aria-pressed={sort===k} onClick={()=>sortBy(k)}>{k}{sort===k && <Check size={15} strokeWidth={1.75}/>}</button>)}
+            <hr/><small>Status</small>{['All','Online','Offline'].map(k=><button key={k} aria-pressed={status===k} onClick={()=>setStatus(k)}>{k}{status===k && <Check size={15} strokeWidth={1.75}/>}</button>)}
             </PopoverContent></Popover>
           <button className="sys-refresh" aria-label="Refresh devices" disabled={inventory.isFetching} onClick={()=>inventory.refetch()}><RotateCw/></button>
         </div>
@@ -144,7 +141,7 @@ export function SystemsPage() {
       <div className="oc-content">
         {compact && <div><button className="sys-expand" onClick={()=>collapse(false)}><CatalogPanel size={15}/> Systems</button></div>}
         {inventory.data?.failed && <p>Some computer lists are unavailable.</p>}
-        {active ? <SystemOverview machine={active} systems={systems} preview={preview} go={id=>{setKind('All');setStatus('All');find('');pick(id)}}/> : <p>{message}</p>}
+        {active ? <SystemOverview machine={active} systems={systems} preview={preview} go={id=>{setStatus('All');find('');pick(id)}}/> : <p>{message}</p>}
       </div>
     </div>
   </Page>

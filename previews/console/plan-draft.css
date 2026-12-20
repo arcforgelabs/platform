@@ -1992,8 +1992,8 @@ main :is(.oc-heading h2,.oc-settings h2,.account-bill>header>h1,
 .sys-search input { width:100%;min-width:0;outline:none; }
 .sys-search:focus-within { box-shadow:0 0 0 1px var(--muted-foreground); }
 .sys-search button[data-filtered=true] { color:var(--primary); }
-.sys-filter[data-slot] { width:10rem;padding:.35rem;max-height:var(--radix-popover-content-available-height);overflow-y:auto; }
-.sys-filter button { width:100%;justify-content:space-between;padding:.5rem;border-radius:.45rem;font-size:.85rem;cursor:pointer; }
+.sys-filter[data-slot] { width:min(220px,calc(100dvw - 16px));padding:4px;border-radius:16px;max-height:var(--radix-popover-content-available-height);overflow-y:auto; }
+.sys-filter button {width:100%;justify-content:space-between;gap:6px;min-height:28px;padding:5px 8px;border-radius:10px;font-size:13px;line-height:18px;font-weight:400;cursor:pointer}
 .sys-filter button:hover,.sys-links button:hover { background:var(--secondary); }
 .sys-list { min-height:0;overflow:auto; }
 .sys-mobile { display:none; }
@@ -2096,7 +2096,9 @@ main :is(.oc-heading h2,.oc-settings h2,.account-bill>header>h1,
 .sys-workspace .sys-search button { padding:.2rem; }
 .sys-refresh { opacity:0; }
 .sys-search:is(:hover,:focus-within) .sys-refresh { opacity:1; }
-.sys-filter small { display:block;padding:.45rem .55rem .15rem;color:var(--muted-foreground); }
+.sys-filter small {display:flex;align-items:center;min-height:28px;padding-inline:8px;color:var(--muted-foreground);font-size:11px;line-height:1.2;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.sys-filter hr {height:1px;margin:4px 8px;border:0;background:var(--border)}
+@media(pointer:coarse){.sys-filter button {min-height:44px}}
 .sys-workspace .sys-list h3 { display:flex;justify-content:space-between;margin:.85rem .55rem .25rem; }
 .sys-workspace .sys-list nav button { padding:4px 6px 4px 8px;gap:8px;align-items:center;min-height:30px; }
 .sys-workspace .sys-list nav button[aria-pressed=true] { background:color-mix(in srgb,var(--foreground) 10%,transparent); }
