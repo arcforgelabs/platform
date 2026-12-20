@@ -1,9 +1,13 @@
 import { examples as previewAgents, readPalette, previewHosts, previewHost, usePreviewConnector, SharedComputerLink, previewSystemUrl } from "arc-preview-build-card"
 import { PanelLeft as CatalogPanel, ChevronDown as PickerArrow, Bot as AllAgentsIcon } from "lucide-react"
 
+import {Switch as AgentSwitch} from '@/components/ui/switch'
+import {DropdownMenu as AgentMenu, DropdownMenuTrigger as AgentTrigger, DropdownMenuContent as AgentContent, DropdownMenuRadioGroup as AgentOptions, DropdownMenuRadioItem as AgentOption} from '@/components/ui/dropdown-menu'
+
 const customizeSections = [
   ['plugin','Plugins',Plug], ['skill','Skills',Sparkles],
   ['workshop','Skill workshop',WandSparkles], ['templates','Templates',OpenClawMark],
+  ['agent','Agent settings',Settings2],
 ] as const
 
 import { useClaws as useCustomizeAgents } from '@/lib/api'
@@ -86,7 +90,7 @@ export function CustomizePage() {
   const selected = agents.find(a=>a.id===scope.id)
   return <Page fluid title="Customize" contentClassName="oc-customize">
     {query.isPending ? 'Loading agents…' : query.isError ? 'Could not load agents.' : !selected ? 'No active agents.' :
-      <CustomizeWorkspace key={selected.id} agent={selected.id} section={section} setSection={setSection}
+      <CustomizeWorkspace key={selected.id} agent={selected.id} identity={selected} section={section} setSection={setSection}
         settings={settings} setSettings={setSettings} selector={scope.picker} />}
   </Page>
 }
@@ -135,8 +139,56 @@ function ConnectorHelp({agent}:{agent:string}) {
   </div>
 }
 
-function CustomizeWorkspace({agent, selector,section,setSection,settings,setSettings}: {
-  agent:string; selector:React.ReactNode; section:CustomizeSection; setSection:(v:CustomizeSection)=>void
+function IndividualSettings({identity,enabled,offline,warning,gateway}:{
+  identity:CustomizeAgent;enabled:Set<string>;offline:boolean;warning:React.ReactNode;gateway:React.ReactNode
+}) {
+  const key='preview-agent-settings:'+identity.id
+  const [prefs,setPrefs]=useState<{model?:string;blocked?:string[]}>(()=>{
+    try{return JSON.parse(localStorage.getItem(key)||'{}') ?? {}}catch{return {}}
+  })
+  function save(next:typeof prefs){
+    if(offline)return
+    localStorage.setItem(key,JSON.stringify(next))
+    setPrefs(next)
+  }
+  const models=['Gateway default',...[
+    ['anthropic','Claude Sonnet 4.5'],['openai','GPT-5 mini'],['google','Gemini 2.5 Flash'],
+  ].filter(([id])=>enabled.has(id)).map(([,model])=>model)]
+  const model=prefs.model && models.includes(prefs.model)?prefs.model:models[0]
+  const blocked=prefs.blocked ?? []
+  const tools=[
+    ['browser','Browser','Browse websites and interact with pages.'],
+    ['parallel','Web search','Search the web using Parallel.'],
+    ['knowledge','Knowledge','Use saved knowledge in responses.'],
+    ['document-extract','Document extraction','Read text from uploaded documents.'],
+    ['github','GitHub','Use the connected GitHub tools.'],
+  ]
+  return <section className="oc-settings">
+    <header className="oc-heading"><div><h2>Agent settings</h2>
+      <p>Changes apply only to {identity.name} in this preview.</p></div>{gateway}</header>
+    {warning}
+    <div className="oc-settings-controls agent-preferences" inert={offline}>
+      <div><img alt="" className="oc-agent-face" src={'/lobsterdex/'+readPalette(identity.id,identity.palette)+'.svg'}/><strong>{identity.name}</strong></div>
+      <div><span>Primary model</span>
+        <AgentMenu><AgentTrigger className="agent-model" aria-label={'Primary model · '+model}>{model}<PickerArrow size={14}/></AgentTrigger>
+          <AgentContent align="end"><AgentOptions value={model} onValueChange={model=>save({...prefs,model})}>
+            {models.map(m=><AgentOption key={m} value={m}>{m}</AgentOption>)}
+          </AgentOptions></AgentContent>
+        </AgentMenu>
+      </div>
+      <h3>Tool access</h3>
+      {tools.filter(([id])=>enabled.has(id)).map(([id,label,description])=><div key={id}>
+        <span>{label}<small>{description}</small></span>
+        <AgentSwitch aria-label={label} checked={!blocked.includes(id)}
+          onCheckedChange={on=>save({...prefs,blocked:on?blocked.filter(x=>x!==id):[...blocked,id]})}/>
+      </div>)}
+      <p>Turning off a tool here keeps its plugin installed on the computer.</p>
+    </div>
+  </section>
+}
+
+function CustomizeWorkspace({agent, identity, selector,section,setSection,settings,setSettings}: {
+  agent:string; identity:CustomizeAgent; selector:React.ReactNode; section:CustomizeSection; setSection:(v:CustomizeSection)=>void
   settings:boolean; setSettings:(v:boolean)=>void
 }) {
   const [collapsed, setCollapsed] = useState(false)
@@ -205,7 +257,7 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     <SharedComputerLink id={agent} name={previewAgentChoices().find(a=>a.id===agent)!.name}/>
   </div>
   const warning=offline && <div className="oc-connection">
-    <div><ConnectorHelp key={health} agent={agent}/><p role="status">Showing last known settings. Controls are unavailable until sync resumes.</p></div>
+    <div><ConnectorHelp key={health} agent={agent}/><p role="status">Controls are unavailable until sync resumes.</p></div>
     <a className="text-xs" href={previewSystemUrl(agent,host)}>Device details</a>
   </div>
   const inventory=host && ['browser','device-pair','file-transfer',...(sampleGatewayPlugins[host.gatewayId] ?? [])]
@@ -238,16 +290,15 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
   }
   return <div className="oc-workspace" data-compact={collapsed} data-peek={peeking}>
     <aside id="customize-sidebar" onPointerEnter={holdSidebar} onPointerLeave={hidePreview}>
-      <header>{settings && <button className="oc-fold" aria-label="Back to Customize" onClick={()=>setSettings(false)}><ArrowLeft size={16}/></button>}<strong>{settings?'Settings':'Customize'}</strong>{selector}<button className="oc-fold" aria-label={collapsed ? 'Pin Customize sidebar' : 'Collapse Customize sidebar'} title={collapsed ? 'Pin sidebar' : 'Collapse sidebar'}
+      <header><strong>Customize</strong>{selector}<button className="oc-fold" aria-label={collapsed ? 'Pin Customize sidebar' : 'Collapse Customize sidebar'} title={collapsed ? 'Pin sidebar' : 'Collapse sidebar'}
         onClick={() => { if (collapsed) pinSidebar(); else setCollapsed(true) }}><CatalogPanel size={15}/></button></header>
       <nav aria-label="Customize">
         {customizeSections.map(([id,label,Icon]) => <button key={id} title={label} aria-label={label} aria-pressed={section === id} onClick={() => {
-          if(settings && (id==="plugin" || id==="skill"))showSettings()
-          else setSettings(false)
+          setSettings(false)
           setSection(id)
         }}><Icon /><span>{label}</span></button>)}
       </nav>
-      <h3>{offline ? "Last known installations" : "Installed"}</h3>
+      <h3>Installed</h3>
       <div className="oc-installed-list" inert={offline}>
         {installed.map(item => <button key={item.kind+item.ref} title={item.label} onClick={() => {
           setSection(item.kind === 'skill' ? 'skill' : 'plugin');showSettings(item.ref)
@@ -255,12 +306,14 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
       </div>
     </aside>
     <div className="oc-content" key={section + String(settings)}>
-      {settings ? <section className="oc-settings">
+      {section==='agent' ? <IndividualSettings identity={identity} gateway={gateway} offline={offline} warning={warning}
+        enabled={new Set(installed.filter(item=>item.kind==='plugin' && pluginStatus(item.id)==='Enabled').map(item=>item.id))}/> :
+      settings ? <section className="oc-settings">
         <header className="oc-heading">
           <div><h2>{section==='plugin'?'Plugins':'Skills'}</h2>
             <p>{section==='plugin'?'Manage plugin settings and access.':'Manage skill settings and access.'}</p>
           </div>
-          <div className="oc-catalog-actions">{section==='plugin' && gateway}{collapsed && <button aria-label="Back to Customize" onClick={()=>setSettings(false)}><ArrowLeft size={16}/></button>}</div>
+          <div className="oc-catalog-actions">{section==='plugin' && gateway}<button title="Back to Customize" aria-label="Back to Customize" onClick={()=>setSettings(false)}><ArrowLeft size={16}/></button></div>
         </header>
         {warning}
         <div className="oc-settings-controls" inert={offline}>

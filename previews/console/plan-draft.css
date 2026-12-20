@@ -2751,3 +2751,13 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
  .oc-settings-list button small {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
  .oc-settings-list button em {font-size:.7rem}
 }
+
+.agent-preferences {gap:0;font-size:.9rem}
+.agent-preferences>div {display:flex;align-items:center;gap:.85rem;padding:1rem 0;border-block-end:1px solid var(--border)}
+.agent-preferences>div:first-child {padding-top:0;font-size:1rem}
+.agent-preferences .oc-agent-face {width:2rem;height:2rem}
+.agent-preferences h3 {margin:2rem 0 0;padding-bottom:.9rem;border-bottom:1px solid var(--border);font-size:1rem;font-weight:600}
+.agent-preferences .agent-model,.agent-preferences [role=switch] {margin-left:auto}
+.agent-preferences .agent-model {gap:.5rem;background:var(--card);padding:.45rem .8rem;border-radius:1rem;font-size:.82rem}
+.agent-preferences small {display:block;margin-top:.25rem;font-size:.8rem;color:var(--muted-foreground)}
+.agent-preferences p {margin-top:1rem}
