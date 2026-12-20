@@ -30066,6 +30066,13 @@ ALTER TABLE rpc_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON rpc_events TO console_system USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT, UPDATE ON rpc_events TO console_system;
 `
+  },
+  {
+    version: 19,
+    d1: ["0043"],
+    sql: `
+ALTER TABLE rpc_jobs ADD COLUMN reason TEXT CHECK(reason IS NULL OR (result IS NOT NULL AND result = 'unknown' AND reason IN ('none_enabled','mixed','unreported','invalid_reply','call_failed','call_timeout','setup_failed')));
+`
   }
 ];
 
@@ -34347,6 +34354,15 @@ async function record2(db, job, outcome, now = Date.now()) {
 __name(record2, "record");
 
 // worker/routes/reef-rpc.ts
+var reasons = /* @__PURE__ */ new Set([
+  "none_enabled",
+  "mixed",
+  "unreported",
+  "invalid_reply",
+  "call_failed",
+  "call_timeout",
+  "setup_failed"
+]);
 var box4 = "cw42km";
 var scope = { account: box4, box: box4 };
 var hidden = /* @__PURE__ */ __name(() => json({ error: "not found" }, 404), "hidden");
@@ -34402,7 +34418,7 @@ async function reefRequest(request, ctx, staffDb) {
   const until = row && row.ended_ms === null && row.ends_ms > Date.now() ? row.ends_ms : null;
   if (request.method === "GET") {
     const job = staff && until && row ? await db.prepare(
-      `SELECT j.expires_ms,j.result,j.checked_ms FROM rpc_jobs j
+      `SELECT j.expires_ms,j.result,j.reason,j.checked_ms FROM rpc_jobs j
     JOIN rpc_grants g ON g.id=j.grant_id AND g.account_id=j.account_id AND g.box_id=j.box_id AND g.action=j.action
     WHERE j.account_id=? AND j.box_id=? AND j.grant_id=? AND j.staff_subject=? AND g.ended_ms IS NULL AND g.ends_ms>?
     ORDER BY j.issued_ms DESC,j.id DESC LIMIT 1`
@@ -34413,7 +34429,7 @@ async function reefRequest(request, ctx, staffDb) {
       version: row?.id ?? null,
       until,
       job: job ? {
-        state: job.result ?? (job.expires_ms > Date.now() ? "waiting" : "expired"),
+        state: (job.result === "unknown" && job.reason && reasons.has(job.reason) ? job.reason : job.result) ?? (job.expires_ms > Date.now() ? "waiting" : "expired"),
         checkedAt: job.checked_ms
       } : null
     });
@@ -34463,7 +34479,7 @@ async function runnerReef(request, db, claws, dir, staff) {
    FROM rpc_jobs j JOIN rpc_grants g ON g.id=j.grant_id AND g.account_id=j.account_id AND g.box_id=j.box_id AND g.action=j.action
    WHERE j.box_id=? AND j.account_id=? AND j.claimed_ms IS NULL AND g.ended_ms IS NULL AND j.expires_ms>? AND g.ends_ms>=j.expires_ms ORDER BY j.issued_ms,j.id LIMIT 1`
       ).bind(box4, box4, now2).first();
-      return json({ job: job2 });
+      return json({ job: job2, reasons: true });
     }
     if (!exact(input2, ["op", "job"]) && !exact(input2, ["op", "job", "value"]))
       return refused();
@@ -34492,14 +34508,24 @@ async function runnerReef(request, db, claws, dir, staff) {
       return refused();
     const { state, checkedAt } = input2.value;
     const now = Date.now();
-    if (typeof state !== "string" || !["connected", "disconnected", "unknown"].includes(state) || typeof checkedAt !== "number" || !Number.isSafeInteger(checkedAt) || checkedAt < job.issued_ms || checkedAt > now)
+    if (typeof state !== "string" || !reasons.has(state) && !["connected", "disconnected", "unknown"].includes(state) || typeof checkedAt !== "number" || !Number.isSafeInteger(checkedAt) || checkedAt < job.issued_ms || checkedAt > now)
       return refused();
     const saved = await db.prepare(
-      `UPDATE rpc_jobs SET result=?, checked_ms=? WHERE id=? AND account_id=? AND box_id=? AND grant_id=? AND result IS NULL AND expires_ms>?
+      `UPDATE rpc_jobs SET result=?, reason=?, checked_ms=? WHERE id=? AND account_id=? AND box_id=? AND grant_id=? AND result IS NULL AND expires_ms>?
     AND EXISTS (SELECT 1 FROM rpc_grants g WHERE g.id=rpc_jobs.grant_id AND g.ended_ms IS NULL AND g.ends_ms>?)
     AND EXISTS (SELECT 1 FROM rpc_events e WHERE e.job_id=rpc_jobs.id AND e.outcome='checked')
     AND NOT EXISTS (SELECT 1 FROM rpc_events e WHERE e.job_id=rpc_jobs.id AND e.outcome='withheld')`
-    ).bind(state, checkedAt, job.id, box4, box4, job.grant_id, now, now).run();
+    ).bind(
+      reasons.has(state) ? "unknown" : state,
+      reasons.has(state) ? state : null,
+      checkedAt,
+      job.id,
+      box4,
+      box4,
+      job.grant_id,
+      now,
+      now
+    ).run();
     return saved.meta.changes === 1 ? json({ ok: true }) : refused();
   } catch {
     return refused();

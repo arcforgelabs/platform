@@ -83,6 +83,21 @@ class RehearsalPolicy(unittest.TestCase):
         hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
         return hardware
 
+    def test_reason_command_reaches_installed_owner_check_only_for_exact_forms(self):
+        with mock.patch.object(owner, "load"), mock.patch.object(
+                owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
+            for argv in (["console-d1-0043", SHA, "reef-check"],
+                         ["console-d1-0043-reconcile", SHA, "reef-check"],
+                         ["console-d1-0043-status", "reef-check"]):
+                with self.assertRaisesRegex(ValueError, "checking installed owner"):
+                    owner.native_admission(argv, direct_role=True)
+                self.assertTrue(verify.call_args.args[0].endswith("/sbin/platform-role-direct"))
+                verify.reset_mock()
+                for invalid in (argv + ["--sql"], [argv[0].replace("0043", "0044"), *argv[1:]]):
+                    with self.assertRaisesRegex(ValueError, "invalid fixed direct role"):
+                        owner.native_admission(invalid, direct_role=True)
+                    verify.assert_not_called()
+
     def test_direct_console_sudo_escapes_journal_range_once(self):
         template = environment().get_template("sudoers-operators.j2")
         hardware = self.hardware_operator()
@@ -99,6 +114,11 @@ class RehearsalPolicy(unittest.TestCase):
         self.assertIn(
             f"samuel ALL=(root) NOPASSWD: {command} ^console-d1-0042(-reconcile)? [0-9a-f]{{40}} {journal}, "
             f"{command} ^console-d1-0042-status {journal}",
+            sudo.splitlines(),
+        )
+        self.assertIn(
+            f"samuel ALL=(root) NOPASSWD: {command} ^console-d1-0043(-reconcile)? [0-9a-f]{{40}} {journal}, "
+            f"{command} ^console-d1-0043-status {journal}",
             sudo.splitlines(),
         )
 
@@ -157,6 +177,7 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
                 self.assertEqual(route + " ^console-d1-0041(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^console-d1-0042(-reconcile)? " in sudo, offered)
+                self.assertEqual(route + " ^console-d1-0043(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^reef-support-approval-check " in sudo, offered)
                 self.assertNotIn(route + " ^reef-support-apply ", sudo)
                 opted_in = template.render(ansible_managed="fixture", platform_operators=[operator],

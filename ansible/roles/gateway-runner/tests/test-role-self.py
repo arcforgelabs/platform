@@ -871,7 +871,7 @@ class RoleSelfTests(unittest.TestCase):
         direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         for mode in ("check", "tools", "grafana-key-dates", "grafana-key-dates-reconcile",
                      "archive-migrate", "archive-migrate-reconcile", "console-d1-0041", "console-d1-0041-reconcile",
-                     "console-d1-0042", "console-d1-0042-reconcile"):
+                     "console-d1-0042", "console-d1-0042-reconcile", "console-d1-0043", "console-d1-0043-reconcile"):
             args = [mode, SHA, "review-reef"]
             self.assertEqual(direct.parse_request(args), (SHA, "review-reef", None))
             self.assertEqual(direct.Approval(None, None, None, args).mode, mode)
@@ -888,7 +888,9 @@ class RoleSelfTests(unittest.TestCase):
                      ["grafana-key-dates", "main", "review-grafana"],
                      ["grafana-key-dates-reconcile", SHA, "review-grafana", "--write"],
                      ["console-d1-0042", "main", "reef-console"],
+                     ["console-d1-0043", "main", "reef-console"],
                      ["console-d1-0042", SHA, "reef-console", "--sql"],
+                     ["console-d1-0043", SHA, "reef-console", "--sql"],
                      ["console-d1-0041", "main", "support-console"],
                      ["console-d1-0041", SHA, "support-console", "--sql"],
                      ["check", SHA, "Bad Journal"], ["tools", SHA, "review-reef", "--extra"],

@@ -54,6 +54,26 @@ class Migrations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "disagree"):
             reef.run(self.query, entries, True)
 
+    def test_exact_reason_migration(self):
+        spec = importlib.util.spec_from_file_location("reef", ROOT / "scripts/console/migrate-reef.py")
+        reef = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(reef)
+        entries = [entry for entry in self.entries if entry[0] <= "0043_reef_reason.sql"]
+        m.apply(self.query, entries[:-2])
+        with self.assertRaisesRegex(ValueError, "0042"):
+            reef.add_reason(self.query, entries, False)
+        m.apply(self.query, entries[:-1])
+        with self.assertRaisesRegex(ValueError, "exact Reef"):
+            reef.add_reason(self.query, entries + [("0044_other.sql", "SELECT 1")], False)
+        self.assertEqual(reef.add_reason(self.query, entries, True), 4)
+        self.assertEqual(reef.add_reason(self.query, entries, False), 0)
+        self.assertEqual(reef.add_reason(self.query, entries, True), 0)
+        with self.assertRaisesRegex(ValueError, "already applied"):
+            reef.add_reason(self.query, entries, False)
+        self.query("ALTER TABLE rpc_jobs DROP COLUMN reason;")
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            reef.add_reason(self.query, entries, True)
+
     def test_every_migration_once_and_resume(self):
         m.apply(self.query, self.entries[:2])
         m.apply(self.query, self.entries)
