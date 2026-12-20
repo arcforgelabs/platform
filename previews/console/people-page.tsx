@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { Activity, Check, ChevronRight, Clock3, ListFilter, MessageCircle, PanelLeft, Search } from 'lucide-react'
+import { Activity, Check, ChevronRight, Clock3, MessageCircle, PanelLeft, Search } from 'lucide-react'
 import {previewHosts} from 'arc-preview-build-card'
 import { previewAgentChoices, useAgentScope } from '@/features/onboarding/agent-setup'
 import { readPalette } from 'arc-preview-build-card'
@@ -263,8 +263,7 @@ function People(){
   return <Page fluid title="People" contentClassName="oc-customize">
     <div className="oc-workspace people" data-compact={compact} data-peek={peek}>
       <aside id="people-sidebar" onPointerEnter={hold} onPointerLeave={leave}>
-        <header><strong>People</strong>{!managing&&<>{scope.picker}
-          <Popover><PopoverTrigger aria-label="Filter people"><ListFilter/></PopoverTrigger>{filter}</Popover></>}
+        <header><strong>People</strong>{!managing&&scope.picker}
           <button className="oc-fold" aria-label={compact?'Pin People sidebar':'Collapse People sidebar'} onClick={()=>compact?pin():collapse(true)}><PanelLeft/></button>
         </header>
         <nav aria-label="People">
