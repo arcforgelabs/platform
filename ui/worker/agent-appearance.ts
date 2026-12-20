@@ -1,6 +1,7 @@
 import mascotSprites from '../src/components/mascots.json'
 import shellColors from '../vendor/openclaw-lobsterdex/shell-colors.json'
 import type { Claw, ClawRecord } from './claws'
+import { connection } from './connector/health'
 import type { ConsoleDb } from './db'
 
 const palettes = Object.keys(shellColors)
@@ -43,6 +44,9 @@ async function inChunks<T>(
 }
 
 type NameRow = {
+  created_at: number | null
+  reported_at: number | null
+  status: string | null
   box_id: string
   label: string | null
   wanted: string | null
@@ -65,7 +69,7 @@ function readAgentRows(
     db
       .prepare(
         `WITH boxes(box_id) AS (VALUES ${part.map(() => '(?)').join(', ')})
-         SELECT boxes.box_id, a.label, w.fields AS wanted, r.fields AS reported, r.results,
+         SELECT boxes.box_id, c.created_at, r.reported_at, r.status, a.label, w.fields AS wanted, r.fields AS reported, r.results,
                 w.version, w.updated_by, r.applied_version, a.style, a.palette, a.mascot
          FROM boxes
          LEFT JOIN agent_appearance a ON a.box_id = boxes.box_id
@@ -206,6 +210,13 @@ export async function withAppearances(
   for (const { box_id, style, palette, mascot } of saved)
     if (style && palette) appearances.set(box_id, { style, palette, mascot })
   const labels = agentNames(saved)
+  const now = Date.now()
+  const health = new Map(
+    saved.map((r) => [
+      r.box_id,
+      connection(r.created_at, r.reported_at, r.status, now),
+    ])
+  )
   return claws
     .map((claw) => {
       const name = labels.get(claw.name)
@@ -213,6 +224,7 @@ export async function withAppearances(
         ...claw,
         label: name?.label ?? claw.label,
         nameUpdate: name?.nameUpdate,
+        connection: health.get(claw.name),
         appearance: appearances.get(claw.name),
       }
     })

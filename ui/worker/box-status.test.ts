@@ -80,7 +80,7 @@ describe('gatewayCheck', () => {
 })
 
 describe('boxStatuses', () => {
-  it('is online when the Gateway answers, offline when it stopped, and unknown when it never reported', async () => {
+  it('is online when the Gateway answers, offline on probe failure, unknown on missing telemetry', async () => {
     const g = grafana({ b1: '1', b2: '0' }, { b1: '1', b2: '1', b3: '1' })
     const out = await boxStatuses(
       { BOX_STATUS_READ: read },
@@ -92,10 +92,8 @@ describe('boxStatuses', () => {
     ).toEqual({
       b1: 'online',
       b2: 'offline',
-      b3: 'offline',
     })
     expect(g.asked).toEqual([
-      '/api/prom/api/v1/query',
       '/api/prom/api/v1/query',
       '/api/prom/api/v1/query_range',
     ])

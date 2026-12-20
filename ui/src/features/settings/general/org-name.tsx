@@ -43,9 +43,15 @@ function useRenameOrg(account: Account) {
 // rename it here, as in Slack, Linear and GitHub; a User sees it only.
 export function OrgName() {
   const { data: me } = useMe()
-  const account = me?.accounts?.[0]
-  if (!account) return null
-  return <OrgNameRow key={account.id} account={account} />
+  const accounts = me?.accounts
+  if (!accounts?.length) return null
+  return (
+    <Part title={accounts.length === 1 ? 'Organisation' : 'Organisations'}>
+      {accounts.map((account) => (
+        <OrgNameRow key={account.id} account={account} />
+      ))}
+    </Part>
+  )
 }
 
 function OrgNameRow({ account }: { account: Account }) {
@@ -54,10 +60,7 @@ function OrgNameRow({ account }: { account: Account }) {
   const rename = useRenameOrg(account)
   const canRename = account.role === 'owner' || account.role === 'admin'
   return (
-    <Part
-      title='Organisation'
-      desc='The name of your business or team. Everyone in it sees this name.'
-    >
+    <section aria-label={account.name}>
       {editing ? (
         <form
           className='flex flex-wrap items-center gap-2 py-3'
@@ -107,6 +110,9 @@ function OrgNameRow({ account }: { account: Account }) {
           )}
         </Row>
       )}
-    </Part>
+      <Row title='Your role'>
+        <span className='capitalize'>{account.role}</span>
+      </Row>
+    </section>
   )
 }

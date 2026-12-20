@@ -1251,6 +1251,22 @@ var shell_colors_default = {
   goldenretro: "#e8b422"
 };
 
+// worker/connector/health.ts
+function connection(created, received, status2, now) {
+  if (created == null) return void 0;
+  const at2 = status2 ? JSON.parse(status2).sample_received_at ?? received : received;
+  if (!Number.isSafeInteger(at2) || at2 < created || at2 > now) return "unknown";
+  return now - at2 < 18e4 ? "connected" : "stale";
+}
+__name(connection, "connection");
+async function readConnection(db, box5) {
+  const row = await db.prepare(
+    "SELECT c.created_at, r.reported_at, r.status FROM box_connectors c LEFT JOIN box_reported_state r ON r.box_id = c.box_id WHERE c.box_id = ?"
+  ).bind(box5).first();
+  return row && connection(row.created_at, row.reported_at, row.status, Date.now());
+}
+__name(readConnection, "readConnection");
+
 // worker/agent-appearance.ts
 var palettes = Object.keys(shell_colors_default);
 var mascots = Object.keys(mascots_default);
@@ -1275,7 +1291,7 @@ function readAgentRows(db, boxes, connectorEnabled) {
     boxes,
     (part) => db.prepare(
       `WITH boxes(box_id) AS (VALUES ${part.map(() => "(?)").join(", ")})
-         SELECT boxes.box_id, a.label, w.fields AS wanted, r.fields AS reported, r.results,
+         SELECT boxes.box_id, c.created_at, r.reported_at, r.status, a.label, w.fields AS wanted, r.fields AS reported, r.results,
                 w.version, w.updated_by, r.applied_version, a.style, a.palette, a.mascot
          FROM boxes
          LEFT JOIN agent_appearance a ON a.box_id = boxes.box_id
@@ -1375,12 +1391,20 @@ async function withAppearances(db, claws, records, connectorEnabled = false) {
   for (const { box_id, style, palette, mascot } of saved)
     if (style && palette) appearances.set(box_id, { style, palette, mascot });
   const labels = agentNames(saved);
+  const now = Date.now();
+  const health = new Map(
+    saved.map((r) => [
+      r.box_id,
+      connection(r.created_at, r.reported_at, r.status, now)
+    ])
+  );
   return claws.map((claw) => {
     const name = labels.get(claw.name);
     return {
       ...claw,
       label: name?.label ?? claw.label,
       nameUpdate: name?.nameUpdate,
+      connection: health.get(claw.name),
       appearance: appearances.get(claw.name)
     };
   }).sort((a, b2) => a.label.localeCompare(b2.label));
@@ -1475,7 +1499,6 @@ __name(mayBlock, "mayBlock");
 
 // worker/box-status.ts
 var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
-var SEEN = 'max by (box) (last_over_time(up{collector="alloy-status"}[1d]))';
 var CHECKS = 24;
 var STEP = 60;
 var RANGE = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[1m]))';
@@ -1577,16 +1600,14 @@ async function boxStatuses(env, boxes, fetcher = fetch, nowMs = Date.now()) {
   if (!read2 || boxes.length === 0) return out;
   const end = Math.floor(nowMs / 1e3 / STEP) * STEP;
   try {
-    const [now, seen, past] = await Promise.all([
+    const [now, past] = await Promise.all([
       query(read2, NOW, fetcher),
-      query(read2, SEEN, fetcher),
       history(read2, end, fetcher)
     ]);
     for (const box5 of boxes) {
       const checks = checksOf(past.get(box5), end);
       if (now.get(box5) === 1) out.set(box5, { status: "online", checks });
-      else if (now.has(box5) || seen.has(box5))
-        out.set(box5, { status: "offline", checks });
+      else if (now.get(box5) === 0) out.set(box5, { status: "offline", checks });
     }
   } catch {
     return /* @__PURE__ */ new Map();
@@ -24280,12 +24301,12 @@ var PostgresError = class extends Error {
   }
 };
 var Errors = {
-  connection,
+  connection: connection2,
   postgres,
   generic,
   notSupported
 };
-function connection(x, options, socket) {
+function connection2(x, options, socket) {
   const { host, port } = socket || options;
   const error = Object.assign(
     new Error("write " + x + " " + (options.path || host + ":" + port)),
@@ -24296,10 +24317,10 @@ function connection(x, options, socket) {
     },
     options.path ? {} : { port }
   );
-  Error.captureStackTrace(error, connection);
+  Error.captureStackTrace(error, connection2);
   return error;
 }
-__name(connection, "connection");
+__name(connection2, "connection");
 function postgres(x) {
   const error = new PostgresError(x);
   Error.captureStackTrace(error, postgres);
@@ -24838,7 +24859,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
   } = options;
   const sent = queue_default(), id2 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
   let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
-  const connection2 = {
+  const connection3 = {
     queue: queues.closed,
     idleTimer,
     connect(query3) {
@@ -24852,8 +24873,8 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     count: 0,
     id: id2
   };
-  queues.closed && queues.closed.push(connection2);
-  return connection2;
+  queues.closed && queues.closed.push(connection3);
+  return connection3;
   async function createSocket() {
     let x;
     try {
@@ -24888,7 +24909,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
       q.state = backend;
       query2 ? sent.push(q) : (query2 = q, query2.active = true);
       build2(q);
-      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection2));
+      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection3));
     } catch (error2) {
       sent.length === 0 && write2(Sync);
       errored(error2);
@@ -24977,7 +24998,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
   }
   __name(secure, "secure");
   function drain() {
-    !query2 && onopen(connection2);
+    !query2 && onopen(connection3);
   }
   __name(drain, "drain");
   function data(x) {
@@ -25047,7 +25068,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
   }
   __name(connected, "connected");
   function error(err) {
-    if (connection2.queue === queues.connecting && options.host[retries + 1])
+    if (connection3.queue === queues.connecting && options.host[retries + 1])
       return;
     errored(err);
     while (sent.length)
@@ -25076,7 +25097,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
   }
   __name(queryError, "queryError");
   function end() {
-    return ending || (!connection2.reserved && onend(connection2), !connection2.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
+    return ending || (!connection3.reserved && onend(connection3), !connection3.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
   }
   __name(end, "end");
   function terminate() {
@@ -25110,7 +25131,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     closedDate = performance.now();
     hadError && options.shared.retries++;
     delay = (typeof backoff2 === "function" ? backoff2(options.shared.retries) : backoff2) * 1e3;
-    onclose(connection2, Errors.connection("CONNECTION_CLOSED", options, socket));
+    onclose(connection3, Errors.connection("CONNECTION_CLOSED", options, socket));
   }
   __name(closed, "closed");
   function handle(xs, x = xs[0]) {
@@ -25240,7 +25261,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
       Connection(options).cancel(query2.state, query2.cancelled.resolve, query2.cancelled.reject);
     if (query2)
       return;
-    connection2.reserved ? !connection2.reserved.release && x[5] === 73 ? ending ? terminate() : (connection2.reserved = null, onopen(connection2)) : connection2.reserved() : ending ? terminate() : onopen(connection2);
+    connection3.reserved ? !connection3.reserved.release && x[5] === 73 ? ending ? terminate() : (connection3.reserved = null, onopen(connection3)) : connection3.reserved() : ending ? terminate() : onopen(connection3);
   }
   __name(ReadyForQuery, "ReadyForQuery");
   function CommandComplete(x) {
@@ -25255,7 +25276,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
       }
     }
     final && (final(), final = null);
-    if (result.command === "BEGIN" && max !== 1 && !connection2.reserved)
+    if (result.command === "BEGIN" && max !== 1 && !connection3.reserved)
       return errored(Errors.generic("UNSAFE_TRANSACTION", "Only use sql.begin, sql.reserved or max: 1"));
     if (query2.options.simple)
       return BindComplete();
@@ -25664,7 +25685,7 @@ var noop2 = /* @__PURE__ */ __name(() => {
 }, "noop");
 function Subscribe(postgres2, options) {
   const subscribers = /* @__PURE__ */ new Map(), slot = "postgresjs_" + Math.random().toString(36).slice(2), state = {};
-  let connection2, stream, ended = false;
+  let connection3, stream, ended = false;
   const sql = subscribe.sql = postgres2({
     ...options,
     transform: { column: {}, value: {}, row: {} },
@@ -25699,15 +25720,15 @@ function Subscribe(postgres2, options) {
   return subscribe;
   async function subscribe(event, fn, onsubscribe = noop2, onerror = noop2) {
     event = parseEvent(event);
-    if (!connection2)
-      connection2 = init(sql, slot, options.publications);
+    if (!connection3)
+      connection3 = init(sql, slot, options.publications);
     const subscriber = { fn, onsubscribe };
     const fns = subscribers.has(event) ? subscribers.get(event).add(subscriber) : subscribers.set(event, /* @__PURE__ */ new Set([subscriber])).get(event);
     const unsubscribe = /* @__PURE__ */ __name(() => {
       fns.delete(subscriber);
       fns.size === 0 && subscribers.delete(event);
     }, "unsubscribe");
-    return connection2.then((x) => {
+    return connection3.then((x) => {
       connected(x);
       onsubscribe();
       stream && stream.on("error", onerror);
@@ -26121,12 +26142,12 @@ function Postgres(a, b2) {
   async function begin(options2, fn) {
     !fn && (fn = options2, options2 = "");
     const queries2 = queue_default();
-    let savepoints = 0, connection2, prepare = null;
+    let savepoints = 0, connection3, prepare = null;
     try {
       await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
       return await Promise.race([
-        scope2(connection2, fn),
-        new Promise((_, reject3) => connection2.onclose = reject3)
+        scope2(connection3, fn),
+        new Promise((_, reject3) => connection3.onclose = reject3)
       ]);
     } catch (error) {
       throw error;
@@ -26167,7 +26188,7 @@ function Postgres(a, b2) {
     }
     __name(scope2, "scope");
     function onexecute(c) {
-      connection2 = c;
+      connection3 = c;
       move(c, reserved);
       c.reserved = () => queries2.length ? c.execute(queries2.shift()) : move(c, reserved);
     }
@@ -31438,8 +31459,13 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
         400
       );
     const target = label || record3.label || record3.name;
-    const enrolled = ctx.connectorEnabled && await db.prepare("SELECT 1 FROM box_connectors WHERE box_id = ?").bind(record3.name).first();
-    if (!enrolled) {
+    const health = ctx.connectorEnabled ? await readConnection(db, record3.name) : null;
+    if (health && health !== "connected")
+      return json(
+        { error: "Settings are read-only until the next connection report." },
+        409
+      );
+    if (!health) {
       await savePlatformLabel(db, record3.name, record3.account, label || null);
       await audit(ctx, record3.account, "box.label", record3.name);
       return json({ label: target, pending: false, platformOnly: true });
@@ -32787,12 +32813,12 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
     if (!(await accountBoxes(ctx, accountId)).some((r) => r.name === boxId))
       throw new HttpError(404, "not found");
     const blockedGroup = blockedPath(boxId);
+    const target = await dir.roleOf(accountId, uid2);
+    if (!target) throw new HttpError(404, "not found");
+    if (!mayBlock(caller, target, uid2 === ctx.identity.uid))
+      throw new HttpError(403, "forbidden");
     if (list22 === "blocked") {
       const on = request.method === "PUT";
-      const target = await dir.roleOf(accountId, uid2);
-      if (!target) throw new HttpError(404, "not found");
-      if (!mayBlock(caller, target, uid2 === ctx.identity.uid))
-        throw new HttpError(403, "forbidden");
       if (on) await dir.setBoxUser(accountId, boxId, uid2, null);
       await dir.setInGroup(accountId, uid2, blockedGroup, on);
       await audit(
@@ -32805,6 +32831,10 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       return json({ box: boxId, uid: uid2, blocked: on, applied: false });
     }
     const level3 = request.method === "PUT" ? await readLevel(request) : null;
+    if (target === "admin" && level3 === "operate" && accountId !== ctx.staffAccount)
+      throw new ConflictError(
+        "Organisation admins inherit computer admin access."
+      );
     if (level3 && await dir.inGroup(accountId, uid2, blockedGroup))
       throw new ConflictError(
         "This person is on the box no-access list. Unblock them first."
@@ -32828,7 +32858,6 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX7}/connector$`);
-var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
     __name(this, "BadRequest");
@@ -32857,15 +32886,16 @@ async function viewer(ctx, accountId, boxId) {
   return role;
 }
 __name(viewer, "viewer");
-async function view2(db, boxId, role, now) {
-  const [wanted, reported] = await Promise.all([
+async function view2(db, boxId, role) {
+  const [wanted, reported, health] = await Promise.all([
     readWanted(db, boxId),
-    readReported(db, boxId)
+    readReported(db, boxId),
+    readConnection(db, boxId)
   ]);
   const version = wanted?.version ?? 0;
   return {
     box: boxId,
-    can_change: allowed(role, "boxes.settings.manage"),
+    can_change: health === "connected" && allowed(role, "boxes.settings.manage"),
     owners: Object.fromEntries(
       Object.keys(FIELDS).map((n) => [n, ownerOf(n)])
     ),
@@ -32877,7 +32907,8 @@ async function view2(db, boxId, role, now) {
       status: reported.status,
       at: reported.reported_at
     } : null,
-    connected: !!reported && now - reported.reported_at < CONNECTED_MS,
+    connected: health === "connected",
+    health: health ?? "unknown",
     pending: version > (reported?.applied_version ?? 0)
   };
 }
@@ -32917,12 +32948,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
     const db = await ctx.data.forAccount(accountId);
     if (request.method === "GET")
       return json(
-        await view2(
-          db,
-          record3.name,
-          await viewer(ctx, accountId, boxId),
-          Date.now()
-        )
+        await view2(db, record3.name, await viewer(ctx, accountId, boxId))
       );
     if (request.method === "PUT") {
       const role = await authorizeBox(
@@ -32933,6 +32959,11 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         "boxes.settings.manage"
       );
       const fields = await change(request);
+      if (await readConnection(db, boxId) !== "connected")
+        return json(
+          { error: "Settings are read-only until the next connection report." },
+          409
+        );
       try {
         await changeWanted(
           db,
@@ -32956,7 +32987,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         "box.settings",
         `${record3.name}/${Object.keys(fields).sort().join(",")}`
       );
-      return json(await view2(db, record3.name, role, Date.now()));
+      return json(await view2(db, record3.name, role));
     }
     return json({ error: "method not allowed" }, 405);
   } catch (e) {
@@ -34846,6 +34877,57 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   );
 }, "handleResizes");
 
+// worker/routes/spend.ts
+async function computerDays(db, account2, range2, now) {
+  const end = new Date(now).toISOString().slice(0, 10);
+  const start2 = range2 === "all" ? "0001-01-01" : new Date(now - (Number(range2) - 1) * 864e5).toISOString().slice(0, 10);
+  const day = "substr(transaction_id, length(transaction_id) - 9, 10)";
+  const rows2 = await db.prepare(
+    "SELECT " + day + " AS day, SUM(cents) AS cents, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM credit_usage WHERE account_id = ? AND kind = ? AND " + day + " BETWEEN ? AND ? GROUP BY " + day + " ORDER BY " + day + " DESC LIMIT 366"
+  ).bind(account2, "claw_day", start2, end).all();
+  const entries = rows2.results.slice(0, 365).map((r) => ({
+    date: r.day,
+    computerCents: Number(r.cents),
+    pending: Number(r.pending) > 0
+  }));
+  if (entries.some(
+    (e) => !Number.isSafeInteger(e.computerCents) || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)
+  ))
+    throw new Error("Invalid computer usage");
+  return {
+    currency: "AUD",
+    days: entries.reverse(),
+    through: end,
+    more: rows2.results.length > 365
+  };
+}
+__name(computerDays, "computerDays");
+var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/spend$/.exec(
+    ctx.url.pathname
+  );
+  if (!m) return null;
+  if (!ctx.dir) throw new HttpError(404, "not found");
+  await authorize(ctx.dir, ctx.identity, m[1], "billing.manage");
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  if (!ctx.data) return json({ error: "Usage unavailable" }, 503);
+  const range2 = ctx.url.searchParams.get("range") ?? "30";
+  if (!["7", "30", "90", "all"].includes(range2))
+    return json({ error: "Invalid range" }, 400);
+  const before = ctx.url.searchParams.get("before");
+  let now = Date.now();
+  if (before !== null) {
+    const cursor = Date.parse(before);
+    if (range2 !== "all" || !/^\d{4}-\d{2}-\d{2}$/.test(before) || !Number.isFinite(cursor) || cursor > now || new Date(cursor).toISOString().slice(0, 10) !== before)
+      return json({ error: "Invalid cursor" }, 400);
+    now = cursor - 1;
+  }
+  return json(
+    await computerDays(await ctx.data.forAccount(m[1]), m[1], range2, now)
+  );
+}, "handleSpend");
+
 // worker/routes/staff-accounts.ts
 var SEARCH = "/api/staff/accounts";
 var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
@@ -35544,6 +35626,13 @@ async function boxesOf(ctx, accountId) {
   return all.filter((b2) => b2.account === accountId).map((b2) => ({ id: b2.name, label: b2.label }));
 }
 __name(boxesOf, "boxesOf");
+async function syncMembers(ctx, id2) {
+  if (!ctx.queue) return;
+  await Promise.all(
+    (await boxesOf(ctx, id2)).map((box5) => queueUsers(ctx, id2, box5.id))
+  );
+}
+__name(syncMembers, "syncMembers");
 async function team(ctx, id2) {
   const dir = ctx.dir;
   const role = await authorize(dir, ctx.identity, id2, "members.read");
@@ -35575,6 +35664,7 @@ async function team(ctx, id2) {
   }
   const invites = await dir.invitations(id2);
   return json({
+    staffRoster: ctx.staffAccount === id2 || void 0,
     role,
     signinRule,
     members: [
@@ -35646,6 +35736,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
         throw new HttpError(400, "unknown role");
       await dir.setRole(id2, m[2], role);
       await audit(ctx, id2, "role.set", `${m[2]} ${role}`);
+      await syncMembers(ctx, id2);
       return json({ ok: true });
     }
     case "DELETE member": {
@@ -35656,6 +35747,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
       await dir.removeMember(id2, m[2]);
       await audit(ctx, id2, "member.remove", m[2]);
+      await syncMembers(ctx, id2);
       return json({ ok: true });
     }
     case "PUT signin": {
@@ -37064,6 +37156,7 @@ var routes = [
   handleStepUp,
   handleAccounts,
   handleCredits,
+  handleSpend,
   handleBilling,
   handleGrants,
   handleAdoptions,

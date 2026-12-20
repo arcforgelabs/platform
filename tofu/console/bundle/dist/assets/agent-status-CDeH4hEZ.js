@@ -1,0 +1,1 @@
+function e(e){let t=e.checks?.[e.checks.length-1];return t?t.state:e.status===`online`?`ok`:e.status===`offline`?`down`:e.status===`off`?`off`:`unknown`}var t={ok:`bg-ok`,unknown:`bg-warn`,down:`bg-destructive`,off:`bg-muted-foreground/40`};export{t as n,e as t};

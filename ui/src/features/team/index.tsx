@@ -1,7 +1,13 @@
 import { useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { ArrowDownUp, Filter, Info, Search } from 'lucide-react'
-import { type TeamMember, type Role, useTeam } from '@/lib/console-api'
+import { ArrowDownUp, Filter, Search } from 'lucide-react'
+import { ApiError } from '@/lib/api'
+import {
+  type Team as TeamData,
+  type TeamMember,
+  type Role,
+  useTeam,
+} from '@/lib/console-api'
 import { initials } from '@/lib/format'
 import { matches } from '@/lib/search'
 import { cn } from '@/lib/utils'
@@ -16,56 +22,66 @@ import { Input } from '@/components/ui/input'
 import { NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { Invite, InviteActions } from './invite'
+import { ManageAccess } from './manage-access'
 
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 const route = getRouteApi('/_authenticated/team')
 const keyOf = (m: TeamMember) => m.uid ?? m.inviteId ?? m.email
 
-// The Team page, as simple as the Blacksmith team list (Samuel, 24 Nov
-// 2026): one card of people with a role chip, a filter, a sort and a
-// search. Agent access, blocks, roles and the sign-in rule stay in the
-// Worker and keep their settings; they come back to the page later.
 export function Team() {
   const { account } = route.useSearch()
+  const navigate = route.useNavigate()
   const query = useTeam(account)
-  const team = query.data
+  const team = query.error ? undefined : query.data
   return (
     <Page
-      title='Team'
+      title='Members'
+      description={team?.account?.name}
       actions={
-        team && team.account?.role !== 'member' && <Invite team={team} />
+        <>
+          {team?.accounts && team.accounts.length > 1 && (
+            <select
+              aria-label='Organisation'
+              className='max-w-40 rounded-md border bg-background px-2 text-sm'
+              value={team.account?.id}
+              onChange={(e) =>
+                void navigate({ search: { account: e.target.value } })
+              }
+            >
+              {team.accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {team &&
+            !team.account?.staffRoster &&
+            team.account?.role !== 'member' && (
+              <Invite key={team.account?.id} team={team} />
+            )}
+        </>
       }
     >
-      <QueryView query={query} what='The team list'>
-        {(data) => (
-          <>
-            <People
-              members={data.members}
-              accountId={data.account?.id}
-              manager={data.account?.role !== 'member'}
-            />
-            <p className='mt-4 flex items-center justify-center gap-2 text-sm text-muted-foreground'>
-              <Info className='size-4 shrink-0' />
-              Owners and Admins invite people. Agent access keeps its settings.
-            </p>
-          </>
-        )}
-      </QueryView>
+      {account &&
+      query.error instanceof ApiError &&
+      query.error.status === 404 ? (
+        <p role='alert'>This organisation is unavailable.</p>
+      ) : (
+        <QueryView query={query} what='The team list'>
+          {(data) => <People key={data.account?.id} team={data} />}
+        </QueryView>
+      )}
     </Page>
   )
 }
 
 type RoleFilter = 'all' | Role
 
-function People({
-  members,
-  accountId,
-  manager,
-}: {
-  members: TeamMember[]
-  accountId?: string
-  manager: boolean
-}) {
+function People({ team }: { team: TeamData }) {
+  const { members, account, me } = team
+  const accountId = account?.id
+  const manager = account?.role === 'owner' || account?.role === 'admin'
   const [search, setSearch] = useState('')
   const [role, setRole] = useState<RoleFilter>('all')
   const [desc, setDesc] = useState(false)
@@ -137,59 +153,97 @@ function People({
           <NoMatch search={search} />
         </div>
       ) : (
-        <ul>
-          {shown.map((m) => {
-            const invite = manager && !!m.inviteId && !!accountId
-            const open = openRow === keyOf(m)
-            const row = (
-              <>
-                <span className='flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold'>
-                  {initials(m.name)}
-                </span>
-                <span className='truncate text-sm font-medium text-strong'>
-                  {m.name}
-                </span>
-                {m.role !== 'member' && (
-                  <span className='rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'>
-                    {roleLabel[m.role]}
+        <>
+          {manager && (
+            <div className='hidden items-center gap-3 border-b px-4 py-3 text-xs text-muted-foreground sm:flex'>
+              <span className='flex-1'>Member</span>
+              <span className='w-20'>Role</span>
+              <span className='w-[32%]'>Computer access</span>
+              <span className='w-20' />
+            </div>
+          )}
+          <ul>
+            {shown.map((m) => {
+              const invite = manager && !!m.inviteId && !!accountId
+              const open = openRow === keyOf(m)
+              const editable =
+                manager &&
+                !m.invited &&
+                m.uid &&
+                me &&
+                m.uid !== me &&
+                m.role !== 'owner' &&
+                (account.role === 'owner' || m.role === 'member')
+              const computers = team.claws.filter(
+                (c) => m.claws.includes(c.name) && !m.blocked?.includes(c.name)
+              )
+              const row = (
+                <>
+                  <span className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold'>
+                    {initials(m.name)}
                   </span>
-                )}
-                {m.invited && (
-                  <span className='rounded-md border px-1.5 py-0.5 text-[11px] text-muted-foreground'>
-                    Invited
+                  <span className='min-w-0 flex-1'>
+                    <span className='block truncate text-sm font-medium text-strong'>
+                      {m.name}
+                    </span>
+                    {m.email && m.email !== m.name && (
+                      <span className='block truncate text-xs text-muted-foreground'>
+                        {m.email}
+                      </span>
+                    )}
                   </span>
-                )}
-              </>
-            )
-            return (
-              <li key={keyOf(m)} className='border-b last:border-b-0'>
-                {invite ? (
-                  <button
-                    type='button'
-                    aria-expanded={open}
-                    onClick={() => setOpenRow(open ? null : keyOf(m))}
-                    className='flex min-h-12 w-full items-center gap-3 px-4 text-start hover:bg-accent/40'
-                  >
-                    {row}
-                  </button>
-                ) : (
-                  <div className='flex min-h-12 items-center gap-3 px-4'>
-                    {row}
-                  </div>
-                )}
-                {invite && open && (
-                  <div className='px-4 ps-13 pb-4'>
-                    <InviteActions
-                      accountId={accountId}
-                      inviteId={m.inviteId!}
-                      email={m.email}
-                    />
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+                  <span className='text-sm sm:w-20'>
+                    {m.invited ? 'Invited' : roleLabel[m.role]}
+                  </span>
+                  {manager && (
+                    <span className='hidden w-[32%] truncate text-sm text-muted-foreground sm:block'>
+                      {!m.invited &&
+                        (computers.map((c) => c.label).join(', ') ||
+                          'No assignments')}
+                    </span>
+                  )}
+                  {manager && !editable && (
+                    <span className='hidden w-20 sm:block' />
+                  )}
+                </>
+              )
+              return (
+                <li key={keyOf(m)} className='border-b last:border-b-0'>
+                  {invite ? (
+                    <button
+                      type='button'
+                      aria-expanded={open}
+                      onClick={() => setOpenRow(open ? null : keyOf(m))}
+                      className='flex min-h-16 w-full items-center gap-3 px-4 text-start hover:bg-accent/40'
+                    >
+                      {row}
+                    </button>
+                  ) : (
+                    <div className='flex min-h-16 items-center gap-3 px-4'>
+                      {row}
+                      {editable && m.uid && (
+                        <ManageAccess
+                          account={account}
+                          member={m}
+                          uid={m.uid}
+                        />
+                      )}
+                    </div>
+                  )}
+                  {invite && open && (
+                    <div className='px-4 ps-13 pb-4'>
+                      <InviteActions
+                        accountId={accountId}
+                        inviteId={m.inviteId!}
+                        email={m.email}
+                      />
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
     </div>
   )

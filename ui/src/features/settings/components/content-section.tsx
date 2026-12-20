@@ -1,24 +1,28 @@
-// A settings page: its name, then its rows. No subtitle (Samuel, 24 Nov
-// 2026): the rows say what each setting does.
+// Shared settings title and optional account summary.
 export function ContentSection({
   title,
+  description,
   tag,
   children,
 }: {
   title: string
+  description?: string
   // A small chip beside the title, such as Coming soon.
   tag?: React.ReactNode
   children: React.ReactNode
 }) {
   return (
     <div className='flex min-w-0 flex-1 flex-col'>
-      <div className='mb-4 flex items-center gap-2'>
-        <h1 className='text-xl font-normal tracking-tight text-strong'>
+      <div className='flex items-center gap-2'>
+        <h1 className='text-2xl font-semibold tracking-tight text-strong'>
           {title}
         </h1>
         {tag}
       </div>
-      <div className='space-y-4 pb-12'>{children}</div>
+      {description && (
+        <p className='mt-1 text-sm text-muted-foreground'>{description}</p>
+      )}
+      <div className='mt-7 space-y-4 pb-12'>{children}</div>
     </div>
   )
 }

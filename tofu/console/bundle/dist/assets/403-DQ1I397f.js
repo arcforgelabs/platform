@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-DW68O-aH.js";var t=e;export{t as component};

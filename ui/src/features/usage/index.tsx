@@ -25,43 +25,19 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
-
-// Before usage is connected: the same layout for this month, with zeros
-// (Samuel, 25 Nov 2026: the layout is always there, never a Coming soon
-// card).
-function notConnected(now = new Date()): UsageData {
-  const y = now.getFullYear()
-  const m = now.getMonth()
-  const iso = (d: number) =>
-    `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-  const last = new Date(y, m + 1, 0).getDate()
-  return {
-    currency: 'AUD',
-    periodStart: iso(1),
-    periodEnd: iso(last),
-    included: { used: 0, limit: 0 },
-    ownSubscription: { connected: false, claws: [] },
-    daily: Array.from({ length: last }, (_, i) => ({
-      date: iso(i + 1),
-      cost: 0,
-    })),
-    byPerson: [],
-    byClaw: [],
-    byModel: [],
-  }
-}
+import { RecordedSpend } from './recorded-spend'
 
 export function Usage() {
   const query = useUsage()
   const missing = query.error instanceof ApiError && query.error.status === 404
-  const d = missing ? notConnected() : query.data
+  const d = query.data
   return (
     <Page
       title='Usage'
       description={d && `${day(d.periodStart)} – ${day(d.periodEnd)}`}
     >
-      {missing && d ? (
-        <UsageView usage={d} />
+      {missing ? (
+        <RecordedSpend />
       ) : (
         <QueryView query={query} what='Usage'>
           {(usage) => <UsageView usage={usage} />}

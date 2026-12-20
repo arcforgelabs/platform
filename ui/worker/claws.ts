@@ -33,6 +33,7 @@ export type Claw = {
   name: string
   label: string
   url: string
+  connection?: 'connected' | 'unknown' | 'stale'
   nameUpdate?: { target: string; state: 'pending' | 'failed' }
   // The box's account, for a ticket about it; none for a legacy box.
   account?: string

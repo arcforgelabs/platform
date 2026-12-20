@@ -128,7 +128,7 @@ describe('SearchProvider and CommandMenu', () => {
     await openCommandPalette(screen)
 
     await userEvent.click(
-      getByRole('option', { name: 'Settings Billing', exact: true })
+      getByRole('option', { name: 'Usage & Billing Billing', exact: true })
     )
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/billing' })

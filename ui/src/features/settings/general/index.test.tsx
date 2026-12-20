@@ -43,6 +43,29 @@ describe('General settings', () => {
     )
   })
 
+  it('keeps organisation roles and rename permissions separate', async () => {
+    const s = await renderRoute('/settings/general', {
+      'me-account': account,
+      me: {
+        ...me('member'),
+        accounts: [
+          ...me('member').accounts,
+          { id: 'c7k2mn', name: 'Another team', role: 'admin' },
+        ],
+      },
+    })
+    await expect.element(s.getByText('Organisation ID c7k2mq')).toBeVisible()
+    await expect.element(s.getByText('Organisation ID c7k2mn')).toBeVisible()
+    await expect.element(s.getByText('admin', { exact: true })).toBeVisible()
+    await expect
+      .element(s.getByRole('combobox', { name: 'Theme' }))
+      .toBeVisible()
+    await s.getByRole('button', { name: 'Rename' }).click()
+    await expect
+      .element(s.getByLabelText('Organisation name'))
+      .toHaveValue('Another team')
+  })
+
   it('shows a User the name with no Rename', async () => {
     const s = await renderRoute('/settings/general', {
       'me-account': account,

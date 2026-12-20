@@ -87,10 +87,13 @@ describe('Security page', () => {
     await expect
       .element(s.getByRole('link', { name: 'Set up', exact: true }))
       .toHaveAttribute('href', '/api/me/account/action?add=recovery-codes')
+    await expect.element(s.getByText('This device')).not.toBeVisible()
+    await s.getByText('Active sessions', { exact: true }).click()
     await expect.element(s.getByText('This device')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Sign out' }))
       .toBeVisible()
+    await s.getByText('Sign-in providers').click()
     await expect
       .element(s.getByRole('button', { name: 'Unlink' }))
       .toBeVisible()

@@ -64,12 +64,19 @@ beforeAll(async () => {
 afterAll(async () => {
   await mf?.dispose()
 })
+let start: number
 beforeEach(async () => {
+  start = Date.now() - 60000
   await db.batch([
     db.prepare('DELETE FROM account_audit'),
     db.prepare('DELETE FROM agent_appearance'),
     db.prepare('DELETE FROM box_wanted_state'),
     db.prepare('DELETE FROM box_reported_state'),
+    db
+      .prepare(
+        `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at) VALUES ('cqrs00',0,'{}','{}','{"openclaw":"1","connector":"1"}',?)`
+      )
+      .bind(Date.now() - 120000),
     db.prepare('DELETE FROM box_connectors'),
     db.prepare(
       "INSERT INTO box_connectors (client_id, box_id, created_at) VALUES ('quarry.access', 'cqrs00', 1)"
@@ -192,6 +199,14 @@ const wanted = async () =>
   (await readWanted(d1Data(db).system(), 'cqrs00'))?.fields ?? {}
 
 describe('PUT /api/claws/:box/label', () => {
+  it('rejects an enrolled rename without a current sample', async () => {
+    await db.prepare('DELETE FROM box_reported_state').run()
+    expect(
+      (await put(OWNER, { label: 'Test' }, 'cqrs00', 'label')).status
+    ).toBe(409)
+    expect(await readWanted(d1Data(db).system(), 'cqrs00')).toBeNull()
+  })
+
   it('lets an Owner rename the agent, as written, and logs it', async () => {
     const res = await put(
       OWNER,
@@ -242,7 +257,7 @@ describe('PUT /api/claws/:box/label', () => {
       results: { 'agent.name': 'applied' },
       status: { openclaw: '2026.12.1', connector: '0.2.0' },
     } as const
-    await keepReport(data, 'cqrs00', report, 1)
+    await keepReport(data, 'cqrs00', report, start + 1)
     expect(await show()).toEqual({ label: 'Clawdia' })
     await keepReport(
       data,
@@ -252,11 +267,11 @@ describe('PUT /api/claws/:box/label', () => {
         fields: { 'agent.name': 'Barnacle' },
         results: { 'agent.name': 'kept' },
       },
-      2
+      start + 2
     )
     expect(await show()).toEqual({ label: 'Barnacle' })
     expect(await wanted()).toEqual({ 'agent.name': 'Barnacle' })
-    await keepReport(data, 'cqrs00', report, 3)
+    await keepReport(data, 'cqrs00', report, start + 3)
     expect(await show()).toEqual({ label: 'Barnacle' })
 
     const account = await handleApi(
@@ -285,7 +300,7 @@ describe('PUT /api/claws/:box/label', () => {
         fields: { 'agent.name': 'Barnacle' },
         results: { 'agent.name': 'kept' },
       },
-      4
+      start + 4
     )
     expect(await wanted()).toEqual({ 'agent.name': 'Tidepool' })
   })
@@ -302,7 +317,7 @@ describe('PUT /api/claws/:box/label', () => {
         results: {},
         status: { openclaw: '2026.12.1', connector: '0.2.0' },
       },
-      1
+      start + 1
     )
     const res = await put(OWNER, { label: 'Barnacle' }, 'cqrs00', 'label')
     expect(await res.json()).toEqual({ label: 'Barnacle', pending: true })
@@ -343,7 +358,7 @@ describe('PUT /api/claws/:box/label', () => {
       results: {},
       status: { openclaw: '2026.12.1', connector: '0.2.0' },
     } as const
-    await keepReport(data, 'cqrs00', observed, 1)
+    await keepReport(data, 'cqrs00', observed, start + 1)
     await put(OWNER, { label: 'Clawdia' }, 'cqrs00', 'label')
     await put(OWNER, { label: 'Barnacle' }, 'cqrs00', 'label')
     await keepReport(
@@ -355,7 +370,7 @@ describe('PUT /api/claws/:box/label', () => {
         fields: { 'agent.name': 'Clawdia' },
         results: { 'agent.name': 'applied' },
       },
-      2
+      start + 2
     )
     expect(
       (await readAgentNames(data, ['cqrs00'], true)).get('cqrs00')
@@ -368,18 +383,18 @@ describe('PUT /api/claws/:box/label', () => {
       applied_version: 1,
       fields: { 'agent.name': 'Reef' },
       results: { 'agent.name': 'kept' },
-      status: { ...observed.status, observed_at: 4 },
+      status: { ...observed.status, observed_at: start + 4 },
     } as const
-    await keepReport(data, 'cqrs00', reef, 5)
+    await keepReport(data, 'cqrs00', reef, start + 5)
     await keepReport(
       data,
       'cqrs00',
       {
         ...reef,
         fields: { 'agent.name': 'Clawdia' },
-        status: { ...reef.status, observed_at: 3 },
+        status: { ...reef.status, observed_at: start + 3 },
       },
-      6
+      start + 6
     )
     expect(
       (await readAgentNames(data, ['cqrs00'], true)).get('cqrs00')

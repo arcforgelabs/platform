@@ -76,6 +76,7 @@ import { handleMeAccount } from './routes/me-account'
 import { handleReef, runnerReef } from './routes/reef-rpc'
 import { FRESH_PREFIX, freshSignIn, handleRemovals } from './routes/removals'
 import { handleResizes } from './routes/resizes'
+import { handleSpend } from './routes/spend'
 import { handleStaffAccounts } from './routes/staff-accounts'
 import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
@@ -183,6 +184,7 @@ const routes: Route[] = [
   handleStepUp,
   handleAccounts,
   handleCredits,
+  handleSpend,
   handleBilling,
   handleGrants,
   handleAdoptions,

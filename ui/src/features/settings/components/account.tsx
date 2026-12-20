@@ -55,14 +55,16 @@ export function Row({
   children?: React.ReactNode
 }) {
   return (
-    <div className='flex min-h-14 items-center justify-between gap-4 py-3'>
-      <div className='min-w-0'>
-        <p className='truncate text-sm font-medium'>{title}</p>
+    <div className='flex min-h-16 flex-wrap items-center justify-between gap-3 py-3 text-sm'>
+      <div className='min-w-0 flex-1 basis-40 wrap-anywhere'>
+        <p className='text-sm font-medium text-strong'>{title}</p>
         {detail && (
-          <p className='truncate text-xs text-muted-foreground'>{detail}</p>
+          <p className='mt-1 text-[13px] text-muted-foreground'>{detail}</p>
         )}
       </div>
-      <div className='flex shrink-0 gap-2'>{children}</div>
+      <div className='ms-auto flex flex-wrap items-center gap-2'>
+        {children}
+      </div>
     </div>
   )
 }
@@ -89,16 +91,18 @@ export function Part({
   children,
 }: {
   title: string
-  desc: string
+  desc?: string
   children: React.ReactNode
 }) {
   return (
     <section>
-      <div className='px-5 pt-4 pb-1'>
-        <h2 className='text-sm font-medium text-strong'>{title}</h2>
-        <p className='text-sm text-muted-foreground'>{desc}</p>
+      <div className='border-b pb-3'>
+        <h2 className='font-semibold tracking-tight text-strong'>{title}</h2>
+        {desc && (
+          <p className='mt-1 text-[13px] text-muted-foreground'>{desc}</p>
+        )}
       </div>
-      <div className='divide-y px-5'>{children}</div>
+      <div className='divide-y'>{children}</div>
     </section>
   )
 }
@@ -107,11 +111,13 @@ export function Part({
 // what to do when it cannot be read.
 export function AccountPage({
   title,
+  description,
   done,
   clearDone,
   children,
 }: {
   title: string
+  description: string
   done?: Done
   clearDone: () => void
   children: (a: MeAccount) => React.ReactNode
@@ -128,8 +134,8 @@ export function AccountPage({
   }, [done, clearDone])
 
   return (
-    <ContentSection title={title}>
-      {data ? (
+    <ContentSection title={title} description={description}>
+      {data && !isError ? (
         children(data)
       ) : signIn ? (
         <div className='space-y-3'>
