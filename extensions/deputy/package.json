@@ -19,11 +19,11 @@
     "openclaw": ">=2026.9.3"
   },
   "dependencies": {
-    "typebox": "^1.4.6"
+    "typebox": "^1.4.9"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   },
   "openclaw": {
     "extensions": [

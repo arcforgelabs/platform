@@ -10,7 +10,7 @@
     "openclaw": ">=2026.9.3"
   },
   "dependencies": {
-    "typebox": "^1.3.17"
+    "typebox": "^1.4.9"
   },
   "openclaw": {
     "extensions": [
