@@ -19,11 +19,16 @@
 // Each staff change is also written to the customer's audit list.
 import { audit } from '../audit'
 import { authorize, blockedFrom, blockedPath, HttpError } from '../authz'
-import { ChatwootApiError } from '../chatwoot-api'
+import {
+  ChatwootApiError,
+  readLinkedChatwootConversation,
+  platformContactIdentifier,
+} from '../chatwoot-api'
 import { claimChatwootTicket, issueChatwootClaim } from '../chatwoot-claims'
 import { listChatwootRecovery, retryChatwootSend } from '../chatwoot-recovery'
 import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
+import { invitation } from '../reef-chat'
 import { authorizeStaff } from '../staff'
 import {
   BODY_MAX,
@@ -440,4 +445,88 @@ async function staffRoute(
   await setState(db, ticket.id, state, undefined, ctx.syncStatusInChatwoot)
   await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id)
   return json({ ok: true })
+}
+
+// A stock Chatwoot saved reply is a hint. Only the authenticated customer PUT can grant.
+export async function checkChatRequest(
+  db: ConsoleDb,
+  ctx: RouteContext,
+  id: unknown,
+  previousEnd: number
+) {
+  const desk = ctx.chatwootClaims?.()
+  if (
+    !desk?.provision ||
+    typeof id !== 'number' ||
+    !Number.isSafeInteger(id) ||
+    id < 1
+  )
+    return false
+  const readRequest = () =>
+    db
+      .prepare(
+        `SELECT m.ticket_id,m.chatwoot_message_id,m.body,m.at,m.author_uid
+ FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
+ WHERE m.id=? AND m.author_kind='staff' AND m.chatwoot_message_id IS NOT NULL
+ AND t.account_id='cw42km' AND t.box_id='cw42km' AND t.source='console' AND t.origin_box IS NULL
+ AND t.state<>'closed' AND t.opened_by=?
+ AND NOT EXISTS (SELECT 1 FROM support_messages n WHERE n.ticket_id=m.ticket_id AND (n.at,n.id)>(m.at,m.id))`
+      )
+      .bind(id, ctx.identity.uid)
+      .first<{
+        ticket_id: string
+        chatwoot_message_id: number
+        body: string
+        at: number
+        author_uid: string
+      }>()
+  const row = await readRequest()
+  if (
+    !row ||
+    row.author_uid !== `chatwoot:${desk.accountId}:${desk.provision.inboxId}` ||
+    row.at <= previousEnd
+  )
+    return false
+  const match = invitation.exec(row.body)
+  if (!match || row.at > Date.now() || row.at + 900000 <= Date.now())
+    return false
+  const ref = {
+    accountId: desk.accountId,
+    inboxId: desk.provision.inboxId,
+    conversationId: Number(match[2]),
+  }
+  // Link records belong to the bridge. Narrow the lookup to the already
+  // authorized ticket and contact. Never expose a system row to the caller.
+  const readLink = () =>
+    ctx.data
+      ?.system()
+      .prepare(
+        `SELECT contact_id FROM support_chatwoot_links
+  WHERE ticket_id=? AND account_id=? AND inbox_id=? AND conversation_id=? AND destination_blocked=0`
+      )
+      .bind(row.ticket_id, ref.accountId, ref.inboxId, ref.conversationId)
+      .first<{ contact_id: number }>()
+  const link = await readLink()
+  if (!link) return false
+  const page = await readLinkedChatwootConversation(desk.reader, {
+    ...ref,
+    contactId: link.contact_id,
+    expectedIdentifier: await platformContactIdentifier(
+      'cw42km',
+      ctx.identity.uid!
+    ),
+  })
+  if (page.state === 'closed' || page.channel !== 'Channel::Api') return false
+  const msg = page.messages.find((m) => m.id === row.chatwoot_message_id)
+  return (
+    !!msg &&
+    msg.staffName === match[1] &&
+    (await readLink())?.contact_id === link.contact_id &&
+    JSON.stringify(await readRequest()) === JSON.stringify(row) &&
+    msg.direction === 'outgoing' &&
+    msg.text === row.body &&
+    Math.round(msg.createdAt * 1000) === row.at &&
+    !page.messages.some((m) => m.id > msg.id) &&
+    row.at + 900000 > Date.now()
+  )
 }

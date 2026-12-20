@@ -25,7 +25,12 @@ export function SupportChat() {
   useEffect(() => {
     if (!chat || document.getElementById('support-chat-sdk')) return
     const w = window as ChatwootWindow
-    w.chatwootSettings = { position: 'right', launcherTitle: 'Support' }
+    w.chatwootSettings = {
+      position: 'right',
+      launcherTitle: 'Arc Forge support',
+      darkMode: 'auto',
+      type: 'expanded_bubble',
+    }
     const ready = () =>
       w.$chatwoot?.setUser(chat.identifier, {
         name,

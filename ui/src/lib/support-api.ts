@@ -39,6 +39,7 @@ export function requestChannelLabel(
 }
 
 type TicketMessage = {
+  chatRequest?: true
   id: number
   author: string
   kind: 'customer' | 'staff' | 'agent'
@@ -99,6 +100,7 @@ export function useTicket(
   return useInfiniteQuery({
     queryKey: ['ticket', id, account, staff],
     enabled: !!id && !demo,
+    refetchInterval: account === 'cw42km' && !staff ? 15000 : false,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => {
       const query = pageParam ? `?before=${encodeURIComponent(pageParam)}` : ''

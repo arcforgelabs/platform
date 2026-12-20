@@ -7,6 +7,7 @@
 // waiting unless the staff person picks another state.
 import { HttpError } from './authz'
 import type { ConsoleDb } from './db'
+import { invitation } from './reef-chat'
 
 export type TicketState = 'open' | 'waiting' | 'closed'
 export type AuthorKind = 'customer' | 'staff' | 'agent'
@@ -29,6 +30,7 @@ export type Ticket = {
 }
 
 export type TicketMessage = {
+  chatRequest?: true
   id: number
   author: string
   kind: AuthorKind
@@ -352,6 +354,12 @@ export async function ticketMessagePage(
         body: m.body,
         at: new Date(m.at).toISOString(),
       }
+      if (
+        m.author_kind === 'staff' &&
+        /^chatwoot:[1-9]\d*:[1-9]\d*$/.test(m.author_uid) &&
+        invitation.test(m.body)
+      )
+        message.chatRequest = true
       // Connector writes stamp the authenticated sender on each message.
       // The ticket's affected box and original sender can both differ.
       const origin = AGENT_ORIGIN.exec(m.author_uid)?.[1]

@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { QueryView } from '@/components/page'
+import { ReefRpc } from '@/components/reef-rpc'
 
 // What each state means to the reader: a customer, or Arc Forge staff.
 const customerLabel: Record<TicketState, string> = {
@@ -112,6 +113,7 @@ function TicketBody({
   staff: boolean
 }) {
   const thread = useTicket(ref, staff)
+  const decision = useTicketAction(ref, staff)
   const unavailable =
     thread.error instanceof ApiError && [403, 404].includes(thread.error.status)
   const ticket = unavailable ? undefined : thread.data?.ticket
@@ -143,73 +145,113 @@ function TicketBody({
             }
             what='This ticket'
           >
-            {({ ticket: live, messages }) => (
-              <>
-                <StateBadge state={live.state} staff={staff} />
-                {thread.hasNextPage && (
-                  <div>
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      disabled={thread.isFetchingNextPage}
-                      onClick={() => void thread.fetchNextPage()}
-                    >
-                      {thread.isFetchingNextPage
-                        ? 'Loading…'
-                        : 'Show earlier messages'}
-                    </Button>
-                    {thread.isFetchNextPageError && (
-                      <p role='alert' className='mt-2 text-sm text-destructive'>
-                        Earlier messages are temporarily unavailable.
-                      </p>
-                    )}
-                  </div>
-                )}
-                <ol className='space-y-3'>
-                  {messages.map((m) => (
-                    <li
-                      key={m.id}
-                      className={cn(
-                        'rounded-lg border p-3 text-sm',
-                        m.kind === 'staff' && 'bg-muted'
+            {({ ticket: live, messages }) => {
+              const request = [...messages].reverse().find((m) => m.chatRequest)
+              const reply = request && messages[messages.indexOf(request) + 1]
+              return (
+                <>
+                  <StateBadge state={live.state} staff={staff} />
+                  {thread.hasNextPage && (
+                    <div>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        disabled={thread.isFetchingNextPage}
+                        onClick={() => void thread.fetchNextPage()}
+                      >
+                        {thread.isFetchingNextPage
+                          ? 'Loading…'
+                          : 'Show earlier messages'}
+                      </Button>
+                      {thread.isFetchNextPageError && (
+                        <p
+                          role='alert'
+                          className='mt-2 text-sm text-destructive'
+                        >
+                          Earlier messages are temporarily unavailable.
+                        </p>
                       )}
-                    >
-                      <div className='mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground'>
-                        {m.kind === 'agent' &&
-                          (m.sessionLink ? (
-                            <Badge asChild variant='outline'>
-                              <a
-                                href={m.sessionLink}
-                                target='_blank'
-                                rel='noreferrer'
-                                aria-label='Open the original OpenClaw session in a new tab'
-                              >
+                    </div>
+                  )}
+                  <ol className='space-y-3'>
+                    {messages.map((m) => (
+                      <li
+                        key={m.id}
+                        className={cn(
+                          'rounded-lg border p-3 text-sm',
+                          m.kind === 'staff' && 'bg-muted'
+                        )}
+                      >
+                        <div className='mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground'>
+                          {m.kind === 'agent' &&
+                            (m.sessionLink ? (
+                              <Badge asChild variant='outline'>
+                                <a
+                                  href={m.sessionLink}
+                                  target='_blank'
+                                  rel='noreferrer'
+                                  aria-label='Open the original OpenClaw session in a new tab'
+                                >
+                                  <Bot aria-hidden='true' />
+                                  Sent by OpenClaw
+                                </a>
+                              </Badge>
+                            ) : (
+                              <Badge variant='outline'>
                                 <Bot aria-hidden='true' />
                                 Sent by OpenClaw
-                              </a>
-                            </Badge>
-                          ) : (
-                            <Badge variant='outline'>
-                              <Bot aria-hidden='true' />
-                              Sent by OpenClaw
-                            </Badge>
-                          ))}
-                        <span>
-                          {m.kind === 'staff'
-                            ? `Arc Forge support · ${m.author}`
-                            : m.author}
-                          {m.originBox && ` · Box ${m.originBox}`} ·{' '}
-                          {since(m.at)}
-                        </span>
-                      </div>
-                      <p className='whitespace-pre-wrap'>{m.body}</p>
-                    </li>
-                  ))}
-                </ol>
-                <ReplyForm ticket={live} staff={staff} />
-              </>
-            )}
+                              </Badge>
+                            ))}
+                          <span>
+                            {m.kind === 'staff'
+                              ? `Arc Forge support · ${m.author}`
+                              : m.author}
+                            {m.originBox && ` · Box ${m.originBox}`} ·{' '}
+                            {since(m.at)}
+                          </span>
+                        </div>
+                        <p className='whitespace-pre-wrap'>{m.body}</p>
+                      </li>
+                    ))}
+                  </ol>
+                  {!staff &&
+                    live.account === 'cw42km' &&
+                    live.box === 'cw42km' &&
+                    live.source === 'console' &&
+                    request && (
+                      <>
+                        <ReefRpc
+                          key={request.id}
+                          invite={{
+                            id: request.id,
+                            superseded:
+                              live.state === 'closed' ||
+                              messages[messages.length - 1]?.id !== request.id,
+                            at: request.at,
+                            declinedAt:
+                              reply?.kind === 'customer' &&
+                              reply.body === 'I decline this channel check.'
+                                ? reply.at
+                                : undefined,
+                            busy: decision.isPending,
+                            decline: () =>
+                              decision.mutate({
+                                body: 'I decline this channel check.',
+                              }),
+                          }}
+                        />
+                        {decision.isError && (
+                          <p role='alert'>
+                            Could not confirm your reply. Refresh this chat.
+                          </p>
+                        )}
+                      </>
+                    )}
+                  <ReplyForm ticket={live} staff={staff} />
+                </>
+              )
+            }}
           </QueryView>
         )}
       </div>

@@ -1,0 +1,1 @@
+import{g as e}from"./index-BIj1pywy.js";var t=e;export{t as component};

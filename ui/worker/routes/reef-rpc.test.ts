@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { vi, afterEach, beforeEach, expect, it } from 'vitest'
+import { platformContactIdentifier } from '../chatwoot-api'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory } from '../keycloak'
 import { migratedD1 } from '../pg/d1-migrated'
@@ -151,3 +152,142 @@ it.each(['staff/support', 'owners'])(
     })
   }
 )
+
+it('accepts the current linked Chatwoot request only on a customer click', async () => {
+  const at = Math.floor(Date.now() / 1000) - 5
+  const body =
+    'Pat asks to check channel connections on cw42km for 15 minutes to find missed replies. No messages or SSH access. Chat #19'
+  const e = {
+    ...env(),
+    CHATWOOT_BRIDGE_ACCOUNT_ID: '3',
+    CHATWOOT_BRIDGE_INBOX_IDS: '7',
+    CHATWOOT_BRIDGE_PLATFORM_INBOX_ID: '7',
+    CHATWOOT_BRIDGE_URL: 'https://desk.example',
+    CHATWOOT_BRIDGE_API_TOKEN: 'fixture',
+    CHATWOOT_WEBHOOK_SECRET: 'fixture',
+    CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY: 'fixture',
+  }
+  const db = store.d1
+  await db
+    .prepare(
+      "INSERT INTO support_tickets(id,account_id,box_id,title,opened_by,opened_name,source,created_at,updated_at) VALUES('s111111111','cw42km','cw42km','Help',?,'Owner','console',?,?)"
+    )
+    .bind(owner, at * 1000, at * 1000)
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO support_chatwoot_links(ticket_id,account_id,inbox_id,conversation_id,contact_id) VALUES('s111111111',3,7,19,23)"
+    )
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO support_messages(id,ticket_id,author_uid,author_name,author_kind,body,at,chatwoot_message_id) VALUES(4,'s111111111','chatwoot:3:7','Support','staff',?,?,75)"
+    )
+    .bind(body, at * 1000)
+    .run()
+  const identifier = await platformContactIdentifier('cw42km', owner)
+  let verified = false
+  let forwarded = true
+  let sender = 'Other'
+  let closeOnRead = false
+  let resolved = false
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const path = new URL(url).pathname
+    if (path.endsWith('/inboxes/7'))
+      return Response.json({
+        id: 7,
+        channel_type: 'Channel::Api',
+        hmac_mandatory: true,
+      })
+    if (path.endsWith('/conversations/19'))
+      return Response.json({
+        id: 19,
+        account_id: 3,
+        inbox_id: 7,
+        updated_at: at,
+        status: resolved ? 'resolved' : 'open',
+        meta: {
+          sender: { id: 23, identifier },
+          channel: 'Channel::Api',
+          hmac_verified: verified,
+        },
+      })
+    if (
+      path.endsWith('/conversations/19/messages') &&
+      new URL(url).searchParams.has('before')
+    )
+      return Response.json({ payload: [] })
+    if (path.endsWith('/conversations/19/messages')) resolved = closeOnRead
+    if (path.endsWith('/conversations/19/messages'))
+      return Response.json({
+        payload: [
+          {
+            id: 75,
+            sender: { type: 'user', id: 12, name: sender },
+            conversation_id: 19,
+            inbox_id: 7,
+            account_id: 3,
+            content_type: 'text',
+            content: body,
+            private: false,
+            created_at: at,
+            message_type: 1,
+            content_attributes: forwarded ? { forwarded_message_id: 9 } : {},
+          },
+        ],
+      })
+    throw new Error('unexpected request')
+  })
+  try {
+    const open = (version: string | null = null) =>
+      api(owner, customer, 'PUT', { version, chatMessage: 4 }, e)
+    expect((await open()).status).toBe(409)
+    verified = true
+    expect((await open()).status).toBe(409)
+    forwarded = false
+    expect((await open()).status).toBe(409)
+    sender = 'Pat'
+    closeOnRead = true
+    expect((await open()).status).toBe(409)
+    closeOnRead = false
+    resolved = false
+    await db.prepare("UPDATE support_tickets SET state='closed'").run()
+    expect((await open()).status).toBe(409)
+    await db.prepare("UPDATE support_tickets SET state='open'").run()
+    await db
+      .prepare('UPDATE support_chatwoot_links SET destination_blocked=1')
+      .run()
+    expect((await open()).status).toBe(409)
+    await db
+      .prepare('UPDATE support_chatwoot_links SET destination_blocked=0')
+      .run()
+    await db
+      .prepare('UPDATE support_messages SET at=?')
+      .bind((at - 1000) * 1000)
+      .run()
+    expect((await open()).status).toBe(409)
+    await db
+      .prepare('UPDATE support_messages SET at=?')
+      .bind(at * 1000)
+      .run()
+    expect(
+      (
+        await (
+          await api(owner, customer)
+        ).json<{ version: string; until: number | null }>()
+      ).until
+    ).toBeNull()
+    expect((await open()).status).toBe(200)
+    const { version } = await (
+      await api(owner, customer)
+    ).json<{ version: string; until: number | null }>()
+    expect((await open(version)).status).toBe(409)
+    expect((await api(owner, customer, 'DELETE', { version })).ok).toBe(true)
+    const closed = await (
+      await api(owner, customer)
+    ).json<{ version: string; until: number | null }>()
+    expect((await open(closed.version)).status).toBe(409)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+}, 30000)
