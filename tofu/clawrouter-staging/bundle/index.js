@@ -9576,32 +9576,11 @@ function seconds(now) {
   requireVertex(Number.isSafeInteger(now) && now >= 0 && now <= Number.MAX_SAFE_INTEGER - 3600, "time");
   return now;
 }
-function base64url(bytes4) {
-  let binary = "";
-  for (const byte of bytes4) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+async function importVertexServiceAccountKey(_pem) {
+  throw new Error("staging_direct_vertex_disabled");
 }
-async function importVertexServiceAccountKey(pem) {
-  requireVertex(pem.length <= 16384 && /^-----BEGIN PRIVATE KEY-----\s+[A-Za-z0-9+/=\r\n]+\s+-----END PRIVATE KEY-----\s*$/.test(pem), "private_key");
-  try {
-    const encoded = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
-    const bytes4 = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
-    return await crypto.subtle.importKey("pkcs8", bytes4, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  } catch {
-    throw new Error("invalid_vertex_private_key");
-  }
-}
-async function createVertexAssertion(clientEmail, privateKey, now, keyId) {
-  seconds(now);
-  requireVertex(/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.gserviceaccount\.com$/.test(clientEmail) && clientEmail.length <= 254, "service_account");
-  requireVertex(keyId === void 0 || /^[a-zA-Z0-9_-]{1,128}$/.test(keyId), "key_id");
-  const algorithm = record(privateKey.algorithm), hash = record(algorithm?.hash);
-  requireVertex(privateKey.type === "private" && algorithm?.name === "RSASSA-PKCS1-v1_5" && hash?.name === "SHA-256" && typeof algorithm.modulusLength === "number" && algorithm.modulusLength >= 2048 && privateKey.usages.includes("sign"), "signing_key");
-  const header = base64url(encoder2.encode(JSON.stringify({ alg: "RS256", typ: "JWT", ...keyId ? { kid: keyId } : {} })));
-  const claims = base64url(encoder2.encode(JSON.stringify({ iss: clientEmail, scope: vertexScope, aud: vertexTokenUrl, iat: now, exp: now + 3600 })));
-  const input3 = `${header}.${claims}`;
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, encoder2.encode(input3));
-  return `${input3}.${base64url(new Uint8Array(signature))}`;
+async function createVertexAssertion(..._args) {
+  throw new Error("staging_direct_vertex_disabled");
 }
 function vertexTokenRequest(assertion) {
   requireVertex(assertion.length <= 16384 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(assertion), "assertion");
@@ -9790,18 +9769,18 @@ function binding(expected2, actual) {
 function formRequest(url, values, requestId) {
   return { url, init: { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", ...requestId ? { "x-request-id": requestId } : {} }, body: new URLSearchParams(values).toString() }, timeoutMs: 3e4 };
 }
-function base64url2(value) {
+function base64url(value) {
   return btoa(Array.from(value, (byte) => String.fromCharCode(byte)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 function createMiniMaxDeviceSession(region, ownerBinding) {
   config(region);
   requireMiniMax(nonempty(ownerBinding), "owner_binding");
-  return { region, ownerBinding, verifier: base64url2(crypto.getRandomValues(new Uint8Array(32))), state: base64url2(crypto.getRandomValues(new Uint8Array(16))), requestId: crypto.randomUUID() };
+  return { region, ownerBinding, verifier: base64url(crypto.getRandomValues(new Uint8Array(32))), state: base64url(crypto.getRandomValues(new Uint8Array(16))), requestId: crypto.randomUUID() };
 }
 async function prepareMiniMaxDeviceRequest(session, currentOwner) {
   binding(session.ownerBinding, currentOwner);
   requireMiniMax(/^[A-Za-z0-9._~-]{43,128}$/.test(session.verifier) && /^[A-Za-z0-9_-]{22,128}$/.test(session.state) && /^[A-Za-z0-9-]{16,128}$/.test(session.requestId), "device_session");
-  const challenge = base64url2(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(session.verifier))));
+  const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(session.verifier))));
   return formRequest(`${config(session.region).account}/oauth2/device/code`, { response_type: "code", client_id: clientId, scope, code_challenge: challenge, code_challenge_method: "S256", state: session.state }, session.requestId);
 }
 function decodeMiniMaxDeviceAuthorization(text14, status, session, currentOwner, nowMs) {
