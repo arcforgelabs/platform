@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from admit import admit, reviewed_inputs
+from first_install import APPROVER_POLICY
 from github_writer_dispatch import (
     DISPATCH_PATH,
     HOSTED_WRITER,
@@ -145,7 +146,7 @@ def approve_and_admit(
         "openbao-runner-canary",
         "auth/oidc-runner-canary/oidc",
         "runner-canary-approver",
-        "runner-canary-approver",
+        APPROVER_POLICY,
     )
     bao = native["make_api"](address, scope=scope)
 

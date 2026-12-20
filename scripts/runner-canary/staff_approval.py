@@ -12,6 +12,7 @@ import tempfile
 import time
 from uuid import UUID
 
+from first_install import APPROVER_POLICY
 from writer import Approval, Refused, runner_bindings
 
 
@@ -107,7 +108,7 @@ def main():
 
         scope = native["ApprovalScope"](
             "openbao-runner-canary", "auth/oidc-runner-canary/oidc",
-            "runner-canary-approver", "runner-canary-approver",
+            "runner-canary-approver", APPROVER_POLICY,
         )
         api = native["make_api"](address, scope=scope)
 

@@ -7,6 +7,8 @@ import time
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from first_install import APPROVER_POLICY, REQUESTER_POLICY
 REEF = runpy.run_path(str(HERE.parent / "openbao/test-reef-support-approval.py"))
 NATIVE = REEF["APPROVAL"]
 GRANT = "20000000-0000-0000-0000-000000000002"
@@ -17,15 +19,15 @@ def exercise(call, root):
     call("POST", "sys/auth/userpass", root, {"type": "userpass"}, 204)
     requester_acl = (HERE / "openbao/requester.hcl.tmpl").read_text().replace("CANARY_GRANT_UUID", GRANT)
     approver_acl = (HERE / "openbao/approver.hcl").read_text()
-    for policy, acl in (("requester", requester_acl), ("approver", approver_acl)):
-        call("POST", f"sys/policies/acl/runner-canary-{policy}", root, {"policy": acl}, 204)
+    for policy, acl in ((REQUESTER_POLICY, requester_acl), (APPROVER_POLICY, approver_acl)):
+        call("POST", f"sys/policies/acl/{policy}", root, {"policy": acl}, 204)
     requester = call("POST", "auth/token/create", root, {
-        "policies": ["runner-canary-requester"], "no_default_policy": True, "ttl": "5m",
+        "policies": [REQUESTER_POLICY], "no_default_policy": True, "ttl": "5m",
     })["auth"]["client_token"]
     password = secrets.token_urlsafe(24)
     for user in ("correct", "wrong"):
         call("POST", f"auth/userpass/users/{user}", root, {
-            "password": password, "token_policies": ["runner-canary-approver"],
+            "password": password, "token_policies": [APPROVER_POLICY],
             "token_no_default_policy": True, "token_ttl": "5m", "token_num_uses": 2,
         }, 204)
 

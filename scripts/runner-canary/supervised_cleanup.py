@@ -7,13 +7,14 @@ import subprocess
 import sys
 import time
 
+from first_install import temporary_name
 from install_service import api, record, require
 from supervised_install import (ACL, JOURNAL, STAFF, QUALIFIED_VERSION, canonical, digest,
                                 objects, validate, verify)
 
 
 def cleanup_rule(plan):
-    name = "runner-first-retire-" + plan["run"]
+    name = temporary_name("runner-first-retire", plan["run"])
     acl = ""
     for path in [*objects(plan), ACL + name]:
         acl += 'path "' + path + '" { capabilities = ["read", "delete"] }\n'

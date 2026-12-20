@@ -16,7 +16,7 @@ import time
 from uuid import UUID
 
 import enroll
-from first_install import policies
+from first_install import policies, temporary_name
 from github_inspector import configuration
 from github_plan import AUTH_MOUNT
 from install_service import QUALIFIED_VERSION, ROLES, api, record, release_digest, require
@@ -61,7 +61,7 @@ def validate(plan, source, approved):
 
 def objects(plan):
     inspector, role, acl = configuration(plan["run"], plan["source"])
-    installer = ROLES[0] + "-" + plan["run"]
+    installer = temporary_name(ROLES[0], plan["run"])
     staff = enroll.binding(installer, plan["staff"])
     staff["bound_claims"]["groups"] = ["staff-write"]
     return {
@@ -150,7 +150,7 @@ def install(plan, source, approved, journal, request, arm):
             absent(path)
     from first_inventory import inspect
     proposed = {path[len(ACL):] for path in [*policies(), *changes] if path.startswith(ACL)}
-    proposed.add("runner-first-retire-" + plan["run"])
+    proposed.add(temporary_name("runner-first-retire", plan["run"]))
     counts = inspect(request, proposed, AUTH_MOUNT, plan["run"])
     receipt["inventory"] = counts
     receipt["inventory_sha256"] = plan["inventory_sha256"]

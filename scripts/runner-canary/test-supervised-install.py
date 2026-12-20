@@ -17,7 +17,7 @@ import enroll
 import install_service as service
 import supervised_install as setup
 import supervised_cleanup as cleanup
-from first_install import policies
+from first_install import APPROVER_POLICY, POLICY_SCOPE, policies, temporary_name
 
 
 def exercise(call, root, port, *, interrupt=False):
@@ -60,6 +60,14 @@ def check(base, call, root, interrupt):
                 release=service.release_digest(), staff=user, run="12345",
                 dispatch_sha256="d"*64, inventory_sha256="e"*64)
     journal = base / "install"
+    names = [p[len(setup.ACL):] for p in [*policies(), *setup.objects(plan)] if p.startswith(setup.ACL)]
+    names.append(cleanup.cleanup_rule(plan)[0])
+    assert len(set(names)) == 5 and all(POLICY_SCOPE in n for n in names)
+    assert json.loads((HERE / "openbao/oidc-role.json").read_text())["token_policies"] == [APPROVER_POLICY]
+    old_names = [n.replace("-" + POLICY_SCOPE, "") for n in names]
+    old = call("POST", "auth/token/create", root, dict(type="batch", ttl="5m",
+               policies=old_names, no_default_policy=True))["auth"]
+    assert old["token_type"] == "batch"
     journal.mkdir(mode=0o700)
     mutations = []
     custody = []
@@ -119,7 +127,7 @@ def check(base, call, root, interrupt):
     def contaminated(method, path, body):
         status, result = api(method, path, body)
         if path == "auth/token/lookup-accessor":
-            result["data"]["policies"].append("runner-canary-approver")
+            result["data"]["policies"].append(APPROVER_POLICY)
         return status, result
     refused(plan, contaminated)
     def unreadable(method, path, body):
@@ -173,7 +181,7 @@ def check(base, call, root, interrupt):
     signing = runpy.run_path(str(HERE / "test-enroll.py"))["signed_claims"]
     claims = dict(iss=enroll.STAFF_ISSUER, aud="openbao", sub=user["subject"], azp="openbao-cli",
                   jti=user["jti"], iat=user["iat"], exp=user["exp"])
-    name = service.ROLES[0] + "-" + plan["run"]
+    name = temporary_name(service.ROLES[0], plan["run"])
     for groups, expected in ((["staff-approve"], 400), (["staff-write"], 200)):
         jwt = signing(base, claims | {"groups": groups})
         result = call("POST", setup.STAFF + "/login", None, dict(role=name, jwt=jwt), expected)
@@ -184,6 +192,10 @@ def check(base, call, root, interrupt):
         call("POST", path, token, dict(cas=0, policy=text), 400)
     call("POST", "auth/token/revoke-self", token, {}, 204)
     call("GET", "auth/token/lookup-self", token, None, 403)
+    paths = [*policies(), "sys/control-group/authorize", "runner-canary/data/jobs/" + service.PILOT + "/attempt",
+             "sys/" + setup.STAFF, *setup.objects(plan)]
+    caps = call("POST", "sys/capabilities", root, {"token": old["client_token"], "paths": paths})["data"]
+    assert all(caps[path] == ["deny"] for path in paths)
     retire()
     for path, text in policies().items():
         assert call("GET", path, root)["data"]["policy"] == text
