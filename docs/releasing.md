@@ -117,10 +117,13 @@ together when both change.
 
 ## Update the Console links for a desktop release
 
-After you publish and download both Arc Forge Desktop packages, compare each
-download's SHA-256 with its build receipt. Set `arcForgeDesktopVersion` in
-`ui/src/lib/downloads.ts` to that verified desktop version. Update the
-Connect a computer test for both installer URLs and the pinned release guide.
+Publish the desktop package and download it from the public release.
+Verify its SHA-256 against the build receipt and published checksum file.
+In `ui/src/lib/downloads.ts`, update `windowsVersion` for the Windows x64
+WebView2 ZIP or `arcForgeDesktopVersion` for the native Ubuntu x64 package.
+Keep the other platform pinned to its verified release. Windows Companion
+handles device pairing separately. Update the Connect a computer tests for
+the download, setup prompt and release guide.
 Run `scripts/console/check-bundle.sh --write` and rerun it without `--write`
 before merging. Use the Console deployment steps below to put the links live.
 

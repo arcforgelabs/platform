@@ -1,1 +1,0 @@
-import{t as e}from"./support-DLDCaD5T.js";var t=e;export{t as component};

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, Download, Laptop, Terminal } from 'lucide-react'
+import { Check, Copy, Download, Laptop } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
 import { ARCFORGE_LINUX_DESKTOP, DOWNLOADS, WARP } from '@/lib/downloads'
 import { Button } from '@/components/ui/button'
@@ -79,13 +79,11 @@ async function request<T>(
 
 const installers = [
   { name: 'Windows', href: DOWNLOADS.windows.href, logo: 'windows' },
-  { name: 'WSL', href: ARCFORGE_LINUX_DESKTOP.wsl, logo: 'terminal' },
   { name: 'Ubuntu', href: ARCFORGE_LINUX_DESKTOP.linux, logo: 'ubuntu' },
   { name: 'macOS', href: DOWNLOADS.mac.href, logo: 'apple' },
 ] as const
 
 function SystemLogo({ logo }: { logo: (typeof installers)[number]['logo'] }) {
-  if (logo === 'terminal') return <Terminal aria-hidden className='size-4' />
   return (
     <svg aria-hidden className='size-4' viewBox='0 0 24 24' fill='currentColor'>
       {logo === 'windows' && (
@@ -256,10 +254,12 @@ export function BoxDevices({ box }: { box: Box }) {
             </Step>
             <Step n={2} title='Install the app'>
               <p className='text-muted-foreground'>
-                Use Windows for Companion. Use WSL or Ubuntu for Arc Forge
-                Desktop.
+                Arc Forge Desktop runs on Windows x64 and Ubuntu x64. The
+                unsigned Windows prerelease requires Microsoft Edge WebView2.
+                Verify its checksum, extract the folder, then run
+                ArcForgeOpenClaw.exe.
               </p>
-              <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+              <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
                 {installers.map(({ name, href, logo }) => (
                   <Button
                     key={name}
@@ -279,11 +279,19 @@ export function BoxDevices({ box }: { box: Box }) {
               <div className='flex flex-wrap gap-x-4 gap-y-2 text-muted-foreground'>
                 <a
                   className='underline underline-offset-2'
+                  href={DOWNLOADS.windows.installGuide}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  Windows guide and checksums
+                </a>
+                <a
+                  className='underline underline-offset-2'
                   href={ARCFORGE_LINUX_DESKTOP.installGuide}
                   target='_blank'
                   rel='noreferrer'
                 >
-                  Install guide and checksums
+                  Ubuntu guide and checksums
                 </a>
                 <a
                   className='underline underline-offset-2'
@@ -297,16 +305,24 @@ export function BoxDevices({ box }: { box: Box }) {
             </Step>
             <Step n={3} title='Add the Gateway'>
               <p className='text-muted-foreground'>
-                In Windows Companion or Arc Forge Desktop, add this existing
-                Gateway. For Mac pairing, go to step 4.
+                In Arc Forge Desktop, add this Gateway in Connection Settings.
+                For chat only, stop here.
               </p>
               <CopyAddress url={d.url} />
             </Step>
             <Step n={4} title='Pair the computer'>
               <p className='text-muted-foreground'>
-                For device access, use node mode in Windows Companion. On Mac,
-                connect in Remote mode to register the app as a node. On Linux,
-                use the{' '}
+                For Windows device access, add this Gateway in node mode using{' '}
+                <a
+                  className='underline underline-offset-2'
+                  href={DOWNLOADS.windowsNode.href}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  Windows Companion
+                </a>
+                . On Mac, connect in Remote mode to register the app as a node.
+                On Linux, use the{' '}
                 <a
                   className='underline underline-offset-2'
                   href='https://docs.openclaw.ai/nodes/node-host'
