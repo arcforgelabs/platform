@@ -1,6 +1,6 @@
 import * as CatalogDialog from '@radix-ui/react-dialog'
 import { X as CatalogClose } from 'lucide-react'
-import { examples as previewAgents, readPalette, previewHosts, previewHost, usePreviewConnector, SharedComputerLink, previewSystemUrl } from "arc-preview-build-card"
+import { examples as previewAgents, readPalette, previewHosts, previewHost, reportedHealth, runtime, subscribeHealth, usePreviewConnector, SharedComputerLink, previewSystemUrl } from "arc-preview-build-card"
 import { PanelLeft as CatalogPanel, ChevronDown as PickerArrow, Bot as AllAgentsIcon } from "lucide-react"
 
 import {Switch as AgentSwitch} from '@/components/ui/switch'
@@ -92,7 +92,7 @@ export function CustomizePage() {
   const selected = agents.find(a=>a.id===scope.id)
   return <Page fluid title="Customize" contentClassName="oc-customize">
     {query.isPending ? 'Loading agents…' : query.isError ? 'Could not load agents.' : !selected ? 'No active agents.' :
-      <CustomizeWorkspace key={selected.id} agent={selected.id} identity={selected} section={section} setSection={setSection}
+      <CustomizeWorkspace key={selected.id} agent={selected.id} identity={selected} reported={reportedHealth(query.data?.find(a=>a.name===selected.id))} section={section} setSection={setSection}
         settings={settings} setSettings={setSettings} selector={scope.picker} />}
   </Page>
 }
@@ -112,6 +112,7 @@ function ConnectorHelp({agent}:{agent:string}) {
   const [checked,setChecked]=useState(false)
   const name=previewAgentChoices().find(a=>a.id===agent)!.name
   const action={
+    unknown:'check status',offline:'check connectivity',updating:'check update status',network:'check connectivity',
     online:'check for an approved update',
     disabled:'reactivate the plugin',
     missing:'reinstall the plugin',
@@ -172,7 +173,7 @@ function IndividualSettings({identity,enabled,offline,warning,gateway}:{
     <div className="oc-settings-controls agent-preferences" inert={offline}>
       <div><img alt="" className="oc-agent-face" src={'/lobsterdex/'+readPalette(identity.id,identity.palette)+'.svg'}/><strong>{identity.name}</strong></div>
       <div><span>Primary model</span>
-        <AgentMenu><AgentTrigger className="agent-model" aria-label={'Primary model · '+model}>{model}<PickerArrow size={14}/></AgentTrigger>
+        <AgentMenu key={String(offline)}><AgentTrigger className="agent-model" aria-label={'Primary model · '+model}>{model}<PickerArrow size={14}/></AgentTrigger>
           <AgentContent align="end"><AgentOptions value={model} onValueChange={model=>save({...prefs,model})}>
             {models.map(m=><AgentOption key={m} value={m}>{m}</AgentOption>)}
           </AgentOptions></AgentContent>
@@ -189,8 +190,8 @@ function IndividualSettings({identity,enabled,offline,warning,gateway}:{
   </section>
 }
 
-function CustomizeWorkspace({agent, identity, selector,section,setSection,settings,setSettings}: {
-  agent:string; identity:CustomizeAgent; selector:React.ReactNode; section:CustomizeSection; setSection:(v:CustomizeSection)=>void
+function CustomizeWorkspace({agent, identity, reported, selector,section,setSection,settings,setSettings}: {
+  agent:string; reported:ReturnType<typeof reportedHealth>; identity:CustomizeAgent; selector:React.ReactNode; section:CustomizeSection; setSection:(v:CustomizeSection)=>void
   settings:boolean; setSettings:(v:boolean)=>void
 }) {
   const [collapsed, setCollapsed] = useState(false)
@@ -240,36 +241,39 @@ function CustomizeWorkspace({agent, identity, selector,section,setSection,settin
     } catch { return emptyCustomization }
   })
   function customize(next:ProfileCustomization) {
-    if(host && checkConnection()!=='online')return
+    if(readOnly.current || checkConnection()!=='online')return
     setValues(next)
     if(host)localStorage.setItem(pluginKey,JSON.stringify(next.tools.filter(t=>t.kind==='plugin')))
     localStorage.setItem(key, JSON.stringify(host?{...next,tools:next.tools.filter(t=>t.kind!=='plugin')}:next))
   }
-  const {health,checkConnection,simulate:setSignal}=usePreviewConnector(host?.gatewayId)
+  const {health,label,Icon,plugin,checkConnection,simulate:setSignal}=usePreviewConnector(host?.gatewayId,agent,reported)
   const [confirmRemove,setConfirmRemove]=useState(false)
-  useEffect(()=>setConfirmRemove(false),[health])
+  useEffect(()=>{setConfirmRemove(false);if(health!=='online')setDetail('')},[health])
   function simulate(status:'disabled'|'missing'|'stale') {
     setSignal(status)
     setConfirmRemove(false)
     setDetail('')
   }
-  const offline=!!host && health!=='online'
+  const offline=health!=='online'
+  const readOnly=useRef(offline)
+  readOnly.current=offline
   const gateway=host && <div className="oc-gateway">
     <a href={previewSystemUrl(agent,host)}><Server size={15}/>{host.gatewayId}</a>
     <SharedComputerLink id={agent} name={previewAgentChoices().find(a=>a.id===agent)!.name}/>
   </div>
+  const unavailable=['unknown','updating','offline','network'].includes(health)
   const warning=offline && <details className="oc-connection" key={health}>
     <summary>
-      <img src="/plugin-icons/arcforgelabs-connector.png" alt="Arc Forge" width={22} height={22}/>
-      <strong>{health==='missing'?'Plugin missing':health==='disabled'?'Plugin disabled':'Not responding'}</strong>
-      <span>How to fix</span><PickerArrow size={15}/>
+      {unavailable?<Icon size={18}/>:<img src="/plugin-icons/arcforgelabs-connector.png" alt="Arc Forge" width={22} height={22}/>}
+      <strong>{unavailable?label:health==='missing'?'Plugin missing':health==='disabled'?'Plugin disabled':'Not responding'}</strong>
+      <span>{unavailable?'Details':'How to fix'}</span><PickerArrow size={15}/>
     </summary>
     <ConnectorHelp agent={agent}/>
     <a className="text-xs" href={previewSystemUrl(agent,host)}>Device details</a>
   </details>
   const inventory=host && ['browser','device-pair','file-transfer',...(sampleGatewayPlugins[host.gatewayId] ?? [])]
   const bundled = plannedBoxPlugins.filter(p => (!inventory || p.source==='Managed box' || inventory.includes(p.id))
-    && !(host && p.id===connectorId && health==='missing')).map(p => ({
+    && !(host && p.id===connectorId && plugin==='missing')).map(p => ({
     id:p.id,
     label:p.label, icon:p.icon, description:p.description, ref:p.ref || p.id, kind:'plugin', tool:undefined,
   }))
@@ -279,7 +283,7 @@ function CustomizeWorkspace({agent, identity, selector,section,setSection,settin
     label:tool.label, icon:tool.icon, description:tool.summary, ref:tool.ref, kind:tool.kind, tool,
   })), ...bundled]
   function pluginStatus(id:string) {
-    if (id===connectorId && health==='disabled')return 'Disabled'
+    if (id===connectorId && plugin==='disabled')return 'Disabled'
     if (host && ['file-transfer','canvas','ollama'].includes(id))return 'Disabled'
     if (host && ['deep-research','elevenlabs','github-copilot','azure-speech'].includes(id))return 'Needs setup'
     return 'Enabled'
@@ -320,7 +324,7 @@ function CustomizeWorkspace({agent, identity, selector,section,setSection,settin
       {section==='agent' ? <IndividualSettings identity={identity} gateway={gateway} offline={offline} warning={warning}
         enabled={new Set(installed.filter(item=>item.kind==='plugin' && pluginStatus(item.id)==='Enabled').map(item=>item.id))}/> :
       section === 'templates' ? <OpenClawSetupMock embedded scenario={null} /> :
-      section === 'workshop' ? <SkillWorkshop agent={agent} /> :
+      section === 'workshop' ? <SkillWorkshop agent={agent} offline={offline} warning={warning} /> :
       <ProfileToolBrowser view={section} creator={{values:{customize:values},customize}}
         workspace={{gateway,warning,offline,sharedGateway:shared?host.gatewayId:undefined,settings:() => showSettings(),bundled:bundledRefs}} />}
     </div>
@@ -377,7 +381,7 @@ const learningModes = [
   ['Auto','Learning from work, saves on its own','The agent saves and improves skills as it works.'],
 ] as const
 
-function SkillWorkshop({agent}:{agent:string}) {
+function SkillWorkshop({agent,offline,warning}:{agent:string;offline:boolean;warning:React.ReactNode}) {
   const key = 'preview-customize:' + agent + ':workshop'
   const sample = agent === 'example-puddle'
   const [data,save] = useState(() => {
@@ -385,12 +389,14 @@ function SkillWorkshop({agent}:{agent:string}) {
     try {return {...initial,...JSON.parse(localStorage.getItem(key) || '{}')}} catch {return initial}
   })
   function update(patch:Partial<typeof data>) {
+    if(offline)return
     const next = {...data,...patch}
     save(next)
     localStorage.setItem(key,JSON.stringify(next))
   }
   const [tab,setTab] = useState('Learned skills')
   const [historyOpen,setHistoryOpen] = useState(false)
+  useEffect(()=>{if(offline){setMenu(false);setHistoryOpen(false)}},[offline])
   const mode = learningModes[data.mode] ?? learningModes[0]
   const pending = data.draft === 'pending'
   const accepted = data.draft === 'applied'
@@ -399,9 +405,9 @@ function SkillWorkshop({agent}:{agent:string}) {
     <header className="oc-heading"><div><h2>Skill workshop</h2>
       <p>Drafts, recent changes, and skills your agent learned. <a href="https://docs.openclaw.ai/tools/skill-workshop" target="_blank" rel="noreferrer">Learn more</a></p>
     </div>
-    {data.enabled && <div className="sw-learning">
+    {data.enabled && <div className="sw-learning" inert={offline}>
       <span className="sw-learning__state"><i className={'sw-learning__dot' + (data.mode ? ' sw-learning__dot--auto' : '')}/>{mode[1]}</span>
-      <Popover open={menu} onOpenChange={setMenu}>
+      <Popover open={!offline && menu} onOpenChange={setMenu}>
         <PopoverTrigger asChild><button title="Skill Workshop learning mode" aria-label="Skill Workshop learning mode"><Settings size={16}/></button></PopoverTrigger>
         <PopoverContent align="end" className="sw-learning-menu oc-popover">
           <div className="sw-learning-menu__mode"><span className="sw-learning-menu__label">Learning</span>
@@ -417,6 +423,8 @@ function SkillWorkshop({agent}:{agent:string}) {
       </Popover>
     </div>}
     </header>
+    {warning}
+    <div className="oc-workshop-controls" inert={offline}>
     {!data.enabled ? <div className="sw-empty">
       <strong>Skill Workshop is off</strong>
       <Button onClick={() => update({enabled:true})}>Turn on Skill Workshop</Button>
@@ -441,7 +449,8 @@ function SkillWorkshop({agent}:{agent:string}) {
         {accepted && <details><summary>Weekly handoff · Not used yet</summary><p>Group unresolved tasks by owner and flag missing due dates.</p></details>}
       </div>}
     </>}
-    <Dialog open={historyOpen} onOpenChange={setHistoryOpen}><DialogContent><DialogHeader>
+    </div>
+    <Dialog open={!offline && historyOpen} onOpenChange={setHistoryOpen}><DialogContent><DialogHeader>
       <DialogTitle>Learn from history</DialogTitle>
       <DialogDescription>OpenClaw starts a chat to review past conversations. This local preview has no connected session history.</DialogDescription>
     </DialogHeader></DialogContent></Dialog>

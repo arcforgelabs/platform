@@ -115,36 +115,92 @@ export const previewHosts = [...new Set(examples.map(a=>a.gatewayId))].map(gatew
   return {gatewayId, members, id:'example-'+gatewayId.slice(0,-3)}
 })
 type ConnectorState = 'online'|'missing'|'stale'|'disabled'
+type RuntimeState = 'online'|'offline'|'updating'
+type Health = 'unknown' | ConnectorState | RuntimeState | 'network'
 const sampleHealth:Record<string,ConnectorState>={'zephyr-gw':'missing','scout-gw':'stale'}
 const healthEvent='preview-connector-change'
-function subscribeHealth(refresh:()=>void) {
-  window.addEventListener('storage',refresh)
-  window.addEventListener(healthEvent,refresh)
-  return ()=>{
-    window.removeEventListener('storage',refresh)
-    window.removeEventListener(healthEvent,refresh)
-  }
+const connectionLabels:Record<Health,string>={
+  missing:'Arc Forge plugin missing',disabled:'Arc Forge plugin disabled',stale:'Arc Forge not responding',
+  unknown:'Status unavailable',offline:'Offline',updating:'Updating',online:'Connected',network:'Network offline'
 }
-
-export function usePreviewConnector(gatewayId?:string) {
-  const key='preview-connector:'+gatewayId
-  function checkConnection():ConnectorState {
-    if(!gatewayId)return 'online'
-    const signal=localStorage.getItem(key) ?? sampleHealth[gatewayId] ?? 'online'
-    if(signal==='disabled' || signal==='missing' || signal==='online')return signal
-    // Old previews stored missed heartbeats as timestamps.
-    return Number(signal)>Date.now()-90000?'online':'stale'
+export function subscribeHealth(refresh:()=>void) {
+  const events=['storage',healthEvent,'online','offline']
+  events.forEach(event=>window.addEventListener(event,refresh))
+  return ()=>events.forEach(event=>window.removeEventListener(event,refresh))
+}
+function readSignal(key:string,fallback='online'){
+  return localStorage.getItem(key) ?? fallback
+}
+export function runtime(id?:string):RuntimeState {
+  const value=id && readSignal('preview-runtime:'+id)
+  return value==='offline'||value==='updating'?value:'online'
+}
+function connector(id?:string):ConnectorState {
+  if(!id)return 'online'
+  const signal=readSignal('preview-connector:'+id,sampleHealth[id])
+  if(signal==='disabled'||signal==='missing'||signal==='online')return signal
+  return Number(signal)>Date.now()-90000?'online':'stale'
+}
+function signal(key:string,status:RuntimeState|ConnectorState) {
+  if(localStorage.getItem(key)===status)return
+  localStorage.setItem(key,status)
+  localStorage.setItem(key+':changed',String(Date.now()))
+  window.dispatchEvent(new Event(healthEvent))
+}
+export function reportedHealth(claw?:import('@/lib/api').Claw): Health {
+  if(!claw)return 'online'
+  const check=claw.checks?.at(-1)?.state
+  if(claw.status==='updating')return 'updating'
+  if(claw.status==='offline'||check==='down')return 'offline'
+  if(check==='unknown')return 'unknown'
+  return claw.status==='online'||check==='ok'?'online':'unknown'
+}
+export function usePreviewConnector(gatewayId?:string,agentId?:string,reported:Health='online') {
+  function checkConnection():Health {
+    if(!navigator.onLine)return 'network'
+    if(reported!=='online')return reported
+    if(runtime(gatewayId)!=='online')return runtime(gatewayId)
+    if(runtime(agentId)!=='online')return runtime(agentId)
+    return connector(gatewayId)
   }
   const health=useSyncExternalStore(subscribeHealth,checkConnection)
+  const machine=useSyncExternalStore(subscribeHealth,()=>runtime(gatewayId))
+  const agentState=useSyncExternalStore(subscribeHealth,()=>runtime(agentId))
+  const plugin=useSyncExternalStore(subscribeHealth,()=>connector(gatewayId))
+  const subject=machine!=='online'?'Gateway':agentState!=='online'?'Agent':''
+  const label=subject && health!=='network'?subject+' '+connectionLabels[health].toLowerCase():connectionLabels[health]
   function simulate(status:ConnectorState) {
-    if(!gatewayId)return
-    localStorage.setItem(key,status)
-    window.dispatchEvent(new Event(healthEvent))
+    if(gatewayId)signal('preview-connector:'+gatewayId,status)
   }
-  const label=health==='disabled'?'Arc Forge plugin disabled':health==='missing'?'Arc Forge plugin missing':health==='stale'?'Arc Forge not responding':'Arc Forge connected'
-  return {health,label,simulate,checkConnection,Icon:health==='stale'?RadioTower:Unplug}
+  function setRuntime(id:string,status:RuntimeState){
+    signal('preview-runtime:'+id,status)
+  }
+  return {health,label,simulate,checkConnection,machine,agentState,plugin,setRuntime,
+    Icon:health==='updating'?Clock3:health==='stale'?RadioTower:Unplug}
 }
 
+// Derived issues never own edit permissions. Dismissing one only hides that occurrence.
+export function connectionIssues(preview:boolean,claws:import('@/lib/api').Claw[]=[]) {
+  const items:{id:string;state:Health;name:string;label:string;href:string;stamp:string}[]=[]
+  function add(id:string,state:Health,name:string,href:string){
+    if(state==='online')return
+    items.push({id,state,name,label:connectionLabels[state],href,stamp:readSignal(id+':changed','0')})
+  }
+  if(!navigator.onLine)add('network','network','Console','')
+  for(const claw of claws){
+    if(claw.archive && claw.archive!=='available')continue
+    add('reported:'+claw.name,reportedHealth(claw),claw.label||claw.name,'/customize?agent='+encodeURIComponent(claw.name))
+  }
+  let names:Record<string,string>={}
+  if(preview)try{names=JSON.parse(localStorage.getItem('preview-agent-names')||'{}')??{}}catch{}
+  if(preview)for(const host of previewHosts){
+    const href=previewSystemUrl(host.id,host)
+    add('preview-runtime:'+host.gatewayId,runtime(host.gatewayId),host.gatewayId,href)
+    add('preview-connector:'+host.gatewayId,connector(host.gatewayId),host.gatewayId,href)
+    for(const agent of host.members)add('preview-runtime:'+agent.id,runtime(agent.id),names[agent.name]||agent.name,previewSystemUrl(agent.id,host))
+  }
+  return items.sort((a,b)=>Number(b.stamp)-Number(a.stamp))
+}
 export function previewSystemUrl(id:string,host:typeof previewHosts[number]) {
   return '/systems?'+new URLSearchParams({system:host.id,agent:id,details:'1'})
 }
@@ -184,7 +240,7 @@ export function PreviewAgents({ search, builds }: { search: string; builds: Agen
   function rename(key: string, name: string) {
     const updated = { ...names, [key]: name }
     setNames(updated)
-    try { localStorage.setItem('preview-agent-names', JSON.stringify(updated)) } catch {}
+    try { localStorage.setItem('preview-agent-names', JSON.stringify(updated));window.dispatchEvent(new Event(healthEvent)) } catch {}
   }
   const visible = examples.filter(e => ((names[e.name] || e.name) + ' ' + e.palette + ' ' + e.gatewayId + ' deployed example').toLowerCase().includes(query))
   return (
@@ -201,7 +257,7 @@ function DeployedExample({ example, name, onRename }: {
   const {id,gatewayId,agentId}=example
   const host=previewHost(id)!
   const system=previewSystemUrl(id,host)
-  const {health,label,Icon}=usePreviewConnector(gatewayId)
+  const {health,label,Icon,machine,agentState}=usePreviewConnector(gatewayId,id)
   const target=new URL('/new','https://'+gatewayId+'.example')
   target.searchParams.set('agent',agentId)
   const url = new URL('/agents', window.location.origin)
@@ -212,6 +268,13 @@ function DeployedExample({ example, name, onRename }: {
   useEffect(() => {
     if (dialog === 'open') rememberAgent(id)
   }, [dialog, id])
+  const disconnected=health!=='online'
+  useEffect(()=>{
+    if(disconnected){
+      setAvatarOpen(false)
+      setDialog(current=>current==='rename'?'':current)
+    }
+  },[disconnected])
   const [draft, setDraft] = useState(name)
   function close() {
     setDialog('')
@@ -229,8 +292,8 @@ function DeployedExample({ example, name, onRename }: {
           <Button ref={menu} variant="outline" size="icon" className="dex-more rounded-full" type="button" aria-label={'More for ' + name}><Ellipsis /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onCloseAutoFocus={e => e.preventDefault()}>
-          <DropdownMenuItem onSelect={() => { setDraft(name); setDialog('rename') }}><Pencil />Rename</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setAvatarOpen(true)}><Smile />Avatar</DropdownMenuItem>
+          <DropdownMenuItem disabled={disconnected} onSelect={() => { setDraft(name); setDialog('rename') }}><Pencil />Rename</DropdownMenuItem>
+          <DropdownMenuItem disabled={disconnected} onSelect={() => setAvatarOpen(true)}><Smile />Avatar</DropdownMenuItem>
           {/* Local examples have no support account or provisioned box. */}
           <DropdownMenuItem disabled><LifeBuoy />Support</DropdownMenuItem>
           <DropdownMenuItem disabled><Maximize2 />Resize</DropdownMenuItem>
@@ -251,7 +314,7 @@ function DeployedExample({ example, name, onRename }: {
         <SharedComputerLink id={id} name={name}/>
       </div>
       <div className="dex-meta">
-        <AgentStatus state="ok" label="Online" />
+        {machine==='online'&&agentState==='online'?<AgentStatus state="ok" label="Online" />:<span className="af-unavailable" title={label}>{label}</span>}
         <AgentKind />
         <CopyAgentUrl url={url.href} label={name} />
         <Tooltip><TooltipTrigger asChild><a className="dex-customize" aria-label={'Backups on '+gatewayId} href={system}><DatabaseBackup size={16}/></a></TooltipTrigger><TooltipContent>Computer backups · {gatewayId}</TooltipContent></Tooltip>
@@ -271,7 +334,7 @@ function DeployedExample({ example, name, onRename }: {
         </DialogHeader>
         {dialog === 'rename' ? <form className="dex-rename" onSubmit={e => {
           e.preventDefault()
-          if (draft.trim()) { onRename(draft.trim()); close() }
+          if (!disconnected && draft.trim()) { onRename(draft.trim()); close() }
         }}>
           <input autoFocus aria-label="Agent name" maxLength={60} value={draft} onChange={e => setDraft(e.target.value)} />
           <button disabled={!draft.trim()}>Save</button>

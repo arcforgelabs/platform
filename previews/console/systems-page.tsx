@@ -1,3 +1,4 @@
+import {useSyncExternalStore as useSystemSnapshot} from 'react'
 import * as DesktopMenu from '@radix-ui/react-dropdown-menu'
 import { DropdownMenuItem as DesktopItem, DropdownMenuRadioItem as DesktopRadio, DropdownMenuSeparator as DesktopDivider, DropdownMenuCheckboxItem as DesktopCheck } from '@/components/ui/dropdown-menu'
 import { Ellipsis as DesktopOptions, MousePointer2 as DesktopPointer, Unplug as DesktopDisconnect } from 'lucide-react'
@@ -72,7 +73,12 @@ export function SystemsPage() {
     queryFn:({signal})=>preview ? {items:exampleSystems(),failed:false} : systemInventory(account!,signal),
     refetchInterval:preview ? false : 30000,
   })
-  const inventoryItems = inventory.data?.items ?? []
+  const statuses=useSystemSnapshot(subscribeHealth,()=>previewHosts.map(h=>runtime(h.gatewayId)).join(',')).split(',')
+  const inventoryItems=(inventory.data?.items ?? []).map(m=>{
+    if(!preview || m.host)return m
+    const state=statuses[previewHosts.findIndex(h=>h.id===m.id)]
+    return !state||state==='online'?m:{...m,online:false}
+  })
   const choices = preview ? previewAgentChoices() : inventoryItems.filter(m=>!m.host).map(m=>({id:m.id,name:m.name,palette:'crimson'}))
   const [linkedId] = useState(()=>new URLSearchParams(location.search).get('system'))
   const linked = inventoryItems.find(m=>m.id===linkedId)
@@ -100,6 +106,7 @@ export function SystemsPage() {
   const groups = systemGroups.map(label=>({label,items:visible.filter(m=>systemGroup(m)===label)}))
     .filter(group=>group.items.length)
   const active = visible.find(m=>m.id===selected) ?? groups[0]?.items[0]
+  useEffect(()=>{if(!selected && active)select(active.id)},[selected,active?.id])
   function pick(id:string) {
     select(id)
     const url = new URL(location.href)
@@ -157,10 +164,20 @@ function GatewayIndicator({gateway}:{gateway?:string}) {
   return health==='online'?<Server aria-label="Gateway"/>:<Icon className="connector-alert" aria-label={'Gateway · '+label}/>
 }
 
+function RuntimePreview({id,name}:{id:string;name:string}){
+  const {agentState,setRuntime}=usePreviewConnector(undefined,id)
+  return <div className="af-runtime">
+    <span>{name}</span>
+    <div>{(['online','updating','offline'] as const).map(state=><button key={state}
+      aria-label={name+' '+state} aria-pressed={agentState===state} onClick={()=>setRuntime(id,state)}>{state}</button>)}</div>
+  </div>
+}
+
 function ConnectorDetails({gateway,agent}:{gateway:string;agent:string}) {
-  const {health,simulate}=usePreviewConnector(gateway)
+  const {health,simulate,label}=usePreviewConnector(gateway,agent)
   const host=previewHosts.find(h=>h.gatewayId===gateway)!
   const target=host.members.find(a=>a.id===agent) ?? host.members[0]
+  if(['network','offline','updating'].includes(health))return <div className="sys-connector"><strong>{label}</strong><p>Configuration paused until reconnection.</p></div>
   if(health==='online')return <details className="sys-connector-preview">
     <summary>Arc Forge · Connected</summary>
     <p>Preview a connection issue</p>
@@ -177,7 +194,8 @@ function ConnectorDetails({gateway,agent}:{gateway:string;agent:string}) {
 function SystemOverview({machine:m,systems,preview,go,agent}:{agent:string;machine:Machine;systems:Machine[];preview:boolean;go:(id:string)=>void}) {
   const linked = systems.filter(x=>m.host ? x.id===m.host : x.host===m.id)
   const gateway=preview && !m.host ? m.name : undefined
-  const {health,label,Icon}=usePreviewConnector(gateway)
+  const {health,label,Icon,machine}=usePreviewConnector(gateway,gateway?agent:undefined)
+  const host=gateway?previewHosts.find(h=>h.gatewayId===gateway):undefined
   const spec = m.specs
   const [details,toggleDetails]=useState(()=>new URLSearchParams(location.search).get('details')==='1')
   const [stats,toggleStats]=useState(true)
@@ -189,13 +207,13 @@ function SystemOverview({machine:m,systems,preview,go,agent}:{agent:string;machi
   const desktop=<SystemDesktop key={m.id} machine={m} preview={preview} standalone={standalone}/>
   if(standalone) return <div className="remote-window">{desktop}</div>
   return <section className="sys-view">
-    <header className="oc-heading"><div><h2>{m.name}</h2><p><i className="sys-dot" data-online={m.online}/>{[m.host?'Paired node':'Gateway',m.os,m.online===true?null:systemState(m)].filter(Boolean).join(' · ')}{health!=='online' && <button className="connector-alert" onClick={()=>{toggleDetails(true);closeButton.current?.focus()}} aria-controls="system-details"><Icon size={14}/>{label}</button>}</p></div>
+    <header className="oc-heading"><div><h2>{m.name}</h2><p><i className="sys-dot" data-online={machine==='online' && m.online}/>{[m.host?'Paired node':'Gateway',m.os,machine!=='online'||m.online===true?null:systemState(m)].filter(Boolean).join(' · ')}{health!=='online' && <button className="connector-alert" onClick={()=>{toggleDetails(true);closeButton.current?.focus()}} aria-controls="system-details"><Icon size={14}/>{label}</button>}</p></div>
       <div className="sys-actions">
         {preview && <small>Sample data</small>}
         {spec && <button aria-label={stats?'Hide statistics':'Show statistics'} title={stats?'Hide statistics':'Show statistics'} aria-pressed={stats} onClick={()=>toggleStats(!stats)}><StatsIcon/></button>}
         <button ref={trigger} title="Device details" aria-label="Device details" aria-controls="system-details" aria-expanded={details} onClick={()=>toggleDetails(!details)}><PanelRightOpen/></button>
       </div></header>
-    {spec && stats && <div className="sys-metrics" key={m.id}>
+    {spec && stats && <div className="sys-metrics" inert={machine!=='online'} key={m.id}>
       <ResourceHistory label="CPU" samples={spec.cpuHistory} capacity={spec.cpu} />
       <ResourceHistory label="Memory" samples={spec.memoryHistory} capacity={spec.ram} />
       <div className="sys-volumes">
@@ -211,8 +229,13 @@ function SystemOverview({machine:m,systems,preview,go,agent}:{agent:string;machi
       {details && <section id="system-details" aria-label="Device details" onKeyDown={e=>{if(e.key==='Escape')closeDetails()}}>
       <header><strong>Device details</strong><button ref={closeButton} aria-label="Close details" onClick={closeDetails}><CloseSystem/></button></header>
       {gateway && health!=='online' && <ConnectorDetails key={gateway} gateway={gateway} agent={agent}/>}
+      {host && <details className="sys-connector-preview">
+        <summary>Preview connection states</summary>
+        <RuntimePreview id={host.gatewayId} name="Gateway"/>
+        {host.members.map(a=><RuntimePreview key={a.id} id={a.id} name={a.name}/>)}
+      </details>}
       <h3>{m.name}</h3>
-    <dl>{[['Status',systemState(m)],['Type',m.host?'Paired node':'Gateway'],[m.host?'Processor':'Hosting',spec?.location],['Platform',m.os],['Agents',m.agent],['Backups',m.agent?'Daily · Entire computer':undefined]].map(([key,value])=>value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+    <dl>{[['Status',machine==='online'?systemState(m):machine==='offline'?'Offline':'Updating'],['Type',m.host?'Paired node':'Gateway'],[m.host?'Processor':'Hosting',spec?.location],['Platform',m.os],['Agents',m.agent],['Backups',m.agent?'Daily · Entire computer':undefined]].map(([key,value])=>value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
     {gateway && health==='online' && <ConnectorDetails key={gateway} gateway={gateway} agent={agent}/>}
     {spec && <>{m.agent&&<p className="my-3 text-xs text-muted-foreground">Last backup today at 02:00 UTC. Restoring this computer affects all its agents.</p>}<h3>Reported statistics</h3>
     <dl><div><dt>CPU</dt><dd>{spec.cpu}</dd></div><div><dt>Memory</dt><dd>{spec.ram} GB</dd></div>
@@ -275,6 +298,8 @@ function SharedDesktopAgents({members,container}:{members:ReturnType<typeof prev
 }
 
 function SystemDesktop({machine,preview,standalone}:{machine:Machine;preview:boolean;standalone:boolean}) {
+  const computer=preview?previewHosts.find(h=>h.id===(machine.host||machine.id)):undefined
+  const {machine:gatewayState,health:desktopHealth}=usePreviewConnector(computer?.gatewayId)
   const panel=useRef<HTMLDivElement>(null)
   const [controlling,control]=useState(false)
   const [actual,setActual]=useState(false)
@@ -282,6 +307,9 @@ function SystemDesktop({machine,preview,standalone}:{machine:Machine;preview:boo
   const [connected,connect]=useState(true)
   const [floating,float]=useState(false)
   const [error,setError]=useState('')
+  useEffect(()=>{
+    if(gatewayState!=='online'||desktopHealth==='network'){control(false);float(false);connect(false)}
+  },[gatewayState,desktopHealth])
   const photo=machine.id==='studio'?'water':machine.id==='laptop'?'mountain':machine.id==='desktop'?'pines':'forest'
   const url=new URL('/systems',location.origin)
   url.searchParams.set('system',machine.id)
@@ -297,6 +325,7 @@ function SystemDesktop({machine,preview,standalone}:{machine:Machine;preview:boo
       else await panel.current?.requestFullscreen()
     } catch {setError('Fullscreen unavailable. Open the desktop in a new window.')}
   }
+  if(gatewayState!=='online'||desktopHealth==='network')return <div className="remote-empty"><SystemMonitor/>{gatewayState==='updating'?'Gateway updating':'Connection unavailable'}</div>
   if(!preview || !machine.desktop || !machine.online) return <div className="remote-empty"><SystemMonitor/>{machine.online===false?'This device is offline':'No desktop available'}</div>
   const host=previewHosts.find(h=>h.id===machine.id)
   const members=host && host.members.length>1 ? previewAgentChoices().filter(a=>host.members.some(m=>m.id===a.id)) : []

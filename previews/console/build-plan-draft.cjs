@@ -473,6 +473,9 @@ Promise.all([buildCatalogReader(), build({
     name: 'local-plan-draft',
     enforce: 'pre',
     resolveId(id, importer) {
+      if(id==='arc-console-inbox')return resolve(ui,'src/console-inbox.tsx').replaceAll('\\','/')
+      if (id==='sonner' && importer?.includes('/src/') && !importer.includes('/node_modules/') && !importer.endsWith('/console-notify.tsx') && !importer.endsWith('/ui/sonner.tsx'))
+        return resolve(ui,'src/console-notify.tsx').replaceAll('\\','/')
       if (id === 'arc-card-metadata') return metadataPath
       if (id === 'arc-preview-build-card') return resolve(ui, 'src/features/onboarding/preview-build-card.tsx').replaceAll('\\', '/')
       if (id === './computer-setup-prompt' && importer?.endsWith('/connect-computer.tsx')) {
@@ -484,6 +487,7 @@ Promise.all([buildCatalogReader(), build({
       }
     },
     load(id) {
+      if(id.endsWith('/src/console-notify.tsx')||id.endsWith('/src/console-inbox.tsx'))return readFileSync(resolve(__dirname,id.split('/').pop()),'utf8')
       if (/\/preview-build-card(?:\.tsx)?$/.test(id)) {
         // Inline the stock animated SVG so Home can inherit the console accent.
         const lobster = readFileSync(resolve(openclaw, 'ui/public/favicon.svg'), 'utf8')
@@ -525,6 +529,7 @@ export const Route = createFileRoute('/_authenticated/billing')({
     },
     transform(source, id) {
       const code = source.replace(/\r\n/g, '\n')
+      if(id.endsWith('/routes/__root.tsx'))return code.replace('<Toaster duration={5000} />','<Toaster position="top-center" visibleToasts={3} closeButton duration={6000} />')
       if (id.endsWith('/features/usage/index.tsx')) {
         return code.replace('function UsageView(', 'export function UsageView(')
       }
@@ -658,7 +663,8 @@ export function SettingsLogout(){
       <LogOut className="size-4"/>Log out
     </button>
 }
-` + code.slice(code.indexOf('export function NotificationsButton'))
+export {NotificationsButton} from 'arc-console-inbox'
+`
       }
       if (id.endsWith('/components/layout/nav-group.tsx')) {
         return rewrite(code, '  const { setOpenMobile } = useSidebar()\n  return (\n    <SidebarMenuItem>', `  const { setOpenMobile } = useSidebar()
@@ -703,7 +709,7 @@ export function SettingsLogout(){
       if (id.endsWith('/components/layout/data/sidebar-data.ts')) {
         const team = "{ title: 'Team', url: '/team', icon: Users },"
         const sidebar = rewrite(code, "{ title: 'Agents', url: '/settings/agents', icon: Bot },", '')
-          .replace(/        \{\n          title: 'Notifications',[^]*?menu: 'notifications',\n        \},/, '')
+
           .replace('  SlidersHorizontal,','  SlidersHorizontal, UserRound,')
           .replace("icon: SlidersHorizontal },", "icon: SlidersHorizontal },\n        { title: 'Account', url: '/settings/account', icon: UserRound },")
           .replace("title: 'Appearance', url: '/settings/appearance'", "title: 'Notifications', url: '/settings/notifications', icon: Bell },\n        { title: 'Appearance', url: '/settings/appearance'")
@@ -758,7 +764,10 @@ export function SettingsLogout(){
           .replace('href={claw.url}', 'href={claw.url} onClick={() => rememberAgent(claw.name)}')
       }
       if (id.endsWith('/features/claws/claw-card.tsx')) {
-        return 'import { LobsterPortrait, AvatarPicker, rememberAgent } from "arc-preview-build-card"\n' + code.replace("const picture = useAgentPicture()", "const picture = 'lobsterdex' as const")
+        return 'import { LobsterPortrait, AvatarPicker, rememberAgent, reportedHealth } from "arc-preview-build-card"\n' + code.replace("const picture = useAgentPicture()", "const picture = 'lobsterdex' as const")
+          .replace('canRename={canRename}', 'canRename={canRename && reportedHealth(claw)==="online"}')
+          .replace('<DropdownMenuItem onSelect={() => setAvatarOpen(true)}>', '<DropdownMenuItem disabled={reportedHealth(claw)!=="online"} onSelect={() => setAvatarOpen(true)}>')
+          .replace('open={avatarOpen}', 'open={avatarOpen && reportedHealth(claw)==="online"}')
           .replace('href={claw.url}', 'href={claw.url} onClick={() => rememberAgent(claw.name)}')
           .replace("className='absolute inset-0'", "className='absolute inset-0 pointer-events-none [&_button]:pointer-events-auto'")
           .replace(/<AgentAvatar claw=\{claw\} className=\{row \? 'size-14' : 'size-24'\} \/>/, '<LobsterPortrait id={claw.name} fallback={agentPalette(claw).id} />')

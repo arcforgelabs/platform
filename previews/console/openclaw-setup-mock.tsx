@@ -7,6 +7,16 @@ const mockAgentDefaults = {
 } as const
 const releaseCoordinatorTemplate = '@openclaw/release-coordinator'
 
+function ExistingGatewayOption({host,choices}:{host:typeof previewHosts[number];choices:CustomizeAgent[]}) {
+  const {health,label}=usePreviewConnector(host.gatewayId)
+  return <HostItem value={host.gatewayId} disabled={health!=='online'}>
+    <span className="flex items-center gap-2">{host.gatewayId}
+      {host.members.map(a=><img key={a.id} alt="" width={18} height={18} src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'}/>)}
+      <span className="text-muted-foreground">{health==='online'?host.members.map(a=>choices.find(c=>c.id===a.id)?.name).join(', '):label}</span>
+    </span>
+  </HostItem>
+}
+
 export function OpenClawSetupMock({ scenario, accountPicker, embedded }: {
   embedded?: boolean
   scenario: string | null
@@ -25,6 +35,7 @@ export function OpenClawSetupMock({ scenario, accountPicker, embedded }: {
   const [reuse,setReuse]=useState(false)
   const [gateway,setGateway]=useState('')
   const sharedHost=reuse?previewHosts.find(h=>h.gatewayId===gateway):undefined
+  const {health,label:connectionLabel,checkConnection}=usePreviewConnector(sharedHost?.gatewayId)
   const choices=previewAgentChoices()
   const [name, setName] = useState('')
   const [nameStatus, setNameStatus] = useState('')
@@ -253,7 +264,7 @@ export function OpenClawSetupMock({ scenario, accountPicker, embedded }: {
         event.preventDefault()
         const trimmed = name.trim()
         if (!trimmed || (templateId && !selectedRelease?.usable)) return
-        if (busy || (reuse&&!sharedHost)) return
+        if (busy || (reuse && (!sharedHost || checkConnection()!=='online'))) return
         setBusy(true)
         setMessage('')
         try {
@@ -305,13 +316,9 @@ export function OpenClawSetupMock({ scenario, accountPicker, embedded }: {
             </div>
             {reuse&&<HostSelect value={gateway} onValueChange={setGateway} disabled={busy}>
               <HostTrigger aria-label="Existing gateway" className="w-full"><HostValue placeholder="Select a gateway"/></HostTrigger>
-              <HostContent position="popper">{previewHosts.map(h=><HostItem key={h.gatewayId} value={h.gatewayId}>
-                <span className="flex items-center gap-2">{h.gatewayId}
-                  {h.members.map(a=><img key={a.id} alt="" width={18} height={18} src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'}/>)}
-                  <span className="text-muted-foreground">{h.members.map(a=>choices.find(c=>c.id===a.id)?.name).join(', ')}</span>
-                </span>
-              </HostItem>)}</HostContent>
+              <HostContent position="popper">{previewHosts.map(h=><ExistingGatewayOption key={h.gatewayId} host={h} choices={choices}/>)}</HostContent>
             </HostSelect>}
+            {sharedHost && health!=='online' && <p role="status">{connectionLabel}</p>}
             <p aria-live="polite">{reuse?'Shares resources, access, plugins and backups. No extra hosting charge.':'Vultr · Sydney · A$9.50 compute + A$1.41 backups per day.'} Token usage is billed separately.</p>
           </fieldset>
           <button type='button' className='agent-review-row agent-review-tools' onClick={() => setPluginTab('installed')}>
@@ -320,7 +327,7 @@ export function OpenClawSetupMock({ scenario, accountPicker, embedded }: {
         </div>
         <footer className='template-setup-footer'>
           <p>Preview only · No charge</p>
-          <Button type='submit' disabled={busy || !name.trim() || (reuse&&!sharedHost)}>Create agent <ArrowRight aria-hidden /></Button>
+          <Button type='submit' disabled={busy || !name.trim() || (reuse && (!sharedHost || health!=='online'))}>Create agent <ArrowRight aria-hidden /></Button>
         </footer>
       </form>
     </section>}

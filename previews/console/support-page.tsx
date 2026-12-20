@@ -1,3 +1,4 @@
+import {toast} from 'sonner'
 import { useState, useRef, useEffect } from 'react'
 import { ArrowUp, CheckCheck, CircleCheck, CircleDot, Inbox, PanelLeft, Paperclip, RotateCcw, Search, SquarePen, X } from 'lucide-react'
 import { Page } from '@/components/page'
@@ -80,6 +81,7 @@ export function Support(){
     const current=ticket??{id:Math.max(...tickets.map(t=>t.id))+1,subject:subject.trim(),resolved:false,messages:[]}
     update({...current,messages:[...current.messages,{...draft,text:draft.text.trim(),time:Date.now()}]})
     edit({text:'',files:[]})
+    if(!ticket)toast.success("Request created in preview")
     if(!ticket)title('')
   }
   return <Page fluid title="Support" contentClassName="oc-customize">
@@ -102,7 +104,7 @@ export function Support(){
           <div><h2>{ticket?.subject??(selected===null?'New request':'Support')}</h2>
             <small>{ticket&&<>#{id} · {ticket.resolved?'Resolved':'Open'} · </>}Local preview</small>
           </div>
-          {ticket&&<button className="request-state" onClick={()=>update({...ticket,resolved:!ticket.resolved})}>
+          {ticket&&<button className="request-state" onClick={()=>{update({...ticket,resolved:!ticket.resolved});toast.success(ticket.resolved?'Request reopened':'Request resolved')}}>
             {ticket.resolved?<><RotateCcw/>Reopen</>:<><CheckCheck/>Resolve</>}
           </button>}
         </header>

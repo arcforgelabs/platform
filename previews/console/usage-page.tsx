@@ -194,7 +194,7 @@ function InvoiceTable(){
         e.preventDefault()
         const data=new FormData(e.currentTarget)
         const from=String(data.get('from')),to=String(data.get('to'))
-        if(range==='Custom'&&from>to)return toast('Choose an end date on or after the start date.')
+        if(range==='Custom'&&from>to)return toast.warning('Choose an end date on or after the start date.')
         setDates([range,from,to]);choose('')
       }}>
         <div className="ab-line">{invoiceRanges.map(s=><button type="button" key={s} aria-pressed={range===s} onClick={()=>choose(s)}>{s}</button>)}</div>
@@ -293,6 +293,7 @@ function BillingPage({overview}:{overview:boolean}){
           if(taxId&&taxType!=='abn')return toast.error('Choose a tax ID type.')
           setProfile({...profile,name:field('name'),address:field('address'),line2:field('line2'),city:field('city'),region:field('region'),postal:field('postal'),taxType,taxId})
         }
+        if(editing)toast.success('Billing details updated in preview')
         if(limits)setLimit(Math.round(Number(data.get('limit'))*100))
         if(topup||purchasing)setAuto(enabled?{enabled,threshold:Number(data.get('threshold')),amount:Number(data.get('amount'))}:{...auto,enabled})
         if(purchasing)toast('Preview purchase of '+money(Math.round(buy*100))+' · No charge made')

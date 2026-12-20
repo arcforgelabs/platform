@@ -13,6 +13,8 @@ From the platform root run
 
 Open http://127.0.0.1:31875/create-agent and choose Default agent. Review the dedicated gateway price, switch to an existing gateway and confirm that the order shows the selected host. Local orders use a disposable SQLite database. No production credentials are needed for this flow.
 
+See the [notification audit and connection checks](notification-audit.md) for preview behaviour and production dependencies.
+
 ## Release preparation
 
 - Port the preview components into normal console routes and review the UI baseline separately. Retain existing checkout and provisioning safeguards.

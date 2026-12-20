@@ -2734,7 +2734,7 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 .connector-help textarea {width:100%;margin-top:.6rem;font-size:.8rem}
 
 .oc-catalog-controls {display:contents}
-.oc-workspace :is(.oc-catalog-controls,.oc-settings-controls,.oc-installed-list)[inert] {opacity:.43;filter:grayscale(.7);pointer-events:none}
+:is(.oc-catalog-controls,.oc-settings-controls,.oc-installed-list,.oc-workshop-controls,.oc-workshop .sw-learning)[inert] {opacity:.43;filter:grayscale(.7);pointer-events:none}
 .oc-content .oc-catalog-controls {display:flex;flex-direction:column;gap:1rem;min-width:0}
 .oc-content .oc-settings {max-width:46rem;gap:2rem;grid-template-columns:minmax(0,1fr)}
 .oc-settings-controls {display:grid;grid-template-columns:minmax(0,1fr);gap:1.25rem}
@@ -2791,3 +2791,38 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 }
 @keyframes catalog-sheet-up {from{transform:translateY(100%)}to{transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.catalog-shade[data-state],.catalog-sheet[data-state]{animation:none}}
+
+/* Inbox and feedback */
+button.af-inbox-trigger {position:relative;overflow:visible}
+.af-inbox-trigger b {margin-left:auto;background:var(--primary);color:var(--primary-foreground);font-size:10px;line-height:16px;min-width:16px;text-align:center;border-radius:1rem}
+[data-collapsible=icon] .af-inbox-trigger b {position:absolute;right:-2px;top:-2px;box-shadow:0 0 0 2px var(--sidebar)}
+.af-inbox[data-slot] {display:flex;flex-direction:column;gap:0;width:min(390px,calc(100vw - 16px));height:min(500px,calc(100dvh - 16px));padding:0;overflow:hidden;background:var(--popover);border-radius:1rem;font-size:13px;box-shadow:0 12px 48px #0004}
+.af-inbox :is(header,nav,footer,.af-issues>div,.af-issues a,.af-issues>div>div) {display:flex;align-items:center;gap:8px}
+.af-inbox header {padding:14px 14px 8px 18px}
+.af-inbox strong {font-size:16px;margin-right:auto}
+.af-inbox svg {width:16px;height:16px;flex:none}
+.af-inbox :is(button,header a) {cursor:pointer;color:var(--muted-foreground);padding:6px;border-radius:8px}
+.af-inbox :is(button,header a):hover,.af-inbox nav button[aria-pressed=true],.af-issues a:hover {color:var(--foreground);background:var(--secondary)}
+.af-inbox nav {gap:2px;padding:0 10px 12px;border-bottom:1px solid var(--border)}
+.af-inbox nav button {padding:5px clamp(5px,2vw,11px)}
+.af-issues {flex:1;overflow:auto;overscroll-behavior:contain;padding:6px}
+.af-issues>div {padding-right:6px}
+.af-issues a,.af-issues>div>div {flex:1;min-width:0;border-radius:10px;padding:10px;font-size:13.5px;font-weight:500}
+.af-issues span {flex:1;overflow-wrap:anywhere}
+.af-issues small {display:block;color:var(--muted-foreground);font-size:12.5px;font-weight:400}
+.af-issues svg[data-tone] {width:28px;height:28px;padding:5px;border-radius:50%;background:color-mix(in srgb,currentColor 10%,transparent)}
+.af-issues [data-tone=error],[data-sonner-toast][data-type=error] [data-icon] {color:light-dark(#be3226,#ff7969)}
+.af-issues [data-tone=warning],[data-sonner-toast][data-type=warning] [data-icon] {color:light-dark(#995300,#f4b654)}
+.af-issues [data-tone=info],[data-sonner-toast][data-type=info] [data-icon] {color:light-dark(#1367ad,#76b7ff)}
+[data-sonner-toast][data-type=success] [data-icon] {color:var(--ok)}
+.af-inbox .af-empty {height:100%;justify-content:center;flex-direction:column;color:var(--muted-foreground)}
+.af-empty svg {width:26px;height:26px}
+.af-inbox footer {border-top:1px solid var(--border);padding:8px 12px;justify-content:flex-end}
+.af-runtime {flex-direction:column;align-items:start}
+.af-runtime>div {display:flex;gap:4px}
+.af-runtime button {text-transform:capitalize}
+.af-runtime button[aria-pressed=true] {background:var(--secondary);font-weight:600}
+.af-unavailable {font-size:.72rem;color:var(--muted-foreground)}
+.sys-metrics[inert] {opacity:.45}
+[data-sonner-toaster] [data-sonner-toast][data-styled=true] {border-radius:1rem;padding:14px 16px;gap:12px;font-size:13.5px}
+[data-sonner-toaster] [data-sonner-toast] [data-description] {font-size:12.5px;color:var(--muted-foreground)}
