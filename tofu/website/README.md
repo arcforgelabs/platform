@@ -11,7 +11,7 @@ push to arcforgelabs/website main
   -> GitHub Actions: build, test (that repo's ci.yml)
   -> upload dist/ to R2 bucket arcforge-website (r2-upload.yml, upload key below)
   -> Worker arcforge-website reads the bucket; POST /trial and /enquiry go to D1
-  -> next.arcforge.au now; arcforge.au after the address switch
+  -> arcforge.au
 ```
 
 | Resource | What it is |
@@ -20,7 +20,7 @@ push to arcforgelabs/website main
 | `github_actions_secret.*` | `WEBSITE_R2_ACCESS_KEY_ID`, `WEBSITE_R2_SECRET_ACCESS_KEY` (the upload key) and `WEBSITE_R2_ENDPOINT` in arcforgelabs/website. |
 | `cloudflare_d1_database.leads` | `arcforge-website-leads`, location hint `oc`. The form leads: `trial_requests`, `enquiries`, `notify_requests` (notify me, with its consent record), and `form_hits` for the rate limit. The Worker makes the tables on first use. `prevent_destroy`. |
 | `cloudflare_workers_script.site` | `worker/site.mjs`: the bucket as `SITE_BUCKET` (read), the database as `DB`. |
-| `cloudflare_workers_custom_domain.preview` | `next.arcforge.au`, while `serve_preview = true` (default). |
+| `cloudflare_workers_custom_domain.preview` | `next.arcforge.au`, only when explicitly enabled with `serve_preview = true`. |
 | `cloudflare_workers_custom_domain.apex` | `arcforge.au`, only when `serve_apex = true`: the address switch. |
 
 ## What the Worker does
@@ -129,7 +129,11 @@ so only reviewed code is planned with these keys. Register rows
 
 The gateway's GitHub App must be installed on arcforgelabs/website.
 
-## Apply
+## Original migration (historical)
+
+The migration is complete. The preview is disabled by default. To retire it,
+verify that the plan removes only `cloudflare_workers_custom_domain.preview[0]`
+and its `preview_url` output. Leave the apex and status domains attached.
 
 By journal #1365,
 at the reviewed main SHA, with the existing Arc routes:
