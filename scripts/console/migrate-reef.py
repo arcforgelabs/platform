@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed 0042 only. Both this file and the shared D1 helpers are digest-pinned."""
+"""Separate fixed 0042 and 0043 commands. Both this file and the shared D1 helpers are digest-pinned."""
 import importlib.util
 import json
 import os
@@ -45,8 +45,42 @@ def run(query, entries, status):
     return 0
 
 
+def reason_status(query, entries):
+    names = [name for name, _ in entries]
+    if names[-2:] != ["0042_reef_diagnostics.sql", "0043_reef_reason.sql"]:
+        raise ValueError("expected the exact Reef reason migration list")
+    done = shared.support_history(query, names)
+    if done not in (names[:-1], names):
+        raise ValueError("all migrations through 0042 must already be applied")
+    rows = query("SELECT sql FROM sqlite_master WHERE type='table' AND name='rpc_jobs';")[0]["results"]
+    # SQLite updates the stored CREATE statement when adding the column.
+    schema = "".join(rows[0]["sql"].split()) if len(rows) == 1 else ""
+    base = entries[-2][1].split("CREATE TABLE rpc_jobs (")[1].split(");")[0]
+    expected = "CREATETABLErpc_jobs(" + "".join(base.split())
+    if done == names:
+        column = "".join(entries[-1][1].split("ADD COLUMN ")[1].rstrip(";\n").split())
+        expected = expected.replace(",CHECK(expires_ms", "," + column + ",CHECK(expires_ms")
+    if schema != expected + ")":
+        raise ValueError("Reef job schema and migration history disagree")
+    return done == names
+
+
+def add_reason(query, entries, status):
+    complete = reason_status(query, entries)
+    if status:
+        print("verified Reef migration 0043" if complete else "Reef migration 0043 pending")
+        return 0 if complete else 4
+    if complete:
+        raise ValueError("Reef migration already applied")
+    query(entries[-1][1] + "\nINSERT INTO d1_migrations (name) VALUES ('0043_reef_reason.sql');")
+    if not reason_status(query, entries):
+        raise ValueError("Reef migration verification failed")
+    print("verified Reef migration 0043")
+    return 0
+
+
 def main(argv):
-    if argv not in (["--reef-only"], ["--reef-status"]):
+    if argv not in (["--reef-only"], ["--reef-status"], ["--reason-status"], ["--reason-only"]):
         raise ValueError("invalid fixed D1 migration command")
     ENV, TOFU, ACCOUNT = shared.ENV, shared.TOFU, shared.ACCOUNT
     database_id, NoRedirect = shared.database_id, shared.NoRedirect
@@ -73,7 +107,10 @@ def main(argv):
             raise ValueError("D1 query failed; inspect private provider diagnostics")
         return payload["result"]
 
-    return run(query, shared.migrations(shared.FOLDER), argv == ["--reef-status"])
+    entries = shared.migrations(shared.FOLDER)
+    if argv in (["--reason-only"], ["--reason-status"]):
+        return add_reason(query, entries, argv == ["--reason-status"])
+    return run(query, entries, argv == ["--reef-status"])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ type Status = {
   version: string | null
   until: number | null
   job: {
-    state: 'waiting' | 'connected' | 'disconnected' | 'expired' | 'unknown'
+    state: keyof typeof labels
     checkedAt: number | null
   } | null
 }
@@ -16,7 +16,14 @@ const labels = {
   connected: 'Channels connected',
   disconnected: 'Channels disconnected',
   expired: 'Check timed out',
-  unknown: 'Connection unclear',
+  unknown: 'No connection details available',
+  none_enabled: 'No enabled channels are set up',
+  mixed: 'Some channels are connected and others are disconnected',
+  unreported: 'OpenClaw did not report a connection for every channel',
+  invalid_reply: 'OpenClaw returned an unreadable answer',
+  call_failed: 'The local OpenClaw call failed',
+  call_timeout: 'OpenClaw took too long to reply',
+  setup_failed: 'The channel checker could not start',
 }
 export function ReefRpc({ staff = false }: { staff?: boolean }) {
   const path = staff

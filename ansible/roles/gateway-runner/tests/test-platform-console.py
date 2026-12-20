@@ -87,8 +87,8 @@ class Job(unittest.TestCase):
     def test_attended_console_runs_only_the_pinned_0041_job_after_approval(self):
         self.assert_attended_migration("console-d1-0041", m.verify_console_0041_migrator, ["--support-only"])
 
-    def test_attended_reef_0042(self):
-        self.assert_attended_migration("console-d1-0042", m.verify_console_0042_migrator, ["--reef-only"])
+    def test_attended_reef_0043(self):
+        self.assert_attended_migration("console-d1-0043", m.verify_console_0043_migrator, ["--reason-only"])
 
     def assert_attended_migration(self, operation, verifier, arguments):
         sha = "b" * 40
@@ -115,11 +115,11 @@ class Job(unittest.TestCase):
             def run(cmd, **kwargs):
                 if cmd[0] == "/usr/bin/systemctl":
                     return types.SimpleNamespace(stdout="", returncode=0)
-                if cmd[-1] == ("--reef-status" if operation == "console-d1-0042" else "--support-status"):
+                if cmd[-1] == ("--reason-status" if operation == "console-d1-0043" else "--support-status"):
                     self.assertEqual(kwargs["pass_fds"], [9, 9, 9])
                     trace.read_history()
                     return types.SimpleNamespace(returncode=preflight_result)
-                script = "migrate-reef.py" if operation == "console-d1-0042" else "migrate.py"
+                script = "migrate-reef.py" if operation == "console-d1-0043" else "migrate.py"
                 self.assertEqual(cmd, ["/usr/bin/python3", "-I", "scripts/console/" + script, *arguments])
                 self.assertEqual(kwargs["pass_fds"], [9, 9, 9])
                 trace.run_migration()
@@ -157,7 +157,7 @@ class Job(unittest.TestCase):
                             manifest_0041(target)
 
                 source.checkout.side_effect = checkout
-                if operation in ("console-d1-0041", "console-d1-0042"):
+                if operation in ("console-d1-0041", "console-d1-0043"):
                     preflight_result = 1
                     with self.assertRaisesRegex(ValueError, "before approval"):
                         m.main(["migrate", sha], direct=approval)
@@ -179,7 +179,7 @@ class Job(unittest.TestCase):
             rs.resolve.assert_called_with(github, "arcforgelabs/platform", "read", sha, trains=False)
             rs.ci_gate_passed.assert_called_with("arcforgelabs/platform", sha)
             expected = ["approval.qualify", "checkout"]
-            if operation in ("console-d1-0041", "console-d1-0042"):
+            if operation in ("console-d1-0041", "console-d1-0043"):
                 expected.append("read_history")
             expected += ["approval.authorize", "run_migration", "approval.finish"]
             self.assertEqual([c[0] for c in trace.mock_calls], expected)
@@ -210,19 +210,21 @@ class Job(unittest.TestCase):
                 target = Path(work, file)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / file, target)
-            # A previous approval must never admit the new 0042 migration.
+            # A previous approval must never admit the new 0043 migration.
             with self.assertRaisesRegex(ValueError, "reviewed migration list"):
                 m.verify_console_0041_migrator(work)
             reef = Path(work, "scripts/console/migrate-reef.py")
             shutil.copyfile(ROOT / "scripts/console/migrate-reef.py", reef)
-            m.verify_console_0042_migrator(work)
-            reef.write_bytes(reef.read_bytes() + b"\n")
             with self.assertRaisesRegex(ValueError, "0042"):
                 m.verify_console_0042_migrator(work)
+            m.verify_console_0043_migrator(work)
+            reef.write_bytes(reef.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "0043"):
+                m.verify_console_0043_migrator(work)
             shutil.copyfile(ROOT / "scripts/console/migrate-reef.py", reef)
             manifest_0041(Path(work, files[1]))
-            with self.assertRaisesRegex(ValueError, "0042"):
-                m.verify_console_0042_migrator(work)
+            with self.assertRaisesRegex(ValueError, "0043"):
+                m.verify_console_0043_migrator(work)
             m.verify_console_0041_migrator(work)
             for file in files:
                 with self.subTest(file=file):

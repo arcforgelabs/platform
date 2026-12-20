@@ -11,6 +11,8 @@ REEF = "cw42km"
 ACTION = "support.channels.status"
 MAX_GRANT_MS = 7 * 24 * 60 * 60 * 1000
 MAX_JOB_MS = 60_000
+CHANNEL_STATES = ("connected", "disconnected", "unknown", "none_enabled", "mixed",
+                  "unreported", "invalid_reply", "call_failed", "call_timeout", "setup_failed")
 
 
 class Refused(Exception):
@@ -105,7 +107,7 @@ def run(job: Job, *, target_box, console: Console, read_channels, clock_ms):
         # Treat even the pinned host as untrusted. Never forward arbitrary JSON.
         if not (
             type(result) is dict and set(result) == {"state", "checkedAt"}
-            and result["state"] in ("connected", "disconnected", "unknown")
+            and result["state"] in CHANNEL_STATES
             and type(result["checkedAt"]) is int
         ):
             raise Refused("invalid result")

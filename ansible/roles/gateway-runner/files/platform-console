@@ -674,6 +674,21 @@ CONSOLE_0042_MIGRATOR_SHA256 = "a510e6721a545a203af56de2d396a978c35259ec8d9531ec
 CONSOLE_0042_MANIFEST_SHA256 = "6a83a2173137e9f29550468914c8322034d4ef890bab7de38ea946439d9f38b5"
 
 
+CONSOLE_0043_MIGRATOR_SHA256 = "78f5e26d1adb7607ec427a48b21c0fd5b441c88cb869bf27967840b7f37296f0"
+CONSOLE_0043_MANIFEST_SHA256 = "fae8b9504967b89892c5fa160c27d51c9b98d4623465e057f3e19cf034139fb9"
+
+
+def verify_console_0043_migrator(dest):
+    root = Path(dest)
+    executor = root / "scripts/console/migrate.py"
+    manifest = root / "ui/worker/migrations/SHA256SUMS"
+    reef = root / "scripts/console/migrate-reef.py"
+    if (hashlib.sha256(reef.read_bytes()).hexdigest() != CONSOLE_0043_MIGRATOR_SHA256
+            or hashlib.sha256(executor.read_bytes()).hexdigest() != CONSOLE_0041_MIGRATOR_SHA256
+            or hashlib.sha256(manifest.read_bytes()).hexdigest() != CONSOLE_0043_MANIFEST_SHA256):
+        raise ValueError("Console 0043 requires the reviewed migrator and pinned manifest")
+
+
 def verify_console_0042_migrator(dest):
     root = Path(dest)
     executor = root / "scripts/console/migrate.py"
@@ -731,7 +746,8 @@ def main(argv, *, direct=None):
     loader.exec_module(rs)
     if direct is not None:
         if (direct.mode not in ("archive-migrate", "archive-migrate-reconcile", "console-d1-0041", "console-d1-0041-reconcile",
-                                "console-d1-0042", "console-d1-0042-reconcile") or argv != ["migrate", direct.sha]
+                                "console-d1-0042", "console-d1-0042-reconcile",
+                                "console-d1-0043", "console-d1-0043-reconcile") or argv != ["migrate", direct.sha]
                 or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
             raise ValueError("direct approval is only for the selected Console migration")
     elif argv[0] == "migrate":
@@ -783,10 +799,13 @@ def main(argv, *, direct=None):
             rs.require_owner_go("platform-console", received)
         if direct is not None:
             archive = direct.mode.startswith("archive-migrate")
-            reef = direct.mode.startswith("console-d1-0042")
+            reef = direct.mode.startswith(("console-d1-0042", "console-d1-0043"))
             if archive:
                 verify_archive_migrator(dest)
                 status, write = "--archive-status", "--archive-only"
+            elif direct.mode.startswith("console-d1-0043"):
+                verify_console_0043_migrator(dest)
+                status, write = "--reason-status", "--reason-only"
             elif reef:
                 verify_console_0042_migrator(dest)
                 status, write = "--reef-status", "--reef-only"
@@ -844,7 +863,7 @@ def dispatch(rs, argv, dest, locks, stamp, sha):
 
 
 def run_migrations(rs, dest, locks, *args):
-    script = "migrate-reef.py" if args in (("--reef-status",), ("--reef-only",)) else "migrate.py"
+    script = "migrate-reef.py" if args in (("--reef-status",), ("--reef-only",), ("--reason-only",), ("--reason-status",)) else "migrate.py"
     argv = ["/usr/bin/python3", "-I", "scripts/console/" + script, *args]
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU": PLATFORM_TOFU}
     return subprocess.run(argv, cwd=dest, env=env, pass_fds=locks).returncode
