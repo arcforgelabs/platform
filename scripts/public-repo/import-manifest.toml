@@ -175,6 +175,19 @@ why = "Live alignment register (dates, owners)."
 path = "tofu/console/bundle/"
 why = "Built console; the public repo builds it again (see the bundle entry)."
 
+[[exclude]]
+path = "tofu/clawrouter-staging/bundle/"
+why = "Rebuild the staging Worker from its pinned source in manual CI."
+
+[[exclude]]
+path = "tofu/clawrouter-staging/release.auto.tfvars.json"
+why = "The release digest and Staff signing key pin belong to the private staging deployment."
+
+[[bundle]]
+path = "tofu/clawrouter-staging/bundle/"
+keep = false
+build = "Dispatch .github/workflows/clawrouter-staging.yml on main and verify the clawrouter-staging artifact per scripts/clawrouter/staging/README.md."
+
 [[bundle]]
 path = "tofu/console/bundle/"
 keep = false
