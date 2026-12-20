@@ -1,3 +1,5 @@
+import * as CatalogDialog from '@radix-ui/react-dialog'
+import { X as CatalogClose } from 'lucide-react'
 import { examples as previewAgents, readPalette, previewHosts, previewHost, usePreviewConnector, SharedComputerLink, previewSystemUrl } from "arc-preview-build-card"
 import { PanelLeft as CatalogPanel, ChevronDown as PickerArrow, Bot as AllAgentsIcon } from "lucide-react"
 
@@ -281,7 +283,11 @@ function CustomizeWorkspace({agent, identity, selector,section,setSection,settin
   function icon(item: typeof installed[number]) {
     return item.icon ? <img src={item.icon} alt="" loading="lazy" /> : item.kind === 'skill' ? <Sparkles /> : <OpenClawMark />
   }
-  function showSettings(ref = '') {
+  const [settingsKind,setSettingsKind]=useState('plugin')
+  const opener=useRef<HTMLElement|null>(null)
+  function showSettings(ref = '',kind:string=section) {
+    opener.current=document.activeElement as HTMLElement
+    setSettingsKind(kind)
     setConfirmRemove(false);setDetail(ref); setAdvanced(false); setSearch(''); setSettings(true)
   }
   function remove(tool:ProfileDependency) {
@@ -301,20 +307,32 @@ function CustomizeWorkspace({agent, identity, selector,section,setSection,settin
       <h3>Installed</h3>
       <div className="oc-installed-list" inert={offline}>
         {installed.map(item => <button key={item.kind+item.ref} title={item.label} onClick={() => {
-          setSection(item.kind === 'skill' ? 'skill' : 'plugin');showSettings(item.ref)
+          showSettings(item.ref,item.kind)
         }}>{icon(item)}<span>{item.label}</span></button>)}
       </div>
     </aside>
-    <div className="oc-content" key={section + String(settings)}>
+    <div className="oc-content" key={section}>
       {section==='agent' ? <IndividualSettings identity={identity} gateway={gateway} offline={offline} warning={warning}
         enabled={new Set(installed.filter(item=>item.kind==='plugin' && pluginStatus(item.id)==='Enabled').map(item=>item.id))}/> :
-      settings ? <section className="oc-settings">
-        <header className="oc-heading">
-          <div><h2>{section==='plugin'?'Plugins':'Skills'}</h2>
-            <p>{section==='plugin'?'Manage plugin settings and access.':'Manage skill settings and access.'}</p>
-          </div>
-          <div className="oc-catalog-actions">{section==='plugin' && gateway}<button title="Back to Customize" aria-label="Back to Customize" onClick={()=>setSettings(false)}><ArrowLeft size={16}/></button></div>
-        </header>
+      section === 'templates' ? <OpenClawSetupMock embedded scenario={null} /> :
+      section === 'workshop' ? <SkillWorkshop agent={agent} /> :
+      <ProfileToolBrowser view={section} creator={{values:{customize:values},customize}}
+        workspace={{gateway,warning,offline,sharedGateway:shared?host.gatewayId:undefined,settings:() => showSettings(),bundled:bundledRefs}} />}
+    </div>
+    <CatalogDialog.Root open={settings} onOpenChange={setSettings}>
+      <CatalogDialog.Portal>
+        <CatalogDialog.Overlay className="catalog-shade"/>
+        <CatalogDialog.Content className="catalog-sheet oc-settings"
+          onOpenAutoFocus={e=>{e.preventDefault();(e.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('button[data-dismiss]')?.focus()}}
+          onCloseAutoFocus={e=>{e.preventDefault();opener.current?.focus({preventScroll:true})}}>
+          <header className="oc-heading">
+            <div><CatalogDialog.Title>{settingsKind==='plugin'?'Plugins':'Skills'}</CatalogDialog.Title>
+              <CatalogDialog.Description>Manage {settingsKind} settings and access.</CatalogDialog.Description>
+            </div>
+            {settingsKind==='plugin' && gateway}
+            <CatalogDialog.Close data-dismiss aria-label="Close settings"><CatalogClose size={18}/></CatalogDialog.Close>
+          </header>
+          <div className="catalog-sheet-body">
         {warning}
         <div className="oc-settings-controls" inert={offline}>
         <div className="oc-setting-tabs" role="group" aria-label="Settings views">{['Installed','Advanced'].map((label,i) =>
@@ -336,17 +354,16 @@ function CustomizeWorkspace({agent, identity, selector,section,setSection,settin
               <Button variant="outline" onClick={()=>setConfirmRemove(true)}>Uninstall</Button></div>
           </> : selected.tool ? <Button disabled={offline} variant="outline" onClick={() => remove(selected.tool!)}>Remove</Button> : <small>Included with this computer</small>}
         </div> : <>
-          <label className="template-browser-search"><Search/><input type="search" placeholder={section==="plugin"?"Search installed plugins":"Search installed skills"} value={search} onChange={e => setSearch(e.target.value)} /></label>
-          <div className="oc-settings-list">{installed.filter(item => item.kind === section && item.label.toLowerCase().includes(search.toLowerCase())).map(item =>
+          <label className="template-browser-search"><Search/><input type="search" placeholder={settingsKind==="plugin"?"Search installed plugins":"Search installed skills"} value={search} onChange={e => setSearch(e.target.value)} /></label>
+          <div className="oc-settings-list">{installed.filter(item => item.kind === settingsKind && item.label.toLowerCase().includes(search.toLowerCase())).map(item =>
             <button key={item.ref} onClick={() => setDetail(item.ref)}>{icon(item)}<span>{item.label}<small>{item.description}</small></span>
-              {section==='plugin' && <em data-status={pluginStatus(item.id)}>{pluginStatus(item.id)}</em>}<ChevronRight /></button>)}</div>
+              {settingsKind==='plugin' && <em data-status={pluginStatus(item.id)}>{pluginStatus(item.id)}</em>}<ChevronRight /></button>)}</div>
         </>}
         </div>
-      </section> : section === 'templates' ? <OpenClawSetupMock embedded scenario={null} /> :
-      section === 'workshop' ? <SkillWorkshop agent={agent} /> :
-      <ProfileToolBrowser view={section} creator={{values:{customize:values},customize}}
-        workspace={{gateway,warning,offline,sharedGateway:shared?host.gatewayId:undefined,settings:() => showSettings(),bundled:bundledRefs}} />}
-    </div>
+          </div>
+        </CatalogDialog.Content>
+      </CatalogDialog.Portal>
+    </CatalogDialog.Root>
   </div>
 }
 const learningModes = [

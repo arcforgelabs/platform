@@ -219,7 +219,7 @@ function ProfileToolBrowser({ creator, view, workspace }: {
   return <div className='profile-catalog-main'>
       {workspace ? <header className="oc-heading"><div><h2>{title}</h2>
         <p>{kind === 'plugin' ? (workspace.sharedGateway?'Plugins apply to every agent on this computer.':'Add capabilities with plugins.') : 'Manage your agent skills.'} <a href={'https://docs.openclaw.ai/tools/' + title.toLowerCase()} target="_blank" rel="noreferrer">Learn more</a></p></div>
-        <div className="oc-catalog-actions">{kind === "plugin" && workspace.gateway}<button aria-label={title + ' settings'} onClick={workspace.settings}><Settings size={17} /></button></div>
+        <div className="oc-catalog-actions">{kind === "plugin" && workspace.gateway}<button aria-haspopup="dialog" aria-label={title + ' settings'} onClick={workspace.settings}><Settings size={17} /></button></div>
       </header> : <DialogHeader>
         <DialogTitle>{showSelected ? 'Selected tools' : title}</DialogTitle>
         <DialogDescription>{showSelected ? 'Skills and plugins you’ve added to this draft.' : `Choose ClawHub ${title.toLowerCase()} for this agent.`}</DialogDescription>
