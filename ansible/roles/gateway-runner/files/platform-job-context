@@ -623,6 +623,10 @@ class Job:
             if len(self.owner_args) < 3:
                 raise ValueError("customer owner has no exact target")
             box = self.owner_args[1]
+            if (self.owner_args in (["monitoring-check", "b2ka0z", self.sha],
+                                    ["monitoring-install", "b2ka0z", self.sha])
+                    and args == ["output", "tofu/grafana"]):
+                return
             if mode == "output" and (len(args) != 2 or args[1] not in ("tofu/customers", "tofu/customers@box-" + box)):
                 raise ValueError("customer output differs from its owner box")
             if mode.startswith("roboforge-") and box != "c235hc":

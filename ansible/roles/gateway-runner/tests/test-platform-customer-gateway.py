@@ -2079,6 +2079,56 @@ tofu() {
                 self.assertEqual(seen["controller"].get("support_ssh_lookup"), entry.get("b4x9tz"))
                 self.assertNotIn(lookup["token"], " ".join(seen["cmd"]))
 
+    def test_monitoring_bound_to_installed_rehearsal(self):
+        push = ("GRAFANA_PROM_URL=https://example.invalid/write\nGRAFANA_PROM_USER=1\n"
+                "GRAFANA_LOKI_URL=https://example.invalid/logs\nGRAFANA_LOKI_USER=2\nGRAFANA_TOKEN=fake\n")
+        host = "prod-gw-b2ka0z-01"
+        built = dict(account="c235hc", host=host, ssh_hostname="b2ka0z-ssh.arcforge.space")
+        outputs = dict(build_service_token=OUTPUTS["build_service_token"],
+                       gateways=dict(value={"b2ka0z": built}),
+                       alloy_env=dict(value={host: push, "other": "never copy"}))
+        for mode in pcg.MONITORING:
+            for argv in ([mode, "c235hc", SHA], [mode, "b2ka0z", "main"], [mode, "b2ka0z", SHA, "extra"]):
+                with self.assertRaises(SystemExit):
+                    pcg.parse(argv)
+            with self.assertRaises(SystemExit):
+                pcg.split_data([mode, "b2ka0z", SHA, "--data", SHA])
+            with tempfile.TemporaryDirectory() as tmp:
+                make = tempfile.NamedTemporaryFile
+                with mock.patch.object(pcg.tempfile, "NamedTemporaryFile",
+                                       side_effect=lambda **kw: make(dir=tmp, suffix=kw["suffix"])):
+                    code, seen, kc, rs = self.run_v2(mode, outputs, box="b2ka0z", account="c235hc")
+            self.assertEqual(code, 0)
+            self.assertEqual(seen["cmd"][:5], ["ansible-playbook", "playbooks/rehearsal-monitoring.yml",
+                             "--limit", "localhost," + host, "--extra-vars"])
+            self.assertEqual(seen["cmd"][6:], ["-i", "localhost,"] + (["--check"] if mode == "monitoring-check" else []))
+            self.assertEqual(seen["users"], {"security_agent_grafana_env": push})
+            self.assertEqual(seen["mode"], 0o600)
+            self.assertNotIn("GRAFANA_TOKEN", str(seen["cmd"]))
+            self.assertFalse(os.path.exists(seen["users_file"]))
+            kc.assert_not_called()
+        for bad in ("", push + "EXTRA=yes\n", None):
+            outputs["alloy_env"]["value"][host] = bad
+            with contextlib.redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(self.run_v2(mode, outputs, box="b2ka0z", account="c235hc")[0], 1)
+            self.assertIn('push credential', error.getvalue())
+        built["host"] = "other"
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(self.run_v2(mode, outputs, box="b2ka0z", account="c235hc")[0], 1)
+        self.assertIn('built host', error.getvalue())
+
+    def test_monitoring_output_policy(self):
+        ctx = load("monitoring_context", os.path.join(FILES, "platform-job-context"))
+        job = object.__new__(ctx.Job)
+        job.owner, job.sha, job.authority = "platform-customer-gateway", SHA, {"kind": "installed"}
+        for mode in pcg.MONITORING:
+            job.owner_args = [mode, "b2ka0z", SHA]
+            job._policy(["output", "tofu/grafana"], {})
+            for argv in ([mode, "c235hc", SHA], [mode, "b2ka0z", "b"*40], ["apply", "b2ka0z", SHA]):
+                job.owner_args = argv
+                with self.assertRaises(ValueError):
+                    job._policy(["output", "tofu/grafana"], {})
+
     def test_rehearsal_support_uses_the_applied_identity_without_passing_it_in_argv(self):
         address = "operator@example.invalid"
         ca = "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAA"
