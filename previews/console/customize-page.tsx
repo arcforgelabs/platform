@@ -258,10 +258,15 @@ function CustomizeWorkspace({agent, identity, selector,section,setSection,settin
     <a href={previewSystemUrl(agent,host)}><Server size={15}/>{host.gatewayId}</a>
     <SharedComputerLink id={agent} name={previewAgentChoices().find(a=>a.id===agent)!.name}/>
   </div>
-  const warning=offline && <div className="oc-connection">
-    <div><ConnectorHelp key={health} agent={agent}/><p role="status">Controls are unavailable until sync resumes.</p></div>
+  const warning=offline && <details className="oc-connection" key={health}>
+    <summary>
+      <img src="/plugin-icons/arcforgelabs-connector.png" alt="Arc Forge" width={22} height={22}/>
+      <strong>{health==='missing'?'Plugin missing':health==='disabled'?'Plugin disabled':'Not responding'}</strong>
+      <span>How to fix</span><PickerArrow size={15}/>
+    </summary>
+    <ConnectorHelp agent={agent}/>
     <a className="text-xs" href={previewSystemUrl(agent,host)}>Device details</a>
-  </div>
+  </details>
   const inventory=host && ['browser','device-pair','file-transfer',...(sampleGatewayPlugins[host.gatewayId] ?? [])]
   const bundled = plannedBoxPlugins.filter(p => (!inventory || p.source==='Managed box' || inventory.includes(p.id))
     && !(host && p.id===connectorId && health==='missing')).map(p => ({

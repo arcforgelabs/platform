@@ -2637,11 +2637,18 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 .ab-modal.ab-edit form :is(input,button[role=combobox]):focus-visible {outline:1px solid var(--primary);border-color:var(--primary)}
 .ab-modal.ab-edit form .ab-line {margin-top:8px;justify-content:flex-end;gap:8px}
 .ab-modal.ab-edit form .ab-line button {height:40px;padding:0 18px}
-.oc-catalog-actions,.oc-gateway,.oc-gateway>a:first-child,.oc-connection {display:flex;align-items:center;gap:.5rem}
+.oc-catalog-actions,.oc-gateway,.oc-gateway>a:first-child {display:flex;align-items:center;gap:.5rem}
 .oc-heading:has(.oc-catalog-actions),.oc-settings .oc-heading {flex-wrap:wrap;gap:.5rem}
 .oc-heading .oc-gateway>a:first-child {font-size:.8rem;color:var(--muted-foreground)}
 .oc-heading .oc-gateway>a:first-child:hover {color:var(--foreground)}
-.oc-connection {justify-content:space-between;flex-wrap:wrap;padding:1rem;border-radius:1rem;background:var(--card);font-size:.85rem}
+.oc-connection {border-radius:1rem;background:var(--card);font-size:.85rem}
+.oc-connection summary {display:flex;align-items:center;gap:.55rem;padding:.85rem 1rem;cursor:pointer;list-style:none}
+.oc-connection summary::-webkit-details-marker {display:none}
+.oc-connection summary span {margin-left:auto;font-size:.8rem}
+.oc-connection summary svg {color:var(--muted-foreground)}
+.oc-connection[open] summary svg {transform:rotate(180deg)}
+.oc-connection[open] summary {border-bottom:1px solid var(--border)}
+.oc-connection>a {display:inline-block;margin:0 1rem .9rem}
 .oc-connection p {color:var(--muted-foreground);font-size:.8rem}
 .dex-heading .dex-host,.oc-gateway .dex-host {
   margin-left:auto; flex:none; display:flex; align-items:center; border-radius:20px;
@@ -2719,7 +2726,7 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 .connector-actions,.sys-connector-preview>div {display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.65rem}
 .connector-actions :is(button,a),.sys-connector-preview button {border:1px solid var(--border);border-radius:2rem;padding:.28rem .65rem;font-weight:500;font-size:.75rem}
 
-.oc-connection .connector-help {flex:1 1 24rem}
+.oc-connection .connector-help {padding:.85rem 1rem .4rem}
 .connector-help {min-width:0;overflow-wrap:anywhere}
 .connector-help small {display:block;margin-top:.5rem;color:var(--muted-foreground)}
 .connector-actions :is(button,a),.oc-settings .connector-actions a {display:inline-flex;align-items:center;gap:.35rem;color:var(--foreground);background:var(--background)}
@@ -2744,7 +2751,6 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 .oc-settings-list button em[data-status="Enabled"]::before {background:var(--ok)}
 .oc-settings-list button em[data-status="Needs setup"]::before {background:#eab044}
 .oc-settings-list button svg:last-child {color:var(--muted-foreground);width:.85rem}
-.oc-connection .connector-help+p {margin-top:.35rem}
 @media(max-width:600px){
  .oc-settings-list button {gap:.5rem;padding:.55rem .25rem}
  .oc-settings-list button>:first-child {width:2rem;height:2rem}
