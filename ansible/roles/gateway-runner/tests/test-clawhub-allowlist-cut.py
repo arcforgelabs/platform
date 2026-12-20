@@ -75,6 +75,41 @@ workspace=''
 ''' + FUNCTIONS + '\napply "$@"\n', "test", *args,
             ], cwd=root, input=answer, text=True, capture_output=True, check=False)
 
+    def test_staff_runner_isolated_from_other_client_rollouts(self):
+        args = ("tofu/staff-keycloak", SHA, "--runner-approval-only")
+        def item(suffix, **fields):
+            return dict(mode="managed", address=f"keycloak_openid_client{suffix}.runner_canary_approval[0]",
+                        change=dict(actions=["create"], before=None, after=dict(realm_id="staff", **fields)))
+
+        rows = [item("", client_id="openbao-runner-canary", access_type="CONFIDENTIAL"),
+                item("_default_scopes", default_scopes=["basic"]), item("_optional_scopes", optional_scopes=[])]
+        data = dict(resource_changes=rows)
+        result = self.run_apply(data, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("-target="), 3)
+        for row in rows:
+            self.assertIn("-target=" + row["address"], result.stdout)
+        self.assertEqual(result.stdout.count("tofu apply -input=false"), 1)
+        self.assertIn("floor " + SHA, result.stdout)
+        self.assertNotIn("tofu apply", self.run_apply(data, *args, answer="no\n").stdout)
+        existing = [dict(r, change=dict(r["change"], actions=["no-op"], before=r["change"]["after"])) for r in rows]
+        result = self.run_apply(dict(resource_changes=existing), *args, answer="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("tofu apply", result.stdout)
+        self.assertNotIn("floor ", result.stdout)
+        support = [dict(r, address=r["address"].replace("runner_canary", "support_ssh")) for r in rows]
+        for bad in (rows + support, rows[:2], rows + rows[:1], existing[:1] + rows[1:],
+                    rows[:2] + [item("_optional_scopes", optional_scopes=["email"])],
+                    rows[:1] + [item("_default_scopes", default_scopes=["profile"])] + rows[2:],
+                    [item("", client_id="other", access_type="CONFIDENTIAL")] + rows[1:],
+                    [dict(rows[0], previous_address="moved")] + rows[1:],
+                    *[[dict(rows[0], change=dict(rows[0]["change"], **delta))] + rows[1:] for delta in (
+                        dict(actions=["delete", "create"]), dict(actions=["update"]), dict(importing={"id": "x"}))]):
+            result = self.run_apply(dict(resource_changes=bad), *args)
+            self.assertNotEqual(result.returncode, 0, bad)
+            self.assertNotIn("tofu apply", result.stdout)
+            self.assertNotIn("floor ", result.stdout)
+
     def test_fleet_dashboard_is_create_only_without_changing_the_stack_floor(self):
         args = ("tofu/grafana", SHA, "--fleet-dashboard-only")
         after = dict(folder="arcforge-box", overwrite=False,

@@ -27,6 +27,7 @@
 #   platform-tofu apply tofu/keycloak-host <main commit> --keycloak-production-peer-only
 #                                             provision the idle Sydney peer
 #   platform-tofu apply tofu/keycloak <main commit> --sure-only|--sure-personal-only
+#   platform-tofu apply tofu/staff-keycloak <installed commit> --runner-approval-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-dashboard-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-alerts-only
 #                                             create only the Sure sign-in client and its scopes
@@ -2596,11 +2597,63 @@ require((seen == base and creates == base) or (seen == set(expected) and creates
 '
 }
 
+# The Staff stack includes other independently scheduled clients. Targeting
+# selects the runner resources but can still pull in changes to dependencies.
+check_runner_approval_plan() {
+  python3 -I /dev/fd/3 "$@" 3<<'PY'
+import json
+import sys
+
+expected = {arg.removeprefix("-target=") for arg in sys.argv[1:]}
+plan = json.load(sys.stdin)
+if (plan.get("errored") or plan.get("resource_drift") or plan.get("deferred_changes")
+        or any(out["actions"] != ["no-op"] for out in plan.get("output_changes", {}).values())):
+    sys.exit("unexpected drift, output change or incomplete Staff plan")
+seen = set()
+actions = set()
+for row in plan["resource_changes"]:
+    change = row["change"]
+    address = row["address"]
+    if ("previous_address" in row or "deposed" in row or "importing" in change
+            or "generated_config" in change):
+        sys.exit("unexpected Staff resource ownership change")
+    if address not in expected:
+        if change["actions"] == ["no-op"] or (row["mode"] == "data" and change["actions"] == ["read"]):
+            continue
+        sys.exit("unexpected Staff dependency change")
+    if (address in seen or row["mode"] != "managed" or change["actions"] not in (["create"], ["no-op"])
+            or (change["actions"] == ["create"] and change["before"] is not None)):
+        sys.exit("unexpected runner client action")
+    seen.add(address)
+    actions.add(change["actions"][0])
+    after = change["after"]
+    if after["realm_id"] != "staff":
+        sys.exit("unexpected runner realm")
+    if address.startswith("keycloak_openid_client."):
+        if after["client_id"] != "openbao-runner-canary" or after["access_type"] != "CONFIDENTIAL":
+            sys.exit("unexpected runner client")
+    elif address.startswith("keycloak_openid_client_default_scopes."):
+        if after["default_scopes"] != ["basic"]:
+            sys.exit("unexpected runner default scopes")
+    elif after["optional_scopes"] != []:
+        sys.exit("unexpected runner optional scopes")
+if len(expected) != 3 or seen != expected or len(actions) != 1:
+    sys.exit("expected the complete runner client and its two scope assignments")
+print(actions.pop())
+PY
+}
+
 apply() {
   local target=() check= preflight= archive_only=0 peer_state= verified=
   if [ $# -ne 2 ]; then
     [ $# -eq 3 ] || usage
     case "$1:$3" in
+      tofu/staff-keycloak:--runner-approval-only)
+        [ -z "$workspace" ] || usage
+        target=('-target=keycloak_openid_client.runner_canary_approval[0]'
+                '-target=keycloak_openid_client_default_scopes.runner_canary_approval[0]'
+                '-target=keycloak_openid_client_optional_scopes.runner_canary_approval[0]')
+        check=check_runner_approval_plan ;;
       tofu/grafana:--fleet-dashboard-only)
         [ -z "$workspace" ] || usage
         target=(-target=grafana_dashboard.fleet)
@@ -2681,6 +2734,13 @@ apply() {
     tofu show -json "$tmp/tfplan" | "$check" "${target[0]#-target=}" || die "fleet plan refused"
   elif [ "$check" = check_clawhub_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
+  elif [ "$check" = check_runner_approval_plan ]; then
+    verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "runner approval plan refused"
+    case "$verified" in
+      no-op) echo "Runner approval client and scopes verified. No apply required."; return ;;
+      create) echo "Verified the runner approval client and both scope assignments only." ;;
+      *) die "unknown runner approval plan" ;;
+    esac
   elif [ "$check" = check_keycloak_sure_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" "${target[@]}" || die "Sure sign-in plan refused"
   elif [ "$check" = check_keycloak_production_peer_plan ]; then
