@@ -25,7 +25,7 @@ variables {
   upload_secret_access_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
-run "serves_the_test_address_and_arcforge_au" {
+run "serves_arcforge_au_without_the_preview" {
   command = plan
 
   assert {
@@ -70,10 +70,9 @@ run "serves_the_test_address_and_arcforge_au" {
   }
 
   assert {
-    condition     = cloudflare_workers_custom_domain.preview[0].hostname == "next.arcforge.au" && cloudflare_workers_custom_domain.preview[0].service == "arcforge-website"
-    error_message = "next.arcforge.au goes to the site Worker."
+    condition     = length(cloudflare_workers_custom_domain.preview) == 0 && output.preview_url == null
+    error_message = "serve_preview = false takes next.arcforge.au off the Worker."
   }
-
   assert {
     condition     = cloudflare_workers_custom_domain.apex[0].hostname == "arcforge.au" && cloudflare_workers_custom_domain.apex[0].service == "arcforge-website" && output.url == "https://arcforge.au/"
     error_message = "arcforge.au goes to the site Worker (the address switch, Deploy #1365)."
@@ -169,15 +168,15 @@ run "way_back" {
   }
 }
 
-run "take_the_test_address_off" {
+run "preview_requires_explicit_opt_in" {
   command = plan
 
   variables {
-    serve_preview = false
+    serve_preview = true
   }
 
   assert {
-    condition     = length(cloudflare_workers_custom_domain.preview) == 0 && output.preview_url == null
-    error_message = "serve_preview = false takes next.arcforge.au off the Worker."
+    condition     = cloudflare_workers_custom_domain.preview[0].hostname == "next.arcforge.au" && cloudflare_workers_custom_domain.preview[0].service == "arcforge-website"
+    error_message = "next.arcforge.au goes to the site Worker."
   }
 }

@@ -44,14 +44,14 @@ variable "zone_name" {
 
 variable "preview_hostname" {
   type        = string
-  description = "The test address: the site on Cloudflare before the real address moves. No record has this name today."
+  description = "Optional test address for the website Worker."
   default     = "next.arcforge.au"
 }
 
 variable "serve_preview" {
   type        = bool
   description = "Attach the Worker to the test address. False takes the address off."
-  default     = true
+  default     = false
 }
 
 variable "serve_apex" {
