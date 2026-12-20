@@ -1,0 +1,1 @@
+import{_ as e}from"./index-BRt_ycDv.js";var t=e;export{t as component};
