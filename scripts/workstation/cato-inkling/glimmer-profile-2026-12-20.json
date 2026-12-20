@@ -21,7 +21,14 @@
   "openclaw": {
     "agents": {
       "defaults": {
-        "model": "ollama/muse-glimmer-1.5:30b-q4_K"
+        "model": "ollama/muse-glimmer-1.5:30b-q4_K",
+        "models": {
+          "ollama/muse-glimmer-1.5:30b-q4_K": {
+            "params": {
+              "thinking": "xhigh"
+            }
+          }
+        }
       }
     },
     "models": {
