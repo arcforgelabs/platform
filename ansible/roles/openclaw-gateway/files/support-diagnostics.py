@@ -13,31 +13,35 @@ import time
 
 def connection_state(reply):
     """Summarize enabled accounts without guessing from 'running' or 'linked'."""
-    if not isinstance(reply, dict):
-        return "unknown"
-    groups = reply.get("channelAccounts")
-    if not isinstance(groups, dict) or not groups:
-        return "unknown"
+    groups = reply.get("channelAccounts") if isinstance(reply, dict) else None
+    if not isinstance(groups, dict):
+        return "invalid_reply"
     states = set()
+    missing = False
     for accounts in groups.values():
         if not isinstance(accounts, list):
-            return "unknown"
+            return "invalid_reply"
         for account in accounts:
             if not isinstance(account, dict):
-                return "unknown"
-            if account.get("enabled") is False:
+                return "invalid_reply"
+            if any(type(account.get(k, True)) is not bool for k in ("enabled", "configured")):
+                return "invalid_reply"
+            if account.get("enabled") is False or account.get("configured") is False:
                 continue
-            if account.get("enabled", True) is not True:
-                return "unknown"
             connected = account.get("connected")
-            if type(connected) is not bool:
-                return "unknown"
-            states.add(connected)
-    if states == {True}:
-        return "connected"
-    if states == {False}:
-        return "disconnected"
-    return "unknown"
+            if connected is None:
+                missing = True
+            elif type(connected) is bool:
+                states.add(connected)
+            else:
+                return "invalid_reply"
+    if len(states) == 2:
+        return "mixed"
+    if missing:
+        return "unreported"
+    if not states:
+        return "none_enabled"
+    return "connected" if True in states else "disconnected"
 
 
 def check(cli, home):
@@ -63,8 +67,11 @@ def check(cli, home):
         env=env, cwd=home, timeout=15, check=False,
     )
     if result.returncode:
-        return "unknown"
-    return connection_state(json.loads(result.stdout))
+        return "call_failed"
+    try:
+        return connection_state(json.loads(result.stdout))
+    except (ValueError, RecursionError):
+        return "invalid_reply"
 
 
 def main(argv):
@@ -75,9 +82,11 @@ def main(argv):
         if not isinstance(cli, list) or not cli or not all(isinstance(v, str) and v for v in cli):
             return 2
         state = check(cli, Path.home())
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        state = "call_timeout"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         # Never echo CLI output, exception details or configuration.
-        state = "unknown"
+        state = "setup_failed"
     print(json.dumps({"state": state, "checkedAt": time.time_ns() // 1_000_000}))
     return 0
 
