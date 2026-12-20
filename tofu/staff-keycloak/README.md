@@ -200,3 +200,18 @@ The gateway requires the authenticated subject to equal that holder.
 The only action is `c235hc/git-repair`; no email or customer identity mapping applies.
 The nonsecret `fixed_git_repair_entitlement` output records this contract.
 See [the support runbook](../../docs/support-access.md#one-fixed-c235hc-git-repair-source-only).
+
+### One-box runner approval (#2059)
+
+The production variables select the dedicated confidential client
+`openbao-runner-canary`. Use the attended [apply procedure](#apply).
+Expect only the client and its default and optional scope resources.
+Stop for existing client changes, unrelated drift, replacements or deletions.
+Keep the generated secret in encrypted state and the approved private
+handoff to the dedicated OpenBao auth mount. Never print it or add an output.
+Record the issue and rotation dates in the credential register.
+
+The client uses a fresh passkey, PKCE and five exact voter callbacks.
+A separate OpenBao owner must bind the approved subject and approver group.
+Creating this client alone cannot release provider credentials or create a box.
+Before retiring the client, remove its pilot bindings and end active approvals.
