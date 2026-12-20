@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { Activity, ChevronRight, Clock3, ListFilter, MessageCircle, PanelLeft, Search } from 'lucide-react'
+import { Activity, Check, ChevronRight, Clock3, ListFilter, MessageCircle, PanelLeft, Search } from 'lucide-react'
 import {previewHosts} from 'arc-preview-build-card'
 import { previewAgentChoices, useAgentScope } from '@/features/onboarding/agent-setup'
 import { readPalette } from 'arc-preview-build-card'
@@ -252,8 +252,14 @@ function People(){
   const dates=[...new Set(rows.map(a=>a.days))]
   const counts=Array.from({length:days},(_,i)=>rows.filter(a=>a.days===days-i-1).length)
   const max=Math.max(1,...counts)
-  const filter=<PopoverContent className="sys-filter">{['Everyone',...people].map((name,i)=>
-    <button key={name} aria-pressed={person===i-1} onClick={()=>pick(i-1)}>{name}{person===i-1?' ✓':''}</button>)}</PopoverContent>
+  const filter=<PopoverContent className="sys-filter" align="end" sideOffset={0} collisionPadding={8}>
+    <small>People</small>
+    <button aria-pressed={person===-1} onClick={()=>pick(-1)}>Everyone{person===-1 && <Check size={15} strokeWidth={1.75}/>}</button>
+    <hr/>
+    {people.map((name,i)=><button key={name} aria-pressed={person===i} onClick={()=>pick(i)}>
+      {name}{person===i && <Check size={15} strokeWidth={1.75}/>}
+    </button>)}
+  </PopoverContent>
   return <Page fluid title="People" contentClassName="oc-customize">
     <div className="oc-workspace people" data-compact={compact} data-peek={peek}>
       <aside id="people-sidebar" onPointerEnter={hold} onPointerLeave={leave}>
