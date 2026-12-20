@@ -29,6 +29,17 @@ run "serves_the_test_address_and_arcforge_au" {
   command = plan
 
   assert {
+    condition = (
+      cloudflare_workers_script.status.script_name == "arcforge-status" &&
+      cloudflare_workers_script.status.main_module == "status.mjs" &&
+      cloudflare_workers_custom_domain.status.hostname == "status.arcforge.au" &&
+      cloudflare_workers_custom_domain.status.service == cloudflare_workers_script.status.script_name &&
+      cloudflare_workers_custom_domain.status.zone_id == data.cloudflare_zone.site.zone_id
+    )
+    error_message = "Only the dedicated status Worker serves status.arcforge.au."
+  }
+
+  assert {
     condition     = cloudflare_d1_database.leads.name == "arcforge-website-leads" && cloudflare_d1_database.leads.primary_location_hint == "oc"
     error_message = "The lead database is in Oceania."
   }

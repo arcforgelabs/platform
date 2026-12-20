@@ -52,3 +52,17 @@ it('requests a fixed check and displays the filtered response', async () => {
     .element(s.getByRole('status'))
     .toHaveTextContent('Channels connected')
 })
+
+it('shows a specific reason without guessing that channels are offline', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      version: 'test',
+      until: Date.now() + 900000,
+      job: { state: 'none_enabled', checkedAt: Date.now() },
+    })
+  )
+  const s = await screen(true)
+  await expect
+    .element(s.getByRole('status'))
+    .toHaveTextContent('No enabled channels are set up')
+})

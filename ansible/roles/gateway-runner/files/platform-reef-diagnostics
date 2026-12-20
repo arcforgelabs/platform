@@ -89,6 +89,9 @@ def diagnostic(job, remote, dest, env, key, proxy):
         return json.loads(output)
 
     result = remote.gate["run"](job, target_box="cw42km", console=remote, read_channels=read, clock_ms=now)
+    # Keep the old Console usable during a rolling upgrade.
+    if result["state"] not in ("connected", "disconnected", "unknown") and not remote.reasons:
+        result = {**result, "state": "unknown"}
     return 0 if remote.send("finish", job, result).get("ok") is True else 1
 
 
@@ -99,7 +102,9 @@ def poll(run_gateway):
     gate = runpy.run_path(str(LIB / "reef_diagnostics.py"))
     with open(backup["RUNNER_API_TOKEN"]) as stream:
         remote = Remote(backup["Console"](json.load(stream)), gate)
-    raw = remote.send("next")["job"]
+    offer = remote.send("next")
+    remote.reasons = offer.get("reasons") is True
+    raw = offer["job"]
     if raw is None:
         return 0
     job = gate["Job"](**raw)

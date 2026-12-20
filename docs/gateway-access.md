@@ -110,6 +110,28 @@ If the outcome is uncertain, use
 to read back the result before considering a new attempt. This step leaves
 the diagnostics timer and customer feature off.
 
+### Reef channel results, Console D1 update 0043
+
+Install the reviewed full gateway role first. Verify its receipt and active
+source. The new checker sends the old result format until the Console
+advertises reason support. Keep diagnostics closed during the update.
+
+Run `sudo -n /usr/local/sbin/platform-role-direct console-d1-0043 <active-reviewed-main-SHA> <journal>`
+as Samuel on the pinned gateway. Check the Staff prompt for update 0043,
+the exact source, journal and `arcforge-console-orders`. The command checks
+the pinned files, history through 0042 and existing job table. It adds
+one optional reason field. Check `console-d1-0043-status <journal>` on
+the same launcher. If interrupted, use `console-d1-0043-reconcile <attempted-SHA> <journal>`
+to read the outcome before retrying.
+
+Verify the database before updating the Console Worker. PostgreSQL needs
+migration 19 before it serves this version. To roll back the UI, use the
+previous reviewed Worker through the normal release process. Leave the
+optional column in place. Ask for a fresh customer grant only after the
+timer is healthy. Check one result, then end permission and verify the
+button and result disappear. A failed call says nothing about whether
+channels are connected. Never collect the raw reply.
+
 ### Archive job status
 
 For an interrupted production Archive, copy the request marker

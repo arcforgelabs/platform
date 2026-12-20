@@ -127,17 +127,24 @@ it.each(['staff/support', 'owners'])(
     expect((await runner('current', job)).ok).toBe(false)
     expect((await api(staff, desk)).ok).toBe(false)
     member = true
-    const result = { state: 'connected', checkedAt: Date.now() }
+    const result = {
+      state: path === 'owners' ? 'none_enabled' : 'connected',
+      checkedAt: Date.now(),
+    }
     expect((await runner('finish', job, result)).ok).toBe(false)
     expect((await runner('record', job, 'checked')).ok).toBe(true)
     expect(
       (await runner('finish', job, { ...result, raw: 'private' })).ok
+    ).toBe(false)
+    expect(
+      (await runner('finish', job, { ...result, state: 'private' })).ok
     ).toBe(false)
     expect((await runner('finish', job, result)).ok).toBe(true)
     expect((await runner('finish', job, result)).ok).toBe(false)
     expect(await (await api(staff, desk)).json()).toMatchObject({ job: result })
     expect((await api(owner, customer, 'DELETE', { version })).ok).toBe(true)
     expect((await runner('current', job)).ok).toBe(false)
+    expect((await api(staff, desk, 'POST', { version })).ok).toBe(false)
     expect(await (await api(staff, desk)).json()).toMatchObject({
       job: null,
       until: null,

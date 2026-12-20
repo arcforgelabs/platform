@@ -388,4 +388,11 @@ CREATE POLICY system_all ON rpc_events TO console_system USING (app_system()) WI
 GRANT SELECT, INSERT, UPDATE ON rpc_events TO console_system;
 `,
   },
+  {
+    version: 19,
+    d1: ['0043'],
+    sql: `
+ALTER TABLE rpc_jobs ADD COLUMN reason TEXT CHECK(reason IS NULL OR (result IS NOT NULL AND result = 'unknown' AND reason IN ('none_enabled','mixed','unreported','invalid_reply','call_failed','call_timeout','setup_failed')));
+`,
+  },
 ]

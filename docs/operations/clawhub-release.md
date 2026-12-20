@@ -8,7 +8,7 @@
 - Value: Samuel’s existing Bitwarden item, **Arc Forge publishing**.
 
 The token is account-wide. Shared names do not narrow its permissions.
-Fergus, Artifact Review, and Linux Desktop Browser have an enabled publish path.
+Fergus, HubSpot, Artifact Review, and Linux Desktop Browser have an enabled publish path.
 Each release requires package proof and approval for its exact artifact.
 
 ## Plugin icons

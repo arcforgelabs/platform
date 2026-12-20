@@ -680,6 +680,43 @@ class Custody(unittest.TestCase):
         self.job(m.run, "runner-canary-state-bucket", None, self.root / "tree")
         self.assertNotIn("apply", [r[2] for r in self.runs])
 
+    def test_existing_staging_case_refresh_is_read_only_and_revokes(self):
+        old = bucket("clawrouter-staging", id="arcforge-platform-tfstate-clawrouter-staging", jurisdiction="default")
+        before = old.pop("change")["after"]
+        after = dict(before, location="OC")
+        drift = dict(old, change=dict(actions=["update"], before=before, after=after))
+        noop = dict(old, change=dict(actions=["no-op"], before=after, after=after))
+        present = dict(old, values=after)
+        result = dict(plan(noop), resource_drift=[drift], planned_values={"root_module": {"resources": [present]}})
+        for invalid in (None, "extra", "creation_date", "location", "other", "create", "planned", "output", "missing"):
+            data = copy.deepcopy(result)
+            row = data["resource_drift"][0]
+            if invalid == "extra":
+                data["resource_drift"].append(bucket("stripe"))
+            elif invalid in ("location", "creation_date"):
+                row["change"]["after"][invalid] = "unexpected"
+            elif invalid == "other":
+                row["address"] = bucket("clawrouter-router")["address"]
+            elif invalid == "create":
+                data["resource_changes"] = [bucket("clawrouter-staging")]
+            elif invalid == "planned":
+                data["planned_values"]["root_module"]["resources"][0]["values"] = before
+            elif invalid == "output":
+                data["output_changes"] = {"state_buckets": {"actions": ["update"]}}
+            elif invalid == "missing":
+                data["resource_changes"] = []
+            self.plans, self.runs, self.minted = [data], [], []
+            with self.subTest(invalid=invalid):
+                args = ("clawrouter-staging-state-bucket", None, self.root / "tree")
+                if invalid:
+                    with self.assertRaises(m.Refused):
+                        self.job(m.run, *args)
+                else:
+                    self.job(m.run, *args)
+                self.assertNotIn("apply", [r[2] for r in self.runs])
+                self.assertEqual([a[0] for a in self.minted], ["mint", "revoke"])
+                self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
+
     def test_staging_bucket_owns_only_its_exact_plan_and_revokes(self):
         row = bucket("clawrouter-staging")
         row["values"] = row.pop("change")["after"]

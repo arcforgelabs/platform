@@ -49,6 +49,13 @@ class Admission(unittest.TestCase):
         self.assertEqual(self.console.current.call_count, 3)
         self.console.record.assert_called_with(JOB, "checked")
 
+    def test_reason_still_requires_a_live_grant(self):
+        self.read.return_value = dict(RESULT, state="none_enabled")
+        self.assertEqual(self.run_job(), self.read.return_value)
+        self.console.claim.side_effect = [True]
+        self.console.current.side_effect = [ACCESS, replace(ACCESS, customer_authorized=False)]
+        self.assertRaises(gate.Refused, self.run_job)
+
     def test_wrong_target_method_or_window(self):
         self.assertRaises(gate.Refused, self.run_job, JOB, "c99999")
         for change in (dict(box="c99999"), dict(action="config.get"), dict(expires_ms=61001),
@@ -114,9 +121,13 @@ class LocalCheck(unittest.TestCase):
         for accounts, expected in [
             ([{"connected": True, "phone": "private"}], "connected"),
             ([{"connected": False}, {"enabled": False, "connected": True}], "disconnected"),
-            ([{"connected": True}, {"connected": False}], "unknown"),
-            ([{"linked": True, "running": True}], "unknown"),
-            ([{"connected": 1}], "unknown"), ([], "unknown"), (["private"], "unknown")
+            ([{"connected": True}, {"connected": False}], "mixed"),
+            ([{"linked": True, "running": True}], "unreported"),
+            ([{"connected": 1}], "invalid_reply"), ([], "none_enabled"), (["private"], "invalid_reply"),
+            ([{"configured": False}, {"connected": True}], "connected"),
+            ([{"configured": False}, {"enabled": False}], "none_enabled"),
+            ([{"configured": "no"}], "invalid_reply"),
+            ([{"connected": True}, {"running": True}], "unreported")
         ]:
             self.assertEqual(box.connection_state({"channelAccounts": {"sample": accounts}}), expected)
 
@@ -151,7 +162,7 @@ print(json.dumps({'channelAccounts': {'sample': [{'connected': True, 'name': 'pr
             self.assertEqual(box.main([]), 0)
             reply = json.loads(output.call_args.args[0])
             self.assertEqual(set(reply), {"state", "checkedAt"})
-            self.assertEqual(reply["state"], "unknown")
+            self.assertEqual(reply["state"], "call_timeout")
 
 
 class TimerTests(unittest.TestCase):

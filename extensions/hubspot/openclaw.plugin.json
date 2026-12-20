@@ -2,7 +2,7 @@
   "id": "arcforgelabs-hubspot",
   "name": "HubSpot by Arc Forge",
   "description": "Community plugin for HubSpot CRM. Arc Forge Labs maintains it. This plugin is not affiliated with or endorsed by HubSpot, Inc.",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "configSchema": {
     "type": "object",
     "required": [
@@ -136,7 +136,7 @@
           "category": {
             "type": "string",
             "maxLength": 80,
-            "description": "Optional sidebar group for new HubSpot chats. Unset: HubSpot Automations. Empty: no group."
+            "description": "Legacy chat grouping setting. Ignored for native automation runs."
           },
           "wakeOn": {
             "type": "array",
@@ -213,8 +213,8 @@
       "help": "Optional. The prompt the agent follows for each new call or note. Leave empty to use the built-in prompt."
     },
     "webhook.category": {
-      "label": "Sidebar group for HubSpot chats",
-      "help": "Optional. Each new HubSpot chat goes into this group in the chat list. Leave unset for HubSpot Automations. Set it empty to keep the chats ungrouped. A chat that a person moves keeps the person's group."
+      "label": "Legacy sidebar group",
+      "help": "Calls and notes now appear under Automations → HubSpot. This setting is ignored."
     },
     "webhook.wakeOn": {
       "label": "Events that wake the agent",

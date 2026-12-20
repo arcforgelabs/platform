@@ -7,6 +7,15 @@ import { claim, current, diagnostics, record, type Job } from '../reef-rpc'
 import { SUPPORT_GROUP } from '../staff'
 import { json, type Route, type RouteContext } from './context'
 
+const reasons = new Set([
+  'none_enabled',
+  'mixed',
+  'unreported',
+  'invalid_reply',
+  'call_failed',
+  'call_timeout',
+  'setup_failed',
+])
 const box = 'cw42km'
 const scope = { account: box, box }
 const hidden = () => json({ error: 'not found' }, 404)
@@ -94,7 +103,7 @@ export async function reefRequest(
       staff && until && row
         ? await db
             .prepare(
-              `SELECT j.expires_ms,j.result,j.checked_ms FROM rpc_jobs j
+              `SELECT j.expires_ms,j.result,j.reason,j.checked_ms FROM rpc_jobs j
     JOIN rpc_grants g ON g.id=j.grant_id AND g.account_id=j.account_id AND g.box_id=j.box_id AND g.action=j.action
     WHERE j.account_id=? AND j.box_id=? AND j.grant_id=? AND j.staff_subject=? AND g.ended_ms IS NULL AND g.ends_ms>?
     ORDER BY j.issued_ms DESC,j.id DESC LIMIT 1`
@@ -103,6 +112,7 @@ export async function reefRequest(
             .first<{
               expires_ms: number
               result: string | null
+              reason: string | null
               checked_ms: number | null
             }>()
         : null
@@ -114,7 +124,9 @@ export async function reefRequest(
       job: job
         ? {
             state:
-              job.result ??
+              (job.result === 'unknown' && job.reason && reasons.has(job.reason)
+                ? job.reason
+                : job.result) ??
               (job.expires_ms > Date.now() ? 'waiting' : 'expired'),
             checkedAt: job.checked_ms,
           }
@@ -189,7 +201,7 @@ export async function runnerReef(
         )
         .bind(box, box, now)
         .first<Job>()
-      return json({ job })
+      return json({ job, reasons: true })
     }
     if (!exact(input, ['op', 'job']) && !exact(input, ['op', 'job', 'value']))
       return refused()
@@ -226,7 +238,8 @@ export async function runnerReef(
     const now = Date.now()
     if (
       typeof state !== 'string' ||
-      !['connected', 'disconnected', 'unknown'].includes(state) ||
+      (!reasons.has(state) &&
+        !['connected', 'disconnected', 'unknown'].includes(state)) ||
       typeof checkedAt !== 'number' ||
       !Number.isSafeInteger(checkedAt) ||
       checkedAt < job.issued_ms ||
@@ -235,12 +248,22 @@ export async function runnerReef(
       return refused()
     const saved = await db
       .prepare(
-        `UPDATE rpc_jobs SET result=?, checked_ms=? WHERE id=? AND account_id=? AND box_id=? AND grant_id=? AND result IS NULL AND expires_ms>?
+        `UPDATE rpc_jobs SET result=?, reason=?, checked_ms=? WHERE id=? AND account_id=? AND box_id=? AND grant_id=? AND result IS NULL AND expires_ms>?
     AND EXISTS (SELECT 1 FROM rpc_grants g WHERE g.id=rpc_jobs.grant_id AND g.ended_ms IS NULL AND g.ends_ms>?)
     AND EXISTS (SELECT 1 FROM rpc_events e WHERE e.job_id=rpc_jobs.id AND e.outcome='checked')
     AND NOT EXISTS (SELECT 1 FROM rpc_events e WHERE e.job_id=rpc_jobs.id AND e.outcome='withheld')`
       )
-      .bind(state, checkedAt, job.id, box, box, job.grant_id, now, now)
+      .bind(
+        reasons.has(state) ? 'unknown' : state,
+        reasons.has(state) ? state : null,
+        checkedAt,
+        job.id,
+        box,
+        box,
+        job.grant_id,
+        now,
+        now
+      )
       .run()
     return saved.meta.changes === 1 ? json({ ok: true }) : refused()
   } catch {
