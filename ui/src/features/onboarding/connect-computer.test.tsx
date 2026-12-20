@@ -86,13 +86,25 @@ describe('Connect a computer', () => {
     await open(s)
     await expect
       .element(s.getByRole('link', { name: 'Windows', exact: true }))
-      .toBeVisible()
-    await expect
-      .element(s.getByRole('link', { name: 'WSL', exact: true }))
       .toHaveAttribute(
         'href',
-        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-wsl_2026.12.4-arcforge.5_amd64.deb'
+        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.16-arcforge.2/arc-forge-openclaw-windows_2026.12.16-arcforge.2_x64.zip'
       )
+    await expect
+      .element(s.getByRole('link', { name: 'Windows guide and checksums' }))
+      .toHaveAttribute(
+        'href',
+        'https://github.com/arcforgelabs/openclaw/releases/tag/desktop-v2026.12.16-arcforge.2'
+      )
+    await expect
+      .element(s.getByRole('link', { name: 'Windows Companion' }))
+      .toHaveAttribute(
+        'href',
+        'https://github.com/openclaw/openclaw-windows-node/releases/latest/download/OpenClawCompanion-Setup-x64.exe'
+      )
+    await expect
+      .element(s.getByRole('link', { name: 'WSL', exact: true }))
+      .not.toBeInTheDocument()
     await expect
       .element(s.getByRole('link', { name: 'Ubuntu', exact: true }))
       .toHaveAttribute(
@@ -100,7 +112,7 @@ describe('Connect a computer', () => {
         'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-linux-native_2026.12.4-arcforge.5_amd64.deb'
       )
     await expect
-      .element(s.getByRole('link', { name: 'Install guide and checksums' }))
+      .element(s.getByRole('link', { name: 'Ubuntu guide and checksums' }))
       .toHaveAttribute(
         'href',
         'https://github.com/arcforgelabs/openclaw/releases/tag/desktop-v2026.12.4-arcforge.5'
@@ -170,7 +182,14 @@ describe('Connect a computer', () => {
       expect(writeText).toHaveBeenCalledOnce()
       const prompt = writeText.mock.calls[0][0]
       expect(prompt).toContain('https://cqrs00.example.test/')
-      expect(prompt).toContain('openclaw-arcforge-wsl --gateway')
+      expect(prompt).not.toMatch(/wsl/i)
+      expect(prompt).toContain(
+        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.16-arcforge.2/arc-forge-openclaw-windows_2026.12.16-arcforge.2_x64.zip'
+      )
+      expect(prompt).toContain(
+        'https://github.com/arcforgelabs/openclaw/releases/tag/desktop-v2026.12.16-arcforge.2'
+      )
+      expect(prompt).toContain('ArcForgeOpenClaw.exe')
       expect(prompt).toContain('arc-forge-openclaw-linux-native_')
       expect(prompt).toContain('ask an Owner or Admin')
       expect(prompt).toContain(

@@ -15,6 +15,7 @@ function setup(t, sample = () => 1) {
   t.after(() => { globalThis.caches = prior })
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(new URL(url).origin, 'https://arcforgelabs.grafana.net')
+    assert.equal(options.redirect, 'manual')
     assert.equal(options.headers.Cookie, undefined)
     const id = Number(url.split('/').at(-2))
     ids.push(id)

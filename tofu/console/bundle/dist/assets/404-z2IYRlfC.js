@@ -1,1 +1,0 @@
-import{g as e}from"./index-CN2tysYD.js";var t=e;export{t as component};

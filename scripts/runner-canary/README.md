@@ -338,7 +338,7 @@ existing client, role and request path. The canary needs a separately
 reviewed `openbao-runner-canary` Staff client, `oidc-runner-canary` mount and
 `runner-canary-approver` role, with a single pinned Staff entity and fresh
 passkey authentication. Keep the approver token limited to authorization
-and self-revoke. The Staff client is absent from the default OpenTofu plan.
+and self-revoke. The production Staff variables select the dedicated client for an attended apply.
 The role name stays fixed. Its only policy is the scoped APPROVER_POLICY
 from first_install.py. Use the reviewed configuration in `openbao/oidc-role.json`, replacing
 `UNCONFIGURED` with the approved Staff subject only in private setup.
