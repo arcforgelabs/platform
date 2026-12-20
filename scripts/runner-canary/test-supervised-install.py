@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import time
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -54,7 +54,7 @@ def check(base, call, root, interrupt):
     call("POST", "identity/entity-alias", root, {"name": "9876", "canonical_id": entity["id"],
                                                  "mount_accessor": accessor})
     now = int(time())
-    user = dict(subject=str(uuid4()), jti=str(uuid4()), iat=now-140, exp=now+160, address="127.0.0.1")
+    user = dict(subject=str(uuid4()), jti="onrtdg:" + str(uuid4()), iat=now-140, exp=now+160, address="127.0.0.1")
     plan = dict(cluster=call("GET", "sys/health", None)["cluster_id"], source="c"*40,
                 deploy=2059, node=1, start=now-2, end=now+298, grant=service.PILOT,
                 release=service.release_digest(), staff=user, run="12345",
@@ -124,6 +124,12 @@ def check(base, call, root, interrupt):
         raise AssertionError("unsafe admission")
 
     refused(plan | {"run": "12346"})
+    suffix = user["jti"].split(":")[1]
+    assert enroll.login_uuid(suffix) == enroll.login_uuid(user["jti"]) == suffix
+    for bad in (None, 1, "", "onrtdg:", "onrtdg:" + user["subject"], "onrtdg:" + plan["cluster"],
+                "onrtdg:" + str(UUID(int=0)), "onrtdg:" + user["jti"], "onrtd*:" + suffix,
+                "short:" + suffix, "onrtdg:" + suffix + "\n"):
+        refused(plan | {"staff": user | {"jti": bad}})
     def contaminated(method, path, body):
         status, result = api(method, path, body)
         if path == "auth/token/lookup-accessor":
@@ -182,6 +188,9 @@ def check(base, call, root, interrupt):
     claims = dict(iss=enroll.STAFF_ISSUER, aud="openbao", sub=user["subject"], azp="openbao-cli",
                   jti=user["jti"], iat=user["iat"], exp=user["exp"])
     name = temporary_name(service.ROLES[0], plan["run"])
+    for wrong in (suffix, "onrtcc:" + suffix):
+        other = signing(base, claims | {"groups": ["staff-write"], "jti": wrong})
+        call("POST", setup.STAFF + "/login", None, dict(role=name, jwt=other), 400)
     for groups, expected in ((["staff-approve"], 400), (["staff-write"], 200)):
         jwt = signing(base, claims | {"groups": groups})
         result = call("POST", setup.STAFF + "/login", None, dict(role=name, jwt=jwt), expected)

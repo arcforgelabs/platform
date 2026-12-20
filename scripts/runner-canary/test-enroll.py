@@ -94,7 +94,7 @@ def check(base, call, root):
                 config_sha256=sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest())
     writer, reader = service.ROLES
     for name in service.ROLES:
-        plan[name] = dict(subject=uid(), jti=uid(), iat=now-140, exp=now+160, address="127.0.0.1")
+        plan[name] = dict(subject=uid(), jti="onrtdg:" + uid(), iat=now-140, exp=now+160, address="127.0.0.1")
     for delta in (dict(address="192.0.2.1"), dict(address="127.0.0.1/8"), dict(iat=now-141),
                   dict(iat=now+100), dict(iat=now, exp=now+300),
                   dict(exp=now), dict(exp=plan["end"]-129), dict(exp=True)):
