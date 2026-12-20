@@ -2,6 +2,8 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { chargeClawDay, creditLeftCents } from './claw-day'
+import { d1Data } from './db'
+import { computerDays } from './routes/spend'
 
 // A real D1 (Miniflare) and a fake Metronome ingest endpoint.
 let mf: Miniflare
@@ -73,6 +75,34 @@ async function topUp(paidAt = NOW - 3600000, commit: string | null = 'c-1') {
 }
 
 describe('claw day charge and the stop at zero', () => {
+  it('groups computer spend by service day and excludes other accounts and old days', async () => {
+    for (const [id, account] of [
+      ['one-2026-11-15', 'c7k2mq'],
+      ['two-2026-11-15', 'c7k2mq'],
+      ['three-2026-11-15', 'c11111'],
+      ['four-2026-11-08', 'c7k2mq'],
+    ]) {
+      await db
+        .prepare(
+          "INSERT INTO credit_usage(transaction_id,account_id,kind,cents,created_at) VALUES (?,?,'claw_day',100,?)"
+        )
+        .bind('clawday-' + id, account, NOW)
+        .run()
+    }
+    const data = await d1Data(db).forAccount('c7k2mq')
+    const result = await computerDays(
+      data,
+      'c7k2mq',
+      '7',
+      Date.UTC(2026, 10, 15)
+    )
+    expect(result.days).toEqual([
+      { date: '2026-11-15', computerCents: 200, pending: true },
+    ])
+    expect(
+      (await computerDays(data, 'c7k2mq', 'all', Date.UTC(2026, 10, 15))).days
+    ).toHaveLength(2)
+  })
   it('charges each claw day once and stops when the credit is short', async () => {
     await topUp()
     // A$45.45 pays four days of A$10.91 (A$43.64); the fifth is short.

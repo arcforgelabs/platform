@@ -3,6 +3,7 @@ import { HttpError } from '../authz'
 import type { AccountsDirectory, Role } from '../keycloak'
 import type { RouteContext } from './context'
 import { creditsRoute, type TopUpsPort } from './credits'
+import { handleSpend } from './spend'
 
 const identity = {
   email: 'sam@acme.example',
@@ -37,6 +38,8 @@ function setup(role: Role) {
       body: method === 'GET' ? undefined : JSON.stringify(body),
     })
     try {
+      if (url.pathname.endsWith('/spend'))
+        return await handleSpend(request, ctx)
       return await creditsRoute(() => port)(request, ctx)
     } catch (e) {
       if (e instanceof HttpError)
@@ -46,6 +49,19 @@ function setup(role: Role) {
   }
   return { call, created }
 }
+
+describe('spend authorisation', () => {
+  it('denies non-owners and outsiders before accessing the ledger', async () => {
+    const path = '/api/accounts/c7k2mq/spend'
+    for (const role of ['member', 'admin'] as const)
+      expect((await setup(role).call(path, 'GET'))?.status).toBe(403)
+    expect(
+      (await setup('owner').call('/api/accounts/c11111/spend', 'GET'))?.status
+    ).toBe(404)
+    expect((await setup('owner').call(path, 'GET'))?.status).toBe(503)
+    expect((await setup('owner').call(path, 'POST'))?.status).toBe(405)
+  })
+})
 
 describe('credit top-ups', () => {
   it('lets the Owner list packs and start a top-up for the account', async () => {

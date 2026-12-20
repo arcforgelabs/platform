@@ -21,10 +21,10 @@ test('an invite preview survives stale navigation until reload', async ({
     page.getByText('lifetime@invite.example', { exact: true })
   ).toBeVisible()
   await page.waitForTimeout(11_500)
-  // Team and Billing are both in the Settings second sidebar.
+  await page.getByRole('link', { name: 'Usage', exact: true }).click()
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await page.getByRole('heading', { name: /^Billing/ }).waitFor()
-  await page.getByRole('link', { name: 'Team', exact: true }).click()
+  await page.getByRole('link', { name: 'People', exact: true }).click()
   await page.waitForLoadState('networkidle')
   await expect(
     page.getByText('lifetime@invite.example', { exact: true })
@@ -53,9 +53,9 @@ test('model choice survives stale navigation and reopen until reload', async ({
     page.getByText('Demo choice saved for this page session only.')
   ).toBeVisible()
   await page.waitForTimeout(11_500)
-  await page.getByRole('link', { name: 'Team', exact: true }).click()
-  await page.getByRole('heading', { name: /^Team/ }).waitFor()
-  // Team and Billing are both in the Settings second sidebar.
+  await page.getByRole('link', { name: 'People', exact: true }).click()
+  await page.getByRole('heading', { name: /^Members/ }).waitFor()
+  await page.getByRole('link', { name: 'Usage', exact: true }).click()
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await settings.click()
   await page.waitForLoadState('networkidle')
