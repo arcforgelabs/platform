@@ -32,13 +32,11 @@ export async function computerDays(
     )
     .bind(account, 'claw_day', start, end)
     .all<{ day: string; cents: number; pending: number }>()
-  const entries = rows.results
-    .slice(0, 365)
-    .map((r) => ({
-      date: r.day,
-      computerCents: Number(r.cents),
-      pending: Number(r.pending) > 0,
-    }))
+  const entries = rows.results.slice(0, 365).map((r) => ({
+    date: r.day,
+    computerCents: Number(r.cents),
+    pending: Number(r.pending) > 0,
+  }))
   if (
     entries.some(
       (e) =>
