@@ -1,3 +1,5 @@
+**Retired desktop track.** Keep the pinned recipe for rollback and the shared patch series for reproducible builds. Rebuild only by manual dispatch. Use the [Windows client](../openclaw-windows-desktop) on Windows and [native Ubuntu](../openclaw-linux-desktop) on Linux. A Gateway running in WSL is independent of this desktop.
+
 # Arc Forge OpenClaw for Windows via Ubuntu WSL2
 
 This release targets amd64 Ubuntu under WSL2 with WSLg and Windows interoperability. The recipe accepts only the wsl track. The package name and app ID stay compatible with previous installations. The installer filename, launcher label and Debian description identify WSL. Keep the general Linux track on its separate release recipe.

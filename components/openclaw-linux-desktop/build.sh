@@ -12,8 +12,8 @@ upstream=$(jq -er '.upstreamCommit | select(test("^[a-f0-9]{40}$"))' "$component
 [[ "$version" == "${tag#v}"-arcforge.* ]]
 track=${2:-linux-native}
 case "$track" in
-  linux-native|wsl) ;;
-  *) echo "Usage: $0 OUTPUT [linux-native|wsl]" >&2; exit 2 ;;
+  linux-native) ;;
+  *) echo "Usage: $0 OUTPUT [linux-native]" >&2; exit 2 ;;
 esac
 out=$(mkdir -p -- "$1" && cd -- "$1" && pwd)
 work=$(realpath "$(mktemp -d)")

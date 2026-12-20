@@ -1,0 +1,773 @@
+diff --git a/apps/linux/src-tauri/src/cli.rs b/apps/linux/src-tauri/src/cli.rs
+index 617325e31..591939c6e 100644
+--- a/apps/linux/src-tauri/src/cli.rs
++++ b/apps/linux/src-tauri/src/cli.rs
+@@ -366,9 +366,13 @@ pub fn openclaw_home() -> Result<PathBuf, CliError> {
+         return crate::test_profile::state_root().map_err(CliError::Environment);
+     }
+     #[cfg(target_os = "windows")]
+-    let home = env::var_os("HOME")
++    let home = env::var_os("LOCALAPPDATA")
+         .filter(|value| !value.is_empty())
+-        .or_else(|| env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
++        .map(|root| {
++            PathBuf::from(root)
++                .join("au.arcforge.openclaw.windows")
++                .into_os_string()
++        });
+     #[cfg(not(target_os = "windows"))]
+     let home = env::var_os("HOME").filter(|value| !value.is_empty());
+     let home = home.ok_or_else(|| CliError::Environment("HOME is not set".to_string()))?;
+diff --git a/apps/linux/src-tauri/src/gateway_profiles.rs b/apps/linux/src-tauri/src/gateway_profiles.rs
+index fbf4aedaa..f162dc826 100644
+--- a/apps/linux/src-tauri/src/gateway_profiles.rs
++++ b/apps/linux/src-tauri/src/gateway_profiles.rs
+@@ -2,7 +2,7 @@ use crate::remote_gateway::{self, RemoteGatewayRequest};
+ use serde::{Deserialize, Serialize};
+ use sha2::{Digest, Sha256};
+ use std::collections::HashSet;
+-#[cfg(any(target_os = "linux", test))]
++#[cfg(any(target_os = "linux", target_os = "windows", test))]
+ use std::path::{Path, PathBuf};
+ use std::sync::Mutex;
+ use zeroize::Zeroizing;
+@@ -41,7 +41,7 @@ pub(crate) struct SavedGateway {
+ }
+ 
+ impl SavedGateway {
+-    #[cfg(any(target_os = "linux", test))]
++    #[cfg(any(target_os = "linux", target_os = "windows", test))]
+     fn browser_storage_key(&self) -> String {
+         digest(&format!(
+             "{}\n{}",
+@@ -161,7 +161,10 @@ pub(crate) struct GatewayProfiles {
+     registry: Mutex<Option<Registry>>,
+     // Scopes browser data like the credential record, so named app profiles and
+     // debug builds never share a saved Gateway's WebKit storage.
+-    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
++    #[cfg_attr(
++        not(any(target_os = "linux", target_os = "windows", test)),
++        allow(dead_code)
++    )]
+     browser_scope: String,
+ }
+ 
+@@ -178,7 +181,7 @@ impl GatewayProfiles {
+     /// Browser storage for one saved Gateway. Renames and credential edits keep
+     /// the dashboard's device identity; a different endpoint, or an endpoint
+     /// saved again after removal, starts clean.
+-    #[cfg(any(target_os = "linux", test))]
++    #[cfg(any(target_os = "linux", target_os = "windows", test))]
+     pub fn browser_data_dir(&self, root: &Path, id: &str) -> Result<PathBuf, String> {
+         let key = self.get(id)?.browser_storage_key();
+         Ok(root.join(&self.browser_scope).join(key))
+@@ -189,7 +192,7 @@ impl GatewayProfiles {
+     /// a session is cleaned up at the next launch. Saved profiles are never
+     /// touched, and holding the registry lock keeps a concurrent save from
+     /// losing the directory of the profile it adds.
+-    #[cfg(any(target_os = "linux", test))]
++    #[cfg(any(target_os = "linux", target_os = "windows", test))]
+     pub fn prune_browser_data(&self, root: &Path) -> Result<(), String> {
+         let scope = root.join(&self.browser_scope);
+         // Without saved-Gateway storage there is nothing to prune; skip the
+diff --git a/apps/linux/src-tauri/src/gateway_windows.rs b/apps/linux/src-tauri/src/gateway_windows.rs
+index b24a29b7a..cdfe6722f 100644
+--- a/apps/linux/src-tauri/src/gateway_windows.rs
++++ b/apps/linux/src-tauri/src/gateway_windows.rs
+@@ -1069,7 +1069,7 @@ pub(crate) struct DocumentRegistration {
+     pub lifetime: String,
+     #[cfg(target_os = "windows")]
+     browser_data: Option<Arc<TemporaryBrowserData>>,
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     profile_data: Option<PathBuf>,
+ }
+ 
+@@ -1148,7 +1148,7 @@ impl DocumentRegistration {
+         // A saved Gateway keeps its dashboard storage, and with it the Control
+         // UI's paired device identity, across switches and restarts. Native
+         // macOS keeps one persistent website data store per saved profile.
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "windows"))]
+         if let Some(path) = &self.profile_data {
+             return builder.incognito(false).data_directory(path.clone());
+         }
+@@ -1338,7 +1338,7 @@ impl Drop for TemporaryBrowserData {
+     }
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ pub(crate) fn profile_browser_root(app: &AppHandle) -> Result<PathBuf, String> {
+     app.path()
+         .app_local_data_dir()
+@@ -1346,6 +1346,13 @@ pub(crate) fn profile_browser_root(app: &AppHandle) -> Result<PathBuf, String> {
+         .map_err(|_| "Could not locate saved Gateway browser storage.".to_string())
+ }
+ 
++#[cfg(target_os = "windows")]
++fn private_profile_dir(path: PathBuf) -> Result<PathBuf, String> {
++    std::fs::create_dir_all(&path)
++        .map_err(|_| "Could not create saved Gateway browser storage.")?;
++    Ok(path)
++}
++
+ #[cfg(target_os = "linux")]
+ fn private_profile_dir(path: PathBuf) -> Result<PathBuf, String> {
+     use std::os::unix::fs::DirBuilderExt;
+@@ -1595,7 +1602,7 @@ impl GatewayWindows {
+         } else {
+             Some(self.profiles.get(target_id)?.revision)
+         };
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "windows"))]
+         let profile_data = match profile_revision {
+             Some(_) => Some(private_profile_dir(
+                 self.profiles
+@@ -1604,7 +1611,8 @@ impl GatewayWindows {
+             None => None,
+         };
+         #[cfg(target_os = "windows")]
+-        let browser_data = if isolated_browser_document(label, target_id) {
++        let browser_data = if profile_data.is_none() && isolated_browser_document(label, target_id)
++        {
+             let parent = app
+                 .path()
+                 .app_cache_dir()
+@@ -1669,7 +1677,7 @@ impl GatewayWindows {
+             lifetime,
+             #[cfg(target_os = "windows")]
+             browser_data,
+-            #[cfg(target_os = "linux")]
++            #[cfg(any(target_os = "linux", target_os = "windows"))]
+             profile_data,
+         })
+     }
+@@ -2926,7 +2934,7 @@ pub(crate) async fn open_discovered(app: AppHandle, url: Url, name: String) -> R
+     select_window(app, target, None, WindowSelection::Reuse).await
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ pub(crate) async fn open_startup_gateway(app: AppHandle, name: String) -> Result<(), String> {
+     let profiles = Arc::clone(&app.state::<GatewayWindows>().profiles);
+     let target = tauri::async_runtime::spawn_blocking(move || {
+diff --git a/apps/linux/src-tauri/src/main.rs b/apps/linux/src-tauri/src/main.rs
+index e1b26d932..abce7e433 100644
+--- a/apps/linux/src-tauri/src/main.rs
++++ b/apps/linux/src-tauri/src/main.rs
+@@ -1,3 +1,7 @@
++#![cfg_attr(
++    all(target_os = "windows", not(debug_assertions)),
++    windows_subsystem = "windows"
++)]
+ mod bundled_runtime;
+ mod chrome_setup;
+ mod cli;
+@@ -34,6 +38,14 @@ mod native_browser;
+ mod native_browser_bridge;
+ #[cfg(target_os = "linux")]
+ mod native_browser_cursor;
++#[cfg(target_os = "windows")]
++mod native_browser_cursor {
++    #[derive(Clone, Copy, serde::Deserialize, Default)]
++    pub(super) struct Palette {
++        pub accent: [u8; 4],
++        pub glow: [u8; 4],
++    }
++}
+ mod native_browser_platform;
+ mod native_device_settings;
+ mod notify;
+@@ -3419,7 +3431,8 @@ fn nvidia_driver_present_at(markers: &[&std::path::Path]) -> bool {
+ fn configure_linux_webkit_renderer() {
+     // This build uses WSLg's display transport. Keep WebKit compositing on,
+     // but avoid passing DMA-BUF surfaces across the WSLg boundary by default.
+-    if wsl_performance() && std::env::var_os(WEBKIT_DISABLE_DMABUF_RENDERER_ENV).is_none()
++    if wsl_performance()
++        && std::env::var_os(WEBKIT_DISABLE_DMABUF_RENDERER_ENV).is_none()
+         && !env_enables_flag(std::env::var_os(WEBKIT_FORCE_DMABUF_RENDERER_ENV).as_deref())
+     {
+         std::env::set_var(WEBKIT_DISABLE_DMABUF_RENDERER_ENV, "1");
+@@ -3438,12 +3451,22 @@ fn configure_linux_webkit_renderer() {
+ }
+ 
+ fn wsl_performance() -> bool {
+-    cfg!(target_os = "linux") && option_env!("ARCFORGE_WSL_DESKTOP") == Some("1")
++    cfg!(target_os = "linux")
++        && option_env!("ARCFORGE_WSL_DESKTOP") == Some("1")
+         && std::env::var_os("WSL_DISTRO_NAME").is_some()
+         && std::env::var_os("ARCFORGE_WSL_STOCK_RENDERING").is_none()
+ }
+ 
+ fn main() {
++    #[cfg(target_os = "windows")]
++    if !test_profile::enabled() {
++        let state =
++            std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("Local app data"))
++                .join("au.arcforge.openclaw.windows")
++                .join("state");
++        std::env::set_var("OPENCLAW_CONFIG_PATH", state.join("openclaw.json"));
++        std::env::set_var("OPENCLAW_STATE_DIR", &state);
++    }
+     let context = tauri::generate_context!();
+     if let Err(error) = test_profile::initialize(&context.config().identifier) {
+         eprintln!("AOT test app isolation failed: {error}");
+@@ -3523,7 +3546,7 @@ fn main() {
+             .to_string_lossy()
+             .into_owned();
+         let profiles = Arc::new(gateway_profiles::GatewayProfiles::new(&namespace));
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "windows"))]
+         if let Ok(root) = gateway_windows::profile_browser_root(app.handle()) {
+             let profiles = Arc::clone(&profiles);
+             // WebKitGTK keeps a data directory in use until exit, so storage of
+@@ -3675,9 +3698,20 @@ fn main() {
+         desktop_bridge::start(app.handle().clone());
+         state.start_tunnel_monitor(app.handle().clone());
+         // Single-instance admission is complete; Chrome setup never follows a remote dashboard.
++        #[cfg(not(target_os = "windows"))]
+         state.inner.chrome_setup.start(app.handle().clone());
+-        #[cfg(target_os = "linux")]
+-        if let Ok(name) = std::env::var("OPENCLAW_DESKTOP_STARTUP_GATEWAY") {
++        #[cfg(any(target_os = "linux", target_os = "windows"))]
++        for name in std::env::var("OPENCLAW_DESKTOP_STARTUP_GATEWAY")
++            .ok()
++            .into_iter()
++            .chain(std::env::args_os().skip(1).filter_map(|arg| {
++                arg.to_str()?
++                    .strip_prefix("--open-saved-gateway=")
++                    .filter(|name| !name.is_empty())
++                    .map(str::to_owned)
++            }))
++            .take(8)
++        {
+             use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+             let app = app.handle().clone();
+             tauri::async_runtime::spawn(async move {
+diff --git a/apps/linux/src-tauri/src/native_browser.rs b/apps/linux/src-tauri/src/native_browser.rs
+index 9be0984a5..3ddf186ce 100644
+--- a/apps/linux/src-tauri/src/native_browser.rs
++++ b/apps/linux/src-tauri/src/native_browser.rs
+@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
+ #[derive(Clone, Default)]
+ pub struct NativeBrowserState {
+     inner: Arc<Mutex<BrowserHost>>,
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     agent_turns: Arc<std::sync::Mutex<HashMap<String, AgentTurn>>>,
+ }
+ 
+@@ -48,12 +48,12 @@ struct Tab {
+     initial_finished: bool,
+     // The desktop annotation toolbar uses this state even when the attempted URL is retained.
+     failed: bool,
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     #[serde(skip)]
+     navigation: Arc<NavigationProgress>,
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ struct AgentTurn {
+     session_key: String,
+     tab_id: String,
+@@ -164,28 +164,28 @@ enum Request {
+         x: f64,
+         y: f64,
+     },
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     AskAdjust {
+         tab_id: String,
+         url: String,
+         targets: Vec<platform::AskTarget>,
+         preview: bool,
+     },
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     AgentTarget {
+         session_key: String,
+     },
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     AgentBind {
+         run_id: String,
+         session_key: String,
+         tab_id: String,
+     },
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     AgentCancel {
+         run_id: String,
+     },
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     AgentAction {
+         run_id: String,
+         session_key: String,
+@@ -211,7 +211,7 @@ enum Request {
+     },
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ #[derive(Deserialize)]
+ #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+ enum AgentAction {
+@@ -298,7 +298,7 @@ impl BrowserHost {
+         }
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "windows"))]
+     fn presented_tab_for(&self, session_key: &str) -> Option<&Tab> {
+         let active = self.presentations.values().max_by_key(|item| item.order)?;
+         self.tabs
+@@ -375,7 +375,7 @@ impl NativeBrowserState {
+     }
+ 
+     pub async fn reset(&self, app: &AppHandle) {
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "windows"))]
+         if let Ok(mut turns) = self.agent_turns.lock() {
+             turns.clear();
+         }
+@@ -584,7 +584,7 @@ impl NativeBrowserState {
+                 .into(),
+                 opener_tab_id,
+                 label,
+-                #[cfg(target_os = "linux")]
++                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                 navigation: Arc::clone(&navigation_progress),
+             });
+             let prepared = async {
+@@ -730,7 +730,7 @@ impl NativeBrowserState {
+     ) -> Result<Value, String> {
+         let request: Request = serde_json::from_value(message)
+             .map_err(|_| "Invalid native browser request.".to_string())?;
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "windows"))]
+         if let Request::AgentCancel { run_id } = &request {
+             if !crate::native_browser_bridge::request_is_current(app, generation) {
+                 return Err("The native browser document changed.".into());
+@@ -852,12 +852,12 @@ impl NativeBrowserState {
+                 }
+                 host.publish(app);
+             }
+-            #[cfg(target_os = "linux")]
++            #[cfg(any(target_os = "linux", target_os = "windows"))]
+             Request::AgentTarget { session_key } => {
+                 let tab = host.presented_tab_for(&session_key);
+                 return Ok(json!({ "ok": true, "tabId": tab.map(|tab| &tab.id) }));
+             }
+-            #[cfg(target_os = "linux")]
++            #[cfg(any(target_os = "linux", target_os = "windows"))]
+             Request::AgentBind {
+                 run_id,
+                 session_key,
+@@ -877,9 +877,9 @@ impl NativeBrowserState {
+                         inspection: None,
+                     });
+             }
+-            #[cfg(target_os = "linux")]
++            #[cfg(any(target_os = "linux", target_os = "windows"))]
+             Request::AgentCancel { .. } => unreachable!("handled before the browser lock"),
+-            #[cfg(target_os = "linux")]
++            #[cfg(any(target_os = "linux", target_os = "windows"))]
+             Request::AgentAction {
+                 run_id,
+                 session_key,
+@@ -912,7 +912,10 @@ impl NativeBrowserState {
+                 let admitted_run = run_id.clone();
+                 let admitted_app = app.clone();
+                 let admit = move || -> Result<(), String> {
+-                    if !crate::native_browser_bridge::generation_is_current(&admitted_app, generation) {
++                    if !crate::native_browser_bridge::generation_is_current(
++                        &admitted_app,
++                        generation,
++                    ) {
+                         return Err("The native browser document changed.".into());
+                     }
+                     let turns = turns.lock().map_err(|_| "The local browser turn ended.")?;
+@@ -986,7 +989,7 @@ impl NativeBrowserState {
+                     AgentAction::Type { .. } => return Err("Invalid browser input text.".into()),
+                 }
+             }
+-            #[cfg(target_os = "linux")]
++            #[cfg(any(target_os = "linux", target_os = "windows"))]
+             Request::AskAdjust {
+                 tab_id,
+                 url,
+@@ -1055,7 +1058,7 @@ mod tests {
+             initial_alias: alias.map(String::from),
+             initial_finished: true,
+             failed: false,
+-            #[cfg(target_os = "linux")]
++            #[cfg(any(target_os = "linux", target_os = "windows"))]
+             navigation: Arc::new(NavigationProgress {
+                 epoch: AtomicU64::new(0),
+                 failed_epoch: AtomicU64::new(u64::MAX),
+diff --git a/apps/linux/src-tauri/src/native_browser_bridge.rs b/apps/linux/src-tauri/src/native_browser_bridge.rs
+index 33410cf5e..59fe9ad3f 100644
+--- a/apps/linux/src-tauri/src/native_browser_bridge.rs
++++ b/apps/linux/src-tauri/src/native_browser_bridge.rs
+@@ -30,7 +30,7 @@ struct SecondaryBrowser {
+ }
+ 
+ fn prefers_local_browser() -> bool {
+-    !cfg!(target_os = "linux")
++    !cfg!(any(target_os = "linux", target_os = "windows"))
+         || std::env::var("OPENCLAW_DESKTOP_BROWSER").as_deref() != Ok("gateway")
+ }
+ 
+@@ -142,7 +142,7 @@ impl NativeBrowserBridgeState {
+         label: &str,
+         dashboard: &Url,
+     ) -> Result<Option<(String, String)>, String> {
+-        if !cfg!(target_os = "linux") || !prefers_local_browser() {
++        if !cfg!(any(target_os = "linux", target_os = "windows")) || !prefers_local_browser() {
+             return Ok(None);
+         }
+         let mut state = self
+@@ -284,7 +284,7 @@ fn initialization_script(document: &DashboardDocument, device_settings: bool) ->
+     let token = json!(document.token);
+     let reports_device_pixel_ratio = cfg!(target_os = "linux");
+     let local_browser = document.local_browser;
+-    let agent_browser = cfg!(target_os = "linux") && local_browser;
++    let agent_browser = cfg!(any(target_os = "linux", target_os = "windows")) && local_browser;
+     let agent_transport = include_str!("../../ui/local-browser-transport.js");
+     scoped_script(
+         document,
+diff --git a/apps/linux/src-tauri/src/native_browser_platform.rs b/apps/linux/src-tauri/src/native_browser_platform.rs
+index 77646628a..954b36e6e 100644
+--- a/apps/linux/src-tauri/src/native_browser_platform.rs
++++ b/apps/linux/src-tauri/src/native_browser_platform.rs
+@@ -449,10 +449,139 @@ pub async fn inspect(webview: &Webview, x: f64, y: f64) -> Result<Value, String>
+     Ok(json!({"ok": true, "node": node}))
+ }
+ 
++#[cfg(target_os = "windows")]
++mod windows_input {
++    use super::*;
++    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
++    use windows::core::{BOOL, HSTRING};
++
++    // The child WebView2 is the only target. Never open a debug port or drive the OS cursor.
++    async fn call(
++        view: &Webview,
++        method: &'static str,
++        args: Value,
++        visible: bool,
++        admit: impl FnOnce() -> Result<(), String> + Send + 'static,
++    ) -> Result<Value, String> {
++        response(native_reply(view, move |platform, reply| {
++            let reply = std::rc::Rc::new(std::cell::RefCell::new(Some(reply)));
++            let done = reply.clone();
++            let start = || -> Result<(), String> {
++                let controller = platform.controller();
++                let mut shown = BOOL::default();
++                unsafe { controller.IsVisible(&mut shown) }.map_err(|e| e.to_string())?;
++                if visible && !shown.as_bool() {
++                    return Err("The browser tab is hidden.".into());
++                }
++                let core = unsafe { controller.CoreWebView2() }.map_err(|e| e.to_string())?;
++                let cb = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
++                    move |status, json| {
++                        let result = status
++                            .map_err(|e| e.to_string())
++                            .and_then(|()| serde_json::from_str(&json).map_err(|e| e.to_string()));
++                        if let Some(tx) = done.borrow_mut().take() {
++                            let _ = tx.send(result);
++                        }
++                        Ok(())
++                    },
++                ));
++                admit()?;
++                unsafe {
++                    core.CallDevToolsProtocolMethod(
++                        &HSTRING::from(method),
++                        &HSTRING::from(args.to_string()),
++                        &cb,
++                    )
++                }
++                .map_err(|e| e.to_string())
++            };
++            if let Err(error) = start() {
++                if let Some(tx) = reply.borrow_mut().take() {
++                    let _ = tx.send(Err(error));
++                }
++            }
++        })?)
++        .await
++    }
++
++    pub(super) async fn isolated(
++        view: &Webview,
++        script: String,
++        visible: bool,
++        admit: impl FnOnce() -> Result<(), String> + Send + 'static,
++    ) -> Result<Value, String> {
++        let frame = call(view, "Page.getFrameTree", json!({}), visible, || Ok(())).await?;
++        let id = frame["frameTree"]["frame"]["id"]
++            .as_str()
++            .ok_or("No browser frame.")?;
++        let world = call(
++            view,
++            "Page.createIsolatedWorld",
++            json!({"frameId":id,"worldName":"arcforge-browser"}),
++            visible,
++            || Ok(()),
++        )
++        .await?;
++        let context = world["executionContextId"]
++            .as_i64()
++            .ok_or("Browser context unavailable.")?;
++        let result = call(
++            view,
++            "Runtime.evaluate",
++            json!({"contextId":context,"expression":script,"returnByValue":true}),
++            visible,
++            admit,
++        )
++        .await?;
++        if result.get("exceptionDetails").is_some() {
++            return Err(
++                "The page changed or the field is unavailable. Inspect the tab again.".into(),
++            );
++        }
++        result["result"]
++            .get("value")
++            .cloned()
++            .ok_or_else(|| "Browser returned no value.".into())
++    }
++
++    pub(super) async fn click(
++        view: &Webview,
++        x: f64,
++        y: f64,
++        admit: impl FnOnce() -> Result<(), String> + Send + 'static,
++    ) -> Result<(), String> {
++        call(
++            view,
++            "Input.dispatchMouseEvent",
++            json!({"type":"mousePressed","x":x,"y":y,"button":"left","buttons":1,"clickCount":1}),
++            true,
++            admit,
++        )
++        .await?;
++        call(
++            view,
++            "Input.dispatchMouseEvent",
++            json!({"type":"mouseReleased","x":x,"y":y,"button":"left","buttons":0,"clickCount":1}),
++            false,
++            || Ok(()),
++        )
++        .await?;
++        Ok(())
++    }
++}
++#[cfg(target_os = "windows")]
++async fn evaluate_desktop_page(
++    view: &Webview,
++    script: String,
++    visible: bool,
++) -> Result<Value, String> {
++    windows_input::isolated(view, script, visible, || Ok(())).await
++}
++
+ #[cfg(target_os = "linux")]
+ const AGENT_SCRIPT_WORLD: &str = "openclaw-desktop-input";
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ async fn evaluate_agent_page(webview: &Webview, script: String) -> Result<Value, String> {
+     evaluate_desktop_page(webview, script, true).await
+ }
+@@ -490,7 +619,7 @@ async fn evaluate_desktop_page(
+     .await
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ #[derive(serde::Deserialize, serde::Serialize)]
+ #[serde(rename_all = "camelCase", deny_unknown_fields)]
+ pub struct AskTarget {
+@@ -503,7 +632,7 @@ pub struct AskTarget {
+     edits: AskEdits,
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ #[derive(serde::Deserialize, serde::Serialize)]
+ #[serde(rename_all = "camelCase", deny_unknown_fields)]
+ struct AskEdits {
+@@ -515,7 +644,7 @@ struct AskEdits {
+     margin: Option<u16>,
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ pub async fn ask_adjust(
+     webview: &Webview,
+     url: &str,
+@@ -602,7 +731,7 @@ pub async fn ask_adjust(
+     result.map_err(|_| "The preview timed out. Try again when the page responds.".to_owned())?
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ pub async fn inspect_visible_page(webview: &Webview) -> Result<Value, String> {
+     let script = r#"(() => {
+         const bounded = (value, length) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, length);
+@@ -647,7 +776,7 @@ pub async fn inspect_visible_page(webview: &Webview) -> Result<Value, String> {
+     evaluate_agent_page(webview, script.into()).await
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ pub async fn click_visible_page(
+     webview: &Webview,
+     x: f64,
+@@ -676,6 +805,21 @@ pub async fn click_visible_page(
+     let document_time = &page["documentTimeOrigin"];
+     let path = &target["path"];
+     let markup = &target["markup"];
++    #[cfg(target_os = "windows")]
++    {
++        let color = json!(palette.accent);
++        let glow = json!(palette.glow);
++        evaluate_agent_page(webview, format!(r#"(() => {{
++            const dot = document.createElement("div");
++            const [r,g,b,a] = {color}, [u,v,w,h] = {glow};
++            dot.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border-radius:50%;width:12px;height:12px;left:calc({x}px - 6px);top:calc({y}px - 6px);background:rgba("+[r,g,b,a/255]+");box-shadow:0 0 0 8px rgba("+[u,v,w,h/255]+")";
++            document.documentElement.appendChild(dot);
++            dot.animate([{{opacity:1}},{{opacity:0}}],650);
++            setTimeout(()=>dot.remove(),650);
++            return true;
++        }})()"#)).await?;
++    }
++    #[cfg(target_os = "linux")]
+     let duration = native(webview, move |platform| {
+         use webkit2gtk::WebViewExt;
+         let browser = platform.inner();
+@@ -687,6 +831,7 @@ pub async fn click_visible_page(
+         ))
+     })
+     .await?;
++    #[cfg(target_os = "linux")]
+     if let Some(duration) = duration {
+         tokio::time::sleep(duration).await;
+     }
+@@ -706,6 +851,9 @@ pub async fn click_visible_page(
+     if current != Value::Bool(true) {
+         return Err("The click target moved. Inspect the visible page again.".into());
+     }
++    #[cfg(target_os = "windows")]
++    return windows_input::click(webview, x, y, admit).await;
++    #[cfg(target_os = "linux")]
+     native(webview, move |platform| {
+         use gtk::gdk::{self, EventType};
+         use gtk::glib::translate::{ToGlibPtr, ToGlibPtrMut};
+@@ -779,7 +927,7 @@ pub async fn click_visible_page(
+     .await
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows"))]
+ pub async fn type_in_visible_page(
+     webview: &Webview,
+     text: String,
+@@ -806,6 +954,11 @@ pub async fn type_in_visible_page(
+             return true;
+         }})()"#
+     );
++    #[cfg(target_os = "windows")]
++    return windows_input::isolated(webview, script, true, admit)
++        .await
++        .map(|_| ());
++    #[cfg(target_os = "linux")]
+     response(native_reply(webview, move |platform, reply| {
+         use gtk::prelude::*;
+         use webkit2gtk::WebViewExt;
+@@ -2515,3 +2668,51 @@ pub(crate) fn set_gtk_child_bounds(
+     widget.size_allocate(&gtk::Allocation::new(x, y, width, height));
+     Ok(())
+ }
++
++#[cfg(target_os = "windows")]
++#[test]
++#[ignore = "requires an interactive desktop and WebView2"]
++fn arcforge_webview2_smoke() {
++    use std::sync::mpsc;
++    let (tx, rx) = mpsc::channel();
++    let mut context = tauri::generate_context!();
++    context.config_mut().identifier = "au.arcforge.openclaw.browser-test".into();
++    let app=tauri::Builder::default().any_thread().setup(move |app| {
++        use tauri::Manager;
++        let w=tauri::WebviewWindowBuilder::new(app,"test-browser",tauri::WebviewUrl::External("about:blank".parse().unwrap()))
++            .title("Arc Forge WebView2 input test").inner_size(500.,250.).incognito(true).build()?;
++        let view=app.get_webview("test-browser").unwrap();
++        let app=w.app_handle().clone();
++        tauri::async_runtime::spawn(async move {
++            let result=tokio::time::timeout(std::time::Duration::from_secs(25),async {
++                tokio::time::sleep(std::time::Duration::from_millis(800)).await;
++                evaluate(&view,r#"(() => {
++                    document.body.innerHTML='<input aria-label="Message"><button>Check</button><p>Initial</p>';
++                    document.querySelector('button').onclick=e=>document.querySelector('p').innerText=e.isTrusted?document.querySelector('input').value:'untrusted';
++                    return true;
++                })()"#.into()).await?;
++                let page=inspect_visible_page(&view).await?;
++                let point=|i:usize| -> Result<(f64,f64),String>{
++                    let el=&page["elements"][i]; Ok((el["x"].as_f64().ok_or("Missing x")?,el["y"].as_f64().ok_or("Missing y")?))
++                };
++                let (x,y)=point(0)?;
++                if click_visible_page(&view,x,y,&page,Default::default(),|| Err("cancelled".into())).await.is_ok(){return Err("Cancellation ignored".to_string());}
++                click_visible_page(&view,x,y,&page,Default::default(),|| Ok(())).await?;
++                type_in_visible_page(&view,"Arc Forge café".into(),&page,|| Ok(())).await?;
++                let (x,y)=point(1)?;
++                click_visible_page(&view,x,y,&page,Default::default(),|| Ok(())).await?;
++                let after=inspect_visible_page(&view).await?;
++                if !after["text"].as_str().unwrap_or_default().contains("Arc Forge café"){return Err(format!("Unexpected synthetic result: {}",after["text"]));}
++                evaluate(&view,"document.querySelector('button').textContent='Changed'".into()).await?;
++                if click_visible_page(&view,x,y,&page,Default::default(),|| Ok(())).await.is_ok(){return Err("Stale target accepted".into());}
++                if snapshot_png(&view).await?.is_empty(){return Err("Empty preview".into());}
++                Ok(())
++            }).await;
++            let _=tx.send(result);
++            app.exit(0);
++        });
++        Ok(())
++    }).build(context).unwrap();
++    app.run_return(|_, _| {});
++    rx.recv().unwrap().unwrap().unwrap();
++}
+diff --git a/apps/linux/src-tauri/src/updater.rs b/apps/linux/src-tauri/src/updater.rs
+index 02328847e..ea55c2da9 100644
+--- a/apps/linux/src-tauri/src/updater.rs
++++ b/apps/linux/src-tauri/src/updater.rs
+@@ -16,7 +16,7 @@ pub(crate) const PROGRESS_EVENT: &str = "updater://progress";
+ pub(crate) const READY_EVENT: &str = "updater://ready";
+ pub(crate) const ERROR_EVENT: &str = "updater://error";
+ 
+-const RELEASE_URL: &str = "https://github.com/openclaw/openclaw/releases/latest";
++const RELEASE_URL: &str = "https://github.com/arcforgelabs/openclaw/releases";
+ const AUTO_CHECK_DELAY: Duration = Duration::from_secs(3);
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -316,6 +316,14 @@ fn activate(app: &AppHandle, relaunch: bool) {
+ // progress/ready/errors always surface, since the user has been told an update
+ // is coming.
+ async fn run_check(app: AppHandle, manual: bool) {
++    if cfg!(target_os = "windows") {
++        if manual {
++            if let Err(error) = open_release_page(app.clone()) {
++                crate::notify::notify(&app, "OpenClaw", &error);
++            }
++        }
++        return;
++    }
+     if crate::test_profile::enabled() {
+         if manual {
+             deliver_error(
