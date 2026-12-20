@@ -1,5 +1,6 @@
-// The stock OpenClaw app for each system, from the OpenClaw release pages
-// (worker/routes/devices.ts, Connect a computer).
+const windowsVersion = '2026.12.16-arcforge.2'
+const releases = 'https://github.com/arcforgelabs/openclaw/releases'
+const windowsTag = `desktop-v${windowsVersion}`
 
 export const DOWNLOADS = {
   mac: {
@@ -9,6 +10,12 @@ export const DOWNLOADS = {
   },
   windows: {
     label: 'Windows',
+    file: 'Arc Forge OpenClaw for Windows x64',
+    href: `${releases}/download/${windowsTag}/arc-forge-openclaw-windows_${windowsVersion}_x64.zip`,
+    installGuide: `${releases}/tag/${windowsTag}`,
+  },
+  windowsNode: {
+    label: 'Windows Companion',
     file: 'OpenClaw Companion',
     href: 'https://github.com/openclaw/openclaw-windows-node/releases/latest/download/OpenClawCompanion-Setup-x64.exe',
   },
@@ -20,13 +27,11 @@ export const DOWNLOADS = {
 } as const
 
 const arcForgeDesktopVersion = '2026.12.4-arcforge.5'
-const arcForgeDesktopReleases =
-  'https://github.com/arcforgelabs/openclaw/releases'
 const arcForgeDesktopTag = `desktop-v${arcForgeDesktopVersion}`
-const arcForgeDesktopRelease = `${arcForgeDesktopReleases}/download/${arcForgeDesktopTag}`
+const arcForgeDesktopRelease = `${releases}/download/${arcForgeDesktopTag}`
 
 export const ARCFORGE_LINUX_DESKTOP = {
-  installGuide: `${arcForgeDesktopReleases}/tag/${arcForgeDesktopTag}`,
+  installGuide: `${releases}/tag/${arcForgeDesktopTag}`,
   linux: `${arcForgeDesktopRelease}/arc-forge-openclaw-linux-native_${arcForgeDesktopVersion}_amd64.deb`,
 } as const
 
