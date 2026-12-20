@@ -1,0 +1,141 @@
+diff --git a/apps/linux/src-tauri/src/main.rs b/apps/linux/src-tauri/src/main.rs
+--- a/apps/linux/src-tauri/src/main.rs
++++ b/apps/linux/src-tauri/src/main.rs
+@@ -3417,6 +3417,13 @@
+ 
+ #[cfg(target_os = "linux")]
+ fn configure_linux_webkit_renderer() {
++    // This build uses WSLg's display transport. Keep WebKit compositing on,
++    // but avoid passing DMA-BUF surfaces across the WSLg boundary by default.
++    if wsl_performance() && std::env::var_os(WEBKIT_DISABLE_DMABUF_RENDERER_ENV).is_none()
++        && !env_enables_flag(std::env::var_os(WEBKIT_FORCE_DMABUF_RENDERER_ENV).as_deref())
++    {
++        std::env::set_var(WEBKIT_DISABLE_DMABUF_RENDERER_ENV, "1");
++    }
+     let markers: Vec<&std::path::Path> = NVIDIA_DRIVER_MARKERS
+         .iter()
+         .map(std::path::Path::new)
+@@ -3428,6 +3435,12 @@
+     ) {
+         std::env::set_var(WEBKIT_DISABLE_DMABUF_RENDERER_ENV, "1");
+     }
++}
++
++fn wsl_performance() -> bool {
++    cfg!(target_os = "linux") && option_env!("ARCFORGE_WSL_DESKTOP") == Some("1")
++        && std::env::var_os("WSL_DISTRO_NAME").is_some()
++        && std::env::var_os("ARCFORGE_WSL_STOCK_RENDERING").is_none()
+ }
+ 
+ fn main() {
+diff --git a/apps/linux/src-tauri/src/window_chrome.rs b/apps/linux/src-tauri/src/window_chrome.rs
+--- a/apps/linux/src-tauri/src/window_chrome.rs
++++ b/apps/linux/src-tauri/src/window_chrome.rs
+@@ -78,6 +78,7 @@
+ pub fn initialization_script(url: Option<&Url>, main: bool) -> String {
+     let config = serde_json::json!({
+         "platform": std::env::consts::OS,
++        "wslPerformance": crate::wsl_performance(),
+         "origin": url.map(|url| url.origin().ascii_serialization()),
+         "base": url.map(|url| url.path().trim_end_matches('/')),
+         "waitForDashboard": main && url.is_some(),
+@@ -100,9 +101,19 @@
+     {
+         let app = window.app_handle().clone();
+         let label = window.label().to_string();
++        // A resize burst only needs one final state read per window per GTK idle cycle.
++        static PENDING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
++            std::sync::LazyLock::new(Default::default);
++        let merge = crate::wsl_performance();
++        if merge && !PENDING.lock().unwrap_or_else(|e| e.into_inner()).insert(label.clone()) {
++            return;
++        }
+         // GTK emits resize before Tao updates its maximized flag. Read after
+         // the signal handlers finish, rather than publishing the previous state.
+         gtk::glib::idle_add_once(move || {
++            if merge {
++                PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(&label);
++            }
+             if let Some(window) = app.get_window(&label) {
+                 publish_current(&window);
+             }
+diff --git a/apps/linux/src-tauri/src/window_chrome_linux.rs b/apps/linux/src-tauri/src/window_chrome_linux.rs
+--- a/apps/linux/src-tauri/src/window_chrome_linux.rs
++++ b/apps/linux/src-tauri/src/window_chrome_linux.rs
+@@ -27,6 +27,27 @@
+         let Ok(window) = target.gtk_window() else {
+             return;
+         };
++        if crate::wsl_performance() {
++            // Avoid painting a second, transparent GTK frame around the custom title bar.
++            let provider = gtk::CssProvider::new();
++            if provider.load_from_data(b"window.arc-wsl-flat decoration { box-shadow: none; border: none; border-radius: 0; margin: 0; }").is_ok() {
++                if let Some(screen) = gtk::prelude::GtkWindowExt::screen(&window) {
++                    thread_local! { static ADDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
++                    if !ADDED.with(|flag| flag.replace(true)) {
++                        gtk::StyleContext::add_provider_for_screen(&screen, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
++                    }
++                }
++            }
++            let sync = |win: &gtk::ApplicationWindow| {
++                if win.is_decorated() {
++                    win.style_context().remove_class("arc-wsl-flat");
++                } else {
++                    win.style_context().add_class("arc-wsl-flat");
++                }
++            };
++            sync(&window);
++            window.connect_decorated_notify(sync);
++        }
+         window.add_events(
+             gdk::EventMask::POINTER_MOTION_MASK
+                 | gdk::EventMask::ENTER_NOTIFY_MASK
+diff --git a/apps/linux/ui/window-chrome.js b/apps/linux/ui/window-chrome.js
+--- a/apps/linux/ui/window-chrome.js
++++ b/apps/linux/ui/window-chrome.js
+@@ -91,7 +91,16 @@
+     // Keep real OS controls available until the last modal closes.
+     void syncChrome();
+   });
+-  window.addEventListener("openclaw:window-history-changed", () => void request("state"));
++  let historyPending = false;
++  window.addEventListener("openclaw:window-history-changed", () => {
++    if (!config.wslPerformance) return void request("state");
++    if (historyPending) return;
++    historyPending = true;
++    requestAnimationFrame(() => {
++      historyPending = false;
++      void request("state");
++    });
++  });
+   window.addEventListener("openclaw:native-browser-ready", () => {
+     ready = true;
+     if (enabled) void syncChrome().then(() => request("state"));
+@@ -149,6 +158,27 @@
+     if (dashboard) {
+       const style = document.createElement("style");
+       style.textContent = config.css;
++      if (config.wslPerformance) {
++        root.classList.add("arcforge-wsl");
++        style.textContent += `
++          html.arcforge-wsl .shell {
++            --shell-focus-duration: 0ms !important;
++            --menu-backdrop: none !important;
++            --menu-enter-duration: 60ms;
++            --menu-exit-duration: 40ms;
++            --duration-fast: 40ms;
++            --duration-normal: 80ms;
++          }
++          html.arcforge-wsl .shell .nav-item,
++          html.arcforge-wsl .shell .settings-sidebar__item {
++            transition: none !important;
++          }
++          html.arcforge-wsl .shell .nav-item:active,
++          html.arcforge-wsl .shell .settings-sidebar__item:active {
++            background-color: var(--bg-hover, rgba(128,128,128,.15));
++          }
++        `;
++      }
+       document.head.append(style);
+     }
+     const startDrag = (event) => {

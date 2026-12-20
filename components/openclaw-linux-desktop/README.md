@@ -7,12 +7,12 @@ This package adds the Linux WebKit bridge that the plugin talks to.
 ## Build
 
 [OpenClaw Linux Desktop](../../.github/workflows/openclaw-linux-desktop.yml)
-builds a candidate for a pull request that changes this component. Run it
+builds a native Linux candidate for a pull request that changes this component. Run it
 manually from merged `main` to stage a release. It checks that the upstream tag
 still points to the commit in `release.json`, applies the WebKit patches, and uses
-OpenClaw's Tauri build to produce two Ubuntu x64 packages. The
+OpenClaw's Tauri build to produce the native Ubuntu x64 package. The
 `linux-native` package starts the desktop directly and uses Linux dialogs.
-The `wsl` package includes the WSL launcher and uses Windows file dialogs
+The legacy `wsl` package includes the WSL launcher and uses Windows file dialogs
 when Windows interoperability is available. Both packages upgrade the same
 desktop application and use the same Gateway and app data formats. The
 workflow installs and runs OpenClaw's native inline browser test on each
