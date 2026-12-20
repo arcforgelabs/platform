@@ -83,7 +83,9 @@ workspace=''
 
         rows = [item("", client_id="openbao-runner-canary", access_type="CONFIDENTIAL"),
                 item("_default_scopes", default_scopes=["basic"]), item("_optional_scopes", optional_scopes=[])]
-        data = dict(resource_changes=rows)
+        resource = dict(address=rows[2]["address"].removesuffix("[0]"),
+                        expressions=dict(optional_scopes=dict(constant_value=[])))
+        data = dict(resource_changes=rows, configuration=dict(root_module=dict(resources=[resource])))
         result = self.run_apply(data, *args)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("-target="), 3)
@@ -93,7 +95,7 @@ workspace=''
         self.assertIn("floor " + SHA, result.stdout)
         self.assertNotIn("tofu apply", self.run_apply(data, *args, answer="no\n").stdout)
         existing = [dict(r, change=dict(r["change"], actions=["no-op"], before=r["change"]["after"])) for r in rows]
-        result = self.run_apply(dict(resource_changes=existing), *args, answer="")
+        result = self.run_apply(dict(data, resource_changes=existing), *args, answer="")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("tofu apply", result.stdout)
         self.assertNotIn("floor ", result.stdout)
@@ -105,10 +107,33 @@ workspace=''
                     [dict(rows[0], previous_address="moved")] + rows[1:],
                     *[[dict(rows[0], change=dict(rows[0]["change"], **delta))] + rows[1:] for delta in (
                         dict(actions=["delete", "create"]), dict(actions=["update"]), dict(importing={"id": "x"}))]):
-            result = self.run_apply(dict(resource_changes=bad), *args)
+            result = self.run_apply(dict(data, resource_changes=bad), *args)
             self.assertNotEqual(result.returncode, 0, bad)
             self.assertNotIn("tofu apply", result.stdout)
             self.assertNotIn("floor ", result.stdout)
+
+        # Locked provider 5.10.0 emits null on create for optional_scopes = [].
+        change = rows[2]["change"]
+        change["after"]["optional_scopes"] = None
+        change["after_unknown"] = dict(client_id=True, id=True)
+        result = self.run_apply(data, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("tofu apply -input=false"), 1)
+        existing[2]["change"]["after"]["optional_scopes"] = None
+        result = self.run_apply(dict(data, resource_changes=existing), *args, answer="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("tofu apply", result.stdout)
+        for expressions in ({}, dict(optional_scopes=dict(constant_value=["email"])),
+                            dict(optional_scopes=dict(references=["var.scopes"]))):
+            bad = dict(root_module=dict(resources=[dict(resource, expressions=expressions)]))
+            result = self.run_apply(dict(data, configuration=bad), *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
+        for delta in (dict(after_unknown=dict(optional_scopes=True)), dict(after=dict(realm_id="staff"))):
+            bad = rows[:2] + [dict(rows[2], change=dict(change, **delta))]
+            result = self.run_apply(dict(data, resource_changes=bad), *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
 
     def test_fleet_dashboard_is_create_only_without_changing_the_stack_floor(self):
         args = ("tofu/grafana", SHA, "--fleet-dashboard-only")
