@@ -110,6 +110,49 @@ workspace=''
             self.assertNotIn("tofu apply", result.stdout)
             self.assertNotIn("floor ", result.stdout)
 
+    def test_rehearsal_token_is_additive_only(self):
+        args = ("tofu/grafana", SHA, "--rehearsal-token-only")
+        host = "prod-gw-b2ka0z-01"
+        address = f'grafana_cloud_access_policy_token.alloy["{host}"]'
+        policy = dict(mode="managed", address="grafana_cloud_access_policy.alloy_push",
+                      change=dict(actions=["no-op"], before=dict(name="alloy-push", region="au", policy_id="id",
+                                  scopes=["logs:write", "metrics:write"])))
+        token = dict(mode="managed", address=address, change=dict(actions=["create"], before=None,
+                     after=dict(region="au", access_policy_id="id", name="alloy-" + host,
+                                display_name="Alloy on " + host)))
+        env = dict(actions=["update"], before={"old": "private"}, after={"old": "private"},
+                   after_unknown={host: True}, before_sensitive=True, after_sensitive=True)
+        def config(sensitive):
+            return dict(root_module=dict(outputs=dict(alloy_env=dict(sensitive=sensitive))))
+
+        plan = dict(resource_changes=[policy, token], output_changes=dict(alloy_env=env), configuration=config(True))
+        result = self.run_apply(plan, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-target=" + address, result.stdout)
+        self.assertEqual(result.stdout.count("tofu apply -input=false"), 1)
+        self.assertNotIn("floor ", result.stdout)
+        self.assertNotIn("private", result.stdout + result.stderr)
+        for bad in (
+            dict(plan, resource_drift=[token]), dict(plan, deferred_changes=[token]),
+            dict(plan, resource_changes=[token]), dict(plan, resource_changes=[policy, token, token]),
+            dict(plan, configuration=config(False)),
+            dict(plan, resource_changes=[policy, dict(token, address="other")]),
+            dict(plan, resource_changes=[policy, dict(token, previous_address="old")]),
+            dict(plan, resource_changes=[policy, dict(token, change=dict(token["change"], actions=["delete", "create"]))]),
+            dict(plan, resource_changes=[policy, dict(token, change=dict(token["change"], after=dict(token["change"]["after"], access_policy_id="other")))]),
+            dict(plan, resource_changes=[policy, token, dict(token, address="grafana_dashboard.fleet")]),
+            dict(plan, output_changes={}), dict(plan, output_changes=dict(alloy_env=env, other=env)),
+            *(dict(plan, output_changes=dict(alloy_env=dict(env, **updates))) for updates in (
+                dict(after={}), dict(after_unknown={"other": True}), dict(after_sensitive=False),
+                dict(before={host: "private"}, after={host: "private"}))),
+        ):
+            result = self.run_apply(bad, *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
+            self.assertNotIn("private", result.stdout + result.stderr)
+        self.assertNotIn("tofu apply", self.run_apply(plan, *args, answer="no\n").stdout)
+        self.assertNotIn("tofu apply", self.run_apply(plan, *args, "extra").stdout)
+
     def test_fleet_dashboard_is_create_only_without_changing_the_stack_floor(self):
         args = ("tofu/grafana", SHA, "--fleet-dashboard-only")
         after = dict(folder="arcforge-box", overwrite=False,
