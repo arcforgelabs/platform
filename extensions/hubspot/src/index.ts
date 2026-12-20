@@ -1,6 +1,7 @@
-import { Type } from "typebox"; import { buildJsonPluginConfigSchema, definePluginEntry, type OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry"; import { createWebhookHandler, followUpMessage, WAKE_EVENTS, WEBHOOK_PATH } from "./webhook.js"; import { createHubSpotClient } from "./client.js"; import { resolveConfig, type HubSpotPluginConfig } from "./config.js"; import * as op from "./operations.js";
+import { registerAutomation, SOURCE } from "./automation.js";
+import { Type } from "typebox"; import { buildJsonPluginConfigSchema, definePluginEntry, type OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry"; import { createWebhookHandler, WAKE_EVENTS, WEBHOOK_PATH } from "./webhook.js"; import { createHubSpotClient } from "./client.js"; import { resolveConfig, type HubSpotPluginConfig } from "./config.js"; import * as op from "./operations.js";
 const secretRef = Type.Object({ source: Type.Union([Type.Literal("env"), Type.Literal("file"), Type.Literal("exec"), Type.Literal("store")]), provider: Type.String(), id: Type.String() }, { additionalProperties: false });
-const configSchema = Type.Object({ accessToken: Type.Union([Type.String({ minLength: 1 }), secretRef], { description: "HubSpot private app or service-key token. Prefer a host-managed SecretRef including source store." }), portalId: Type.Optional(Type.String({ pattern: "^[0-9]+$" })), timezone: Type.Optional(Type.String({ description: "Optional IANA timezone; no default." })), webhook: Type.Optional(Type.Object({ clientSecret: Type.Union([Type.String({ minLength: 1 }), secretRef], { description: "The HubSpot app client secret that signs webhooks. Prefer a host-managed SecretRef." }), publicUrl: Type.String({ pattern: "^https://", description: "The public HTTPS origin HubSpot calls, for example https://box-hooks.example.com." }), agentId: Type.String({ minLength: 1, description: "The agent that runs the call follow-up." }), followUpPrompt: Type.Optional(Type.String({ minLength: 1, maxLength: 8000, description: "Optional call-to-tasks prompt; replaces the built-in prompt." })), category: Type.Optional(Type.String({ maxLength: 80, description: "Optional sidebar group for new HubSpot chats. Unset: HubSpot Automations. Empty: no group." })), wakeOn: Type.Optional(Type.Array(Type.Union(WAKE_EVENTS.map((e) => Type.Literal(e))), { uniqueItems: true, description: "HubSpot events that wake the agent. Unset: call.hs_call_summary and note.creation. Empty: none." })) }, { additionalProperties: false })) }, { additionalProperties: false });
+const configSchema = Type.Object({ accessToken: Type.Union([Type.String({ minLength: 1 }), secretRef], { description: "HubSpot private app or service-key token. Prefer a host-managed SecretRef including source store." }), portalId: Type.Optional(Type.String({ pattern: "^[0-9]+$" })), timezone: Type.Optional(Type.String({ description: "Optional IANA timezone; no default." })), webhook: Type.Optional(Type.Object({ clientSecret: Type.Union([Type.String({ minLength: 1 }), secretRef], { description: "The HubSpot app client secret that signs webhooks. Prefer a host-managed SecretRef." }), publicUrl: Type.String({ pattern: "^https://", description: "The public HTTPS origin HubSpot calls, for example https://box-hooks.example.com." }), agentId: Type.String({ minLength: 1, description: "The agent that runs the call follow-up." }), followUpPrompt: Type.Optional(Type.String({ minLength: 1, maxLength: 8000, description: "Optional call-to-tasks prompt; replaces the built-in prompt." })), category: Type.Optional(Type.String({ maxLength: 80, description: "Legacy chat grouping setting. Ignored for native automation runs." })), wakeOn: Type.Optional(Type.Array(Type.Union(WAKE_EVENTS.map((e) => Type.Literal(e))), { uniqueItems: true, description: "HubSpot events that wake the agent. Unset: call.hs_call_summary and note.creation. Empty: none." })) }, { additionalProperties: false })) }, { additionalProperties: false });
 const params = Type.Object({ action: Type.String(), id: Type.Optional(Type.String()), email: Type.Optional(Type.String()), idProperty: Type.Optional(Type.String()), objectType: Type.Optional(Type.String()), properties: Type.Optional(Type.Unknown()), filterGroups: Type.Optional(Type.Unknown()), query: Type.Optional(Type.String()), sorts: Type.Optional(Type.Unknown()), limit: Type.Optional(Type.Number()), after: Type.Optional(Type.Union([Type.String(), Type.Number()])), associations: Type.Optional(Type.Unknown()), body: Type.Optional(Type.String()), subject: Type.Optional(Type.String()), timestamp: Type.Optional(Type.String()), fromType: Type.Optional(Type.String()), fromId: Type.Optional(Type.String()), toType: Type.Optional(Type.String()), toId: Type.Optional(Type.String()), associationTypeId: Type.Optional(Type.Number()), associationCategory: Type.Optional(Type.String()), pipelineId: Type.Optional(Type.String()), pipeline: Type.Optional(Type.Unknown()), propertyName: Type.Optional(Type.String()), ownerId: Type.Optional(Type.String()), listId: Type.Optional(Type.String()), recordIds: Type.Optional(Type.Array(Type.String())), workflowId: Type.Optional(Type.String()), contactId: Type.Optional(Type.String()), companyId: Type.Optional(Type.String()), dealId: Type.Optional(Type.String()) }, { additionalProperties: false });
 const actions = (values: string[]) => Type.Object({ ...params.properties, action: Type.Union(values.map((v) => Type.Literal(v))) }, { additionalProperties: false });
 async function run(handler: any, p: unknown, cfg: HubSpotPluginConfig, signal?: AbortSignal) { signal?.throwIfAborted(); const resolved = resolveConfig(cfg); return { data: await handler(createHubSpotClient({ token: resolved.token, signal }), resolved, (p ?? {}) as Record<string, any>) }; }
@@ -20,16 +21,6 @@ function pluginConfig(api: Api): Record<string, any> { const current = (api.runt
 /** Tools read the live config, so a store secret added after start (or rotated) resolves without a restart; the register-time copy is only the fallback. */
 function liveConfig(api: unknown, captured: HubSpotPluginConfig): HubSpotPluginConfig { if (!api) return captured; const live = pluginConfig(api as Api); return Object.keys(live).length ? (live as HubSpotPluginConfig) : captured; }
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-export const DEFAULT_CATEGORY = "HubSpot Automations";
-/** Put a HubSpot chat in its sidebar group. The plugin owns these chats, so it needs no person's turn. A group the user already chose stays. Grouping never stops the follow-up. */
-export async function groupChat(api: Pick<Api, "runtime" | "logger">, agentId: string, sessionKey: string, configured: unknown) {
-  const category = typeof configured === "string" ? configured.trim() : DEFAULT_CATEGORY;
-  const patch = (api.runtime as any)?.agent?.session?.prepareSessionEntryPatch;
-  if (!category || typeof patch !== "function") return;
-  try { await patch({ agentId, sessionKey, preserveActivity: true, prepare: (entry: { category?: string }) => (entry?.category ? null : { category }) }); }
-  catch (error) { api.logger.warn(`HubSpot chat ${sessionKey} was not grouped: ${error instanceof Error ? error.message : String(error)}`); }
-}
-/** The signed HubSpot webhook: one follow-up run for each new call or note, in that record's own conversation. */
 function registerWebhook(api: Api) {
   if (!pluginConfig(api).webhook || typeof api.registerHttpRoute !== "function") return;
   api.registerHttpRoute({ path: WEBHOOK_PATH, auth: "plugin", match: "exact", handler: createWebhookHandler({
@@ -38,16 +29,11 @@ function registerWebhook(api: Api) {
     portalId: () => text(pluginConfig(api).portalId),
     wakeOn: () => { const v = pluginConfig(api).webhook?.wakeOn; return Array.isArray(v) ? v.filter((e): e is string => typeof e === "string") : undefined; },
     log: { info: (m) => api.logger.info(m), warn: (m) => api.logger.warn(m) },
-    dispatch: async (change) => {
-      const agentId = text(pluginConfig(api).webhook?.agentId); if (!agentId) throw new Error("webhook.agentId is not set");
-      // A signed webhook is fresh ingress: the plugin itself starts the turn, in one conversation for each record.
-      const sessionKey = `agent:${agentId}:hubspot:${change.kind}:${change.objectId}`;
-      const receipt = (api.runtime.system as any).enqueueSessionEvent(followUpMessage(change, text(pluginConfig(api).webhook?.followUpPrompt)), { agentId, sessionKey, createIfMissing: true });
-      const admission = await receipt.accepted;
-      if (!admission?.ok) throw new Error(admission?.error ?? "not admitted");
-      await groupChat(api, agentId, sessionKey, pluginConfig(api).webhook?.category);
-    },
+    dispatch: registerAutomation(api, () => {
+      const cfg = pluginConfig(api);
+      return { agentId: text(cfg.webhook?.agentId) ?? "", portalId: text(cfg.portalId), prompt: text(cfg.webhook?.followUpPrompt) };
+    }),
   }) });
 }
-const plugin = definePluginEntry({ id: "arcforgelabs-hubspot", name: "HubSpot by Arc Forge", description: "Community plugin for HubSpot CRM. Arc Forge Labs maintains it. This plugin is not affiliated with or endorsed by HubSpot, Inc.", configSchema: buildJsonPluginConfigSchema(configSchema as any), register(api) { registerTools(api); registerWebhook(api); } });
+const plugin = definePluginEntry({ id: SOURCE, name: "HubSpot by Arc Forge", description: "Community plugin for HubSpot CRM. Arc Forge Labs maintains it. This plugin is not affiliated with or endorsed by HubSpot, Inc.", configSchema: buildJsonPluginConfigSchema(configSchema as any), register(api) { registerTools(api); registerWebhook(api); } });
 export default plugin;

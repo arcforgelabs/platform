@@ -52,11 +52,14 @@ Gateway (`auth: "plugin"`). It accepts only requests that carry a valid HubSpot
 v3 signature (`X-HubSpot-Signature-v3`, HMAC-SHA256 of method, URI, body and
 timestamp, keyed by the app's client secret) no older than 5 minutes, and only
 call (`0-48`) and note (`0-46`) events for the configured `portalId`. It
-answers 200 at once and starts one agent turn per record in the session
-`agent:<agentId>:hubspot:<call|note>:<id>`, which follows the bundled
-`hubspot-inbound-triage` skill: read the transcript, make HubSpot tasks, add a
-source note, and save business facts to Knowledge. `hubspot-task-care` covers
-priority, stale tasks and edits in chat.
+stores each matching record in OpenClaw’s durable ingress queue before
+returning HTTP 200. If admission fails, HTTP 503 asks HubSpot to retry.
+
+Open **Automations → HubSpot** to inspect runs. The plugin creates one
+event automation for the configured agent and portal. Each call or note
+gets an isolated run. A busy automation leaves the next record queued.
+The run uses the bundled `hubspot-inbound-triage` skill and records its
+result in run history with chat delivery disabled.
 
 ```json5
 webhook: {
@@ -69,12 +72,26 @@ webhook: {
 }
 ```
 
-The plugin puts each new HubSpot chat in the sidebar group `HubSpot Automations`
-(setting `webhook.category`; empty turns it off). It sets the group only when
-the chat has none, so a chat that a person moves stays where they put it. The
-plugin owns these chats, so this needs no person's turn and no role. A plugin
-cannot archive a chat: old chats leave the list by the Gateway's own
-`session.maintenance` age rules.
+Webhook processing requires the Gateway’s version 2 service scheduler,
+event automations and durable ingress APIs (tested with OpenClaw
+`2026.11.10-beta.1`). The plugin has no direct-chat fallback. Existing
+HubSpot conversations keep their history. The legacy `webhook.category`
+setting is accepted for compatibility and has no effect on native runs.
+
+- Pause the automation to hold work. Signed events continue to queue.
+  Resume the same job to process them. To stop new intake, set
+  `webhook.wakeOn` to `[]`.
+- A restart reuses the existing job, including its paused state. Keep
+  the agent and portal fixed while work is pending. Replacing the job
+  retires its old queue entries. Inspect failed ingress records before
+  changing the binding. Startup recreates a missing job when configured.
+- Retries with the same event identifiers for a record are deduplicated.
+  Completed queue entries are retained for seven days. After transfer
+  the automation owns the outcome. Check failed runs before retrying
+  work that may have already written HubSpot tasks.
+- Set instructions in `webhook.followUpPrompt`. Service startup syncs the
+  configured prompt to the automation. The signed event supplies the
+  record type and ID.
 
 The prompt is a guiding prompt to workshop, kept apart from the skills. The
 `hubspot` skill holds the fixed HubSpot formats and the portal walk; the
@@ -95,7 +112,7 @@ use the contacts scopes), `crm.objects.owners.read`, and
 `crm.extensions_calling_transcripts.read` for call transcripts.
 
 The tools perform live writes when invoked. Reads retry bounded 429/5xx responses; writes do not auto-retry.
-No customer write is used as a release test. Requires OpenClaw 2026.9.3 or newer; no upper bound.
+No customer write is used as a release test. The CRM tools require OpenClaw 2026.9.3 or newer. See the additional webhook requirements above.
 
 ## HubSpot API version
 
