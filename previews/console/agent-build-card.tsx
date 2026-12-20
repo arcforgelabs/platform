@@ -202,11 +202,11 @@ function DeployedExample({ example, name, onRename }: {
           <OpenClawMark outline /><span>Open</span>
         </button>
         <strong>{name}</strong>
-        {host.members.length>1&&<Tooltip delayDuration={150}><TooltipTrigger asChild>
-          <a className="dex-host" href={system} aria-label={'Shared computer '+gatewayId+', '+host.members.length+' agents'}>
-            <span className="dex-host-faces">{host.members.slice(0,3).map(a=><img key={a.id} src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'} alt=""/>)}</span><Network size={15}/>
+        {host.members.length>1&&<Tooltip delayDuration={1000}><TooltipTrigger asChild>
+          <a className="dex-host" href={system} aria-label={'Shared computer for '+name}>
+            <span className="dex-host-faces">{host.members.filter(a=>a.id!==id).slice(0,3).map(a=><img key={a.id} src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'} alt=""/>)}</span><Network size={15}/>
           </a>
-        </TooltipTrigger><TooltipContent>{gatewayId} · {host.members.length} agents</TooltipContent></Tooltip>}
+        </TooltipTrigger><TooltipContent>Shared computer</TooltipContent></Tooltip>}
       </div>
       <div className="dex-meta">
         <AgentStatus state="ok" label="Online" />
