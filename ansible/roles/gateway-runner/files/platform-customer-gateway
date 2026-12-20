@@ -2142,6 +2142,24 @@ def start_provider_job(rs, sha, dest, tool):
     return context.start(f"{TOOLS}/sbin/{tool}", sha, source=dest, authority="installed")
 
 
+def rehearsal_push(outputs, host):
+    # Only fixed reasons leave this function. Never log values or other host keys.
+    entry = outputs.get("alloy_env")
+    if not isinstance(entry, dict) or not isinstance(entry.get("value"), dict):
+        raise ValueError("push credential output unavailable")
+    if host not in entry["value"]:
+        raise ValueError("push credential host absent")
+    push = entry["value"][host]
+    if not isinstance(push, str):
+        raise ValueError("push credential invalid type")
+    if not re.fullmatch(
+            r"GRAFANA_PROM_URL=https://[^\s]+\nGRAFANA_PROM_USER=[0-9]+\n"
+            r"GRAFANA_LOKI_URL=https://[^\s]+\nGRAFANA_LOKI_USER=[0-9]+\n"
+            r"GRAFANA_TOKEN=[A-Za-z0-9_+=./-]+\n", push):
+        raise ValueError("push credential invalid format")
+    return push
+
+
 def run_monitoring(dest, env, mode):
     """Only the rehearsal's managed collector. No Gateway role or application secrets."""
     host = "prod-gw-b2ka0z-01"
@@ -2155,12 +2173,7 @@ def run_monitoring(dest, env, mode):
                           stdout=subprocess.PIPE)
     if result.returncode:
         raise ValueError("could not read monitoring output")
-    push = json.loads(result.stdout).get("alloy_env", {}).get("value", {}).get(host)
-    if not isinstance(push, str) or not re.fullmatch(
-            r"GRAFANA_PROM_URL=https://[^\s]+\nGRAFANA_PROM_USER=[0-9]+\n"
-            r"GRAFANA_LOKI_URL=https://[^\s]+\nGRAFANA_LOKI_USER=[0-9]+\n"
-            r"GRAFANA_TOKEN=[A-Za-z0-9_+=./-]+\n", push):
-        raise ValueError("missing or invalid rehearsal push credential")
+    push = rehearsal_push(json.loads(result.stdout), host)
     # Root-only temporary input. No push credentials in argv or the environment.
     with tempfile.NamedTemporaryFile(dir="/run", suffix=".json") as private:
         private.write(json.dumps({"security_agent_grafana_env": push}).encode())

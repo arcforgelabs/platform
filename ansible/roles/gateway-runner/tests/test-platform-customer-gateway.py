@@ -2117,6 +2117,18 @@ tofu() {
             self.assertEqual(self.run_v2(mode, outputs, box="b2ka0z", account="c235hc")[0], 1)
         self.assertIn('built host', error.getvalue())
 
+    def test_rehearsal_push_diagnostics_do_not_reveal_values(self):
+        for output, reason in (
+            ({}, "output unavailable"),
+            ({"alloy_env": {"value": None}}, "output unavailable"),
+            ({"alloy_env": {"value": {"other": "private"}}}, "host absent"),
+            ({"alloy_env": {"value": {"host": ["private"]}}}, "invalid type"),
+            ({"alloy_env": {"value": {"host": "private"}}}, "invalid format"),
+        ):
+            with self.assertRaises(ValueError) as exc:
+                pcg.rehearsal_push(output, "host")
+            self.assertEqual(str(exc.exception), "push credential " + reason)
+
     def test_monitoring_output_policy(self):
         ctx = load("monitoring_context", os.path.join(FILES, "platform-job-context"))
         job = object.__new__(ctx.Job)

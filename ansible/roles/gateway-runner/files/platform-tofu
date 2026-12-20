@@ -30,6 +30,7 @@
 #   platform-tofu apply tofu/staff-keycloak <installed commit> --runner-approval-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-dashboard-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-alerts-only
+#   platform-tofu apply tofu/grafana <installed commit> --rehearsal-token-only
 #                                             create only the Sure sign-in client and its scopes
 #   platform-tofu leak-guard-environment-plan <main commit>
 #   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
@@ -2457,6 +2458,62 @@ for row in plan.get("resource_changes", ()):
 PY
 }
 
+# #2338. Missing entry only. Compare the sensitive output inside the guard.
+check_rehearsal_token_plan() {
+  python3 -I /dev/fd/3 3<<'PY'
+import json
+import sys
+
+host = "prod-gw-b2ka0z-01"
+target = f'grafana_cloud_access_policy_token.alloy["{host}"]'
+plan = json.load(sys.stdin)
+if (plan.get("resource_drift") or plan.get("deferred_changes") or plan.get("errored")
+        or plan.get("complete") is False or plan.get("applyable") is False):
+    sys.exit("unexpected drift or incomplete token plan")
+created = 0
+policy = None
+token = None
+for row in plan["resource_changes"]:
+    change = row["change"]
+    if ("previous_address" in row or "deposed" in row or "importing" in change
+            or "generated_config" in change):
+        sys.exit("token plan would change ownership")
+    if change["actions"] == ["no-op"]:
+        if row["address"] == "grafana_cloud_access_policy.alloy_push":
+            policy = change["before"]
+        continue
+    if row["mode"] == "data" and change["actions"] == ["read"]:
+        continue
+    if (row["mode"] != "managed" or row["address"] != target
+            or change["actions"] != ["create"] or change.get("before") is not None):
+        sys.exit("expected only the missing rehearsal token")
+    created += 1
+    token = change["after"]
+if (created != 1 or not policy or not policy.get("policy_id")
+        or policy.get("name") != "alloy-push"
+        or sorted(policy["scopes"]) != ["logs:write", "metrics:write"]
+        or token.get("access_policy_id") != policy["policy_id"]
+        or token.get("region") != policy["region"]
+        or token.get("name") != "alloy-" + host
+        or token.get("display_name") != "Alloy on " + host):
+    sys.exit("expected one token for the unchanged write-only policy")
+# The two change flags alone also pass when only the prior value was sensitive.
+if plan["configuration"]["root_module"]["outputs"]["alloy_env"].get("sensitive") is not True:
+    sys.exit("the saved configuration must keep the credential output sensitive")
+outputs = plan["output_changes"]
+if any(v["actions"] != ["no-op"] for k, v in outputs.items() if k != "alloy_env"):
+    sys.exit("unexpected output change")
+env = outputs.get("alloy_env", {})
+before = env.get("before")
+if (env.get("actions") != ["update"] or not isinstance(before, dict)
+        or host in before or env.get("after") != before
+        or env.get("after_unknown") != {host: True}
+        or env.get("before_sensitive") is not True or env.get("after_sensitive") is not True):
+    sys.exit("expected only one new sensitive rehearsal entry")
+print("Verified one new Alloy push token for the rehearsal. No other changes.")
+PY
+}
+
 check_fleet_plan() {
   python3 -I /dev/fd/3 "$1" 3<<'PY'
 import json
@@ -2662,6 +2719,10 @@ apply() {
                 '-target=keycloak_openid_client_default_scopes.runner_canary_approval[0]'
                 '-target=keycloak_openid_client_optional_scopes.runner_canary_approval[0]')
         check=check_runner_approval_plan ;;
+      tofu/grafana:--rehearsal-token-only)
+        [ -z "$workspace" ] || usage
+        target=('-target=grafana_cloud_access_policy_token.alloy["prod-gw-b2ka0z-01"]')
+        check=check_rehearsal_token_plan ;;
       tofu/grafana:--fleet-dashboard-only)
         [ -z "$workspace" ] || usage
         target=(-target=grafana_dashboard.fleet)
@@ -2738,6 +2799,8 @@ apply() {
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
+  elif [ "$check" = check_rehearsal_token_plan ]; then
+    tofu show -json "$tmp/tfplan" | "$check" || die "rehearsal token plan refused"
   elif [ "$check" = check_fleet_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" "${target[0]#-target=}" || die "fleet plan refused"
   elif [ "$check" = check_clawhub_plan ]; then
@@ -2771,9 +2834,9 @@ apply() {
     verified="$(tofu show -json "$tmp/tfplan" | "$check" "${peer_state:-initial}")" || die "$check refused"
     [ -z "$verified" ] || die "enrollment changed; replan"
   fi
-  if [ "$check" = check_fleet_plan ]; then
+  if [ "$check" = check_fleet_plan ] || [ "$check" = check_rehearsal_token_plan ]; then
     # The order runner uses the last full Grafana apply as its code floor.
-    # A targeted fleet creation must leave that marker alone.
+    # A targeted Grafana creation must leave that marker alone.
     tofu apply -input=false "$tmp/tfplan"
     return
   fi
