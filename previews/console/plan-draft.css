@@ -2635,11 +2635,21 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 .ab-modal.ab-edit form :is(input,button[role=combobox]):focus-visible {outline:1px solid var(--primary);border-color:var(--primary)}
 .ab-modal.ab-edit form .ab-line {margin-top:8px;justify-content:flex-end;gap:8px}
 .ab-modal.ab-edit form .ab-line button {height:40px;padding:0 18px}
-.dex-heading .dex-host {margin-left:auto;color:var(--muted-foreground);display:flex;align-items:center;padding:3px 5px;border-radius:20px;background:var(--background)}
-.dex-host svg {margin:0 6px 0 3px}
-.dex-host img {width:23px;height:23px;padding:2px;border-radius:50%;background:var(--card);border:1px solid var(--background)}
+.dex-heading .dex-host {
+  margin-left:auto; flex:none; display:flex; align-items:center; border-radius:20px;
+  color:var(--muted-foreground); background:var(--background);
+}
+.dex-host svg {margin:8px}
+.dex-host-faces {
+  display:flex; overflow:hidden; max-width:0; opacity:0;
+  transition:max-width 200ms ease-out, opacity 140ms ease;
+}
+.dex-host:is(:hover,:focus-visible) {color:var(--foreground)}
+.dex-host:is(:hover,:focus-visible) .dex-host-faces {max-width:64px;opacity:1}
+.dex-host img {flex:none;width:23px;height:23px;padding:2px;border-radius:50%;background:var(--card);border:1px solid var(--background)}
+.dex-host img:first-child {margin-left:5px}
 .dex-host img+img {margin-left:-6px}
-.dex-host:hover {color:var(--foreground);text-decoration:underline}
+@media (prefers-reduced-motion:reduce) {.dex-host-faces {transition:none}}
 .ab-modal.ab-edit form .ab-line .ab-push {margin-left:0}
 .account-bill dd {overflow-wrap:anywhere}
 

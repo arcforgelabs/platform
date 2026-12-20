@@ -204,7 +204,7 @@ function DeployedExample({ example, name, onRename }: {
         <strong>{name}</strong>
         {host.members.length>1&&<Tooltip delayDuration={150}><TooltipTrigger asChild>
           <a className="dex-host" href={system} aria-label={'Shared computer '+gatewayId+', '+host.members.length+' agents'}>
-            <Network size={15}/>{host.members.slice(0,3).map(a=><img key={a.id} src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'} alt=""/>)}
+            <span className="dex-host-faces">{host.members.slice(0,3).map(a=><img key={a.id} src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'} alt=""/>)}</span><Network size={15}/>
           </a>
         </TooltipTrigger><TooltipContent>{gatewayId} · {host.members.length} agents</TooltipContent></Tooltip>}
       </div>
