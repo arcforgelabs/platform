@@ -2199,7 +2199,7 @@ main :is(.oc-heading h2,.oc-settings h2,.account-bill>header>h1,
 .request-list svg[aria-label="Open"] {color:var(--primary)}
 .request-list svg[aria-label="Resolved"] {color:var(--muted-foreground)}
 .helpdesk .oc-content {padding-bottom:1.6rem;display:flex}
-.helpdesk .oc-content section {display:flex;flex-direction:column;width:100%;min-width:0}
+.helpdesk .oc-content > section {display:flex;flex-direction:column;width:100%;max-width:48rem;min-width:0;margin-inline:auto}
 .helpdesk .oc-content header {padding-bottom:1.1rem;border-bottom:1px solid var(--border);gap:.85rem}
 .helpdesk h2 {overflow-wrap:anywhere}
 .helpdesk .oc-content button {border-radius:2rem;padding:.55rem;color:var(--muted-foreground);font-size:.8rem;overflow-wrap:anywhere}
