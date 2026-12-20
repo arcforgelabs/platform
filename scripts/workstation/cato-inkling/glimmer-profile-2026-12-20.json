@@ -6,7 +6,7 @@
     "OLLAMA_HOST": "127.0.0.1:11434",
     "OLLAMA_NO_CLOUD": "1",
     "OLLAMA_CONTEXT_LENGTH": "32768",
-    "OLLAMA_NUM_PARALLEL": "2",
+    "OLLAMA_NUM_PARALLEL": "1",
     "OLLAMA_FLASH_ATTENTION": "1",
     "OLLAMA_KV_CACHE_TYPE": "q8_0",
     "OLLAMA_NOPRUNE": "true"
@@ -119,11 +119,11 @@
                 "cacheRead": 0,
                 "cacheWrite": 0
               },
-              "contextWindow": 32768,
-              "contextTokens": 32768,
+              "contextWindow": 131072,
+              "contextTokens": 131072,
               "maxTokens": 4096,
               "params": {
-                "num_ctx": 32768,
+                "num_ctx": 131072,
                 "num_batch": 128,
                 "keep_alive": "10m"
               }
