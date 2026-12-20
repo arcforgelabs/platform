@@ -134,7 +134,7 @@ export function SystemsPage() {
               <button key={m.id} title={m.name} aria-description={[systemState(m),m.os].filter(Boolean).join(" · ")} aria-pressed={m===active} onClick={()=>pick(m.id)}>
                 <i className="sys-dot" data-online={m.online} aria-label={systemState(m)}/>
                 <span>{m.name}</span><small title={m.os}>{m.online ? m.os.replace(/ LTS$/, '') : systemState(m)}</small>
-                {m.host ? <SystemMonitor aria-label="Paired device"/> : <Server aria-label="Gateway"/>}
+                {m.host ? <SystemMonitor aria-label="Paired device"/> : <GatewayIndicator gateway={preview?m.name:undefined}/>}
               </button>)}</nav>)}
         </div>
       </aside>
@@ -152,8 +152,44 @@ function systemGroup(m:Machine) { return m.host ? 'Paired nodes' : 'Gateways' }
 
 function systemState(m:Machine) { return m.online===undefined?'Unknown':m.online?'Online':'Offline' }
 
+function GatewayIndicator({gateway}:{gateway?:string}) {
+  const {health,label,Icon}=usePreviewConnector(gateway)
+  return health==='online'?<Server aria-label="Gateway"/>:<Icon className="connector-alert" aria-label={'Gateway · '+label}/>
+}
+
+function ConnectorDetails({gateway,agents}:{gateway:string;agents:string}) {
+  const {health,label,Icon,simulate,checkConnection}=usePreviewConnector(gateway)
+  const [checked,setChecked]=useState(false)
+  const [confirm,setConfirm]=useState(false)
+  useEffect(()=>{setChecked(false);setConfirm(false)},[health])
+  if(health==='online')return <details className="sys-connector-preview">
+    <summary>Arc Forge · Connected</summary>
+    <p>Preview a connection issue</p>
+    <div><button onClick={()=>simulate('missing')}>Plugin missing</button>
+      <button onClick={()=>simulate('stale')}>No response</button></div>
+  </details>
+  const missing=health==='missing'
+  return <div className="sys-connector">
+    <strong><Icon size={15}/>{label}</strong>
+    <p role="status">{confirm?'Reinstall Arc Forge on '+gateway+' for '+agents+'?':checked?
+      (missing?'The plugin is still missing.':'Still waiting for a heartbeat.'):
+      'Console sync is paused for '+agents+'.'}</p>
+    <div>{confirm ? <>
+      <button onClick={()=>simulate('online')}>Confirm reinstall</button>
+      <button onClick={()=>setConfirm(false)}>Cancel</button>
+    </> : <>
+      <button onClick={()=>setChecked(checkConnection()===health)}>Check again</button>
+      {missing?<button onClick={()=>setConfirm(true)}>Reinstall</button>:
+        <button onClick={()=>simulate('online')}>Reconnect</button>}
+    </>}</div>
+    <small>Simulated recovery</small>
+  </div>
+}
+
 function SystemOverview({machine:m,systems,preview,go}:{machine:Machine;systems:Machine[];preview:boolean;go:(id:string)=>void}) {
   const linked = systems.filter(x=>m.host ? x.id===m.host : x.host===m.id)
+  const gateway=preview && !m.host ? m.name : undefined
+  const {health,label,Icon}=usePreviewConnector(gateway)
   const spec = m.specs
   const [details,toggleDetails]=useState(()=>new URLSearchParams(location.search).get('details')==='1')
   const [stats,toggleStats]=useState(true)
@@ -165,7 +201,7 @@ function SystemOverview({machine:m,systems,preview,go}:{machine:Machine;systems:
   const desktop=<SystemDesktop key={m.id} machine={m} preview={preview} standalone={standalone}/>
   if(standalone) return <div className="remote-window">{desktop}</div>
   return <section className="sys-view">
-    <header className="oc-heading"><div><h2>{m.name}</h2><p><i className="sys-dot" data-online={m.online}/>{[m.host?'Paired node':'Gateway',m.os,m.online===true?null:systemState(m)].filter(Boolean).join(' · ')}</p></div>
+    <header className="oc-heading"><div><h2>{m.name}</h2><p><i className="sys-dot" data-online={m.online}/>{[m.host?'Paired node':'Gateway',m.os,m.online===true?null:systemState(m)].filter(Boolean).join(' · ')}{health!=='online' && <button className="connector-alert" onClick={()=>{toggleDetails(true);closeButton.current?.focus()}} aria-controls="system-details"><Icon size={14}/>{label}</button>}</p></div>
       <div className="sys-actions">
         {preview && <small>Sample data</small>}
         {spec && <button aria-label={stats?'Hide statistics':'Show statistics'} title={stats?'Hide statistics':'Show statistics'} aria-pressed={stats} onClick={()=>toggleStats(!stats)}><StatsIcon/></button>}
@@ -186,8 +222,10 @@ function SystemOverview({machine:m,systems,preview,go}:{machine:Machine;systems:
       {desktop}
       {details && <section id="system-details" aria-label="Device details" onKeyDown={e=>{if(e.key==='Escape')closeDetails()}}>
       <header><strong>Device details</strong><button ref={closeButton} aria-label="Close details" onClick={closeDetails}><CloseSystem/></button></header>
+      {gateway && health!=='online' && <ConnectorDetails key={gateway} gateway={gateway} agents={m.agent || m.name}/>}
       <h3>{m.name}</h3>
     <dl>{[['Status',systemState(m)],['Type',m.host?'Paired node':'Gateway'],[m.host?'Processor':'Hosting',spec?.location],['Platform',m.os],['Agents',m.agent],['Backups',m.agent?'Daily · Entire computer':undefined]].map(([key,value])=>value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+    {gateway && health==='online' && <ConnectorDetails key={gateway} gateway={gateway} agents={m.agent || m.name}/>}
     {spec && <>{m.agent&&<p className="my-3 text-xs text-muted-foreground">Last backup today at 02:00 UTC. Restoring this computer affects all its agents.</p>}<h3>Reported statistics</h3>
     <dl><div><dt>CPU</dt><dd>{spec.cpu}</dd></div><div><dt>Memory</dt><dd>{spec.ram} GB</dd></div>
       {spec.volumes.map(v=><div key={v.name}><dt>{v.name}</dt><dd>{v.used} / {v.total} GB</dd></div>)}</dl></>}

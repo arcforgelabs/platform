@@ -1,4 +1,4 @@
-import { examples as previewAgents, readPalette, previewHosts, previewHost, SharedComputerLink, previewSystemUrl } from "arc-preview-build-card"
+import { examples as previewAgents, readPalette, previewHosts, previewHost, usePreviewConnector, SharedComputerLink, previewSystemUrl } from "arc-preview-build-card"
 import { PanelLeft as CatalogPanel, ChevronDown as PickerArrow, Bot as AllAgentsIcon } from "lucide-react"
 
 const customizeSections = [
@@ -155,29 +155,12 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     if(host)localStorage.setItem(pluginKey,JSON.stringify(next.tools.filter(t=>t.kind==='plugin')))
     localStorage.setItem(key, JSON.stringify(host?{...next,tools:next.tools.filter(t=>t.kind!=='plugin')}:next))
   }
-  const healthKey='preview-connector:'+host?.gatewayId
-  // Preview fixture. A late heartbeat alone cannot confirm an uninstall.
-  function checkConnection() {
-    const signal=localStorage.getItem(healthKey)
-    if(signal==='missing')return 'missing'
-    if(signal && !(Number(signal)>Date.now()-90000))return 'stale'
-    return 'online'
-  }
-  const [health,setHealth]=useState(checkConnection)
+  const {health,checkConnection,simulate:setSignal}=usePreviewConnector(host?.gatewayId)
   const [retried,setRetried]=useState(false)
   const [confirmRemove,setConfirmRemove]=useState(false)
-  useEffect(()=>{
-    function sync(event:StorageEvent) {
-      if(event.key===healthKey){setHealth(checkConnection());setRetried(false)}
-    }
-    window.addEventListener('storage',sync)
-    return ()=>window.removeEventListener('storage',sync)
-  },[healthKey])
+  useEffect(()=>{setRetried(false);setConfirmRemove(false)},[health])
   function simulate(status:'online'|'missing'|'stale') {
-    if(status==='online')localStorage.removeItem(healthKey)
-    else localStorage.setItem(healthKey,status==='missing'?'missing':String(Date.now()-120000))
-    setHealth(checkConnection())
-    setRetried(false)
+    setSignal(status)
     setConfirmRemove(false)
     setDetail('')
   }
@@ -190,7 +173,7 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     <div><strong>{health==='missing'?'Arc Forge was uninstalled':retried?'Still waiting for Arc Forge':'Arc Forge stopped responding'}</strong>
       <p>{host.gatewayId} · Last known settings. Changes are paused for {shared?'both agents':'this agent'}.</p></div>
     {health==='stale' && !retried ?
-      <Button variant="outline" size="sm" onClick={()=>{setHealth(checkConnection());setRetried(true)}}>Retry check</Button> :
+      <Button variant="outline" size="sm" onClick={()=>{setRetried(checkConnection()==='stale')}}>Retry check</Button> :
       <Button variant="outline" size="sm" onClick={()=>simulate('online')}>{health==='missing'?'Simulate reinstall':'Simulate reconnect'}</Button>}
   </div>
   const inventory=host && ['browser','device-pair','file-transfer',...(sampleGatewayPlugins[host.gatewayId] ?? [])]

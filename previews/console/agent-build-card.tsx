@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Network, Check, Clock3, ChevronRight, Pencil, Ellipsis, DatabaseBackup, Smile, Grid2x2Plus, LifeBuoy, Maximize2, Archive, Trash2 } from 'lucide-react'
+import { Unplug, RadioTower, Network, Check, Clock3, ChevronRight, Pencil, Ellipsis, DatabaseBackup, Smile, Grid2x2Plus, LifeBuoy, Maximize2, Archive, Trash2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle, DialogHeader, DialogDescription, DialogTrigger } from '@/components/ui/dialog'
 import { AgentKind, AgentStatus, CopyAgentUrl } from 'arc-card-metadata'
 import { OpenClawMark } from '@/components/openclaw-mark'
@@ -114,6 +114,37 @@ export const previewHosts = [...new Set(examples.map(a=>a.gatewayId))].map(gatew
   const members=examples.filter(a=>a.gatewayId===gatewayId)
   return {gatewayId, members, id:'example-'+gatewayId.slice(0,-3)}
 })
+type ConnectorState = 'online'|'missing'|'stale'
+const sampleHealth:Record<string,ConnectorState>={'zephyr-gw':'missing','scout-gw':'stale'}
+const healthEvent='preview-connector-change'
+function subscribeHealth(refresh:()=>void) {
+  window.addEventListener('storage',refresh)
+  window.addEventListener(healthEvent,refresh)
+  return ()=>{
+    window.removeEventListener('storage',refresh)
+    window.removeEventListener(healthEvent,refresh)
+  }
+}
+
+export function usePreviewConnector(gatewayId?:string) {
+  const key='preview-connector:'+gatewayId
+  function checkConnection():ConnectorState {
+    if(!gatewayId)return 'online'
+    const signal=localStorage.getItem(key) ?? sampleHealth[gatewayId] ?? 'online'
+    if(signal==='missing' || signal==='online')return signal
+    // Old previews stored missed heartbeats as timestamps.
+    return Number(signal)>Date.now()-90000?'online':'stale'
+  }
+  const health=useSyncExternalStore(subscribeHealth,checkConnection)
+  function simulate(status:ConnectorState) {
+    if(!gatewayId)return
+    localStorage.setItem(key,status)
+    window.dispatchEvent(new Event(healthEvent))
+  }
+  const label=health==='missing'?'Arc Forge plugin missing':health==='stale'?'Arc Forge not responding':'Arc Forge connected'
+  return {health,label,simulate,checkConnection,Icon:health==='missing'?Unplug:RadioTower}
+}
+
 export function previewSystemUrl(id:string,host:typeof previewHosts[number]) {
   return '/systems?'+new URLSearchParams({system:host.id,agent:id,details:'1'})
 }
@@ -170,6 +201,7 @@ function DeployedExample({ example, name, onRename }: {
   const {id,gatewayId,agentId}=example
   const host=previewHost(id)!
   const system=previewSystemUrl(id,host)
+  const {health,label,Icon}=usePreviewConnector(gatewayId)
   const target=new URL('/new','https://'+gatewayId+'.example')
   target.searchParams.set('agent',agentId)
   const url = new URL('/agents', window.location.origin)
@@ -226,6 +258,9 @@ function DeployedExample({ example, name, onRename }: {
         <Tooltip delayDuration={350}><TooltipTrigger asChild>
           <a className="dex-customize" href={'/customize?agent=' + id} aria-label={'Customize ' + name}><Grid2x2Plus size={16} /></a>
         </TooltipTrigger><TooltipContent>Customize</TooltipContent></Tooltip>
+        {health!=='online' && <Tooltip delayDuration={350}><TooltipTrigger asChild>
+          <a className="dex-customize connector-alert" href={system} aria-label={name+' · '+label+' · Device details'}><Icon size={16}/></a>
+        </TooltipTrigger><TooltipContent>{label} · Device details</TooltipContent></Tooltip>}
       </div>
     </div>
     <Dialog open={!!dialog} onOpenChange={open => { if (!open) close() }}>
