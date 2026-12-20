@@ -158,7 +158,7 @@ describe('Create an agent', () => {
     const s = await renderRoute('/accounts/c7k2mq/buy', { me })
     await expect
       .element(s.getByRole('alert'))
-      .toHaveTextContent('Only the account owner can buy a box.')
+      .toHaveTextContent('Only an account owner can create an agent.')
   })
 
   it('says buying is not connected while the Worker route is missing', async () => {

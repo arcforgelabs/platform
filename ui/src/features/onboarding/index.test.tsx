@@ -37,6 +37,7 @@ describe('First box (a person with no account)', () => {
     await expect
       .element(s.getByRole('heading', { name: 'Name your account' }))
       .not.toBeInTheDocument()
+    expect(s.router.state.location.pathname).toBe('/create-agent')
     const pay = s.getByRole('button', { name: 'Continue to payment' })
     await s.getByRole('radio', { name: 'Personal' }).click()
     await expect.element(pay).toBeDisabled()

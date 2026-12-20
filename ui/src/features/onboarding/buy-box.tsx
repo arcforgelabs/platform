@@ -138,7 +138,7 @@ export function BuyBox({ account }: { account?: string }) {
         ) : products.error ? (
           <p className='text-sm text-destructive' role='alert'>
             {products.error instanceof ApiError && products.error.status === 403
-              ? 'Only the account owner can buy a box.'
+              ? 'Only an account owner can create an agent.'
               : 'Could not load the plans. Try again.'}
           </p>
         ) : (

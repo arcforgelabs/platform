@@ -1,6 +1,5 @@
-import { Link, useLocation } from '@tanstack/react-router'
+import { Link, Navigate, useLocation } from '@tanstack/react-router'
 import { useAccounts, useFirstOrder } from '@/lib/accounts-api'
-import { BuyBox } from './buy-box'
 
 // After Stripe: the first payment makes the account and Keycloak emails the
 // buyer a link; they become its Owner when they open it.
@@ -51,5 +50,5 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   const order = typeof search.order === 'string' ? search.order : null
   if (order) return <FirstOrder order={order} />
   if (!accounts || accounts.length > 0) return children
-  return <BuyBox />
+  return <Navigate to='/create-agent' replace />
 }
