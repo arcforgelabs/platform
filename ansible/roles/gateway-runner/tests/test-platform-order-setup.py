@@ -396,7 +396,9 @@ class PlanGate(unittest.TestCase):
             ("sure-state-bucket", "-exclude=" + m.EXCLUDE, False),
             ("sure-state-bucket", "-target=" + m.EXCLUDE, False),
             ("", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
+            ("clawrouter-staging-state-bucket", '-target=cloudflare_r2_bucket.state["clawrouter-staging"]', True),
             ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["runner-canary"]', True),
+            ("clawrouter-staging-state-bucket", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
             ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
         ):
             with self.subTest(profile=profile, selection=selection):
@@ -676,6 +678,33 @@ class Custody(unittest.TestCase):
             m.planned_buckets(plan(bucket("runner-canary")))
         self.plans, self.runs, self.minted = [present], [], []
         self.job(m.run, "runner-canary-state-bucket", None, self.root / "tree")
+        self.assertNotIn("apply", [r[2] for r in self.runs])
+
+    def test_staging_bucket_owns_only_its_exact_plan_and_revokes(self):
+        row = bucket("clawrouter-staging")
+        row["values"] = row.pop("change")["after"]
+        present = {**plan(), "planned_values": {"root_module": {"resources": [row]}}}
+        wrong = copy.deepcopy(present)
+        wrong["planned_values"]["root_module"]["resources"][0]["values"]["name"] = "another-bucket"
+        for result, allowed in ((plan(bucket("clawrouter-staging")), True),
+                                (plan(bucket("clawrouter-staging"), bucket("clawrouter-router")), False),
+                                (plan(bucket("clawrouter-staging", location="weur")), False),
+                                (plan(), False), (wrong, False)):
+            with self.subTest(plan=result):
+                self.plans, self.runs, self.minted = [result, present], [], []
+                args = ("clawrouter-staging-state-bucket", None, self.root / "tree")
+                if allowed:
+                    self.job(m.run, *args)
+                else:
+                    with self.assertRaises(m.Refused):
+                        self.job(m.run, *args)
+                self.assertEqual("apply" in [r[2] for r in self.runs], allowed)
+                self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
+                self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
+        with self.assertRaises(m.Refused):
+            m.planned_buckets(plan(bucket("clawrouter-staging")))
+        self.plans, self.runs, self.minted = [present], [], []
+        self.job(m.run, "clawrouter-staging-state-bucket", None, self.root / "tree")
         self.assertNotIn("apply", [r[2] for r in self.runs])
 
     def test_a_refused_plan_or_a_stopped_tofu_applies_nothing_and_still_ends_the_token(self):

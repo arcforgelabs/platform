@@ -166,7 +166,7 @@ class Inputs(unittest.TestCase):
                     self.assertEqual(marker.exists(), case == "equal")
 
     def test_the_table_holds_fixed_groups_and_the_register_row_exists(self):
-        self.assertEqual(sorted(m.STACKS), sorted([STACK, "chatwoot-host", "clawrouter-router", "ci-runner",
+        self.assertEqual(sorted(m.STACKS), sorted([STACK, "chatwoot-host", "clawrouter-router", "clawrouter-staging", "ci-runner",
                                                   "keycloak-rehearsal", "sure-host", "website"]))
         for stack, kinds in m.STACKS.items():
             self.assertLessEqual({"apply", "plan"}, set(kinds))
@@ -186,6 +186,56 @@ class Inputs(unittest.TestCase):
             self.assertTrue((FILES.parents[3] / "tofu" / stack).is_dir())
             register = (FILES.parents[3] / "docs/secrets/register.toml").read_text()
             self.assertIn(f'id = "{stack}-stack"', register)
+
+
+    def test_staging_saved_plan_rejects_production_or_mixed_changes(self):
+        script = (FILES / "platform-tofu").read_text()
+        start = script.index("check_clawrouter_staging_plan() {")
+        guard = script[start:script.index("\napply() {", start)] + "check_clawrouter_staging_plan"
+        def check(ok):
+            result = subprocess.run(["bash", "-c", guard], input=json.dumps({"resource_changes": rows}),
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+        def resource(address, **attrs):
+            attrs["account_id"] = "fdc03af65091401927c0557d895df743"
+            return {"mode": "managed", "address": address, "change": {"actions": ["create"], "after": attrs}}
+        rows = [
+            resource("cloudflare_workers_kv_namespace.policy", title="clawrouter-staging-policy"),
+            resource("cloudflare_queue.usage", queue_name="clawrouter-staging-usage"),
+            resource("cloudflare_queue.failed", queue_name="clawrouter-staging-failed"),
+            resource("cloudflare_queue_consumer.stage", script_name=m.STAGE, dead_letter_queue="clawrouter-staging-failed"),
+            resource("cloudflare_workers_script_subdomain.stage", script_name=m.STAGE, enabled=False, previews_enabled=False),
+            resource("cloudflare_workers_script.stage", script_name=m.STAGE, logpush=False, observability={"enabled": False}),
+        ]
+        rows[3]["change"]["after_unknown"] = {"queue_id": True}
+        rows[-1]["change"]["after_unknown"] = {"bindings": True}
+        check(True)
+        rows[3]["change"]["after"]["queue_id"] = "live"
+        check(False)
+        del rows[3]["change"]["after"]["queue_id"]
+        rows[-1]["change"]["after"]["script_name"] = "clawrouter"
+        check(False)
+        rows[-1]["change"]["after"]["script_name"] = m.STAGE
+        rows.append(resource("cloudflare_workers_custom_domain.stage[0]", hostname="clawrouter-staging.arcforge.au", service=m.STAGE))
+        check(False)
+        for row in rows[:-1]:
+            row["change"]["actions"] = ["no-op"]
+        rows[0]["change"]["after"]["id"] = "test-kv"
+        rows[1]["change"]["after"]["queue_id"] = rows[3]["change"]["after"]["queue_id"] = "test-queue"
+        bindings = [{"name": k, "type": "durable_object_namespace"} for k in
+                    ("ACCESS_CONTROL", "USAGE_LEDGER", "BUDGET_LEDGER", "GRANT_CREDENTIALS", "CONTENT_CLEANUP")]
+        bindings.extend({"name": k, "type": "plain_text"} for k in
+                        ("STAFF_KEY", "STAGE_RELEASE", "LARGE_HTTP_ENABLED", "LARGE_HTTP_INGRESS_ENABLED",
+                         "CLAWROUTER_DEPLOY_ENV", "CLAWROUTER_CONTENT_RETENTION_DEFAULT"))
+        bindings.extend([dict(name="USAGE_QUEUE", type="queue", queue_name="clawrouter-staging-usage"),
+                         dict(name="POLICY_KV", type="kv_namespace", namespace_id="test-kv")])
+        rows[5]["change"]["after"]["bindings"] = bindings
+        check(True)
+        bindings[-1]["namespace_id"] = "live"
+        check(False)
+        bindings[-1]["namespace_id"] = "test-kv"
+        rows[0]["change"]["actions"] = ["delete"]
+        check(False)
 
 
 class Effects(unittest.TestCase):
@@ -552,6 +602,31 @@ class Effects(unittest.TestCase):
         with patch.object(m.subprocess, "Popen", self.batch()), self.assertRaises(m.Refused):
             m.keys(STACK)
         self.assertEqual(self.children, [])
+
+    def test_staging_only_attended_one_day_then_revoke_apply_first(self):
+        with self.assertRaises(SystemExit):
+            m.main(["revoke-staging", "clawrouter-router", "a" * 40])
+        with self.assertRaises(m.Refused):
+            m.keys(m.STAGE)
+        approvals = []
+        def delivery(child, action):
+            approvals.append(child.steps)
+            self.assertEqual(child.ran, [])
+        with patch.object(m.subprocess, "Popen", self.batch()), contextlib.redirect_stdout(io.StringIO()):
+            m.keys(m.STAGE, delivery=delivery)
+            m.run("revoke-staging", m.STAGE, "", delivery=delivery)
+        mint, revoke = approvals
+        self.assertEqual(len(mint), 4)
+        self.assertEqual(len(revoke), 2)
+        for i, kind in enumerate(("plan", "apply")):
+            step = mint[i * 2 + 1]
+            self.assertEqual(step[:2], ["mint", f"platform-clawrouter-staging-{kind}"])
+            for flag, value in (("--ttl", "1d"), ("--allow-ip", m.GATEWAY_IP),
+                                ("--bucket", "arcforge-platform-tfstate-clawrouter-staging"),
+                                ("--zone-name", "arcforge.au")):
+                self.assertEqual(step[step.index(flag) + 1], value)
+            self.assertEqual(revoke[1-i], ["revoke", step[1], "--only-ip", m.GATEWAY_IP, "--missing-ok",
+                                           "--env-file", str(self.root / kind / "clawrouter-staging.env")])
 
     def test_sure_delivery_follows_the_fixed_batch_list_and_precedes_every_step(self):
         calls = []

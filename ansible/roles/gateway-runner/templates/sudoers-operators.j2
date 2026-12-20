@@ -47,7 +47,7 @@ Defaults!SURE_PERSONAL !use_pty, !log_input, !log_output
 samuel ALL=(root) NOPASSWD: SURE_PERSONAL
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-sure-capacity ""
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^roboforge-recovery [0-9a-f]{40} roboforge-drill-a7d43421 [0-9a-f]{64}$
-Cmnd_Alias SURE_PRIVATE_APPROVAL = /usr/local/sbin/platform-order-setup ^sure-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^runner-canary-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-stack-setup ^keys sure-host [0-9a-f]{40}$
+Cmnd_Alias SURE_PRIVATE_APPROVAL = /usr/local/sbin/platform-stack-setup ^(keys|revoke-staging) clawrouter-staging [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^sure-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^runner-canary-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^clawrouter-staging-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-stack-setup ^keys sure-host [0-9a-f]{40}$
 Defaults!SURE_PRIVATE_APPROVAL !use_pty, !log_input, !log_output
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^([0-9a-f]{40}|status) [a-z0-9][a-z0-9-]{2\,63}$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^(check|tools) [0-9a-f]{40} [a-z0-9][a-z0-9-]{2\,63}$
