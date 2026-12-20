@@ -205,8 +205,18 @@ See [the support runbook](../../docs/support-access.md#one-fixed-c235hc-git-repa
 
 The production variables select the dedicated confidential client
 `openbao-runner-canary`. Use the attended [apply procedure](#apply).
-Expect only the client and its default and optional scope resources.
-Stop for existing client changes, unrelated drift, replacements or deletions.
+For the pilot, use this command at the apply and readback steps.
+
+```sh
+sudo platform-tofu apply tofu/staff-keycloak "$installed_commit" --runner-approval-only
+```
+
+Use the reviewed installed commit. Confirm only the runner client and its
+default and optional scope assignments. Other clients have separate schedules.
+The saved plan check rejects extra writes, partial creation, drift, changed
+outputs and replacements. A repeat check with all three unchanged returns
+without an apply prompt. This verifies only the pilot. Clear the short Staff
+session even if the check fails.
 Keep the generated secret in encrypted state and the approved private
 handoff to the dedicated OpenBao auth mount. Never print it or add an output.
 Record the issue and rotation dates in the credential register.

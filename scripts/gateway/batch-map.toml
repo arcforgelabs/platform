@@ -90,6 +90,10 @@ paths = ["components/openclaw-linux-desktop/**"]
 outside = "the Linux desktop release uses its GitHub workflow"
 
 [[rule]]
+paths = ["components/openclaw-windows-desktop/**"]
+outside = "the Windows desktop candidate is built locally on Windows"
+
+[[rule]]
 paths = ["hosts/**", "configs/**", "workstations/**"]
 outside = "another host (Haven, a maintenance host, a workstation): its own owner"
 
