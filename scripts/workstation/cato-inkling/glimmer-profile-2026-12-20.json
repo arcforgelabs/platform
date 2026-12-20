@@ -1,0 +1,136 @@
+{
+  "description": "Cato local inference settings on 2026-12-20. Merge only the listed fields into an existing OpenClaw configuration with the local Ollama provider. Keep authentication and all unrelated settings. Restore the Ollama environment on its service. The image limit is the bundled runner default. Model digests identify the installed downloads.",
+  "openclawVersion": "2026.12.4",
+  "ollamaVersion": "0.40.25",
+  "ollamaEnvironment": {
+    "OLLAMA_HOST": "127.0.0.1:11434",
+    "OLLAMA_NO_CLOUD": "1",
+    "OLLAMA_CONTEXT_LENGTH": "32768",
+    "OLLAMA_NUM_PARALLEL": "2",
+    "OLLAMA_FLASH_ATTENTION": "1",
+    "OLLAMA_KV_CACHE_TYPE": "q8_0",
+    "OLLAMA_NOPRUNE": "true"
+  },
+  "imageTokenLimit": 1024,
+  "modelDigests": {
+    "muse-glimmer-1.5:30b-q4_K": "3f2693b5ab12fd2daa553a1ea6f1866cde3c0e3687283c31a637ffdff82e2edf",
+    "inkling-2-mini:q3_k_xl": "07d549f65835f58e0ebfc5e44f6588ce2367f63cbadd8191894119920cd6d1ea",
+    "inkling-2-mini:q4_k_m": "f9e49c217aaf07d0f0ddf190ad292c71c04b62c5d6b9edd0dbf6fac86bca1988",
+    "minicpm5-15b-a2.5b:q4_k_m": "48a6257badec85f8f20dde99f02caba8b237e1fd4adb3f2d3994f3bd38ebdd28"
+  },
+  "openclaw": {
+    "agents": {
+      "defaults": {
+        "model": "ollama/muse-glimmer-1.5:30b-q4_K"
+      }
+    },
+    "models": {
+      "providers": {
+        "ollama": {
+          "baseUrl": "http://127.0.0.1:11434",
+          "api": "ollama",
+          "timeoutSeconds": 360,
+          "models": [
+            {
+              "id": "minicpm5-15b-a2.5b:q4_k_m",
+              "name": "MiniCPM5 15B (Local)",
+              "api": "ollama",
+              "reasoning": true,
+              "input": [
+                "text"
+              ],
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "contextWindow": 524288,
+              "contextTokens": 262144,
+              "maxTokens": 4096,
+              "params": {
+                "num_ctx": 262144,
+                "num_gpu": 29,
+                "use_mmap": false,
+                "num_batch": 128,
+                "keep_alive": "10m"
+              }
+            },
+            {
+              "id": "inkling-2-mini:q4_k_m",
+              "name": "Inkling 2 Mini 4-bit (Local)",
+              "api": "ollama",
+              "reasoning": true,
+              "input": [
+                "text"
+              ],
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "contextWindow": 131072,
+              "contextTokens": 131072,
+              "maxTokens": 4096,
+              "params": {
+                "num_ctx": 131072,
+                "num_gpu": 999,
+                "num_batch": 128,
+                "keep_alive": "2m"
+              }
+            },
+            {
+              "id": "inkling-2-mini:q3_k_xl",
+              "name": "Inkling 2 Mini 3-bit (Local)",
+              "api": "ollama",
+              "reasoning": true,
+              "input": [
+                "text"
+              ],
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "contextWindow": 131072,
+              "contextTokens": 131072,
+              "maxTokens": 4096,
+              "params": {
+                "num_ctx": 131072,
+                "num_gpu": 999,
+                "num_batch": 512,
+                "keep_alive": "15m"
+              }
+            },
+            {
+              "id": "muse-glimmer-1.5:30b-q4_K",
+              "name": "Muse Glimmer 1.5 30B (Local)",
+              "api": "ollama",
+              "reasoning": true,
+              "input": [
+                "text",
+                "image"
+              ],
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "contextWindow": 32768,
+              "contextTokens": 32768,
+              "maxTokens": 4096,
+              "params": {
+                "num_ctx": 32768,
+                "num_batch": 128,
+                "keep_alive": "10m"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
