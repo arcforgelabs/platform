@@ -8,8 +8,11 @@ describe('Log out', () => {
   it('asks on the console first, and Cancel keeps the person signed in', async () => {
     const s = await renderRoute('/billing', { billing: demoBilling })
     await s.getByRole('button', { name: 'Open navigation' }).click()
-    await s.getByRole('button', { name: 'Settings' }).first().click()
-    await s.getByRole('menuitem', { name: /Log out/ }).click()
+    await s.getByRole('link', { name: 'Settings' }).first().click()
+    await s
+      .getByRole('button', { name: /Log out/ })
+      .first()
+      .click()
     const dialog = s.getByRole('dialog', { name: 'Log out?' })
     await expect.element(dialog).toBeVisible()
     await expect.element(dialog.getByText('jordan@acme.example')).toBeVisible()

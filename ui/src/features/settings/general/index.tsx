@@ -1,6 +1,9 @@
 import { useCallback } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { actionUrl } from '@/lib/me-account-api'
+import { useTheme } from '@/context/theme-provider'
+import { useSidebar } from '@/components/ui/sidebar'
+import { Switch } from '@/components/ui/switch'
 import { AccountPage, Go, Part, Row } from '../components/account'
 import { OrgName } from './org-name'
 
@@ -16,11 +19,16 @@ export function SettingsGeneral() {
     [navigate]
   )
   return (
-    <AccountPage title='General' done={done} clearDone={clearDone}>
+    <AccountPage
+      title='General'
+      description='Manage your organisation, account and console preferences.'
+      done={done}
+      clearDone={clearDone}
+    >
       {(a) => {
         const name = `${a.profile.firstName} ${a.profile.lastName}`.trim()
         return (
-          <div className='divide-y overflow-hidden rounded-lg border bg-card'>
+          <div className='space-y-10'>
             <OrgName />
             <Part
               title='Your details'
@@ -30,9 +38,46 @@ export function SettingsGeneral() {
                 <Go href={actionUrl({ add: 'name' })}>Edit name</Go>
               </Row>
             </Part>
+            <Preferences />
           </div>
         )
       }}
     </AccountPage>
+  )
+}
+function Preferences() {
+  const { mode, setMode } = useTheme()
+  const { open, setOpen, isMobile } = useSidebar()
+  return (
+    <Part title='Preferences'>
+      <Row title='Theme' detail='Choose how the console looks in this browser.'>
+        <select
+          aria-label='Theme'
+          className='rounded-lg border bg-background px-3 py-1.5'
+          value={mode}
+          onChange={(event) => {
+            const next = event.currentTarget.value
+            if (next === 'system' || next === 'dark' || next === 'light')
+              setMode(next)
+          }}
+        >
+          <option value='system'>System</option>
+          <option value='light'>Light</option>
+          <option value='dark'>Dark</option>
+        </select>
+      </Row>
+      {!isMobile && (
+        <Row
+          title='Expanded sidebar'
+          detail='Show labels beside the navigation icons.'
+        >
+          <Switch
+            aria-label='Expanded sidebar'
+            checked={open}
+            onCheckedChange={setOpen}
+          />
+        </Row>
+      )}
+    </Part>
   )
 }

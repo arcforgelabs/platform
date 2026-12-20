@@ -32,7 +32,7 @@ export function Invite({ team }: { team: Team }) {
           <SheetDescription>
             {demo
               ? 'Demo only. No email is sent. No access is granted. Changes reset on reload.'
-              : 'We email a link that works for 24 hours. The person joins as a User. Then you choose which agents they can open.'}
+              : 'We email a link that works for 24 hours. New members get Operator access to all customer computers by default.'}
           </SheetDescription>
         </SheetHeader>
         {open && <InviteForm team={team} done={() => setOpen(false)} />}

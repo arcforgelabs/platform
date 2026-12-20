@@ -6,6 +6,7 @@ const OWNER = '11111111-1111-4111-8111-111111111111'
 const ADMIN = '22222222-2222-4222-8222-222222222222'
 const USER = '33333333-3333-4333-8333-333333333333'
 const OTHER = '44444444-4444-4444-8444-444444444444'
+const SECOND_ADMIN = '66666666-6666-4666-8666-666666666666'
 const OUTSIDER = '55555555-5555-4555-8555-555555555555'
 const ORIGIN = 'https://platform.example'
 
@@ -41,6 +42,7 @@ function fakeDir(blocked: Record<string, string[]> = {}) {
   const roles: Record<string, Role> = {
     [OWNER]: 'owner',
     [ADMIN]: 'admin',
+    [SECOND_ADMIN]: 'admin',
     [USER]: 'member',
     [OTHER]: 'member',
   }
@@ -178,11 +180,46 @@ describe('box routes', () => {
     expect(calls).toEqual([])
   })
 
-  it('an Admin adds a person to a box (also themselves) and the job gets a hint', async () => {
+  it('protects owners, peers, self and nonmembers on both grant operations', async () => {
+    const sent: unknown[] = []
+    for (const [caller, target, status] of [
+      [OWNER, OWNER, 403],
+      [ADMIN, OWNER, 403],
+      [ADMIN, ADMIN, 403],
+      [ADMIN, SECOND_ADMIN, 403],
+      [OWNER, OUTSIDER, 404],
+    ] as const) {
+      for (const method of ['PUT', 'DELETE']) {
+        const { res, calls } = await call(
+          caller,
+          '/api/accounts/cqrs00/boxes/b4x9tz/users/' + target,
+          method,
+          method === 'PUT' ? { level: 'administer' } : undefined,
+          env(sent)
+        )
+        expect(res.status).toBe(status)
+        expect(calls).toEqual([])
+      }
+    }
+    expect(sent).toEqual([])
+  })
+
+  it('refuses an ineffective customer admin downgrade', async () => {
+    const { res, calls } = await call(
+      OWNER,
+      '/api/accounts/cqrs00/boxes/b4x9tz/users/' + ADMIN,
+      'PUT',
+      { level: 'operate' }
+    )
+    expect(res.status).toBe(409)
+    expect(calls).toEqual([])
+  })
+
+  it('an Admin adds a person to a box and the job gets a hint', async () => {
     const sent: unknown[] = []
     const { res, calls } = await call(
       ADMIN,
-      `/api/accounts/cqrs00/boxes/b4x9tz/users/${ADMIN}`,
+      `/api/accounts/cqrs00/boxes/b4x9tz/users/${USER}`,
       'PUT',
       { level: 'operate' },
       env(sent)
@@ -190,11 +227,11 @@ describe('box routes', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       box: 'b4x9tz',
-      uid: ADMIN,
+      uid: USER,
       level: 'operate',
       applied: false,
     })
-    expect(calls).toEqual([['cqrs00', 'b4x9tz', ADMIN, 'operate']])
+    expect(calls).toEqual([['cqrs00', 'b4x9tz', USER, 'operate']])
     expect(sent).toEqual([
       expect.objectContaining({
         schema_version: 1,

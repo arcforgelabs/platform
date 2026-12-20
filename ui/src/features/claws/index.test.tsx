@@ -287,6 +287,34 @@ describe('Agents page', () => {
     }
   })
 
+  it('shows a stale report in the inbox and disables rename', async () => {
+    const s = await renderRoute('/agents', {
+      claws: [{ ...claws[0], account: 'c7k2mq', connection: 'stale' }],
+      me: {
+        email: 'owner@acme.example',
+        name: 'Owner',
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+      backups: [],
+    })
+    await expect
+      .element(s.getByText('Connection lost · Settings read-only'))
+      .toBeVisible()
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await expect
+      .element(s.getByRole('menuitem', { name: 'Rename' }))
+      .toHaveAttribute('aria-disabled', 'true')
+    await userEvent.keyboard('{Escape}')
+    const nav = s.getByRole('button', { name: 'Open navigation' })
+    if (nav.elements().length) await nav.click()
+    await s
+      .getByRole('button', { name: 'Inbox, 1 notification' })
+      .first()
+      .click()
+    await expect
+      .element(s.getByText('Connection lost', { exact: true }))
+      .toBeVisible()
+  })
   it('reveals Open when the link receives keyboard focus', async () => {
     const s = await renderRoute('/agents', { claws })
     const open = s.getByRole('link', { name: 'Open Acme assistant' })

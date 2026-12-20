@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { Unlink } from 'lucide-react'
+import { ChevronRight, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   type MeAccount,
@@ -55,6 +55,29 @@ function Methods({
   )
 }
 
+function Disclosure({
+  title,
+  count,
+  children,
+}: {
+  title: string
+  count: number
+  children: React.ReactNode
+}) {
+  return (
+    <details className='group'>
+      <summary className='flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-md text-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring'>
+        <span>{title}</span>
+        <span className='ms-auto text-muted-foreground'>{count}</span>
+        <ChevronRight
+          aria-hidden='true'
+          className='size-4 text-muted-foreground group-open:rotate-90'
+        />
+      </summary>
+      <div className='divide-y border-t'>{children}</div>
+    </details>
+  )
+}
 function Account({ a }: { a: MeAccount }) {
   const signOut = useSignOutDevice()
   const unlink = useUnlink()
@@ -62,8 +85,8 @@ function Account({ a }: { a: MeAccount }) {
   const recovery = a.methods.find((m) => m.type === 'recovery-authn-codes')
 
   return (
-    <div className='divide-y overflow-hidden rounded-lg border bg-card'>
-      <Part title='Password' desc='Sign in with your email and password.'>
+    <div className='space-y-10'>
+      <Part title='How you log in'>
         <Row
           title={password ? 'Password' : 'No password'}
           detail={
@@ -91,7 +114,7 @@ function Account({ a }: { a: MeAccount }) {
 
       <Part
         title='Two-step sign-in'
-        desc='A second check after your password: a code app or a security key.'
+        desc='Verify your identity with an authenticator app or security key.'
       >
         <Methods
           list={a.methods}
@@ -127,71 +150,88 @@ function Account({ a }: { a: MeAccount }) {
       </Part>
 
       <Part
-        title='Devices'
+        title='Sessions'
         desc='Where you are signed in. Sign out a device you do not know.'
       >
-        {a.sessions.map((s) => (
-          <Row
-            key={s.id}
-            title={s.device || 'Unknown device'}
-            detail={[
-              s.ip,
-              s.lastAccess ? `Last used ${when(s.lastAccess)}` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          >
-            {s.current ? (
-              <Badge variant='secondary'>This device</Badge>
-            ) : (
-              <Button
-                size='sm'
-                variant='outline'
-                disabled={signOut.isPending}
-                onClick={() =>
-                  signOut.mutate(s.id, {
-                    onSuccess: () => toast.success('Signed out.'),
-                    onError: () => toast.error(shown.error),
-                  })
-                }
-              >
-                Sign out
-              </Button>
-            )}
-          </Row>
-        ))}
+        <Disclosure title='Active sessions' count={a.sessions.length}>
+          {!a.sessions.length && <Row title='No sessions to show.' />}
+          {a.sessions.map((s) => (
+            <Row
+              key={s.id}
+              title={s.device || 'Unknown device'}
+              detail={[
+                s.ip,
+                s.lastAccess ? `Last used ${when(s.lastAccess)}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              {s.current ? (
+                <Badge variant='secondary'>This device</Badge>
+              ) : (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={signOut.isPending}
+                  onClick={() =>
+                    signOut.mutate(s.id, {
+                      onSuccess: () => toast.success('Signed out.'),
+                      onError: () => toast.error(shown.error),
+                    })
+                  }
+                >
+                  Sign out
+                </Button>
+              )}
+            </Row>
+          ))}
+        </Disclosure>
       </Part>
 
       <Part
         title='Linked accounts'
-        desc='Sign in with Google or GitHub as well as your email.'
+        desc='Manage other ways to sign in to your account.'
       >
-        {a.linked.map((l) => (
-          <Row
-            key={l.alias}
-            title={l.name}
-            detail={l.connected ? l.username || 'Linked' : 'Not linked'}
-          >
-            {l.connected ? (
-              <Button
-                size='sm'
-                variant='outline'
-                disabled={unlink.isPending}
-                onClick={() =>
-                  unlink.mutate(l.alias, {
-                    onSuccess: () => toast.success(`${l.name} unlinked.`),
-                    onError: () => toast.error(shown.error),
-                  })
-                }
-              >
-                <Unlink />
-                Unlink
-              </Button>
-            ) : (
-              <Go href={actionUrl({ link: l.alias })}>Link</Go>
-            )}
-          </Row>
-        ))}
+        <Disclosure
+          title='Sign-in providers'
+          count={a.linked.filter((l) => l.connected).length}
+        >
+          {!a.linked.length && <Row title='No linked accounts available.' />}
+          {a.linked.map((l) => (
+            <Row
+              key={l.alias}
+              title={l.name}
+              detail={l.connected ? l.username || 'Linked' : 'Not linked'}
+            >
+              {l.connected ? (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={unlink.isPending}
+                  onClick={() =>
+                    unlink.mutate(l.alias, {
+                      onSuccess: () => toast.success(`${l.name} unlinked.`),
+                      onError: () => toast.error(shown.error),
+                    })
+                  }
+                >
+                  <Unlink />
+                  Unlink
+                </Button>
+              ) : (
+                <Go href={actionUrl({ link: l.alias })}>Link</Go>
+              )}
+            </Row>
+          ))}
+        </Disclosure>
+      </Part>
+      <Part title='Support access'>
+        <Row
+          title='Temporary SSH access'
+          detail='Review time-limited access for Arc Forge support.'
+        >
+          <Go href='/settings/agents'>Manage</Go>
+        </Row>
       </Part>
     </div>
   )
@@ -205,7 +245,12 @@ export function SettingsSecurity() {
     [navigate]
   )
   return (
-    <AccountPage title='Security' done={done} clearDone={clearDone}>
+    <AccountPage
+      title='Security and login'
+      description='Manage how you sign in and review your active sessions.'
+      done={done}
+      clearDone={clearDone}
+    >
       {(a) => <Account a={a} />}
     </AccountPage>
   )

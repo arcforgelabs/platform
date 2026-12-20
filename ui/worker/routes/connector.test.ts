@@ -74,9 +74,15 @@ afterAll(async () => {
   await mf?.dispose()
 })
 beforeEach(async () => {
+  clock = Date.now() - 1000
   await db.batch([
     db.prepare('DELETE FROM box_wanted_state'),
     db.prepare('DELETE FROM box_reported_state'),
+    db
+      .prepare(
+        `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at) VALUES ('cqrs00',0,'{}','{}','{"openclaw":"1","connector":"1"}',?)`
+      )
+      .bind(Date.now() - 120000),
     db.prepare('DELETE FROM box_connectors'),
     db.prepare('DELETE FROM account_audit'),
     db.prepare(
@@ -165,6 +171,31 @@ type View = {
 }
 
 describe('box connector contract', () => {
+  it('rejects missing and replayed reports, then recovers on a fresh sample', async () => {
+    const save = () => person(OWNER, 'PUT', { fields: { 'update.auto': true } })
+    await db.prepare('DELETE FROM box_reported_state').run()
+    expect((await save()).status).toBe(409)
+    clock = Date.now() - 180001
+    const sample = {
+      ...report({ applied_version: 0, fields: {}, results: {} }),
+      status: { openclaw: '2026.11.5', connector: '0.1.0', observed_at: clock },
+    }
+    const send = () =>
+      box('quarry.access', '/api/connector/report', 'POST', sample)
+    expect((await send()).status).toBe(200)
+    clock = Date.now()
+    expect((await send()).status).toBe(200)
+    expect(await (await person(OWNER)).json()).toMatchObject({
+      health: 'stale',
+      can_change: false,
+      connected: false,
+      wanted: { version: 0 },
+    })
+    expect((await save()).status).toBe(409)
+    sample.status.observed_at = clock
+    expect((await send()).status).toBe(200)
+    expect((await save()).status).toBe(200)
+  })
   it('carries a console change to the box and the box report back', async () => {
     let res = await person(ADMIN, 'PUT', {
       fields: {
@@ -176,7 +207,7 @@ describe('box connector contract', () => {
     let view = (await res.json()) as View
     expect(view.wanted.version).toBe(1)
     expect(view.pending).toBe(true)
-    expect(view.connected).toBe(false)
+    expect(view.connected).toBe(true)
 
     res = await box('quarry.access', '/api/connector/wanted?after=0')
     expect(res.status).toBe(200)
@@ -251,7 +282,7 @@ describe('box connector contract', () => {
 
   it('makes a user change in the box the new wanted value', async () => {
     await person(OWNER, 'PUT', { fields: { 'update.auto': false } })
-    clock = 5
+    clock = Date.now()
     const res = await box(
       'quarry.access',
       '/api/connector/report',

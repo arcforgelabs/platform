@@ -19,6 +19,7 @@ import {
   type Role,
   type SigninRule,
 } from '../keycloak'
+import { queueUsers } from './boxes'
 import { json, type Route, type RouteContext } from './context'
 
 const UID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -57,6 +58,15 @@ async function boxesOf(ctx: RouteContext, accountId: string) {
     .map((b) => ({ id: b.name, label: b.label }))
 }
 
+// Role changes affect inherited access on every computer. The runner
+// reads the current directory when processing each refresh.
+async function syncMembers(ctx: RouteContext, id: string) {
+  if (!ctx.queue) return
+  await Promise.all(
+    (await boxesOf(ctx, id)).map((box) => queueUsers(ctx, id, box.id))
+  )
+}
+
 async function team(ctx: RouteContext, id: string) {
   const dir = ctx.dir!
   const role = await authorize(dir, ctx.identity, id, 'members.read')
@@ -91,6 +101,7 @@ async function team(ctx: RouteContext, id: string) {
   }
   const invites = await dir.invitations(id)
   return json({
+    staffRoster: ctx.staffAccount === id || undefined,
     role,
     signinRule,
     members: [
@@ -177,6 +188,7 @@ export const handleTeam: Route = async (request, ctx) => {
         throw new HttpError(400, 'unknown role')
       await dir.setRole(id, m![2], role as Role)
       await audit(ctx, id, 'role.set', `${m![2]} ${role}`)
+      await syncMembers(ctx, id)
       return json({ ok: true })
     }
 
@@ -188,6 +200,7 @@ export const handleTeam: Route = async (request, ctx) => {
       if (!mayRemove(caller, target)) throw new HttpError(403, 'forbidden')
       await dir.removeMember(id, m![2])
       await audit(ctx, id, 'member.remove', m![2])
+      await syncMembers(ctx, id)
       return json({ ok: true })
     }
 

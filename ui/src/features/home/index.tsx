@@ -42,7 +42,9 @@ export function Home() {
             <SupportTile />
           </div>
           <UsageRow />
-          <ActivityRow />
+          {me?.accounts?.some(
+            (a) => a.role === 'owner' || a.role === 'admin'
+          ) && <ActivityRow />}
         </div>
       </Main>
     </>
@@ -320,7 +322,7 @@ function WideRow({
   text,
   picture,
 }: {
-  to?: '/usage'
+  to?: '/usage' | '/activity'
   glyph: readonly string[]
   pulseGlyph?: boolean
   title: string
@@ -505,12 +507,8 @@ function ActivityRow() {
       glyph={GLYPHS.activity}
       pulseGlyph
       title='Activity'
-      tag={
-        <span className='rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'>
-          Coming soon
-        </span>
-      }
-      text='What each agent did, and who changed what.'
+      to='/activity'
+      text='Review recent organisation changes.'
       picture={<ActivityMonitor />}
     />
   )

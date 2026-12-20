@@ -105,6 +105,37 @@ async function call(
   }
 }
 
+describe('computer membership refresh', () => {
+  it.each([
+    ['PUT', '/role'],
+    ['DELETE', ''],
+  ])(
+    'updates only the affected organisation after %s',
+    async (method, suffix) => {
+      const jobs: unknown[] = []
+      const extra = {
+        PROVISIONING_QUEUE: {
+          send: async (job: unknown) => {
+            jobs.push(job)
+          },
+        },
+      } as unknown as Partial<Env>
+      const path = '/members/' + USER + suffix
+      const body = suffix ? { role: 'admin' } : undefined
+      expect((await call('member', method, path, body, extra)).status).toBe(403)
+      expect(jobs).toHaveLength(0)
+      expect((await call('owner', method, path, body, extra)).status).toBe(200)
+      expect(jobs).toEqual([
+        expect.objectContaining({
+          kind: 'box.users',
+          account_id: ACC,
+          box_id: 'b7k2mq',
+        }),
+      ])
+    }
+  )
+})
+
 describe('GET team', () => {
   it('hides the account from an outsider', async () => {
     expect((await call(null, 'GET', '/team')).status).toBe(404)

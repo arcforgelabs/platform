@@ -1,19 +1,6 @@
-import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import {
-  Bell,
-  LifeBuoy,
-  LogOut,
-  Monitor,
-  Moon,
-  Palette,
-  Settings,
-  Sun,
-} from 'lucide-react'
-import { useMe } from '@/lib/api'
-import { type ThemeMode } from '@/lib/theme'
-import { cn } from '@/lib/utils'
-import { useTheme } from '@/context/theme-provider'
+import { Bell } from 'lucide-react'
+import { useClaws } from '@/lib/api'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,109 +13,96 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { SignOutDialog } from './sign-out-dialog'
 
-const modes: { value: ThemeMode; label: string; icon: React.ElementType }[] = [
-  { value: 'system', label: 'System', icon: Monitor },
-  { value: 'light', label: 'Light', icon: Sun },
-  { value: 'dark', label: 'Dark', icon: Moon },
-]
-
-// The Settings button in the rail opens the person's menu, as the
-// Blacksmith console (Samuel, 24 Nov 2026): Settings, Contact Support,
-// Appearance with the three modes inline, then Log out with the person's
-// name. Log out is not red.
-export function SettingsMenu({ active }: { active: boolean }) {
+export function NotificationsButton() {
+  const { data, isPending, isError, refetch, isFetching } = useClaws()
   const { isMobile, setOpenMobile } = useSidebar()
-  const { data: me } = useMe()
-  const { mode, setMode } = useTheme()
-  // The sign-in the person used. Today the console knows the email of
-  // the sign-in (Google: the Google email; password: the email). The GitHub
-  // username needs the sign-in's provider from Keycloak first.
-  const who = me?.email || me?.name || ''
-  const [signingOut, setSigningOut] = useState(false)
+  const issues = isError
+    ? []
+    : (data ?? []).flatMap((c) => {
+        const reason =
+          c.status === 'offline'
+            ? 'Gateway offline'
+            : c.connection === 'stale'
+              ? 'Connection lost'
+              : c.connection === 'unknown'
+                ? 'Awaiting report'
+                : c.nameUpdate?.state === 'failed'
+                  ? 'Rename failed'
+                  : null
+        return reason ? [{ agent: c, reason }] : []
+      })
+  const title = isError
+    ? 'Status unavailable'
+    : isPending
+      ? 'Checking status'
+      : issues.length + ' notification' + (issues.length === 1 ? '' : 's')
   return (
     <SidebarMenuItem>
-      <SignOutDialog open={signingOut} onOpenChange={setSigningOut} who={who} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <SidebarMenuButton tooltip='Settings' isActive={active}>
-            <Settings />
-            <span>Settings</span>
+          <SidebarMenuButton
+            tooltip={title}
+            aria-label={'Inbox, ' + title}
+            className='relative'
+          >
+            <Bell />
+            <span>Inbox</span>
+            {issues.length > 0 && (
+              <i
+                aria-hidden
+                className='absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-sidebar'
+              />
+            )}
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side={isMobile ? 'top' : 'right'}
           align='end'
           sideOffset={8}
-          className='min-w-60 rounded-lg'
+          className='w-72 max-w-[calc(100vw-2rem)] p-2'
         >
-          <DropdownMenuItem asChild>
-            <Link to='/settings/general' onClick={() => setOpenMobile(false)}>
-              <Settings />
-              Settings
-            </Link>
-          </DropdownMenuItem>
-          <DropdownMenuItem asChild>
-            <Link to='/support' onClick={() => setOpenMobile(false)}>
-              <LifeBuoy />
-              Contact Support
-            </Link>
-          </DropdownMenuItem>
-          <div className='flex items-center gap-2 px-2 py-1.5 text-sm'>
-            <Palette className='size-4 text-muted-foreground' />
-            <span id='menu-appearance'>Appearance</span>
-            <div
-              role='radiogroup'
-              aria-labelledby='menu-appearance'
-              className='ms-auto flex gap-0.5'
-            >
-              {modes.map((m) => (
-                <button
-                  key={m.value}
-                  type='button'
-                  role='radio'
-                  aria-checked={mode === m.value}
-                  aria-label={m.label}
-                  onClick={() => setMode(m.value)}
-                  className={cn(
-                    'flex size-6 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-                    mode === m.value && 'bg-accent text-foreground'
-                  )}
-                >
-                  <m.icon className='size-3.5' />
-                </button>
-              ))}
-            </div>
+          <div className='flex items-center justify-between px-2 py-1.5'>
+            <strong>Inbox</strong>
+            <span className='text-xs text-muted-foreground'>System</span>
           </div>
           <DropdownMenuSeparator />
-          {/* Asks first, on the console (sign-out-dialog.tsx). */}
-          <DropdownMenuItem onSelect={() => setSigningOut(true)}>
-            <LogOut />
-            Log out
-            <span
-              title={who}
-              className='ms-auto max-w-36 truncate text-xs text-muted-foreground'
+          {isError ? (
+            <DropdownMenuItem
+              disabled={isFetching}
+              onSelect={(e) => {
+                e.preventDefault()
+                void refetch()
+              }}
             >
-              {who}
-            </span>
-          </DropdownMenuItem>
+              Status unavailable · Retry
+            </DropdownMenuItem>
+          ) : !issues.length ? (
+            <p className='p-3 text-sm text-muted-foreground'>
+              {isPending ? 'Checking status…' : 'No active alerts'}
+            </p>
+          ) : (
+            issues.map(({ agent, reason }) => (
+              <DropdownMenuItem key={agent.name} asChild>
+                <Link
+                  to='/agents'
+                  onClick={() => setOpenMobile(false)}
+                  className='flex gap-3 py-2'
+                >
+                  <i
+                    aria-hidden
+                    className='size-2 shrink-0 rounded-full bg-amber-500'
+                  />
+                  <div className='min-w-0'>
+                    <p className='truncate font-medium'>{agent.label}</p>
+                    <p className='text-xs text-muted-foreground'>{reason}</p>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+            ))
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
-    </SidebarMenuItem>
-  )
-}
-
-// The bell under Settings, as the Blacksmith console. No notification
-// system yet: hover says there is nothing new, and a click does nothing
-// (Samuel, 25 Nov 2026: the click popover was confusing).
-export function NotificationsButton() {
-  return (
-    <SidebarMenuItem>
-      <SidebarMenuButton tooltip='No new notifications'>
-        <Bell />
-        <span>Notifications</span>
-      </SidebarMenuButton>
     </SidebarMenuItem>
   )
 }

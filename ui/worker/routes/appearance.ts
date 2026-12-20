@@ -13,6 +13,7 @@ import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
 import { ContractError, parseChange } from '../connector/contract'
+import { readConnection } from '../connector/health'
 import { changeWanted, StaleError } from '../connector/store'
 import { json, type Route } from './context'
 
@@ -70,13 +71,15 @@ export const handleAppearance: Route = async (request, ctx) => {
         400
       )
     const target = label || record.label || record.name
-    const enrolled =
-      ctx.connectorEnabled &&
-      (await db
-        .prepare('SELECT 1 FROM box_connectors WHERE box_id = ?')
-        .bind(record.name)
-        .first())
-    if (!enrolled) {
+    const health = ctx.connectorEnabled
+      ? await readConnection(db, record.name)
+      : null
+    if (health && health !== 'connected')
+      return json(
+        { error: 'Settings are read-only until the next connection report.' },
+        409
+      )
+    if (!health) {
       // The old console-only edit remains available until enrollment.
       await savePlatformLabel(db, record.name, record.account!, label || null)
       await audit(ctx, record.account!, 'box.label', record.name)

@@ -20,6 +20,7 @@ import {
   parseChange,
   type FieldName,
 } from '../connector/contract'
+import { readConnection } from '../connector/health'
 import {
   changeWanted,
   publicWanted,
@@ -34,9 +35,6 @@ import { json, type Route, type RouteContext } from './context'
 const ACCOUNT = '(c[0-9a-hjkmnp-tv-z]{5})'
 const BOX = '([bc][0-9a-hjkmnp-tv-z]{5})'
 const PATH = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX}/connector$`)
-// A box whose connector reported within this time is connected. The
-// connector reports at least once a minute.
-const CONNECTED_MS = 3 * 60 * 1000
 
 class BadRequest extends Error {}
 
@@ -72,15 +70,17 @@ async function viewer(
   return role
 }
 
-async function view(db: ConsoleDb, boxId: string, role: Role, now: number) {
-  const [wanted, reported] = await Promise.all([
+async function view(db: ConsoleDb, boxId: string, role: Role) {
+  const [wanted, reported, health] = await Promise.all([
     readWanted(db, boxId),
     readReported(db, boxId),
+    readConnection(db, boxId),
   ])
   const version = wanted?.version ?? 0
   return {
     box: boxId,
-    can_change: allowed(role, 'boxes.settings.manage'),
+    can_change:
+      health === 'connected' && allowed(role, 'boxes.settings.manage'),
     owners: Object.fromEntries(
       (Object.keys(FIELDS) as FieldName[]).map((n) => [n, ownerOf(n)])
     ),
@@ -94,7 +94,8 @@ async function view(db: ConsoleDb, boxId: string, role: Role, now: number) {
           at: reported.reported_at,
         }
       : null,
-    connected: !!reported && now - reported.reported_at < CONNECTED_MS,
+    connected: health === 'connected',
+    health: health ?? 'unknown',
     pending: version > (reported?.applied_version ?? 0),
   }
 }
@@ -141,12 +142,7 @@ export const handleConnectorSettings: Route = async (request, ctx) => {
     const db = await ctx.data.forAccount(accountId)
     if (request.method === 'GET')
       return json(
-        await view(
-          db,
-          record.name,
-          await viewer(ctx, accountId, boxId),
-          Date.now()
-        )
+        await view(db, record.name, await viewer(ctx, accountId, boxId))
       )
     if (request.method === 'PUT') {
       const role = await authorizeBox(
@@ -157,6 +153,11 @@ export const handleConnectorSettings: Route = async (request, ctx) => {
         'boxes.settings.manage'
       )
       const fields = await change(request)
+      if ((await readConnection(db, boxId)) !== 'connected')
+        return json(
+          { error: 'Settings are read-only until the next connection report.' },
+          409
+        )
       try {
         await changeWanted(
           db,
@@ -180,7 +181,7 @@ export const handleConnectorSettings: Route = async (request, ctx) => {
         'box.settings',
         `${record.name}/${Object.keys(fields).sort().join(',')}`
       )
-      return json(await view(db, record.name, role, Date.now()))
+      return json(await view(db, record.name, role))
     }
     return json({ error: 'method not allowed' }, 405)
   } catch (e) {

@@ -1,1 +1,0 @@
-import{n as e}from"./support-desk-CPAeXxM7.js";var t=e;export{t as component};

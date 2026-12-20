@@ -117,7 +117,11 @@ async function readLevel(request: Request): Promise<BoxLevel> {
 class BadRequest extends Error {}
 
 // A hint for the gateway job; it re-reads Keycloak and never trusts this.
-async function queueUsers(ctx: RouteContext, accountId: string, boxId: string) {
+export async function queueUsers(
+  ctx: RouteContext,
+  accountId: string,
+  boxId: string
+) {
   await ctx.queue?.send({
     schema_version: 1,
     source: 'console',
@@ -198,12 +202,15 @@ export const handleBoxes: Route = async (request, ctx) => {
       throw new HttpError(404, 'not found')
     const blockedGroup = blockedPath(boxId)
 
+    // Grants and blocks share the same target boundary. In particular a
+    // manager cannot give themselves a gateway role or edit a peer.
+    const target = await dir.roleOf(accountId, uid)
+    if (!target) throw new HttpError(404, 'not found')
+    if (!mayBlock(caller, target, uid === ctx.identity.uid))
+      throw new HttpError(403, 'forbidden')
+
     if (list2 === 'blocked') {
       const on = request.method === 'PUT'
-      const target = await dir.roleOf(accountId, uid)
-      if (!target) throw new HttpError(404, 'not found')
-      if (!mayBlock(caller, target, uid === ctx.identity.uid))
-        throw new HttpError(403, 'forbidden')
       // Off the user list first, so the box job never sees the person on
       // both lists, then onto the no-access list.
       if (on) await dir.setBoxUser(accountId, boxId, uid, null)
@@ -219,6 +226,16 @@ export const handleBoxes: Route = async (request, ctx) => {
     }
 
     const level = request.method === 'PUT' ? await readLevel(request) : null
+    // A customer admin already inherits administer. An operate override
+    // would not lower their effective level. Staff use explicit grants.
+    if (
+      target === 'admin' &&
+      level === 'operate' &&
+      accountId !== ctx.staffAccount
+    )
+      throw new ConflictError(
+        'Organisation admins inherit computer admin access.'
+      )
     if (level && (await dir.inGroup(accountId, uid, blockedGroup)))
       throw new ConflictError(
         'This person is on the box no-access list. Unblock them first.'

@@ -1,11 +1,34 @@
 import { useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { PanelLeft, SearchIcon } from 'lucide-react'
+import { LogOut, PanelLeft, SearchIcon } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import { useSearch } from '@/context/search-provider'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { sectionOf } from './data/sidebar-data'
+import { SignOutDialog } from './sign-out-dialog'
+
+function SignOut() {
+  const [open, setOpen] = useState(false)
+  const { data: me } = useMe()
+  return (
+    <>
+      <button
+        type='button'
+        className='flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent'
+        onClick={() => setOpen(true)}
+      >
+        <LogOut className='size-4' />
+        Log out
+      </button>
+      <SignOutDialog
+        open={open}
+        onOpenChange={setOpen}
+        who={me?.email || me?.name || ''}
+      />
+    </>
+  )
+}
 
 const KEY = 'section-panel'
 
@@ -112,6 +135,7 @@ export function SectionSidebar() {
           {item.title}
         </Link>
       ))}
+      {section.title === 'Settings' && <SignOut />}
     </nav>
   )
 }
@@ -134,6 +158,7 @@ export function SectionTabs() {
           {item.title}
         </Link>
       ))}
+      {section.title === 'Settings' && <SignOut />}
     </nav>
   )
 }

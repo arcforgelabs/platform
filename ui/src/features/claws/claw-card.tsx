@@ -213,6 +213,7 @@ export function ClawCard({
 }) {
   const row = layout === 'row'
   const { data: me } = useMe()
+  const readOnly = claw.connection && claw.connection !== 'connected'
   const canRename =
     demo ||
     me?.accounts?.some(
@@ -235,7 +236,7 @@ export function ClawCard({
       split={!row}
       managed={Boolean(backup)}
       menuButton={menuButton}
-      renamePending={rename.isPending || editingName}
+      renamePending={Boolean(readOnly) || rename.isPending || editingName}
       onRename={canRename ? () => setEditingName(true) : undefined}
     />
   )
@@ -308,7 +309,7 @@ export function ClawCard({
                 </span>
               </a>
             )}
-            {editingName ? (
+            {editingName && !readOnly ? (
               <AgentNameInput
                 claw={claw}
                 className={nameSize}
@@ -333,6 +334,14 @@ export function ClawCard({
               </h3>
             )}
           </div>
+          {readOnly && (
+            <p className='mt-1 text-xs text-muted-foreground'>
+              {claw.connection === 'stale'
+                ? 'Connection lost'
+                : 'Awaiting report'}{' '}
+              · Settings read-only
+            </p>
+          )}
           {claw.nameUpdate && (
             <p
               className='mt-1 flex items-center gap-1.5 text-xs text-muted-foreground'

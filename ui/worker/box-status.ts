@@ -11,9 +11,7 @@
 // down (it did not), or unknown (no point, so Alloy did not report). The strip
 // starts at the box's first point, so a new box shows one check, then two.
 //
-// A box that reported in the last day and is quiet now is offline. A box that
-// never reported has no status: the console shows it as unknown. Any error,
-// or no token, gives no status at all, never a false offline.
+// Missing samples mean unknown. Only a failed probe means offline.
 
 export type BoxStatusEnv = {
   // JSON {"url","user","token"}: the stack's Prometheus query base.
@@ -23,10 +21,9 @@ export type BoxStatusEnv = {
 type Read = { url: string; user: string; token: string }
 
 // Now: the newest point in the last 3 minutes (status.alloy sends every
-// 60 s). Seen: any point in the last day.
+// 60 s). Missing samples are not failed probes.
 const NOW =
   'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))'
-const SEEN = 'max by (box) (last_over_time(up{collector="alloy-status"}[1d]))'
 
 export const CHECKS = 24
 const STEP = 60
@@ -172,16 +169,14 @@ export async function boxStatuses(
   if (!read || boxes.length === 0) return out
   const end = Math.floor(nowMs / 1000 / STEP) * STEP
   try {
-    const [now, seen, past] = await Promise.all([
+    const [now, past] = await Promise.all([
       query(read, NOW, fetcher),
-      query(read, SEEN, fetcher),
       history(read, end, fetcher),
     ])
     for (const box of boxes) {
       const checks = checksOf(past.get(box), end)
       if (now.get(box) === 1) out.set(box, { status: 'online', checks })
-      else if (now.has(box) || seen.has(box))
-        out.set(box, { status: 'offline', checks })
+      else if (now.get(box) === 0) out.set(box, { status: 'offline', checks })
     }
   } catch {
     return new Map()
