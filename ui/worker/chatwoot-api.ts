@@ -15,6 +15,7 @@ export type ChatwootConversation = {
 }
 
 export type ChatwootPublicMessage = {
+  staffName?: string
   id: number
   direction: 'incoming' | 'outgoing'
   text: string
@@ -224,6 +225,17 @@ function textMessage(
     direction,
     text,
     createdAt: created_at,
+    ...(direction === 'outgoing' &&
+    row.sender &&
+    typeof row.sender === 'object' &&
+    'type' in row.sender &&
+    row.sender.type === 'user' &&
+    'id' in row.sender &&
+    positiveId(row.sender.id) &&
+    'name' in row.sender &&
+    typeof row.sender.name === 'string'
+      ? { staffName: row.sender.name }
+      : {}),
     ...(platformSource ? { sourceId } : {}),
   }
 }

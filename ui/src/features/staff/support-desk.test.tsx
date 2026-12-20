@@ -201,6 +201,13 @@ describe('support chat', () => {
     const w = window as unknown as Record<string, unknown>
     w.chatwootSDK = { run }
     w.$chatwoot = { setUser }
+    expect(
+      (window as unknown as { chatwootSettings: unknown }).chatwootSettings
+    ).toMatchObject({
+      launcherTitle: 'Arc Forge support',
+      darkMode: 'auto',
+      type: 'expanded_bubble',
+    })
     script!.dispatchEvent(new Event('load'))
     expect(run).toHaveBeenCalledWith({
       websiteToken: 'Hm6bkWekS5UQqSgMVVcUdjxW',

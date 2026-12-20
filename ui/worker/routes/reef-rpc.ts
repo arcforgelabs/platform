@@ -6,6 +6,7 @@ import type { AccountsDirectory } from '../keycloak'
 import { claim, current, diagnostics, record, type Job } from '../reef-rpc'
 import { SUPPORT_GROUP } from '../staff'
 import { json, type Route, type RouteContext } from './context'
+import { checkChatRequest } from './tickets'
 
 const reasons = new Set([
   'none_enabled',
@@ -121,6 +122,12 @@ export async function reefRequest(
     return json({
       version: row?.id ?? null,
       until,
+      ...(!staff && !until && row
+        ? {
+            lastEnd: row.ended_ms ?? row.ends_ms,
+            revoked: row.ended_ms !== null && row.ended_ms < row.ends_ms,
+          }
+        : {}),
       job: job
         ? {
             state:
@@ -140,7 +147,14 @@ export async function reefRequest(
   )
     return hidden()
   const body: unknown = await request.json().catch(() => null)
-  if (!exact(body, ['version']) || body.version !== (row?.id ?? null))
+  const chat =
+    !staff &&
+    request.method === 'PUT' &&
+    exact(body, ['version', 'chatMessage'])
+  if (
+    (!chat && !exact(body, ['version'])) ||
+    body.version !== (row?.id ?? null)
+  )
     return refused()
   const api = diagnostics(db, {
     customer: async () => uid,
@@ -151,6 +165,17 @@ export async function reefRequest(
       if (!row || !until) return refused()
       await api.issue(scope, row.id, until)
     } else if (request.method === 'PUT') {
+      if (
+        chat &&
+        (until ||
+          !(await checkChatRequest(
+            db,
+            ctx,
+            body.chatMessage,
+            row?.ended_ms ?? row?.ends_ms ?? 0
+          )))
+      )
+        return refused()
       await api.open(scope, Date.now() + 15 * 60 * 1000, row?.id ?? null)
     } else {
       if (!row) return refused()
@@ -168,7 +193,7 @@ export async function reefRequest(
       : request.method === 'PUT'
         ? 'support.diagnostics.open'
         : 'support.diagnostics.end',
-    box
+    chat ? 'cw42km/chat/' + String(body.chatMessage) : box
   )
   return json({ ok: true })
 }

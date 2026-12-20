@@ -1778,6 +1778,9 @@ function framedByDesk(csp, origin) {
 }
 __name(framedByDesk, "framedByDesk");
 
+// worker/reef-chat.ts
+var invitation = /^(.{1,80}) asks to check channel connections on cw42km for 15 minutes to find missed replies\. No messages or SSH access\. Chat #([1-9][0-9]{0,14})$/;
+
 // worker/support-tickets.ts
 var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
 var STATES = ["open", "waiting", "closed"];
@@ -1969,6 +1972,8 @@ async function ticketMessagePage(db, id2, maySeeOrigin, sessionLink, before) {
         body: m.body,
         at: new Date(m.at).toISOString()
       };
+      if (m.author_kind === "staff" && /^chatwoot:[1-9]\d*:[1-9]\d*$/.test(m.author_uid) && invitation.test(m.body))
+        message2.chatRequest = true;
       const origin = AGENT_ORIGIN.exec(m.author_uid)?.[1];
       if (m.author_kind === "agent" && origin && maySeeOrigin) {
         if (await maySeeOrigin(origin)) {
@@ -2178,6 +2183,7 @@ function textMessage(row, privateNote = false) {
     direction,
     text: text6,
     createdAt: created_at,
+    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name } : {},
     ...platformSource ? { sourceId } : {}
   };
 }
@@ -34384,6 +34390,486 @@ async function record2(db, job, outcome, now = Date.now()) {
 }
 __name(record2, "record");
 
+// worker/chatwoot-recovery.ts
+async function listChatwootRecovery(db, desk, now = Date.now()) {
+  const inboxes = [...desk.inboxIds];
+  const due = now - CHATWOOT_REVIEW_DELAY;
+  const [messages2, provisioned, held2] = await Promise.all([
+    db.prepare(
+      `
+      SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.account_id AS account, t.title,
+             'message' AS kind, d.attempted_at AS "attemptedAt",
+             l.conversation_id AS "conversationId", l.contact_id AS "contactId",
+             SUBSTR(m.body, 1, 120) AS excerpt
+        FROM support_chatwoot_delivery d
+        JOIN support_messages m ON m.id = d.message_id
+        JOIN support_tickets t ON t.id = m.ticket_id
+        JOIN support_chatwoot_links l ON l.ticket_id = t.id
+       WHERE d.remote_message_id IS NULL AND d.attempted_at <= ? AND l.destination_blocked = 0
+         AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+       ORDER BY d.attempted_at, d.message_id LIMIT 30
+    `
+    ).bind(due, desk.accountId, ...inboxes).all(),
+    desk.inboxIds.has(desk.platformInboxId) ? db.prepare(
+      `
+      WITH due AS (
+        SELECT p.ticket_id, t.account_id, t.title, p.attempted_at, p.contact_id,
+               COALESCE(p.attempted_at, t.created_at) AS since,
+               ROW_NUMBER() OVER (
+                 PARTITION BY (p.attempted_at IS NULL)
+                 ORDER BY CASE WHEN p.attempted_at IS NULL AND t.state <> 'open' THEN 1 ELSE 0 END,
+                          COALESCE(p.attempted_at, t.created_at), p.ticket_id
+               ) AS position
+          FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+         WHERE COALESCE(p.attempted_at, t.created_at) <= ?
+           AND (p.attempted_at IS NOT NULL OR t.state <> 'closed')
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
+      )
+      SELECT ticket_id AS id, ticket_id AS "ticketId", account_id AS account, title,
+             CASE WHEN attempted_at IS NULL THEN 'queued' ELSE 'conversation' END AS kind,
+             attempted_at AS "attemptedAt", NULL AS "conversationId",
+             CASE WHEN attempted_at IS NOT NULL THEN contact_id END AS "contactId", NULL AS excerpt
+        FROM due
+       WHERE position <= 30
+       ORDER BY position, since, ticket_id
+    `
+    ).bind(due).all() : void 0,
+    db.prepare(
+      `
+        SELECT t.id, t.id AS "ticketId", t.account_id AS account, t.title,
+               'destination' AS kind, l.destination_blocked AS "attemptedAt",
+               l.conversation_id AS "conversationId", l.contact_id AS "contactId", NULL AS excerpt
+          FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+         WHERE l.destination_blocked > 0
+           AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+         ORDER BY l.destination_blocked DESC, l.ticket_id LIMIT 30
+      `
+    ).bind(desk.accountId, ...inboxes).all()
+  ]);
+  const provisions = provisioned?.results ?? [];
+  const uncertainSends = [
+    ...messages2.results,
+    ...provisions.filter((send2) => send2.kind === "conversation")
+  ].sort((a, b2) => (a.attemptedAt ?? 0) - (b2.attemptedAt ?? 0)).slice(0, 30);
+  return [
+    ...held2.results,
+    ...provisions.filter((send2) => send2.kind === "queued"),
+    ...uncertainSends
+  ].map((send2) => ({
+    ...send2,
+    canRetry: send2.kind === "message" || send2.kind === "conversation" && !!desk.provision
+  }));
+}
+__name(listChatwootRecovery, "listChatwootRecovery");
+async function retryChatwootSend(db, desk, kind, id2, attemptedAt, now = Date.now()) {
+  if (typeof id2 !== "string" || typeof attemptedAt !== "number" || !Number.isSafeInteger(attemptedAt) || attemptedAt <= 0)
+    throw new HttpError(400, "Select a send to review.");
+  if (kind === "message" && /^[1-9]\d{0,15}$/.test(id2) && Number.isSafeInteger(Number(id2)))
+    return processChatwootDelivery(
+      db,
+      desk.reader,
+      desk,
+      desk.platformInboxId,
+      now,
+      { id: Number(id2), attemptedAt }
+    );
+  if (kind === "conversation" && /^s[0-9a-hjkmnp-tv-z]{9}$/.test(id2) && desk.provision)
+    return processChatwootProvision(db, desk.reader, desk.provision, now, {
+      id: id2,
+      attemptedAt
+    });
+  throw new HttpError(400, "Select a send to review.");
+}
+__name(retryChatwootSend, "retryChatwootSend");
+
+// worker/routes/tickets.ts
+var T = "s[0-9a-hjkmnp-tv-z]{9}";
+var TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/session)?)?)?$`;
+var ACCOUNT6 = new RegExp(
+  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
+);
+var STAFF = new RegExp(`^/api/staff/tickets${TAIL}`);
+var CLAIM = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/tickets\/claim$/;
+var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var PICK_BOX = "Pick one of the account's agents, or none.";
+async function accountBox(ctx, account2, value) {
+  if (value === void 0 || value === null || value === "") return null;
+  if (typeof value !== "string" || !BOX_ID3.test(value))
+    throw new HttpError(400, PICK_BOX);
+  const record3 = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === value && r.account === account2
+  );
+  if (!record3) throw new HttpError(400, PICK_BOX);
+  return record3.name;
+}
+__name(accountBox, "accountBox");
+var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const claim3 = CLAIM.exec(path);
+  if (path === "/api/staff/tickets/chatwoot-recovery") {
+    try {
+      return await recoveryRoute(request, ctx);
+    } catch (error) {
+      if (error instanceof ChatwootApiError)
+        return json({ error: "Support inbox is temporarily unavailable." }, 502);
+      throw error;
+    }
+  }
+  if (claim3 || path === "/api/staff/tickets/issue-claim") {
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    try {
+      return claim3 ? await claimRoute(request, ctx, claim3[1]) : await issueClaimRoute(request, ctx);
+    } catch (error) {
+      if (error instanceof ChatwootApiError)
+        return json({ error: "Support inbox is temporarily unavailable." }, 502);
+      throw error;
+    }
+  }
+  const staff = STAFF.exec(path);
+  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3]);
+  const m = ACCOUNT6.exec(path);
+  if (!m) return null;
+  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4]);
+}, "handleTickets");
+async function recoveryRoute(request, ctx) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
+  const desk = ctx.chatwootClaims?.();
+  if (!ctx.data || !desk)
+    throw new HttpError(404, "Support inbox is not connected.");
+  const db = ctx.data.system();
+  if (request.method === "GET") {
+    return json({
+      accountId: desk.accountId,
+      sends: await listChatwootRecovery(db, desk)
+    });
+  }
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const body8 = await readBody(
+    request,
+    ["kind", "id", "attemptedAt", "checked"],
+    "Select a send to review."
+  );
+  if (body8.checked !== true)
+    throw new HttpError(
+      400,
+      "Check the conversation in Chatwoot before retrying."
+    );
+  return json({
+    result: await retryChatwootSend(
+      db,
+      desk,
+      body8.kind,
+      body8.id,
+      body8.attemptedAt
+    )
+  });
+}
+__name(recoveryRoute, "recoveryRoute");
+async function issueClaimRoute(request, ctx) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
+  const desk = ctx.chatwootClaims?.();
+  if (!ctx.data || !desk)
+    throw new HttpError(404, "Support inbox is not connected.");
+  const body8 = await readBody(
+    request,
+    ["accountId", "inboxId", "conversationId"],
+    "Send the Chatwoot conversation."
+  );
+  const { accountId, inboxId, conversationId } = body8;
+  if (typeof conversationId !== "number" || !Number.isSafeInteger(conversationId) || conversationId < 1 || inboxId !== void 0 && (typeof inboxId !== "number" || !Number.isSafeInteger(inboxId) || inboxId < 1) || accountId !== void 0 && accountId !== desk.accountId || inboxId === void 0 && accountId !== desk.accountId)
+    throw new HttpError(
+      400,
+      "Enter a conversation from the connected Chatwoot account."
+    );
+  const issued = await issueChatwootClaim(ctx.data.system(), desk.reader, {
+    accountId: desk.accountId,
+    inboxId,
+    conversationId
+  });
+  return json(issued, 201);
+}
+__name(issueClaimRoute, "issueClaimRoute");
+async function claimRoute(request, ctx, account2) {
+  if (!ctx.dir || !ctx.data) throw new HttpError(404, "not found");
+  const uid2 = ctx.identity.uid;
+  if (!uid2) throw new HttpError(404, "not found");
+  await authorize(ctx.dir, ctx.identity, account2, "support.tickets");
+  const desk = ctx.chatwootClaims?.();
+  if (!desk) throw new HttpError(404, "Support inbox is not connected.");
+  const body8 = await readBody(request, ["code"], "Send a support code.");
+  if (typeof body8.code !== "string" || body8.code.length > 64)
+    throw new HttpError(400, "Enter a support code.");
+  const ticket = await claimChatwootTicket(ctx.data.system(), desk.reader, {
+    code: body8.code,
+    account: account2,
+    uid: uid2,
+    name: ctx.identity.name || "Customer"
+  });
+  await audit(ctx, account2, "support.claim", ticket.id);
+  return json({ ticket }, 201);
+}
+__name(claimRoute, "claimRoute");
+async function openTicketSession(request, ctx, db, ticket, messageId, maySeeBox) {
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const origin = await ticketMessageSession(db, ticket.id, Number(messageId));
+  if (!origin || !await maySeeBox(origin.box))
+    throw new HttpError(404, "not found");
+  const box5 = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === origin.box && r.account === ticket.account
+  );
+  if (!box5) throw new HttpError(404, "not found");
+  const destination = new URL("/plugin", `https://${box5.hostname}`);
+  destination.searchParams.set("plugin", "arcforgelabs-connector");
+  destination.searchParams.set("id", "support-session");
+  destination.searchParams.set("p.agent", origin.agent);
+  destination.searchParams.set("p.session", origin.session);
+  destination.searchParams.set("p.revision", origin.revision);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: destination.href,
+      "Cache-Control": "private, no-store",
+      "Referrer-Policy": "no-referrer"
+    }
+  });
+}
+__name(openTicketSession, "openTicketSession");
+async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId) {
+  if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
+  const role = await authorize(
+    ctx.dir,
+    ctx.identity,
+    account2,
+    "support.tickets"
+  );
+  const uid2 = ctx.identity.uid;
+  const db = await ctx.data.forAccount(account2);
+  const blocked = /* @__PURE__ */ new Map();
+  let groupPaths;
+  const hidden2 = /* @__PURE__ */ __name(async (box5) => {
+    if (!box5 || role === "owner") return false;
+    if (uid2 && ctx.dir?.memberGroupPaths) {
+      groupPaths ??= ctx.dir.memberGroupPaths(account2, uid2);
+      return (await groupPaths).has(`/${blockedPath(box5)}`);
+    }
+    const check = blocked.get(box5) ?? blockedFrom(ctx.dir, account2, box5, uid2);
+    blocked.set(box5, check);
+    return check;
+  }, "hidden");
+  const gone = /* @__PURE__ */ __name(async (t) => await hidden2(t.box) || await hidden2(t.originBox), "gone");
+  const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
+  if (!ticketId) {
+    if (request.method === "GET") {
+      const all = await listTickets(db, {
+        account: account2,
+        by: role === "member" ? uid2 : void 0
+      });
+      const tickets = [];
+      for (const t of all) if (!await gone(t)) tickets.push(t);
+      return json({ tickets, role });
+    }
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await readBody(
+      request,
+      ["title", "body", "box"],
+      "send {title, body, box?}"
+    );
+    const box5 = await accountBox(ctx, account2, v2.box);
+    if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
+    const ticket2 = await createTicket(db, {
+      account: account2,
+      box: box5,
+      originBox: null,
+      title: text(v2.title, TITLE_MAX, "a title"),
+      body: text(v2.body, BODY_MAX, "the details"),
+      by: uid2,
+      name: ctx.identity.name || "Customer",
+      kind: "customer",
+      provisionInChatwoot: ctx.provisionInChatwoot
+    });
+    await audit(ctx, account2, "support.ticket", ticket2.id);
+    return json({ ticket: ticket2 }, 201);
+  }
+  const ticket = await getTicket(db, ticketId);
+  if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
+  const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden2(box5), "maySeeBox");
+  if (sessionMessageId)
+    return openTicketSession(
+      request,
+      ctx,
+      db,
+      ticket,
+      sessionMessageId,
+      maySeeBox
+    );
+  if (messages2) {
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await readBody(request, ["body"], "send {body}");
+    await reply(db, ticket, {
+      by: uid2,
+      name: ctx.identity.name || "Customer",
+      kind: "customer",
+      body: text(v2.body, BODY_MAX, "a reply"),
+      // A customer's reply hands the ticket back to Arc Forge.
+      state: "open",
+      syncStatusInChatwoot: ctx.syncStatusInChatwoot
+    });
+    return json({ ok: true }, 201);
+  }
+  if (request.method === "GET")
+    return json({
+      ticket,
+      ...await ticketMessagePage(
+        db,
+        ticket.id,
+        maySeeBox,
+        (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
+        ctx.url.searchParams.get("before")
+      )
+    });
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  if ("box" in v) {
+    if (role === "member" || "state" in v) throw new HttpError(403, "forbidden");
+    const box5 = await accountBox(ctx, account2, v.box);
+    if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
+    await setBox(db, ticket.id, box5);
+    await audit(ctx, account2, "support.box", `${ticket.id}/${box5 ?? "-"}`);
+    return json({ ok: true });
+  }
+  if (v.state !== "open" && v.state !== "closed")
+    throw new HttpError(400, "A customer can close or open a ticket again.");
+  await setState(db, ticket.id, v.state, void 0, ctx.syncStatusInChatwoot);
+  await audit(ctx, account2, `support.${v.state}`, ticket.id);
+  return json({ ok: true });
+}
+__name(customerRoute, "customerRoute");
+async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
+  if (!ctx.data) return json({ error: "not connected" }, 404);
+  const db = ctx.data.system();
+  if (!ticketId) {
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const s = ctx.url.searchParams.get("state");
+    const state2 = STATES.find((x) => x === s);
+    return json({ tickets: await listTickets(db, { state: state2 }) });
+  }
+  const ticket = await getTicket(db, ticketId);
+  if (!ticket) throw new HttpError(404, "not found");
+  const maySeeBox = /* @__PURE__ */ __name(() => true, "maySeeBox");
+  if (sessionMessageId)
+    return openTicketSession(
+      request,
+      ctx,
+      db,
+      ticket,
+      sessionMessageId,
+      maySeeBox
+    );
+  const pickState = /* @__PURE__ */ __name((value, fallback) => {
+    if (value === void 0 && fallback) return fallback;
+    const state2 = STATES.find((x) => x === value);
+    if (!state2) throw new HttpError(400, "state is open, waiting or closed");
+    return state2;
+  }, "pickState");
+  if (messages2) {
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await readBody(request, ["body", "state"], "send {body, state?}");
+    const state2 = pickState(v2.state, "waiting");
+    await reply(db, ticket, {
+      by: ctx.identity.uid,
+      name: ctx.identity.name || "Arc Forge support",
+      kind: "staff",
+      body: text(v2.body, BODY_MAX, "a reply"),
+      state: state2,
+      syncStatusInChatwoot: ctx.syncStatusInChatwoot
+    });
+    await audit(ctx, ticket.account, "support.staff.reply", ticket.id);
+    return json({ ok: true }, 201);
+  }
+  if (request.method === "GET")
+    return json({
+      ticket,
+      ...await ticketMessagePage(
+        db,
+        ticket.id,
+        maySeeBox,
+        (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
+        ctx.url.searchParams.get("before")
+      )
+    });
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  if ("box" in v) {
+    if ("state" in v) throw new HttpError(400, "send {state} or {box}");
+    const box5 = await accountBox(ctx, ticket.account, v.box);
+    await setBox(db, ticket.id, box5);
+    await audit(
+      ctx,
+      ticket.account,
+      "support.staff.box",
+      `${ticket.id}/${box5 ?? "-"}`
+    );
+    return json({ ok: true });
+  }
+  const state = pickState(v.state);
+  await setState(db, ticket.id, state, void 0, ctx.syncStatusInChatwoot);
+  await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id);
+  return json({ ok: true });
+}
+__name(staffRoute, "staffRoute");
+async function checkChatRequest(db, ctx, id2, previousEnd) {
+  const desk = ctx.chatwootClaims?.();
+  if (!desk?.provision || typeof id2 !== "number" || !Number.isSafeInteger(id2) || id2 < 1)
+    return false;
+  const readRequest = /* @__PURE__ */ __name(() => db.prepare(
+    `SELECT m.ticket_id,m.chatwoot_message_id,m.body,m.at,m.author_uid
+ FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
+ WHERE m.id=? AND m.author_kind='staff' AND m.chatwoot_message_id IS NOT NULL
+ AND t.account_id='cw42km' AND t.box_id='cw42km' AND t.source='console' AND t.origin_box IS NULL
+ AND t.state<>'closed' AND t.opened_by=?
+ AND NOT EXISTS (SELECT 1 FROM support_messages n WHERE n.ticket_id=m.ticket_id AND (n.at,n.id)>(m.at,m.id))`
+  ).bind(id2, ctx.identity.uid).first(), "readRequest");
+  const row = await readRequest();
+  if (!row || row.author_uid !== `chatwoot:${desk.accountId}:${desk.provision.inboxId}` || row.at <= previousEnd)
+    return false;
+  const match = invitation.exec(row.body);
+  if (!match || row.at > Date.now() || row.at + 9e5 <= Date.now())
+    return false;
+  const ref = {
+    accountId: desk.accountId,
+    inboxId: desk.provision.inboxId,
+    conversationId: Number(match[2])
+  };
+  const readLink = /* @__PURE__ */ __name(() => ctx.data?.system().prepare(
+    `SELECT contact_id FROM support_chatwoot_links
+  WHERE ticket_id=? AND account_id=? AND inbox_id=? AND conversation_id=? AND destination_blocked=0`
+  ).bind(row.ticket_id, ref.accountId, ref.inboxId, ref.conversationId).first(), "readLink");
+  const link = await readLink();
+  if (!link) return false;
+  const page = await readLinkedChatwootConversation(desk.reader, {
+    ...ref,
+    contactId: link.contact_id,
+    expectedIdentifier: await platformContactIdentifier(
+      "cw42km",
+      ctx.identity.uid
+    )
+  });
+  if (page.state === "closed" || page.channel !== "Channel::Api") return false;
+  const msg = page.messages.find((m) => m.id === row.chatwoot_message_id);
+  return !!msg && msg.staffName === match[1] && (await readLink())?.contact_id === link.contact_id && JSON.stringify(await readRequest()) === JSON.stringify(row) && msg.direction === "outgoing" && msg.text === row.body && Math.round(msg.createdAt * 1e3) === row.at && !page.messages.some((m) => m.id > msg.id) && row.at + 9e5 > Date.now();
+}
+__name(checkChatRequest, "checkChatRequest");
+
 // worker/routes/reef-rpc.ts
 var reasons = /* @__PURE__ */ new Set([
   "none_enabled",
@@ -34459,6 +34945,10 @@ async function reefRequest(request, ctx, staffDb) {
     return json({
       version: row?.id ?? null,
       until,
+      ...!staff && !until && row ? {
+        lastEnd: row.ended_ms ?? row.ends_ms,
+        revoked: row.ended_ms !== null && row.ended_ms < row.ends_ms
+      } : {},
       job: job ? {
         state: (job.result === "unknown" && job.reason && reasons.has(job.reason) ? job.reason : job.result) ?? (job.expires_ms > Date.now() ? "waiting" : "expired"),
         checkedAt: job.checked_ms
@@ -34468,7 +34958,8 @@ async function reefRequest(request, ctx, staffDb) {
   if (staff ? request.method !== "POST" : !["PUT", "DELETE"].includes(request.method))
     return hidden();
   const body8 = await request.json().catch(() => null);
-  if (!exact(body8, ["version"]) || body8.version !== (row?.id ?? null))
+  const chat = !staff && request.method === "PUT" && exact(body8, ["version", "chatMessage"]);
+  if (!chat && !exact(body8, ["version"]) || body8.version !== (row?.id ?? null))
     return refused();
   const api = diagnostics(db, {
     customer: /* @__PURE__ */ __name(async () => uid2, "customer"),
@@ -34479,6 +34970,13 @@ async function reefRequest(request, ctx, staffDb) {
       if (!row || !until) return refused();
       await api.issue(scope, row.id, until);
     } else if (request.method === "PUT") {
+      if (chat && (until || !await checkChatRequest(
+        db,
+        ctx,
+        body8.chatMessage,
+        row?.ended_ms ?? row?.ends_ms ?? 0
+      )))
+        return refused();
       await api.open(scope, Date.now() + 15 * 60 * 1e3, row?.id ?? null);
     } else {
       if (!row) return refused();
@@ -34492,7 +34990,7 @@ async function reefRequest(request, ctx, staffDb) {
     uid2,
     box4,
     staff ? "support.staff.diagnostics" : request.method === "PUT" ? "support.diagnostics.open" : "support.diagnostics.end",
-    box4
+    chat ? "cw42km/chat/" + String(body8.chatMessage) : box4
   );
   return json({ ok: true });
 }
@@ -34932,7 +35430,7 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
 var SEARCH = "/api/staff/accounts";
 var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
 var ACCOUNT_ID8 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var UID5 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
@@ -34952,7 +35450,7 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     const id2 = q.toLowerCase();
     const found = /* @__PURE__ */ new Map();
     let complete = true;
-    if (ACCOUNT_ID8.test(id2) || BOX_ID3.test(id2)) {
+    if (ACCOUNT_ID8.test(id2) || BOX_ID4.test(id2)) {
       const box5 = parseClaws(await ctx.claws.get("claws")).find(
         (r) => r.name === id2 && r.account
       );
@@ -35235,7 +35733,7 @@ var MAX_MS = {
   breakglass: 4 * HOUR
 };
 var ROLES2 = ["support", "support-deep"];
-var ACCOUNT6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var BOX11 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function time2(value) {
@@ -35273,7 +35771,7 @@ function checkGrant(g, now = Date.now()) {
   if (g.lane !== level3.lane) fail("the level is not in this lane");
   if (g.scope?.kind !== level3.scope)
     fail(`the level needs ${level3.scope} scope`);
-  if (!text5(g.scope.account, ACCOUNT6)) fail("invalid account id");
+  if (!text5(g.scope.account, ACCOUNT7)) fail("invalid account id");
   if (g.scope.kind === "box" && !text5(g.scope.box, BOX11)) fail("invalid box id");
   if (!SOURCES[g.level].includes(g.source))
     fail(`a ${g.source} grant cannot give ${g.level}`);
@@ -35799,444 +36297,6 @@ var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   await audit(ctx, account2, "box.ticket-access", box5);
   return json({ access, boxes });
 }, "handleTicketAccess");
-
-// worker/chatwoot-recovery.ts
-async function listChatwootRecovery(db, desk, now = Date.now()) {
-  const inboxes = [...desk.inboxIds];
-  const due = now - CHATWOOT_REVIEW_DELAY;
-  const [messages2, provisioned, held2] = await Promise.all([
-    db.prepare(
-      `
-      SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.account_id AS account, t.title,
-             'message' AS kind, d.attempted_at AS "attemptedAt",
-             l.conversation_id AS "conversationId", l.contact_id AS "contactId",
-             SUBSTR(m.body, 1, 120) AS excerpt
-        FROM support_chatwoot_delivery d
-        JOIN support_messages m ON m.id = d.message_id
-        JOIN support_tickets t ON t.id = m.ticket_id
-        JOIN support_chatwoot_links l ON l.ticket_id = t.id
-       WHERE d.remote_message_id IS NULL AND d.attempted_at <= ? AND l.destination_blocked = 0
-         AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
-       ORDER BY d.attempted_at, d.message_id LIMIT 30
-    `
-    ).bind(due, desk.accountId, ...inboxes).all(),
-    desk.inboxIds.has(desk.platformInboxId) ? db.prepare(
-      `
-      WITH due AS (
-        SELECT p.ticket_id, t.account_id, t.title, p.attempted_at, p.contact_id,
-               COALESCE(p.attempted_at, t.created_at) AS since,
-               ROW_NUMBER() OVER (
-                 PARTITION BY (p.attempted_at IS NULL)
-                 ORDER BY CASE WHEN p.attempted_at IS NULL AND t.state <> 'open' THEN 1 ELSE 0 END,
-                          COALESCE(p.attempted_at, t.created_at), p.ticket_id
-               ) AS position
-          FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
-         WHERE COALESCE(p.attempted_at, t.created_at) <= ?
-           AND (p.attempted_at IS NOT NULL OR t.state <> 'closed')
-           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
-      )
-      SELECT ticket_id AS id, ticket_id AS "ticketId", account_id AS account, title,
-             CASE WHEN attempted_at IS NULL THEN 'queued' ELSE 'conversation' END AS kind,
-             attempted_at AS "attemptedAt", NULL AS "conversationId",
-             CASE WHEN attempted_at IS NOT NULL THEN contact_id END AS "contactId", NULL AS excerpt
-        FROM due
-       WHERE position <= 30
-       ORDER BY position, since, ticket_id
-    `
-    ).bind(due).all() : void 0,
-    db.prepare(
-      `
-        SELECT t.id, t.id AS "ticketId", t.account_id AS account, t.title,
-               'destination' AS kind, l.destination_blocked AS "attemptedAt",
-               l.conversation_id AS "conversationId", l.contact_id AS "contactId", NULL AS excerpt
-          FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
-         WHERE l.destination_blocked > 0
-           AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
-         ORDER BY l.destination_blocked DESC, l.ticket_id LIMIT 30
-      `
-    ).bind(desk.accountId, ...inboxes).all()
-  ]);
-  const provisions = provisioned?.results ?? [];
-  const uncertainSends = [
-    ...messages2.results,
-    ...provisions.filter((send2) => send2.kind === "conversation")
-  ].sort((a, b2) => (a.attemptedAt ?? 0) - (b2.attemptedAt ?? 0)).slice(0, 30);
-  return [
-    ...held2.results,
-    ...provisions.filter((send2) => send2.kind === "queued"),
-    ...uncertainSends
-  ].map((send2) => ({
-    ...send2,
-    canRetry: send2.kind === "message" || send2.kind === "conversation" && !!desk.provision
-  }));
-}
-__name(listChatwootRecovery, "listChatwootRecovery");
-async function retryChatwootSend(db, desk, kind, id2, attemptedAt, now = Date.now()) {
-  if (typeof id2 !== "string" || typeof attemptedAt !== "number" || !Number.isSafeInteger(attemptedAt) || attemptedAt <= 0)
-    throw new HttpError(400, "Select a send to review.");
-  if (kind === "message" && /^[1-9]\d{0,15}$/.test(id2) && Number.isSafeInteger(Number(id2)))
-    return processChatwootDelivery(
-      db,
-      desk.reader,
-      desk,
-      desk.platformInboxId,
-      now,
-      { id: Number(id2), attemptedAt }
-    );
-  if (kind === "conversation" && /^s[0-9a-hjkmnp-tv-z]{9}$/.test(id2) && desk.provision)
-    return processChatwootProvision(db, desk.reader, desk.provision, now, {
-      id: id2,
-      attemptedAt
-    });
-  throw new HttpError(400, "Select a send to review.");
-}
-__name(retryChatwootSend, "retryChatwootSend");
-
-// worker/routes/tickets.ts
-var T = "s[0-9a-hjkmnp-tv-z]{9}";
-var TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/session)?)?)?$`;
-var ACCOUNT7 = new RegExp(
-  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
-);
-var STAFF = new RegExp(`^/api/staff/tickets${TAIL}`);
-var CLAIM = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/tickets\/claim$/;
-var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
-var PICK_BOX = "Pick one of the account's agents, or none.";
-async function accountBox(ctx, account2, value) {
-  if (value === void 0 || value === null || value === "") return null;
-  if (typeof value !== "string" || !BOX_ID4.test(value))
-    throw new HttpError(400, PICK_BOX);
-  const record3 = parseClaws(await ctx.claws.get("claws")).find(
-    (r) => r.name === value && r.account === account2
-  );
-  if (!record3) throw new HttpError(400, PICK_BOX);
-  return record3.name;
-}
-__name(accountBox, "accountBox");
-var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  const claim3 = CLAIM.exec(path);
-  if (path === "/api/staff/tickets/chatwoot-recovery") {
-    try {
-      return await recoveryRoute(request, ctx);
-    } catch (error) {
-      if (error instanceof ChatwootApiError)
-        return json({ error: "Support inbox is temporarily unavailable." }, 502);
-      throw error;
-    }
-  }
-  if (claim3 || path === "/api/staff/tickets/issue-claim") {
-    if (request.method !== "POST")
-      return json({ error: "method not allowed" }, 405);
-    try {
-      return claim3 ? await claimRoute(request, ctx, claim3[1]) : await issueClaimRoute(request, ctx);
-    } catch (error) {
-      if (error instanceof ChatwootApiError)
-        return json({ error: "Support inbox is temporarily unavailable." }, 502);
-      throw error;
-    }
-  }
-  const staff = STAFF.exec(path);
-  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3]);
-  const m = ACCOUNT7.exec(path);
-  if (!m) return null;
-  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4]);
-}, "handleTickets");
-async function recoveryRoute(request, ctx) {
-  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
-  const desk = ctx.chatwootClaims?.();
-  if (!ctx.data || !desk)
-    throw new HttpError(404, "Support inbox is not connected.");
-  const db = ctx.data.system();
-  if (request.method === "GET") {
-    return json({
-      accountId: desk.accountId,
-      sends: await listChatwootRecovery(db, desk)
-    });
-  }
-  if (request.method !== "POST")
-    return json({ error: "method not allowed" }, 405);
-  const body8 = await readBody(
-    request,
-    ["kind", "id", "attemptedAt", "checked"],
-    "Select a send to review."
-  );
-  if (body8.checked !== true)
-    throw new HttpError(
-      400,
-      "Check the conversation in Chatwoot before retrying."
-    );
-  return json({
-    result: await retryChatwootSend(
-      db,
-      desk,
-      body8.kind,
-      body8.id,
-      body8.attemptedAt
-    )
-  });
-}
-__name(recoveryRoute, "recoveryRoute");
-async function issueClaimRoute(request, ctx) {
-  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
-  const desk = ctx.chatwootClaims?.();
-  if (!ctx.data || !desk)
-    throw new HttpError(404, "Support inbox is not connected.");
-  const body8 = await readBody(
-    request,
-    ["accountId", "inboxId", "conversationId"],
-    "Send the Chatwoot conversation."
-  );
-  const { accountId, inboxId, conversationId } = body8;
-  if (typeof conversationId !== "number" || !Number.isSafeInteger(conversationId) || conversationId < 1 || inboxId !== void 0 && (typeof inboxId !== "number" || !Number.isSafeInteger(inboxId) || inboxId < 1) || accountId !== void 0 && accountId !== desk.accountId || inboxId === void 0 && accountId !== desk.accountId)
-    throw new HttpError(
-      400,
-      "Enter a conversation from the connected Chatwoot account."
-    );
-  const issued = await issueChatwootClaim(ctx.data.system(), desk.reader, {
-    accountId: desk.accountId,
-    inboxId,
-    conversationId
-  });
-  return json(issued, 201);
-}
-__name(issueClaimRoute, "issueClaimRoute");
-async function claimRoute(request, ctx, account2) {
-  if (!ctx.dir || !ctx.data) throw new HttpError(404, "not found");
-  const uid2 = ctx.identity.uid;
-  if (!uid2) throw new HttpError(404, "not found");
-  await authorize(ctx.dir, ctx.identity, account2, "support.tickets");
-  const desk = ctx.chatwootClaims?.();
-  if (!desk) throw new HttpError(404, "Support inbox is not connected.");
-  const body8 = await readBody(request, ["code"], "Send a support code.");
-  if (typeof body8.code !== "string" || body8.code.length > 64)
-    throw new HttpError(400, "Enter a support code.");
-  const ticket = await claimChatwootTicket(ctx.data.system(), desk.reader, {
-    code: body8.code,
-    account: account2,
-    uid: uid2,
-    name: ctx.identity.name || "Customer"
-  });
-  await audit(ctx, account2, "support.claim", ticket.id);
-  return json({ ticket }, 201);
-}
-__name(claimRoute, "claimRoute");
-async function openTicketSession(request, ctx, db, ticket, messageId, maySeeBox) {
-  if (request.method !== "GET")
-    return json({ error: "method not allowed" }, 405);
-  const origin = await ticketMessageSession(db, ticket.id, Number(messageId));
-  if (!origin || !await maySeeBox(origin.box))
-    throw new HttpError(404, "not found");
-  const box5 = parseClaws(await ctx.claws.get("claws")).find(
-    (r) => r.name === origin.box && r.account === ticket.account
-  );
-  if (!box5) throw new HttpError(404, "not found");
-  const destination = new URL("/plugin", `https://${box5.hostname}`);
-  destination.searchParams.set("plugin", "arcforgelabs-connector");
-  destination.searchParams.set("id", "support-session");
-  destination.searchParams.set("p.agent", origin.agent);
-  destination.searchParams.set("p.session", origin.session);
-  destination.searchParams.set("p.revision", origin.revision);
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: destination.href,
-      "Cache-Control": "private, no-store",
-      "Referrer-Policy": "no-referrer"
-    }
-  });
-}
-__name(openTicketSession, "openTicketSession");
-async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId) {
-  if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
-  const role = await authorize(
-    ctx.dir,
-    ctx.identity,
-    account2,
-    "support.tickets"
-  );
-  const uid2 = ctx.identity.uid;
-  const db = await ctx.data.forAccount(account2);
-  const blocked = /* @__PURE__ */ new Map();
-  let groupPaths;
-  const hidden2 = /* @__PURE__ */ __name(async (box5) => {
-    if (!box5 || role === "owner") return false;
-    if (uid2 && ctx.dir?.memberGroupPaths) {
-      groupPaths ??= ctx.dir.memberGroupPaths(account2, uid2);
-      return (await groupPaths).has(`/${blockedPath(box5)}`);
-    }
-    const check = blocked.get(box5) ?? blockedFrom(ctx.dir, account2, box5, uid2);
-    blocked.set(box5, check);
-    return check;
-  }, "hidden");
-  const gone = /* @__PURE__ */ __name(async (t) => await hidden2(t.box) || await hidden2(t.originBox), "gone");
-  const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
-  if (!ticketId) {
-    if (request.method === "GET") {
-      const all = await listTickets(db, {
-        account: account2,
-        by: role === "member" ? uid2 : void 0
-      });
-      const tickets = [];
-      for (const t of all) if (!await gone(t)) tickets.push(t);
-      return json({ tickets, role });
-    }
-    if (request.method !== "POST")
-      return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody(
-      request,
-      ["title", "body", "box"],
-      "send {title, body, box?}"
-    );
-    const box5 = await accountBox(ctx, account2, v2.box);
-    if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
-    const ticket2 = await createTicket(db, {
-      account: account2,
-      box: box5,
-      originBox: null,
-      title: text(v2.title, TITLE_MAX, "a title"),
-      body: text(v2.body, BODY_MAX, "the details"),
-      by: uid2,
-      name: ctx.identity.name || "Customer",
-      kind: "customer",
-      provisionInChatwoot: ctx.provisionInChatwoot
-    });
-    await audit(ctx, account2, "support.ticket", ticket2.id);
-    return json({ ticket: ticket2 }, 201);
-  }
-  const ticket = await getTicket(db, ticketId);
-  if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
-  const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden2(box5), "maySeeBox");
-  if (sessionMessageId)
-    return openTicketSession(
-      request,
-      ctx,
-      db,
-      ticket,
-      sessionMessageId,
-      maySeeBox
-    );
-  if (messages2) {
-    if (request.method !== "POST")
-      return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody(request, ["body"], "send {body}");
-    await reply(db, ticket, {
-      by: uid2,
-      name: ctx.identity.name || "Customer",
-      kind: "customer",
-      body: text(v2.body, BODY_MAX, "a reply"),
-      // A customer's reply hands the ticket back to Arc Forge.
-      state: "open",
-      syncStatusInChatwoot: ctx.syncStatusInChatwoot
-    });
-    return json({ ok: true }, 201);
-  }
-  if (request.method === "GET")
-    return json({
-      ticket,
-      ...await ticketMessagePage(
-        db,
-        ticket.id,
-        maySeeBox,
-        (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
-        ctx.url.searchParams.get("before")
-      )
-    });
-  if (request.method !== "PUT")
-    return json({ error: "method not allowed" }, 405);
-  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
-  if ("box" in v) {
-    if (role === "member" || "state" in v) throw new HttpError(403, "forbidden");
-    const box5 = await accountBox(ctx, account2, v.box);
-    if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
-    await setBox(db, ticket.id, box5);
-    await audit(ctx, account2, "support.box", `${ticket.id}/${box5 ?? "-"}`);
-    return json({ ok: true });
-  }
-  if (v.state !== "open" && v.state !== "closed")
-    throw new HttpError(400, "A customer can close or open a ticket again.");
-  await setState(db, ticket.id, v.state, void 0, ctx.syncStatusInChatwoot);
-  await audit(ctx, account2, `support.${v.state}`, ticket.id);
-  return json({ ok: true });
-}
-__name(customerRoute, "customerRoute");
-async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
-  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
-  if (!ctx.data) return json({ error: "not connected" }, 404);
-  const db = ctx.data.system();
-  if (!ticketId) {
-    if (request.method !== "GET")
-      return json({ error: "method not allowed" }, 405);
-    const s = ctx.url.searchParams.get("state");
-    const state2 = STATES.find((x) => x === s);
-    return json({ tickets: await listTickets(db, { state: state2 }) });
-  }
-  const ticket = await getTicket(db, ticketId);
-  if (!ticket) throw new HttpError(404, "not found");
-  const maySeeBox = /* @__PURE__ */ __name(() => true, "maySeeBox");
-  if (sessionMessageId)
-    return openTicketSession(
-      request,
-      ctx,
-      db,
-      ticket,
-      sessionMessageId,
-      maySeeBox
-    );
-  const pickState = /* @__PURE__ */ __name((value, fallback) => {
-    if (value === void 0 && fallback) return fallback;
-    const state2 = STATES.find((x) => x === value);
-    if (!state2) throw new HttpError(400, "state is open, waiting or closed");
-    return state2;
-  }, "pickState");
-  if (messages2) {
-    if (request.method !== "POST")
-      return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody(request, ["body", "state"], "send {body, state?}");
-    const state2 = pickState(v2.state, "waiting");
-    await reply(db, ticket, {
-      by: ctx.identity.uid,
-      name: ctx.identity.name || "Arc Forge support",
-      kind: "staff",
-      body: text(v2.body, BODY_MAX, "a reply"),
-      state: state2,
-      syncStatusInChatwoot: ctx.syncStatusInChatwoot
-    });
-    await audit(ctx, ticket.account, "support.staff.reply", ticket.id);
-    return json({ ok: true }, 201);
-  }
-  if (request.method === "GET")
-    return json({
-      ticket,
-      ...await ticketMessagePage(
-        db,
-        ticket.id,
-        maySeeBox,
-        (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
-        ctx.url.searchParams.get("before")
-      )
-    });
-  if (request.method !== "PUT")
-    return json({ error: "method not allowed" }, 405);
-  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
-  if ("box" in v) {
-    if ("state" in v) throw new HttpError(400, "send {state} or {box}");
-    const box5 = await accountBox(ctx, ticket.account, v.box);
-    await setBox(db, ticket.id, box5);
-    await audit(
-      ctx,
-      ticket.account,
-      "support.staff.box",
-      `${ticket.id}/${box5 ?? "-"}`
-    );
-    return json({ ok: true });
-  }
-  const state = pickState(v.state);
-  await setState(db, ticket.id, state, void 0, ctx.syncStatusInChatwoot);
-  await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id);
-  return json({ ok: true });
-}
-__name(staffRoute, "staffRoute");
 
 // worker/runner.ts
 var UUID4 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";

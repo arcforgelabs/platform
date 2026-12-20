@@ -66,3 +66,29 @@ it('shows a specific reason without guessing that channels are offline', async (
     .element(s.getByRole('status'))
     .toHaveTextContent('No enabled channels are set up')
 })
+
+it('keeps a typed reply separate from granting access and allows early closure', async () => {
+  const decline = vi.fn()
+  const writes: unknown[] = []
+  let until: number | null = null
+  vi.stubGlobal('fetch', async (_: string, opts: RequestInit) => {
+    if (opts.method) {
+      writes.push(JSON.parse(String(opts.body)))
+      until = opts.method === 'PUT' ? Date.now() + 900000 : null
+    }
+    return Response.json({ version: 'v', until, job: null })
+  })
+  const s = await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ReefRpc
+        invite={{ id: 4, at: new Date().toISOString(), busy: false, decline }}
+      />
+    </QueryClientProvider>
+  )
+  await s.getByRole('button', { name: 'Decline and reply' }).click()
+  expect(decline).toHaveBeenCalledOnce()
+  expect(writes).toEqual([])
+  await s.getByRole('button', { name: 'Approve for 15 minutes' }).click()
+  await s.getByRole('button', { name: 'Revoke access' }).click()
+  expect(writes).toEqual([{ version: 'v', chatMessage: 4 }, { version: 'v' }])
+})

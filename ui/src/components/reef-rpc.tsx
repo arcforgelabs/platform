@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 type Status = {
   version: string | null
   until: number | null
+  revoked?: boolean
+  lastEnd?: number | null
   job: {
     state: keyof typeof labels
     checkedAt: number | null
@@ -25,7 +27,28 @@ const labels = {
   call_timeout: 'OpenClaw took too long to reply',
   setup_failed: 'The channel checker could not start',
 }
-export function ReefRpc({ staff = false }: { staff?: boolean }) {
+type Invite = {
+  declinedAt?: string
+  superseded?: boolean
+  id: number
+  at: string
+  decline: () => void
+  busy: boolean
+}
+export function ReefRpc({
+  staff = false,
+  invite,
+}: {
+  staff?: boolean
+  invite?: Invite
+}) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!invite?.id) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [invite?.id])
+
   const path = staff
     ? '/api/staff/reef-diagnostics'
     : '/api/claws/cw42km/diagnostics'
@@ -57,12 +80,18 @@ export function ReefRpc({ staff = false }: { staff?: boolean }) {
     mutationFn: () =>
       sendJson(staff ? 'POST' : active ? 'DELETE' : 'PUT', path, {
         version: data?.version,
+        ...(invite && !active && !staff ? { chatMessage: invite.id } : {}),
       }),
     onSettled: async () => {
       await query.refetch()
     },
   })
-  if (query.isError && data && !demo)
+  if (
+    query.isError &&
+    (data || invite) &&
+    !demo &&
+    ![403, 404].includes(Number((query.error as { status?: number })?.status))
+  )
     return (
       <p role='alert'>
         Cannot check access.{' '}
@@ -72,10 +101,44 @@ export function ReefRpc({ staff = false }: { staff?: boolean }) {
       </p>
     )
   if (!data || query.isError || demo) return null
+  const endedAt = data.lastEnd ?? (ended === data.version ? data.until : null)
+  if (
+    invite &&
+    !active &&
+    (invite.superseded ||
+      now >= Date.parse(invite.at) + 900000 ||
+      (endedAt ?? 0) >= Date.parse(invite.at))
+  )
+    return (
+      <p className='text-sm text-muted-foreground' role='status'>
+        {endedAt && endedAt >= Date.parse(invite.at)
+          ? (data.revoked ? 'Access revoked' : 'Access expired') +
+            ' · ' +
+            new Date(endedAt).toLocaleString()
+          : invite.declinedAt
+            ? 'Declined · ' + new Date(invite.declinedAt).toLocaleString()
+            : invite.superseded
+              ? 'Request closed'
+              : 'Request expired · ' +
+                new Date(Date.parse(invite.at) + 900000).toLocaleString()}{' '}
+        <a className='underline' href='/activity'>
+          View activity
+        </a>
+      </p>
+    )
   const job = active ? data.job : null
   return (
     <div className='grid w-full gap-2 rounded-lg border p-3 text-sm'>
-      <p className='font-medium'>Channel diagnostics</p>
+      <p className='font-medium'>
+        {invite ? 'Channel diagnostics · cw42km' : 'Channel diagnostics'}
+      </p>
+      {invite && active && data.until && (
+        <p className='font-mono text-xs'>
+          Access active ·{' '}
+          {new Date(Math.max(0, data.until - now)).toISOString().slice(14, 19)}{' '}
+          left
+        </p>
+      )}
       <p className='text-muted-foreground'>
         {active && data.until
           ? 'Allowed until ' + new Date(data.until).toLocaleTimeString()
@@ -97,14 +160,32 @@ export function ReefRpc({ staff = false }: { staff?: boolean }) {
           type='button'
           size='sm'
           variant='outline'
-          disabled={action.isPending || job?.state === 'waiting'}
+          disabled={
+            invite?.busy || action.isPending || job?.state === 'waiting'
+          }
           onClick={() => action.mutate()}
         >
           {staff
             ? 'Check channels'
             : active
-              ? 'End diagnostics'
-              : 'Allow for 15 minutes'}
+              ? invite
+                ? 'Revoke access'
+                : 'End diagnostics'
+              : invite
+                ? 'Approve for 15 minutes'
+                : 'Allow for 15 minutes'}
+        </Button>
+      )}
+      {invite && !active && !staff && (
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          className='justify-self-start'
+          disabled={action.isPending || invite.busy}
+          onClick={invite.decline}
+        >
+          Decline and reply
         </Button>
       )}
       {action.isError && (
