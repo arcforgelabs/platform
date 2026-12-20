@@ -73,7 +73,7 @@
     { from: 'workspace', to: 'linode', l: 'sign-in today', ex: 'hl.sso' },
     { from: 'yubico', to: 'workspace', l: 'passkey', ex: 'hl.key' },
     { from: 'yubico', to: 'bitwarden', l: 'hardware key', ex: 'hl.key' },
-    { from: 'core', to: 'grafanacloud', l: 'metrics and logs', id: 'mon', ex: 'hl.mon' },
+    { from: 'core', to: 'grafanacloud', l: 'metrics', id: 'mon', ex: 'hl.mon' },
     { from: 'core', to: 'sentry', l: 'error reports', ex: 'hl.sentry' },
     { from: 'vultr', to: 'wazuh', l: 'hosts', ex: 'hl.wazuh' },
     { from: 'wazuh', to: 'grafanacloud', l: 'alerts unverified', off: true, ex: 'hl.wazuh' },
@@ -88,7 +88,7 @@
     { from: 'stripe', to: 'xero', l: 'payouts to the books', ex: 'hl.xero' }
   ];
   var HL = {
-    'hl.deploy': ['Reviewed source reaches the gateway', 'Supplier link', 'Reviewed source reaches the gateway. Production rollout requires separate authorisation.', [src('sup')]],
+    'hl.deploy': ['Reviewed source reaches the gateway', 'Supplier link', 'Reviewed source reaches the gateway. Tailscale policy applies on merge. Other rollouts follow their own approval gates.', [src('sup')]],
     'hl.build': ['OpenTofu builds the boxes', 'Link · live', 'OpenTofu on the forge server creates and changes every Linode and Vultr box from code.', ['State is encrypted and kept in Cloudflare R2.', 'Hand-built boxes are a red flag and are being deleted (platform issue 199).', 'Each box gets one job, one tailnet tag and its secrets at deploy time.', 'Source: ' + src('pr100') + '.']],
     'hl.hosts': ['Linode hosts the forge server', 'Link · live', 'The forge server, prod-forge-gateway, is a Linode in Sydney.', ['It holds the provider write keys, so it is Tier 1 on the security map.', 'A fresh forge server is built from code before customer data moves (platform issue 150).', 'Source: ' + src('vps') + '.']],
     'hl.push': ['GitHub workflows use Blacksmith runners', 'Supplier link', 'GitHub workflows use Blacksmith runners.', [src('sup')]],
@@ -98,7 +98,7 @@
     'hl.net': ['Private network', 'Link · live', 'Tailscale joins every box and workstation into one private network, the tailnet.', ['Each box carries one tag; grants say which tag reaches which port.', 'Premium plan: 50 tagged devices are included, then US$1 a device a month.', 'Tailscale SSH is off on every host; OpenSSH over the tailnet is the one door.', 'Source: ' + src('net') + '; ' + src('p.tailscale') + '.']],
     'hl.sso': ['Sign-in through Google', 'Link · live', 'Google Workspace samuel@ signs in to Tailscale, Grafana Cloud and the Linode console with a security key only.', ['Planned: Linode moves to the staff Keycloak by SAML (platform issue 182).', 'identity@ is the Tier 0 Super admin and stays off these tools.', 'Source: ' + src('ws') + '.']],
     'hl.key': ['Hardware keys', 'Link · live', 'Three YubiKeys are the second factor on Google, Bitwarden, GitHub and Cloudflare.', ['Only the Google and Bitwarden links are drawn; the GitHub and Cloudflare owner sign-ins use the same keys.', 'No backup codes, code apps or paper codes may skip the keys (Samuel, 26 October 2026).', 'One key goes offsite.', 'Source: ' + src('plt') + '.']],
-    'hl.mon': ['Alloy sends telemetry to Grafana Cloud', 'Supplier link', 'Alloy sends telemetry to Grafana Cloud.', [src('sup')]],
+    'hl.mon': ['Alloy sends telemetry to Grafana Cloud', 'Supplier link', 'Alloy sends metrics to Grafana Cloud. Verify log delivery separately.', [src('sup')]],
     'hl.sentry': ['Error reports', 'Link · live', 'Applications send crash and error reports to Sentry.', ['Free plan.', 'Source: ' + src('sup') + '.']],
     'hl.wazuh': ['Vultr hosts Wazuh and its backups', 'Supplier link', 'Vultr hosts Wazuh and its backups. Delivery to Grafana is unverified.', [src('sup')]],
     'hl.kc': ['Google Cloud hosts staff Keycloak', 'Supplier link', 'Google Cloud hosts staff Keycloak. Linode hosts customer Keycloak.', [src('sup')]],
