@@ -9,6 +9,18 @@ from pathlib import Path
 from writer_release import PILOT
 
 
+# Public, unique to this pilot. Generated once with secrets.token_hex(24)
+# before any permission was issued. Never reuse on another installation.
+SCOPE_CREATED_UTC = "2026-12-20T01:49:01Z"
+POLICY_SCOPE = "c029a1a98e8480ab4e9f0af54e6b654ec8ff9c56f2543082"
+APPROVER_POLICY = "runner-canary-approver-" + POLICY_SCOPE
+REQUESTER_POLICY = "runner-canary-requester-" + PILOT + "-" + POLICY_SCOPE
+
+
+def temporary_name(prefix, run):
+    return prefix + "-" + POLICY_SCOPE + "-" + run
+
+
 def policies():
     base = Path(__file__).parent / "openbao"
     requester = (base / "requester.hcl.tmpl").read_text().replace("CANARY_GRANT_UUID", PILOT)
@@ -16,8 +28,8 @@ def policies():
     if (sha256(requester.encode()).hexdigest() != "7379e39961c2d0629f5816de648fab5033e19b7b28efd419f9a702c6051316ab"
             or sha256(approver.encode()).hexdigest() != "806769d086a4f564a2df218969c0a78c572ea5581ba7d37c46ef4d04872c9035"):
         raise ValueError("Unexpected pilot policy content")
-    return {"sys/policies/acl/runner-canary-requester-" + PILOT: requester,
-            "sys/policies/acl/runner-canary-approver": approver}
+    return {"sys/policies/acl/" + REQUESTER_POLICY: requester,
+            "sys/policies/acl/" + APPROVER_POLICY: approver}
 
 
 def install(adapter):

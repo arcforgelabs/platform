@@ -6,7 +6,7 @@ import re
 from urllib.request import ProxyHandler, build_opener
 from uuid import UUID
 
-from first_install import policies
+from first_install import policies, temporary_name
 from github_plan import AUTH_MOUNT, RUN_ID, metadata, oidc_url
 from github_plan_role import REPOSITORY, SUBJECT, WORKFLOW
 from install_service import QUALIFIED_VERSION, api, require
@@ -20,7 +20,7 @@ AUDIENCE = "arcforge-runner-canary-policy-readback"
 def configuration(run, commit):
     """Used only after binding a protected, verification-only dispatch."""
     require(RUN_ID.fullmatch(run) and re.fullmatch("[0-9a-f]{40}", commit))
-    name = "runner-pilot-inspector-" + run
+    name = temporary_name("runner-pilot-inspector", run)
     role = dict(
         role_type="jwt", user_claim="run_id", bound_subject=SUBJECT, bound_audiences=[AUDIENCE],
         bound_claims_type="string", bound_claims={

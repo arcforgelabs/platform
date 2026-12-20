@@ -339,7 +339,8 @@ reviewed `openbao-runner-canary` Staff client, `oidc-runner-canary` mount and
 `runner-canary-approver` role, with a single pinned Staff entity and fresh
 passkey authentication. Keep the approver token limited to authorization
 and self-revoke. The Staff client is absent from the default OpenTofu plan.
-Use the reviewed configuration in `openbao/oidc-role.json`, replacing
+The role name stays fixed. Its only policy is the scoped APPROVER_POLICY
+from first_install.py. Use the reviewed configuration in `openbao/oidc-role.json`, replacing
 `UNCONFIGURED` with the approved Staff subject only in private setup.
 Qualify the voter with OpenBao 2.7.4's single-use unwrap behavior before
 enrolling the writer.
@@ -613,6 +614,16 @@ Check all of the following before opening the recovery kit.
   tokens, which the live token list cannot enumerate. If their scope or
   maximum lifetime cannot be established, stop. Do not treat an empty
   source search as proof of the live state.
+  For this pilot, first_install.py pins a fresh, public 192-bit random
+  suffix and its creation time. All five policy names include it. Three
+  temporary names also include the protected run ID. Older tokens for
+  the old names get no rights from these policies. Check for issuance
+  against the new scope from SCOPE_CREATED_UTC, **before** publication,
+  through the exclusive window and cleanup. Include evidence for any
+  issuer that can assign arbitrary names. Stop on gaps in that evidence,
+  unaccounted batch issuance or prior use of the scope. Never reuse it
+  for another setup. Keep the live role, wildcard, alias, identity,
+  policy, token and competing-writer checks. Do not add legacy aliases.
 * The first owner session checks live metadata before any grant. It reads
   auth mounts, certificate and JWT roles, token roles, token accessors,
   identity groups, entities and aliases. It rejects unrecognized mounts,
