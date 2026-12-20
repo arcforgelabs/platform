@@ -12,7 +12,9 @@ const services = [
 async function panel(id, now, history) {
   const response = await fetch(`${dashboard}/panels/${id}/query`, {
     method: 'POST',
-    redirect: 'error',
+    // Workers supports manual redirects at this compatibility date. Reject
+    // the returned 3xx below without forwarding requests to another host.
+    redirect: 'manual',
     signal: AbortSignal.timeout(6000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
