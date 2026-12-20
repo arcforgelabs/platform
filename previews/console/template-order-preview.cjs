@@ -111,7 +111,7 @@ function templateOrderPreview({ origin, account, catalog }) {
       const requiredIds = [...baseline.filter(p => p.required).map(p => p.id), ...requiredPlugins.flatMap(p =>
         [p.ref, p.id, baseline.find(item => item.ref === p.ref)?.id].filter(Boolean))]
       if (pluginPolicy.enabled === false || !Array.isArray(disabled) || requiredIds.some(id => disabled.includes(id)))
-        return send(400, { error: 'Keep required plugins enabled, including the Arc Forge Connector and template dependencies.' })
+        return send(400, { error: 'Keep required plugins enabled, including Arc Forge and template dependencies.' })
       if (pluginPolicy.allow?.length) pluginPolicy.allow = [...new Set([...pluginPolicy.allow, ...requiredIds])]
       const plannedBoxPlugins = baseline.filter(p => !disabled.includes(p.id)).map(p => p.id)
       const id = randomUUID()

@@ -1,4 +1,4 @@
-import { examples as previewAgents, readPalette, previewHosts, previewHost } from "arc-preview-build-card"
+import { examples as previewAgents, readPalette, previewHosts, previewHost, SharedComputerLink, previewSystemUrl } from "arc-preview-build-card"
 import { PanelLeft as CatalogPanel, ChevronDown as PickerArrow, Bot as AllAgentsIcon } from "lucide-react"
 
 const customizeSections = [
@@ -91,6 +91,14 @@ export function CustomizePage() {
   </Page>
 }
 
+const sampleGatewayPlugins:Record<string,string[]> = {
+  'barnacle-gw':['anthropic','openai','google','document-extract','deep-research'],
+  'zephyr-gw':['canvas','elevenlabs','runway','talk-voice','google'],
+  'scout-gw':['github','github-copilot','ollama','openrouter','anthropic'],
+  'luna-gw':['azure-speech','microsoft','openai','skill-workshop'],
+}
+const connectorId='arcforgelabs-connector'
+
 function CustomizeWorkspace({agent, selector,section,setSection,settings,setSettings}: {
   agent:string; selector:React.ReactNode; section:CustomizeSection; setSection:(v:CustomizeSection)=>void
   settings:boolean; setSettings:(v:boolean)=>void
@@ -133,7 +141,7 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
   const [values, setValues] = useState<ProfileCustomization>(() => {
     try {
       const saved=JSON.parse(localStorage.getItem(key) || 'null') ?? emptyCustomization
-      if(!shared)return saved
+      if(!host)return saved
       const plugins=JSON.parse(localStorage.getItem(pluginKey) || 'null') ?? Array.from(new Map(host.members.flatMap(a=>{
         const tools=JSON.parse(localStorage.getItem('preview-customize:'+a.id)||'null')?.tools??[]
         return tools.filter(t=>t.kind==='plugin').map(t=>[t.ref,t])
@@ -142,14 +150,58 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     } catch { return emptyCustomization }
   })
   function customize(next:ProfileCustomization) {
+    if(host && checkConnection()!=='online')return
     setValues(next)
-    if(shared)localStorage.setItem(pluginKey,JSON.stringify(next.tools.filter(t=>t.kind==='plugin')))
-    localStorage.setItem(key, JSON.stringify(shared?{...next,tools:next.tools.filter(t=>t.kind!=='plugin')}:next))
+    if(host)localStorage.setItem(pluginKey,JSON.stringify(next.tools.filter(t=>t.kind==='plugin')))
+    localStorage.setItem(key, JSON.stringify(host?{...next,tools:next.tools.filter(t=>t.kind!=='plugin')}:next))
   }
-  const bundled = plannedBoxPlugins.map(p => ({
+  const healthKey='preview-connector:'+host?.gatewayId
+  // Preview fixture. A late heartbeat alone cannot confirm an uninstall.
+  function checkConnection() {
+    const signal=localStorage.getItem(healthKey)
+    if(signal==='missing')return 'missing'
+    if(signal && !(Number(signal)>Date.now()-90000))return 'stale'
+    return 'online'
+  }
+  const [health,setHealth]=useState(checkConnection)
+  const [retried,setRetried]=useState(false)
+  const [confirmRemove,setConfirmRemove]=useState(false)
+  useEffect(()=>{
+    function sync(event:StorageEvent) {
+      if(event.key===healthKey){setHealth(checkConnection());setRetried(false)}
+    }
+    window.addEventListener('storage',sync)
+    return ()=>window.removeEventListener('storage',sync)
+  },[healthKey])
+  function simulate(status:'online'|'missing'|'stale') {
+    if(status==='online')localStorage.removeItem(healthKey)
+    else localStorage.setItem(healthKey,status==='missing'?'missing':String(Date.now()-120000))
+    setHealth(checkConnection())
+    setRetried(false)
+    setConfirmRemove(false)
+    setDetail('')
+  }
+  const offline=!!host && health!=='online'
+  const gateway=host && <div className="oc-gateway">
+    <a href={previewSystemUrl(agent,host)}><Server size={15}/>{host.gatewayId}</a>
+    <SharedComputerLink id={agent} name={previewAgentChoices().find(a=>a.id===agent)!.name}/>
+  </div>
+  const warning=offline && <div className="oc-connection" role="status">
+    <div><strong>{health==='missing'?'Arc Forge was uninstalled':retried?'Still waiting for Arc Forge':'Arc Forge stopped responding'}</strong>
+      <p>{host.gatewayId} · Last known settings. Changes are paused for {shared?'both agents':'this agent'}.</p></div>
+    {health==='stale' && !retried ?
+      <Button variant="outline" size="sm" onClick={()=>{setHealth(checkConnection());setRetried(true)}}>Retry check</Button> :
+      <Button variant="outline" size="sm" onClick={()=>simulate('online')}>{health==='missing'?'Simulate reinstall':'Simulate reconnect'}</Button>}
+  </div>
+  const inventory=host && ['browser','device-pair','file-transfer',...(sampleGatewayPlugins[host.gatewayId] ?? [])]
+  const bundled = plannedBoxPlugins.filter(p => (!inventory || p.source==='Managed box' || inventory.includes(p.id))
+    && !(host && p.id===connectorId && health==='missing')).map(p => ({
+    id:p.id,
     label:p.label, icon:p.icon, description:p.description, ref:p.ref || p.id, kind:'plugin', tool:undefined,
   }))
-  const installed = [...values.tools.map(tool => ({
+  const bundledRefs=new Set(bundled.map(p => p.ref === 'lossless-claw' ? '@martian-engineering/lossless-claw' : p.ref))
+  const installed = [...values.tools.filter(t=>t.kind!=='plugin'||!bundledRefs.has(t.ref)).map(tool => ({
+    id:tool.ref,
     label:tool.label, icon:tool.icon, description:tool.summary, ref:tool.ref, kind:tool.kind, tool,
   })), ...bundled]
   const selected = installed.find(p => p.ref === detail)
@@ -157,7 +209,7 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     return item.icon ? <img src={item.icon} alt="" loading="lazy" /> : item.kind === 'skill' ? <Sparkles /> : <OpenClawMark />
   }
   function showSettings(ref = '') {
-    setDetail(ref); setAdvanced(false); setSearch(''); setSettings(true)
+    setConfirmRemove(false);setDetail(ref); setAdvanced(false); setSearch(''); setSettings(true)
   }
   function remove(tool:ProfileDependency) {
     customize({...values, tools:values.tools.filter(t => t !== tool)})
@@ -180,19 +232,27 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
       </div>
     </aside>
     <div className="oc-content" key={section + String(settings)}>
-      {shared&&settings&&section==="plugin"&&<p className="mb-3 text-xs text-muted-foreground">Plugin changes apply to all agents on {host.gatewayId}.</p>}
       {settings ? <section className="oc-settings">
         <button onClick={() => setSettings(false)}><ArrowLeft size={15}/> {section === 'plugin' ? 'Plugins' : 'Skills'}</button>
-        <h2>{section === 'plugin' ? 'Plugin' : 'Skill'} settings</h2>
-        <p>Changes are saved in this browser for this example agent.</p>
+        <header className="oc-heading"><h2>{section === 'plugin' ? 'Plugin' : 'Skill'} settings</h2>{section==='plugin' && gateway}</header>
+        <p>Local preview. {shared && section==='plugin'?'Changes apply to both agents on this computer.':'Changes stay in this browser.'}</p>
+        {warning}
         <div className="profile-catalog-chips">{['Installed','Advanced'].map((label,i) =>
           <button key={label} aria-pressed={advanced === !!i} onClick={() => {setAdvanced(!!i);setDetail('')}}>{label}</button>)}</div>
         {advanced ? <label className="profile-sandbox-option">Allow all tools in the sandbox
-          <input type="checkbox" checked={values.sandboxAll} onChange={e => customize({...values,sandboxAll:e.target.checked})} /></label>
+          <input type="checkbox" disabled={offline} checked={values.sandboxAll} onChange={e => customize({...values,sandboxAll:e.target.checked})} /></label>
         : selected ? <div className="oc-detail">
           <button onClick={() => setDetail('')}><ArrowLeft size={15}/> Installed</button>
           <h3>{selected.label}</h3><p>{selected.description}</p>
-          {selected.tool ? <Button variant="outline" onClick={() => remove(selected.tool!)}>Remove</Button> : <small>Included with this preview agent</small>}
+          {host && selected.id===connectorId ? offline ? null : confirmRemove ? <>
+            <p>Uninstall Arc Forge from {host.gatewayId}? Console sync will stop for {host.members.map(a=>a.name).join(' and ')}. Other plugins will stay installed.</p>
+            <div className="flex gap-2"><Button variant="outline" onClick={()=>setConfirmRemove(false)}>Cancel</Button>
+              <Button variant="destructive" onClick={()=>simulate('missing')}>Confirm uninstall</Button></div>
+          </> : <>
+            <small className="oc-installed">Connected · Simulated heartbeat</small>
+            <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>simulate('stale')}>Simulate missed heartbeat</Button>
+              <Button variant="outline" onClick={()=>setConfirmRemove(true)}>Uninstall</Button></div>
+          </> : selected.tool ? <Button disabled={offline} variant="outline" onClick={() => remove(selected.tool!)}>Remove</Button> : <small>Included with this computer</small>}
         </div> : <>
           <label className="template-browser-search"><Search/><input type="search" placeholder="Search installed" value={search} onChange={e => setSearch(e.target.value)} /></label>
           <div className="oc-settings-list">{installed.filter(item => item.kind === section && item.label.toLowerCase().includes(search.toLowerCase())).map(item =>
@@ -201,7 +261,7 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
       </section> : section === 'templates' ? <OpenClawSetupMock embedded scenario={null} /> :
       section === 'workshop' ? <SkillWorkshop agent={agent} /> :
       <ProfileToolBrowser view={section} creator={{values:{customize:values},customize}}
-        workspace={{sharedGateway:shared?host.gatewayId:undefined,settings:() => showSettings(),bundled:new Set(bundled.map(p => p.ref === 'lossless-claw' ? '@martian-engineering/lossless-claw' : p.ref))}} />}
+        workspace={{gateway,warning,offline,sharedGateway:shared?host.gatewayId:undefined,settings:() => showSettings(),bundled:bundledRefs}} />}
     </div>
   </div>
 }

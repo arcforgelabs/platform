@@ -114,6 +114,20 @@ export const previewHosts = [...new Set(examples.map(a=>a.gatewayId))].map(gatew
   const members=examples.filter(a=>a.gatewayId===gatewayId)
   return {gatewayId, members, id:'example-'+gatewayId.slice(0,-3)}
 })
+export function previewSystemUrl(id:string,host:typeof previewHosts[number]) {
+  return '/systems?'+new URLSearchParams({system:host.id,agent:id,details:'1'})
+}
+export function SharedComputerLink({id,name}:{id:string;name:string}) {
+  const host=previewHost(id)
+  if(!host || host.members.length<2)return null
+  const system=previewSystemUrl(id,host)
+  return <Tooltip delayDuration={1000}><TooltipTrigger asChild>
+    <a className="dex-host" href={system} aria-label={'Shared computer for '+name}>
+      <span className="dex-host-faces">{host.members.filter(a=>a.id!==id).slice(0,3).map(a=><img key={a.id} src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'} alt=""/>)}</span><Network size={15}/>
+    </a>
+  </TooltipTrigger><TooltipContent>Shared computer</TooltipContent></Tooltip>
+}
+
 export function previewHost(id:string) {
   return previewHosts.find(h=>h.members.some(a=>a.id===id))
 }
@@ -155,7 +169,7 @@ function DeployedExample({ example, name, onRename }: {
 }) {
   const {id,gatewayId,agentId}=example
   const host=previewHost(id)!
-  const system='/systems?'+new URLSearchParams({system:host.id,agent:id,details:'1'})
+  const system=previewSystemUrl(id,host)
   const target=new URL('/new','https://'+gatewayId+'.example')
   target.searchParams.set('agent',agentId)
   const url = new URL('/agents', window.location.origin)
@@ -202,11 +216,7 @@ function DeployedExample({ example, name, onRename }: {
           <OpenClawMark outline /><span>Open</span>
         </button>
         <strong>{name}</strong>
-        {host.members.length>1&&<Tooltip delayDuration={1000}><TooltipTrigger asChild>
-          <a className="dex-host" href={system} aria-label={'Shared computer for '+name}>
-            <span className="dex-host-faces">{host.members.filter(a=>a.id!==id).slice(0,3).map(a=><img key={a.id} src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'} alt=""/>)}</span><Network size={15}/>
-          </a>
-        </TooltipTrigger><TooltipContent>Shared computer</TooltipContent></Tooltip>}
+        <SharedComputerLink id={id} name={name}/>
       </div>
       <div className="dex-meta">
         <AgentStatus state="ok" label="Online" />

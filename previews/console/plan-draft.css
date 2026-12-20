@@ -2637,10 +2637,17 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 .ab-modal.ab-edit form :is(input,button[role=combobox]):focus-visible {outline:1px solid var(--primary);border-color:var(--primary)}
 .ab-modal.ab-edit form .ab-line {margin-top:8px;justify-content:flex-end;gap:8px}
 .ab-modal.ab-edit form .ab-line button {height:40px;padding:0 18px}
-.dex-heading .dex-host {
+.oc-catalog-actions,.oc-gateway,.oc-gateway>a:first-child,.oc-connection {display:flex;align-items:center;gap:.5rem}
+.oc-heading:has(.oc-catalog-actions),.oc-settings .oc-heading {flex-wrap:wrap;gap:.5rem}
+.oc-heading .oc-gateway>a:first-child {font-size:.8rem;color:var(--muted-foreground)}
+.oc-heading .oc-gateway>a:first-child:hover {color:var(--foreground)}
+.oc-connection {justify-content:space-between;flex-wrap:wrap;padding:1rem;border-radius:1rem;background:var(--card);font-size:.85rem}
+.oc-connection p {color:var(--muted-foreground);font-size:.8rem}
+.dex-heading .dex-host,.oc-gateway .dex-host {
   margin-left:auto; flex:none; display:flex; align-items:center; border-radius:20px;
   color:var(--muted-foreground); background:var(--background);
 }
+.oc-gateway .dex-host {margin-left:0;background:var(--card)}
 .dex-host svg {margin:8px}
 .dex-host-faces {
   display:flex; overflow:hidden; max-width:0; opacity:0;

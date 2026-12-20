@@ -63,7 +63,7 @@ function ProfileBundledTools({ source }: { source?: ProfileValues['source'] }) {
 // (openclaw/openclaw ba32dcf, ui/src/components/solid/catalog-discovery.tsx and
 // ui/src/pages/plugins/catalog-results.tsx).
 function ProfileToolBrowser({ creator, view, workspace }: {
-  workspace?: { sharedGateway?:string; settings: () => void; bundled: Set<string> }
+  workspace?: { gateway?:React.ReactNode; warning?:React.ReactNode; offline?:boolean; sharedGateway?:string; settings: () => void; bundled: Set<string> }
   creator: { values: Pick<ProfileValues, 'customize' | 'source'>; customize: (settings: ProfileCustomization) => void }
   view: Exclude<ProfileAdvancedView, 'templates'>
 }) {
@@ -206,7 +206,7 @@ function ProfileToolBrowser({ creator, view, workspace }: {
             {item.summary && <p title={item.summary}>{item.summary}</p>}
           </div>
           {bundled ? <small className="oc-installed">Installed</small> : <Button type='button' size='sm' variant='secondary' className='profile-catalog-action' aria-pressed={added}
-            disabled={Boolean(adding) || (!added && tools.length >= 12)}
+            disabled={workspace?.offline || Boolean(adding) || (!added && tools.length >= 12)}
             aria-label={`${action} ${item.label}`}
             onClick={() => void toggle(item)}>
             {adding === item.ref ? 'Adding…' : added ? <><Check aria-hidden /> {workspace ? 'Installed' : 'Added'}</> : action}
@@ -218,12 +218,13 @@ function ProfileToolBrowser({ creator, view, workspace }: {
 
   return <div className='profile-catalog-main'>
       {workspace ? <header className="oc-heading"><div><h2>{title}</h2>
-        <p>{kind === 'plugin' ? (workspace.sharedGateway?'Plugins apply to every agent on '+workspace.sharedGateway+'.':'Add capabilities with plugins.') : 'Manage your agent skills.'} <a href={'https://docs.openclaw.ai/tools/' + title.toLowerCase()} target="_blank" rel="noreferrer">Learn more</a></p></div>
-        <button aria-label={title + ' settings'} onClick={workspace.settings}><Settings size={17} /></button>
+        <p>{kind === 'plugin' ? (workspace.sharedGateway?'Plugins apply to every agent on this computer.':'Add capabilities with plugins.') : 'Manage your agent skills.'} <a href={'https://docs.openclaw.ai/tools/' + title.toLowerCase()} target="_blank" rel="noreferrer">Learn more</a></p></div>
+        <div className="oc-catalog-actions">{kind === "plugin" && workspace.gateway}<button aria-label={title + ' settings'} onClick={workspace.settings}><Settings size={17} /></button></div>
       </header> : <DialogHeader>
         <DialogTitle>{showSelected ? 'Selected tools' : title}</DialogTitle>
         <DialogDescription>{showSelected ? 'Skills and plugins you’ve added to this draft.' : `Choose ClawHub ${title.toLowerCase()} for this agent.`}</DialogDescription>
       </DialogHeader>}
+      {workspace?.warning}
       {showSelected ? <div className='profile-catalog-scroll profile-selected-tools'>
         {tools.length ? <ProfileDraftTools tools={tools} onRemove={onRemove} disabled={Boolean(adding)} />
           : <p role='status' className='profile-catalog-status'>No tools added yet.</p>}

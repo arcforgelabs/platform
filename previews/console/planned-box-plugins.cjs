@@ -2,7 +2,7 @@ const { existsSync, readFileSync, readdirSync } = require('node:fs')
 const { join, dirname } = require('node:path')
 const root = join(dirname(process.env.ARCFORGE_PREVIEW_OPENCLAW ?? join(process.env.APPDATA, 'npm/node_modules/openclaw/openclaw.mjs')), 'dist/extensions')
 const managed = [
-  ['arcforgelabs-connector', 'Arc Forge Connector', 'Keeps this agent in sync with the platform console.'],
+  ['arcforgelabs-connector', 'Arc Forge', 'Connects this computer to the Arc Forge console.'],
   ['arcforgelabs-robo-local-browser', 'Linux Desktop Browser', 'Browser access on the managed Linux desktop.'],
   ['diagnostics-otel', 'Diagnostics OpenTelemetry', 'Reports box health and performance metrics.'],
   ['knowledge', 'Knowledge', 'Manages the agent’s memory and search.'],
