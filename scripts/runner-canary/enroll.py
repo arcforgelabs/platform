@@ -51,6 +51,15 @@ def enrollment_rules():
     return {ROLES[0]: write, ROLES[1]: read}
 
 
+def login_uuid(value):
+    """Compare UUIDs for collisions only. Always bind the original signed jti."""
+    require(isinstance(value, str))
+    # Keycloak 26.8 encodes a six-character session/token/grant context.
+    match = re.fullmatch(r"(?:[a-z0-9]{6}:)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", value)
+    require(match is not None and UUID(match[1]).int != 0)
+    return match[1]
+
+
 def check_login(user, end):
     require(set(user) == {"subject", "jti", "iat", "exp", "address"})
     require(type(user["iat"]) is int and type(user["exp"]) is int
@@ -73,7 +82,7 @@ def checked(plan, source):
     for role in ROLES:
         user = plan[role]
         check_login(user, plan["end"])
-        pins.extend([user["subject"], user["jti"]])
+        pins.extend([user["subject"], login_uuid(user["jti"])])
     require(len(set(pins)) == len(pins) and all(UUID(v).int and str(UUID(v)) == v for v in pins))
 
 

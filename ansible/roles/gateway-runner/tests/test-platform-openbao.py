@@ -264,7 +264,9 @@ class PlatformOpenbaoTests(unittest.TestCase):
                 self.assertEqual(po.main(args), 1)
                 run.assert_not_called()
                 run.return_value.returncode = 0
-                self.assertEqual(po.main(args), 0)
+                with mock.patch.object(po, "first_retired", return_value=True) as retired:
+                    self.assertEqual(po.main(args), 0)
+                    retired.assert_called_once_with(rs, digest)
         command = run.call_args.args[0]
         self.assertEqual(command[0], "/usr/bin/systemd-run")
         self.assertIn("--unit=platform-runner-first", command)
@@ -274,6 +276,27 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertIn("runner-first-source", run.call_args.kwargs["cwd"])
         self.assertEqual(run.call_args.kwargs["env"], dict(PATH="/usr/bin:/bin", LANG="C.UTF-8"))
         self.assertEqual(run.call_args.kwargs["pass_fds"], (12,))
+
+    def test_first_retirement_is_bound_and_complete(self):
+        rs = mock.Mock()
+        digest = "b"*64
+        receipt = dict(plan_sha256=digest, removed=list("abcdef"), uncertain=[])
+        with mock.patch.object(po.os.path, "lexists", return_value=False) as exists, mock.patch("time.sleep"):
+            rs.diagnostic_file.side_effect = [FileNotFoundError(), b"", json.dumps(receipt)]
+            self.assertTrue(po.first_retired(rs, digest))
+            rs.diagnostic_file.side_effect = None
+            for bad in (dict(plan_sha256="a"*64), dict(uncertain=["x"]), dict(removed=list("abcdee")),
+                        dict(removed=list("abcde")), dict(removed="abcdef")):
+                rs.diagnostic_file.return_value = json.dumps(receipt | bad)
+                self.assertFalse(po.first_retired(rs, digest))
+            rs.diagnostic_file.side_effect = ValueError("custody")
+            self.assertFalse(po.first_retired(rs, digest))
+            with mock.patch("time.monotonic", side_effect=[0, 421]):
+                self.assertFalse(po.first_retired(rs, digest))
+            rs.diagnostic_file.side_effect = None
+            rs.diagnostic_file.return_value = json.dumps(receipt)
+            exists.return_value = True
+            self.assertFalse(po.first_retired(rs, digest))
 
     def test_exact_attended_enrollment_only(self):
         with self.assertRaises(SystemExit):

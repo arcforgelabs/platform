@@ -635,7 +635,10 @@ Check all of the following before opening the recovery kit.
   dispatch, environment and identity as described above. Do not approve
   any other job. Use an independent read of the Staff signing keys, signed
   subject, group, client, audience, JWT ID, issuance, expiry and workstation
-  address. No bearer token or email address belongs in the plan.
+  address. Keep the exact signed JWT ID, including Keycloak's optional
+  six-character context and colon. Only the collision check compares
+  UUID suffixes. Never strip the prefix from the plan or role binding.
+  No bearer token or email address belongs in the plan.
 * Bind the source, service release digest, Deploy, pilot grant, cluster,
   node 1, window, run, Staff login fields and digests of both evidence
   records. Use canonical sorted compact JSON. The workstation must
@@ -676,7 +679,9 @@ credential lasting seven minutes. It can inspect and remove only this
 installation's temporary ACLs, JWT roles and dedicated Staff mount. It
 has no rights on the two final policies, secret data or shared auth mount
 configuration. It starts removal ten seconds after the window and removes
-its own policy last. Require the private retirement receipt and reconcile
+its own policy last. Keep the gateway session open after self-revocation.
+Start independent revocation verification immediately while the dispatcher
+waits for the matching six removals. Require the private retirement receipt and reconcile
 the audit independently. Check `cleanup-uncertain` or `reconcile` on any
 failure. Check the exact affected names even when no receipt exists. An
 interrupted handoff can leave an unused cleanup ACL. An expired credential
