@@ -2635,8 +2635,16 @@ for row in plan["resource_changes"]:
     elif address.startswith("keycloak_openid_client_default_scopes."):
         if after["default_scopes"] != ["basic"]:
             sys.exit("unexpected runner default scopes")
-    elif after["optional_scopes"] != []:
-        sys.exit("unexpected runner optional scopes")
+    else:
+        # Keycloak 5.10.0 can plan a literal [] as null. Verify the literal
+        # in the same saved plan and refuse unknown or omitted results.
+        resources = plan.get("configuration", {}).get("root_module", {}).get("resources", [])
+        scopes = [r["expressions"].get("optional_scopes") for r in resources
+                  if r["address"] == address.removesuffix("[0]")]
+        if (scopes != [{"constant_value": []}]
+                or after.get("optional_scopes", "missing") not in (None, [])
+                or change.get("after_unknown", {}).get("optional_scopes", False) not in (False, [])):
+            sys.exit("unexpected runner optional scopes")
 if len(expected) != 3 or seen != expected or len(actions) != 1:
     sys.exit("expected the complete runner client and its two scope assignments")
 print(actions.pop())
