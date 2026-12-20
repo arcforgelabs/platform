@@ -295,6 +295,8 @@ class NativePolicy(unittest.TestCase):
         for tool, argv in (("platform-order-setup", ["sure-state-bucket", SHA]),
                            ("platform-order-setup", ["clawrouter-staging-state-bucket", SHA]),
                            ("platform-openbao", ["runner-first-approval", SHA, "a"*64]),
+                           ("platform-stack-setup", ["keys", "clawrouter-staging", SHA]),
+                           ("platform-stack-setup", ["revoke-staging", "clawrouter-staging", SHA]),
                            ("platform-stack-setup", ["keys", "sure-host", SHA])):
             with self.subTest(tool=tool):
                 rows, floor = self.model(split=True)

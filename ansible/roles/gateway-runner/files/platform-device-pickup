@@ -122,7 +122,11 @@ def _terminal(RS, argv, *, first):
                 if os.tcgetpgrp(terminal.fileno()) != os.getpgrp():
                     raise ValueError("Sure approval lost its foreground terminal")
                 operation = "mint the Sure stack keys"
-                if argv[0] == "sure-state-bucket":
+                if argv[:2] == ["keys", "clawrouter-staging"]:
+                    operation = "mint one-day ClawRouter staging setup tokens"
+                elif argv[0] == "revoke-staging":
+                    operation = "revoke both ClawRouter staging setup tokens"
+                elif argv[0] == "sure-state-bucket":
                     operation = ("mint the temporary token to create the Sure state bucket" if action == "mint"
                                  else "revoke the temporary Sure bucket token")
                 elif argv[0] == "clawrouter-staging-state-bucket":

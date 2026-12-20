@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """First set-up of one named OpenTofu stack: its state key and its two key files. Root only.
 
+    platform-stack-setup revoke-staging clawrouter-staging <full main SHA>
     platform-stack-setup state-key|keys <stack> <full main SHA>
     platform-stack-setup retire-read-key|retire-read-key-resend retire <full main SHA>
 
@@ -72,7 +73,8 @@ TOOLS = tools_root(__file__)
 PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 MINT = f"{TOOLS}/sbin/mint-token"
 RETIRE_MODES = ("retire-read-key", "retire-read-key-resend")
-MODES = ("state-key", "keys", *RETIRE_MODES)
+STAGE = "clawrouter-staging"
+MODES = ("state-key", "keys", "revoke-staging", *RETIRE_MODES)
 SHA = re.compile(r"[0-9a-f]{40}")
 SECRETS = Path("/etc/arcforge/secrets/platform")
 JOB = SECRETS / "stack-setup-job"
@@ -113,6 +115,13 @@ STACKS = {
         "apply": ("Cloudflare Tunnel Write", "Access: Apps and Policies Write",
                   "Access: Organizations, Identity Providers, and Groups Read"),
         "zone": ("arcforge.au", {"plan": ("DNS Read",), "apply": ("DNS Write",)}),
+    },
+    # #2377. Account-level creation rights, temporary and attended only.
+    STAGE: {
+        "plan": ("Workers Scripts Read", "Workers KV Storage Read", "Queues Read"),
+        "apply": ("Workers Scripts Write", "Workers KV Storage Write", "Queues Write"),
+        "zone": ("arcforge.au", {"plan": ("Workers Routes Read",), "apply": ("Workers Routes Write",)}),
+        "ttl": "1d",
     },
     "sure-host": {
         "plan": ("Cloudflare Tunnel Read", "Access: Apps and Policies Read",
@@ -331,6 +340,8 @@ def keys(stack, *, delivery=None):
     table, done, steps = STACKS[stack], [], []
     upload = SECRETS / "plan" / f"{stack}-upload.env"
     targets = {kind: SECRETS / kind / f"{stack}.env" for kind in ("plan", "apply")}
+    if stack == STAGE and (delivery is None or any(os.path.lexists(t) for t in targets.values())):
+        raise Refused("staging needs an attended mint and no existing files; revoke before retrying")
     if "upload" in table:
         # The upload key goes into both files, so the two are made together:
         # both whole, or neither there. Anything between is a stopped run.
@@ -435,6 +446,17 @@ def add_upload(upload, targets):
 def run(mode, stack, dest, *, delivery=None):
     if mode in RETIRE_MODES:
         retire_read_key(resend=mode == "retire-read-key-resend")
+    elif mode == "revoke-staging":
+        if stack != STAGE or delivery is None:
+            raise Refused("staging revocation needs the operator terminal")
+        steps = [["revoke", f"platform-{STAGE}-{kind}", "--only-ip", GATEWAY_IP, "--missing-ok",
+                  "--env-file", str(SECRETS / kind / f"{STAGE}.env")] for kind in ("apply", "plan")]
+        batch = Batch(steps, delivery=delivery)
+        try:
+            for step in steps:
+                batch.step(step)
+        finally:
+            batch.close()
     elif mode == "state-key":
         sys.stdout.buffer.write(state_key(stack, dest))
         sys.stdout.buffer.flush()
@@ -448,6 +470,10 @@ def main(argv):
             or (argv[1] != "retire" if argv[0] in RETIRE_MODES else argv[1] not in STACKS)):
         raise SystemExit(__doc__)
     mode, stack, commit = argv
+    if mode == "revoke-staging" and stack != STAGE:
+        raise SystemExit(__doc__)
+    if stack == STAGE and os.environ.get("SUDO_USER") != "samuel":
+        raise Refused("staging setup needs the designated operator")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
@@ -459,22 +485,25 @@ def main(argv):
     RS.host_lock("stack-setup")
     if mode in RETIRE_MODES:
         RS.host_lock("retire")
+    if stack == STAGE:
+        RS.host_lock(STAGE)
     RS.host_lock(RS.ROLE_LOCK, shared=True)
     with open(RS.CONFIG) as stream:
         repo = json.load(stream)["repo"]
-    if mode in RETIRE_MODES and repo != "arcforgelabs/platform":
+    if (mode in RETIRE_MODES or stack == STAGE) and repo != "arcforgelabs/platform":
         raise Refused("unexpected retirement key source repository")
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    sha = RS.resolve(tt.github, repo, token, commit, trains=False) if mode in RETIRE_MODES else RS.resolve(tt.github, repo, token, commit)
+    sha = RS.resolve(tt.github, repo, token, commit, trains=False) if mode in RETIRE_MODES or stack == STAGE else RS.resolve(tt.github, repo, token, commit)
     delivery = None
-    if (mode, stack, os.environ.get("SUDO_USER")) == ("keys", "sure-host", "samuel"):
+    if ((mode, stack, os.environ.get("SUDO_USER")) == ("keys", "sure-host", "samuel")
+            or (stack == STAGE and mode in ("keys", "revoke-staging"))):
         pickup = RS.load("sure_pickup", RS.LIBEXEC + "/platform-device-pickup")
         delivery = pickup.sure_terminal(RS, argv)
     with tempfile.TemporaryDirectory(prefix="platform-stack-setup-", dir="/run") as dest:
         RS.installed_source().checkout(sha, dest)
         print(f"platform-stack-setup: {mode} of tofu/{stack} from main at {sha}", file=sys.stderr, flush=True)
-        if mode in RETIRE_MODES:
+        if mode in RETIRE_MODES or stack == STAGE:
             selected = Path(dest) / "ansible/roles/gateway-runner/files/platform-stack-setup"
             if selected.read_bytes() != Path(__file__).resolve().read_bytes():
                 raise Refused("installed retirement key owner differs from selected source")
