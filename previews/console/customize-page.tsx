@@ -205,7 +205,7 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     <SharedComputerLink id={agent} name={previewAgentChoices().find(a=>a.id===agent)!.name}/>
   </div>
   const warning=offline && <div className="oc-connection">
-    <ConnectorHelp key={health} agent={agent}/>
+    <div><ConnectorHelp key={health} agent={agent}/><p role="status">Showing last known settings. Controls are unavailable until sync resumes.</p></div>
     <a className="text-xs" href={previewSystemUrl(agent,host)}>Device details</a>
   </div>
   const inventory=host && ['browser','device-pair','file-transfer',...(sampleGatewayPlugins[host.gatewayId] ?? [])]
@@ -219,6 +219,12 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     id:tool.ref,
     label:tool.label, icon:tool.icon, description:tool.summary, ref:tool.ref, kind:tool.kind, tool,
   })), ...bundled]
+  function pluginStatus(id:string) {
+    if (id===connectorId && health==='disabled')return 'Disabled'
+    if (host && ['file-transfer','canvas','ollama'].includes(id))return 'Disabled'
+    if (host && ['deep-research','elevenlabs','github-copilot','azure-speech'].includes(id))return 'Needs setup'
+    return 'Enabled'
+  }
   const selected = installed.find(p => p.ref === detail)
   function icon(item: typeof installed[number]) {
     return item.icon ? <img src={item.icon} alt="" loading="lazy" /> : item.kind === 'skill' ? <Sparkles /> : <OpenClawMark />
@@ -232,15 +238,17 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
   }
   return <div className="oc-workspace" data-compact={collapsed} data-peek={peeking}>
     <aside id="customize-sidebar" onPointerEnter={holdSidebar} onPointerLeave={hidePreview}>
-      <header><strong>Customize</strong>{selector}<button className="oc-fold" aria-label={collapsed ? 'Pin Customize sidebar' : 'Collapse Customize sidebar'} title={collapsed ? 'Pin sidebar' : 'Collapse sidebar'}
+      <header>{settings && <button className="oc-fold" aria-label="Back to Customize" onClick={()=>setSettings(false)}><ArrowLeft size={16}/></button>}<strong>{settings?'Settings':'Customize'}</strong>{selector}<button className="oc-fold" aria-label={collapsed ? 'Pin Customize sidebar' : 'Collapse Customize sidebar'} title={collapsed ? 'Pin sidebar' : 'Collapse sidebar'}
         onClick={() => { if (collapsed) pinSidebar(); else setCollapsed(true) }}><CatalogPanel size={15}/></button></header>
       <nav aria-label="Customize">
         {customizeSections.map(([id,label,Icon]) => <button key={id} title={label} aria-label={label} aria-pressed={section === id} onClick={() => {
-          setSettings(false);setSection(id)
+          if(settings && (id==="plugin" || id==="skill"))showSettings()
+          else setSettings(false)
+          setSection(id)
         }}><Icon /><span>{label}</span></button>)}
       </nav>
-      <h3>Installed</h3>
-      <div className="oc-installed-list">
+      <h3>{offline ? "Last known installations" : "Installed"}</h3>
+      <div className="oc-installed-list" inert={offline}>
         {installed.map(item => <button key={item.kind+item.ref} title={item.label} onClick={() => {
           setSection(item.kind === 'skill' ? 'skill' : 'plugin');showSettings(item.ref)
         }}>{icon(item)}<span>{item.label}</span></button>)}
@@ -248,11 +256,15 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     </aside>
     <div className="oc-content" key={section + String(settings)}>
       {settings ? <section className="oc-settings">
-        <button onClick={() => setSettings(false)}><ArrowLeft size={15}/> {section === 'plugin' ? 'Plugins' : 'Skills'}</button>
-        <header className="oc-heading"><h2>{section === 'plugin' ? 'Plugin' : 'Skill'} settings</h2>{section==='plugin' && gateway}</header>
-        <p>Local preview. {shared && section==='plugin'?'Changes apply to both agents on this computer.':'Changes stay in this browser.'}</p>
+        <header className="oc-heading">
+          <div><h2>{section==='plugin'?'Plugins':'Skills'}</h2>
+            <p>{section==='plugin'?'Manage plugin settings and access.':'Manage skill settings and access.'}</p>
+          </div>
+          <div className="oc-catalog-actions">{section==='plugin' && gateway}{collapsed && <button aria-label="Back to Customize" onClick={()=>setSettings(false)}><ArrowLeft size={16}/></button>}</div>
+        </header>
         {warning}
-        <div className="profile-catalog-chips">{['Installed','Advanced'].map((label,i) =>
+        <div className="oc-settings-controls" inert={offline}>
+        <div className="oc-setting-tabs" role="group" aria-label="Settings views">{['Installed','Advanced'].map((label,i) =>
           <button key={label} aria-pressed={advanced === !!i} onClick={() => {setAdvanced(!!i);setDetail('')}}>{label}</button>)}</div>
         {advanced ? <label className="profile-sandbox-option">Allow all tools in the sandbox
           <input type="checkbox" disabled={offline} checked={values.sandboxAll} onChange={e => customize({...values,sandboxAll:e.target.checked})} /></label>
@@ -271,10 +283,12 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
               <Button variant="outline" onClick={()=>setConfirmRemove(true)}>Uninstall</Button></div>
           </> : selected.tool ? <Button disabled={offline} variant="outline" onClick={() => remove(selected.tool!)}>Remove</Button> : <small>Included with this computer</small>}
         </div> : <>
-          <label className="template-browser-search"><Search/><input type="search" placeholder="Search installed" value={search} onChange={e => setSearch(e.target.value)} /></label>
+          <label className="template-browser-search"><Search/><input type="search" placeholder={section==="plugin"?"Search installed plugins":"Search installed skills"} value={search} onChange={e => setSearch(e.target.value)} /></label>
           <div className="oc-settings-list">{installed.filter(item => item.kind === section && item.label.toLowerCase().includes(search.toLowerCase())).map(item =>
-            <button key={item.ref} onClick={() => setDetail(item.ref)}>{icon(item)}<span>{item.label}<small>{item.description}</small></span><ChevronRight /></button>)}</div>
+            <button key={item.ref} onClick={() => setDetail(item.ref)}>{icon(item)}<span>{item.label}<small>{item.description}</small></span>
+              {section==='plugin' && <em data-status={pluginStatus(item.id)}>{pluginStatus(item.id)}</em>}<ChevronRight /></button>)}</div>
         </>}
+        </div>
       </section> : section === 'templates' ? <OpenClawSetupMock embedded scenario={null} /> :
       section === 'workshop' ? <SkillWorkshop agent={agent} /> :
       <ProfileToolBrowser view={section} creator={{values:{customize:values},customize}}

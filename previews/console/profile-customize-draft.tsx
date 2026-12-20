@@ -234,7 +234,7 @@ function ProfileToolBrowser({ creator, view, workspace }: {
           <input type='checkbox' role='switch' checked={settings.sandboxAll}
             onChange={(event) => creator.customize({ ...settings, sandboxAll: event.currentTarget.checked })} />
         </label>
-      </div> : <>
+      </div> : <div className="oc-catalog-controls" inert={workspace?.offline}>
       <label className='template-browser-search profile-catalog-search'>
         <Search aria-hidden />
         <input type='search' value={query} maxLength={100} data-tool-search
@@ -265,7 +265,7 @@ function ProfileToolBrowser({ creator, view, workspace }: {
         {!addedOnly && !overview && page?.nextCursor && <Button type='button' variant='outline' size='sm' disabled={more}
           onClick={() => void loadMore()}>{more ? 'Loading…' : moreError ? 'Retry loading more' : 'Load more'}</Button>}
       </div>
-      </>}
+      </div>}
       {!workspace && <DialogFooter><DialogClose asChild><Button type='button'>Done</Button></DialogClose></DialogFooter>}
   </div>
 }
