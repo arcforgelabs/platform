@@ -14,7 +14,7 @@ window.AF_SYS = {
     { id: 'ha', t: 'Haven and customer gateways', d: 'Haven and the customer gateways are the machines that run stock OpenClaw agents, one machine per customer.', p: ['linode', 'openclaw'], src: ['vps', 'plt'] },
     { id: 'mo', t: 'Monitoring', d: 'Monitoring is the machine and services that watch health, ship logs and raise alerts.', p: ['linode', 'prometheus'], src: ['net', 'siem'] },
     { id: 'pl', t: 'Platform repository', d: 'The platform repository is arcforgelabs/platform, where a merged change is the deploy, plus the secret stores it draws on.', p: ['github'], src: ['plt'] },
-    { id: 'bi', t: 'Support and billing', d: 'Support and billing is the back office that takes requests, payments and records.', p: ['clickup', 'stripe', 'xero'], src: ['sup'] }
+    { id: 'bi', t: 'Support and billing', d: 'Support and billing is the back office that takes requests, payments and records.', p: ['stripe', 'xero'], src: ['sup'] }
   ],
   parts: [
     { id: 'gw.edge', sys: 'gw', t: 'Edge, tunnels and sign-in gates', d: 'The edge answers on Arc Forge domain names and passes traffic through Cloudflare tunnels and Access sign-in gates.', p: ['cloudflare'], st: 'live', src: ['net'] },
@@ -46,7 +46,7 @@ window.AF_SYS = {
     { id: 'pl.idroot', sys: 'pl', t: 'Root of staff identity', d: 'identity@arcforge.au is the Tier 0 account: the only Google Super admin and Cloud organisation admin, and the owner of the separate Vultr account for the staff Keycloak. It signs in with 3 YubiKeys only.', p: ['workspace', 'googlecloud', 'yubico', 'vultr'], st: 'live', src: ['ws', 'stfkc'] },
     { id: 'pl.net', sys: 'pl', t: 'Admin network', d: 'One Tailscale tailnet joins the machines and admin devices; its policy is the tofu/tailscale stack and changes only by pull request. Tailscale SSH is off on every host (Tailworm). In the target it is the only mesh. Tailnet lock is not on yet. It turns on in the target, because the control plane becomes a trust anchor, and Headscale stays the way out.', p: ['tailscale'], st: 'live', src: ['net', 'q25', 'g3', 'tw'] },
     { id: 'pl.checks', sys: 'pl', t: 'Supply chain checks', d: 'Trivy, cosign, Syft and Dependency-Track are planned to scan images, sign them and list their parts; Renovate is the candidate, not decided, for update pull requests on version pins Dependabot cannot read.', p: ['renovate', 'trivy', 'cosign', 'syft', 'dtrack'], st: 'planned', only: 'target', src: ['scm', 'sna'] },
-    { id: 'bi.support', sys: 'bi', t: 'Support requests', d: 'Support requests arrive as ClickUp Requests today; Chatwoot is planned as the front end.', p: ['clickup'], st: 'live', src: ['support'] },
+    { id: 'bi.support', sys: 'bi', t: 'Support requests', d: 'Customer support requests are handled separately from internal GitHub work. Chatwoot synchronisation is planned in #2278.', p: [], st: 'live', src: ['support'] },
     { id: 'bi.pay', sys: 'bi', t: 'Payments', d: 'Stripe takes customer payments, with no live webhook.', p: ['stripe'], st: 'live', src: ['sup', 'rig'] },
     { id: 'bi.books', sys: 'bi', t: 'Accounts', d: 'Xero keeps the books and is marked critical in the supplier register.', p: ['xero'], st: 'live', src: ['sup'] },
     { id: 'bi.office', sys: 'bi', t: 'Mail and contacts', d: 'Google Workspace runs mail and HubSpot holds contact records.', p: ['workspace', 'hubspot'], st: 'live', src: ['sup'] },
@@ -85,10 +85,10 @@ window.AF_SYS = {
     { id: 'f.healthalert', part: 'mo.health', t: 'Raise a health alert', d: 'Alertmanager with Prometheus raises an alert when a health rule fails.', p: ['prometheus'], st: 'live', src: ['net'] },
     { id: 'f.detect', part: 'mo.detect', t: 'Detect a threat and raise an alert', d: 'Wazuh is planned to detect threats and raise security alerts, sending them on to Grafana Cloud.', p: ['wazuh'], st: 'planned', only: 'target', src: ['siem'] },
     { id: 'f.search', part: 'mo.store', t: 'Search and view logs', d: 'Grafana Cloud is where a security event is searched and viewed. If the logs are not arriving, security detection and incident evidence have a hole, because that search is empty.', p: ['grafanacloud', 'grafana'], st: 'testing', q: 'Are the logs arriving? If they are not, security detection and incident evidence have a hole.', src: ['siem', 'rig', 'q25'] },
-    { id: 'f.respond', part: 'mo.detect', t: 'Respond to a security alert', d: 'Ark (security) owns the final output of each Wazuh alert for now. Alerts go automatically into workboards. ClickUp is the board now. OpenClaw workboards and sessions are the target, and that piece is planned, not live. Agents work the item up to a human gate.', p: ['clickup', 'openclaw'], st: 'planned', only: 'target', src: ['alertown', 'q25', 'siem'] },
-    { id: 'f.ticket', part: 'bi.support', t: 'Open a support ticket', d: 'A customer\u2019s support request is opened as a ClickUp Request.', p: ['clickup'], st: 'live', src: ['support'] },
-    { id: 'f.triage', part: 'bi.support', t: 'Handle the support request', d: 'The request is worked and closed.', p: ['clickup'], st: 'live', q: 'Who triages requests, and in what time, is not recorded.', src: ['support'] },
-    { id: 'f.frontdesk', part: 'bi.support', t: 'Customer support inbox', d: 'Chatwoot is planned as the customer-facing support front end. It is not hosted yet, and it is not a first build.', p: ['chatwoot'], st: 'planned', only: 'target', q: 'Genuine gap: how Chatwoot will be hosted is not chosen. Samuel, 25 October 2026: build it when the platform upgrade is stable. ClickUp is enough until then.', gap: true, src: ['support', 'q25'] },
+    { id: 'f.respond', part: 'mo.detect', t: 'Respond to a security alert', d: 'Ark (security) owns the final output of each Wazuh alert for now. OpenClaw workboards are planned. Agents work the item up to a human gate.', p: ['openclaw'], st: 'planned', only: 'target', src: ['alertown', 'q25', 'siem'] },
+    { id: 'f.ticket', part: 'bi.support', t: 'Open a support ticket', d: 'A customer opens a support ticket.', p: [], st: 'live', src: ['support'] },
+    { id: 'f.triage', part: 'bi.support', t: 'Handle the support request', d: 'The request is worked and closed.', p: [], st: 'live', q: 'Who triages requests, and in what time, is not recorded.', src: ['support'] },
+    { id: 'f.frontdesk', part: 'bi.support', t: 'Customer support inbox', d: 'Chatwoot is planned as the customer-facing support front end. It is not hosted yet, and it is not a first build.', p: ['chatwoot'], st: 'planned', only: 'target', q: 'Genuine gap: how Chatwoot will be hosted is not chosen. Samuel, 25 October 2026: build it when the platform upgrade is stable.', gap: true, src: ['support', 'q25'] },
     { id: 'f.bill', part: 'bi.pay', t: 'Bill a customer', d: 'Stripe takes the customer\u2019s payment.', p: ['stripe'], st: 'live', src: ['sup'] },
     { id: 'f.record', part: 'bi.books', t: 'Record the payment in the books', d: 'Xero keeps the books.', p: ['xero'], st: 'live', q: 'How a Stripe payment reaches Xero is not recorded.', src: ['sup'] },
     { id: 'f.backup', part: 'ha.backup', t: 'Back up the agent', d: 'Each gateway sends stock OpenClaw backup archives to Cloudflare R2.', p: ['openclaw', 'cloudflare'], st: 'live', src: ['rig'] }
@@ -135,7 +135,7 @@ window.AF_SYS = {
     { a: 'ha.host', b: 'f.scrape', l: 'health metrics' },
     { a: 'f.backup', b: 'ha.host', l: 'archives to R2', rev: true },
     { a: 'f.ticket', b: 'f.triage', l: 'request' },
-    { a: 'f.frontdesk', b: 'f.ticket', l: 'conversation', q: 'How Chatwoot hands requests to ClickUp is not discussed.' },
+    { a: 'f.frontdesk', b: 'f.ticket', l: 'conversation', q: 'Platform issue #2278 tracks two-way ticket updates.' },
     { a: 'f.bill', b: 'f.record', l: 'payment', q: 'The link from Stripe to Xero is not recorded.' },
     { a: 'mo.recover', b: 'ha.host', l: 'recovery access' },
     { a: 'pl.net', b: 'ha.host', l: 'admin access' }
@@ -147,16 +147,16 @@ window.AF_SYS = {
       steps: ['f.merge', 'f.plan', 'f.machine', 'f.tunnel', 'f.bucket', 'f.joinkey', 'f.install', 'f.pull', 'f.place'] },
     { id: 'rotate', t: 'Rotate a secret', d: 'A secret is rotated by overlap: mint the new one, install it, prove it, then revoke the old one at its issuer.',
       steps: ['f.mint', 'f.store', 'f.pull', 'f.place', { t: 'Prove the new key works', p: [], q: 'How each class is proved is written per class in Ark\u2019s design, not as one step.' }, 'f.revoke'] },
-    { id: 'alert', t: 'Security alert to response', d: 'Logs and events leave each host. Wazuh is planned to detect and alert. Ark (security) owns the final output for now. Alerts go automatically into workboards: ClickUp now, and OpenClaw workboards and sessions in the target, which is planned, not live. Agents work the item up to a human gate.',
+    { id: 'alert', t: 'Security alert to response', d: 'Logs and events leave each host. Wazuh is planned to detect and alert. Ark (security) owns the final output for now. OpenClaw workboards are planned. Agents work the item up to a human gate.',
       steps: ['f.ship', 'f.detect', 'f.search', 'f.respond'] },
     { id: 'pins', t: 'Update a version pin', d: 'A pinned version that Dependabot cannot read falls behind; today someone has to notice and bump it by hand, and Renovate is the candidate, not decided, to propose the update.',
       steps: [{ t: 'A version pin falls behind', p: [], q: 'Nothing notices today: versions in Ansible files, install scripts and curl downloads are bumped by hand.' }, 'f.pinbump', { t: 'Review and merge the update', p: ['github'], q: 'Who reviews these update pull requests is not recorded yet.' }] },
-    { id: 'support', t: 'Customer support request', d: 'A customer asks for help and the request is opened and worked in ClickUp Requests.',
+    { id: 'support', t: 'Customer support request', d: 'A customer opens a support ticket. Staff review and resolve it.',
       steps: ['f.frontdesk', 'f.ticket', 'f.triage'] }
   ],
   /* edge bundling groups for the vendor map */
   trust: [
-    { id: 'internet', t: 'Public internet', d: 'The public internet is where customers and outside services sit, outside every Arc Forge control.', p: ['telegram', 'xai', 'anthropic', 'openai', 'gemini', 'replit', 'stripe', 'xero', 'hubspot', 'clickup', 'workspace', 'github', 'meta', 'chatwoot', 'sentry', 'grafanacloud', 'ventraip', 'telstra', 'bizcover', 'grokbot', 'claudeapp', 'chatgpt', 'cursor', 'supabase', 'clerk', 'stytch', 'googlecloud'] },
+    { id: 'internet', t: 'Public internet', d: 'The public internet is where customers and outside services sit, outside every Arc Forge control.', p: ['telegram', 'xai', 'anthropic', 'openai', 'gemini', 'replit', 'stripe', 'xero', 'hubspot', 'workspace', 'github', 'meta', 'chatwoot', 'sentry', 'grafanacloud', 'ventraip', 'telstra', 'bizcover', 'grokbot', 'claudeapp', 'chatgpt', 'cursor', 'supabase', 'clerk', 'stytch', 'googlecloud'] },
     { id: 'edge', t: 'Cloudflare edge', d: 'The Cloudflare edge is the front door: domain names, Access sign-in gates and tunnels, before anything reaches a machine.', p: ['cloudflare', 'keycloak'] },
     { id: 'tailnet', t: 'Tailnet', d: 'The tailnet is the private admin network. In the target, Tailscale is the only mesh, with tailnet lock and Headscale as the way out. wg-customers is live today and is not in the target.', p: ['tailscale', 'wireguard', 'rustdesk', 'wazuh', 'prometheus', 'grafana'] },
     { id: 'host', t: 'Host', d: 'The host is one machine and what runs on it.', p: ['linode', 'vultr', 'azure', 'ubuntu', 'linux', 'windows', 'openclaw', 'docker', 'caddy', 'litellm', 'clawrouter', 'postgresql', 'alloy', 'loki', 'ansible', 'opentofu', 'ollama', 'kubernetes', 'flux', 'helm', 'cilium', 'envoy', 'certmanager', 'macos', 'restic'] },
@@ -166,6 +166,6 @@ window.AF_SYS = {
     { id: 'secrets', t: 'Secrets', d: 'Secrets are passwords, keys and sign-in identities.', k: 's' },
     { id: 'logs', t: 'Logs and telemetry', d: 'Logs and telemetry are records of what happened on a machine or app.', k: 'l' },
     { id: 'customer', t: 'Customer data', d: 'Customer data is conversations, files, account and billing records about a customer.', k: 'c' },
-    { id: 'money', t: 'Money and billing', d: 'Money and billing is payments, invoices and the books.', p: ['stripe', 'xero', 'bizcover', 'ventraip', 'telstra', 'linode', 'vultr', 'workspace', 'clickup'], note: 'Products here are where Arc Forge pays or is paid, from the supplier register.' }
+    { id: 'money', t: 'Money and billing', d: 'Money and billing is payments, invoices and the books.', p: ['stripe', 'xero', 'bizcover', 'ventraip', 'telstra', 'linode', 'vultr', 'workspace'], note: 'Products here are where Arc Forge pays or is paid, from the supplier register.' }
   ]
 };

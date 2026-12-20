@@ -25,7 +25,7 @@
     { id: 'openai', a: 158, k: 'tools', st: 'live', plan: 'ChatGPT plan A$140.91 plus about A$17 of API top-ups', src: ['sup'], guess: true },
     { id: 'bitwarden', a: 105.52, k: 'platform', st: 'live', plan: 'September invoice; August was A$47.45, reason not found', src: ['sam', 'ark11'] },
     { id: 'github', a: 60, k: 'platform', st: 'live', plan: 'Enterprise, 2 of 50 seats, kept at renewal', src: ['sup', 'p.github'], guess: true },
-    { id: 'clickup', a: 61, k: 'business', st: 'live', plan: 'Plan not recorded', src: ['sup'] },
+    { id: 'clickup', a: 61, k: 'business', st: 'unverified', plan: 'Retired from use. September invoice only. Final billing unverified.', src: ['sup'] },
     { id: 'workspace', a: 59.41, k: 'platform', st: 'live', plan: 'Google Workspace; seat count unconfirmed', src: ['vps', 'ws', 'p.workspace'] },
     { id: 'telstra', a: 50, k: 'business', st: 'live', plan: 'Phone and internet', src: ['sup'], guess: true },
     { id: 'xero', a: 35, k: 'business', st: 'live', plan: 'Accounting', src: ['sup'], guess: true },
@@ -42,7 +42,7 @@
   ];
   var KIND = { platform: 'Keeps the platform running', tools: 'Subscriptions people use', business: 'Runs the company' };
   function sum(list) { return list.reduce(function (s, c) { return s + c.a; }, 0); }
-  var liveCost = COST.filter(function (c) { return c.st === 'live'; });
+  var liveCost = COST.filter(function (c) { return c.st === 'live' || c.st === 'unverified'; });
   var planCost = COST.filter(function (c) { return c.st === 'plan'; });
   var costBy = {}; COST.forEach(function (c) { costBy[c.id] = c; });
   var NM = { bitwarden: 'Bitwarden', anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini', azure: 'Azure', workspace: 'Google Workspace', xai: 'xAI (Grok)' };
@@ -50,6 +50,10 @@
 
   COST.forEach(function (c) {
     var v = by[c.id];
+    if (c.st === 'unverified') {
+      EX['m.' + c.id] = { t: v.n + ' cost', l: 'Historical estimate', d: c.plan, x: ['The estimate retains ' + money(c.a) + ' until final billing is confirmed.'] };
+      return;
+    }
     var x = [
       'What we pay: ' + money(c.a, ' a month') + (c.st === 'plan' ? ' once it is live (approved, not billed yet)' : '') + '.',
       'Plan: ' + c.plan + '.',
@@ -62,18 +66,18 @@
     x.push('Sources: ' + c.src.map(src).join('; ') + '.');
     EX['m.' + c.id] = { t: v.n + ' cost', l: 'Money · ' + (c.st === 'live' ? 'billed now' : 'approved, not billed yet'), d: v.d, x: x };
   });
-  EX['m.total'] = { t: 'What we pay now', l: 'Money', d: 'The live monthly total is every subscription and host bill in the supplier register, added up.', x: [
-    'Live total: ' + money(sum(liveCost), ' a month') + ' across ' + liveCost.length + ' vendors.',
+  EX['m.total'] = { t: 'Monthly estimate', l: 'Money', d: 'The estimate retains the historical A$61 ClickUp charge until billing is confirmed.', x: [
+    'Estimated total: ' + money(sum(liveCost), ' a month') + ' across ' + liveCost.length + ' vendors.',
     'Approved and not yet billed: ' + money(sum(planCost), ' a month') + ' more, for Grafana Cloud Pro, Wazuh, Keycloak and OpenBao.',
     'Keeps the platform running: ' + money(sum(liveCost.filter(function (c) { return c.k === 'platform'; })), ' a month') + '.',
     'Subscriptions people use (Claude, Grok, ChatGPT, Replit): ' + money(sum(liveCost.filter(function (c) { return c.k === 'tools'; })), ' a month') + '. These do not grow with customers.',
-    'Runs the company (ClickUp, Xero, Telstra, BizCover, Stripe fees): ' + money(sum(liveCost.filter(function (c) { return c.k === 'business'; })), ' a month') + '.',
+    'Runs the company (Xero, Telstra, BizCover, Stripe fees): ' + money(sum(liveCost.filter(function (c) { return c.k === 'business'; })), ' a month') + '.',
     'Model calls for customers are not in this total: today each agent uses the plan it was given, and a per-customer model bill is not recorded.',
     'Sources: ' + src('sup') + '; ' + src('vps') + '.'
   ] };
   EX['m.kind.platform'] = { t: KIND.platform, l: 'Kind of cost', d: 'Platform costs are the hosts, network, sign-in, secrets, code and monitoring bills that the service cannot run without.', x: ['Linode is the largest line. It falls as hand-built boxes are deleted.', 'Bitwarden, GitHub and Google Workspace are per-seat bills, so they grow with staff, not with customers.', 'Cloudflare, Tailscale and Grafana Cloud have free allowances that a growing customer count will cross. The scaling model marks those steps.', 'Source: ' + src('sup') + '.'] };
   EX['m.kind.tools'] = { t: KIND.tools, l: 'Kind of cost', d: 'Tool subscriptions are the plans Samuel and the agents use to build the platform.', x: ['Grok, Claude and ChatGPT plans together are ' + money(sum(liveCost.filter(function (c) { return c.k === 'tools' && c.id !== 'replit'; })), ' a month') + '.', 'Replit hosts arcforge.au and the Flow and Field apps.', 'None of these grow with the customer count.', 'Source: ' + src('sup') + '.'] };
-  EX['m.kind.business'] = { t: KIND.business, l: 'Kind of cost', d: 'Company costs are the bills every small business pays: work board, books, phone, insurance and payment fees.', x: ['ClickUp is the work board (interim; the target is an open source board).', 'Stripe fees grow with payments taken, so they grow with revenue, not with hosts.', 'Source: ' + src('sup') + '.'] };
+  EX['m.kind.business'] = { t: KIND.business, l: 'Kind of cost', d: 'Company costs are the bills every small business pays: books, phone, insurance and payment fees.', x: ['Stripe fees grow with payments taken, so they grow with revenue, not with hosts.', 'Source: ' + src('sup') + '.'] };
   EX['m.fx'] = { t: 'Exchange rate', l: 'Assumption', d: 'The exchange rate turns United States dollar prices into Australian dollars.', x: ['Used: US$1 = A$' + FX + ', rounded, 27 October 2026.', 'It is an assumption, not a quote. A 10% move in the dollar moves every converted line by 10%.', 'Lines converted with it say so in their pop-up.'] };
 
   /* ---------- the hero: providers as a circuit board, with every provider-to-provider link ----------
@@ -209,14 +213,14 @@
   /* ---------- section: what each system costs now ---------- */
   function costInit() {
     var el = document.getElementById('fig-cost'); if (!el) return;
-    var rows = liveCost.slice().sort(function (a, z) { return z.a - a.a; }).map(function (c) { return { label: nm(c.id), value: Math.round(c.a), layer: c.id === 'linode' ? 'key' : '', ex: 'm.' + c.id }; });
+    var rows = liveCost.slice().sort(function (a, z) { return z.a - a.a; }).map(function (c) { return { label: nm(c.id) + (c.st === 'unverified' ? ' (historical)' : ''), value: Math.round(c.a), layer: c.id === 'linode' ? 'key' : '', ex: 'm.' + c.id }; });
     var kinds = ['platform', 'tools', 'business'].map(function (k) { return { label: KIND[k], value: Math.round(sum(liveCost.filter(function (c) { return c.k === k; }))), layer: k === 'platform' ? 'key' : '', ex: 'm.kind.' + k }; });
     var planned = planCost.map(function (c) { return { label: nm(c.id), value: Math.round(c.a), ex: 'm.' + c.id }; });
     ExCharts.views(el, { label: 'Costs', views: [
       { id: 'vendor', label: 'By vendor', draw: function (b) { ExCharts.bars(b, { label: 'A$ a month, live vendors', unit: '', rows: rows, labelW: 190 }); } },
       { id: 'kind', label: 'By kind', draw: function (b) { ExCharts.capacity(b, { label: 'Where the money goes', unit: '', limit: Math.round(sum(liveCost)), rows: [{ label: 'A$ ' + Math.round(sum(liveCost)) + ' a month', parts: kinds }] }); } },
       { id: 'next', label: 'Approved, not billed yet', draw: function (b) { ExCharts.bars(b, { label: 'A$ a month once live', unit: '', rows: planned, labelW: 190 }); } },
-      { id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, { cols: ['Vendor', 'A$ a month', 'Kind', 'Status', 'Plan'], rows: COST.slice().sort(function (a, z) { return z.a - a.a; }).map(function (c) { return { cells: [nm(c.id), money(c.a) + (c.guess || c.fx ? ' ~' : ''), KIND[c.k], c.st === 'live' ? 'Billed now' : 'Approved, not billed', c.plan], ex: 'm.' + c.id }; }) }); } }
+      { id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, { cols: ['Vendor', 'A$ a month', 'Kind', 'Status', 'Plan'], rows: COST.slice().sort(function (a, z) { return z.a - a.a; }).map(function (c) { return { cells: [nm(c.id), money(c.a) + (c.guess || c.fx ? ' ~' : ''), KIND[c.k], c.st === 'unverified' ? 'Unverified' : c.st === 'live' ? 'Billed now' : 'Approved, not billed', c.plan], ex: 'm.' + c.id }; }) }); } }
     ] });
   }
 
