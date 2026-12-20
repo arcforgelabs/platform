@@ -619,6 +619,45 @@ def planned_buckets(plan, *, exact_bucket=None):
     return sorted(names)
 
 
+def staging_location_refresh(plan):
+    """Recognise only Cloudflare's oc -> OC casing on an unchanged staging bucket."""
+    drift = plan["resource_drift"]
+    if not isinstance(drift, list) or len(drift) != 1:
+        return False
+    row = drift[0]
+    address = 'cloudflare_r2_bucket.state["clawrouter-staging"]'
+    change = row["change"]
+    before, after = change.get("before"), change.get("after")
+    name = "arcforge-platform-tfstate-clawrouter-staging"
+    if (row.get("address") != address or row.get("mode") != "managed"
+            or row.get("type") != "cloudflare_r2_bucket" or row.get("previous_address")
+            or change.get("importing") or change["actions"] != ["update"]
+            or not isinstance(before, dict) or before.get("location") != "oc"
+            or before.get("account_id") != ACCOUNT or before.get("name") != name
+            or before.get("storage_class") != "Standard" or before.get("jurisdiction") != "default"
+            or before.get("id") != name or after != {**before, "location": "OC"}):
+        return False
+    matches = [r for r in plan["resource_changes"] if r.get("address") == address]
+    if len(matches) != 1:
+        return False
+    action = matches[0]["change"]
+    return (matches[0].get("mode") == "managed" and matches[0].get("type") == "cloudflare_r2_bucket"
+            and action["actions"] == ["no-op"] and action.get("before") == action.get("after") == after)
+
+
+def staging_drift_reason(plan):
+    # Never put state values, untrusted field names or account identifiers in logs.
+    fields = set()
+    for row in plan["resource_drift"]:
+        if row.get("address") != 'cloudflare_r2_bucket.state["clawrouter-staging"]':
+            return "outside staging"
+        change = row["change"]
+        before, after = change.get("before") or {}, change.get("after") or {}
+        fields.update(k for k in ("location", "storage_class", "jurisdiction", "creation_date", "id", "account_id", "name")
+                      if before.get(k) != after.get(k))
+    return ", ".join(sorted(fields)) or "unexpected metadata"
+
+
 def saved_plan(dest, *, profile=""):
     bucket = EXACT_BUCKETS[profile] if profile else None
     selection = f'-target=cloudflare_r2_bucket.state["{bucket}"]' if bucket else "-exclude=" + EXCLUDE
@@ -626,7 +665,14 @@ def saved_plan(dest, *, profile=""):
     plan = tofu(dest, "show", "-json", PLAN, profile=profile)
     names = planned_buckets(plan, exact_bucket=bucket)
     if bucket:
-        if names not in ([], [bucket]) or plan.get("resource_drift"):
+        staging = bucket == "clawrouter-staging"
+        if names not in ([], [bucket]):
+            raise Refused("the single-bucket plan contains another resource effect")
+        if staging and plan.get("resource_drift"):
+            if names or not staging_location_refresh(plan):
+                raise Refused("staging bucket drift in " + staging_drift_reason(plan))
+            print("Verified staging bucket location case refresh only (oc to OC), no writes", file=sys.stderr)
+        elif plan.get("resource_drift"):
             raise Refused("the single-bucket plan contains another resource effect or drift")
         if bucket in ("runner-canary", "clawrouter-staging") and not names:
             # An empty change list alone cannot distinguish an existing bucket
@@ -636,6 +682,12 @@ def saved_plan(dest, *, profile=""):
             matches = [row for row in values if row.get("address") == address]
             expected = {"account_id": ACCOUNT, "name": f"arcforge-platform-tfstate-{bucket}",
                         "location": "oc", "storage_class": "Standard"}
+            if staging and len(matches) == 1:
+                actual = matches[0].get("values", {})
+                if actual.get("location") == "OC":
+                    expected["location"] = "OC"
+                if plan.get("resource_drift") and actual != plan["resource_drift"][0]["change"]["after"]:
+                    raise Refused("refreshed staging bucket differs from planned values")
             if (len(matches) != 1 or matches[0].get("mode") != "managed"
                     or matches[0].get("type") != "cloudflare_r2_bucket"
                     or any(matches[0].get("values", {}).get(key) != value for key, value in expected.items())):
