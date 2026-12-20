@@ -12,7 +12,7 @@ manually from merged `main` to stage a release. It checks that the upstream tag
 still points to the commit in `release.json`, applies the WebKit patches, and uses
 OpenClaw's Tauri build to produce the native Ubuntu x64 package. The
 `linux-native` package starts the desktop directly and uses Linux dialogs.
-The workflow exercises the native inline browser on Ubuntu. Windows has a [separate client](../openclaw-windows-desktop). The [WSL recipe](../openclaw-wsl-desktop) is retained for rollback.
+The workflow exercises the native inline browser on Ubuntu. Windows has a [separate client](../openclaw-windows-desktop).
 The Actions artifact contains the installer, its SHA-256 checksum, and a receipt
 with the build track and both source commits. Each installer uses its Arc Forge
 revision. The bundled CLI uses the upstream version. If an installed-app

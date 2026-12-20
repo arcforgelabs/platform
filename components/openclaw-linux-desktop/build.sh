@@ -30,10 +30,7 @@ git -C "$source" apply "$component/webkit-input-admission.patch"
 git -C "$source" apply "$component/desktop-cli-version.patch"
 git -C "$source" apply "$component/desktop-link-registration.patch"
 git -C "$source" apply "$component/gateway-switch-fixture.patch"
-git -C "$source" apply "$component/wsl-attachments.patch"
-git -C "$source" apply "$component/wsl-window-and-attachments.patch"
 git -C "$source" apply "$component/resize-background.patch"
-git -C "$source" apply "$component/wsl-file-pickers.patch"
 
 # Retarget the upstream DEB's manual update action and suppress its automatic
 # update check. Arc Forge publishes a versioned DEB with no AppImage update feed.
@@ -98,14 +95,7 @@ cd apps/linux/src-tauri
 export ARCFORGE_DESKTOP_DEB=1 ARCFORGE_DESKTOP_RUNTIME_VERSION="${tag#v}"
 app_id=au.arcforge.openclaw.desktop
 desktop_exec=openclaw-arcforge-desktop
-unset ARCFORGE_WSL_DESKTOP
-if [[ "$track" == wsl ]]; then
-  export ARCFORGE_WSL_DESKTOP=1
-  desktop_exec='openclaw-arcforge-wsl --open'
-  cargo test --locked --release --features tauri/custom-protocol \
-    --bin openclaw-desktop wsl_file_pickers::tests
-fi
-config=$(jq -cn --arg version "$version" --arg appId "$app_id" --arg track "$track" '{
+config=$(jq -cn --arg version "$version" --arg appId "$app_id" '{
   version: $version,
   productName: "Arc Forge OpenClaw",
   mainBinaryName: "openclaw-arcforge-desktop",
@@ -118,21 +108,15 @@ config=$(jq -cn --arg version "$version" --arg appId "$app_id" --arg track "$tra
         desktopTemplate: "target/arcforge/openclaw-hidden.desktop",
         depends: ["gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad",
                   "at-spi2-core", "dbus", "libglib2.0-bin", "gnome-keyring", "python3", "python3-gi"],
-        files: ({
+        files: {
           "/usr/share/applications/openclaw-arcforge-desktop.desktop": "target/arcforge/openclaw.desktop",
           "/usr/share/doc/arc-forge-openclaw/LICENSE": "../../../LICENSE"
-        } + (if $track == "wsl" then {
-          "/usr/bin/openclaw-arcforge-wsl": "target/arcforge/openclaw-arcforge-wsl"
-        } else {} end))
+        }
       }
     }
   }
 }')
-install -Dm755 "$component/openclaw-arcforge-wsl" target/arcforge/openclaw-arcforge-wsl
-sed "s|^Exec=.*|Exec=$desktop_exec|" "$component/openclaw.desktop" > target/arcforge/openclaw.desktop
-# Keep Tauri's product-name entry hidden. WSLg looks up the running window by its app ID
-# and names the Windows shortcut from Name. Use a different Name from the old entry
-# so WSLg can remove that shortcut without deleting the new one on upgrade.
+install -Dm644 "$component/openclaw.desktop" target/arcforge/openclaw.desktop
 cp target/arcforge/openclaw.desktop target/arcforge/openclaw-hidden.desktop
 printf 'NoDisplay=true\n' >> target/arcforge/openclaw-hidden.desktop
 pnpm --store-dir "$work/pnpm-store" dlx @tauri-apps/cli@2.11.4 build --bundles deb --config "$config"
@@ -146,22 +130,10 @@ install -m644 "${packages[0]}" "$package"
 [[ "$(dpkg-deb -f "$package" Package)" != openclaw ]]
 
 dpkg-deb -x "$package" "$work/package"
-launcher="$work/package/usr/bin/openclaw-arcforge-wsl"
 test -x "$work/package/usr/bin/openclaw-arcforge-desktop"
-if [[ "$track" == wsl ]]; then
-  test -x "$launcher"
-  cmp "$component/openclaw-arcforge-wsl" "$launcher"
-else
-  test ! -e "$launcher"
-fi
 cmp ../../../LICENSE "$work/package/usr/share/doc/arc-forge-openclaw/LICENSE"
 sudo apt-get install -y --reinstall -- "$package"
 cmp "$work/package/usr/bin/openclaw-arcforge-desktop" /usr/bin/openclaw-arcforge-desktop
-if [[ "$track" == wsl ]]; then
-  cmp "$launcher" /usr/bin/openclaw-arcforge-wsl
-  openclaw-arcforge-wsl --help >/dev/null
-  /usr/bin/python3 "$component/test-wsl-launcher.py" /usr/bin/openclaw-arcforge-wsl
-fi
 cmp target/arcforge/openclaw.desktop "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
 grep -Fx "Exec=$desktop_exec" "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
 grep -Fx 'Name=Arc Forge OpenClaw Desktop' "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"

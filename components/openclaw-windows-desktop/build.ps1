@@ -10,16 +10,12 @@ $root = (New-Item $BuildRoot -ItemType Directory).FullName
 $env:TEMP = $env:TMP = (New-Item "$root/tmp" -ItemType Directory).FullName
 $env:npm_config_cache = "$root/npm"
 $env:PNPM_HOME = "$root/pnpm"
-$patches = Resolve-Path "$PSScriptRoot/../openclaw-wsl-desktop"
 $owner = git -C $PSScriptRoot rev-parse HEAD
-if (git -C $PSScriptRoot status --porcelain -- . ../openclaw-wsl-desktop) { throw 'Commit build inputs first' }
+if (git -C $PSScriptRoot status --porcelain -- .) { throw 'Commit build inputs first' }
 git -c core.longpaths=true -c core.autocrlf=false clone --depth 1 --branch $release.upstreamTag https://github.com/openclaw/openclaw.git "$root/src"
 Push-Location "$root/src"
 try {
     if ((git rev-parse HEAD) -ne $release.upstreamCommit) { throw 'Upstream tag changed' }
-    foreach ($patch in 'webkit','webkit-input-admission','desktop-cli-version','desktop-link-registration','gateway-switch-fixture','wsl-attachments','wsl-window-and-attachments','resize-background','wsl-file-pickers','wsl-performance') {
-        git apply "$patches/$patch.patch"
-    }
     git apply "$PSScriptRoot/webview2.patch"
     if ((pnpm --version) -ne '12.15.0') { throw 'Use the pinned pnpm version' }
     pnpm install --frozen-lockfile --store-dir "$root/store"

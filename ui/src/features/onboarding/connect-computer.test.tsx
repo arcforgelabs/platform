@@ -89,10 +89,7 @@ describe('Connect a computer', () => {
       .toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'WSL', exact: true }))
-      .toHaveAttribute(
-        'href',
-        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-wsl_2026.12.4-arcforge.5_amd64.deb'
-      )
+      .not.toBeInTheDocument()
     await expect
       .element(s.getByRole('link', { name: 'Ubuntu', exact: true }))
       .toHaveAttribute(
@@ -170,7 +167,7 @@ describe('Connect a computer', () => {
       expect(writeText).toHaveBeenCalledOnce()
       const prompt = writeText.mock.calls[0][0]
       expect(prompt).toContain('https://cqrs00.example.test/')
-      expect(prompt).toContain('openclaw-arcforge-wsl --gateway')
+      expect(prompt).not.toMatch(/wsl/i)
       expect(prompt).toContain('arc-forge-openclaw-linux-native_')
       expect(prompt).toContain('ask an Owner or Admin')
       expect(prompt).toContain(

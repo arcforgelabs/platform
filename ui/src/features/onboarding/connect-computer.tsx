@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, Download, Laptop, Terminal } from 'lucide-react'
+import { Check, Copy, Download, Laptop } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
 import { ARCFORGE_LINUX_DESKTOP, DOWNLOADS, WARP } from '@/lib/downloads'
 import { Button } from '@/components/ui/button'
@@ -79,13 +79,11 @@ async function request<T>(
 
 const installers = [
   { name: 'Windows', href: DOWNLOADS.windows.href, logo: 'windows' },
-  { name: 'WSL', href: ARCFORGE_LINUX_DESKTOP.wsl, logo: 'terminal' },
   { name: 'Ubuntu', href: ARCFORGE_LINUX_DESKTOP.linux, logo: 'ubuntu' },
   { name: 'macOS', href: DOWNLOADS.mac.href, logo: 'apple' },
 ] as const
 
 function SystemLogo({ logo }: { logo: (typeof installers)[number]['logo'] }) {
-  if (logo === 'terminal') return <Terminal aria-hidden className='size-4' />
   return (
     <svg aria-hidden className='size-4' viewBox='0 0 24 24' fill='currentColor'>
       {logo === 'windows' && (
@@ -256,10 +254,9 @@ export function BoxDevices({ box }: { box: Box }) {
             </Step>
             <Step n={2} title='Install the app'>
               <p className='text-muted-foreground'>
-                Use Windows for Companion. Use WSL or Ubuntu for Arc Forge
-                Desktop.
+                Use Windows for Companion and Ubuntu for Arc Forge Desktop.
               </p>
-              <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+              <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
                 {installers.map(({ name, href, logo }) => (
                   <Button
                     key={name}

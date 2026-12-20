@@ -27,7 +27,6 @@ const arcForgeDesktopRelease = `${arcForgeDesktopReleases}/download/${arcForgeDe
 
 export const ARCFORGE_LINUX_DESKTOP = {
   installGuide: `${arcForgeDesktopReleases}/tag/${arcForgeDesktopTag}`,
-  wsl: `${arcForgeDesktopRelease}/arc-forge-openclaw-wsl_${arcForgeDesktopVersion}_amd64.deb`,
   linux: `${arcForgeDesktopRelease}/arc-forge-openclaw-linux-native_${arcForgeDesktopVersion}_amd64.deb`,
 } as const
 
