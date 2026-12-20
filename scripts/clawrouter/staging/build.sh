@@ -13,6 +13,7 @@ cd "$src"
 [[ "$(git rev-parse HEAD)" == "$pin" ]]
 git apply --check "$root/haiku-v060.patch"
 git apply "$root/haiku-v060.patch"
+node "$root/disable-direct-vertex.mjs"
 pnpm install --frozen-lockfile
 pnpm provider:compile -- --output worker/generated/provider-snapshot.json
 # Use the same bundler and canonical Worker source as upstream. Large HTTP is
@@ -25,6 +26,7 @@ await build({entryPoints:['worker/index.ts'],bundle:true,format:'esm',platform:'
 JS
 grep -Fq 'anthropic/claude-haiku-5.5' "$RUNNER_TEMP/router.mjs"
 grep -Fq 'google-vertex/global' "$RUNNER_TEMP/router.mjs"
+grep -Fq 'staging_direct_vertex_disabled' "$RUNNER_TEMP/router.mjs"
 node "$root/wrap.mjs" "$RUNNER_TEMP/router.mjs" "$out/index.js"
 TEST_WRAPPED="file://$out/index.js" EXPECT_VERSION=0.6.0 node --test "$root/test.mjs"
 (cd "$out" && sha256sum index.js | tee SHA256SUMS)
