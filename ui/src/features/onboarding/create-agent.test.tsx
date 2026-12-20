@@ -44,4 +44,25 @@ describe('Create an agent page', () => {
     const picker = s.getByRole('combobox', { name: 'Account' })
     await expect.element(picker).toHaveTextContent('AcmeArc Forge')
   })
+
+  it('keeps the intended account when opening an old purchase link', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ products: [] }))
+    const s = await renderRoute('/accounts/c235hc/buy', {
+      me: me([account('c7k2mq', 'Acme'), account('c235hc', 'Arc Forge')]),
+    })
+    await expect
+      .element(s.getByRole('combobox', { name: 'Account' }))
+      .toHaveValue('c235hc')
+    expect(s.router.state.location.pathname).toBe('/create-agent')
+  })
+
+  it('never substitutes a different account for an inaccessible one', async () => {
+    const s = await renderRoute('/accounts/c235hc/buy', {
+      me: me([account('c7k2mq', 'Acme')]),
+    })
+    await expect
+      .element(s.getByText('Only an account owner can create an agent.'))
+      .toBeVisible()
+    expect(s.getByRole('radio').elements()).toHaveLength(0)
+  })
 })
