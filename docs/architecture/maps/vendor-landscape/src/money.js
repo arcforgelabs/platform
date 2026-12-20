@@ -11,69 +11,40 @@
   function money(a, per) { return 'A$' + Math.round(a).toLocaleString('en-AU') + (per || ''); }
 
   /* ---------- exchange rate: an assumption, not a quote ---------- */
-  var FX = 1.52; // A$ per US$1, 27 October 2026, rounded. Marked as a guess everywhere it is used.
+  var FX = 1.53; // A$ per US$1, 21 December 2026, rounded. Marked as a guess everywhere it is used.
   function usd(x) { return x * FX; }
 
-  /* ---------- what we pay now, A$ a month, from the supplier register and invoices (vendors.js acct lines) ----------
-     fixed: 'platform' = keeps the platform running; 'tools' = subscriptions people use; 'business' = the company.
-     st: 'live' (billed now) or 'plan' (approved, not billed yet). guess: true when the number is an estimate. */
-  var COST = [
-    { id: 'linode', a: 348, k: 'platform', st: 'live', plan: 'About 12 small boxes, billed on the 1st', src: ['vps', 'sup'], note: 'Hand-built boxes are being deleted and rebuilt from code (platform issue 199), so this line should fall before customers are added.' },
-    { id: 'replit', a: 173.87, k: 'tools', st: 'live', plan: 'Two charges; hosts arcforge.au and the Flow and Field apps', src: ['sup'] },
-    { id: 'xai', a: 435.04, k: 'tools', st: 'live', plan: 'SuperGrok Heavy, the top plan', src: ['sup'] },
-    { id: 'anthropic', a: 309.09, k: 'tools', st: 'live', plan: 'Claude Max 20x; the desktop app is billed under it', src: ['sup'] },
-    { id: 'openai', a: 158, k: 'tools', st: 'live', plan: 'ChatGPT plan A$140.91 plus about A$17 of API top-ups', src: ['sup'], guess: true },
-    { id: 'bitwarden', a: 105.52, k: 'platform', st: 'live', plan: 'September invoice; August was A$47.45, reason not found', src: ['sam', 'ark11'] },
-    { id: 'github', a: 60, k: 'platform', st: 'live', plan: 'Enterprise, 2 of 50 seats, kept at renewal', src: ['sup', 'p.github'], guess: true },
-    { id: 'workspace', a: 59.41, k: 'platform', st: 'live', plan: 'Google Workspace; seat count unconfirmed', src: ['vps', 'ws', 'p.workspace'] },
-    { id: 'telstra', a: 50, k: 'business', st: 'live', plan: 'Phone and internet', src: ['sup'], guess: true },
-    { id: 'xero', a: 35, k: 'business', st: 'live', plan: 'Accounting', src: ['sup'], guess: true },
-    { id: 'bizcover', a: 28, k: 'business', st: 'live', plan: 'Insurance', src: ['sup'], guess: true },
-    { id: 'tailscale', a: usd(18), k: 'platform', st: 'live', plan: 'Premium, 1 seat, US$18 a month, billed on the 8th', src: ['net', 'p.tailscale'], fx: true },
-    { id: 'azure', a: 23, k: 'platform', st: 'live', plan: 'Three subscriptions; the enterprise canary is A$0 so far', src: ['oce'], guess: true },
-    { id: 'ventraip', a: 9, k: 'platform', st: 'live', plan: 'Domain name registration', src: ['sup'], guess: true },
-    { id: 'cloudflare', a: 7, k: 'platform', st: 'live', plan: 'R2 storage is the only paid product; Access is on the free plan', src: ['sup', 'p.r2', 'p.cfzt'], guess: true },
-    { id: 'stripe', a: 5, k: 'business', st: 'live', plan: 'Fees on the payments taken', src: ['rig'], guess: true },
-    { id: 'grafanacloud', a: usd(19), k: 'platform', st: 'plan', plan: 'Pro Pay As You Go from 3 November 2026: US$19 plus usage, estimate US$19 to 60', src: ['rig', 'p.grafana'], fx: true },
-    { id: 'wazuh', a: usd(40), k: 'platform', st: 'plan', plan: 'wazuh-1 on Vultr, vc2-4c-8gb, US$40 a month plus backups', src: ['siem', 'p.vultr'], fx: true },
-    { id: 'keycloak', a: usd(34), k: 'platform', st: 'plan', plan: 'Staff box on Vultr about US$10, customer box on Linode 4 GB US$24', src: ['idrev', 'p.akamai-cpu'], fx: true },
-    { id: 'openbao', a: 17, k: 'platform', st: 'plan', plan: 'One small Linode', src: ['bao'] }
-  ];
-  var KIND = { platform: 'Keeps the platform running', tools: 'Subscriptions people use', business: 'Runs the company' };
-  function sum(list) { return list.reduce(function (s, c) { return s + c.a; }, 0); }
-  var liveCost = COST.filter(function (c) { return c.st === 'live'; });
-  var planCost = COST.filter(function (c) { return c.st === 'plan'; });
-  var costBy = {}; COST.forEach(function (c) { costBy[c.id] = c; });
-  var NM = { bitwarden: 'Bitwarden', anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini', azure: 'Azure', workspace: 'Google Workspace', xai: 'xAI (Grok)' };
-  function nm(id) { return NM[id] || window.VL_field(by[id].n).replace(/\s*\(.*\)$/, ''); }
-
-  COST.forEach(function (c) {
-    var v = by[c.id];
-    var x = [
-      'What we pay: ' + money(c.a, ' a month') + (c.st === 'plan' ? ' once it is live (approved, not billed yet)' : '') + '.',
-      'Plan: ' + c.plan + '.',
-      'Kind of cost: ' + KIND[c.k] + '.'
-    ];
-    if (c.fx) x.push('Converted from United States dollars at US$1 = A$' + FX + '. The rate is an assumption, not a quote.');
-    if (c.guess) x.push('The number is an estimate from the register, not an exact invoice line. Guess.');
-    if (c.note) x.push(c.note);
-    x.push('Share of the live monthly total: ' + (c.st === 'live' ? Math.round(100 * c.a / sum(liveCost)) + '%' : 'not billed yet') + '.');
-    x.push('Sources: ' + c.src.map(src).join('; ') + '.');
-    EX['m.' + c.id] = { t: v.n + ' cost', l: 'Money · ' + (c.st === 'live' ? 'billed now' : 'approved, not billed yet'), d: v.d, x: x };
+  // One forecast per payer. Included services stay in the inventory.
+  var COST = V.filter(function (v) { return v.forecast; }).map(function (v) {
+    var f = v.forecast;
+    return { id: v.id, a: f.jan, k: f.kind, st: 'live', plan: f.plan, day: f.day, feb: f.feb, mar: f.mar };
   });
-  EX['m.total'] = { t: 'What we pay now', l: 'Money', d: 'The live monthly total is every subscription and host bill in the supplier register, added up.', x: [
-    'Live total: ' + money(sum(liveCost), ' a month') + ' across ' + liveCost.length + ' vendors.',
-    'Approved and not yet billed: ' + money(sum(planCost), ' a month') + ' more, for Grafana Cloud Pro, Wazuh, Keycloak and OpenBao.',
-    'Keeps the platform running: ' + money(sum(liveCost.filter(function (c) { return c.k === 'platform'; })), ' a month') + '.',
-    'Subscriptions people use (Claude, Grok, ChatGPT, Replit): ' + money(sum(liveCost.filter(function (c) { return c.k === 'tools'; })), ' a month') + '. These do not grow with customers.',
-    'Runs the company (Xero, Telstra, BizCover, Stripe fees): ' + money(sum(liveCost.filter(function (c) { return c.k === 'business'; })), ' a month') + '.',
-    'Model calls for customers are not in this total: today each agent uses the plan it was given, and a per-customer model bill is not recorded.',
-    'Sources: ' + src('sup') + '; ' + src('vps') + '.'
+  var KIND = { platform: 'Infrastructure', tools: 'Tools', business: 'Business' };
+  function sum(list, month) {
+    return list.reduce(function (s, c) { return s + Math.round(c[month || 'a'] * 100); }, 0) / 100;
+  }
+  function cash(value) { return 'A$' + value.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function nm(id) { return window.VL_field(by[id].n).replace(/\s*\(.*\)$/, ''); }
+  var costBy = {};
+  COST.forEach(function (c) {
+    costBy[c.id] = c;
+    EX['m.' + c.id] = { t: nm(c.id), l: KIND[c.k] + ' · forecast', d: c.plan, x: [
+      'January ' + cash(c.a) + ' · February ' + cash(c.feb) + ' · March ' + cash(c.mar),
+      'Billing day · ' + c.day, src('sup')
+    ] };
+  });
+  Object.keys(KIND).forEach(function (k) {
+    var rows = COST.filter(function (c) { return c.k === k; });
+    EX['m.kind.' + k] = { t: KIND[k], l: 'January 2027', d: cash(sum(rows)), x: rows.map(function (c) { return nm(c.id) + ' · ' + cash(c.a); }) };
+  });
+  EX['m.total'] = { t: 'Q1 supplier payments', l: 'Sure · 21 December 2026', d: 'January ' + cash(sum(COST)) + ' · February ' + cash(sum(COST, 'feb')) + ' · March ' + cash(sum(COST, 'mar')), x: [
+    'February also has a provisional A$3 BAS payment outside supplier costs.',
+    'Confirm the annual insurance quote and the Vultr payment allocation. Allow another A$373.52 if the credit did not apply.',
+    'Starlink Mini is paid outside the business budget. Stripe fees vary with sales.',
+    'Claude, Replit, Azure, Gemini and ClickUp have no Q1 subscriptions budgeted. Anthropic A$7.76 and OpenRouter A$9.04 on 19 December were one-off API tests.',
+    src('sup')
   ] };
-  EX['m.kind.platform'] = { t: KIND.platform, l: 'Kind of cost', d: 'Platform costs are the hosts, network, sign-in, secrets, code and monitoring bills that the service cannot run without.', x: ['Linode is the largest line. It falls as hand-built boxes are deleted.', 'Bitwarden, GitHub and Google Workspace are per-seat bills, so they grow with staff, not with customers.', 'Cloudflare, Tailscale and Grafana Cloud have free allowances that a growing customer count will cross. The scaling model marks those steps.', 'Source: ' + src('sup') + '.'] };
-  EX['m.kind.tools'] = { t: KIND.tools, l: 'Kind of cost', d: 'Tool subscriptions are the plans Samuel and the agents use to build the platform.', x: ['Grok, Claude and ChatGPT plans together are ' + money(sum(liveCost.filter(function (c) { return c.k === 'tools' && c.id !== 'replit'; })), ' a month') + '.', 'Replit hosts arcforge.au and the Flow and Field apps.', 'None of these grow with the customer count.', 'Source: ' + src('sup') + '.'] };
-  EX['m.kind.business'] = { t: KIND.business, l: 'Kind of cost', d: 'Company costs are the bills every small business pays: books, phone, insurance and payment fees.', x: ['Stripe fees grow with payments taken, so they grow with revenue, not with hosts.', 'Source: ' + src('sup') + '.'] };
-  EX['m.fx'] = { t: 'Exchange rate', l: 'Assumption', d: 'The exchange rate turns United States dollar prices into Australian dollars.', x: ['Used: US$1 = A$' + FX + ', rounded, 27 October 2026.', 'It is an assumption, not a quote. A 10% move in the dollar moves every converted line by 10%.', 'Lines converted with it say so in their pop-up.'] };
+  EX['m.fx'] = { t: 'Planning rate', l: 'Estimate', d: 'US$1 = A$' + FX, x: [src('sup')] };
 
   /* ---------- the hero: providers as a circuit board, with every provider-to-provider link ----------
      Each node: a vendor id (logo from VL_LOGOS) with an angle and ring. ring 1 = core, ring 2 = around it. off = planned (dashed). */
@@ -81,66 +52,60 @@
     { id: 'linode', ring: 1, a: 180 }, { id: 'cloudflare', ring: 1, a: 300 }, { id: 'tailscale', ring: 1, a: 225 },
     { id: 'github', ring: 1, a: 0 }, { id: 'workspace', ring: 1, a: 90 }, { id: 'bitwarden', ring: 1, a: 135 },
     { id: 'grafanacloud', ring: 1, a: 45 }, { id: 'vultr', ring: 1, a: 270 },
-    { id: 'ventraip', ring: 2, a: 318 }, { id: 'replit', ring: 2, a: 292 }, { id: 'yubico', ring: 2, a: 112 },
-    { id: 'keycloak', ring: 2, a: 250, off: true }, { id: 'openbao', ring: 2, a: 205, off: true }, { id: 'wazuh', ring: 2, a: 270, off: true },
-    { id: 'anthropic', ring: 2, a: 340 }, { id: 'xai', ring: 2, a: 357 }, { id: 'openai', ring: 2, a: 14 }, { id: 'gemini', ring: 2, a: 31 },
-    { id: 'sentry', ring: 2, a: 60 }, { id: 'telegram', ring: 2, a: 88 }, { id: 'cursor', ring: 2, a: 124 }, { id: 'azure', ring: 2, a: 143 },
+    { id: 'ventraip', ring: 2, a: 318 }, { id: 'googlecloud', ring: 2, a: 292 }, { id: 'yubico', ring: 2, a: 112 },
+    { id: 'keycloak', ring: 2, a: 250 }, { id: 'openbao', ring: 2, a: 205 }, { id: 'wazuh', ring: 2, a: 270 },
+    { id: 'blacksmith', ring: 2, a: 340 }, { id: 'xai', ring: 2, a: 357 }, { id: 'openai', ring: 2, a: 14 }, { id: 'redbark', ring: 2, a: 31 },
+    { id: 'sentry', ring: 2, a: 60 }, { id: 'telegram', ring: 2, a: 88 }, { id: 'twilio', ring: 2, a: 124 }, { id: 'chatwoot', ring: 2, a: 143, off: true },
     { id: 'stripe', ring: 2, a: 161 }, { id: 'xero', ring: 2, a: 228 }
   ];
   /* Links between providers. from, to: node ids or 'core'. l: what moves. key: the one red path. off: planned. ex: pop-up. */
   var LINKS = [
-    { from: 'github', to: 'core', l: 'merge = deploy', key: true, id: 'deploy', ex: 'hl.deploy' },
+    { from: 'github', to: 'core', l: 'reviewed source', key: true, id: 'deploy', ex: 'hl.deploy' },
     { from: 'core', to: 'linode', l: 'OpenTofu builds boxes', key: true, id: 'build', ex: 'hl.build' },
     { from: 'linode', to: 'core', l: 'hosts the forge server', ex: 'hl.hosts' },
-    { from: 'cursor', to: 'github', l: 'agents push code', ex: 'hl.push' },
+    { from: 'github', to: 'blacksmith', l: 'CI runners', ex: 'hl.push' },
     { from: 'ventraip', to: 'cloudflare', l: 'name servers', ex: 'hl.ns' },
     { from: 'cloudflare', to: 'core', l: 'tunnels, Access, R2', id: 'edge', ex: 'hl.edge' },
-    { from: 'cloudflare', to: 'replit', l: 'arcforge.au', ex: 'hl.site' },
+    { from: 'redbark', to: 'vultr', l: 'Sure feeds', ex: 'hl.site' },
     { from: 'tailscale', to: 'core', l: 'private network', id: 'net', ex: 'hl.net' },
     { from: 'workspace', to: 'tailscale', l: 'sign-in', ex: 'hl.sso' },
     { from: 'workspace', to: 'grafanacloud', l: 'sign-in', ex: 'hl.sso' },
     { from: 'workspace', to: 'linode', l: 'sign-in today', ex: 'hl.sso' },
     { from: 'yubico', to: 'workspace', l: 'passkey', ex: 'hl.key' },
     { from: 'yubico', to: 'bitwarden', l: 'hardware key', ex: 'hl.key' },
-    { from: 'bitwarden', to: 'core', l: 'deploy-time secrets', dashed: true, ex: 'hl.bwsm' },
-    { from: 'core', to: 'grafanacloud', l: 'metrics and logs', id: 'mon', ex: 'hl.mon' },
+    { from: 'core', to: 'grafanacloud', l: 'metrics', id: 'mon', ex: 'hl.mon' },
     { from: 'core', to: 'sentry', l: 'error reports', ex: 'hl.sentry' },
-    { from: 'vultr', to: 'wazuh', l: 'hosts', off: true, ex: 'hl.wazuh' },
-    { from: 'wazuh', to: 'grafanacloud', l: 'alerts', off: true, ex: 'hl.wazuh' },
-    { from: 'vultr', to: 'keycloak', l: 'staff box', off: true, ex: 'hl.kc' },
-    { from: 'linode', to: 'keycloak', l: 'customer box', off: true, ex: 'hl.kc' },
-    { from: 'keycloak', to: 'openbao', l: 'staff sign-in', off: true, ex: 'hl.bao' },
-    { from: 'openbao', to: 'core', l: 'machine secrets', off: true, ex: 'hl.bao' },
-    { from: 'core', to: 'anthropic', l: 'model calls', id: 'm1', ex: 'hl.models' },
-    { from: 'core', to: 'xai', l: 'model calls', ex: 'hl.models' },
-    { from: 'core', to: 'openai', l: 'model calls', ex: 'hl.models' },
-    { from: 'core', to: 'gemini', l: 'model calls', ex: 'hl.models' },
+    { from: 'vultr', to: 'wazuh', l: 'hosts', ex: 'hl.wazuh' },
+    { from: 'wazuh', to: 'grafanacloud', l: 'alerts unverified', off: true, ex: 'hl.wazuh' },
+    { from: 'googlecloud', to: 'keycloak', l: 'staff box', ex: 'hl.kc' },
+    { from: 'linode', to: 'keycloak', l: 'customer box', ex: 'hl.kc' },
+    { from: 'keycloak', to: 'openbao', l: 'staff sign-in', ex: 'hl.bao' },
+    { from: 'openbao', to: 'core', l: 'machine secrets', ex: 'hl.bao' },
+    { from: 'core', to: 'xai', l: 'Grok access', ex: 'hl.models' },
+    { from: 'core', to: 'openai', id: 'm1', l: 'AI tools', ex: 'hl.models' },
     { from: 'telegram', to: 'core', l: 'chat channel', ex: 'hl.chat' },
-    { from: 'azure', to: 'core', l: 'enterprise canary', ex: 'hl.azure' },
     { from: 'stripe', to: 'core', l: 'customer billing', ex: 'hl.stripe' },
     { from: 'stripe', to: 'xero', l: 'payouts to the books', ex: 'hl.xero' }
   ];
   var HL = {
-    'hl.deploy': ['Merge is the deploy', 'Link · live', 'A merged pull request on GitHub is the only way a change reaches a box.', ['The self-hosted runner on prod-forge-gateway picks up the merge and runs OpenTofu and Ansible.', 'No person applies a change by hand. That is the one-owner rule.', 'Agents (Cursor, Claude, Codex) open the pull requests; Samuel or a thread merges them.', 'This is the red path on the map: it carries every change.', 'Source: ' + src('plt') + '.']],
+    'hl.deploy': ['Reviewed source reaches the gateway', 'Supplier link', 'Reviewed source reaches the gateway. Tailscale policy applies on merge. Other rollouts follow their own approval gates.', [src('sup')]],
     'hl.build': ['OpenTofu builds the boxes', 'Link · live', 'OpenTofu on the forge server creates and changes every Linode and Vultr box from code.', ['State is encrypted and kept in Cloudflare R2.', 'Hand-built boxes are a red flag and are being deleted (platform issue 199).', 'Each box gets one job, one tailnet tag and its secrets at deploy time.', 'Source: ' + src('pr100') + '.']],
     'hl.hosts': ['Linode hosts the forge server', 'Link · live', 'The forge server, prod-forge-gateway, is a Linode in Sydney.', ['It holds the provider write keys, so it is Tier 1 on the security map.', 'A fresh forge server is built from code before customer data moves (platform issue 150).', 'Source: ' + src('vps') + '.']],
-    'hl.push': ['Agents push code', 'Link · live', 'Cursor, Claude Code and other agents write code and open pull requests on GitHub.', ['Standing Cursor OAuth grants were cut on 26 October 2026.', 'GitHub is the sync point between the agent systems.', 'Source: ' + src('sup') + '.']],
+    'hl.push': ['GitHub workflows use Blacksmith runners', 'Supplier link', 'GitHub workflows use Blacksmith runners.', [src('sup')]],
     'hl.ns': ['Name servers', 'Link · live', 'VentraIP registers arcforge.au and points its name servers at Cloudflare.', ['The registrar can move the domain, which is Google’s recovery path, so it is Tier 0 on the security map.', 'VentraIP has no hardware key option; it keeps a code app.', 'Source: ' + src('sup') + '.']],
-    'hl.edge': ['Tunnels, Access and R2', 'Link · live', 'Cloudflare fronts every gateway with a tunnel and an Access sign-in gate, and holds backups and state in R2.', ['No customer box has a public port: traffic enters through the tunnel.', 'R2 is the only paid Cloudflare product today, about A$7 a month.', 'The docs site (docs.arcforge.au) is R2 plus a Worker, on the free tier.', 'Source: ' + src('sup') + '.']],
-    'hl.site': ['arcforge.au', 'Link · live', 'The public website runs on Replit behind Cloudflare domain names.', ['Replit also hosts the Flow and Field apps and their PostgreSQL.', 'Source: ' + src('sup') + '.']],
+    'hl.edge': ['Tunnels, Access and R2', 'Link · live', 'Cloudflare fronts every gateway with a tunnel and an Access sign-in gate, and holds backups and state in R2.', ['No customer box has a public port: traffic enters through the tunnel.', 'The forecast covers Workers, R2 and PlanetScale in one bill.', 'The docs site (docs.arcforge.au) is R2 plus a Worker, on the free tier.', 'Source: ' + src('sup') + '.']],
+    'hl.site': ['Redbark supplies bank feeds to Sure on Vultr', 'Supplier link', 'Redbark supplies bank feeds to Sure on Vultr.', [src('sup')]],
     'hl.net': ['Private network', 'Link · live', 'Tailscale joins every box and workstation into one private network, the tailnet.', ['Each box carries one tag; grants say which tag reaches which port.', 'Premium plan: 50 tagged devices are included, then US$1 a device a month.', 'Tailscale SSH is off on every host; OpenSSH over the tailnet is the one door.', 'Source: ' + src('net') + '; ' + src('p.tailscale') + '.']],
     'hl.sso': ['Sign-in through Google', 'Link · live', 'Google Workspace samuel@ signs in to Tailscale, Grafana Cloud and the Linode console with a security key only.', ['Planned: Linode moves to the staff Keycloak by SAML (platform issue 182).', 'identity@ is the Tier 0 Super admin and stays off these tools.', 'Source: ' + src('ws') + '.']],
     'hl.key': ['Hardware keys', 'Link · live', 'Three YubiKeys are the second factor on Google, Bitwarden, GitHub and Cloudflare.', ['Only the Google and Bitwarden links are drawn; the GitHub and Cloudflare owner sign-ins use the same keys.', 'No backup codes, code apps or paper codes may skip the keys (Samuel, 26 October 2026).', 'One key goes offsite.', 'Source: ' + src('plt') + '.']],
-    'hl.bwsm': ['Deploy-time secrets', 'Link · to retire', 'Bitwarden Secrets Manager still holds one item that deploy scripts pull.', ['Approved: move it into OpenBao, then retire Secrets Manager (platform issue 221).', 'Source: ' + src('ark11') + '.']],
-    'hl.mon': ['Metrics and logs', 'Link · live', 'Every box sends metrics and logs to Grafana Cloud through Alloy.', ['Pro plan from 3 November 2026: 10,000 series and 50 GB of logs included, then usage.', 'Budget warning set at 15,000 series.', 'Source: ' + src('rig') + '; ' + src('p.grafana') + '.']],
+    'hl.mon': ['Alloy sends telemetry to Grafana Cloud', 'Supplier link', 'Alloy sends metrics to Grafana Cloud. Verify log delivery separately.', [src('sup')]],
     'hl.sentry': ['Error reports', 'Link · live', 'Applications send crash and error reports to Sentry.', ['Free plan.', 'Source: ' + src('sup') + '.']],
-    'hl.wazuh': ['Wazuh on Vultr', 'Link · approved', 'wazuh-1 runs on Vultr in Sydney and sends security alerts to Grafana Cloud.', ['Approved 26 October 2026 (platform issue 185); build pending.', 'Its archive goes to Cloudflare R2 with a 365-day lock.', 'Source: ' + src('siem') + '.']],
-    'hl.kc': ['Keycloak boxes', 'Link · planned', 'Two Keycloak boxes: staff on Vultr (identity account), customers on Linode.', ['Staff Keycloak signs staff into Linode and OpenBao with a YubiKey only.', 'Customer Keycloak is accounts.arcforge.au behind Cloudflare Access.', 'Source: ' + src('idrev') + '.']],
-    'hl.bao': ['OpenBao', 'Link · approved', 'OpenBao hands machine secrets to boxes through the forge server; people sign in through the staff Keycloak.', ['Design approved 26 October 2026 (platform issue 193); build steps 219 to 221.', 'A box never calls OpenBao; the forge server fetches at deploy time.', 'Source: ' + src('bao193') + '.']],
-    'hl.models': ['Model calls', 'Link · live', 'Agents call Anthropic, xAI, OpenAI and Google models, through ClawRouter where it is in place.', ['ClawRouter is the target router; LiteLLM is retired.', 'Today the bills are plans (Claude Max, SuperGrok, ChatGPT), not per-customer usage.', 'Source: ' + src('sup') + '.']],
+    'hl.wazuh': ['Vultr hosts Wazuh and its backups', 'Supplier link', 'Vultr hosts Wazuh and its backups. Delivery to Grafana is unverified.', [src('sup')]],
+    'hl.kc': ['Google Cloud hosts staff Keycloak', 'Supplier link', 'Google Cloud hosts staff Keycloak. Linode hosts customer Keycloak.', [src('sup')]],
+    'hl.bao': ['OpenBao runs on Linode and provides machine secrets', 'Supplier link', 'OpenBao runs on Linode and provides machine secrets.', [src('sup')]],
+    'hl.models': ['OpenAI tools are covered by the Pro plan', 'Supplier link', 'Staff use ChatGPT Pro and X for Grok access. No recurring xAI API spend assumed.', [src('sup')]],
     'hl.chat': ['Chat channel', 'Link · live', 'Telegram is a chat channel into OpenClaw agents.', ['Free.', 'Source: ' + src('tg') + '.']],
-    'hl.azure': ['Enterprise canary', 'Link · live', 'Azure runs the OpenClaw Enterprise canary on Kubernetes, plus two small subscriptions.', ['About A$23 a month now; about A$237 a node when the canary runs.', 'Source: ' + src('oce') + '.']],
-    'hl.stripe': ['Customer billing', 'Link · live', 'Stripe takes customer payments.', ['Fees about A$5 a month today.', 'Later: SAML sign-in through the staff Keycloak.', 'Source: ' + src('rig') + '.']],
+    'hl.stripe': ['Transaction fees depend on sales', 'Supplier link', 'Transaction fees depend on sales.', [src('sup')]],
     'hl.xero': ['Payouts to the books', 'Link · live', 'Stripe payouts land in Xero, the accounting system.', ['Source: ' + src('sup') + '.']]
   };
   Object.keys(HL).forEach(function (k) { var h = HL[k]; EX[k] = { t: h[0], l: h[1], d: h[2], x: h[3] }; });
@@ -148,12 +113,12 @@
     'The forge server (prod-forge-gateway) runs the deploys and holds the provider write keys.',
     'Each customer gets one Linode box, one tailnet tag, one Cloudflare tunnel and one Access gate.',
     'Every arrow on this map is a real link between two providers, or between a provider and the platform.',
-    'The red path is the deploy path: a merge on GitHub becomes a box on Linode.',
+    'The red path is the deploy path: reviewed source feeds the gateway.',
     'Dashed plates and arrows are approved or planned, not built.',
-    'Toggle the costs to see what each provider is paid a month or a year.',
+    'Toggle the costs to see what each provider is paid in January, February or March.',
     'Source: ' + src('plt') + '.'
   ] };
-  EX['hero.toggle'] = { t: 'Cost toggle', l: 'Control', d: 'The cost toggle writes each provider’s bill under its plate.', x: ['A month is the register figure. A year is 12 times that.', 'A dashed plate shows the approved price it will cost once live.', 'A provider with no tag costs A$0 or is inside another bill.', 'Open any plate for the plan, the source and whether the number is a guess.'] };
+  EX['hero.toggle'] = { t: 'Q1 2027', l: 'Forecast', d: 'Select a month for estimated payments. The cost table lists all suppliers, including those outside this diagram.', x: [src('sup')] };
 
   var heroMode = 'off';
   function heroDraw(el) {
@@ -187,16 +152,16 @@
     b += D.badge(cx, cy, { icon: 'server', r: 52, tone: 'key', title: 'Arc Forge platform', sub: 'forge server + one box per customer', ex: 'hero.core' });
     NODES.forEach(function (nd) {
       var p = P[nd.id], v = by[nd.id], c = costBy[nd.id], tag = '';
-      if (heroMode !== 'off' && c) tag = money(heroMode === 'year' ? c.a * 12 : c.a, heroMode === 'year' ? ' a year' : ' a month') + (c.st === 'plan' ? ' (planned)' : '') + (c.guess || c.fx ? ' ~' : '');
+      if (heroMode !== 'off' && c) tag = cash(c[heroMode]);
       b += D.logo(p.x, p.y, { src: L[nd.id], r: p.r, tone: nd.off ? 'off' : '', title: nm(nd.id), sub: tag || (nd.off ? 'planned' : ''), ex: 'v.' + nd.id });
     });
-    b += D.t(24, H - 16, heroMode === 'off' ? 'SOLID = LIVE · DASHED = APPROVED OR PLANNED · RED = THE DEPLOY PATH' : 'A MONTH FROM THE SUPPLIER REGISTER · ~ = ESTIMATE OR CONVERTED AT US$1 = A$' + FX, 'ex-tm');
+    b += D.t(24, H - 16, heroMode === 'off' ? 'SOLID = LIVE · DASHED = PLANNED OR UNVERIFIED · RED = THE DEPLOY PATH' : 'Q1 2027 ESTIMATE · US$1 = A$' + FX, 'ex-tm');
     D.svg(el, W, H, b, 'Provider connection map', 900);
   }
   function heroInit() {
     var wrap = document.getElementById('fig-hero'); if (!wrap) return;
     wrap.innerHTML = '<div class="vl-money-bar"><span class="ex-tm">Costs</span><div class="ex-seg" role="group" aria-label="Costs on the map">' +
-      [['off', 'Hidden'], ['month', 'A$ a month'], ['year', 'A$ a year']].map(function (o) { return '<button type="button" data-mode="' + o[0] + '" aria-pressed="' + (o[0] === heroMode) + '">' + o[1] + '</button>'; }).join('') +
+      [['off', 'Hidden'], ['a', 'Jan'], ['feb', 'Feb'], ['mar', 'Mar']].map(function (o) { return '<button type="button" data-mode="' + o[0] + '" aria-pressed="' + (o[0] === heroMode) + '">' + o[1] + '</button>'; }).join('') +
       '</div><button type="button" class="ex-cellbtn" data-ex="hero.toggle">What the toggle shows</button></div><div id="fig-hero-svg" data-canvas></div>';
     var fig = document.getElementById('fig-hero-svg');
     heroDraw(fig);
@@ -208,14 +173,17 @@
   /* ---------- section: what each system costs now ---------- */
   function costInit() {
     var el = document.getElementById('fig-cost'); if (!el) return;
-    var rows = liveCost.slice().sort(function (a, z) { return z.a - a.a; }).map(function (c) { return { label: nm(c.id), value: Math.round(c.a), layer: c.id === 'linode' ? 'key' : '', ex: 'm.' + c.id }; });
-    var kinds = ['platform', 'tools', 'business'].map(function (k) { return { label: KIND[k], value: Math.round(sum(liveCost.filter(function (c) { return c.k === k; }))), layer: k === 'platform' ? 'key' : '', ex: 'm.kind.' + k }; });
-    var planned = planCost.map(function (c) { return { label: nm(c.id), value: Math.round(c.a), ex: 'm.' + c.id }; });
+    var ordered = COST.slice().sort(function (a, b) { return b.a - a.a; });
+    var rows = ordered.map(function (c) { return { label: nm(c.id), value: c.a, layer: c.id === 'openai' ? 'key' : '', ex: 'm.' + c.id }; });
+    var kinds = ['platform', 'tools', 'business'].map(function (k) { return { label: KIND[k], value: sum(COST.filter(function (c) { return c.k === k; })), layer: k === 'platform' ? 'key' : '', ex: 'm.kind.' + k }; });
     ExCharts.views(el, { label: 'Costs', views: [
-      { id: 'vendor', label: 'By vendor', draw: function (b) { ExCharts.bars(b, { label: 'A$ a month, live vendors', unit: '', rows: rows, labelW: 190 }); } },
-      { id: 'kind', label: 'By kind', draw: function (b) { ExCharts.capacity(b, { label: 'Where the money goes', unit: '', limit: Math.round(sum(liveCost)), rows: [{ label: 'A$ ' + Math.round(sum(liveCost)) + ' a month', parts: kinds }] }); } },
-      { id: 'next', label: 'Approved, not billed yet', draw: function (b) { ExCharts.bars(b, { label: 'A$ a month once live', unit: '', rows: planned, labelW: 190 }); } },
-      { id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, { cols: ['Vendor', 'A$ a month', 'Kind', 'Status', 'Plan'], rows: COST.slice().sort(function (a, z) { return z.a - a.a; }).map(function (c) { return { cells: [nm(c.id), money(c.a) + (c.guess || c.fx ? ' ~' : ''), KIND[c.k], c.st === 'live' ? 'Billed now' : 'Approved, not billed', c.plan], ex: 'm.' + c.id }; }) }); } }
+      { id: 'vendor', label: 'By vendor', draw: function (b) { ExCharts.bars(b, { label: 'January 2027 · AUD', unit: '', rows: rows, labelW: 190 }); } },
+      { id: 'kind', label: 'By kind', draw: function (b) { ExCharts.capacity(b, { label: 'Where the money goes', unit: '', limit: sum(COST), rows: [{ label: 'A$ ' + sum(COST) + ' in January', parts: kinds }] }); } },
+      { id: 'table', label: 'Q1 payments', draw: function (b) {
+        ExCharts.table(b, { cols: ['Supplier', 'Day', 'Jan', 'Feb', 'Mar', 'Basis'], rows: ordered.map(function (c) {
+          return { cells: [nm(c.id), c.day, cash(c.a), cash(c.feb), cash(c.mar), c.plan], ex: 'm.' + c.id };
+        }).concat([{ cells: ['Suppliers', '', cash(sum(COST)), cash(sum(COST, 'feb')), cash(sum(COST, 'mar')), 'Excludes BAS'], ex: 'm.total' }]) });
+      } }
     ] });
   }
 
@@ -229,7 +197,7 @@
     r2PerGb: 0.015, r2Included: 10, gbPerCustomer: 5                 // Cloudflare R2. gbPerCustomer is a guess.
   };
   var scale = { n: 20, box: '4gb', fixed: 'platform', view: 'chart' };
-  function fixedCost(kind) { return sum(COST.filter(function (c) { return kind === 'all' || c.k === 'platform'; })); }
+  function fixedCost(kind) { return sum(COST.filter(function (c) { return kind === 'all' || c.k === 'platform' || c.id === 'workspace'; }), 'mar'); }
   function costAt(n, box, kind) {
     var boxes = usd(BOX[box].usd) * n;
     var devices = SCALE.fixedDevices + n, ts = usd(Math.max(0, devices - SCALE.tsIncluded) * SCALE.tsPerDevice);
@@ -245,7 +213,7 @@
     { at: Math.ceil((SCALE.cfIncluded - SCALE.fixedUsers) / SCALE.usersPerCustomer), t: 'Cloudflare Access: past 50 users', ex: 's.cf' }
   ];
   EX['s.model'] = { t: 'Scaling model', l: 'Estimate', d: 'The scaling model adds one set of per-customer costs to the fixed bills for each customer count.', x: [
-    'Fixed: the platform bills from the cost section (' + money(fixedCost('platform'), ' a month') + '), or every bill we pay (' + money(fixedCost('all'), ' a month') + ').',
+    'March recurring forecast excluding the annual insurance payment, platform including Workspace sign-in (' + money(fixedCost('platform'), ' a month') + '), or all March suppliers (' + money(fixedCost('all'), ' a month') + ').',
     'Per customer: one Linode box with backups, one tagged Tailscale device, one monitored host, two Access users and 5 GB of R2 backups.',
     'Unit prices come from the vendor pricing pages. The usage per customer is a guess and each step says so.',
     'Model calls are left out: today they are plans, not per-customer usage, and the target is that a customer pays its own provider or a metered ClawRouter.',
