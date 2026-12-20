@@ -1,0 +1,47 @@
+---
+# #2338. Only platform-customer-gateway supplies the exact host's private input.
+- name: Resolve the rehearsal from the customer inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    customer: b2ka0z
+  tasks:
+    - ansible.builtin.import_tasks: tasks/customer-gateway-hosts.yml
+
+    - name: Refuse a missing or ambiguous rehearsal
+      ansible.builtin.assert:
+        that:
+          - groups.get('customer_gateways', []) == ['prod-gw-b2ka0z-01']
+          - customer_boxes | selectattr('id', 'equalto', customer) | list | length == 1
+          - security_agent_grafana_env is defined
+        quiet: true
+      no_log: true
+
+- name: Install monitoring on the rehearsal only
+  hosts: prod-gw-b2ka0z-01
+  become: true
+  gather_facts: true
+  vars:
+    security_agent_customer: true
+    security_agent_customer_approved: "{{ openclaw_gateway_customer.box_status | default(true) is sameas true }}"
+    security_agent_status_only: true
+    security_agent_box_stats: "{{ openclaw_gateway_customer.box_stats | default(true) is sameas true }}"
+    security_agent_box: b2ka0z
+    security_agent_provider: vultr
+    security_agent_wazuh: false
+    security_agent_rehearsal_input: true
+  pre_tasks:
+    - name: Check the exact managed box before installation
+      ansible.builtin.assert:
+        that:
+          - openclaw_gateway_customer.id == security_agent_box
+          - openclaw_gateway_customer.account == 'c235hc'
+          - openclaw_gateway_customer.build == 'team-cloud'
+          - openclaw_gateway_customer.archive is not defined
+          - security_agent_customer_approved | bool
+          - ansible_host == 'b2ka0z-ssh.arcforge.space'
+          - ansible_hostname == inventory_hostname
+        quiet: true
+  roles:
+    - security-agent

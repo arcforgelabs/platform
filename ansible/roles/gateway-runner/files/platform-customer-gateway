@@ -173,6 +173,7 @@ CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 # A box: the account's client ID (version 1, or the first box) or b + 5.
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 BILLING_LOCKS = "/var/lib/arcforge/billing-locks"
+MONITORING = ("monitoring-check", "monitoring-install")
 MODES = ("check", "apply", "users", "support", "sandbox-test", "backup-now", "restore-test", "model-login",
          "backup-on", "backup-off", "export", "restore", "backup-list", "update", "import",
          "device-list", "device-approve", "device-reject", "device-remove")
@@ -620,6 +621,10 @@ ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge
 
 
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
+    if argv and argv[0] in MONITORING:
+        if len(argv) != 3 or argv[1] != "b2ka0z" or not re.fullmatch(r"[0-9a-f]{40}", argv[2]):
+            raise SystemExit("monitoring requires the rehearsal box and a named source")
+        return argv[0], argv[1], argv[2], ""
     if len(argv) == 3 and argv[:2] == ["health", "c0test"] and re.fullmatch(r"[0-9a-f]{40}", argv[2]):
         return argv[0], argv[1], argv[2], ""
     if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", "bubblewrap-profile", *ROBOFORGE_MODES, *GROUP_MODES)
@@ -2137,6 +2142,36 @@ def start_provider_job(rs, sha, dest, tool):
     return context.start(f"{TOOLS}/sbin/{tool}", sha, source=dest, authority="installed")
 
 
+def run_monitoring(dest, env, mode):
+    """Only the rehearsal's managed collector. No Gateway role or application secrets."""
+    host = "prod-gw-b2ka0z-01"
+    outputs = customer_outputs(dest, env, "b2ka0z")
+    built = outputs.get("gateways", {}).get("value", {}).get("b2ka0z", {})
+    if (built.get("account"), built.get("host"), built.get("ssh_hostname")) != (
+            "c235hc", host, "b2ka0z-ssh.arcforge.space"):
+        raise ValueError("rehearsal inventory does not match the built host")
+    run_env = ssh_env(outputs, env)
+    result = provider_run([PLATFORM_TOFU, "output", "tofu/grafana"], cwd=dest, env=env,
+                          stdout=subprocess.PIPE)
+    if result.returncode:
+        raise ValueError("could not read monitoring output")
+    push = json.loads(result.stdout).get("alloy_env", {}).get("value", {}).get(host)
+    if not isinstance(push, str) or not re.fullmatch(
+            r"GRAFANA_PROM_URL=https://[^\s]+\nGRAFANA_PROM_USER=[0-9]+\n"
+            r"GRAFANA_LOKI_URL=https://[^\s]+\nGRAFANA_LOKI_USER=[0-9]+\n"
+            r"GRAFANA_TOKEN=[A-Za-z0-9_+=./-]+\n", push):
+        raise ValueError("missing or invalid rehearsal push credential")
+    # Root-only temporary input. No push credentials in argv or the environment.
+    with tempfile.NamedTemporaryFile(dir="/run", suffix=".json") as private:
+        private.write(json.dumps({"security_agent_grafana_env": push}).encode())
+        private.flush()
+        cmd = ["ansible-playbook", "playbooks/rehearsal-monitoring.yml",
+               "--limit", "localhost," + host, "--extra-vars", "@" + private.name, "-i", "localhost,"]
+        if mode == "monitoring-check":
+            cmd.append("--check")
+        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
+
+
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
                 point: str = "", data: str = "", *, diagnostics=None) -> int:
     made, jobs = [], []
@@ -2169,6 +2204,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     # restore takes a backup key; the device modes take the id that parse() checked.
     archive_job = mode in ARCHIVE_MODES
+    monitoring = (mode in MONITORING and client == "b2ka0z" and not (team or maintenance or data or point)
+                  and re.fullmatch(r"[0-9a-f]{40}", sha))
     # Only the fixed root timer supplies this callback. No operator sudo rule.
     if diagnostics is not None:
         if (mode, client, sha, maintenance, team, point, data) != ("reef-rpc", "cw42km", "main", False, False, "", ""):
@@ -2192,7 +2229,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
         raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
-            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job or groups_job or profile_job or git_job or archive_job))):
+            or (mode not in modes and not (monitoring or fixed_bwrap_job or health_job or roboforge_job or groups_job or profile_job or git_job or archive_job))):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -2296,6 +2333,11 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         # Claim once before any selected playbook/remote protected operation.
         if not git_job and rs.operation_requires_go(tool, args):
             rs.require_owner_go(tool, args)
+        if monitoring:
+            if (repo != "arcforgelabs/platform" or account != "c235hc" or login != "arcforge"
+                    or approved.selected() != sha or sha != args[2]):
+                raise ValueError("monitoring requires the selected Platform source and rehearsal owner")
+            return run_monitoring(dest, env, mode)
         if git_job:
             if account != "c235hc" or login != "arcforge":
                 raise ValueError("fixed Git target does not match the reviewed owner")

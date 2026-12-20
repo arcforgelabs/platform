@@ -27,7 +27,7 @@
       {{ (lookup('ansible.builtin.pipe',
           'cd ' ~ (security_agent_platform_repo | quote) ~
           ' && platform-tofu output tofu/grafana') | from_json).alloy_env.value[inventory_hostname] | default('') }}
-  when: security_agent_grafana_token_from_tofu | bool
+  when: security_agent_grafana_token_from_tofu | bool and not (security_agent_rehearsal_input | default(false) | bool)
   no_log: true
 
 # Check mode cannot install a package before it checks that package's files.
