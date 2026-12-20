@@ -86,21 +86,21 @@ export function SystemsPage() {
   const systems = inventoryItems.filter(m=>!scope.id || (m.host || m.id)===hostId)
   const [sort,sortBy] = useState('Online first')
   const [status,setStatus] = useState('All')
+  const [kind,setKind] = useState('All')
   const [selected,select] = useState(()=>new URLSearchParams(location.search).get('system'))
   const [search,find] = useState('')
 
   const [compact,collapse] = useState(false)
-  const visible = systems.filter(m=>(status==='All' || systemState(m)===status) &&
+  const visible = systems.filter(m=>(kind==='All' || systemGroup(m)===kind) &&
+    (status==='All' || systemState(m)===status) &&
     [m.name,m.os,m.agent,m.id].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a,b)=>{
       const priority=sort==='Online first'?'Online':'Offline'
       const order=sort==='Alphabetical'?0:Number(systemState(b)===priority)-Number(systemState(a)===priority)
       return order || a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'})
     })
-  const groups = [
-    {label:'Computers',items:visible.filter(m=>!m.host)},
-    {label:'Paired devices',items:visible.filter(m=>m.host)},
-  ].filter(group=>group.items.length)
+  const groups = systemGroups.map(label=>({label,items:visible.filter(m=>systemGroup(m)===label)}))
+    .filter(group=>group.items.length)
   const active = visible.find(m=>m.id===selected) ?? groups[0]?.items[0]
   function pick(id:string) {
     select(id)
@@ -110,14 +110,15 @@ export function SystemsPage() {
     url.searchParams.set('agent',scope.id)
     history.replaceState(history.state,'',url)
   }
-  const message = owner.isError || inventory.isError ? 'Could not load systems.' : owner.isPending || (account && inventory.isPending) ? 'Loading devices…' : systems.length ? 'No devices match your search.' : 'No devices yet.'
+  const message = owner.isError || inventory.isError ? 'Could not load systems.' : owner.isPending || (account && inventory.isPending) ? 'Loading devices…' : systems.length ? 'No devices match your filters.' : 'No devices yet.'
   return <Page fluid title="Systems" contentClassName="oc-customize">
     <div className="oc-workspace sys-workspace" data-compact={compact}>
       <aside aria-label="Systems">
         <header><strong>Systems</strong>{scope.picker}<button className="oc-fold" aria-label="Collapse systems" onClick={()=>collapse(true)}><CatalogPanel /></button></header>
         <div className="sys-search"><Search /><input type="search" placeholder="Find a device…" aria-label="Find a device" value={search} onChange={e=>find(e.target.value)} />
-          <Popover><PopoverTrigger asChild><button aria-label="Filter & sort devices" data-filtered={status!=='All'||sort!=='Online first'}><SystemFilter /></button></PopoverTrigger>
+          <Popover><PopoverTrigger asChild><button aria-label="Filter & sort devices" data-filtered={kind!=='All'||status!=='All'||sort!=='Online first'}><SystemFilter /></button></PopoverTrigger>
           <PopoverContent align="end" className="sys-filter">
+            <small>Type</small>{['All',...systemGroups].map(k=><button key={k} aria-label={'Type: '+k} aria-pressed={kind===k} onClick={()=>setKind(k)}>{k}{kind===k && <Check size={14}/>}</button>)}
             <small>Sort by</small>{['Alphabetical','Online first','Offline first'].map(k=><button key={k} aria-pressed={sort===k} onClick={()=>sortBy(k)}>{k}{sort===k && <Check size={14}/>}</button>)}
             <small>Status</small>{['All','Online','Offline'].map(k=><button key={k} aria-pressed={status===k} onClick={()=>setStatus(k)}>{k}{status===k && <Check size={14}/>}</button>)}
             </PopoverContent></Popover>
@@ -131,23 +132,26 @@ export function SystemsPage() {
         <div className="sys-list" aria-label="Devices">
           {!visible.length && <p role="status">{message}</p>}
           {groups.map(({label,items})=><nav key={label} aria-label={label}>
-            {items[0].host && <h3>{label}<span>{items.length}</span></h3>}
+            <h3>{label}<span>{items.length}</span></h3>
             {items.map(m=>
               <button key={m.id} title={m.name} aria-description={[systemState(m),m.os].filter(Boolean).join(" · ")} aria-pressed={m===active} onClick={()=>pick(m.id)}>
                 <i className="sys-dot" data-online={m.online} aria-label={systemState(m)}/>
                 <span>{m.name}</span><small title={m.os}>{m.online ? m.os.replace(/ LTS$/, '') : systemState(m)}</small>
-                {m.desktop && <SystemMonitor aria-label="Desktop" />}
+                {m.host ? <SystemMonitor aria-label="Paired device"/> : <Server aria-label="Gateway"/>}
               </button>)}</nav>)}
         </div>
       </aside>
       <div className="oc-content">
         {compact && <div><button className="sys-expand" onClick={()=>collapse(false)}><CatalogPanel size={15}/> Systems</button></div>}
         {inventory.data?.failed && <p>Some computer lists are unavailable.</p>}
-        {active ? <SystemOverview machine={active} systems={systems} preview={preview} go={id=>{setStatus('All');find('');pick(id)}}/> : <p>{message}</p>}
+        {active ? <SystemOverview machine={active} systems={systems} preview={preview} go={id=>{setKind('All');setStatus('All');find('');pick(id)}}/> : <p>{message}</p>}
       </div>
     </div>
   </Page>
 }
+
+const systemGroups=['Gateways','Paired nodes'] as const
+function systemGroup(m:Machine) { return m.host ? 'Paired nodes' : 'Gateways' }
 
 function systemState(m:Machine) { return m.online===undefined?'Unknown':m.online?'Online':'Offline' }
 
@@ -164,7 +168,7 @@ function SystemOverview({machine:m,systems,preview,go}:{machine:Machine;systems:
   const desktop=<SystemDesktop key={m.id} machine={m} preview={preview} standalone={standalone}/>
   if(standalone) return <div className="remote-window">{desktop}</div>
   return <section className="sys-view">
-    <header className="oc-heading"><div><h2>{m.name}</h2><p><i className="sys-dot" data-online={m.online}/>{[m.host?'Paired device':'This computer',m.os,m.online===true?null:systemState(m)].filter(Boolean).join(' · ')}</p></div>
+    <header className="oc-heading"><div><h2>{m.name}</h2><p><i className="sys-dot" data-online={m.online}/>{[m.host?'Paired node':'Gateway',m.os,m.online===true?null:systemState(m)].filter(Boolean).join(' · ')}</p></div>
       <div className="sys-actions">
         {preview && <small>Sample data</small>}
         {spec && <button aria-label={stats?'Hide statistics':'Show statistics'} title={stats?'Hide statistics':'Show statistics'} aria-pressed={stats} onClick={()=>toggleStats(!stats)}><StatsIcon/></button>}
@@ -186,15 +190,15 @@ function SystemOverview({machine:m,systems,preview,go}:{machine:Machine;systems:
       {details && <section id="system-details" aria-label="Device details" onKeyDown={e=>{if(e.key==='Escape')closeDetails()}}>
       <header><strong>Device details</strong><button ref={closeButton} aria-label="Close details" onClick={closeDetails}><CloseSystem/></button></header>
       <h3>{m.name}</h3>
-    <dl>{[['Status',systemState(m)],['Type',m.host?'Paired device':'This computer'],[m.host?'Processor':'Hosting',spec?.location],['Platform',m.os],['Agents',m.agent],['Backups',m.agent?'Daily · Entire computer':undefined]].map(([key,value])=>value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+    <dl>{[['Status',systemState(m)],['Type',m.host?'Paired node':'Gateway'],[m.host?'Processor':'Hosting',spec?.location],['Platform',m.os],['Agents',m.agent],['Backups',m.agent?'Daily · Entire computer':undefined]].map(([key,value])=>value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
     {spec && <>{m.agent&&<p className="my-3 text-xs text-muted-foreground">Last backup today at 02:00 UTC. Restoring this computer affects all its agents.</p>}<h3>Reported statistics</h3>
     <dl><div><dt>CPU</dt><dd>{spec.cpu}</dd></div><div><dt>Memory</dt><dd>{spec.ram} GB</dd></div>
       {spec.volumes.map(v=><div key={v.name}><dt>{v.name}</dt><dd>{v.used} / {v.total} GB</dd></div>)}</dl></>}
-    <h3>{m.host?'Connected through':'Paired devices'}</h3>
+    <h3>{m.host?'Connected through':'Paired nodes'}</h3>
     <div className="sys-links">{linked.map(x=><button key={x.id} onClick={()=>{closeDetails();go(x.id)}}>
       {x.host?<SystemMonitor/>:<Server/>}<span>{x.name}<small>{x.os}</small></span>
       <small><i className="sys-dot" data-online={x.online}/>{systemState(x)}</small><ChevronRight/>
-    </button>)}{!linked.length && <p>No paired devices.</p>}</div>
+    </button>)}{!linked.length && <p>No paired nodes.</p>}</div>
       </section>}
     </div>
   </section>

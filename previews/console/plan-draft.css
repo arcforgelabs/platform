@@ -1992,7 +1992,7 @@ main :is(.oc-heading h2,.oc-settings h2,.account-bill>header>h1,
 .sys-search input { width:100%;min-width:0;outline:none; }
 .sys-search:focus-within { box-shadow:0 0 0 1px var(--muted-foreground); }
 .sys-search button[data-filtered=true] { color:var(--primary); }
-.sys-filter[data-slot] { width:10rem;padding:.35rem; }
+.sys-filter[data-slot] { width:10rem;padding:.35rem;max-height:var(--radix-popover-content-available-height);overflow-y:auto; }
 .sys-filter button { width:100%;justify-content:space-between;padding:.5rem;border-radius:.45rem;font-size:.85rem;cursor:pointer; }
 .sys-filter button:hover,.sys-links button:hover { background:var(--secondary); }
 .sys-list { min-height:0;overflow:auto; }
