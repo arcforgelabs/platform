@@ -30,3 +30,6 @@ gateway_role_approval_enabled = true
 
 # Separate credential for the native support SSH approval flow.
 support_ssh_approval_client_enabled = true
+
+# Dedicated approval client for the attended one-box runner pilot (#2059).
+runner_canary_approval_client_enabled = true
