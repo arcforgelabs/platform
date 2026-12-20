@@ -8,7 +8,9 @@ const ui = resolve(__dirname,'../../ui')
 const openclaw = process.env.OPENCLAW_SOURCE || resolve(__dirname,'../../../openclaw')
 const { build } = createRequire(resolve(ui, 'package.json'))('vite')
 const profileVoices = readFileSync(resolve(__dirname, 'profile-voices.json'), 'utf8')
-const boxPlugins = require('./planned-box-plugins.cjs')
+const releaseIcon = resolve(ui, '../extensions/local-browser/assets/icon.png')
+const boxPlugins = require('./planned-box-plugins.cjs').map(plugin =>
+  plugin.id.startsWith('arcforgelabs-') ? { ...plugin, iconFile: releaseIcon } : plugin)
 const draft = 'const profileSpokenVoices = ' + profileVoices.trim() + ' as const\n'
   + 'const plannedBoxPlugins = ' + JSON.stringify(boxPlugins.map(({ iconFile, ...item }) => ({ ...item, icon: iconFile ? '/plugin-icons/' + item.id + '.png' : undefined }))) + '\n'
   + ['plan-draft.tsx', 'plan-set-art.ts', 'plan-fixed-sprites.ts', 'identity-setup-draft.tsx', 'local-setup-draft.tsx', 'profile-image-draft.tsx', 'profile-template-draft.ts', 'profile-character-draft.tsx', 'profile-customize-draft.tsx', 'profile-template-picker.tsx', 'native-template-build.tsx', 'openclaw-setup-mock.tsx', 'customize-page.tsx', 'systems-page.tsx']
