@@ -114,7 +114,7 @@ export const previewHosts = [...new Set(examples.map(a=>a.gatewayId))].map(gatew
   const members=examples.filter(a=>a.gatewayId===gatewayId)
   return {gatewayId, members, id:'example-'+gatewayId.slice(0,-3)}
 })
-type ConnectorState = 'online'|'missing'|'stale'
+type ConnectorState = 'online'|'missing'|'stale'|'disabled'
 const sampleHealth:Record<string,ConnectorState>={'zephyr-gw':'missing','scout-gw':'stale'}
 const healthEvent='preview-connector-change'
 function subscribeHealth(refresh:()=>void) {
@@ -131,7 +131,7 @@ export function usePreviewConnector(gatewayId?:string) {
   function checkConnection():ConnectorState {
     if(!gatewayId)return 'online'
     const signal=localStorage.getItem(key) ?? sampleHealth[gatewayId] ?? 'online'
-    if(signal==='missing' || signal==='online')return signal
+    if(signal==='disabled' || signal==='missing' || signal==='online')return signal
     // Old previews stored missed heartbeats as timestamps.
     return Number(signal)>Date.now()-90000?'online':'stale'
   }
@@ -141,8 +141,8 @@ export function usePreviewConnector(gatewayId?:string) {
     localStorage.setItem(key,status)
     window.dispatchEvent(new Event(healthEvent))
   }
-  const label=health==='missing'?'Arc Forge plugin missing':health==='stale'?'Arc Forge not responding':'Arc Forge connected'
-  return {health,label,simulate,checkConnection,Icon:health==='missing'?Unplug:RadioTower}
+  const label=health==='disabled'?'Arc Forge plugin disabled':health==='missing'?'Arc Forge plugin missing':health==='stale'?'Arc Forge not responding':'Arc Forge connected'
+  return {health,label,simulate,checkConnection,Icon:health==='stale'?RadioTower:Unplug}
 }
 
 export function previewSystemUrl(id:string,host:typeof previewHosts[number]) {

@@ -2716,5 +2716,12 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 .sys-connector {border-bottom:1px solid var(--border);padding-bottom:.75rem}
 .sys-connector-preview summary {cursor:pointer}
 .sys-connector p,.sys-connector-preview p,.sys-connector small {display:block;color:var(--muted-foreground);margin-top:.4rem}
-:is(.sys-connector,.sys-connector-preview)>div {display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.65rem}
-:is(.sys-connector,.sys-connector-preview) button {border:1px solid var(--border);border-radius:2rem;padding:.28rem .65rem;font-weight:500;font-size:.75rem}
+.connector-actions,.sys-connector-preview>div {display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.65rem}
+.connector-actions :is(button,a),.sys-connector-preview button {border:1px solid var(--border);border-radius:2rem;padding:.28rem .65rem;font-weight:500;font-size:.75rem}
+
+.oc-connection .connector-help {flex:1 1 24rem}
+.connector-help {min-width:0;overflow-wrap:anywhere}
+.connector-help small {display:block;margin-top:.5rem;color:var(--muted-foreground)}
+.connector-actions :is(button,a),.oc-settings .connector-actions a {display:inline-flex;align-items:center;gap:.35rem;color:var(--foreground);background:var(--background)}
+.connector-actions :is(button,a):hover {background:var(--secondary)}
+.connector-help textarea {width:100%;margin-top:.6rem;font-size:.8rem}

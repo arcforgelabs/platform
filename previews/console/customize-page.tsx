@@ -99,6 +99,42 @@ const sampleGatewayPlugins:Record<string,string[]> = {
 }
 const connectorId='arcforgelabs-connector'
 
+function ConnectorHelp({agent}:{agent:string}) {
+  const host=previewHost(agent)!
+  const {health,label,checkConnection}=usePreviewConnector(host.gatewayId)
+  const [copy,setCopy]=useState<'ready'|'copied'|'manual'>('ready')
+  const [checked,setChecked]=useState(false)
+  const name=previewAgentChoices().find(a=>a.id===agent)!.name
+  const action={
+    online:'check for an approved update',
+    disabled:'reactivate the plugin',
+    missing:'reinstall the plugin',
+    stale:'diagnose the connection',
+  }[health]
+  const prompt=[
+    'Please help me '+action+' for Arc Forge on '+host.gatewayId+' (agent '+host.members.find(a=>a.id===agent)!.agentId+').',
+    'Verify the gateway and inspect the Arc Forge plugin (arcforgelabs-connector, @arcforgelabs/openclaw-connector). Check installation, version, enabled state and connection first.',
+    'Explain what you found. Ask for confirmation before changes or a restart.'+(host.members.length>1?' This gateway is shared.':''),
+    'Use only a verified compatible Arc Forge release. Preserve settings and never expose credentials. If permissions, pairing or the approved package are unavailable, stop and tell me what an administrator needs to do.',
+    'After any approved repair, verify the plugin loads and tell me how to confirm sync in Arc Forge.'
+  ].join(' ')
+  async function copyPrompt(){
+    try {await navigator.clipboard.writeText(prompt);setCopy('copied')}
+    catch {setCopy('manual')}
+  }
+  return <div className="connector-help">
+    <strong>{health==='online'?'Update Arc Forge':label}</strong>
+    <p>{health==='online'?'Updates require gateway access. ': 'Arc Forge can’t reach '+host.gatewayId+' through the plugin. '}Ask {name} to {action} with this prompt.</p>
+    <div className="connector-actions">
+      <button type="button" onClick={copyPrompt}>{copy==='copied'?<Check size={14}/>:<Copy size={14}/>}{copy==='copied'?'Copied':'Copy prompt'}</button>
+      <a href={'/agents?previewAgent='+encodeURIComponent(agent)} target="_blank" rel="noopener noreferrer">Open {name}<ExternalLink size={13}/></a>
+      {health!=='online' && <button type="button" onClick={()=>setChecked(checkConnection()===health)}>Check again</button>}
+    </div>
+    {copy==='manual' && <textarea aria-label="Recovery prompt" readOnly rows={5} onFocus={e=>e.currentTarget.select()} value={prompt}/>}
+    <small role="status">{checked?'Still disconnected. ':''}{copy==='manual'?'Select and copy the prompt above. ':''}Preview only · No live gateway</small>
+  </div>
+}
+
 function CustomizeWorkspace({agent, selector,section,setSection,settings,setSettings}: {
   agent:string; selector:React.ReactNode; section:CustomizeSection; setSection:(v:CustomizeSection)=>void
   settings:boolean; setSettings:(v:boolean)=>void
@@ -156,10 +192,9 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     localStorage.setItem(key, JSON.stringify(host?{...next,tools:next.tools.filter(t=>t.kind!=='plugin')}:next))
   }
   const {health,checkConnection,simulate:setSignal}=usePreviewConnector(host?.gatewayId)
-  const [retried,setRetried]=useState(false)
   const [confirmRemove,setConfirmRemove]=useState(false)
-  useEffect(()=>{setRetried(false);setConfirmRemove(false)},[health])
-  function simulate(status:'online'|'missing'|'stale') {
+  useEffect(()=>setConfirmRemove(false),[health])
+  function simulate(status:'disabled'|'missing'|'stale') {
     setSignal(status)
     setConfirmRemove(false)
     setDetail('')
@@ -169,12 +204,9 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
     <a href={previewSystemUrl(agent,host)}><Server size={15}/>{host.gatewayId}</a>
     <SharedComputerLink id={agent} name={previewAgentChoices().find(a=>a.id===agent)!.name}/>
   </div>
-  const warning=offline && <div className="oc-connection" role="status">
-    <div><strong>{health==='missing'?'Arc Forge was uninstalled':retried?'Still waiting for Arc Forge':'Arc Forge stopped responding'}</strong>
-      <p>{host.gatewayId} · Last known settings. Changes are paused for {shared?'both agents':'this agent'}.</p></div>
-    {health==='stale' && !retried ?
-      <Button variant="outline" size="sm" onClick={()=>{setRetried(checkConnection()==='stale')}}>Retry check</Button> :
-      <Button variant="outline" size="sm" onClick={()=>simulate('online')}>{health==='missing'?'Simulate reinstall':'Simulate reconnect'}</Button>}
+  const warning=offline && <div className="oc-connection">
+    <ConnectorHelp key={health} agent={agent}/>
+    <a className="text-xs" href={previewSystemUrl(agent,host)}>Device details</a>
   </div>
   const inventory=host && ['browser','device-pair','file-transfer',...(sampleGatewayPlugins[host.gatewayId] ?? [])]
   const bundled = plannedBoxPlugins.filter(p => (!inventory || p.source==='Managed box' || inventory.includes(p.id))
@@ -233,7 +265,9 @@ function CustomizeWorkspace({agent, selector,section,setSection,settings,setSett
               <Button variant="destructive" onClick={()=>simulate('missing')}>Confirm uninstall</Button></div>
           </> : <>
             <small className="oc-installed">Connected · Simulated heartbeat</small>
-            <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>simulate('stale')}>Simulate missed heartbeat</Button>
+            <ConnectorHelp agent={agent}/>
+            <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>simulate('disabled')}>Simulate disabled</Button>
+              <Button variant="outline" onClick={()=>simulate('stale')}>Simulate missed heartbeat</Button>
               <Button variant="outline" onClick={()=>setConfirmRemove(true)}>Uninstall</Button></div>
           </> : selected.tool ? <Button disabled={offline} variant="outline" onClick={() => remove(selected.tool!)}>Remove</Button> : <small>Included with this computer</small>}
         </div> : <>

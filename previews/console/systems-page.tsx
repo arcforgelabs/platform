@@ -141,7 +141,7 @@ export function SystemsPage() {
       <div className="oc-content">
         {compact && <div><button className="sys-expand" onClick={()=>collapse(false)}><CatalogPanel size={15}/> Systems</button></div>}
         {inventory.data?.failed && <p>Some computer lists are unavailable.</p>}
-        {active ? <SystemOverview machine={active} systems={systems} preview={preview} go={id=>{setStatus('All');find('');pick(id)}}/> : <p>{message}</p>}
+        {active ? <SystemOverview agent={scope.id} machine={active} systems={systems} preview={preview} go={id=>{setStatus('All');find('');pick(id)}}/> : <p>{message}</p>}
       </div>
     </div>
   </Page>
@@ -157,36 +157,24 @@ function GatewayIndicator({gateway}:{gateway?:string}) {
   return health==='online'?<Server aria-label="Gateway"/>:<Icon className="connector-alert" aria-label={'Gateway · '+label}/>
 }
 
-function ConnectorDetails({gateway,agents}:{gateway:string;agents:string}) {
-  const {health,label,Icon,simulate,checkConnection}=usePreviewConnector(gateway)
-  const [checked,setChecked]=useState(false)
-  const [confirm,setConfirm]=useState(false)
-  useEffect(()=>{setChecked(false);setConfirm(false)},[health])
+function ConnectorDetails({gateway,agent}:{gateway:string;agent:string}) {
+  const {health,simulate}=usePreviewConnector(gateway)
+  const host=previewHosts.find(h=>h.gatewayId===gateway)!
+  const target=host.members.find(a=>a.id===agent) ?? host.members[0]
   if(health==='online')return <details className="sys-connector-preview">
     <summary>Arc Forge · Connected</summary>
     <p>Preview a connection issue</p>
     <div><button onClick={()=>simulate('missing')}>Plugin missing</button>
+      <button onClick={()=>simulate('disabled')}>Disabled</button>
       <button onClick={()=>simulate('stale')}>No response</button></div>
   </details>
-  const missing=health==='missing'
   return <div className="sys-connector">
-    <strong><Icon size={15}/>{label}</strong>
-    <p role="status">{confirm?'Reinstall Arc Forge on '+gateway+' for '+agents+'?':checked?
-      (missing?'The plugin is still missing.':'Still waiting for a heartbeat.'):
-      'Console sync is paused for '+agents+'.'}</p>
-    <div>{confirm ? <>
-      <button onClick={()=>simulate('online')}>Confirm reinstall</button>
-      <button onClick={()=>setConfirm(false)}>Cancel</button>
-    </> : <>
-      <button onClick={()=>setChecked(checkConnection()===health)}>Check again</button>
-      {missing?<button onClick={()=>setConfirm(true)}>Reinstall</button>:
-        <button onClick={()=>simulate('online')}>Reconnect</button>}
-    </>}</div>
-    <small>Simulated recovery</small>
+    <ConnectorHelp key={target.id+health} agent={target.id}/>
+    <button className="mt-2 text-xs text-muted-foreground" onClick={()=>simulate('online')}>Simulate restored connection</button>
   </div>
 }
 
-function SystemOverview({machine:m,systems,preview,go}:{machine:Machine;systems:Machine[];preview:boolean;go:(id:string)=>void}) {
+function SystemOverview({machine:m,systems,preview,go,agent}:{agent:string;machine:Machine;systems:Machine[];preview:boolean;go:(id:string)=>void}) {
   const linked = systems.filter(x=>m.host ? x.id===m.host : x.host===m.id)
   const gateway=preview && !m.host ? m.name : undefined
   const {health,label,Icon}=usePreviewConnector(gateway)
@@ -222,10 +210,10 @@ function SystemOverview({machine:m,systems,preview,go}:{machine:Machine;systems:
       {desktop}
       {details && <section id="system-details" aria-label="Device details" onKeyDown={e=>{if(e.key==='Escape')closeDetails()}}>
       <header><strong>Device details</strong><button ref={closeButton} aria-label="Close details" onClick={closeDetails}><CloseSystem/></button></header>
-      {gateway && health!=='online' && <ConnectorDetails key={gateway} gateway={gateway} agents={m.agent || m.name}/>}
+      {gateway && health!=='online' && <ConnectorDetails key={gateway} gateway={gateway} agent={agent}/>}
       <h3>{m.name}</h3>
     <dl>{[['Status',systemState(m)],['Type',m.host?'Paired node':'Gateway'],[m.host?'Processor':'Hosting',spec?.location],['Platform',m.os],['Agents',m.agent],['Backups',m.agent?'Daily · Entire computer':undefined]].map(([key,value])=>value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
-    {gateway && health==='online' && <ConnectorDetails key={gateway} gateway={gateway} agents={m.agent || m.name}/>}
+    {gateway && health==='online' && <ConnectorDetails key={gateway} gateway={gateway} agent={agent}/>}
     {spec && <>{m.agent&&<p className="my-3 text-xs text-muted-foreground">Last backup today at 02:00 UTC. Restoring this computer affects all its agents.</p>}<h3>Reported statistics</h3>
     <dl><div><dt>CPU</dt><dd>{spec.cpu}</dd></div><div><dt>Memory</dt><dd>{spec.ram} GB</dd></div>
       {spec.volumes.map(v=><div key={v.name}><dt>{v.name}</dt><dd>{v.used} / {v.total} GB</dd></div>)}</dl></>}
