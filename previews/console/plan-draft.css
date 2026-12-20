@@ -2667,3 +2667,33 @@ body:has(.ab-edit) [data-slot=dialog-overlay] {backdrop-filter:blur(3px)}
 .gateway-options b {font-size:21px;color:var(--foreground);font-weight:500}
 .gateway-choice button[role=combobox] {width:100%;overflow:hidden}
 @media(max-width:620px){.gateway-options{grid-template-columns:1fr}.gateway-options label{gap:3px;padding:12px}.gateway-options span:last-child{margin:0}.gateway-options svg{margin-bottom:2px}}
+
+.remote-toolbar button.remote-sharing {
+  display:inline-flex;align-items:center;gap:.45rem;margin-right:auto;
+  padding:0 .45rem 0 .25rem;border-radius:999px;white-space:nowrap;font-size:.8rem;
+}
+.remote-sharing .remote-faces {display:flex}
+.remote-sharing img,.remote-members img {width:26px;height:26px;padding:2px;border-radius:50%;background:var(--card);border:1px solid var(--console-panel)}
+.remote-sharing img+img {margin-left:-6px}
+.remote-sharing svg {width:13px;height:13px}
+.remote-members {
+  z-index:85;width:min(16rem,calc(100vw - 1rem));padding:14px;
+  background:var(--popover);color:var(--popover-foreground);border:1px solid var(--border);
+  border-radius:14px;box-shadow:0 8px 24px #0003;font-size:.875rem;
+}
+.remote-members strong {font-weight:600}
+.remote-members ul {display:grid;gap:8px;margin-top:12px;max-height:12rem;overflow:auto}
+.remote-members li {display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}
+.remote-members img {flex:none}
+.remote-sharing + .remote-notice {left:10rem}
+@container (max-width:49rem) {
+  .remote-sharing + .remote-notice {width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@container (max-width:31rem) {
+  .remote-toolbar button.remote-sharing {padding:0 .2rem}
+  .remote-sharing span:not(.remote-faces),.remote-sharing svg {display:none}
+  .remote-sharing img {width:22px;height:22px}
+}
+
+/* A workspace opening during the Settings leave delay takes precedence. */
+.section-anchor[data-peek=true]:has(~ * .oc-workspace:is([data-compact=false],[data-peek=true]) > aside) {display:none}

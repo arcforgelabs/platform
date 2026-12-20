@@ -584,7 +584,12 @@ export const Route = createFileRoute('/_authenticated/settings/${retiredSetting}
     setPeek(false)
     showSettings(false)
     const reveal = () => { hold(); if (!open) setPeek(true) }
-    const settings = () => { hold(); showSettings(current?.title !== 'Settings'); setPeek(true) }
+    const settings = () => {
+      if ((current && open) || document.querySelector('.oc-workspace:is([data-compact="false"],[data-peek="true"]) > aside')) return
+      hold()
+      showSettings(current?.title !== 'Settings')
+      setPeek(true)
+    }
     const pin = () => { hold(); showSettings(false); setPeek(false); setOpen(true) }
     window.addEventListener('settings-peek', settings)
     window.addEventListener('section-peek', reveal)

@@ -229,6 +229,24 @@ function ResourceHistory({label,samples,capacity}:{label:'CPU'|'Memory';samples:
   </div>
 }
 
+import * as DesktopSharing from '@radix-ui/react-popover'
+
+function SharedDesktopAgents({members,container}:{members:ReturnType<typeof previewAgentChoices>;container?:HTMLElement|null}){
+  const portrait=(a:typeof members[number])=><img key={a.id} alt="" src={'/lobsterdex/'+readPalette(a.id,a.palette)+'.svg'}/>
+  return <DesktopSharing.Root>
+    <DesktopSharing.Trigger className="remote-sharing" aria-label={'Shared desktop and browser · '+members.map(a=>a.name).join(', ')}>
+      <span className="remote-faces">{members.slice(0,3).map(portrait)}</span>
+      <span>{members.length} agents</span><PickerArrow/>
+    </DesktopSharing.Trigger>
+    <DesktopSharing.Portal container={container}>
+      <DesktopSharing.Content align="start" sideOffset={8} collisionPadding={8} aria-label="Shared desktop and browser" className="remote-members">
+        <strong>Shared desktop and browser</strong>
+        <ul>{members.map(a=><li key={a.id}>{portrait(a)}<span>{a.name}</span></li>)}</ul>
+      </DesktopSharing.Content>
+    </DesktopSharing.Portal>
+  </DesktopSharing.Root>
+}
+
 function SystemDesktop({machine,preview,standalone}:{machine:Machine;preview:boolean;standalone:boolean}) {
   const panel=useRef<HTMLDivElement>(null)
   const [controlling,control]=useState(false)
@@ -253,6 +271,8 @@ function SystemDesktop({machine,preview,standalone}:{machine:Machine;preview:boo
     } catch {setError('Fullscreen unavailable. Open the desktop in a new window.')}
   }
   if(!preview || !machine.desktop || !machine.online) return <div className="remote-empty"><SystemMonitor/>{machine.online===false?'This device is offline':'No desktop available'}</div>
+  const host=previewHosts.find(h=>h.id===machine.id)
+  const members=host && host.members.length>1 ? previewAgentChoices().filter(a=>host.members.some(m=>m.id===a.id)) : []
   const screen=<div className="remote-screen">
     <img src={'/'+photo+'.jpg'} alt={machine.name+' desktop preview'} draggable={false}/>
     <div className="remote-dock" aria-hidden><DesktopBrowser/><DesktopFolder/><Terminal/></div>
@@ -260,6 +280,7 @@ function SystemDesktop({machine,preview,standalone}:{machine:Machine;preview:boo
   if(!connected) return <div className="remote-empty"><SystemMonitor/>Desktop disconnected<button onClick={()=>connect(true)}>Reconnect</button></div>
   return <div ref={panel} className="remote-panel">
     <div className="remote-toolbar">
+      {members.length>1 && <SharedDesktopAgents members={members} container={fullscreen?panel.current:undefined}/>}
       {controlling && <small className="remote-notice" role="status">Preview only · No input sent</small>}
       <button className="remote-control" title="Control preview · No input is sent to this device." aria-pressed={controlling} onClick={()=>control(!controlling)}><DesktopPointer/>{controlling?'Release control':'Take control'}</button>
       <button aria-label={fullscreen?'Exit fullscreen':'Enter fullscreen'} title={fullscreen?'Exit fullscreen':'Enter fullscreen'} onClick={expand}>{fullscreen?<ExitScreen/>:<EnterScreen/>}</button>
