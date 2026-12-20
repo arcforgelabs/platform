@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { createWebhookHandler, signatureV3, verifySignatureV3, WAKE_EVENTS, watchedChanges, type WatchedChange } from "./webhook.js";
+import { automationPrompt, DEFAULT_FOLLOW_UP_PROMPT, createWebhookHandler, signatureV3, verifySignatureV3, WAKE_EVENTS, watchedChanges, type WatchedChange } from "./webhook.js";
 
 const SECRET = "fixture-secret"; const BASE = "https://c0test-hooks.example.com"; const NOW = 1_800_000_000_000;
 
@@ -10,7 +10,7 @@ function request(body: string, headers: Record<string, string>, method = "POST")
 function response() { const res: any = { statusCode: 0, headers: {}, body: "", setHeader(k: string, v: string) { this.headers[k] = v; }, end(b: string) { this.body = b; } }; return res; }
 function signed(body: string, at = NOW) { return { "x-hubspot-request-timestamp": String(at), "x-hubspot-signature-v3": signatureV3(SECRET, "POST", `${BASE}/hubspot/webhook`, body, String(at)) }; }
 function handler(dispatched: WatchedChange[], portal?: string, wakeOn?: readonly string[]) {
-  return createWebhookHandler({ secret: () => SECRET, publicUrl: () => BASE, portalId: () => portal, wakeOn: () => wakeOn, now: () => NOW, log: { info() {}, warn() {} }, dispatch: async (c) => { dispatched.push(c); } });
+  return createWebhookHandler({ secret: () => SECRET, publicUrl: () => BASE, portalId: () => portal, wakeOn: () => wakeOn, now: () => NOW, log: { info() {}, warn() {} }, dispatch: async batch => { dispatched.push(...batch.map(item => item.change)); } });
 }
 
 describe("HubSpot webhook", () => {
@@ -42,14 +42,28 @@ describe("HubSpot webhook", () => {
     expect(res.statusCode).toBe(401); expect(dispatched).toEqual([]);
   });
 
-  it("answers 200 and starts one follow-up for a signed call event, once", async () => {
-    const dispatched: WatchedChange[] = []; const h = handler(dispatched, "7");
-    const body = JSON.stringify([{ eventId: 1, objectTypeId: "0-48", objectId: 21, portalId: 7, subscriptionType: "object.propertyChange", propertyName: "hs_call_summary" }]);
-    const res = response(); await h(request(body, signed(body)), res);
-    const again = response(); await h(request(body, signed(body)), again);
-    await new Promise((r) => setTimeout(r, 0));
-    expect([res.statusCode, again.statusCode]).toEqual([200, 200]);
-    expect(dispatched.map((c) => c.objectId)).toEqual(["21"]);
+  it("waits for durable admission and supplies stable retry IDs without suppressing later changes", async () => {
+    const ids: string[] = [];
+    const event = { eventId: 1, objectTypeId: "0-48", objectId: 21, portalId: 7,
+      subscriptionType: "object.propertyChange", propertyName: "hs_call_summary" };
+    for (const [attemptNumber, occurredAt] of [[0, 100], [1, 100], [0, 200]]) {
+      const body = JSON.stringify([{ ...event, attemptNumber, occurredAt }]);
+      const res = response();
+      const handle = createWebhookHandler({
+        secret: () => SECRET, publicUrl: () => BASE, portalId: () => "7",
+        now: () => NOW, log: { info() {}, warn() {} },
+        dispatch: async batch => {
+          await Promise.resolve();
+          expect(res.statusCode).toBe(0);
+          ids.push(batch[0].eventId);
+          if (!attemptNumber && occurredAt === 100) throw new Error("storage unavailable");
+        },
+      });
+      await handle(request(body, signed(body)), res);
+      expect(res.statusCode).toBe(ids.length === 1 ? 503 : 200);
+    }
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[2]).not.toBe(ids[1]);
   });
 
   it("wakes only on the summary and new notes by default, and on what webhook.wakeOn lists", async () => {
@@ -64,10 +78,8 @@ describe("HubSpot webhook", () => {
     expect(watchedChanges(events, "7", [])).toEqual([]);
     const dispatched: WatchedChange[] = []; const body = JSON.stringify(events.slice(0, 1));
     const res = response(); await handler(dispatched, "7")(request(body, signed(body)), res);
-    await new Promise((r) => setTimeout(r, 0));
     expect(res.statusCode).toBe(200); expect(dispatched).toEqual([]);
     await handler(dispatched, "7", ["call.creation"])(request(body, signed(body)), response());
-    await new Promise((r) => setTimeout(r, 0));
     expect(dispatched.map((c) => c.objectId)).toEqual(["31"]);
   });
 
@@ -77,22 +89,15 @@ describe("HubSpot webhook", () => {
     const res2 = response(); await off(request("[]", {}), res2); expect(res2.statusCode).toBe(503);
   });
 });
-describe("follow-up without a transcript", () => {
-  it("tells the agent to use the call notes and summary, and to check the source note before it creates", async () => {
-    const { followUpMessage } = await import("./webhook.js");
-    const text = followUpMessage({ kind: "call", objectId: "11", reasons: ["object.creation"] });
-    expect(text).toContain("hs_call_summary");
-    expect(text).toContain("Tasks made from call");
-    expect(text).not.toContain("If it has no transcript yet, stop");
-  });
-});
-describe("follow-up prompt", () => {
-  it("uses the configured prompt in place of the built-in one, and keeps the record line", async () => {
-    const { followUpMessage, DEFAULT_FOLLOW_UP_PROMPT } = await import("./webhook.js");
-    const text = followUpMessage({ kind: "call", objectId: "12", reasons: ["object.creation"] }, "Make one task only.");
-    expect(text).toContain("id 12");
-    expect(text).toContain("Make one task only.");
-    expect(text).not.toContain(DEFAULT_FOLLOW_UP_PROMPT);
-    expect(followUpMessage({ kind: "call", objectId: "12", reasons: [] }, "  ")).toContain(DEFAULT_FOLLOW_UP_PROMPT);
+describe("automation instructions", () => {
+  it("uses event data for both record types and preserves configured instructions", () => {
+    expect(automationPrompt()).toContain("hs_call_summary");
+    expect(automationPrompt()).toContain("Tasks made from call");
+    expect(automationPrompt("  ")).toContain(DEFAULT_FOLLOW_UP_PROMPT);
+    const custom = automationPrompt("Make one task only.");
+    expect(custom).toContain("payload.objectId");
+    expect(custom).toContain("hs_notes");
+    expect(custom).toContain("Make one task only.");
+    expect(custom).not.toContain(DEFAULT_FOLLOW_UP_PROMPT);
   });
 });

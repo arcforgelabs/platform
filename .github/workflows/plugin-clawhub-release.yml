@@ -181,7 +181,7 @@ jobs:
       ${{ !cancelled() && needs.pack.result == 'success' && needs.validate.result == 'success'
           && !inputs.dry_run && github.ref == 'refs/heads/main'
           && ((inputs.plugin == 'artifact-review' && needs.attest-artifact-review.result == 'success')
-              || (contains(fromJSON('["fergus","local-browser"]'), inputs.plugin)
+              || (contains(fromJSON('["fergus","hubspot","local-browser"]'), inputs.plugin)
                   && needs.attest-artifact-review.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -220,7 +220,7 @@ jobs:
     # Optional attestation skips propagate through GitHub's implicit success() check.
     if: >-
       ${{ !cancelled() && needs.release-preflight.result == 'success'
-          && !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","local-browser"]'), inputs.plugin)
+          && !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser"]'), inputs.plugin)
           && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -293,6 +293,7 @@ jobs:
         set -euo pipefail
         case "$PLUGIN" in
           fergus) source_path=extensions/fergus ;;
+          hubspot) source_path=extensions/hubspot ;;
           artifact-review) source_path=extensions/artifact-review ;;
           local-browser) source_path=extensions/local-browser ;;
           *) echo "::error::plugin not allowed for publication"; exit 1 ;;

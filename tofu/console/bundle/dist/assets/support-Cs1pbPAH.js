@@ -1,1 +1,0 @@
-import{t as e}from"./support-CdJln6rX.js";var t=e;export{t as component};

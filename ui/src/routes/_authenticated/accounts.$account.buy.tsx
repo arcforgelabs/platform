@@ -1,9 +1,12 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { BuyBox } from '@/features/onboarding/buy-box'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
+// Preserve bookmarked account links without keeping a second checkout screen.
 export const Route = createFileRoute('/_authenticated/accounts/$account/buy')({
-  component: function Buy() {
-    const { account } = Route.useParams()
-    return <BuyBox account={account} />
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: '/create-agent',
+      search: { account: params.account },
+      replace: true,
+    })
   },
 })

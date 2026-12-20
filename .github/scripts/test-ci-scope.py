@@ -118,9 +118,9 @@ class Reuse(Repo):
         # The kill switch wins over a good entry.
         self.assertIn("checks_roles=true\n", self.run_main("o/r", own, reuse="off"))
 
-    def run_push(self, refs, pr_ref, reuse="", green=None, before=None):
+    def run_push(self, refs, pr_ref, reuse="", green=None, before=None, ref="refs/heads/main"):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-docs": ["docs/**"]}', "REUSE_LANES": "checks-roles",
-               "EVENT": "push", "BASE": before or self.two, "HEAD": git("rev-parse", "HEAD"),
+               "EVENT": "push", "REF": ref, "BASE": before or self.two, "HEAD": git("rev-parse", "HEAD"),
                "GH_TOKEN": "t", "REPO": "o/r", "PR_REF": "", "HEAD_REPO": "", "REUSE": reuse}
         prs = pr_ref if callable(pr_ref) else (lambda repo, token, sha: pr_ref)
         out = io.StringIO()
@@ -155,8 +155,7 @@ class Reuse(Repo):
     def test_a_release_branch_push_runs_every_lane_and_reuses_nothing(self):
         self.commit("docs/c.md")
         own = {"refs/heads/main"}
-        with mock.patch.dict(os.environ, {"REF": "refs/heads/release/2026.11.4"}):
-            out = self.run_push(own, "", green=self.two, before=self.two)
+        out = self.run_push(own, "", green=self.two, before=self.two, ref="refs/heads/release/2026.11.4")
         self.assertIn("checks_roles=true\n", out)
         self.assertIn("reused=\n", out)
         self.assertIn("checks_roles=false\n", self.run_push(own, "", green=self.two, before=self.two))

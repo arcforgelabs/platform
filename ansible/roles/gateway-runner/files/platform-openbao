@@ -263,6 +263,33 @@ def publish_all(sha: str) -> int:
     return 1 if sum(publish(os.path.join(base, n)) for n in outs) else 0
 
 
+def first_retired(rs, approved):
+    """Report only a complete private receipt for this exact first grant."""
+    import json
+    import time
+    directory = os.path.join(WORK, "runner-first", "changes")
+    deadline = time.monotonic() + 420
+    while time.monotonic() < deadline:
+        if any(os.path.lexists(os.path.join(directory, name))
+               for name in ("cleanup-uncertain", "reconcile")):
+            return False
+        try:
+            raw = rs.diagnostic_file(os.path.join(directory, "retired"), 8192)
+            if raw:
+                result = json.loads(raw)
+                removed = result["removed"]
+                return (result["plan_sha256"] == approved and result["uncertain"] == []
+                        and isinstance(removed, list) and len(removed) == 6
+                        and all(isinstance(item, str) and item for item in removed)
+                        and len(set(removed)) == 6)
+        except FileNotFoundError:
+            pass
+        except (ValueError, KeyError, TypeError, OSError):
+            return False
+        time.sleep(1)
+    return False
+
+
 def first_approval(rs, argv):
     import base64
     pickup = rs.load("first_pickup", rs.LIBEXEC + "/platform-device-pickup")
@@ -343,8 +370,14 @@ def main(argv: list[str]) -> int:
                                 start_new_session=True, pass_fds=(openbao_lock,)).returncode
             print("First grant and self-revocation recorded. Verify revocation independently." if not rc
                   else "First grant unconfirmed. Reconcile the unit, journal and audit. Do not repeat.",
-                  file=sys.stderr)
-            return rc
+                  file=sys.stderr, flush=True)
+            if rc:
+                return rc
+            if not first_retired(rs, argv[2]):
+                print("Retirement unconfirmed. Reconcile the journal and audit. Do not repeat.", file=sys.stderr)
+                return 1
+            print("Temporary access retired for plan", argv[2], file=sys.stderr)
+            return 0
         if step == "runner-enroll":
             # Fixed installed source only. Never pass the SOPS environment, root
             # recovery input, output publishing or a caller-selected command.

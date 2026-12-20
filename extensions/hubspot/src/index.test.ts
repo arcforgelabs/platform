@@ -3,7 +3,7 @@ import entry, { TOOL_NAMES } from "./index.js";
 const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../openclaw.plugin.json"), "utf8"));
 function load(pluginConfig: Record<string, unknown>) {
   const tools: string[] = []; const routes: string[] = [];
-  entry.register({ pluginConfig, config: {}, logger: { info() {}, warn() {} }, registerTool: (t: { name: string }) => tools.push(t.name), registerHttpRoute: (r: { path: string }) => routes.push(r.path) } as any);
+  entry.register({ registerService() {}, pluginConfig, config: {}, logger: { info() {}, warn() {} }, registerTool: (t: { name: string }) => tools.push(t.name), registerHttpRoute: (r: { path: string }) => routes.push(r.path) } as any);
   return { tools, routes };
 }
 describe("hubspot plugin", () => {

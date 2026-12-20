@@ -54,7 +54,7 @@ def validate(plan, source, approved):
     require(plan["dispatch_sha256"] != plan["inventory_sha256"])
     user = plan["staff"]
     enroll.check_login(user, plan["end"])
-    ids = {plan["cluster"], user["subject"], user["jti"]}
+    ids = {plan["cluster"], user["subject"], enroll.login_uuid(user["jti"])}
     require(len(ids) == 3 and all(UUID(v).int and str(UUID(v)) == v for v in ids))
     configuration(plan["run"], source)
 
