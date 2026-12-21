@@ -267,6 +267,29 @@ it('serializes competing quotes and merges measured costs behind the account bou
         job.jobId
       )
       expect(dispatched).toEqual([job.jobId])
+      const receipt = await connect().recordFulfilment(job)
+      expect(receipt.quoteRevision).toBe(q.quoteRevision)
+      await expect(
+        connect().recordFulfilment({ ...job, jobId: 'another' })
+      ).rejects.toThrow('conflict')
+      const failed = await connect().recordFulfilment({
+        ...job,
+        state: 'failed',
+      })
+      expect(await connect().recordFulfilment(job)).toEqual(failed)
+      await expect(
+        connect().recordFulfilment({
+          ...job,
+          state: 'ready',
+          target: {
+            computerId: 'c',
+            gatewayId: 'g',
+            generation: 1,
+            agentId: 'a',
+            upstreamAgentId: 'u',
+          },
+        })
+      ).rejects.toThrow('conflict')
       refund = true
       await expect(connect().verified(q.orderId)).rejects.toThrow('unavailable')
     } finally {
