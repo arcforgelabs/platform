@@ -54,6 +54,8 @@ type Services = {
   // Reload the invoice and resolve its payments, intent and latest charge.
   // Return null for ambiguous, reversed or unsettled payments.
   settledInvoice(invoiceId: string): Promise<Stripe.Invoice | null>
+  // Current server entitlement for this exact selection and revision.
+  entitled?(quote: Quote): Promise<boolean>
   webhookSecret: string
 }
 
@@ -149,6 +151,7 @@ export function sandboxBilling(
       usageTerms,
     } = await services.price(request)
     if (
+      (request.placement.kind === 'existing' && recurringMinor !== 0) ||
       !priceId ||
       !usageTerms ||
       !/^[A-Z]{3}$/.test(currency) ||
@@ -216,7 +219,7 @@ export function sandboxBilling(
     invoiceId: string,
     original?: Stripe.Invoice
   ) {
-    // No zero-due entitlement producer yet. Never infer one from a paid URL.
+    // Zero-due orders require the separate server entitlement check.
     if (quote.amountMinor === 0) throw new Error('unavailable')
     const fresh = await services.settledInvoice(invoiceId)
     if (!fresh) throw new Error('unavailable')
@@ -346,7 +349,28 @@ export function sandboxBilling(
   // Gateways may recover a lost notification by order ID. The consumer
   // keys its durable job on (accountId,orderId), never the event ID.
   async function verified(orderId: string) {
-    const { quote, priceId } = await load(orderId)
+    const { quote, priceId, acceptedAt } = await load(orderId)
+    if (acceptedAt === null) return null
+    if (quote.amountMinor === 0) {
+      // A zero amount is never proof of entitlement. Recheck on every
+      // lookup, even if a previous check created the order entry.
+      if (!services.entitled || (await services.entitled(quote)) !== true)
+        return null
+      await check(quote)
+      const payment: Payment = {
+        ...quote,
+        eventId: 'entitlement:' + quote.orderId,
+        paymentState: 'verified',
+        recordedAt: Date.now(),
+      }
+      return services.transaction(async (tx) => {
+        const key = verifiedKey(orderId)
+        const prior = await tx.get<{ payment: Payment }>(key)
+        if (prior) return prior.payment
+        await tx.put(key, { invoiceId: null, payment })
+        return payment
+      })
+    }
     const entry = await services.transaction((tx) =>
       tx.get<{ invoiceId: string; payment: Payment }>(verifiedKey(orderId))
     )

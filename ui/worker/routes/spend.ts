@@ -1,5 +1,6 @@
 import { authorize, HttpError } from '../authz'
 import { pilotFor } from '../billing/reconcile'
+import { usagePage } from '../billing/usage'
 import type { ConsoleDb } from '../db'
 import { json, type Route } from './context'
 
@@ -91,19 +92,16 @@ export const handleSpend: Route = async (request, ctx) => {
     now
   )
   if (!usage) return json(page)
-  return json({
-    version: 1,
-    accountId: m[1],
-    currency: page.currency,
-    timeZone: 'UTC',
-    through: now,
-    nextCursor: page.more ? page.days[0].date : null,
-    days: page.days.map(({ date, computerCents, pending }) => ({
-      date,
-      computersMinor: computerCents,
-      tokensMinor: null,
-      backupsMinor: null,
-      pending,
-    })),
-  })
+  const rated =
+    ctx.checkout?.BILLING_RATED_USAGE === 'enabled' &&
+    pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false
+  return json(
+    await usagePage(
+      m[1],
+      now,
+      range,
+      page,
+      rated ? ctx.data.system() : undefined
+    )
+  )
 }

@@ -247,6 +247,8 @@ it('shows only the owner a complete paid-line inventory and recorded usage for t
     lines: { has_more: false, data: [line] },
   }
   const reader = {
+    profile: async () => ({ card: null, canUpdate: false }),
+    openMethod: async () => portalUrl,
     invoices: async (_customer: string, after?: string) =>
       after === 'in_unrelated'
         ? { data: [invoice], has_more: false }
@@ -312,6 +314,20 @@ it('shows only the owner a complete paid-line inventory and recorded usage for t
   expect((await view('in_a'))?.headers.get('location')).toBe(
     invoice.hosted_invoice_url
   )
+  ctx.checkout = { BILLING_SHADOW: pilot, BILLING_SANDBOX_PORTAL: 'bpc_test' }
+  ctx.url = new URL(ORIGIN + '/api/accounts/' + ACCOUNT + '/billing/portal')
+  const open = (body: object) =>
+    route(
+      new Request(ctx.url, { method: 'POST', body: JSON.stringify(body) }),
+      ctx
+    )
+  expect((await open({ order_id: 'o-a' }))?.status).toBe(400)
+  expect(await (await open({}))!.json()).toEqual({ url: portalUrl })
+  expect(
+    await db
+      .prepare("SELECT target FROM account_audit WHERE action='billing.portal'")
+      .first('target')
+  ).toBe(ACCOUNT)
   ctx.url = originalUrl
   invoice.amount_paid = 499
   await expect(read()).resolves.toEqual({ state: 'review', reason: 'invoice' })

@@ -8,6 +8,7 @@
 import Stripe from 'stripe'
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
+import { profileReader } from '../billing/profile'
 import { pilotFor, reconcile, type LegacyReader } from '../billing/reconcile'
 import { statement, type StatementReader } from '../billing/statement'
 import { keyMode, type CheckoutEnv } from '../checkout'
@@ -141,6 +142,7 @@ function legacyReader(env: CheckoutEnv, live: boolean): StatementReader | null {
     timeout: 10000,
   })
   return {
+    ...profileReader(stripe, env),
     invoices: (customer, after) =>
       stripe.invoices.list({ customer, starting_after: after, limit: 50 }),
     invoice: (id) => stripe.invoices.retrieve(id),
@@ -158,22 +160,57 @@ export function shadowRoute(
 ): Route {
   return async (request, ctx) => {
     const match =
-      /^\/api\/accounts\/([^/]+)\/billing\/(reconciliation|statement(?:\/(in_[a-zA-Z0-9_]+))?)$/.exec(
+      /^\/api\/accounts\/([^/]+)\/billing\/(portal|reconciliation|statement(?:\/(in_[a-zA-Z0-9_]+))?)$/.exec(
         ctx.url.pathname
       )
     if (!match) return null
+    const portal = match[2] === 'portal'
+    if (
+      portal &&
+      (!ctx.checkout?.BILLING_SANDBOX_PORTAL ||
+        !pilotFor(match[1], ctx.checkout.BILLING_SHADOW))
+    )
+      return null
     if (!ctx.dir || !ACCOUNT_ID.test(match[1]))
       throw new HttpError(404, 'not found')
     await authorize(ctx.dir, ctx.identity, match[1], 'billing.manage')
     const env = ctx.checkout
     const pilot = pilotFor(match[1], env?.BILLING_SHADOW)
     if (!env || !pilot) throw new HttpError(404, 'not found')
-    if (request.method !== 'GET')
+    if (request.method !== (portal ? 'POST' : 'GET'))
       return json({ error: 'method not allowed' }, 405)
     const unavailable = () => json({ error: 'Billing unavailable' }, 503)
     try {
       const source = reader(env, pilot.live)
       if (!ctx.data || !source) return unavailable()
+      if (portal) {
+        if (pilot.live || !('openMethod' in source)) return unavailable()
+        const text = await request.text()
+        const body = text.trim() ? JSON.parse(text) : {}
+        if (
+          ctx.url.search ||
+          !body ||
+          typeof body !== 'object' ||
+          Array.isArray(body) ||
+          Object.keys(body).length
+        )
+          return json({ error: 'No selectors allowed' }, 400)
+        const inventory = await reconcile(
+          await ctx.data.forAccount(pilot.accountId),
+          pilot,
+          source
+        )
+        if (inventory.state !== 'observed') return unavailable()
+        await authorize(
+          ctx.dir,
+          ctx.identity,
+          pilot.accountId,
+          'billing.manage'
+        )
+        const url = await source.openMethod(pilot)
+        await audit(ctx, pilot.accountId, 'billing.portal', pilot.accountId)
+        return json({ url })
+      }
       if (match[2] !== 'reconciliation') {
         if (!('invoices' in source)) return unavailable()
         return await statement(

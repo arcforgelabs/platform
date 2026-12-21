@@ -66,6 +66,13 @@ describe('Usage page before usage is connected', () => {
       if (url.endsWith('/billing/statement'))
         return Response.json({
           state: 'observed',
+          profile: {
+            name: 'Acme',
+            email: 'owner@example.test',
+            country: 'AU',
+            card: { brand: 'Visa', last4: '4242' },
+            canUpdate: true,
+          },
           accountId,
           currency: 'AUD',
           prepaidAudMinor: 9900,
@@ -121,6 +128,10 @@ describe('Usage page before usage is connected', () => {
       .toBeVisible()
     await expect.element(s.getByText('$0.00', { exact: true })).toBeVisible()
     await expect.element(s.getByText(/Includes pending charges/)).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Update payment method' }))
+      .toBeVisible()
+    await expect.element(s.getByText('Visa •••• 4242')).toBeVisible()
     const prefix = import.meta.env.VITE_BILLING_CAPTURE_PREFIX
     if (prefix) await import('@/styles/index.css')
     if (prefix)

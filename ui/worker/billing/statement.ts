@@ -2,9 +2,11 @@ import type Stripe from 'stripe'
 import { creditLeftCents } from '../claw-day'
 import type { ConsoleDb } from '../db'
 import { json } from '../routes/context'
+import type { profileReader } from './profile'
 import { idOf, reconcile, type LegacyReader, type Pilot } from './reconcile'
 
-export interface StatementReader extends LegacyReader {
+export interface StatementReader
+  extends LegacyReader, ReturnType<typeof profileReader> {
   invoices(
     customer: string,
     after?: string
@@ -111,8 +113,10 @@ export async function statement(
   }
   const credit = await creditLeftCents(db, pilot.accountId, Date.now())
   if (!Number.isSafeInteger(credit)) return json({ state: 'review' })
+  const profile = await reader.profile(pilot).catch(() => null)
   return json({
     ...inventory,
+    profile,
     prepaidAudMinor: credit,
     invoices: visible.slice(0, 12).map((item) => ({
       id: item.id,

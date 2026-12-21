@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { ApiError, getJson } from '@/lib/api'
+import { ApiError, getJson, sendJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 
@@ -19,6 +20,13 @@ type Statement =
       state: 'observed'
       accountId: string
       currency: string
+      profile?: {
+        name: string | null
+        email: string | null
+        country: string | null
+        card: { brand: string; last4: string } | null
+        canUpdate: boolean
+      } | null
       prepaidAudMinor: number
       latestInvoicesPaidMinor: number
       latestInvoicesCreditAppliedMinor: number
@@ -46,6 +54,24 @@ export function OrganisationStatement({
   accountId: string
   fallback?: React.ReactNode
 }) {
+  const [opening, setOpening] = useState(false)
+  const [failed, setFailed] = useState(false)
+  async function updateMethod() {
+    setOpening(true)
+    setFailed(false)
+    try {
+      const { url } = await sendJson<{ url: string }>(
+        'POST',
+        '/api/accounts/' + encodeURIComponent(accountId) + '/billing/portal'
+      )
+      if (new URL(url).origin !== 'https://billing.stripe.com')
+        throw new Error('Invalid portal')
+      window.location.assign(url)
+    } catch {
+      setFailed(true)
+      setOpening(false)
+    }
+  }
   const path =
     '/api/accounts/' + encodeURIComponent(accountId) + '/billing/statement'
   const query = useInfiniteQuery({
@@ -112,6 +138,33 @@ export function OrganisationStatement({
         usage. Invoice totals cover the latest paid invoice for each
         subscription. Dates are UTC.
       </p>
+      {first.profile && (
+        <div className='space-y-3 border-t pt-4 text-sm'>
+          <h3 className='font-medium'>Invoice profile</h3>
+          <p className='break-words text-muted-foreground'>
+            {[first.profile.name, first.profile.email, first.profile.country]
+              .filter(Boolean)
+              .join(' · ') || 'Details unavailable'}
+          </p>
+          <div className='flex flex-wrap items-center justify-between gap-3'>
+            <span>
+              {first.profile.card
+                ? first.profile.card.brand + ' •••• ' + first.profile.card.last4
+                : 'Default card unavailable'}
+            </span>
+            {first.profile.canUpdate && (
+              <Button
+                variant='outline'
+                disabled={opening}
+                onClick={() => void updateMethod()}
+              >
+                {opening ? 'Opening Stripe…' : 'Update payment method'}
+              </Button>
+            )}
+          </div>
+          {failed && <p role='alert'>Stripe did not open. Try again.</p>}
+        </div>
+      )}
       <details>
         <summary className='cursor-pointer text-sm'>
           Paid service periods

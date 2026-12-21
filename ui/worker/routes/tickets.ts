@@ -2,7 +2,7 @@
 //
 // Customer, any role in the account (authz.ts: support.tickets):
 //   GET  /api/accounts/:id/tickets                  -> {tickets, role}
-//   POST /api/accounts/:id/tickets  {title, body, box?}
+//   POST /api/accounts/:id/tickets  {title?, body, box?}
 //   GET  /api/accounts/:id/tickets/:t               -> {ticket, messages}
 //   POST /api/accounts/:id/tickets/:t/messages  {body}
 //   PUT  /api/accounts/:id/tickets/:t  {state: 'open' | 'closed'}
@@ -17,6 +17,7 @@
 //   POST /api/staff/tickets/:t/messages  {body, state?}
 //   PUT  /api/staff/tickets/:t  {state} or {box: <box ID> | null}
 // Each staff change is also written to the customer's audit list.
+import { supportTitle, type TitleModel } from '../account/support-title'
 import { audit } from '../audit'
 import { authorize, blockedFrom, blockedPath, HttpError } from '../authz'
 import {
@@ -39,6 +40,7 @@ import {
   reply,
   setBox,
   setState,
+  updateCustomerState,
   STATES,
   text,
   type Ticket,
@@ -238,7 +240,7 @@ async function openTicketSession(
 
 async function customerRoute(
   request: Request,
-  ctx: RouteContext,
+  ctx: RouteContext & { titleModel?: TitleModel },
   account: string,
   ticketId: string | undefined,
   messages: boolean,
@@ -275,29 +277,69 @@ async function customerRoute(
 
   if (!ticketId) {
     if (request.method === 'GET') {
-      const all = await listTickets(db, {
-        account,
-        by: role === 'member' ? uid : undefined,
-      })
+      const cursor = ctx.url.searchParams.get('cursor')
+      let after: Ticket | undefined
+      if (cursor !== null) {
+        if (!/^[A-Za-z0-9+/=]{1,100}$/.test(cursor))
+          return json({ error: 'invalid' }, 400)
+        let decoded: string
+        try {
+          decoded = atob(cursor)
+        } catch {
+          return json({ error: 'invalid' }, 400)
+        }
+        const previous = await getTicket(db, decoded.split('|')[0])
+        if (
+          !previous ||
+          !(await mayRead(previous)) ||
+          decoded !== previous.id + '|' + previous.updated
+        )
+          return json({ error: 'conflict' }, 409)
+        after = previous
+      }
       const tickets: Ticket[] = []
-      for (const t of all) if (!(await gone(t))) tickets.push(t)
-      return json({ tickets, role })
+      for (;;) {
+        const rows = await listTickets(
+          db,
+          { account, by: role === 'member' ? uid : undefined, after },
+          100
+        )
+        for (const t of rows) {
+          if (await gone(t)) continue
+          if (tickets.length === 200) {
+            const last = tickets[199]
+            return json({
+              tickets,
+              role,
+              nextCursor: btoa(last.id + '|' + last.updated),
+            })
+          }
+          tickets.push(t)
+        }
+        if (rows.length < 100) return json({ tickets, role, nextCursor: null })
+        after = rows[rows.length - 1]
+      }
     }
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
     const v = await readBody(
       request,
       ['title', 'body', 'box'],
-      'send {title, body, box?}'
+      'send {title?, body, box?}'
     )
     const box = await accountBox(ctx, account, v.box)
     if (await hidden(box)) throw new HttpError(400, PICK_BOX)
+    const body = text(v.body, BODY_MAX, 'the details')
+    const title =
+      'title' in v
+        ? text(v.title, TITLE_MAX, 'a title')
+        : await supportTitle(body, ctx.titleModel)
     const ticket = await createTicket(db, {
       account,
       box,
       originBox: null,
-      title: text(v.title, TITLE_MAX, 'a title'),
-      body: text(v.body, BODY_MAX, 'the details'),
+      title,
+      body,
       by: uid,
       name: ctx.identity.name || 'Customer',
       kind: 'customer',
@@ -347,9 +389,14 @@ async function customerRoute(
     })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
-  const v = await readBody(request, ['state', 'box'], 'send {state} or {box}')
+  const v = await readBody(
+    request,
+    ['state', 'box', 'expectedUpdated'],
+    'send {state} or {box}'
+  )
   if ('box' in v) {
-    if (role === 'member' || 'state' in v) throw new HttpError(403, 'forbidden')
+    if (role === 'member' || 'state' in v || 'expectedUpdated' in v)
+      throw new HttpError(403, 'forbidden')
     const box = await accountBox(ctx, account, v.box)
     if (await hidden(box)) throw new HttpError(400, PICK_BOX)
     await setBox(db, ticket.id, box)
@@ -358,7 +405,14 @@ async function customerRoute(
   }
   if (v.state !== 'open' && v.state !== 'closed')
     throw new HttpError(400, 'A customer can close or open a ticket again.')
-  await setState(db, ticket.id, v.state, undefined, ctx.syncStatusInChatwoot)
+  if (
+    ('expectedUpdated' in v && v.expectedUpdated !== ticket.updated) ||
+    !(await updateCustomerState(db, ticket, v.state, ctx.syncStatusInChatwoot))
+  )
+    return json(
+      { error: 'Refresh this request before changing its status.' },
+      409
+    )
   await audit(ctx, account, `support.${v.state}`, ticket.id)
   return json({ ok: true })
 }

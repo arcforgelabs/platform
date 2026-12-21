@@ -1933,6 +1933,11 @@ async function listTickets(db, filter, limit = 200) {
     where.push("state = ?");
     args.push(filter.state);
   }
+  if (filter.after) {
+    where.push("(updated_at < ? OR (updated_at = ? AND id > ?))");
+    const time3 = Date.parse(filter.after.updated);
+    args.push(time3, time3, filter.after.id);
+  }
   const rows2 = await db.prepare(
     `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
   ).bind(...args, limit).all();
@@ -2031,6 +2036,26 @@ async function reply(db, ticket, input2, now = Date.now()) {
   ]);
 }
 __name(reply, "reply");
+async function updateCustomerState(db, ticket, state, sync = false) {
+  const previous = Date.parse(ticket.updated);
+  const now = Math.max(Date.now(), previous + 1);
+  const write2 = sync ? db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ?, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
+  ).bind(
+    state,
+    now,
+    crypto.randomUUID(),
+    now,
+    ticket.id,
+    ticket.account,
+    previous,
+    ticket.state
+  ) : db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
+  ).bind(state, now, ticket.id, ticket.account, previous, ticket.state);
+  return (await write2.run()).meta.changes === 1;
+}
+__name(updateCustomerState, "updateCustomerState");
 async function setState(db, id2, state, now = Date.now(), syncStatusInChatwoot = false) {
   await ticketStateWrite(db, id2, state, now, syncStatusInChatwoot).run();
 }
@@ -26706,9 +26731,9 @@ async function meterOrder(env, orderId, month, now = Date.now()) {
       owner2.account_id,
       now
     );
-    const amount2 = allowanceDue(env, c.mc, owner2.sku);
-    if (month && amount2)
-      await addAllowance(c.metronome, c.mc, ids2, month, amount2);
+    const amount3 = allowanceDue(env, c.mc, owner2.sku);
+    if (month && amount3)
+      await addAllowance(c.metronome, c.mc, ids2, month, amount3);
     return "made";
   } catch {
     if (month && owner2?.account_id && allowanceDue(env, c.mc, owner2.sku))
@@ -26721,7 +26746,7 @@ function allowanceDue(env, mc, sku) {
   return mc.ai_product_id && mc.allowance_product_id ? planAllowance(env, sku) : null;
 }
 __name(allowanceDue, "allowanceDue");
-async function addAllowance(metronome, mc, ids2, month, amount2) {
+async function addAllowance(metronome, mc, ids2, month, amount3) {
   const start2 = hour(month.start);
   const end = hour(month.end);
   if (end <= start2) reject(502, "The paid month has no period");
@@ -26739,7 +26764,7 @@ async function addAllowance(metronome, mc, ids2, month, amount2) {
           credit_type_id: mc.credit_type_id,
           schedule_items: [
             {
-              amount: amount2,
+              amount: amount3,
               starting_at: start2.toISOString(),
               ending_before: end.toISOString()
             }
@@ -31204,12 +31229,23 @@ var handleAccountName = /* @__PURE__ */ __name(async (request, ctx) => {
     value = null;
   }
   const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
-  const name = keys.length === 1 && keys[0] === "name" ? accountName2(value.name) : null;
+  const name = keys.includes("name") && (keys.length === 1 || !staff && keys.length === 2 && keys.includes("expectedName")) ? accountName2(value.name) : null;
   if (!name || / \(c[0-9a-z]{5}\)$/i.test(name))
     throw new HttpError(
       400,
       "Give a name of 1 to 60 letters, digits, spaces or plain punctuation."
     );
+  if (!staff && keys.includes("expectedName")) {
+    const live = (await ctx.dir.accountsOf(ctx.identity.uid)).find(
+      (a) => a.id === account2
+    );
+    if (!live) return json({ error: "not found" }, 404);
+    if (live.name !== value.expectedName)
+      return json(
+        { error: "Organisation changed. Refresh before renaming." },
+        409
+      );
+  }
   await ctx.dir.renameAccount(account2, name);
   await audit(
     ctx,
@@ -32594,6 +32630,63 @@ async function reconcile(db, pilot, reader, subscriptions) {
 }
 __name(reconcile, "reconcile");
 
+// worker/billing/profile.ts
+function profileReader(stripe, env) {
+  const configuration = env.BILLING_SANDBOX_PORTAL;
+  const origin = env.CHECKOUT_ORIGIN;
+  async function allowed2(pilot) {
+    if (pilot.live || !configuration || !/^bpc_[A-Za-z0-9]{1,64}$/.test(configuration) || !origin || !origin.startsWith("https://") || new URL(origin).origin !== origin)
+      return false;
+    const config = await stripe.billingPortal.configurations.retrieve(configuration);
+    const f = config.features;
+    return config.id === configuration && config.active === true && config.livemode === false && f.payment_method_update.enabled === true && f.subscription_cancel.enabled === false && (f.subscription_pause === void 0 || f.subscription_pause.enabled === false) && f.subscription_update.enabled === false && f.invoice_history.enabled === false && f.customer_update.enabled === false;
+  }
+  __name(allowed2, "allowed");
+  return {
+    async profile(pilot) {
+      const customer = await stripe.customers.retrieve(pilot.customer, {
+        expand: ["invoice_settings.default_payment_method"]
+      });
+      if (customer.deleted || customer.id !== pilot.customer || customer.livemode !== pilot.live)
+        throw new Error("unavailable");
+      const method = customer.invoice_settings.default_payment_method;
+      let card = null;
+      if (method && typeof method !== "string" && method.type === "card" && method.card) {
+        if (idOf(method.customer) !== customer.id || method.livemode !== pilot.live || !/^\d{4}$/.test(method.card.last4))
+          throw new Error("conflict");
+        card = { brand: method.card.brand, last4: method.card.last4 };
+      }
+      return {
+        card,
+        email: customer.email,
+        name: customer.name ?? null,
+        country: customer.address?.country ?? null,
+        canUpdate: await allowed2(pilot).catch(() => false)
+      };
+    },
+    async openMethod(pilot) {
+      if (!await allowed2(pilot)) throw new Error("denied");
+      const portal = await stripe.billingPortal.sessions.create({
+        customer: pilot.customer,
+        configuration,
+        return_url: origin + "/billing",
+        flow_data: {
+          type: "payment_method_update",
+          after_completion: {
+            type: "redirect",
+            redirect: { return_url: origin + "/billing" }
+          }
+        }
+      });
+      const url = new URL(portal.url);
+      if (portal.livemode !== false || portal.customer !== pilot.customer || idOf(portal.configuration) !== configuration || url.origin !== "https://billing.stripe.com" || url.username || url.password)
+        throw new Error("conflict");
+      return url.href;
+    }
+  };
+}
+__name(profileReader, "profileReader");
+
 // worker/claw-day.ts
 var TWO_YEARS_MS = 2 * 365.25 * 24 * 3600 * 1e3;
 async function creditLeftCents(db, accountId, now) {
@@ -32668,8 +32761,10 @@ async function statement(db, pilot, reader, url, action3) {
   }
   const credit = await creditLeftCents(db, pilot.accountId, Date.now());
   if (!Number.isSafeInteger(credit)) return json({ state: "review" });
+  const profile = await reader.profile(pilot).catch(() => null);
   return json({
     ...inventory,
+    profile,
     prepaidAudMinor: credit,
     invoices: visible.slice(0, 12).map((item) => ({
       id: item.id,
@@ -32782,6 +32877,7 @@ function legacyReader(env, live) {
     timeout: 1e4
   });
   return {
+    ...profileReader(stripe, env),
     invoices: /* @__PURE__ */ __name((customer, after) => stripe.invoices.list({ customer, starting_after: after, limit: 50 }), "invoices"),
     invoice: /* @__PURE__ */ __name((id2) => stripe.invoices.retrieve(id2), "invoice"),
     session: /* @__PURE__ */ __name((id2) => stripe.checkout.sessions.retrieve(id2), "session"),
@@ -32791,22 +32887,47 @@ function legacyReader(env, live) {
 __name(legacyReader, "legacyReader");
 function shadowRoute(reader = legacyReader) {
   return async (request, ctx) => {
-    const match = /^\/api\/accounts\/([^/]+)\/billing\/(reconciliation|statement(?:\/(in_[a-zA-Z0-9_]+))?)$/.exec(
+    const match = /^\/api\/accounts\/([^/]+)\/billing\/(portal|reconciliation|statement(?:\/(in_[a-zA-Z0-9_]+))?)$/.exec(
       ctx.url.pathname
     );
     if (!match) return null;
+    const portal = match[2] === "portal";
+    if (portal && (!ctx.checkout?.BILLING_SANDBOX_PORTAL || !pilotFor(match[1], ctx.checkout.BILLING_SHADOW)))
+      return null;
     if (!ctx.dir || !ACCOUNT_ID5.test(match[1]))
       throw new HttpError(404, "not found");
     await authorize(ctx.dir, ctx.identity, match[1], "billing.manage");
     const env = ctx.checkout;
     const pilot = pilotFor(match[1], env?.BILLING_SHADOW);
     if (!env || !pilot) throw new HttpError(404, "not found");
-    if (request.method !== "GET")
+    if (request.method !== (portal ? "POST" : "GET"))
       return json({ error: "method not allowed" }, 405);
     const unavailable2 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
     try {
       const source = reader(env, pilot.live);
       if (!ctx.data || !source) return unavailable2();
+      if (portal) {
+        if (pilot.live || !("openMethod" in source)) return unavailable2();
+        const text6 = await request.text();
+        const body8 = text6.trim() ? JSON.parse(text6) : {};
+        if (ctx.url.search || !body8 || typeof body8 !== "object" || Array.isArray(body8) || Object.keys(body8).length)
+          return json({ error: "No selectors allowed" }, 400);
+        const inventory = await reconcile(
+          await ctx.data.forAccount(pilot.accountId),
+          pilot,
+          source
+        );
+        if (inventory.state !== "observed") return unavailable2();
+        await authorize(
+          ctx.dir,
+          ctx.identity,
+          pilot.accountId,
+          "billing.manage"
+        );
+        const url = await source.openMethod(pilot);
+        await audit(ctx, pilot.accountId, "billing.portal", pilot.accountId);
+        return json({ url });
+      }
       if (match[2] !== "reconciliation") {
         if (!("invoices" in source)) return unavailable2();
         return await statement(
@@ -34142,6 +34263,7 @@ __name(issuerUrl, "issuerUrl");
 async function start(ctx, key, now, opts) {
   const { issuer } = ctx.meAccount;
   const flow = {
+    uid: ctx.identity.uid,
     state: b64url(crypto.getRandomValues(new Uint8Array(24))),
     verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
     silent: opts.silent,
@@ -34161,7 +34283,16 @@ async function start(ctx, key, now, opts) {
   });
   if (ctx.identity.email) q.set("login_hint", ctx.identity.email);
   if (opts.silent) q.set("prompt", "none");
-  if (opts.action) q.set("kc_action", opts.action);
+  if (opts.action) {
+    q.set("kc_action", opts.action);
+    q.set("max_age", "0");
+    q.set(
+      "claims",
+      JSON.stringify({
+        id_token: { sub: { essential: true, value: ctx.identity.uid } }
+      })
+    );
+  }
   return new Response(null, {
     status: 302,
     headers: {
@@ -34196,7 +34327,8 @@ async function done(request, ctx, key, now) {
   const clearFlow = setCookie(FLOW_COOKIE, "", 0);
   const status2 = p.get("kc_action_status");
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
-  if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  if (!flow || flow.uid !== ctx.identity.uid || p.get("state") !== flow.state)
+    return back("error", [clearFlow]);
   if (flow.end) return endKeycloak(ctx, flow, p.get("code"), clearFlow);
   const page = flow.page ?? PAGE;
   if (p.get("error") === "login_required" && flow.silent)
@@ -34397,11 +34529,38 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     const given = [add, remove, link].filter((v) => v !== null);
     let action3;
     if (given.length === 1) {
-      if (add) action3 = ADD[add];
+      if (add && Object.hasOwn(ADD, add)) action3 = ADD[add];
       else if (remove && ID.test(remove)) action3 = `delete_credential:${remove}`;
       else if (link && ALIAS.test(link)) action3 = `idp_link:${link}`;
     }
     if (!action3) throw new HttpError(400, "unknown action");
+    if (remove || link) {
+      try {
+        const token = await held(request, ctx, key, now);
+        const { methods, linked } = await overview(ctx, token);
+        if (remove && (!methods.some(
+          (m) => m.id === remove && [
+            "webauthn",
+            "webauthn-passwordless",
+            "otp",
+            "recovery-authn-codes"
+          ].includes(m.type)
+        ) || !methods.some(
+          (m) => m.id !== remove && ["password", "webauthn-passwordless"].includes(m.type)
+        )))
+          return json(
+            {
+              error: "Keep a password or passkey before removing this method."
+            },
+            403
+          );
+        if (link && !linked.some((l) => l.alias === link && !l.connected))
+          return json({ error: "not found" }, 404);
+      } catch (e) {
+        if (e instanceof NeedSignIn) return back("sign-in", [], PAGE);
+        throw e;
+      }
+    }
     return start(ctx, key, now, {
       silent: true,
       action: action3,
@@ -34416,6 +34575,9 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       const { id: id2 } = await request.json().catch(() => ({}));
       if (typeof id2 !== "string" || !ID.test(id2))
         throw new HttpError(400, "which device?");
+      const { sessions } = await overview(ctx, token);
+      if (!sessions.some((s) => s.id === id2 && !s.current))
+        return json({ error: "not found" }, 404);
       await account(ctx, token, "DELETE", `/sessions/${id2}`);
       return json({ ok: true });
     }
@@ -34423,6 +34585,16 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       const { alias } = await request.json().catch(() => ({}));
       if (typeof alias !== "string" || !ALIAS.test(alias))
         throw new HttpError(400, "which provider?");
+      const { methods, linked } = await overview(ctx, token);
+      if (!linked.some((l) => l.alias === alias && l.connected))
+        return json({ error: "not found" }, 404);
+      if (!methods.some(
+        (m) => m.type === "password" || m.type === "webauthn-passwordless"
+      ))
+        return json(
+          { error: "Keep a password or passkey before unlinking." },
+          403
+        );
       await account(ctx, token, "DELETE", `/linked-accounts/${alias}`);
       return json({ ok: true });
     }
@@ -34619,6 +34791,44 @@ async function record2(db, job, outcome, now = Date.now()) {
   );
 }
 __name(record2, "record");
+
+// worker/account/support-title.ts
+var vocabulary = new Set(
+  "agent backup billing cannot charged code connect connection disconnected down error failed fails frozen invoice login lost messages missing offline open payment replies reply responding sign slow stopped timeout unable update working".split(
+    " "
+  )
+);
+async function supportTitle(body8, model) {
+  const fallback = "Support request";
+  if (!model) return fallback;
+  const words = body8.slice(0, 240).toLowerCase().split(/\s+/).map((w) => w.replace(/[.,!?]$/, "")).filter((w) => vocabulary.has(w)).slice(0, 12);
+  if (words.length < 2) return fallback;
+  const controller = new AbortController();
+  let timer2;
+  try {
+    const result = await Promise.race([
+      model({
+        symptoms: words.join(" "),
+        tools: [],
+        signal: controller.signal
+      }),
+      new Promise((resolve) => {
+        timer2 = setTimeout(() => {
+          resolve("");
+          controller.abort();
+        }, 1200);
+      })
+    ]);
+    if (!result || result.length > 80 || !/^[A-Za-z]+(?: [A-Za-z]+){1,11}$/.test(result))
+      return fallback;
+    return result.toLowerCase().split(" ").every((word) => words.includes(word)) ? result : fallback;
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timer2);
+  }
+}
+__name(supportTitle, "supportTitle");
 
 // worker/chatwoot-recovery.ts
 async function listChatwootRecovery(db, desk, now = Date.now()) {
@@ -34893,29 +35103,62 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
   if (!ticketId) {
     if (request.method === "GET") {
-      const all = await listTickets(db, {
-        account: account2,
-        by: role === "member" ? uid2 : void 0
-      });
+      const cursor = ctx.url.searchParams.get("cursor");
+      let after;
+      if (cursor !== null) {
+        if (!/^[A-Za-z0-9+/=]{1,100}$/.test(cursor))
+          return json({ error: "invalid" }, 400);
+        let decoded;
+        try {
+          decoded = atob(cursor);
+        } catch {
+          return json({ error: "invalid" }, 400);
+        }
+        const previous = await getTicket(db, decoded.split("|")[0]);
+        if (!previous || !await mayRead(previous) || decoded !== previous.id + "|" + previous.updated)
+          return json({ error: "conflict" }, 409);
+        after = previous;
+      }
       const tickets = [];
-      for (const t of all) if (!await gone(t)) tickets.push(t);
-      return json({ tickets, role });
+      for (; ; ) {
+        const rows2 = await listTickets(
+          db,
+          { account: account2, by: role === "member" ? uid2 : void 0, after },
+          100
+        );
+        for (const t of rows2) {
+          if (await gone(t)) continue;
+          if (tickets.length === 200) {
+            const last = tickets[199];
+            return json({
+              tickets,
+              role,
+              nextCursor: btoa(last.id + "|" + last.updated)
+            });
+          }
+          tickets.push(t);
+        }
+        if (rows2.length < 100) return json({ tickets, role, nextCursor: null });
+        after = rows2[rows2.length - 1];
+      }
     }
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(
       request,
       ["title", "body", "box"],
-      "send {title, body, box?}"
+      "send {title?, body, box?}"
     );
     const box5 = await accountBox(ctx, account2, v2.box);
     if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
+    const body8 = text(v2.body, BODY_MAX, "the details");
+    const title = "title" in v2 ? text(v2.title, TITLE_MAX, "a title") : await supportTitle(body8, ctx.titleModel);
     const ticket2 = await createTicket(db, {
       account: account2,
       box: box5,
       originBox: null,
-      title: text(v2.title, TITLE_MAX, "a title"),
-      body: text(v2.body, BODY_MAX, "the details"),
+      title,
+      body: body8,
       by: uid2,
       name: ctx.identity.name || "Customer",
       kind: "customer",
@@ -34964,9 +35207,14 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  const v = await readBody(
+    request,
+    ["state", "box", "expectedUpdated"],
+    "send {state} or {box}"
+  );
   if ("box" in v) {
-    if (role === "member" || "state" in v) throw new HttpError(403, "forbidden");
+    if (role === "member" || "state" in v || "expectedUpdated" in v)
+      throw new HttpError(403, "forbidden");
     const box5 = await accountBox(ctx, account2, v.box);
     if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
     await setBox(db, ticket.id, box5);
@@ -34975,7 +35223,11 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   if (v.state !== "open" && v.state !== "closed")
     throw new HttpError(400, "A customer can close or open a ticket again.");
-  await setState(db, ticket.id, v.state, void 0, ctx.syncStatusInChatwoot);
+  if ("expectedUpdated" in v && v.expectedUpdated !== ticket.updated || !await updateCustomerState(db, ticket, v.state, ctx.syncStatusInChatwoot))
+    return json(
+      { error: "Refresh this request before changing its status." },
+      409
+    );
   await audit(ctx, account2, `support.${v.state}`, ticket.id);
   return json({ ok: true });
 }
@@ -35605,6 +35857,61 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   );
 }, "handleResizes");
 
+// worker/billing/usage.ts
+var aggregate = `SELECT service_day,
+SUM(CASE WHEN service='tokens' THEN amount_minor END) AS tokens,
+SUM(CASE WHEN service='backups' THEN amount_minor END) AS backups,
+SUM(CASE WHEN service='tokens' THEN units END) AS token_units,
+SUM(CASE WHEN service='backups' THEN units END) AS backup_units,
+MAX(pending) AS pending FROM billing_usage
+WHERE account_id=? AND service_day BETWEEN ? AND ?
+GROUP BY service_day ORDER BY service_day DESC LIMIT 366`;
+function amount2(v) {
+  if (v !== null && !Number.isSafeInteger(v)) throw new Error("invalid");
+  return v;
+}
+__name(amount2, "amount");
+async function usagePage(accountId, now, range2, computers, db) {
+  const days = /* @__PURE__ */ new Map();
+  for (const day of computers.days)
+    days.set(day.date, {
+      date: day.date,
+      computersMinor: day.computerCents,
+      pending: day.pending,
+      tokensMinor: null,
+      backupsMinor: null,
+      tokenUnits: null,
+      backupUnits: null
+    });
+  const start2 = range2 === "all" ? "0001-01-01" : new Date(now - (Number(range2) - 1) * 864e5).toISOString().slice(0, 10);
+  if (db) {
+    const rows2 = await db.prepare(aggregate).bind(accountId, start2, computers.through).all();
+    for (const row of rows2.results) {
+      const prior = days.get(row.service_day);
+      days.set(row.service_day, {
+        date: row.service_day,
+        computersMinor: prior?.computersMinor ?? null,
+        tokensMinor: amount2(row.tokens),
+        backupsMinor: amount2(row.backups),
+        tokenUnits: amount2(row.token_units),
+        backupUnits: amount2(row.backup_units),
+        pending: Boolean(prior?.pending || row.pending)
+      });
+    }
+  }
+  const visible = Array.from(days.values()).sort((a, b2) => a.date.localeCompare(b2.date)).slice(-365);
+  return {
+    version: 1,
+    accountId,
+    currency: computers.currency,
+    timeZone: "UTC",
+    through: now,
+    nextCursor: computers.more || days.size > 365 ? visible[0].date : null,
+    days: visible
+  };
+}
+__name(usagePage, "usagePage");
+
 // worker/routes/spend.ts
 async function computerDays(db, account2, range2, now) {
   const end = new Date(now).toISOString().slice(0, 10);
@@ -35661,21 +35968,16 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
     now
   );
   if (!usage) return json(page);
-  return json({
-    version: 1,
-    accountId: m[1],
-    currency: page.currency,
-    timeZone: "UTC",
-    through: now,
-    nextCursor: page.more ? page.days[0].date : null,
-    days: page.days.map(({ date, computerCents, pending }) => ({
-      date,
-      computersMinor: computerCents,
-      tokensMinor: null,
-      backupsMinor: null,
-      pending
-    }))
-  });
+  const rated = ctx.checkout?.BILLING_RATED_USAGE === "enabled" && pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false;
+  return json(
+    await usagePage(
+      m[1],
+      now,
+      range2,
+      page,
+      rated ? ctx.data.system() : void 0
+    )
+  );
 }, "handleSpend");
 
 // worker/routes/staff-accounts.ts
