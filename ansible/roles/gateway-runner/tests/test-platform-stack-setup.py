@@ -192,10 +192,13 @@ class Inputs(unittest.TestCase):
         script = (FILES / "platform-tofu").read_text()
         start = script.index("check_clawrouter_staging_plan() {")
         guard = script[start:script.index("\napply() {", start)] + "check_clawrouter_staging_plan"
-        def check(ok):
+        def check(ok, rule=None):
             result = subprocess.run(["bash", "-c", guard], input=json.dumps({"resource_changes": rows}),
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
+            if rule:
+                self.assertEqual(result.stderr.strip(),
+                                 f"platform-tofu: unexpected ClawRouter staging plan ({rule}); nothing applied")
         def resource(address, **attrs):
             attrs["account_id"] = "fdc03af65091401927c0557d895df743"
             return {"mode": "managed", "address": address, "change": {"actions": ["create"], "after": attrs}}
@@ -231,8 +234,17 @@ class Inputs(unittest.TestCase):
                          dict(name="POLICY_KV", type="kv_namespace", namespace_id="test-kv")])
         rows[5]["change"]["after"]["bindings"] = bindings
         check(True)
+        domain = rows.pop()
+        for row in rows:
+            row["change"].pop("after_unknown", None)
+            row["change"]["before"] = dict(row["change"]["after"])
+        check(True)  # Closed hostname, six existing resources.
+        bindings[0]["script_name"] = "untrusted-value"
+        check(False, "durable-object")
+        del bindings[0]["script_name"]
+        rows.append(domain)
         bindings[-1]["namespace_id"] = "live"
-        check(False)
+        check(False, "namespace")
         bindings[-1]["namespace_id"] = "test-kv"
         rows[0]["change"]["actions"] = ["delete"]
         check(False)
