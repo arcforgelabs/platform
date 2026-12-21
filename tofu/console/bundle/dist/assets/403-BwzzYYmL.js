@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-C4wnPeuN.js";var t=e;export{t as component};

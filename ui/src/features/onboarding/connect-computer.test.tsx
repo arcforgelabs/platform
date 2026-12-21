@@ -42,7 +42,8 @@ function devices(canApprove: boolean) {
 function serve(
   role: 'owner' | 'member',
   sent: string[],
-  last: ReturnType<typeof devices>['last'] = null
+  last: ReturnType<typeof devices>['last'] = null,
+  staff = false
 ) {
   vi.stubGlobal(
     'fetch',
@@ -64,6 +65,7 @@ function serve(
       email: 'jordan@acme.example',
       name: 'Jordan',
       accountsUrl: null,
+      staff,
       accounts: [{ id: 'cqrs00', name: 'Quarry', role }],
     },
   })
@@ -80,6 +82,51 @@ async function open(s: Awaited<ReturnType<typeof serve>>) {
 describe('Connect a computer', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('uses the same internal Ubuntu and direct Mac links in both places for staff', async () => {
+    const s = await serve('member', [], null, true)
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    try {
+      await open(s)
+      await s.getByRole('button', { name: 'Copy setup prompt' }).click()
+      await expect.element(s.getByText('Prompt copied.')).toBeVisible()
+      const prompt = copy.mock.calls[0][0]
+      for (const [name, channel] of [
+        ['Windows', 'windows'],
+        ['macOS', 'mac'],
+        ['Ubuntu', 'chromium'],
+      ]) {
+        const href =
+          window.location.origin + '/api/desktop/' + channel + '/download'
+        await expect
+          .element(s.getByRole('link', { name, exact: true }))
+          .toHaveAttribute('href', href)
+        expect(prompt).toContain(href)
+        const guide = href.replace('/download', '/guide')
+        await expect
+          .element(
+            s.getByRole('link', {
+              name: name + ' guide and checksums',
+              exact: true,
+            })
+          )
+          .toHaveAttribute('href', guide)
+        expect(prompt).toContain(guide)
+      }
+      expect(prompt).toContain('Arc Chromium Desktop')
+      expect(prompt).toContain('/chromium/guide')
+      expect(prompt).toContain('/ubuntu/download')
+      expect(prompt).toContain('/ubuntu/guide')
+      await expect
+        .element(s.getByRole('link', { name: 'public Ubuntu installer' }))
+        .toHaveAttribute(
+          'href',
+          window.location.origin + '/api/desktop/ubuntu/download'
+        )
+    } finally {
+      copy.mockRestore()
+    }
+  })
+
   it('an Owner connects their own computer and approves another person', async () => {
     const sent: string[] = []
     const s = await serve('owner', sent)
@@ -88,13 +135,13 @@ describe('Connect a computer', () => {
       .element(s.getByRole('link', { name: 'Windows', exact: true }))
       .toHaveAttribute(
         'href',
-        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.16-arcforge.2/arc-forge-openclaw-windows_2026.12.16-arcforge.2_x64.zip'
+        window.location.origin + '/api/desktop/windows/download'
       )
     await expect
       .element(s.getByRole('link', { name: 'Windows guide and checksums' }))
       .toHaveAttribute(
         'href',
-        'https://github.com/arcforgelabs/openclaw/releases/tag/desktop-v2026.12.16-arcforge.2'
+        window.location.origin + '/api/desktop/windows/guide'
       )
     await expect
       .element(s.getByRole('link', { name: 'Windows Companion' }))
@@ -109,13 +156,13 @@ describe('Connect a computer', () => {
       .element(s.getByRole('link', { name: 'Ubuntu', exact: true }))
       .toHaveAttribute(
         'href',
-        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.4-arcforge.5/arc-forge-openclaw-linux-native_2026.12.4-arcforge.5_amd64.deb'
+        window.location.origin + '/api/desktop/ubuntu/download'
       )
     await expect
       .element(s.getByRole('link', { name: 'Ubuntu guide and checksums' }))
       .toHaveAttribute(
         'href',
-        'https://github.com/arcforgelabs/openclaw/releases/tag/desktop-v2026.12.4-arcforge.5'
+        window.location.origin + '/api/desktop/ubuntu/guide'
       )
     // The desktop apps pass Access with the person's WARP sign-in.
     await expect
@@ -184,13 +231,19 @@ describe('Connect a computer', () => {
       expect(prompt).toContain('https://cqrs00.example.test/')
       expect(prompt).not.toMatch(/wsl/i)
       expect(prompt).toContain(
-        'https://github.com/arcforgelabs/openclaw/releases/download/desktop-v2026.12.16-arcforge.2/arc-forge-openclaw-windows_2026.12.16-arcforge.2_x64.zip'
+        window.location.origin + '/api/desktop/windows/download'
       )
       expect(prompt).toContain(
-        'https://github.com/arcforgelabs/openclaw/releases/tag/desktop-v2026.12.16-arcforge.2'
+        window.location.origin + '/api/desktop/windows/guide'
       )
       expect(prompt).toContain('ArcForgeOpenClaw.exe')
-      expect(prompt).toContain('arc-forge-openclaw-linux-native_')
+      expect(prompt).toContain(
+        window.location.origin + '/api/desktop/ubuntu/download'
+      )
+      expect(prompt).toContain(
+        window.location.origin + '/api/desktop/mac/download'
+      )
+      expect(prompt).not.toContain('/chromium/')
       expect(prompt).toContain('ask an Owner or Admin')
       expect(prompt).toContain(
         'Keep passwords, tokens, and setup links out of chat'

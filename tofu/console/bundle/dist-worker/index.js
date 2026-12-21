@@ -2037,8 +2037,8 @@ async function reply(db, ticket, input2, now = Date.now()) {
 }
 __name(reply, "reply");
 async function updateCustomerState(db, ticket, state, sync = false) {
-  const previous = Date.parse(ticket.updated);
-  const now = Math.max(Date.now(), previous + 1);
+  const previous2 = Date.parse(ticket.updated);
+  const now = Math.max(Date.now(), previous2 + 1);
   const write2 = sync ? db.prepare(
     "UPDATE support_tickets SET state = ?, updated_at = ?, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
   ).bind(
@@ -2048,11 +2048,11 @@ async function updateCustomerState(db, ticket, state, sync = false) {
     now,
     ticket.id,
     ticket.account,
-    previous,
+    previous2,
     ticket.state
   ) : db.prepare(
     "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
-  ).bind(state, now, ticket.id, ticket.account, previous, ticket.state);
+  ).bind(state, now, ticket.id, ticket.account, previous2, ticket.state);
   return (await write2.run()).meta.changes === 1;
 }
 __name(updateCustomerState, "updateCustomerState");
@@ -28391,8 +28391,8 @@ async function saveReport(db, boxId, report2, now) {
     now
   ];
   for (let attempt = 0; attempt < 3; attempt++) {
-    const previous = await readReportRow(db, boxId);
-    if (!previous) {
+    const previous2 = await readReportRow(db, boxId);
+    if (!previous2) {
       const result2 = await db.prepare(
         `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
@@ -28400,23 +28400,23 @@ async function saveReport(db, boxId, report2, now) {
       if (result2.meta.changes) return status2;
       continue;
     }
-    const last = JSON.parse(previous.status);
-    const sampledAt = last.sample_received_at ?? previous.reported_at;
+    const last = JSON.parse(previous2.status);
+    const sampledAt = last.sample_received_at ?? previous2.reported_at;
     const previousObservation = last.observed_at ?? sampledAt;
-    const sameVersion = previous.applied_version === report2.applied_version;
-    const old = previous.applied_version > report2.applied_version || sameVersion && (observed !== void 0 ? previousObservation > sampledAt && observed > now ? observed <= previousObservation : Math.min(observed, now) <= Math.min(previousObservation, sampledAt) : report2.applied_version !== ((await readWanted(db, boxId))?.version ?? 0));
+    const sameVersion = previous2.applied_version === report2.applied_version;
+    const old = previous2.applied_version > report2.applied_version || sameVersion && (observed !== void 0 ? previousObservation > sampledAt && observed > now ? observed <= previousObservation : Math.min(observed, now) <= Math.min(previousObservation, sampledAt) : report2.applied_version !== ((await readWanted(db, boxId))?.version ?? 0));
     if (old) {
-      if (now <= previous.reported_at) return null;
+      if (now <= previous2.reported_at) return null;
       const result2 = await db.prepare(
         `UPDATE box_reported_state SET reported_at = ?, status = ?
            WHERE box_id = ? AND reported_at = ? AND status = ? AND applied_version = ?`
       ).bind(
         now,
-        last.sample_received_at === void 0 ? JSON.stringify({ ...last, sample_received_at: sampledAt }) : previous.status,
+        last.sample_received_at === void 0 ? JSON.stringify({ ...last, sample_received_at: sampledAt }) : previous2.status,
         boxId,
-        previous.reported_at,
-        previous.status,
-        previous.applied_version
+        previous2.reported_at,
+        previous2.status,
+        previous2.applied_version
       ).run();
       if (result2.meta.changes) return null;
       continue;
@@ -28430,13 +28430,13 @@ async function saveReport(db, boxId, report2, now) {
     ).bind(
       ...values2,
       boxId,
-      previous.applied_version,
-      previous.fields,
-      previous.results,
-      previous.status,
-      previous.reported_at,
+      previous2.applied_version,
+      previous2.fields,
+      previous2.results,
+      previous2.status,
+      previous2.reported_at,
       Number(
-        observed !== void 0 || previous.applied_version < report2.applied_version
+        observed !== void 0 || previous2.applied_version < report2.applied_version
       ),
       boxId,
       report2.applied_version
@@ -33243,6 +33243,142 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
   ctx
 ), "handleCredits");
 
+// worker/routes/desktop-downloads.ts
+var fork = "arcforgelabs/openclaw";
+var upstream = "openclaw/openclaw";
+var desktopTag = /^desktop-v(\d{4}\.\d{1,2}\.\d{1,2}-arcforge\.\d+)$/;
+var macTag = /^v(\d{4}\.\d{1,2}\.\d{1,2})$/;
+var previousVersion = {
+  windows: "2026.12.16-arcforge.2",
+  ubuntu: "2026.12.4-arcforge.5"
+};
+var previous = {
+  windows: "sha256:8315f5bdee28c267a331b2c97d605f11601644ea5109a1013fea4ff143006c76",
+  ubuntu: "sha256:06a8cd0efca04d7541bc8bf57d0998b49ddbd3f0c63731d4d04ee40338414ce7"
+};
+function selectDesktop(releases, platform) {
+  const mac = platform === "mac";
+  const windows = platform === "windows";
+  const tag2 = mac ? macTag : desktopTag;
+  for (const release of releases.filter((r) => r.published_at && !r.draft).sort(
+    (a, b2) => Date.parse(b2.published_at) - Date.parse(a.published_at)
+  )) {
+    const version = tag2.exec(release.tag_name)?.[1];
+    if (!version || mac && release.prerelease) continue;
+    const file = mac ? `OpenClaw-${version}.dmg` : windows ? `arc-forge-openclaw-windows_${version}_x64.zip` : `arc-forge-openclaw-linux-native_${version}_amd64.deb`;
+    if (platform !== "mac") {
+      const digest2 = release.assets.find((a) => a.name === file)?.digest;
+      if (!digest2 || !/^sha256:[a-f0-9]{64}$/.test(digest2)) continue;
+      const approval = `<!-- arcforge-approved ${platform} ${digest2} -->`;
+      if ((version !== previousVersion[platform] || digest2 !== previous[platform]) && !release.body?.split(/\r?\n/).includes(approval))
+        continue;
+    }
+    const track = windows ? "windows" : "linux-native";
+    const required = mac ? [file] : [file, `SHA256SUMS-${track}`, `build-${track}.json`];
+    if (required.every(
+      (name) => release.assets.some(
+        (a) => a.name === name && a.state === "uploaded" && a.size > 0
+      )
+    )) {
+      return {
+        tag: release.tag_name,
+        file,
+        id: release.assets.find((a) => a.name === file)?.id
+      };
+    }
+  }
+}
+__name(selectDesktop, "selectDesktop");
+async function github(path) {
+  const response = await fetch("https://api.github.com/repos/" + path, {
+    headers: {
+      "User-Agent": "ArcForge-Console",
+      Accept: "application/vnd.github+json"
+    },
+    redirect: "error",
+    signal: AbortSignal.timeout(6e3),
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { "200": 300, "400-599": -1 }
+    }
+  });
+  if (!response.ok) throw new Error("Release list unavailable");
+  return response.json();
+}
+__name(github, "github");
+async function resolvePublic(platform) {
+  if (platform === "mac") {
+    const latest3 = await github(upstream + "/releases/latest");
+    if (!Array.isArray(latest3)) return selectDesktop([latest3], platform);
+    return;
+  }
+  for (let page = 1; page <= 5; page++) {
+    const releases = await github(`${fork}/releases?per_page=100&page=${page}`);
+    if (!Array.isArray(releases)) return;
+    const build2 = selectDesktop(releases, platform);
+    if (build2 || releases.length < 100) return build2;
+  }
+}
+__name(resolvePublic, "resolvePublic");
+async function assetLocation(id2) {
+  if (!id2 || !Number.isSafeInteger(id2) || id2 < 1) return;
+  const response = await fetch(
+    "https://api.github.com/repos/" + fork + "/releases/assets/" + id2,
+    {
+      headers: {
+        "User-Agent": "ArcForge-Console",
+        Accept: "application/octet-stream"
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(6e3)
+    }
+  );
+  await response.body?.cancel();
+  const location = response.headers.get("Location");
+  if (response.status !== 302 || !location) return;
+  const url = new URL(location);
+  if (url.origin === "https://release-assets.githubusercontent.com" && !url.username && !url.password)
+    return url.href;
+}
+__name(assetLocation, "assetLocation");
+var desktopPath = /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/;
+var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, staffAccount, identity }) => {
+  const match = desktopPath.exec(url.pathname);
+  if (!match || request.method !== "GET") return null;
+  const [, platform, action3] = match;
+  let repo;
+  let build2;
+  if (platform === "chromium") {
+    if (!staffAccount || !dir || !identity.uid || !(await dir.membershipsOf(identity.uid)).some(
+      (a) => a.id === staffAccount
+    ))
+      return json({ error: "not found" }, 404);
+    repo = "arcforgelabs/platform";
+    build2 = { tag: "arc-cef-linux-approved", file: "arc-cef-desktop_amd64.deb" };
+  } else {
+    if (platform !== "windows" && platform !== "ubuntu" && platform !== "mac")
+      return null;
+    repo = platform === "mac" ? upstream : fork;
+    build2 = await resolvePublic(platform).catch(() => void 0);
+  }
+  const exact2 = action3 === "download" && repo === fork;
+  const signed = exact2 && build2 && "id" in build2 ? await assetLocation(build2.id).catch(() => void 0) : void 0;
+  if (!build2 || exact2 && !signed)
+    return json(
+      { error: "The approved download is unavailable. Try again later." },
+      503
+    );
+  const path = action3 === "guide" ? "tag/" + build2.tag : `download/${build2.tag}/${build2.file}`;
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: signed ?? `https://github.com/${repo}/releases/${path}`,
+      "Cache-Control": "private, no-store",
+      "Referrer-Policy": "no-referrer"
+    }
+  });
+}, "handleDesktopDownloads");
+
 // worker/routes/devices.ts
 var ACCOUNT5 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
@@ -33810,12 +33946,12 @@ function privateRequest(request, publicHostname, clientIp) {
   });
 }
 __name(privateRequest, "privateRequest");
-function leasedSocket(upstream, waitUntil, leaseMs = SOCKET_LEASE_MS) {
+function leasedSocket(upstream2, waitUntil, leaseMs = SOCKET_LEASE_MS) {
   const [client, edge] = Object.values(new WebSocketPair());
   edge.binaryType = "arraybuffer";
-  upstream.binaryType = "arraybuffer";
+  upstream2.binaryType = "arraybuffer";
   edge.accept();
-  upstream.accept();
+  upstream2.accept();
   const deadline = Date.now() + leaseMs;
   const expiry = new Promise((done2) => {
     let closed = false;
@@ -33824,7 +33960,7 @@ function leasedSocket(upstream, waitUntil, leaseMs = SOCKET_LEASE_MS) {
       if (closed) return;
       closed = true;
       clearTimeout(timer2);
-      for (const socket of [edge, upstream]) {
+      for (const socket of [edge, upstream2]) {
         try {
           socket.close(1001, "Reconnect through Platform");
         } catch {
@@ -33834,8 +33970,8 @@ function leasedSocket(upstream, waitUntil, leaseMs = SOCKET_LEASE_MS) {
     }
     __name(close, "close");
     for (const [source, destination] of [
-      [edge, upstream],
-      [upstream, edge]
+      [edge, upstream2],
+      [upstream2, edge]
     ]) {
       source.addEventListener("message", ({ data }) => {
         if (closed || Date.now() >= deadline) return close();
@@ -33878,15 +34014,15 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
   if (upgrade && (!ctx || request.method !== "GET")) return denied(503);
   const clientIp = request.headers.get("cf-connecting-ip");
   if (!clientIp || !/^[a-f0-9:.]{3,45}$/i.test(clientIp)) return denied(403);
-  let upstream;
+  let upstream2;
   try {
-    upstream = await pilot.origin.fetch(
+    upstream2 = await pilot.origin.fetch(
       privateRequest(request, pilot.hostname, clientIp)
     );
   } catch {
     return denied(502);
   }
-  const headers2 = new Headers(upstream.headers);
+  const headers2 = new Headers(upstream2.headers);
   for (const name of [...headers2.keys()]) {
     if (name.startsWith("access-control-")) headers2.delete(name);
   }
@@ -33898,23 +34034,23 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
   headers2.set("referrer-policy", "no-referrer");
   if (upgrade) {
     const remaining = SOCKET_LEASE_MS - (Date.now() - began);
-    if (upstream.status !== 101 || !upstream.webSocket || !ctx || remaining <= 0) {
-      if (upstream.webSocket) {
-        upstream.webSocket.accept();
-        upstream.webSocket.close(1001, "Reconnect through Platform");
+    if (upstream2.status !== 101 || !upstream2.webSocket || !ctx || remaining <= 0) {
+      if (upstream2.webSocket) {
+        upstream2.webSocket.accept();
+        upstream2.webSocket.close(1001, "Reconnect through Platform");
       }
-      void upstream.body?.cancel().catch(() => void 0);
+      void upstream2.body?.cancel().catch(() => void 0);
       return denied(502);
     }
     headers2.delete("sec-websocket-accept");
     const webSocket = leasedSocket(
-      upstream.webSocket,
+      upstream2.webSocket,
       ctx.waitUntil.bind(ctx),
       remaining
     );
     return new Response(null, { status: 101, webSocket, headers: headers2 });
   }
-  return new Response(upstream.body, { status: upstream.status, headers: headers2 });
+  return new Response(upstream2.body, { status: upstream2.status, headers: headers2 });
 }
 __name(openSelfHostedBrowser, "openSelfHostedBrowser");
 
@@ -34461,14 +34597,14 @@ async function changed(statement) {
 __name(changed, "changed");
 function diagnostics(db, auth, clock = Date.now) {
   return {
-    async open(scope2, until, previous) {
+    async open(scope2, until, previous2) {
       requireScope(scope2);
       const actor = checked(await auth.customer(scope2));
       const now = clock();
       if (!Number.isSafeInteger(until) || until <= now || until - now > 6048e5)
         throw new Error("invalid end");
       const id2 = crypto.randomUUID();
-      if (previous === null) {
+      if (previous2 === null) {
         await changed(
           db.prepare(
             "INSERT INTO rpc_grants (account_id, box_id, id, action, approved_by, starts_ms, ends_ms) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
@@ -34486,7 +34622,7 @@ function diagnostics(db, auth, clock = Date.now) {
             scope2.account,
             box3,
             action2,
-            checked(previous)
+            checked(previous2)
           )
         );
       }
@@ -34948,10 +35084,10 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
         } catch {
           return json({ error: "invalid" }, 400);
         }
-        const previous = await getTicket(db, decoded.split("|")[0]);
-        if (!previous || !await mayRead(previous) || decoded !== previous.id + "|" + previous.updated)
+        const previous2 = await getTicket(db, decoded.split("|")[0]);
+        if (!previous2 || !await mayRead(previous2) || decoded !== previous2.id + "|" + previous2.updated)
           return json({ error: "conflict" }, 409);
-        after = previous;
+        after = previous2;
       }
       const tickets = [];
       for (; ; ) {
@@ -37571,6 +37707,7 @@ var routes = [
   handleTickets,
   handleTicketAccess,
   handleBackups,
+  handleDesktopDownloads,
   handleDevices,
   handleConnectorSettings,
   handleMeAccount,
@@ -37641,6 +37778,8 @@ async function handleApi(request, env, deps = {}) {
       ...deps.signIn
     });
     if (!session.identity) {
+      if (isDesktopVisit(request, url))
+        return signInRedirect(url.pathname, true);
       const res = SIGN_OUT_TRIP.has(url.pathname) ? new Response(null, {
         status: 302,
         headers: {
@@ -37669,6 +37808,13 @@ async function handleApi(request, env, deps = {}) {
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
     );
+    if (check.idle && isDesktopVisit(request, url)) {
+      if (signIn) return signInRedirect(url.pathname, true);
+      return new Response(null, {
+        status: 302,
+        headers: { location: "/auth/sign-out", "cache-control": "no-store" }
+      });
+    }
     if (check.idle)
       return withCookie(json({ error: "idle" }, 401), signInCookie);
     sessionCookie = check.cookie;
@@ -37700,15 +37846,24 @@ async function pageGate(request, url, env) {
   if (await hasSession(request, env)) return null;
   if (url.pathname === SUPPORT_DESK_PAGE && request.headers.get("sec-fetch-dest") === "iframe" && configuredDeskOrigin(env))
     return deskSignInLink(request.method === "HEAD");
-  const q = new URLSearchParams({ to: url.pathname + url.search });
+  return signInRedirect(url.pathname + url.search);
+}
+__name(pageGate, "pageGate");
+function isDesktopVisit(request, url) {
+  return request.method === "GET" && desktopPath.test(url.pathname) && (request.headers.get("accept") ?? "").includes("text/html");
+}
+__name(isDesktopVisit, "isDesktopVisit");
+function signInRedirect(to2, fresh = false) {
+  const q = new URLSearchParams({ to: to2 });
+  if (fresh) q.set("fresh", "1");
   const headers2 = new Headers({
     location: `${SIGN_IN}?${q}`,
     "cache-control": "no-store"
   });
-  headers2.append("set-cookie", clearSignIn());
+  if (!fresh) headers2.append("set-cookie", clearSignIn());
   return new Response(null, { status: 302, headers: headers2 });
 }
-__name(pageGate, "pageGate");
+__name(signInRedirect, "signInRedirect");
 function withCookie(res, cookie) {
   if (!cookie) return res;
   const out = new Response(res.body, res);

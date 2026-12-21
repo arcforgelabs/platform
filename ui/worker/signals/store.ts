@@ -1,3 +1,4 @@
+import type { Delivery } from '../account/contracts'
 import type { decideConnectorHealth } from '../connector/health-decision'
 import type { ConsoleDb } from '../db'
 
@@ -6,6 +7,8 @@ type Sample = Input['evidence'][number]
 type Host = Pick<Input['target'], 'computerId' | 'gatewayId' | 'generation'>
 export type Audience = Host & {
   accountId: string
+  grantRevision: string
+  agents: readonly { agentId: string; upstreamAgentId: string }[]
   recipient: string
   expiresAt: number
 }
@@ -121,7 +124,7 @@ export async function expireSignals(db: ConsoleDb, now: number) {
 const feed = `SELECT s.occurrence,s.resource,s.state,s.opened_ms,r.read_ms FROM signal_streams s
 LEFT JOIN signal_receipts r ON r.account_id=s.account_id AND r.box_id=s.box_id AND r.occurrence=s.occurrence AND r.recipient=?
 WHERE s.account_id=? AND s.box_id=? AND s.gateway_id=? AND s.generation=?
-AND s.occurrence IS NOT NULL AND r.dismissed_ms IS NULL
+AND s.occurrence IS NOT NULL AND (r.dismissed_ms IS NULL OR ?=1)
 AND NOT EXISTS (
   SELECT 1 FROM signal_streams parent
   WHERE parent.account_id=s.account_id AND parent.box_id=s.box_id
@@ -129,11 +132,20 @@ AND NOT EXISTS (
     AND parent.resource='gateway' AND parent.source='probe' AND parent.state='offline'
     AND (s.resource<>'gateway' OR s.source<>'probe')
 ) ORDER BY s.opened_ms DESC,s.occurrence`
-export async function inbox(db: ConsoleDb, grant: Audience, now: number) {
+async function active(
+  db: ConsoleDb,
+  grant: Audience,
+  now: number,
+  includeDismissed: boolean
+) {
   if (!(grant.expiresAt > now) || !grant.recipient) return []
   const rows = await db
     .prepare(feed)
-    .bind(grant.recipient, ...scope(grant.accountId, grant))
+    .bind(
+      grant.recipient,
+      ...scope(grant.accountId, grant),
+      includeDismissed ? 1 : 0
+    )
     .all<{
       occurrence: string
       resource: string
@@ -141,7 +153,16 @@ export async function inbox(db: ConsoleDb, grant: Audience, now: number) {
       opened_ms: number
       read_ms: number | null
     }>()
-  return rows.results.map((r) => ({
+  const visible = new Set(
+    grant.agents.map((a) => JSON.stringify([a.agentId, a.upstreamAgentId]))
+  )
+  return rows.results.filter(
+    (r) => r.resource === 'gateway' || visible.has(r.resource)
+  )
+}
+
+export async function inbox(db: ConsoleDb, grant: Audience, now: number) {
+  return (await active(db, grant, now, false)).map((r) => ({
     occurrence: r.occurrence,
     title: titles[r.state],
     at: r.opened_ms,
@@ -153,7 +174,7 @@ export async function inbox(db: ConsoleDb, grant: Audience, now: number) {
 }
 
 const mark = `INSERT INTO signal_receipts(account_id,box_id,occurrence,recipient,read_ms,dismissed_ms)
-SELECT account_id,box_id,occurrence,?,?,? FROM signal_streams WHERE ${whereHost} AND occurrence=?
+SELECT account_id,box_id,occurrence,?,?,? FROM signal_streams WHERE ${whereHost} AND occurrence=? AND resource=?
 ON CONFLICT(account_id,box_id,occurrence,recipient) DO UPDATE SET dismissed_ms=COALESCE(signal_receipts.dismissed_ms,excluded.dismissed_ms)`
 export async function receipt(
   db: ConsoleDb,
@@ -163,6 +184,19 @@ export async function receipt(
   now: number
 ) {
   if (!(grant.expiresAt > now) || !grant.recipient) return false
+  const lookup = `SELECT resource FROM signal_streams WHERE ${whereHost} AND occurrence=?`
+  const row = await db
+    .prepare(lookup)
+    .bind(...scope(grant.accountId, grant), occurrence)
+    .first<{ resource: string }>()
+  if (
+    !row ||
+    (row.resource !== 'gateway' &&
+      !grant.agents.some(
+        (a) => JSON.stringify([a.agentId, a.upstreamAgentId]) === row.resource
+      ))
+  )
+    return false
   return (
     (
       await db
@@ -172,9 +206,48 @@ export async function receipt(
           now,
           action === 'dismiss' ? now : null,
           ...scope(grant.accountId, grant),
-          occurrence
+          occurrence,
+          row.resource
         )
         .run()
     ).meta.changes === 1
   )
+}
+
+// Account owns preferences, deduplication and delivery. Re-read the current
+// audience at send time. Dismissals affect the Inbox only.
+type IncidentEvent = Pick<
+  Delivery,
+  | 'version'
+  | 'accountId'
+  | 'recipientId'
+  | 'eventId'
+  | 'incidentId'
+  | 'target'
+  | 'category'
+>
+export async function incidentEvents(
+  db: ConsoleDb,
+  grant: Audience,
+  now: number
+): Promise<IncidentEvent[]> {
+  const rows = await active(db, grant, now, true)
+  const { accountId, recipient, computerId, gatewayId, generation } = grant
+  const host = { computerId, gatewayId, generation }
+  return rows.map((row) => {
+    const [agentId, upstreamAgentId] =
+      row.resource === 'gateway' ? [] : JSON.parse(row.resource)
+    return {
+      version: 1,
+      accountId,
+      recipientId: recipient,
+      category: 'incident',
+      eventId: row.occurrence,
+      incidentId: row.occurrence,
+      target:
+        row.resource === 'gateway'
+          ? { ...host, scope: 'gateway' }
+          : { ...host, scope: 'agent', agentId, upstreamAgentId },
+    }
+  })
 }
