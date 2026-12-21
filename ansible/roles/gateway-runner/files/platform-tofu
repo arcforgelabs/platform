@@ -3210,20 +3210,7 @@ PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
   local console_digest= console_exit=0
-  if [ "$stack" = tofu/console ] && [ "$sha" = 5bd54359cc7f91a388ab1ab621cfaca091810731 ]; then
-    [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
-      die "attended Console operator required"
-    trusted "$TOOLS/sbin/platform-role-direct"
-    trusted "$TOOLS/sbin/platform-reviewed-apply"
-    trusted "$LIBEXEC/platform-operator-command"
-    tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Console saved plan unavailable"
-    tofu show -json "$tmp/tfplan" 2>/dev/null | console_2399_compare || die "Console comparison failed"
-    console_digest="$(sha256sum <"$tmp/tfplan")"
-    console_digest="${console_digest%% *}"
-    console_2399_receipt review "$console_digest" 0 || die "Console order is not ready"
-    echo "Console #2399: 0 add, 2 update, 0 destroy. Worker artifact and original Ultra removal only."
-    echo "Bindings unchanged, pilots off, orders target and rehearsal preserved. SHA256 $console_digest"
-  elif [ "$name" = clawrouter-staging ]; then
+  if [ "$name" = clawrouter-staging ]; then
     # Do not print live refresh IDs. Show the saved plan before any write prompt.
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
       die "staging plan failed before verification"
@@ -3238,6 +3225,19 @@ PY
         printf "%s\n" "$verified" ;;
       *) die "unknown staging plan verdict" ;;
     esac
+  elif [ "$stack" = tofu/console ] && [ "$sha" = 5bd54359cc7f91a388ab1ab621cfaca091810731 ]; then
+    [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
+      die "attended Console operator required"
+    trusted "$TOOLS/sbin/platform-role-direct"
+    trusted "$TOOLS/sbin/platform-reviewed-apply"
+    trusted "$LIBEXEC/platform-operator-command"
+    tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Console saved plan unavailable"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | console_2399_compare || die "Console comparison failed"
+    console_digest="$(sha256sum <"$tmp/tfplan")"
+    console_digest="${console_digest%% *}"
+    console_2399_receipt review "$console_digest" 0 || die "Console order is not ready"
+    echo "Console #2399: 0 add, 2 update, 0 destroy. Worker artifact and original Ultra removal only."
+    echo "Bindings unchanged, pilots off, orders target and rehearsal preserved. SHA256 $console_digest"
   else
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   fi
