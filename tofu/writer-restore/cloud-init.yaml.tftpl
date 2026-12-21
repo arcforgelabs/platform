@@ -5,6 +5,15 @@ users: []
 disable_root: true
 ssh_pwauth: false
 write_files:
+  - path: /etc/ssh/sshd_config.d/00-writer-restore.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      DisableForwarding yes
+      DenyUsers *
   - path: /run/tailscale-join.key
     permissions: "0600"
     owner: root:root
