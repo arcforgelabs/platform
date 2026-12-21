@@ -42,7 +42,16 @@ billing and support remain under [existing checks](../authz.ts).
 ## Migration allocations
 
 D1 0044 and Postgres 20 implement the append-only member grant history.
-The remaining five pairs are reserved in integration order.
+0045–0047 and Postgres 21–23 register Gateways, Signals and Customize.
+0048/24 and 0049/25 remain reserved for Billing and Account.
+
+The three new stores have forced RLS and no direct app grants. Use
+[operations.ts](operations.ts) only from trusted services. Gateway jobs run
+in a serializable transaction. Propagate conflicts and reconcile uncertain
+outcomes before retrying. Customize binds the upstream ID alongside the
+stable agent ID. Its caller must verify the payload, live actor, inventory,
+health, grant and evidence before each transition. Signals owns receipt
+filtering by recipient and target before paging.
 
 | D1   | Postgres | Owner           | Intended change                                |
 | ---- | -------- | --------------- | ---------------------------------------------- |
