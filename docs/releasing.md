@@ -115,17 +115,60 @@ together when both change.
 - Tags are annotated, never moved and never deleted. A fix always gets a new version.
 - Dev has no version. Name a dev build by its full commit.
 
-## Update the Console links for a desktop release
+## Approve desktop downloads
 
-Publish the desktop package and download it from the public release.
-Verify its SHA-256 against the build receipt and published checksum file.
-In `ui/src/lib/downloads.ts`, update `windowsVersion` for the Windows x64
-WebView2 ZIP or `arcForgeDesktopVersion` for the native Ubuntu x64 package.
-Keep the other platform pinned to its verified release. Windows Companion
-handles device pairing separately. Update the Connect a computer tests for
-the download, setup prompt and release guide.
-Run `scripts/console/check-bundle.sh --write` and rerun it without `--write`
-before merging. Use the Console deployment steps below to put the links live.
+**Connect a computer** and the setup prompt share permanent Console links.
+Open them in a signed-in Console browser. The Worker resolves the installer
+and guide when clicked. Approving a build needs no Console rebuild.
+
+### Public Windows and Ubuntu
+
+Follow the desktop pilot and check the downloaded package against the build
+receipt and checksum. Keep the matching installer, receipt and checksum
+together in a published `desktop-v<version>` release in `arcforgelabs/openclaw`.
+Use the native Ubuntu installer for Linux. Keep Windows Companion separate.
+For tag `desktop-v<V>`, replace `<V>` with the full Arc Forge version.
+
+| Track | Installer | Receipt | Checksums |
+| --- | --- | --- | --- |
+| Windows | `arc-forge-openclaw-windows_<V>_x64.zip` | `build-windows.json` | `SHA256SUMS-windows` |
+| Ubuntu | `arc-forge-openclaw-linux-native_<V>_amd64.deb` | `build-linux-native.json` | `SHA256SUMS-linux-native` |
+
+Rename each workflow's `build.json` and the Linux `SHA256SUMS` at publication.
+Generate the Windows checksum with `sha256sum arc-forge-openclaw-windows_*_x64.zip > SHA256SUMS-windows`
+in a directory with only the verified installer ZIP. Verify both filenames and digests.
+
+After verification, put the matching line on its own in the approved GitHub
+release notes. Replace the placeholder with the 64 lowercase hexadecimal
+digits from the verified installer. Check that GitHub reports that same
+asset digest. Approve each platform separately.
+
+```text
+<!-- arcforge-approved windows sha256:<ZIP digest> -->
+<!-- arcforge-approved ubuntu sha256:<native deb digest> -->
+```
+
+The newest published complete release approved for that platform wins.
+Prereleases are eligible because desktop pilots use them. The two installers
+approved before this convention are recognized by tag and digest. An unrelated
+release, a draft or replacement bytes without matching approval cannot win.
+For rollback remove the affected approval line or withdraw the affected
+installer. Keep an older approved release available. Allow five minutes
+for the public release cache. Check both the download and guide.
+The Mac channel follows OpenClaw's latest stable universal DMG directly.
+
+### Internal Ubuntu Chromium
+
+Keep the original versioned pilot with its build receipt and source in
+private Platform releases. The private `arc-cef-linux-approved` prerelease
+is the staff distribution channel. Publishing a pilot alone does not
+approve it. After the pilot passes, compare its installer hash against
+the receipt. Publish the approved bytes as `arc-cef-desktop_amd64.deb` on
+that channel with a matching `SHA256SUMS` using that exact filename.
+Update the channel notes to link to the versioned pilot. Download both
+files again and check the digest against the pilot. To roll back, promote
+the previous verified pilot the same way. Never mark the channel as Latest.
+Both live Arc Forge membership and GitHub access to Platform are required.
 
 ## Prepare a production Console cut in GitHub
 
