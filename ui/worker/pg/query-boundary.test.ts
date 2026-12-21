@@ -22,6 +22,21 @@ it('uses only checked ConsoleDb prepare references outside database setup', () =
     types: ['@cloudflare/workers-types'],
   })
   const checker = program.getTypeChecker()
+  function checkedMethod(d: ts.Declaration) {
+    const source = path.relative(root, d.getSourceFile().fileName)
+    if (
+      source === 'reef-rpc.ts' &&
+      ts.isTypeLiteralNode(d.parent) &&
+      ts.isTypeAliasDeclaration(d.parent.parent) &&
+      d.parent.parent.name.text === 'Db'
+    )
+      return true
+    return (
+      source === 'db.ts' &&
+      ts.isInterfaceDeclaration(d.parent) &&
+      d.parent.name.text === 'ConsoleDb'
+    )
+  }
   const failures: string[] = []
   let checked = 0
   for (const name of files) {
@@ -29,6 +44,45 @@ it('uses only checked ConsoleDb prepare references outside database setup', () =
     if (exceptions.has(relative)) continue
     const file = program.getSourceFile(name)!
     function visit(node: ts.Node) {
+      // Structural typing also accepts any or a raw handle passed to a
+      // helper that expects ConsoleDb (or the narrower Reef interface).
+      if (ts.isCallExpression(node)) {
+        const params = checker.getResolvedSignature(node)?.getParameters()
+        let index = 0
+        for (const arg of node.arguments) {
+          const input = checker.getTypeAtLocation(
+            ts.isSpreadElement(arg) ? arg.expression : arg
+          )
+          const argumentsAtCall =
+            ts.isSpreadElement(arg) && checker.isTupleType(input)
+              ? checker.getTypeArguments(input as ts.TypeReference)
+              : [input]
+          argumentsAtCall.forEach((type) => {
+            const i = index++
+            const param = params?.[i]
+            if (!param) return
+            const expected = checker
+              .getTypeOfSymbolAtLocation(param, node)
+              .getNonNullableType()
+            if (
+              !expected
+                .getProperty('prepare')
+                ?.declarations?.some(checkedMethod)
+            )
+              return
+            const supplied = type
+              .getNonNullableType()
+              .getProperty('prepare')?.declarations
+            if (!supplied?.length || supplied.some((d) => !checkedMethod(d)))
+              failures.push(
+                relative +
+                  ': unchecked argument at line ' +
+                  (file.getLineAndCharacterOfPosition(arg.getStart(file)).line +
+                    1)
+              )
+          })
+        }
+      }
       function literal(expression: ts.Expression) {
         const type = checker.getTypeAtLocation(expression)
         return type.isStringLiteral() && type.value === 'prepare'
@@ -65,23 +119,7 @@ it('uses only checked ConsoleDb prepare references outside database setup', () =
           .getProperty('prepare')?.declarations
         if (
           !declarations?.length ||
-          declarations.some((d) => {
-            // Reef's pilot uses a structural subset. Its routes receive
-            // ConsoleDb. Do not exempt any other receiver in that file.
-            if (
-              relative === 'reef-rpc.ts' &&
-              d.getSourceFile() === file &&
-              ts.isTypeLiteralNode(d.parent) &&
-              ts.isTypeAliasDeclaration(d.parent.parent) &&
-              d.parent.parent.name.text === 'Db'
-            )
-              return false
-            return (
-              path.relative(root, d.getSourceFile().fileName) !== 'db.ts' ||
-              !ts.isInterfaceDeclaration(d.parent) ||
-              d.parent.name.text !== 'ConsoleDb'
-            )
-          })
+          declarations.some((d) => !checkedMethod(d))
         )
           failures.push(
             relative +
