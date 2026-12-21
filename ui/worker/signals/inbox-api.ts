@@ -55,6 +55,33 @@ export async function handleInbox(request: Request, ctx: Context) {
     if (write) return hidden()
     if (user.grants.some((g) => g.expiresAt <= Date.now()))
       return reply({ code: 'expired' }, 409)
+    const current = await ctx.authorize()
+    if (
+      !current ||
+      current.accountId !== account ||
+      current.recipient !== user.recipient ||
+      user.grants.some(
+        (g) =>
+          !current.grants.some(
+            (f) =>
+              f.accountId === account &&
+              f.recipient === user.recipient &&
+              f.computerId === g.computerId &&
+              f.gatewayId === g.gatewayId &&
+              f.generation === g.generation &&
+              f.grantRevision === g.grantRevision &&
+              f.expiresAt > Date.now() &&
+              g.agents.every((a) =>
+                f.agents.some(
+                  (b) =>
+                    a.agentId === b.agentId &&
+                    a.upstreamAgentId === b.upstreamAgentId
+                )
+              )
+          )
+      )
+    )
+      return hidden()
     items.sort(
       (a, b) => b.at - a.at || a.occurrence.localeCompare(b.occurrence)
     )
