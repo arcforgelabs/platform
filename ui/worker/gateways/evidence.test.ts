@@ -45,7 +45,8 @@ it('binds registry, discovery and route to the same live generation', async () =
       exactAgentLinks: true,
     }
     let routes = [route]
-    let change = false
+    let change = false,
+      outage = false
     const load = gatewayEvidence(
       { system },
       {
@@ -68,6 +69,7 @@ it('binds registry, discovery and route to the same live generation', async () =
           }
         },
         async verifiedRoutes() {
+          if (outage) throw new Error('registry unavailable')
           return routes
         },
       }
@@ -95,6 +97,11 @@ it('binds registry, discovery and route to the same live generation', async () =
     expect(
       (await load({ ...grant, capabilities: ['discover'] }))?.origin
     ).toBeNull()
+    outage = true
+    const duringOutage = await load(grant)
+    expect(duringOutage?.origin).toBeNull()
+    expect(duringOutage?.inventory.agents).toEqual(result?.inventory.agents)
+    outage = false
     change = true
     expect(await load(grant)).toBeNull()
   } finally {

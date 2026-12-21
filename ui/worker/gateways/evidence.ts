@@ -141,7 +141,11 @@ export function gatewayEvidence(
     )
     if (!discovery || !permits(grant, grant, 'discover')) return null
     const [routes, details] = await Promise.all([
-      permits(grant, grant, 'agent.open') ? source.verifiedRoutes(binding) : [],
+      permits(grant, grant, 'agent.open')
+        ? Promise.resolve()
+            .then(() => source.verifiedRoutes(binding))
+            .catch(() => [])
+        : [],
       source.systems?.(grant),
     ])
     // No transaction spans remote calls. Reject even an unversioned change
