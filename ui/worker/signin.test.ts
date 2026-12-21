@@ -596,6 +596,54 @@ describe('the API and the pages', () => {
     })
   })
 
+  it('requires a fresh login for idle desktop visits and preserves the API idle response', async () => {
+    const path = '/api/desktop/ubuntu/guide'
+    const visit = (accept: string, target = env) =>
+      handleApi(new Request(ORIGIN + path, { headers: { accept } }), target, {
+        verify: async () => ({
+          uid: UID,
+          email: 'member@example.test',
+          name: 'Member',
+          orgs: [],
+          issuedAt: Date.now() / 1000 - 3700,
+        }),
+      })
+    const res = await visit('text/html')
+    expect(res.status).toBe(302)
+    expect(res.headers.has('set-cookie')).toBe(false)
+    const login = new URL(res.headers.get('location')!, ORIGIN)
+    expect(login.searchParams.get('to')).toBe(path)
+    const { to } = await start(login.searchParams.toString())
+    expect(to.searchParams.get('prompt')).toBe('login')
+    const access = await visit('text/html', archiveAccessEnv)
+    expect(access.headers.get('location')).toBe('/auth/sign-out')
+    const api = await visit('application/json')
+    expect(api.status).toBe(401)
+    expect(await api.json()).toEqual({ error: 'idle' })
+  })
+
+  it('resumes a copied installer link after sign-in without redirecting ordinary API calls', async () => {
+    const path = '/api/desktop/windows/download'
+    const res = await worker.fetch(
+      new Request(ORIGIN + path + '?to=ignored', {
+        headers: { accept: 'text/html' },
+      }),
+      env
+    )
+    expect(res.status).toBe(302)
+    const login = new URL(res.headers.get('location')!, ORIGIN)
+    expect(login.pathname).toBe('/auth/sign-in')
+    expect(login.searchParams.get('fresh')).toBe('1')
+    const { res: callback } = await signedIn(
+      { auth_time: T0 / 1000 },
+      login.searchParams.toString()
+    )
+    expect(callback.headers.get('location')).toBe(path)
+    expect((await worker.fetch(new Request(ORIGIN + path), env)).status).toBe(
+      401
+    )
+  })
+
   it('sends a page visit with no session to the sign-in, and serves public pages', async () => {
     const html = { accept: 'text/html' }
     const page = await worker.fetch(

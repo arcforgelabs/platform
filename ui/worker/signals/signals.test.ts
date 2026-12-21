@@ -1,11 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { it, expect } from 'vitest'
+import { editHealth } from '../connector/health-decision'
 import { pgDatabase } from '../db'
 import { testPools } from '../pg/test-pool'
 import { checkWrite, type WriteFence } from './admission'
 import { correlate } from './alloy'
+import { inboxAudience } from './audience'
 import { handleInbox } from './inbox-api'
-import { recordSignal, inbox, receipt, expireSignals } from './store'
+import { availability, investigate, shadowScheduler } from './service'
+import {
+  recordSignal,
+  inbox,
+  incidentEvents,
+  receipt,
+  expireSignals,
+} from './store'
 
 const now = Date.now()
 const target = {
@@ -19,6 +28,8 @@ const grant = {
   ...target,
   accountId,
   recipient: 'first',
+  grantRevision: 'g1',
+  agents: [{ agentId: 'agent1', upstreamAgentId: 'main' }],
   expiresAt: now + 60000,
 }
 const inventory = {
@@ -69,7 +80,26 @@ it('keeps one gateway incident and scopes its receipts to the recipient and occu
       account: accountId,
       boxes: [target.computerId],
     })
-    expect(await recordSignal(db, down, now)).toBe(true)
+    const tick = shadowScheduler()
+    const env = {
+      BOX_STATUS_READ: JSON.stringify({
+        url: 'https://monitor.example/api/prom',
+        user: 'fixture',
+        token: 'fixture',
+      }),
+    }
+    const fetcher = async () =>
+      Response.json({
+        status: 'success',
+        data: { result: [series('up', '1'), series('probe_success', '0')] },
+      })
+    expect(await tick(env, db, [inventory], now, fetcher)).toEqual({
+      status: 'shadow',
+      accepted: 1,
+    })
+    expect(await tick(env, db, [inventory], now, fetcher)).toEqual({
+      status: 'skipped',
+    })
     expect(await recordSignal(db, down, now)).toBe(false)
     await recordSignal(
       db,
@@ -88,6 +118,44 @@ it('keeps one gateway incident and scopes its receipts to the recipient and occu
     expect(await inbox(db, grant, now)).toHaveLength(1)
     const [first] = await inbox(db, grant, now)
     expect(first.title).toContain('offline')
+    const input = {
+      inventoryRevision: 'i1',
+      maintenanceRevision: 'm1',
+      maintenanceClear: true,
+      verifiedUntil: now + 60000,
+      version: 1 as const,
+      accountId,
+      target,
+      enabled: true,
+      now,
+      evidence: [],
+      access: { version: 1 as const, ...grant, capabilities: ['discover'] },
+    }
+    expect(await availability(db, input)).toMatchObject({
+      state: 'offline',
+      incidentId: first.occurrence,
+      allowedActions: [],
+    })
+    expect(
+      await investigate(
+        db,
+        accountId,
+        target,
+        first.occurrence,
+        async () => false
+      )
+    ).toBeNull()
+    expect(
+      (
+        await investigate(
+          db,
+          accountId,
+          target,
+          first.occurrence,
+          async () => true
+        )
+      )?.dashboardPath
+    ).toContain('/d/managed-box-health?var-box=b00001')
     expect(
       await receipt(
         db,
@@ -117,6 +185,16 @@ it('keeps one gateway incident and scopes its receipts to the recipient and occu
       }),
     }
     const base = 'https://console.example/api/accounts/c00001/notifications'
+    let requests = 0
+    const revoked = await handleInbox(new Request(base), {
+      ...ctx,
+      authorize: async () => {
+        const user = await ctx.authorize()
+        if (requests++ > 0) user.grants = []
+        return user
+      },
+    })
+    expect(revoked.status).toBe(404)
     const mark = () =>
       handleInbox(
         new Request(base + '/' + first.occurrence + '/receipt', {
@@ -131,6 +209,9 @@ it('keeps one gateway incident and scopes its receipts to the recipient and occu
       count: 0,
       items: [],
     })
+    expect(await incidentEvents(db, grant, now)).toMatchObject([
+      { eventId: first.occurrence, target: { scope: 'gateway' } },
+    ])
     expect(await inbox(db, { ...grant, recipient: 'other' }, now)).toEqual([
       first,
     ])
@@ -190,11 +271,22 @@ it('rechecks the authoritative snapshot on claim and apply', async () => {
     evidence: [report, { ...down, state: 'connected' as const }],
     verifiedUntil: now + 20000,
     maintenanceClear: true,
+    inventoryRevision: 'i1',
+    maintenanceRevision: 'm1',
   }
   const fence: WriteFence = {
     transaction: async (_stage, _change, check) => check(snapshot),
   }
+  change.healthRevision = (await editHealth(snapshot)).healthRevision!
   expect((await checkWrite(fence, 'enqueue', change)).ok).toBe(true)
+  snapshot.evidence.reverse()
+  expect((await checkWrite(fence, 'claim', change)).ok).toBe(true)
+  snapshot.maintenanceRevision = 'm2'
+  expect(await checkWrite(fence, 'apply', change)).toEqual({
+    ok: false,
+    code: 'conflict',
+  })
+  change.healthRevision = (await editHealth(snapshot)).healthRevision!
   access.grantRevision = 'g2'
   expect(await checkWrite(fence, 'claim', change)).toEqual({
     ok: false,
@@ -206,4 +298,40 @@ it('rechecks the authoritative snapshot on claim and apply', async () => {
     ok: false,
     code: 'expired',
   })
+})
+
+it('joins Inbox access to unique inventory in the granted generation', async () => {
+  const identity = {
+    uid: 'first',
+    email: 'person@example.test',
+    name: 'Person',
+    orgs: [accountId],
+  }
+  const access = {
+    version: 1 as const,
+    accountId,
+    actorId: identity.uid,
+    grantRevision: 'g1',
+    organisationRole: 'member' as const,
+    ...target,
+    expiresAt: now + 60000,
+    capabilities: ['discover' as const],
+  }
+  const agent = { ...target, agentId: 'agent', upstreamAgentId: 'main' }
+  const row = {
+    version: 1 as const,
+    accountId,
+    computer: { ...target, generation: Number(target.generation) },
+    inventoryRevision: 'i1',
+    agents: [agent],
+  }
+  const read = inboxAudience(
+    { visible: async () => [access] },
+    identity,
+    accountId,
+    async () => [row]
+  )
+  expect((await read()).grants[0].agents).toMatchObject([{ agentId: 'agent' }])
+  row.computer = { ...target, generation: 1 }
+  expect((await read()).grants).toEqual([])
 })
