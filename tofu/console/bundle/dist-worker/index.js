@@ -30386,6 +30386,28 @@ ALTER TABLE notice_delivery FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON notice_delivery TO console_system USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT, UPDATE, DELETE ON notice_delivery TO console_system;
 `
+  },
+  {
+    version: 26,
+    d1: ["0050"],
+    sql: `
+CREATE INDEX backup_requests_member_activity ON backup_requests (account_id, box_id, requested_at DESC, id DESC);
+
+-- Additional restrictions on the member reader only. Existing account
+-- and system queries retain their policies during shadow comparison.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['backup_requests','agent_appearance','ticket_agent_access','box_wanted_state','box_removals','box_resizes','box_archives'] LOOP
+    EXECUTE format(
+      'CREATE POLICY member_visibility ON %I AS RESTRICTIVE FOR SELECT TO console_app USING (current_setting(''app.member_scope'',true) IS DISTINCT FROM ''on'' OR box_id = ANY (app_boxes()))', t);
+  END LOOP;
+END $$;
+CREATE POLICY member_visibility ON support_tickets AS RESTRICTIVE FOR SELECT TO console_app
+  USING (current_setting('app.member_scope',true) IS DISTINCT FROM 'on' OR
+    ((box_id IS NULL OR box_id = ANY (app_boxes()))
+      AND (origin_box IS NULL OR origin_box = ANY (app_boxes()))));
+`
   }
 ];
 
