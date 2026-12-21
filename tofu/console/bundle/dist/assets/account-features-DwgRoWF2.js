@@ -1,0 +1,1 @@
+import{c as e}from"./api-Cdxbl7sl.js";function t(t){let n=e();if(!t||n.error||!n.data?.uid)return;let r=n.data;if(r.accounts?.some(e=>e.id===t))return r.accountFeatures?.[t]}export{t};

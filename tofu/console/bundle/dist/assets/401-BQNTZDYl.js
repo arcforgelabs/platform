@@ -1,1 +1,0 @@
-import{t as e}from"./unauthorized-error-DibCC1h-.js";var t=e;export{t as component};

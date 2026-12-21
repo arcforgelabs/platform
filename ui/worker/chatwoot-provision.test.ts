@@ -6,7 +6,7 @@ import {
   enqueueChatwootConversation,
 } from './chatwoot-inbound'
 import { processChatwootProvision } from './chatwoot-provision'
-import { listChatwootRecovery } from './chatwoot-recovery'
+import { listChatwootRecovery, provisionStatus } from './chatwoot-recovery'
 import { processChatwootInbound } from './chatwoot-sync'
 import type { ConsoleDb } from './db'
 import { migratedD1 } from './pg/d1-migrated'
@@ -402,4 +402,36 @@ it('recovers a lost receipt from the exact conversation reported by a webhook', 
       .bind(ticket.id)
       .first('conversation_id')
   ).toBe(100)
+})
+
+it('inspects an existing console request without initiating a retry', async () => {
+  const t = await openTicket('ctest1', 10)
+  await expect(provisionStatus(db, 'ctest2', t.id)).rejects.toMatchObject({
+    status: 404,
+  })
+  expect(await provisionStatus(db, 'ctest1', t.id)).toEqual({
+    status: 'queued',
+    state: 'open',
+  })
+  await db
+    .prepare(
+      'UPDATE support_chatwoot_provision SET attempted_at=20 WHERE ticket_id=?'
+    )
+    .bind(t.id)
+    .run()
+  expect(await provisionStatus(db, 'ctest1', t.id)).toEqual({
+    status: 'check_receipt',
+    state: 'open',
+  })
+  await db
+    .prepare('DELETE FROM support_chatwoot_provision WHERE ticket_id=?')
+    .bind(t.id)
+    .run()
+  expect(await provisionStatus(db, 'ctest1', t.id)).toEqual({
+    status: 'no_record',
+    state: 'open',
+  })
+  expect(
+    await db.prepare('SELECT ticket_id FROM support_chatwoot_provision').first()
+  ).toBeNull()
 })

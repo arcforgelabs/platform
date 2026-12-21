@@ -26,7 +26,11 @@ import {
   platformContactIdentifier,
 } from '../chatwoot-api'
 import { claimChatwootTicket, issueChatwootClaim } from '../chatwoot-claims'
-import { listChatwootRecovery, retryChatwootSend } from '../chatwoot-recovery'
+import {
+  listChatwootRecovery,
+  retryChatwootSend,
+  provisionStatus,
+} from '../chatwoot-recovery'
 import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
 import { invitation } from '../reef-chat'
@@ -34,6 +38,10 @@ import { authorizeStaff } from '../staff'
 import {
   BODY_MAX,
   createTicket,
+  creationReceipt,
+  customerReply,
+  acceptsReplyKeys,
+  acceptsCreationKeys,
   getTicket,
   listTickets,
   readBody,
@@ -112,6 +120,24 @@ export const handleTickets: Route = async (request, ctx) => {
 
 async function recoveryRoute(request: Request, ctx: RouteContext) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
+  const query = ctx.url.searchParams
+  if (
+    request.method === 'GET' &&
+    (query.has('ticket') || query.has('account'))
+  ) {
+    const ticket = query.get('ticket') ?? ''
+    const account = query.get('account') ?? ''
+    if (
+      !ctx.data ||
+      !/^s[0-9a-hjkmnp-tv-z]{9}$/.test(ticket) ||
+      !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(account)
+    )
+      throw new HttpError(404, 'not found')
+    return json({
+      provisionConfigured: ctx.provisionInChatwoot === true,
+      ...(await provisionStatus(ctx.data.system(), account, ticket)),
+    })
+  }
   const desk = ctx.chatwootClaims?.()
   if (!ctx.data || !desk)
     throw new HttpError(404, 'Support inbox is not connected.')
@@ -277,6 +303,7 @@ async function customerRoute(
 
   if (!ticketId) {
     if (request.method === 'GET') {
+      const creationKeys = await acceptsCreationKeys(db)
       const cursor = ctx.url.searchParams.get('cursor')
       let after: Ticket | undefined
       if (cursor !== null) {
@@ -311,12 +338,14 @@ async function customerRoute(
             return json({
               tickets,
               role,
+              creationKeys,
               nextCursor: btoa(last.id + '|' + last.updated),
             })
           }
           tickets.push(t)
         }
-        if (rows.length < 100) return json({ tickets, role, nextCursor: null })
+        if (rows.length < 100)
+          return json({ tickets, role, creationKeys, nextCursor: null })
         after = rows[rows.length - 1]
       }
     }
@@ -324,27 +353,61 @@ async function customerRoute(
       return json({ error: 'method not allowed' }, 405)
     const v = await readBody(
       request,
-      ['title', 'body', 'box'],
-      'send {title?, body, box?}'
+      ['title', 'body', 'box', 'requestId'],
+      'send {title?, body, box?, requestId?}'
     )
     const box = await accountBox(ctx, account, v.box)
     if (await hidden(box)) throw new HttpError(400, PICK_BOX)
     const body = text(v.body, BODY_MAX, 'the details')
-    const title =
-      'title' in v
-        ? text(v.title, TITLE_MAX, 'a title')
-        : await supportTitle(body, ctx.titleModel)
-    const ticket = await createTicket(db, {
-      account,
-      box,
-      originBox: null,
-      title,
-      body,
-      by: uid,
-      name: ctx.identity.name || 'Customer',
-      kind: 'customer',
-      provisionInChatwoot: ctx.provisionInChatwoot,
-    })
+    const supplied = 'title' in v ? text(v.title, TITLE_MAX, 'a title') : null
+    let attempt: Awaited<ReturnType<typeof creationReceipt>> | undefined
+    if ('requestId' in v) {
+      if (
+        typeof v.requestId !== 'string' ||
+        !/^[a-zA-Z0-9_-]{16,80}$/.test(v.requestId)
+      )
+        throw new HttpError(400, 'Invalid request ID')
+      if (!(await acceptsCreationKeys(db)))
+        return json({ error: 'Retry later' }, 503)
+      attempt = await creationReceipt(
+        db,
+        account,
+        uid,
+        v.requestId,
+        body,
+        box,
+        supplied
+      )
+    }
+    const replay = async () => {
+      const ticket = await attempt?.lookup()
+      if (!ticket) return null
+      if (ticket === 'conflict') return json({ error: 'Request changed' }, 409)
+      if (!(await mayRead(ticket))) throw new HttpError(404, 'not found')
+      return json({ ticket })
+    }
+    const accepted = await replay()
+    if (accepted) return accepted
+    const title = supplied ?? (await supportTitle(body, ctx.titleModel))
+    let ticket: Ticket
+    try {
+      ticket = await createTicket(db, {
+        receipt: attempt?.receipt,
+        account,
+        box,
+        originBox: null,
+        title,
+        body,
+        by: uid,
+        name: ctx.identity.name || 'Customer',
+        kind: 'customer',
+        provisionInChatwoot: ctx.provisionInChatwoot,
+      })
+    } catch (error) {
+      const concurrent = await replay()
+      if (concurrent) return concurrent
+      throw error
+    }
     await audit(ctx, account, 'support.ticket', ticket.id)
     return json({ ticket }, 201)
   }
@@ -364,7 +427,30 @@ async function customerRoute(
   if (messages) {
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
-    const v = await readBody(request, ['body'], 'send {body}')
+    const v = await readBody(
+      request,
+      ['body', 'requestId'],
+      'send {body, requestId?}'
+    )
+    if ('requestId' in v) {
+      if (
+        typeof v.requestId !== 'string' ||
+        !/^[a-zA-Z0-9_-]{16,80}$/.test(v.requestId)
+      )
+        throw new HttpError(400, 'Invalid request ID.')
+      if (!(await acceptsReplyKeys(db)))
+        return json({ error: 'Reply tracking unavailable' }, 503)
+      const messageId = await customerReply(db, ticket, {
+        by: uid,
+        name: ctx.identity.name || 'Customer',
+        body: text(v.body, BODY_MAX, 'a reply'),
+        requestId: v.requestId,
+        syncStatusInChatwoot: ctx.syncStatusInChatwoot,
+      })
+      return messageId === null
+        ? json({ error: 'conflict' }, 409)
+        : json({ ok: true, messageId }, 201)
+    }
     await reply(db, ticket, {
       by: uid,
       name: ctx.identity.name || 'Customer',
@@ -379,6 +465,7 @@ async function customerRoute(
   if (request.method === 'GET')
     return json({
       ticket,
+      ...((await acceptsReplyKeys(db)) ? { replyKeys: true } : {}),
       ...(await ticketMessagePage(
         db,
         ticket.id,

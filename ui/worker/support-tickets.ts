@@ -155,10 +155,16 @@ function insertMessage(
     kind: AuthorKind
     body: string
     originSession?: TicketSessionOrigin
+    requestId?: string
   },
   now: number
 ) {
   const { by, name, kind, body, originSession } = input
+  if (kind === 'customer' && input.requestId) {
+    return db
+      .prepare(insertKeyedMessage)
+      .bind(ticketId, by, name, kind, body, now, input.requestId)
+  }
   if (kind === 'agent' && originSession) {
     return db
       .prepare(
@@ -184,6 +190,43 @@ function insertMessage(
     .bind(ticketId, by, name, kind, body, now)
 }
 
+// Bind the original request, independent of the generated title and later
+// staff box changes. Never return a ticket without a fresh access check.
+export async function creationReceipt(
+  db: ConsoleDb,
+  account: string,
+  uid: string,
+  key: string,
+  body: string,
+  box: string | null,
+  suppliedTitle: string | null
+) {
+  const bytes = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(
+      JSON.stringify([account, uid, key, body, box, suppliedTitle])
+    )
+  )
+  const digest = btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  return {
+    receipt: { key, digest },
+    async lookup() {
+      const row = await db
+        .prepare(findReceipt)
+        .bind(account, uid, key)
+        .first<{ id: string; creation_digest: string }>()
+      if (!row) return null
+      if (row.creation_digest !== digest) return 'conflict' as const
+      const ticket = await getTicket(db, row.id)
+      if (!ticket) throw new HttpError(404, 'not found')
+      return ticket
+    },
+  }
+}
+
+const findReceipt =
+  'SELECT id, creation_digest FROM support_tickets WHERE account_id = ? AND opened_by = ? AND creation_key = ?'
+
 export async function createTicket(
   db: ConsoleDb,
   input: {
@@ -197,6 +240,7 @@ export async function createTicket(
     name: string
     kind: 'customer' | 'agent'
     originSession?: TicketSessionOrigin
+    receipt?: { key: string; digest: string }
     provisionInChatwoot?: boolean
   },
   now = Date.now()
@@ -217,7 +261,8 @@ export async function createTicket(
   await db.batch([
     db
       .prepare(
-        `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+        `INSERT INTO support_tickets (${INSERT_COLUMNS}${input.receipt ? ', creation_key, creation_digest' : ''})
+         VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?${input.receipt ? ', ?, ?' : ''})`
       )
       .bind(
         id,
@@ -229,7 +274,8 @@ export async function createTicket(
         input.name,
         source,
         now,
-        now
+        now,
+        ...(input.receipt ? [input.receipt.key, input.receipt.digest] : [])
       ),
     insertMessage(db, id, input, now),
     ...(input.provisionInChatwoot
@@ -430,6 +476,74 @@ export async function ticketMessageSession(
     }
 }
 
+// Old installations still serve the existing ticket contract until 0049.
+const keyProbe = 'SELECT request_id FROM support_messages LIMIT 0'
+const creationProbe =
+  'SELECT creation_key, creation_digest FROM support_tickets LIMIT 0'
+export async function acceptsCreationKeys(db: ConsoleDb) {
+  try {
+    await db.prepare(creationProbe).all()
+    return true
+  } catch (e) {
+    if (
+      e instanceof Error &&
+      /no such column: creation_(?:key|digest)|column "creation_(?:key|digest)" does not exist/i.test(
+        e.message
+      )
+    )
+      return false
+    throw e
+  }
+}
+export async function acceptsReplyKeys(db: ConsoleDb) {
+  try {
+    await db.prepare(keyProbe).all()
+    return true
+  } catch (e) {
+    if (
+      e instanceof Error &&
+      /no such column: request_id|column "request_id" does not exist/i.test(
+        e.message
+      )
+    )
+      return false
+    throw e
+  }
+}
+
+// A duplicate insert aborts the entire reply batch, including any status
+// change. Read back only this customer's accepted message on this ticket.
+export async function customerReply(
+  db: ConsoleDb,
+  ticket: Ticket,
+  input: {
+    by: string
+    name: string
+    body: string
+    requestId: string
+    syncStatusInChatwoot?: boolean
+  }
+) {
+  const receipt = () =>
+    db
+      .prepare(readKeyedMessage)
+      .bind(ticket.id, input.by, input.requestId)
+      .first<{ id: number; body: string }>()
+  let row = await receipt()
+  if (!row) {
+    try {
+      await reply(db, ticket, { ...input, kind: 'customer', state: 'open' })
+    } catch (error) {
+      row = await receipt()
+      if (!row) throw error
+    }
+    row ??= await receipt()
+  }
+  if (!row || !Number.isSafeInteger(row.id))
+    throw new Error('Unconfirmed support reply')
+  return row.body === input.body ? row.id : null
+}
+
 // Adds a reply and sets the ticket's new state in one batch.
 export async function reply(
   db: ConsoleDb,
@@ -440,6 +554,7 @@ export async function reply(
     kind: AuthorKind
     body: string
     originSession?: TicketSessionOrigin
+    requestId?: string
     state: TicketState
     syncStatusInChatwoot?: boolean
   },
@@ -549,3 +664,9 @@ export async function setBox(
     .bind(box, now, id)
     .run()
 }
+
+const insertKeyedMessage =
+  'INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id) VALUES (?,?,?,?,?,?,?)'
+
+const readKeyedMessage =
+  "SELECT id,body FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'"

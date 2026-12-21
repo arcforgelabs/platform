@@ -115,7 +115,7 @@ export function TicketBody({
   onClose?: () => void
 }) {
   const thread = useTicket(ref, staff)
-  const decision = useTicketAction(ref, staff)
+  const decision = useTicketAction(ref, staff, thread.data?.replyKeys)
   const unavailable =
     thread.error instanceof ApiError && [403, 404].includes(thread.error.status)
   const ticket = unavailable ? undefined : thread.data?.ticket
@@ -265,7 +265,11 @@ export function TicketBody({
                         )}
                       </>
                     )}
-                  <ReplyForm ticket={live} staff={staff} />
+                  <ReplyForm
+                    ticket={live}
+                    staff={staff}
+                    replyKeys={thread.data?.replyKeys}
+                  />
                 </>
               )
             }}
@@ -276,14 +280,24 @@ export function TicketBody({
   )
 }
 
-function ReplyForm({ ticket, staff }: { ticket: Ticket; staff: boolean }) {
-  const act = useTicketAction(ticket, staff)
+function ReplyForm({
+  ticket,
+  staff,
+  replyKeys,
+}: {
+  ticket: Ticket
+  staff: boolean
+  replyKeys?: boolean
+}) {
+  const act = useTicketAction(ticket, staff, replyKeys)
   const [body, setBody] = useState('')
   const [error, setError] = useState('')
   const run = (input: Parameters<typeof act.mutate>[0], clear = false) => {
     setError('')
     act.mutate(input, {
-      onSuccess: () => clear && setBody(''),
+      onSuccess: () => {
+        if (clear) setBody((current) => (current === body ? '' : current))
+      },
       onError: (e) => setError(e.message),
     })
   }

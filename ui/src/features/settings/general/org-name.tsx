@@ -4,7 +4,8 @@ import { toast } from 'sonner'
 import { demo, type Me, sendJson, useMe } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Part, Row } from '../components/account'
+import { Go, Part, Row } from '../components/account'
+import { useAccountFeatures } from '../components/account-features'
 
 type Account = NonNullable<Me['accounts']>[number]
 
@@ -68,6 +69,9 @@ function OrgNameRow({ account }: { account: Account }) {
   const [draft, setDraft] = useState(account.name)
   const [original, setOriginal] = useState(account.name)
   const rename = useRenameOrg(account)
+  const plan = useAccountFeatures(account.id)?.plan
+  const billing =
+    useMe().data?.accounts?.[0]?.id === account.id && account.role === 'owner'
   const canRename = account.role === 'owner' || account.role === 'admin'
   return (
     <section aria-label={account.name}>
@@ -122,6 +126,11 @@ function OrgNameRow({ account }: { account: Account }) {
               Rename
             </Button>
           )}
+        </Row>
+      )}
+      {(plan || billing) && (
+        <Row title='Plan' detail={plan}>
+          {billing && <Go href='/billing'>Billing</Go>}
         </Row>
       )}
       <Row title='Your role'>

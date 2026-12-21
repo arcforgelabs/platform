@@ -663,14 +663,14 @@ __name(isUsableJWK, "isUsableJWK");
 async function importWithAlgCache(cache2, jwk, entry) {
   const cached = cache2.get(jwk) || cache2.set(jwk, {}).get(jwk), { alg } = entry;
   if (cached[alg] === void 0) {
-    const pending = jwkToKey(entry, jwk, true).then((key) => {
+    const pending2 = jwkToKey(entry, jwk, true).then((key) => {
       if (key.type !== "public")
         throw new JWKSInvalid("JSON Web Key Set members must be public keys");
       return cached[alg] = key, key;
     }).catch((error) => {
-      throw cached[alg] === pending && delete cached[alg], error;
+      throw cached[alg] === pending2 && delete cached[alg], error;
     });
-    cached[alg] = pending;
+    cached[alg] = pending2;
   }
   return cached[alg];
 }
@@ -765,7 +765,7 @@ function createRemoteJWKSet(url, options) {
   }
   const reload = /* @__PURE__ */ __name(async () => {
     if (pendingFetch && isCloudflareWorkers() && (pendingFetch = void 0), !pendingFetch) {
-      const sequence = ++reloadSequence, current4 = pendingFetch = fetchJwks(href, headers2, AbortSignal.timeout(timeoutDuration), fetchImpl).then((json3) => {
+      const sequence = ++reloadSequence, current5 = pendingFetch = fetchJwks(href, headers2, AbortSignal.timeout(timeoutDuration), fetchImpl).then((json3) => {
         const next = createLocalJWKSet(json3);
         if (sequence <= appliedSequence)
           return;
@@ -773,7 +773,7 @@ function createRemoteJWKSet(url, options) {
         const updatedAt = Date.now();
         cache2 && (cache2.uat = updatedAt, cache2.jwks = json3), jwksTimestamp = updatedAt, appliedSequence = sequence;
       }).finally(() => {
-        pendingFetch === current4 && (pendingFetch = void 0);
+        pendingFetch === current5 && (pendingFetch = void 0);
       });
     }
     await pendingFetch;
@@ -1466,9 +1466,9 @@ var HttpError = class extends Error {
     __name(this, "HttpError");
   }
 };
-async function authorize(dir, identity, accountId, permission) {
-  if (!identity.uid) throw new HttpError(404, "not found");
-  const role = await dir.roleOf(accountId, identity.uid);
+async function authorize(dir, identity2, accountId, permission) {
+  if (!identity2.uid) throw new HttpError(404, "not found");
+  const role = await dir.roleOf(accountId, identity2.uid);
   if (!role) throw new HttpError(404, "not found");
   if (!allowed(role, permission)) throw new HttpError(403, "forbidden");
   return role;
@@ -1484,9 +1484,9 @@ async function blockedFrom(dir, accountId, boxId, uid2) {
   return dir.inGroup(accountId, uid2, blockedPath(boxId));
 }
 __name(blockedFrom, "blockedFrom");
-async function authorizeBox(dir, identity, accountId, boxId, permission) {
-  const role = await authorize(dir, identity, accountId, permission);
-  if (role !== "owner" && await blockedFrom(dir, accountId, boxId, identity.uid))
+async function authorizeBox(dir, identity2, accountId, boxId, permission) {
+  const role = await authorize(dir, identity2, accountId, permission);
+  if (role !== "owner" && await blockedFrom(dir, accountId, boxId, identity2.uid))
     throw new HttpError(404, "not found");
   return role;
 }
@@ -1649,18 +1649,18 @@ function cancellationDetails(feedback, comment) {
   return details;
 }
 __name(cancellationDetails, "cancellationDetails");
-function cancelWrite(db, event, orderId) {
-  if (event.type !== "customer.subscription.updated" && event.type !== "customer.subscription.deleted")
+function cancelWrite(db, event2, orderId) {
+  if (event2.type !== "customer.subscription.updated" && event2.type !== "customer.subscription.deleted")
     return null;
-  const sub = event.data.object;
-  const ended = event.type === "customer.subscription.deleted";
+  const sub = event2.data.object;
+  const ended = event2.type === "customer.subscription.deleted";
   if (!ended && !sub.cancel_at && !sub.cancel_at_period_end && !sub.canceled_at)
     return null;
   const asked = cancellationDetails(
     sub.cancellation_details?.feedback,
     sub.cancellation_details?.comment
   );
-  const requested = (sub.canceled_at ?? event.created) * 1e3;
+  const requested = (sub.canceled_at ?? event2.created) * 1e3;
   return db.prepare(
     `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
        VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
@@ -1679,8 +1679,8 @@ function cancelWrite(db, event, orderId) {
     asked.comment ?? null,
     sub.cancellation_details?.reason ?? null,
     requested,
-    ended ? (sub.ended_at ?? event.created) * 1e3 : null,
-    event.id
+    ended ? (sub.ended_at ?? event2.created) * 1e3 : null,
+    event2.id
   );
 }
 __name(cancelWrite, "cancelWrite");
@@ -1850,6 +1850,9 @@ async function acceptsSessionOrigin(db) {
 __name(acceptsSessionOrigin, "acceptsSessionOrigin");
 function insertMessage(db, ticketId, input2, now) {
   const { by, name, kind, body: body8, originSession } = input2;
+  if (kind === "customer" && input2.requestId) {
+    return db.prepare(insertKeyedMessage).bind(ticketId, by, name, kind, body8, now, input2.requestId);
+  }
   if (kind === "agent" && originSession) {
     return db.prepare(
       "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at, origin_session_key, origin_session_id, origin_session_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -1870,6 +1873,28 @@ function insertMessage(db, ticketId, input2, now) {
   ).bind(ticketId, by, name, kind, body8, now);
 }
 __name(insertMessage, "insertMessage");
+async function creationReceipt(db, account2, uid2, key, body8, box5, suppliedTitle) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(
+      JSON.stringify([account2, uid2, key, body8, box5, suppliedTitle])
+    )
+  );
+  const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  return {
+    receipt: { key, digest: digest2 },
+    async lookup() {
+      const row = await db.prepare(findReceipt).bind(account2, uid2, key).first();
+      if (!row) return null;
+      if (row.creation_digest !== digest2) return "conflict";
+      const ticket = await getTicket(db, row.id);
+      if (!ticket) throw new HttpError(404, "not found");
+      return ticket;
+    }
+  };
+}
+__name(creationReceipt, "creationReceipt");
+var findReceipt = "SELECT id, creation_digest FROM support_tickets WHERE account_id = ? AND opened_by = ? AND creation_key = ?";
 async function createTicket(db, input2, now = Date.now()) {
   const open3 = await db.prepare(
     "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
@@ -1883,7 +1908,8 @@ async function createTicket(db, input2, now = Date.now()) {
   const source = input2.kind === "agent" ? "agent" : "console";
   await db.batch([
     db.prepare(
-      `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+      `INSERT INTO support_tickets (${INSERT_COLUMNS}${input2.receipt ? ", creation_key, creation_digest" : ""})
+         VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?${input2.receipt ? ", ?, ?" : ""})`
     ).bind(
       id2,
       input2.account,
@@ -1894,7 +1920,8 @@ async function createTicket(db, input2, now = Date.now()) {
       input2.name,
       source,
       now,
-      now
+      now,
+      ...input2.receipt ? [input2.receipt.key, input2.receipt.digest] : []
     ),
     insertMessage(db, id2, input2, now),
     ...input2.provisionInChatwoot ? [
@@ -2015,6 +2042,51 @@ async function ticketMessageSession(db, ticket, messageId) {
     };
 }
 __name(ticketMessageSession, "ticketMessageSession");
+var keyProbe = "SELECT request_id FROM support_messages LIMIT 0";
+var creationProbe = "SELECT creation_key, creation_digest FROM support_tickets LIMIT 0";
+async function acceptsCreationKeys(db) {
+  try {
+    await db.prepare(creationProbe).all();
+    return true;
+  } catch (e) {
+    if (e instanceof Error && /no such column: creation_(?:key|digest)|column "creation_(?:key|digest)" does not exist/i.test(
+      e.message
+    ))
+      return false;
+    throw e;
+  }
+}
+__name(acceptsCreationKeys, "acceptsCreationKeys");
+async function acceptsReplyKeys(db) {
+  try {
+    await db.prepare(keyProbe).all();
+    return true;
+  } catch (e) {
+    if (e instanceof Error && /no such column: request_id|column "request_id" does not exist/i.test(
+      e.message
+    ))
+      return false;
+    throw e;
+  }
+}
+__name(acceptsReplyKeys, "acceptsReplyKeys");
+async function customerReply(db, ticket, input2) {
+  const receipt = /* @__PURE__ */ __name(() => db.prepare(readKeyedMessage).bind(ticket.id, input2.by, input2.requestId).first(), "receipt");
+  let row = await receipt();
+  if (!row) {
+    try {
+      await reply(db, ticket, { ...input2, kind: "customer", state: "open" });
+    } catch (error) {
+      row = await receipt();
+      if (!row) throw error;
+    }
+    row ??= await receipt();
+  }
+  if (!row || !Number.isSafeInteger(row.id))
+    throw new Error("Unconfirmed support reply");
+  return row.body === input2.body ? row.id : null;
+}
+__name(customerReply, "customerReply");
 async function reply(db, ticket, input2, now = Date.now()) {
   const count = await db.prepare(
     "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
@@ -2078,6 +2150,8 @@ async function setBox(db, id2, box5, now = Date.now()) {
   ).bind(box5, now, id2).run();
 }
 __name(setBox, "setBox");
+var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id) VALUES (?,?,?,?,?,?,?)";
+var readKeyedMessage = "SELECT id,body FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'";
 
 // worker/chatwoot-api.ts
 function emailAddresses(value) {
@@ -2425,8 +2499,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
   return {
     ...reader,
     async hasEmailClaimReply(link, address, code) {
-      const current4 = await reader.conversation(link);
-      await verifyLinkedContact(link, current4);
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
       let before;
       const codeMessageIds = /* @__PURE__ */ new Set();
       const forwardedIds = /* @__PURE__ */ new Set();
@@ -2445,7 +2519,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
         return false;
       const latest3 = await reader.conversation(link);
       await verifyLinkedContact(link, latest3);
-      return latest3.updatedAt === current4.updatedAt && latest3.lastMessageAt === current4.lastMessageAt;
+      return latest3.updatedAt === current5.updatedAt && latest3.lastMessageAt === current5.lastMessageAt;
     },
     requirePlatformInbox,
     async getPlatformContact(identifier, name) {
@@ -2537,9 +2611,9 @@ function createChatwootReader(config, fetchImpl = fetch) {
       return { ...verified, reference: reference2, identifier: contact.identifier };
     },
     async setPlatformStatus(link, state, beforeSend) {
-      const current4 = await reader.conversation(link);
-      await verifyLinkedContact(link, current4);
-      if (current4.state === state) return current4;
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      if (current5.state === state) return current5;
       if (!await beforeSend()) return;
       await request(`${conversationPath(link)}/toggle_status`, {
         status: DESK_STATE[state]
@@ -2605,10 +2679,10 @@ async function recoverPlatformMessage(reader, link, message2) {
 }
 __name(recoverPlatformMessage, "recoverPlatformMessage");
 async function readConversationMessages(reader, link, privateReceipts) {
-  const current4 = await reader.conversation(link);
-  await reader.verifyLinkedContact(link, current4);
+  const current5 = await reader.conversation(link);
+  await reader.verifyLinkedContact(link, current5);
   const messages2 = /* @__PURE__ */ new Map();
-  const emailAudience = !privateReceipts && current4.channel === "Channel::Email" && current4.externalAddress ? { address: current4.externalAddress } : void 0;
+  const emailAudience = !privateReceipts && current5.channel === "Channel::Email" && current5.externalAddress ? { address: current5.externalAddress } : void 0;
   let before;
   while (true) {
     const page = await reader.messages(
@@ -2621,7 +2695,7 @@ async function readConversationMessages(reader, link, privateReceipts) {
     if (page.before === null) {
       const latest3 = await reader.conversation(link);
       await reader.verifyLinkedContact(link, latest3);
-      if (latest3.updatedAt !== current4.updatedAt || latest3.lastMessageAt !== current4.lastMessageAt || latest3.state !== current4.state || latest3.contactId !== current4.contactId || latest3.channel !== current4.channel || latest3.externalAddress !== current4.externalAddress || latest3.verifiedIdentifier !== current4.verifiedIdentifier)
+      if (latest3.updatedAt !== current5.updatedAt || latest3.lastMessageAt !== current5.lastMessageAt || latest3.state !== current5.state || latest3.contactId !== current5.contactId || latest3.channel !== current5.channel || latest3.externalAddress !== current5.externalAddress || latest3.verifiedIdentifier !== current5.verifiedIdentifier)
         throw new ChatwootApiError(
           409,
           "Chatwoot conversation changed during reconciliation"
@@ -2692,19 +2766,19 @@ function id(value) {
 }
 __name(id, "id");
 function syncHint(payload, config) {
-  const event = record(payload);
-  if (!event || typeof event.event !== "string") return null;
-  const message2 = event.event === "message_created" || event.event === "message_updated";
-  if (!message2 && !CONVERSATION_EVENTS.has(event.event)) return null;
-  if (event.event === "message_created" && event.private !== false) return null;
-  const conversation = message2 ? record(event.conversation) : event;
+  const event2 = record(payload);
+  if (!event2 || typeof event2.event !== "string") return null;
+  const message2 = event2.event === "message_created" || event2.event === "message_updated";
+  if (!message2 && !CONVERSATION_EVENTS.has(event2.event)) return null;
+  if (event2.event === "message_created" && event2.private !== false) return null;
+  const conversation = message2 ? record(event2.conversation) : event2;
   if (!conversation) return null;
-  const account2 = id(record(event.account)?.id);
+  const account2 = id(record(event2.account)?.id);
   const conversationAccount = id(conversation.account_id);
   const accountId = account2 ?? conversationAccount;
   if (accountId !== config.accountId || conversationAccount !== void 0 && accountId !== conversationAccount)
     return null;
-  const inbox = id(record(event.inbox)?.id);
+  const inbox = id(record(event2.inbox)?.id);
   const conversationInbox = id(conversation.inbox_id);
   const inboxId = inbox ?? conversationInbox;
   if (!inboxId || !config.inboxIds.has(inboxId) || conversationInbox !== void 0 && inboxId !== conversationInbox)
@@ -3201,19 +3275,19 @@ function unavailable() {
 }
 __name(unavailable, "unavailable");
 async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
-  const current4 = await reader.conversation(ref).catch((error) => {
+  const current5 = await reader.conversation(ref).catch((error) => {
     if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
       throw new HttpError(404, "Support conversation was not found.");
     throw error;
   });
-  const channel = chatwootExternalChannel(current4.channel);
+  const channel = chatwootExternalChannel(current5.channel);
   if (!channel) throw new HttpError(400, "Pick an email or SMS conversation.");
-  if (!current4.externalAddress)
+  if (!current5.externalAddress)
     throw new HttpError(
       400,
       "This conversation has no contact address for the selected channel."
     );
-  if (!await reader.destinationProof(ref, current4))
+  if (!await reader.destinationProof(ref, current5))
     throw new ChatwootApiError(
       503,
       "Support linking is temporarily unavailable."
@@ -3235,12 +3309,12 @@ async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
     `
   ).bind(
     ref.accountId,
-    current4.inboxId,
+    current5.inboxId,
     ref.conversationId,
-    current4.contactId,
+    current5.contactId,
     channel,
     await digest(code),
-    await digest(JSON.stringify([code, current4.externalAddress])),
+    await digest(JSON.stringify([code, current5.externalAddress])),
     now + LIFETIME,
     ref.accountId,
     ref.conversationId
@@ -3267,14 +3341,14 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     inboxId: stored.inbox_id,
     conversationId: stored.conversation_id
   };
-  const current4 = await reader.conversation(ref).catch((error) => {
+  const current5 = await reader.conversation(ref).catch((error) => {
     if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
       throw unavailable();
     throw error;
   });
-  if (current4.contactId !== stored.contact_id || chatwootExternalChannel(current4.channel) !== stored.channel || !current4.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current4.externalAddress])))
+  if (current5.contactId !== stored.contact_id || chatwootExternalChannel(current5.channel) !== stored.channel || !current5.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current5.externalAddress])))
     throw unavailable();
-  const destinationProof = await reader.destinationProof(ref, current4);
+  const destinationProof = await reader.destinationProof(ref, current5);
   if (!destinationProof)
     throw new ChatwootApiError(
       503,
@@ -3282,8 +3356,8 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     );
   if (stored.channel === "email") {
     const confirmed = await reader.hasEmailClaimReply(
-      { ...ref, contactId: current4.contactId, destinationProof },
-      current4.externalAddress,
+      { ...ref, contactId: current5.contactId, destinationProof },
+      current5.externalAddress,
       code
     ).catch((error) => {
       if (error instanceof ChatwootApiError && [400, 404, 409].includes(error.status))
@@ -3294,7 +3368,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
   }
   const ticket = newTicketId();
   const claimedAt = Math.max(now, Date.now());
-  const title = stored.channel === "email" ? current4.emailSubject || "Email support request" : "SMS support request";
+  const title = stored.channel === "email" ? current5.emailSubject || "Email support request" : "SMS support request";
   const [take] = await db.batch([
     db.prepare(
       `
@@ -3317,7 +3391,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
       ticket,
       input2.account,
       title,
-      current4.state,
+      current5.state,
       input2.uid,
       input2.name,
       claimedAt,
@@ -3401,7 +3475,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
     now
   ).first();
   if (!claimed) return "idle";
-  const current4 = "id = ? AND chatwoot_status_lease = ? AND chatwoot_status_revision = ?";
+  const current5 = "id = ? AND chatwoot_status_lease = ? AND chatwoot_status_revision = ?";
   const currentArgs = [claimed.id, lease, claimed.revision];
   const release = /* @__PURE__ */ __name((nextCheck) => db.prepare(
     `
@@ -3424,7 +3498,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
   ), "release");
   let link = null;
   try {
-    const identity = await db.prepare(
+    const identity2 = await db.prepare(
       `
         SELECT l.account_id AS "accountId", l.inbox_id AS "inboxId",
                l.conversation_id AS "conversationId", l.contact_id AS "contactId",
@@ -3434,8 +3508,8 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
          WHERE l.ticket_id = ? AND l.destination_blocked = 0
       `
     ).bind(claimed.id).first();
-    if (identity) {
-      const { platformAccount, openedBy, ...ref } = identity;
+    if (identity2) {
+      const { platformAccount, openedBy, ...ref } = identity2;
       link = {
         ...ref,
         expectedIdentifier: ref.destinationProof ? void 0 : await platformContactIdentifier(platformAccount, openedBy)
@@ -3447,7 +3521,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
       async () => Boolean(
         await db.prepare(
           `
-          SELECT 1 FROM support_tickets WHERE ${current4} AND chatwoot_status_lease_until > ?
+          SELECT 1 FROM support_tickets WHERE ${current5} AND chatwoot_status_lease_until > ?
            AND EXISTS (
              SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
            )
@@ -3463,7 +3537,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
       db.prepare(
         `
         UPDATE support_tickets SET chatwoot_status_lease = chatwoot_status_lease
-         WHERE ${current4}
+         WHERE ${current5}
       `
       ).bind(...currentArgs),
       db.prepare(
@@ -3471,7 +3545,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
         UPDATE support_chatwoot_links SET remote_status_updated_at = ?
          WHERE ticket_id = ? AND destination_blocked = 0
            AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
-           AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current4})
+           AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current5})
       `
       ).bind(
         confirmed.updatedAt,
@@ -3495,12 +3569,320 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
 }
 __name(processChatwootStatus, "processChatwootStatus");
 
+// worker/account/scope.ts
+function sameHost(a, b2) {
+  return a.computerId === b2.computerId && a.gatewayId === b2.gatewayId && a.generation === b2.generation;
+}
+__name(sameHost, "sameHost");
+function visible(scope2, account2, uid2, target, now) {
+  if (!scope2) return false;
+  const { access, inventory } = scope2;
+  if (access.version !== 1 || inventory.version !== 1 || access.accountId !== account2 || inventory.accountId !== account2 || access.actorId !== uid2 || !access.grantRevision || !Number.isSafeInteger(access.expiresAt) || access.expiresAt <= now || !access.capabilities.includes("discover") || !target.computerId || !target.gatewayId || !Number.isSafeInteger(target.generation) || target.generation < 1 || !sameHost(access, target) || !sameHost(inventory.computer, target))
+    return false;
+  switch (target.scope) {
+    case "gateway":
+      return true;
+    case "node":
+      return !!target.nodeId && inventory.pairedNodeIds.includes(target.nodeId);
+    case "agent": {
+      const matches = inventory.agents.filter(
+        (a) => a.agentId === target.agentId || a.upstreamAgentId === target.upstreamAgentId
+      );
+      return !!target.agentId && !!target.upstreamAgentId && matches.length === 1 && sameHost(matches[0], target) && matches[0].agentId === target.agentId && matches[0].upstreamAgentId === target.upstreamAgentId;
+    }
+    default:
+      return false;
+  }
+}
+__name(visible, "visible");
+
+// worker/account/delivery.ts
+function envelope(d) {
+  const t = d.target;
+  const target = t && {
+    computerId: t.computerId,
+    gatewayId: t.gatewayId,
+    generation: t.generation,
+    ...t.scope === "agent" ? {
+      scope: t.scope,
+      agentId: t.agentId,
+      upstreamAgentId: t.upstreamAgentId
+    } : t.scope === "node" ? { scope: t.scope, nodeId: t.nodeId } : { scope: t.scope }
+  };
+  const {
+    version,
+    accountId,
+    recipientId,
+    channel,
+    category,
+    enabled,
+    preferenceRevision,
+    eventId,
+    incidentId
+  } = d;
+  return {
+    version,
+    accountId,
+    recipientId,
+    channel,
+    category,
+    enabled,
+    preferenceRevision,
+    eventId,
+    incidentId,
+    target
+  };
+}
+__name(envelope, "envelope");
+async function keyFor(d) {
+  const key = JSON.stringify([d.accountId, d.eventId, d.recipientId, d.channel]);
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(key)
+  );
+  return Array.from(
+    new Uint8Array(bytes),
+    (b2) => b2.toString(16).padStart(2, "0")
+  ).join("");
+}
+__name(keyFor, "keyFor");
+function supported(d) {
+  if (d.version !== 1 || !d.accountId || !d.recipientId || !d.eventId || !d.preferenceRevision || d.enabled !== true || !["email", "inbox"].includes(d.channel))
+    return false;
+  switch (d.category) {
+    case "billing":
+      return d.target === null && d.incidentId === null;
+    case "support.reply":
+      return d.incidentId === null;
+    case "agent.ready":
+      return d.target?.scope === "agent" && d.incidentId === null;
+    case "backup.failed":
+      return !!d.target && d.incidentId === null;
+    case "incident":
+      return !!d.incidentId && !!d.target;
+    default:
+      return false;
+  }
+}
+__name(supported, "supported");
+async function resolve(services, d) {
+  if (!supported(d)) return null;
+  const role = await services.directory.roleOf(d.accountId, d.recipientId);
+  if (!role || !allowed(role, d.category === "billing" ? "billing.manage" : "account.read"))
+    return null;
+  const p = await services.preference(d);
+  if (!p || p.version !== 1 || p.accountId !== d.accountId || p.recipientId !== d.recipientId || p.category !== d.category || p.channel !== d.channel || p.enabled !== true || p.preferenceRevision !== d.preferenceRevision)
+    return null;
+  const destination = d.channel === "email" ? await services.destination(d.accountId, d.recipientId) : null;
+  if (d.channel === "email" && (destination?.verified !== true || destination.bounced !== false || !destination.email.trim()))
+    return null;
+  const audience = await services.audience(d);
+  if (!audience || d.target && !visible(
+    audience.scope,
+    d.accountId,
+    d.recipientId,
+    d.target,
+    Date.now()
+  ))
+    return null;
+  return { email: destination?.email };
+}
+__name(resolve, "resolve");
+function notifications(services) {
+  return {
+    async enqueue(d) {
+      if (!services.enabled || !await resolve(services, d)) return null;
+      const key = await keyFor(d);
+      await services.store.update(
+        key,
+        (existing) => existing ?? { delivery: envelope(d), state: "queued", attempts: 0 }
+      );
+      return key;
+    },
+    async dispatch(key) {
+      if (!services.enabled) return;
+      const claim3 = crypto.randomUUID();
+      const entry = await services.store.update(key, (existing) => {
+        return existing?.state === "queued" ? {
+          ...existing,
+          claim: claim3,
+          state: "sending",
+          attempts: existing.attempts + 1
+        } : existing;
+      });
+      if (entry?.claim !== claim3 || entry.state !== "sending") return;
+      const d = entry.delivery;
+      let state = "suppressed";
+      let attempted = false;
+      try {
+        const recipient = await keyFor(d) === key ? await resolve(services, d) : null;
+        if (recipient) {
+          attempted = true;
+          const result = await services.send(
+            recipient.email ? { key, category: d.category, email: recipient.email } : {
+              key,
+              category: d.category,
+              accountId: d.accountId,
+              recipientId: d.recipientId,
+              incidentId: d.incidentId
+            }
+          );
+          if (result === "sent") state = "sent";
+          else if (result === "rejected") state = "dead";
+          else if (result === "retry")
+            state = entry.attempts < 3 ? "queued" : "dead";
+          else state = "uncertain";
+        }
+      } catch {
+        state = attempted ? "uncertain" : entry.attempts < 3 ? "queued" : "dead";
+      }
+      await services.store.update(
+        key,
+        (current5) => current5?.state === "sending" && current5.claim === claim3 ? { ...current5, state } : current5
+      );
+      return state;
+    }
+  };
+}
+__name(notifications, "notifications");
+
+// worker/account/notice-store.ts
+function noticeStore(db, account2) {
+  return {
+    async update(key, change3) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const row = await db.prepare(selectDelivery).bind(account2, key).first();
+        const current5 = row ? JSON.parse(row.entry_json) : null;
+        if (current5 && current5.delivery.accountId !== account2)
+          throw new Error("Invalid account");
+        const next = change3(current5);
+        if (next === current5) return current5;
+        if (!next || next.delivery.accountId !== account2)
+          throw new Error("Invalid delivery");
+        const revision = crypto.randomUUID();
+        const params = [
+          revision,
+          next.state,
+          JSON.stringify(next),
+          Date.now(),
+          account2,
+          key
+        ];
+        const result = row ? await db.prepare(replaceDelivery).bind(...params, row.revision).run() : await db.prepare(insertDelivery).bind(...params, next.delivery.category).run();
+        if (result.meta.changes === 1) return next;
+      }
+      throw new Error("Concurrent delivery change");
+    }
+  };
+}
+__name(noticeStore, "noticeStore");
+function identity(p) {
+  return [p.accountId, p.recipientId, p.category, p.channel];
+}
+__name(identity, "identity");
+async function readPreference(db, p) {
+  const row = await db.prepare(selectPreference).bind(...identity(p)).first();
+  const { accountId, recipientId, category, channel } = p;
+  return {
+    version: 1,
+    accountId,
+    recipientId,
+    category,
+    channel,
+    enabled: row?.enabled === 1,
+    preferenceRevision: row?.revision ?? "new"
+  };
+}
+__name(readPreference, "readPreference");
+var selectDelivery = "SELECT revision, entry_json FROM notice_delivery WHERE account_id = ? AND delivery_key = ?";
+var replaceDelivery = "UPDATE notice_delivery SET revision = ?, state = ?, entry_json = ?, updated_at = ? WHERE account_id = ? AND delivery_key = ? AND revision = ?";
+var insertDelivery = "INSERT INTO notice_delivery (revision,state,entry_json,updated_at,account_id,delivery_key,category) VALUES (?,?,?,?,?,?,?) ON CONFLICT (account_id,delivery_key) DO NOTHING";
+var selectPreference = "SELECT enabled,revision FROM notice_preferences WHERE account_id = ? AND recipient_id = ? AND category = ? AND channel = ?";
+
+// worker/account/support-notices.ts
+function event(row) {
+  return "support.reply:" + row.ticket_id + ":" + (row.chatwoot_message_id === null ? "local:" + row.id : "desk:" + row.chatwoot_message_id);
+}
+__name(event, "event");
+var pending = `SELECT m.id,m.ticket_id,m.body,m.chatwoot_message_id,t.opened_by,t.box_id
+ FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
+ WHERE t.account_id=? AND t.source='console' AND m.author_kind='staff'
+ AND m.at>=? AND m.notice_published_at IS NULL ORDER BY m.id LIMIT 10`;
+var current = `SELECT m.id,m.ticket_id,m.body,m.chatwoot_message_id,t.opened_by,t.box_id
+ FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
+ WHERE t.account_id=? AND t.source='console' AND m.author_kind='staff'
+ AND m.at>=? AND m.ticket_id=? AND (m.chatwoot_message_id=? OR (m.chatwoot_message_id IS NULL AND m.id=?))`;
+var ready = "SELECT delivery_key FROM notice_delivery WHERE account_id=? AND category='support.reply' AND state='queued' ORDER BY updated_at,delivery_key LIMIT 10";
+var complete = "UPDATE support_messages SET notice_published_at=? WHERE id=? AND ticket_id=? AND notice_published_at IS NULL";
+function supportNotices(s) {
+  const { db, account: account2, directory: directory2, since } = s;
+  const enabled = s.enabled && Number.isSafeInteger(since) && since > 0;
+  async function audience(d) {
+    if (d.category !== "support.reply" || d.accountId !== account2 || d.target !== null)
+      return null;
+    const match = /^support\.reply:(s[a-z0-9]{9}):(desk|local):([1-9]\d*)$/.exec(d.eventId);
+    if (!match) return null;
+    const id2 = Number(match[3]);
+    if (!Number.isSafeInteger(id2)) return null;
+    const desk = match[2] === "desk";
+    const row = await db.prepare(current).bind(account2, since, match[1], desk ? id2 : null, desk ? null : id2).first();
+    if (!row || event(row) !== d.eventId || row.opened_by !== d.recipientId || invitation.test(row.body))
+      return null;
+    const role = await directory2.roleOf(account2, row.opened_by);
+    if (!role || !allowed(role, "support.tickets") || role !== "owner" && row.box_id && await blockedFrom(directory2, account2, row.box_id, row.opened_by))
+      return null;
+    return { scope: null };
+  }
+  __name(audience, "audience");
+  const q = notifications({
+    ...s,
+    enabled,
+    store: noticeStore(db, account2),
+    preference: /* @__PURE__ */ __name((d) => readPreference(db, d), "preference"),
+    audience
+  });
+  return {
+    async publish() {
+      if (!enabled) return 0;
+      const { results } = await db.prepare(pending).bind(account2, since).all();
+      for (const row of results) {
+        if (!invitation.test(row.body)) {
+          for (const channel of ["inbox", "email"]) {
+            const p = await readPreference(db, {
+              accountId: account2,
+              recipientId: row.opened_by,
+              category: "support.reply",
+              channel
+            });
+            if (p.enabled)
+              await q.enqueue({
+                ...p,
+                eventId: event(row),
+                target: null,
+                incidentId: null
+              });
+          }
+        }
+        await db.prepare(complete).bind(Date.now(), row.id, row.ticket_id).run();
+      }
+      return results.length;
+    },
+    async drain() {
+      if (!enabled) return 0;
+      const { results } = await db.prepare(ready).bind(account2).all();
+      for (const row of results) await q.dispatch(row.delivery_key);
+      return results.length;
+    }
+  };
+}
+__name(supportNotices, "supportNotices");
+
 // worker/chatwoot-delivery.ts
 var RECOVERY_DELAY = 6e4;
 async function processChatwootDelivery(db, reader, scope2, platformInboxId, now = Date.now(), review) {
   const reviewMessageId = review?.id ?? 0;
   const inboxes = [...scope2.inboxIds];
-  const pending = await db.prepare(
+  const pending2 = await db.prepare(
     `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
            l.destination_proof, t.account_id AS platform_account, t.opened_by,
@@ -3530,13 +3912,13 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
     review?.attemptedAt ?? 0,
     now - CHATWOOT_REVIEW_DELAY
   ).first();
-  if (!pending) return "idle";
+  if (!pending2) return "idle";
   await db.prepare(
     `
     INSERT INTO support_chatwoot_delivery (message_id, source_id)
     VALUES (?, ?) ON CONFLICT (message_id) DO NOTHING
   `
-  ).bind(pending.id, `arcforge-message:${crypto.randomUUID()}`).run();
+  ).bind(pending2.id, `arcforge-message:${crypto.randomUUID()}`).run();
   const delivery = await db.prepare(
     `
     SELECT source_id, attempted_at, check_at FROM support_chatwoot_delivery
@@ -3544,7 +3926,7 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
        AND ((? = 0 AND check_at <= ?) OR (? <> 0 AND attempted_at = ? AND attempted_at <= ?))
   `
   ).bind(
-    pending.id,
+    pending2.id,
     reviewMessageId,
     now,
     reviewMessageId,
@@ -3553,19 +3935,19 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
   ).first();
   if (!delivery) return "idle";
   const link = {
-    accountId: pending.account_id,
-    inboxId: pending.inbox_id,
-    conversationId: pending.conversation_id,
-    contactId: pending.contact_id,
-    destinationProof: pending.destination_proof,
-    expectedIdentifier: pending.destination_proof ? void 0 : await platformContactIdentifier(
-      pending.platform_account,
-      pending.opened_by
+    accountId: pending2.account_id,
+    inboxId: pending2.inbox_id,
+    conversationId: pending2.conversation_id,
+    contactId: pending2.contact_id,
+    destinationProof: pending2.destination_proof,
+    expectedIdentifier: pending2.destination_proof ? void 0 : await platformContactIdentifier(
+      pending2.platform_account,
+      pending2.opened_by
     )
   };
   const message2 = {
     sourceId: delivery.source_id,
-    ...platformMessage(pending)
+    ...platformMessage(pending2)
   };
   let remoteId;
   let attempted = false;
@@ -3582,7 +3964,7 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
                SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
              )
         `
-        ).bind(now, pending.id, delivery.attempted_at, pending.ticket_id),
+        ).bind(now, pending2.id, delivery.attempted_at, pending2.ticket_id),
         db.prepare(
           `
           UPDATE support_tickets SET chatwoot_status_revision = ?, chatwoot_status_check_at = ?
@@ -3594,7 +3976,7 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
                SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
              )
         `
-        ).bind(crypto.randomUUID(), now, pending.ticket_id, pending.id, now)
+        ).bind(crypto.randomUUID(), now, pending2.ticket_id, pending2.id, now)
       ]);
       return reset2?.meta.changes === 1 ? "queued" : "idle";
     }
@@ -3609,7 +3991,7 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
                  SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
                )
           `
-        ).bind(now, now + RECOVERY_DELAY, pending.id, now, pending.ticket_id).run();
+        ).bind(now, now + RECOVERY_DELAY, pending2.id, now, pending2.ticket_id).run();
         attempted = result.meta.changes === 1;
         return attempted;
       });
@@ -3627,16 +4009,16 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
       `
       ).bind(
         Math.max(now + RECOVERY_DELAY, error.retryAt ?? 0),
-        pending.id,
+        pending2.id,
         now
       ).run();
       return "rate-limited";
     }
-    await delayCheck(db, pending.id, now);
+    await delayCheck(db, pending2.id, now);
     throw error;
   }
   if (remoteId === void 0) {
-    await delayCheck(db, pending.id, now);
+    await delayCheck(db, pending2.id, now);
     return "awaiting-receipt";
   }
   const receipt = await db.prepare(
@@ -3647,23 +4029,23 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
          SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
        )
   `
-  ).bind(remoteId, pending.id, pending.ticket_id).run();
+  ).bind(remoteId, pending2.id, pending2.ticket_id).run();
   return receipt.meta.changes ? "delivered" : "idle";
 }
 __name(processChatwootDelivery, "processChatwootDelivery");
-function platformMessage(pending) {
-  if (!pending.channel)
+function platformMessage(pending2) {
+  if (!pending2.channel)
     return {
-      text: pending.body,
-      direction: pending.author_kind === "staff" ? "outgoing" : "incoming"
+      text: pending2.body,
+      direction: pending2.author_kind === "staff" ? "outgoing" : "incoming"
     };
-  const label = pending.author_kind === "agent" ? "OpenClaw" : pending.author_kind === "staff" ? "Arc Forge Support" : "Customer";
+  const label = pending2.author_kind === "agent" ? "OpenClaw" : pending2.author_kind === "staff" ? "Arc Forge Support" : "Customer";
   return {
     text: `${label} replied in Platform Support:
 
-${pending.body}`,
+${pending2.body}`,
     direction: "outgoing",
-    noteChannel: pending.channel
+    noteChannel: pending2.channel
   };
 }
 __name(platformMessage, "platformMessage");
@@ -3899,7 +4281,21 @@ async function processChatwootInbound(db, reader, platformInboxId) {
   }
 }
 __name(processChatwootInbound, "processChatwootInbound");
-async function flushChatwootInbound(env, db) {
+async function flushChatwootInbound(env, db, notices) {
+  const outcomes = await Promise.allSettled([
+    flushBridge(env, db),
+    (async () => {
+      if (!notices?.enabled) return;
+      const lane = supportNotices({ ...notices, db });
+      await lane.drain();
+      await lane.publish();
+    })()
+  ]);
+  for (const outcome of outcomes)
+    if (outcome.status === "rejected") throw outcome.reason;
+}
+__name(flushChatwootInbound, "flushChatwootInbound");
+async function flushBridge(env, db) {
   const scope2 = chatwootBridgeScope(env);
   const origin = env.CHATWOOT_BRIDGE_URL;
   const token = env.CHATWOOT_BRIDGE_API_TOKEN;
@@ -3931,7 +4327,7 @@ async function flushChatwootInbound(env, db) {
   for (const result of outcomes)
     if (result.status === "rejected") throw result.reason;
 }
-__name(flushChatwootInbound, "flushChatwootInbound");
+__name(flushBridge, "flushBridge");
 
 // node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
@@ -4720,8 +5116,8 @@ var StripeEmitter = class {
     this.listenerMapping = /* @__PURE__ */ new Map();
   }
   on(eventName, listener) {
-    const listenerWrapper = /* @__PURE__ */ __name((event) => {
-      listener(event.data);
+    const listenerWrapper = /* @__PURE__ */ __name((event2) => {
+      listener(event2.data);
     }, "listenerWrapper");
     this.listenerMapping.set(listener, listenerWrapper);
     return this.eventTarget.addEventListener(eventName, listenerWrapper);
@@ -4732,8 +5128,8 @@ var StripeEmitter = class {
     return this.eventTarget.removeEventListener(eventName, listenerWrapper);
   }
   once(eventName, listener) {
-    const listenerWrapper = /* @__PURE__ */ __name((event) => {
-      listener(event.data);
+    const listenerWrapper = /* @__PURE__ */ __name((event2) => {
+      listener(event2.data);
     }, "listenerWrapper");
     this.listenerMapping.set(listener, listenerWrapper);
     return this.eventTarget.addEventListener(eventName, listenerWrapper, {
@@ -6246,7 +6642,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
     }
   }
   _rawRequest(method, path, params, options, usage) {
-    return new Promise((resolve, reject3) => {
+    return new Promise((resolve2, reject3) => {
       try {
         const requestMethod = method.toUpperCase();
         if (requestMethod !== "POST" && params && Object.keys(params).length !== 0) {
@@ -6267,7 +6663,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
           if (err) {
             reject3(err);
           } else {
-            resolve(response);
+            resolve2(response);
           }
         });
       } catch (err) {
@@ -6761,7 +7157,7 @@ function makeAutoPagingToArray(autoPagingEach) {
     if (limit > 1e4) {
       throw Error("You cannot specify a limit of more than 10,000 items to fetch in `autoPagingToArray`; use `autoPagingEach` to iterate through longer lists.");
     }
-    const promise = new Promise((resolve, reject3) => {
+    const promise = new Promise((resolve2, reject3) => {
       const items = [];
       autoPagingEach((item) => {
         items.push(item);
@@ -6769,7 +7165,7 @@ function makeAutoPagingToArray(autoPagingEach) {
           return false;
         }
       }).then(() => {
-        resolve(items);
+        resolve2(items);
       }).catch((err) => {
         attachCallSiteToError(err, callSiteStack);
         reject3(err);
@@ -6783,10 +7179,10 @@ function makeAutoPagingToArray(autoPagingEach) {
 }
 __name(makeAutoPagingToArray, "makeAutoPagingToArray");
 function wrapAsyncIteratorWithCallback(asyncIteratorNext, onItem) {
-  return new Promise((resolve, reject3) => {
+  return new Promise((resolve2, reject3) => {
     function handleIteration(iterResult) {
       if (iterResult.done) {
-        resolve();
+        resolve2();
         return;
       }
       const item = iterResult.value;
@@ -6859,7 +7255,7 @@ var StripeResource = class {
     const bodyData = dataInQuery ? null : data;
     const queryData = dataInQuery ? data : {};
     const callSiteStack = new Error().stack;
-    const innerPromise = new Promise((resolve, reject3) => {
+    const innerPromise = new Promise((resolve2, reject3) => {
       function requestCallback(err, response) {
         if (err) {
           attachCallSiteToError(err, callSiteStack);
@@ -6869,7 +7265,7 @@ var StripeResource = class {
             if (spec?.responseSchema) {
               coerceV2ResponseData(response, spec.responseSchema);
             }
-            resolve(spec?.transformResponseData ? spec.transformResponseData(response) : response);
+            resolve2(spec?.transformResponseData ? spec.transformResponseData(response) : response);
           } catch (e) {
             reject3(e);
           }
@@ -22755,17 +23151,17 @@ var BaseEventNotificationHandler = class {
     keys.sort();
     return keys;
   }
-  async dispatchEvent(event) {
-    const eventClient = this.client.withStripeContext(event.context);
-    if (this.preHandleCallback && !await this.preHandleCallback(event, eventClient)) {
+  async dispatchEvent(event2) {
+    const eventClient = this.client.withStripeContext(event2.context);
+    if (this.preHandleCallback && !await this.preHandleCallback(event2, eventClient)) {
       return;
     }
-    const handler = this.registeredHandlers[event.type];
+    const handler = this.registeredHandlers[event2.type];
     if (handler) {
-      return await handler(event, eventClient);
+      return await handler(event2, eventClient);
     } else {
-      return await this.fallbackCallback(event, eventClient, {
-        isKnownEventType: KNOWN_EVENT_TYPES.has(event.type)
+      return await this.fallbackCallback(event2, eventClient, {
+        isKnownEventType: KNOWN_EVENT_TYPES.has(event2.type)
       });
     }
   }
@@ -24189,9 +24585,9 @@ var Query = class extends Promise {
     __name(this, "Query");
   }
   constructor(strings, args, handler, canceller, options = {}) {
-    let resolve, reject3;
+    let resolve2, reject3;
     super((a, b2) => {
-      resolve = a;
+      resolve2 = a;
       reject3 = b2;
     });
     this.tagged = Array.isArray(strings.raw);
@@ -24202,7 +24598,7 @@ var Query = class extends Promise {
     this.options = options;
     this.state = null;
     this.statement = null;
-    this.resolve = (x) => (this.active = false, resolve(x));
+    this.resolve = (x) => (this.active = false, resolve2(x));
     this.reject = (x) => (this.active = false, reject3(x));
     this.active = false;
     this.cancelled = null;
@@ -24250,12 +24646,12 @@ var Query = class extends Promise {
           if (this.executed && !this.active)
             return { done: true };
           prev && prev();
-          const promise = new Promise((resolve, reject3) => {
+          const promise = new Promise((resolve2, reject3) => {
             this.cursorFn = (value) => {
-              resolve({ value, done: false });
+              resolve2({ value, done: false });
               return new Promise((r) => prev = r);
             };
-            this.resolve = () => (this.active = false, resolve({ done: true }));
+            this.resolve = () => (this.active = false, resolve2({ done: true }));
             this.reject = (x) => (this.active = false, reject3(x));
           });
           this.execute();
@@ -24920,12 +25316,12 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     return x;
   }
   __name(createSocket, "createSocket");
-  async function cancel({ pid, secret }, resolve, reject3) {
+  async function cancel({ pid, secret }, resolve2, reject3) {
     try {
       cancelMessage = bytes_default().i32(16).i32(80877102).i32(pid).i32(secret).end(16);
       await connect();
       socket.once("error", reject3);
-      socket.once("close", resolve);
+      socket.once("close", resolve2);
     } catch (error2) {
       reject3(error2);
     }
@@ -25734,7 +26130,7 @@ function Subscribe(postgres2, options) {
       stream = null;
       state.pid = state.secret = void 0;
       connected(await init(sql, slot, options.publications));
-      subscribers.forEach((event) => event.forEach(({ onsubscribe }) => onsubscribe()));
+      subscribers.forEach((event2) => event2.forEach(({ onsubscribe }) => onsubscribe()));
     }, "onclose"),
     no_subscribe: true
   });
@@ -25749,15 +26145,15 @@ function Subscribe(postgres2, options) {
     return close();
   };
   return subscribe;
-  async function subscribe(event, fn, onsubscribe = noop2, onerror = noop2) {
-    event = parseEvent(event);
+  async function subscribe(event2, fn, onsubscribe = noop2, onerror = noop2) {
+    event2 = parseEvent(event2);
     if (!connection3)
       connection3 = init(sql, slot, options.publications);
     const subscriber = { fn, onsubscribe };
-    const fns = subscribers.has(event) ? subscribers.get(event).add(subscriber) : subscribers.set(event, /* @__PURE__ */ new Set([subscriber])).get(event);
+    const fns = subscribers.has(event2) ? subscribers.get(event2).add(subscriber) : subscribers.set(event2, /* @__PURE__ */ new Set([subscriber])).get(event2);
     const unsubscribe = /* @__PURE__ */ __name(() => {
       fns.delete(subscriber);
-      fns.size === 0 && subscribers.delete(event);
+      fns.size === 0 && subscribers.delete(event2);
     }, "unsubscribe");
     return connection3.then((x) => {
       connected(x);
@@ -25939,7 +26335,7 @@ __name(parseEvent, "parseEvent");
 // node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/large.js
 import Stream2 from "node:stream";
 function largeObject(sql, oid, mode = 131072 | 262144) {
-  return new Promise(async (resolve, reject3) => {
+  return new Promise(async (resolve2, reject3) => {
     await sql.begin(async (sql2) => {
       let finish;
       !oid && ([{ oid }] = await sql2`select lo_creat(-1) as oid`);
@@ -25965,7 +26361,7 @@ function largeObject(sql, oid, mode = 131072 | 262144) {
           ) seek
         `, "size")
       };
-      resolve(lo);
+      resolve2(lo);
       return new Promise(async (r) => finish = r);
       async function readable({
         highWaterMark = 2048 * 8,
@@ -26150,8 +26546,8 @@ function Postgres(a, b2) {
   __name(notify, "notify");
   async function reserve() {
     const queue = queue_default();
-    const c = open3.length ? open3.shift() : await new Promise((resolve, reject3) => {
-      const query2 = { reserve: resolve, reject: reject3 };
+    const c = open3.length ? open3.shift() : await new Promise((resolve2, reject3) => {
+      const query2 = { reserve: resolve2, reject: reject3 };
       queries.push(query2);
       closed.length && connect(closed.shift(), query2);
     });
@@ -26190,9 +26586,9 @@ function Postgres(a, b2) {
       let uncaughtError, result;
       name && await sql2`savepoint ${sql2(name)}`;
       try {
-        result = await new Promise((resolve, reject3) => {
+        result = await new Promise((resolve2, reject3) => {
           const x = fn2(sql2);
-          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve, reject3);
+          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve2, reject3);
         });
         if (uncaughtError)
           throw uncaughtError;
@@ -26259,8 +26655,8 @@ function Postgres(a, b2) {
   }
   __name(go, "go");
   function cancel(query2) {
-    return new Promise((resolve, reject3) => {
-      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve, reject3) : query2.cancelled = { resolve, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve());
+    return new Promise((resolve2, reject3) => {
+      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve2, reject3) : query2.cancelled = { resolve: resolve2, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve2());
     });
   }
   __name(cancel, "cancel");
@@ -26282,11 +26678,11 @@ function Postgres(a, b2) {
     await Promise.all(connections.map((c) => c.end()));
   }
   __name(close, "close");
-  async function destroy(resolve) {
+  async function destroy(resolve2) {
     await Promise.all(connections.map((c) => c.terminate()));
     while (queries.length)
       queries.shift().reject(Errors.connection("CONNECTION_DESTROYED", options));
-    resolve();
+    resolve2();
   }
   __name(destroy, "destroy");
   function connect(c, query2) {
@@ -26302,14 +26698,14 @@ function Postgres(a, b2) {
   function onopen(c) {
     if (queries.length === 0)
       return move(c, open3);
-    let max = Math.ceil(queries.length / (connecting.length + 1)), ready = true;
-    while (ready && queries.length && max-- > 0) {
+    let max = Math.ceil(queries.length / (connecting.length + 1)), ready2 = true;
+    while (ready2 && queries.length && max-- > 0) {
       const query2 = queries.shift();
       if (query2.reserve)
         return query2.reserve(c);
-      ready = c.execute(query2);
+      ready2 = c.execute(query2);
     }
-    ready ? move(c, busy) : move(c, full);
+    ready2 ? move(c, busy) : move(c, full);
   }
   __name(onopen, "onopen");
   function onclose(c, e) {
@@ -26825,22 +27221,22 @@ async function createTopUp(env, input2) {
   return { topup_id: id2, url: session.url };
 }
 __name(createTopUp, "createTopUp");
-async function creditEvent(env, event) {
+async function creditEvent(env, event2) {
   const { db, stripe, metronome, mc, live: mode } = configured(env);
-  const session = event.data.object;
+  const session = event2.data.object;
   const topupId = session.metadata?.topup_id;
   if (!topupId || !UUID.test(topupId)) reject(400, "Missing top-up reference");
   const row = await db.prepare("SELECT * FROM credit_topups WHERE id = ?").bind(topupId).first();
   if (!row || row.session_id !== session.id) reject(400, "Unknown top-up");
   await db.prepare(
     "INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
-  ).bind(event.id, topupId, event.type, Date.now()).run();
+  ).bind(event2.id, topupId, event2.type, Date.now()).run();
   if (row.commit_id) return;
   const live = await stripe.checkout.sessions.retrieve(row.session_id);
   if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || live.amount_total !== row.price_cents)
     reject(502, "Provider top-up mismatch");
   if (live.payment_status !== "paid") {
-    if (event.type === "checkout.session.async_payment_failed")
+    if (event2.type === "checkout.session.async_payment_failed")
       await db.prepare(
         "UPDATE credit_topups SET failed_at = ? WHERE id = ? AND failed_at IS NULL"
       ).bind(Date.now(), row.id).run();
@@ -26993,7 +27389,7 @@ function scrubTags(tags) {
   return out;
 }
 __name(scrubTags, "scrubTags");
-function scrubEvent(event) {
+function scrubEvent(event2) {
   const out = {};
   for (const k of [
     "event_id",
@@ -27004,17 +27400,17 @@ function scrubEvent(event) {
     "release",
     "environment"
   ])
-    if (typeof event[k] === "string" || typeof event[k] === "number")
-      out[k] = event[k];
-  const tags = scrubTags(event.tags);
+    if (typeof event2[k] === "string" || typeof event2[k] === "number")
+      out[k] = event2[k];
+  const tags = scrubTags(event2.tags);
   if (tags) out.tags = tags;
-  if (isObject3(event.sdk))
+  if (isObject3(event2.sdk))
     out.sdk = {
-      name: text3(event.sdk.name, 64),
-      version: text3(event.sdk.version, 32)
+      name: text3(event2.sdk.name, 64),
+      version: text3(event2.sdk.version, 32)
     };
-  if (typeof event.message === "string") out.message = text3(event.message, 2e3);
-  const exception = event.exception;
+  if (typeof event2.message === "string") out.message = text3(event2.message, 2e3);
+  const exception = event2.exception;
   if (isObject3(exception) && Array.isArray(exception.values))
     out.exception = {
       values: exception.values.slice(0, 5).filter(isObject3).map((v) => ({
@@ -27024,9 +27420,9 @@ function scrubEvent(event) {
         stacktrace: scrubStack(v.stacktrace)
       }))
     };
-  const path = isObject3(event.request) ? pathOnly(event.request.url) : void 0;
+  const path = isObject3(event2.request) ? pathOnly(event2.request.url) : void 0;
   if (path) out.request = { url: path };
-  const contexts = event.contexts;
+  const contexts = event2.contexts;
   if (isObject3(contexts)) {
     const keep = {};
     for (const k of ["browser", "os", "device", "runtime"]) {
@@ -27038,7 +27434,7 @@ function scrubEvent(event) {
     }
     out.contexts = keep;
   }
-  const crumbs = event.breadcrumbs;
+  const crumbs = event2.breadcrumbs;
   const list3 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
   if (Array.isArray(list3))
     out.breadcrumbs = list3.filter(isObject3).filter((b2) => b2.category === "navigation").slice(-20).map((b2) => {
@@ -27115,11 +27511,11 @@ async function readCapped(request, max) {
   return new TextDecoder().decode(all);
 }
 __name(readCapped, "readCapped");
-async function forward(target, envelope, fetcher) {
+async function forward(target, envelope2, fetcher) {
   return fetcher(`https://${target.host}/api/${target.projectId}/envelope/`, {
     method: "POST",
     headers: { "content-type": "application/x-sentry-envelope" },
-    body: envelope
+    body: envelope2
   });
 }
 __name(forward, "forward");
@@ -27134,9 +27530,9 @@ async function handleErrorReport(request, env, fetcher = fetch) {
   if (!target) return new Response(null, { status: 204 });
   const body8 = await readCapped(request, MAX_REPORT);
   if (body8 === null) return new Response(null, { status: 413 });
-  const envelope = rewriteEnvelope(body8, target.dsn);
-  if (!envelope) return new Response(null, { status: 400 });
-  const res = await forward(target, envelope, fetcher);
+  const envelope2 = rewriteEnvelope(body8, target.dsn);
+  if (!envelope2) return new Response(null, { status: 400 });
+  const res = await forward(target, envelope2, fetcher);
   return new Response(null, { status: res.ok ? 200 : 502 });
 }
 __name(handleErrorReport, "handleErrorReport");
@@ -27191,17 +27587,17 @@ __name(reportPurchase, "reportPurchase");
 async function send(body8, env, fetcher) {
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return;
-  const event = JSON.stringify(body8);
-  const envelope = [
+  const event2 = JSON.stringify(body8);
+  const envelope2 = [
     JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
     JSON.stringify({
       type: "event",
-      length: new TextEncoder().encode(event).length
+      length: new TextEncoder().encode(event2).length
     }),
-    event
+    event2
   ].join("\n") + "\n";
   try {
-    await forward(target, envelope, fetcher);
+    await forward(target, envelope2, fetcher);
   } catch {
   }
 }
@@ -27567,9 +27963,9 @@ async function webhook(request, env, accounts) {
   const { db, stripe, live } = configured2(env);
   if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
   const payload = await bounded(request, 262144);
-  let event;
+  let event2;
   try {
-    event = await stripe.webhooks.constructEventAsync(
+    event2 = await stripe.webhooks.constructEventAsync(
       payload,
       request.headers.get("stripe-signature") || "",
       env.STRIPE_WEBHOOK_SECRET,
@@ -27579,17 +27975,17 @@ async function webhook(request, env, accounts) {
   } catch {
     return reject2(400, "Invalid Stripe signature");
   }
-  if (event.livemode !== live || "livemode" in event.data.object && event.data.object.livemode !== live)
+  if (event2.livemode !== live || "livemode" in event2.data.object && event2.data.object.livemode !== live)
     reject2(400, "Events from the other Stripe mode are not accepted");
   let orderId;
   let subscriptionId;
-  switch (event.type) {
+  switch (event2.type) {
     case "checkout.session.completed":
     case "checkout.session.async_payment_succeeded":
     case "checkout.session.async_payment_failed": {
-      const session = event.data.object;
+      const session = event2.data.object;
       if (session.mode === "payment" && session.metadata?.topup_id) {
-        await creditEvent(env, event);
+        await creditEvent(env, event2);
         return json2({ received: true });
       }
       if (session.livemode !== live || session.mode !== "subscription")
@@ -27600,15 +27996,15 @@ async function webhook(request, env, accounts) {
     }
     case "invoice.paid":
     case "invoice.payment_failed": {
-      const details = event.data.object.parent?.subscription_details;
+      const details = event2.data.object.parent?.subscription_details;
       orderId = details?.metadata?.order_id;
       subscriptionId = typeof details?.subscription === "string" ? details.subscription : details?.subscription?.id;
       break;
     }
     case "customer.subscription.updated":
     case "customer.subscription.deleted":
-      orderId = event.data.object.metadata.order_id;
-      subscriptionId = event.data.object.id;
+      orderId = event2.data.object.metadata.order_id;
+      subscriptionId = event2.data.object.id;
       break;
     default:
       return json2({ received: true });
@@ -27619,14 +28015,14 @@ async function webhook(request, env, accounts) {
   const writes = [
     db.prepare(
       "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event.id, orderId, subscriptionId, Date.now()),
+    ).bind(event2.id, orderId, subscriptionId, Date.now()),
     db.prepare(
       "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event.id)
+    ).bind(event2.id)
   ];
-  const cancel = cancelWrite(db, event, orderId);
+  const cancel = cancelWrite(db, event2, orderId);
   if (cancel) writes.push(cancel);
-  const marksPaid = event.type === "invoice.paid" ? writes.length : -1;
+  const marksPaid = event2.type === "invoice.paid" ? writes.length : -1;
   if (marksPaid >= 0)
     writes.push(
       db.prepare(
@@ -27639,10 +28035,10 @@ async function webhook(request, env, accounts) {
       { id: orderId, sku: order.sku, live },
       env
     );
-  if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
+  if (event2.type === "invoice.paid") await openAccount(db, orderId, accounts);
   await flushCheckoutOutbox(env);
-  if (event.type === "invoice.paid") {
-    const invoice = event.data.object;
+  if (event2.type === "invoice.paid") {
+    const invoice = event2.data.object;
     const period = invoice.lines?.data?.[0]?.period;
     await meterOrder(
       env,
@@ -28352,8 +28748,8 @@ function publicStatus(text6) {
   };
 }
 __name(publicStatus, "publicStatus");
-function mergeFields(current4, change3) {
-  const fields = { ...current4 };
+function mergeFields(current5, change3) {
+  const fields = { ...current5 };
   for (const [name, value] of Object.entries(change3)) {
     if (value === null) delete fields[name];
     else fields[name] = value;
@@ -28362,17 +28758,17 @@ function mergeFields(current4, change3) {
 }
 __name(mergeFields, "mergeFields");
 async function changeWanted(db, accountId, boxId, change3, by, now, expectedVersion) {
-  const current4 = await readWanted(db, boxId);
-  if (expectedVersion !== void 0 && current4?.version !== expectedVersion)
+  const current5 = await readWanted(db, boxId);
+  if (expectedVersion !== void 0 && current5?.version !== expectedVersion)
     throw new StaleError("wanted state changed");
-  const fields = mergeFields(current4?.fields, change3);
-  const version = (current4?.version ?? 0) + 1;
-  const name_revision = "agent.name" in change3 ? { version, source: "console" } : current4?.name_revision;
+  const fields = mergeFields(current5?.fields, change3);
+  const version = (current5?.version ?? 0) + 1;
+  const name_revision = "agent.name" in change3 ? { version, source: "console" } : current5?.name_revision;
   const text6 = JSON.stringify({ ...fields, _name_revision: name_revision });
-  const result = current4 ? await db.prepare(
+  const result = current5 ? await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = ?, updated_at = ?
             WHERE box_id = ? AND version = ?`
-  ).bind(version, text6, by, now, boxId, current4.version).run() : await db.prepare(
+  ).bind(version, text6, by, now, boxId, current5.version).run() : await db.prepare(
     `INSERT INTO box_wanted_state (box_id, account_id, version, fields, updated_by, updated_at)
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
   ).bind(boxId, accountId, version, text6, by, now).run();
@@ -29134,21 +29530,21 @@ var KeycloakDirectory = class _KeycloakDirectory {
   }
   async setRole(accountId, uid2, role) {
     const org = await this.mustOrg(accountId);
-    const current4 = await this.roleIn(org, uid2);
-    if (!current4) throw new KeycloakError(404, "not a member");
-    if (current4 === role) return;
+    const current5 = await this.roleIn(org, uid2);
+    if (!current5) throw new KeycloakError(404, "not a member");
+    if (current5 === role) return;
     const owners = await this.ensureGroup(org, "owners");
     const admins = await this.ensureGroup(org, "admins");
-    if (current4 === "owner" && (await this.groupMembers(org, owners)).length < 2)
+    if (current5 === "owner" && (await this.groupMembers(org, owners)).length < 2)
       throw new ConflictError("an account keeps one Owner");
     const member = /* @__PURE__ */ __name((g) => `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid2)}`, "member");
     if (role === "owner")
       await this.ok(await this.call("PUT", member(owners)), "set owner");
     if (role === "admin")
       await this.ok(await this.call("PUT", member(admins)), "set admin");
-    if (role !== "owner" && current4 === "owner")
+    if (role !== "owner" && current5 === "owner")
       await this.ok(await this.call("DELETE", member(owners)), "unset owner");
-    if (current4 === "admin" && role !== "admin")
+    if (current5 === "admin" && role !== "admin")
       await this.ok(await this.call("DELETE", member(admins)), "unset admin");
   }
   async invite(accountId, email) {
@@ -30152,265 +30548,6 @@ CREATE POLICY account_rows ON member_grants TO console_app
 GRANT SELECT, INSERT ON member_grants TO console_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON member_grants TO console_system;
 `
-  },
-  {
-    version: 21,
-    d1: ["0045"],
-    sql: `
-CREATE TABLE gateway_hosts (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
- inventory_revision TEXT NOT NULL, observed_at BIGINT NOT NULL,
- PRIMARY KEY (account_id, computer_id, gateway_id, generation),
- UNIQUE (account_id, gateway_id, generation)
-);
-CREATE TABLE gateway_agents (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
- agent_id TEXT NOT NULL, upstream_agent_id TEXT NOT NULL,
- PRIMARY KEY (account_id, agent_id),
- UNIQUE (account_id, gateway_id, generation, upstream_agent_id),
- FOREIGN KEY (account_id,computer_id,gateway_id,generation)
- REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
-);
-CREATE TABLE gateway_machines (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
- machine_id TEXT NOT NULL, node_id TEXT,
- PRIMARY KEY (account_id,computer_id,gateway_id,generation,machine_id),
- UNIQUE (account_id,computer_id,gateway_id,generation,node_id),
- FOREIGN KEY (account_id,computer_id,gateway_id,generation)
- REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
-);
-CREATE UNIQUE INDEX gateway_one_desktop ON gateway_machines
- (account_id,computer_id,gateway_id,generation) WHERE node_id IS NULL;
--- Server only. Keys encoded by provisioning.ts bind the request or order
--- within the account. Store the full record, including provider operation ID.
-CREATE TABLE gateway_operations (
- account_id TEXT NOT NULL, operation_key TEXT NOT NULL, payload TEXT NOT NULL,
- PRIMARY KEY (account_id,operation_key)
-);
-ALTER TABLE gateway_hosts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_hosts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_hosts TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_hosts TO console_system;
-ALTER TABLE gateway_agents ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_agents FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_agents TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_agents TO console_system;
-ALTER TABLE gateway_machines ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_machines FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_machines TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_machines TO console_system;
-ALTER TABLE gateway_operations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_operations FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_operations TO console_system;
-`
-  },
-  {
-    version: 22,
-    d1: ["0046"],
-    sql: `
-CREATE TABLE signal_streams (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation BIGINT NOT NULL CHECK (generation > 0),
-  resource TEXT NOT NULL,
-  source TEXT NOT NULL,
-  sequence BIGINT NOT NULL,
-  observed_ms BIGINT NOT NULL,
-  expires_ms BIGINT NOT NULL,
-  revision TEXT NOT NULL,
-  state TEXT NOT NULL,
-  occurrence TEXT UNIQUE,
-  opened_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, gateway_id, generation, resource, source)
-);
-CREATE TABLE signal_receipts (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  occurrence TEXT NOT NULL,
-  recipient TEXT NOT NULL,
-  read_ms BIGINT NOT NULL,
-  dismissed_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, occurrence, recipient)
-);
-ALTER TABLE signal_streams ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signal_streams FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON signal_streams TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON signal_streams TO console_system;
-ALTER TABLE signal_receipts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signal_receipts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON signal_receipts TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON signal_receipts TO console_system;
-`
-  },
-  {
-    version: 23,
-    d1: ["0047"],
-    sql: `
-CREATE TABLE customize_operations (
-  account_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  operation_id TEXT NOT NULL,
-  computer_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  agent_id TEXT NOT NULL,
-  upstream_agent_id TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  stage TEXT NOT NULL CHECK (stage IN ('queued','claimed','dispatched','applied','cancelled','superseded')),
-  receipt TEXT,
-  PRIMARY KEY (account_id, actor_id, operation_id),
-  CHECK ((stage = 'applied') = (receipt IS NOT NULL))
-);
-CREATE UNIQUE INDEX customize_pending_target ON customize_operations
-  (account_id, computer_id, gateway_id, generation, agent_id)
-  WHERE stage IN ('queued','claimed','dispatched');
-
-CREATE TABLE customize_versions (
-  account_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  computer_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  agent_id TEXT NOT NULL,
-  upstream_agent_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('template','workshop')),
-  document_id TEXT NOT NULL,
-  version INTEGER NOT NULL CHECK (version > 0),
-  profile_revision TEXT NOT NULL,
-  digest TEXT NOT NULL,
-  content TEXT NOT NULL,
-  created_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, version),
-  UNIQUE (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, profile_revision, digest)
-);
-ALTER TABLE customize_operations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE customize_operations FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON customize_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE (stage, receipt) ON customize_operations TO console_system;
-ALTER TABLE customize_versions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE customize_versions FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON customize_versions TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT ON customize_versions TO console_system;
-`
-  },
-  {
-    version: 24,
-    d1: ["0048"],
-    sql: `
--- Access registers this definition with the matched PG 24 policy.
--- A revision fences an entire serializable billing operation per account.
-CREATE TABLE billing_heads (
-  account_id TEXT PRIMARY KEY NOT NULL,
-  revision TEXT NOT NULL
-);
-CREATE TABLE billing_records (
-  account_id TEXT NOT NULL REFERENCES billing_heads(account_id),
-  record_key TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  PRIMARY KEY(account_id, record_key),
-  UNIQUE(record_key)
-);
--- A provider event is global in a mode, even across organisations.
--- Only rated amounts, never raw prompts or card details.
-CREATE TABLE billing_usage (
-  account_id TEXT NOT NULL,
-  event_id TEXT PRIMARY KEY NOT NULL,
-  service_day TEXT NOT NULL,
-  service TEXT NOT NULL CHECK(service IN ('tokens','backups')),
-  amount_minor BIGINT NOT NULL,
-  units BIGINT NOT NULL,
-  pending INTEGER NOT NULL CHECK(pending IN (0,1))
-);
-CREATE INDEX billing_service_day ON billing_usage(account_id,service_day);
--- Applied under console_owner after the common 0048 definition.
--- Billing service only. A console account session alone has no financial authority.
-ALTER TABLE billing_heads ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_heads FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_heads TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_heads TO console_system;
-ALTER TABLE billing_records ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_records FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_records TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_records TO console_system;
-ALTER TABLE billing_usage ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_usage FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_usage TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_usage TO console_system;
--- After billing.manage, the account route may aggregate only its own costs.
-CREATE POLICY account_read ON billing_usage FOR SELECT TO console_app USING (account_id = app_account());
-GRANT SELECT (account_id, service_day, service, amount_minor, units, pending) ON billing_usage TO console_app;
-`
-  },
-  {
-    version: 25,
-    d1: ["0049"],
-    sql: `
--- Register with PG 25 after earlier slots.
-ALTER TABLE support_tickets ADD COLUMN creation_key TEXT;
-ALTER TABLE support_tickets ADD COLUMN creation_digest TEXT;
-CREATE UNIQUE INDEX support_ticket_create_retry ON support_tickets (account_id, opened_by, creation_key);
-ALTER TABLE support_messages ADD COLUMN notice_published_at BIGINT;
-ALTER TABLE support_messages ADD COLUMN request_id TEXT;
-CREATE UNIQUE INDEX support_messages_retry ON support_messages (ticket_id, author_uid, request_id);
-CREATE TABLE notice_preferences (
-  account_id TEXT NOT NULL,
-  recipient_id TEXT NOT NULL,
-  category TEXT NOT NULL CHECK (category IN ('agent.ready','backup.failed','billing','support.reply','incident')),
-  channel TEXT NOT NULL CHECK (channel IN ('email','inbox')),
-  enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
-  revision TEXT NOT NULL,
-  PRIMARY KEY (account_id,recipient_id,category,channel)
-);
-CREATE TABLE notice_delivery (
-  account_id TEXT NOT NULL,
-  delivery_key TEXT NOT NULL,
-  category TEXT NOT NULL,
-  revision TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('queued','sending','sent','dead','suppressed','uncertain')),
-  entry_json TEXT NOT NULL,
-  updated_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id,delivery_key)
-);
-CREATE INDEX notice_delivery_queue ON notice_delivery (state,updated_at,delivery_key);
--- The route binds the verified recipient. PG independently enforces the account.
-ALTER TABLE notice_preferences ENABLE ROW LEVEL SECURITY;
-ALTER TABLE notice_preferences FORCE ROW LEVEL SECURITY;
-CREATE POLICY account_rows ON notice_preferences TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account());
-GRANT SELECT, INSERT, UPDATE ON notice_preferences TO console_app;
-CREATE POLICY system_all ON notice_preferences TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON notice_preferences TO console_system;
-ALTER TABLE notice_delivery ENABLE ROW LEVEL SECURITY;
-ALTER TABLE notice_delivery FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON notice_delivery TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON notice_delivery TO console_system;
-`
-  },
-  {
-    version: 26,
-    d1: ["0050"],
-    sql: `
-CREATE INDEX backup_requests_member_activity ON backup_requests (account_id, box_id, requested_at DESC, id DESC);
-
--- Additional restrictions on the member reader only. Existing account
--- and system queries retain their policies during shadow comparison.
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['backup_requests','agent_appearance','ticket_agent_access','box_wanted_state','box_removals','box_resizes','box_archives'] LOOP
-    EXECUTE format(
-      'CREATE POLICY member_visibility ON %I AS RESTRICTIVE FOR SELECT TO console_app USING (current_setting(''app.member_scope'',true) IS DISTINCT FROM ''on'' OR box_id = ANY (app_boxes()))', t);
-  END LOOP;
-END $$;
-CREATE POLICY member_visibility ON support_tickets AS RESTRICTIVE FOR SELECT TO console_app
-  USING (current_setting('app.member_scope',true) IS DISTINCT FROM 'on' OR
-    ((box_id IS NULL OR box_id = ANY (app_boxes()))
-      AND (origin_box IS NULL OR origin_box = ANY (app_boxes()))));
-`
   }
 ];
 
@@ -31189,9 +31326,9 @@ var SUPPORT_GROUP = "staff/support";
 var STEP_UP_PREFIX = "/api/staff/high/";
 var STEP_UP_SECONDS = 15 * 60;
 var SKEW_SECONDS = 60;
-function stepUpFresh(identity, now = Date.now()) {
-  const t = identity.authTime;
-  if (!t || !identity.amr?.includes("hwk")) return false;
+function stepUpFresh(identity2, now = Date.now()) {
+  const t = identity2.authTime;
+  if (!t || !identity2.amr?.includes("hwk")) return false;
   const age = now / 1e3 - t;
   return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
 }
@@ -31229,12 +31366,12 @@ async function staffRoleOf(dir, staffAccount, uid2) {
   return await dir.inGroup(staffAccount, uid2, SUPPORT_GROUP) ? "support" : null;
 }
 __name(staffRoleOf, "staffRoleOf");
-async function authorizeStaff(dir, staffAccount, identity, action3) {
+async function authorizeStaff(dir, staffAccount, identity2, action3) {
   if (!dir || !staffAccount) throw new HttpError(404, "not found");
-  const role = await staffRoleOf(dir, staffAccount, identity.uid);
+  const role = await staffRoleOf(dir, staffAccount, identity2.uid);
   if (!role) throw new HttpError(404, "not found");
   if (!staffAllowed(role, action3)) throw new HttpError(403, "forbidden");
-  if (needsStepUp(action3) && !identity.stepUp)
+  if (needsStepUp(action3) && !identity2.stepUp)
     throw new HttpError(403, "step-up needed");
   return role;
 }
@@ -32322,14 +32459,14 @@ async function authorizeArchiveSignIn(ctx, box5) {
 __name(authorizeArchiveSignIn, "authorizeArchiveSignIn");
 var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const ready = READY.exec(path);
-  const action3 = ASK.exec(path) ?? ready;
+  const ready2 = READY.exec(path);
+  const action3 = ASK.exec(path) ?? ready2;
   if (!action3) return null;
   const [, box5, verb] = action3;
   if (!ctx.data || !ctx.dir) return json({ error: "not found" }, 404);
-  if (request.method !== (ready ? "GET" : "POST"))
+  if (request.method !== (ready2 ? "GET" : "POST"))
     return json({ error: "method not allowed" }, 405);
-  if (ready) {
+  if (ready2) {
     await authorizeArchiveSignIn(ctx, box5);
     const query2 = new URLSearchParams({
       archive: box5,
@@ -32348,10 +32485,10 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
   if (content?.confirm !== box5)
     return json({ error: `Type the agent ID ${box5} to continue.` }, 400);
   const db = await ctx.data.forAccount(account2);
-  const current4 = (await openArchives(db)).get(box5);
-  const status2 = current4 ? archiveStatus(current4) : null;
+  const current5 = (await openArchives(db)).get(box5);
+  const status2 = current5 ? archiveStatus(current5) : null;
   const now = Date.now();
-  if (current4) {
+  if (current5) {
     if (verb === "cancel-archive" && (status2 === "archiving" || status2 === "archive-blocked" || status2 === "archive-cancel-blocked")) {
       const cancellation = await db.prepare(
         `UPDATE box_archives SET cancel_by = ?1, retry_by = ?1, retry_at = ?2
@@ -32359,9 +32496,9 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
             AND (blocked_at = ?4 OR (blocked_at IS NULL AND ?4 IS NULL))`
       ).bind(
         ctx.identity.uid,
-        Math.max(now, (current4.blocked_at ?? 0) + 1),
-        current4.id,
-        current4.blocked_at
+        Math.max(now, (current5.blocked_at ?? 0) + 1),
+        current5.id,
+        current5.blocked_at
       ).run();
       if (!cancellation.meta.changes)
         return json(
@@ -32373,9 +32510,9 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
         `UPDATE box_archives SET retry_at = ?1, retry_by = ?4
                           WHERE id = ?2 AND state NOT IN ('restored', 'cancelled') AND blocked_at = ?3`
       ).bind(
-        Math.max(now, (current4.blocked_at ?? 0) + 1),
-        current4.id,
-        current4.blocked_at,
+        Math.max(now, (current5.blocked_at ?? 0) + 1),
+        current5.id,
+        current5.blocked_at,
         ctx.identity.uid
       ).run();
     } else if (status2 === "archived" && verb === "unarchive") {
@@ -32383,7 +32520,7 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
         `UPDATE box_archives SET restore_requested_at = ?1, restore_requested_by = ?2,
                                  retry_at = NULL, retry_by = NULL
                           WHERE id = ?3 AND state = 'archived' AND restore_requested_at IS NULL`
-      ).bind(now, ctx.identity.uid, current4.id).run();
+      ).bind(now, ctx.identity.uid, current5.id).run();
     } else {
       return json(
         { error: "An archive or unarchive request already exists.", status: status2 },
@@ -33030,14 +33167,14 @@ async function statement(db, pilot, reader, url, action3) {
     });
   }
   if (after && !await lookup(after)) return missing();
-  const visible = [];
+  const visible2 = [];
   let cursor = after;
-  let complete = false;
-  for (let i = 0; i < 5 && visible.length <= 12; i++) {
+  let complete2 = false;
+  for (let i = 0; i < 5 && visible2.length <= 12; i++) {
     const page = await reader.invoices(pilot.customer, cursor);
-    visible.push(...page.data.filter(owned));
+    visible2.push(...page.data.filter(owned));
     if (!page.has_more) {
-      complete = true;
+      complete2 = true;
       break;
     }
     const last = page.data.at(-1);
@@ -33052,7 +33189,7 @@ async function statement(db, pilot, reader, url, action3) {
     ...inventory,
     profile,
     prepaidAudMinor: credit,
-    invoices: visible.slice(0, 12).map((item) => ({
+    invoices: visible2.slice(0, 12).map((item) => ({
       id: item.id,
       reference: item.number,
       status: item.status,
@@ -33064,8 +33201,8 @@ async function statement(db, pilot, reader, url, action3) {
         item.hosted_invoice_url && ["paid", "open"].includes(item.status ?? "")
       )
     })),
-    nextCursor: visible.length > 12 ? visible[11].id : null,
-    historyIncomplete: !complete && visible.length <= 12
+    nextCursor: visible2.length > 12 ? visible2[11].id : null,
+    historyIncomplete: !complete2 && visible2.length <= 12
   });
 }
 __name(statement, "statement");
@@ -33794,14 +33931,14 @@ async function assetLocation(id2) {
 }
 __name(assetLocation, "assetLocation");
 var desktopPath = /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/;
-var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, staffAccount, identity }) => {
+var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, staffAccount, identity: identity2 }) => {
   const match = desktopPath.exec(url.pathname);
   if (!match || request.method !== "GET") return null;
   const [, platform, action3] = match;
   let repo;
   let build2;
   if (platform === "chromium") {
-    if (!staffAccount || !dir || !identity.uid || !(await dir.membershipsOf(identity.uid)).some(
+    if (!staffAccount || !dir || !identity2.uid || !(await dir.membershipsOf(identity2.uid)).some(
       (a) => a.id === staffAccount
     ))
       return json({ error: "not found" }, 404);
@@ -34512,18 +34649,18 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = route2.exec(ctx.url.pathname);
   if (!match) return null;
   const [, account2, id2, action3] = match;
-  const { data, dir, identity } = ctx;
-  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account2) || id2 && !ENROLLMENT_ID.test(id2))
+  const { data, dir, identity: identity2 } = ctx;
+  if (!data || !dir || !identity2.uid || !ACCOUNT_ID.test(account2) || id2 && !ENROLLMENT_ID.test(id2))
     return json({ error: "not found" }, 404);
   const pilot = ctx.selfHosted?.account === account2 ? ctx.selfHosted : void 0;
-  const eligible = pilot && identity.email.toLowerCase() === pilot.email;
+  const eligible = pilot && identity2.email.toLowerCase() === pilot.email;
   if (action3) {
     if (!pilot || pilot.id !== id2) return json({ error: "not found" }, 404);
-    await authorize(dir, identity, account2, "local-gateways.manage");
+    await authorize(dir, identity2, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     if (action3 === "open" && request.method === "GET") {
       const row = await pilotRow(db, pilot);
-      if (!eligible || row?.remote_owner !== identity.uid || !remoteReadyFor(row))
+      if (!eligible || row?.remote_owner !== identity2.uid || !remoteReadyFor(row))
         return json({ error: "Remote access is unavailable." }, 409);
       return new Response(null, {
         status: 302,
@@ -34545,7 +34682,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
       const result = await changeRemote(
         db,
         pilot,
-        body8.enabled ? identity.uid : null,
+        body8.enabled ? identity2.uid : null,
         body8.revision
       );
       if (result === "missing") return json({ error: "not found" }, 404);
@@ -34559,7 +34696,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     return json({ error: "method not allowed" }, 405);
   }
   if (request.method === "GET" && !id2) {
-    const role = await authorize(dir, identity, account2, "boxes.read");
+    const role = await authorize(dir, identity2, account2, "boxes.read");
     const db = await data.forAccount(account2);
     const { results } = await db.prepare(
       "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
@@ -34580,7 +34717,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
             revision: row.remote_revision,
             readyForMs,
             canManage: role === "owner" && Boolean(eligible || row.remote_owner),
-            canOpen: readyForMs > 0 && eligible && role === "owner" && row.remote_owner === identity.uid,
+            canOpen: readyForMs > 0 && eligible && role === "owner" && row.remote_owner === identity2.uid,
             enabled: !!row.remote_owner
           }
         } : gateway
@@ -34588,7 +34725,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     );
   }
   if (request.method === "POST" && !id2) {
-    await authorize(dir, identity, account2, "local-gateways.manage");
+    await authorize(dir, identity2, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     const now = Date.now();
     const pairing = crypto.randomUUID();
@@ -34597,11 +34734,11 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(now).run();
     await db.prepare(
       "INSERT INTO local_gateway_pairings (id, account_id, owner_id, expires_at) VALUES (?, ?, ?, ?)"
-    ).bind(pairing, account2, identity.uid, now + 5 * 6e4).run();
+    ).bind(pairing, account2, identity2.uid, now + 5 * 6e4).run();
     return json({ pairing, account: account2 }, 201);
   }
   if (request.method === "PUT" && id2) {
-    await authorize(dir, identity, account2, "local-gateways.manage");
+    await authorize(dir, identity2, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     let key;
     let name;
@@ -34628,7 +34765,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
        SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
        WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?
        ON CONFLICT DO NOTHING`
-    ).bind(name, key, now, id2, account2, identity.uid, now).run();
+    ).bind(name, key, now, id2, account2, identity2.uid, now).run();
     if (!result.meta.changes)
       return json(
         {
@@ -34639,7 +34776,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     return json({ id: id2, name, paired_at: now }, 201);
   }
   if (request.method === "DELETE" && id2) {
-    await authorize(dir, identity, account2, "local-gateways.manage");
+    await authorize(dir, identity2, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     const result = await db.prepare(
       "UPDATE local_gateways SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL"
@@ -35151,7 +35288,7 @@ async function claim2(db, job, now = Date.now()) {
   return result.meta.changes === 1;
 }
 __name(claim2, "claim");
-async function current(db, directory2, job, clock = Date.now) {
+async function current2(db, directory2, job, clock = Date.now) {
   requireScope(job);
   const owner2 = await directory2.owner(box3);
   if (owner2 !== job.account || await directory2.supportMember(checked(job.staff_subject)) !== true)
@@ -35187,7 +35324,7 @@ async function current(db, directory2, job, clock = Date.now) {
     current_support_member: true
   };
 }
-__name(current, "current");
+__name(current2, "current");
 async function record2(db, job, outcome, now = Date.now()) {
   requireScope(job);
   if (job.action !== action2 || !["claimed", "checked", "withheld"].includes(outcome))
@@ -35234,9 +35371,9 @@ async function supportTitle(body8, model) {
         tools: [],
         signal: controller.signal
       }),
-      new Promise((resolve) => {
+      new Promise((resolve2) => {
         timer2 = setTimeout(() => {
-          resolve("");
+          resolve2("");
           controller.abort();
         }, 1200);
       })
@@ -35253,6 +35390,22 @@ async function supportTitle(body8, model) {
 __name(supportTitle, "supportTitle");
 
 // worker/chatwoot-recovery.ts
+async function provisionStatus(db, account2, id2) {
+  const row = await db.prepare(
+    `
+    SELECT t.state, p.ticket_id AS queued, p.attempted_at, l.ticket_id AS linked,
+           l.destination_blocked
+      FROM support_tickets t
+      LEFT JOIN support_chatwoot_provision p ON p.ticket_id=t.id
+      LEFT JOIN support_chatwoot_links l ON l.ticket_id=t.id
+     WHERE t.account_id=? AND t.id=? AND t.source='console'
+  `
+  ).bind(account2, id2).first();
+  if (!row) throw new HttpError(404, "not found");
+  const status2 = row.linked ? row.destination_blocked ? "blocked" : "linked" : !row.queued ? "no_record" : row.attempted_at === null ? "queued" : "check_receipt";
+  return { status: status2, state: row.state };
+}
+__name(provisionStatus, "provisionStatus");
 async function listChatwootRecovery(db, desk, now = Date.now()) {
   const inboxes = [...desk.inboxIds];
   const due = now - CHATWOOT_REVIEW_DELAY;
@@ -35396,6 +35549,17 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTickets");
 async function recoveryRoute(request, ctx) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
+  const query2 = ctx.url.searchParams;
+  if (request.method === "GET" && (query2.has("ticket") || query2.has("account"))) {
+    const ticket = query2.get("ticket") ?? "";
+    const account2 = query2.get("account") ?? "";
+    if (!ctx.data || !/^s[0-9a-hjkmnp-tv-z]{9}$/.test(ticket) || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(account2))
+      throw new HttpError(404, "not found");
+    return json({
+      provisionConfigured: ctx.provisionInChatwoot === true,
+      ...await provisionStatus(ctx.data.system(), account2, ticket)
+    });
+  }
   const desk = ctx.chatwootClaims?.();
   if (!ctx.data || !desk)
     throw new HttpError(404, "Support inbox is not connected.");
@@ -35525,6 +35689,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
   if (!ticketId) {
     if (request.method === "GET") {
+      const creationKeys = await acceptsCreationKeys(db);
       const cursor = ctx.url.searchParams.get("cursor");
       let after;
       if (cursor !== null) {
@@ -35555,12 +35720,14 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
             return json({
               tickets,
               role,
+              creationKeys,
               nextCursor: btoa(last.id + "|" + last.updated)
             });
           }
           tickets.push(t);
         }
-        if (rows2.length < 100) return json({ tickets, role, nextCursor: null });
+        if (rows2.length < 100)
+          return json({ tickets, role, creationKeys, nextCursor: null });
         after = rows2[rows2.length - 1];
       }
     }
@@ -35568,24 +35735,58 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(
       request,
-      ["title", "body", "box"],
-      "send {title?, body, box?}"
+      ["title", "body", "box", "requestId"],
+      "send {title?, body, box?, requestId?}"
     );
     const box5 = await accountBox(ctx, account2, v2.box);
     if (await hidden3(box5)) throw new HttpError(400, PICK_BOX);
     const body8 = text(v2.body, BODY_MAX, "the details");
-    const title = "title" in v2 ? text(v2.title, TITLE_MAX, "a title") : await supportTitle(body8, ctx.titleModel);
-    const ticket2 = await createTicket(db, {
-      account: account2,
-      box: box5,
-      originBox: null,
-      title,
-      body: body8,
-      by: uid2,
-      name: ctx.identity.name || "Customer",
-      kind: "customer",
-      provisionInChatwoot: ctx.provisionInChatwoot
-    });
+    const supplied = "title" in v2 ? text(v2.title, TITLE_MAX, "a title") : null;
+    let attempt;
+    if ("requestId" in v2) {
+      if (typeof v2.requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(v2.requestId))
+        throw new HttpError(400, "Invalid request ID");
+      if (!await acceptsCreationKeys(db))
+        return json({ error: "Retry later" }, 503);
+      attempt = await creationReceipt(
+        db,
+        account2,
+        uid2,
+        v2.requestId,
+        body8,
+        box5,
+        supplied
+      );
+    }
+    const replay = /* @__PURE__ */ __name(async () => {
+      const ticket3 = await attempt?.lookup();
+      if (!ticket3) return null;
+      if (ticket3 === "conflict") return json({ error: "Request changed" }, 409);
+      if (!await mayRead(ticket3)) throw new HttpError(404, "not found");
+      return json({ ticket: ticket3 });
+    }, "replay");
+    const accepted = await replay();
+    if (accepted) return accepted;
+    const title = supplied ?? await supportTitle(body8, ctx.titleModel);
+    let ticket2;
+    try {
+      ticket2 = await createTicket(db, {
+        receipt: attempt?.receipt,
+        account: account2,
+        box: box5,
+        originBox: null,
+        title,
+        body: body8,
+        by: uid2,
+        name: ctx.identity.name || "Customer",
+        kind: "customer",
+        provisionInChatwoot: ctx.provisionInChatwoot
+      });
+    } catch (error) {
+      const concurrent = await replay();
+      if (concurrent) return concurrent;
+      throw error;
+    }
     await audit(ctx, account2, "support.ticket", ticket2.id);
     return json({ ticket: ticket2 }, 201);
   }
@@ -35604,7 +35805,25 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody(request, ["body"], "send {body}");
+    const v2 = await readBody(
+      request,
+      ["body", "requestId"],
+      "send {body, requestId?}"
+    );
+    if ("requestId" in v2) {
+      if (typeof v2.requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(v2.requestId))
+        throw new HttpError(400, "Invalid request ID.");
+      if (!await acceptsReplyKeys(db))
+        return json({ error: "Reply tracking unavailable" }, 503);
+      const messageId = await customerReply(db, ticket, {
+        by: uid2,
+        name: ctx.identity.name || "Customer",
+        body: text(v2.body, BODY_MAX, "a reply"),
+        requestId: v2.requestId,
+        syncStatusInChatwoot: ctx.syncStatusInChatwoot
+      });
+      return messageId === null ? json({ error: "conflict" }, 409) : json({ ok: true, messageId }, 201);
+    }
     await reply(db, ticket, {
       by: uid2,
       name: ctx.identity.name || "Customer",
@@ -35619,6 +35838,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   if (request.method === "GET")
     return json({
       ticket,
+      ...await acceptsReplyKeys(db) ? { replyKeys: true } : {},
       ...await ticketMessagePage(
         db,
         ticket.id,
@@ -35935,7 +36155,7 @@ async function runnerReef(request, db, claws, dir, staff) {
       await record2(db, job, input2.value);
       return json({ ok: true });
     }
-    const access = await current(db, live, job);
+    const access = await current2(db, live, job);
     if (input2.op === "current") return json(access);
     if (input2.op !== "finish" || !exact(input2.value, ["state", "checkedAt"]))
       return refused();
@@ -35970,8 +36190,8 @@ __name(runnerReef, "runnerReef");
 var FRESH_PREFIX = "/api/high/";
 var FRESH_SECONDS2 = 10 * 60;
 var SKEW_SECONDS2 = 60;
-function freshSignIn(identity, now = Date.now()) {
-  const t = identity.authTime;
+function freshSignIn(identity2, now = Date.now()) {
+  const t = identity2.authTime;
   if (!t) return false;
   const age = now / 1e3 - t;
   return age >= -SKEW_SECONDS2 && age <= FRESH_SECONDS2;
@@ -36144,7 +36364,7 @@ async function boxRecord2(ctx, box5) {
   return record3;
 }
 __name(boxRecord2, "boxRecord");
-async function current2(db, box5, account2) {
+async function current3(db, box5, account2) {
   const order = await db.prepare(
     `SELECT o.id, o.sku FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
         WHERE r.box_id = ?1 AND r.state = 'built' AND o.account_id = ?2
@@ -36157,7 +36377,7 @@ async function current2(db, box5, account2) {
   ).bind(box5).first();
   return { order: order.id, sku: grown?.to_sku ?? order.sku };
 }
-__name(current2, "current");
+__name(current3, "current");
 async function latest2(db, box5) {
   return db.prepare(
     `SELECT to_sku, state, stage, requested_at FROM box_resizes
@@ -36182,7 +36402,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
       "boxes.read"
     );
     const db2 = await ctx.data.forAccount(account2);
-    const now2 = await current2(db2, record3.name, account2);
+    const now2 = await current3(db2, record3.name, account2);
     return json({
       sku: now2?.sku ?? null,
       sizes: now2 ? sizes.filter((s) => s.grows_from.includes(now2.sku)).map(({ sku, label, price_aud_month }) => ({
@@ -36210,7 +36430,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     value = null;
   }
   const one = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value : {};
-  const now = await current2(db, record3.name, account2);
+  const now = await current3(db, record3.name, account2);
   if (!now)
     return json(
       {
@@ -36321,15 +36541,15 @@ async function usagePage(accountId, now, range2, computers, db) {
       });
     }
   }
-  const visible = Array.from(days.values()).sort((a, b2) => a.date.localeCompare(b2.date)).slice(-365);
+  const visible2 = Array.from(days.values()).sort((a, b2) => a.date.localeCompare(b2.date)).slice(-365);
   return {
     version: 1,
     accountId,
     currency: computers.currency,
     timeZone: "UTC",
     through: now,
-    nextCursor: computers.more || days.size > 365 ? visible[0].date : null,
-    days: visible
+    nextCursor: computers.more || days.size > 365 ? visible2[0].date : null,
+    days: visible2
   };
 }
 __name(usagePage, "usagePage");
@@ -36415,7 +36635,7 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
       throw new HttpError(400, "Give 2 to 254 letters to look for");
     const id2 = q.toLowerCase();
     const found = /* @__PURE__ */ new Map();
-    let complete = true;
+    let complete2 = true;
     if (ACCOUNT_ID8.test(id2) || BOX_ID4.test(id2)) {
       const box5 = parseClaws(await ctx.claws.get("claws")).find(
         (r) => r.name === id2 && r.account
@@ -36430,11 +36650,11 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     } else if (EMAIL3.test(q)) {
       const result = await dir.accountsWithEmail(id2);
       for (const a of result.accounts) found.set(a.id, a);
-      complete = result.complete;
+      complete2 = result.complete;
     } else {
       for (const a of await dir.accountsNamed(q)) found.set(a.id, a);
     }
-    return json({ accounts: [...found.values()], complete });
+    return json({ accounts: [...found.values()], complete: complete2 });
   }
   const accountId = card[1];
   const account2 = await dir.account(accountId);
@@ -37064,7 +37284,7 @@ var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/pg/member-grants.ts
 var changingRole = "role-change-pending";
-async function append(db, account2, member, identity, target, inv, revision, serialized) {
+async function append(db, account2, member, identity2, target, inv, revision, serialized) {
   const next = crypto.randomUUID();
   const saved = await db.prepare(
     `INSERT INTO member_grants
@@ -37077,7 +37297,7 @@ async function append(db, account2, member, identity, target, inv, revision, ser
     next,
     revision,
     inv.membershipId,
-    identity.uid,
+    identity2.uid,
     target,
     serialized,
     Date.now()
@@ -37087,7 +37307,7 @@ async function append(db, account2, member, identity, target, inv, revision, ser
   return next;
 }
 __name(append, "append");
-async function current3(db, account2, member) {
+async function current4(db, account2, member) {
   return db.prepare(
     `SELECT revision, organisation_role, membership_id, assignment, changed_at
     FROM member_grants g WHERE account_id = ? AND member_id = ?
@@ -37096,7 +37316,7 @@ async function current3(db, account2, member) {
       AND next.previous_revision = g.revision)`
   ).bind(account2, member).first();
 }
-__name(current3, "current");
+__name(current4, "current");
 function effective(row, inventory) {
   if (!row?.assignment || row.assignment === changingRole || row.membership_id !== inventory.membershipId || row.organisation_role !== inventory.organisationRole)
     return { mode: "restricted", byComputer: {} };
@@ -37137,18 +37357,18 @@ function memberGrants(data, dir, policy) {
     return inv;
   }
   __name(inventory, "inventory");
-  async function manager(identity, account2, member) {
-    const caller = await authorize(dir, identity, account2, "boxes.users.manage");
+  async function manager(identity2, account2, member) {
+    const caller = await authorize(dir, identity2, account2, "boxes.users.manage");
     const target = await dir.roleOf(account2, member);
     if (!target) hidden2();
-    if (!mayBlock(caller, target, member === identity.uid))
+    if (!mayBlock(caller, target, member === identity2.uid))
       throw new HttpError(403, "forbidden");
     return target;
   }
   __name(manager, "manager");
-  async function read2(identity, account2, member) {
-    const target = await manager(identity, account2, member);
-    const scope2 = await policy.management(account2, identity.uid, member);
+  async function read2(identity2, account2, member) {
+    const target = await manager(identity2, account2, member);
+    const scope2 = await policy.management(account2, identity2.uid, member);
     if (!scope2) hidden2();
     const inv = await inventory(account2, member);
     if (target !== inv.organisationRole) hidden2();
@@ -37158,7 +37378,7 @@ function memberGrants(data, dir, policy) {
     ))
       hidden2();
     const db = await data.forAccount(account2);
-    const row = await current3(db, account2, member);
+    const row = await current4(db, account2, member);
     if (row?.assignment === changingRole)
       throw new ConflictError("Role change in progress.");
     const revision = row?.revision ?? "";
@@ -37199,7 +37419,7 @@ function memberGrants(data, dir, policy) {
       if (!role) return null;
       const inv = await inventory(account2, member);
       if (inv.organisationRole !== role) return null;
-      const row = await current3(await data.forAccount(account2), account2, member);
+      const row = await current4(await data.forAccount(account2), account2, member);
       if (!row) return null;
       return {
         ...inv,
@@ -37207,16 +37427,16 @@ function memberGrants(data, dir, policy) {
         assignment: effective(row, inv)
       };
     },
-    async get(identity, account2, member) {
-      return (await read2(identity, account2, member)).view;
+    async get(identity2, account2, member) {
+      return (await read2(identity2, account2, member)).view;
     },
     // An interrupted request can strand the pending head. Only an owner
     // retry can retire it, after the directory operation has settled. The
     // original request must still match the pending revision to finish.
-    async reconcileRole(identity, account2, member) {
-      await authorize(dir, identity, account2, "owners.manage");
+    async reconcileRole(identity2, account2, member) {
+      await authorize(dir, identity2, account2, "owners.manage");
       const db = await data.forAccount(account2);
-      const row = await current3(db, account2, member);
+      const row = await current4(db, account2, member);
       if (row?.assignment !== changingRole) return;
       if (!Number.isSafeInteger(row.changed_at) || Date.now() - row.changed_at < 3e5)
         throw new ConflictError(
@@ -37225,12 +37445,12 @@ function memberGrants(data, dir, policy) {
       const inv = await inventory(account2, member);
       const role = await dir.roleOf(account2, member);
       if (!role || role !== inv.organisationRole) hidden2();
-      await authorize(dir, identity, account2, "owners.manage");
+      await authorize(dir, identity2, account2, "owners.manage");
       await append(
         db,
         account2,
         member,
-        identity,
+        identity2,
         row.organisation_role,
         inv,
         row.revision,
@@ -37238,28 +37458,28 @@ function memberGrants(data, dir, policy) {
       );
       await policy.revoke(account2, member);
     },
-    async beginRoleChange(identity, account2, member) {
-      await authorize(dir, identity, account2, "owners.manage");
+    async beginRoleChange(identity2, account2, member) {
+      await authorize(dir, identity2, account2, "owners.manage");
       const { db, revision, target, inv } = await read2(
-        identity,
+        identity2,
         account2,
         member
       );
-      const pending = await append(
+      const pending2 = await append(
         db,
         account2,
         member,
-        identity,
+        identity2,
         target,
         inv,
         revision,
         changingRole
       );
-      return async () => append(db, account2, member, identity, target, inv, pending, null);
+      return async () => append(db, account2, member, identity2, target, inv, pending2, null);
     },
-    async save(identity, account2, member, expectedRevision, value) {
+    async save(identity2, account2, member, expectedRevision, value) {
       const { db, view: view4, revision, inv, target } = await read2(
-        identity,
+        identity2,
         account2,
         member
       );
@@ -37274,13 +37494,13 @@ function memberGrants(data, dir, policy) {
             throw new HttpError(403, "unsupported level");
         }
       }
-      if (await manager(identity, account2, member) !== target || inv.expiresAt <= Date.now())
+      if (await manager(identity2, account2, member) !== target || inv.expiresAt <= Date.now())
         hidden2();
       const next = await append(
         db,
         account2,
         member,
-        identity,
+        identity2,
         target,
         inv,
         revision,
@@ -37338,9 +37558,9 @@ async function retire(ctx, id2, uid2, next) {
   if (!ctx.data || !ctx.dir) throw new HttpError(404, "not found");
   const grants = memberGrants(ctx.data, ctx.dir, ctx.grantPolicy);
   await grants.reconcileRole(ctx.identity, id2, uid2);
-  const current4 = await ctx.dir.roleOf(id2, uid2);
-  if (!current4) throw new HttpError(404, "not found");
-  if (current4 === "owner" || current4 === next) return;
+  const current5 = await ctx.dir.roleOf(id2, uid2);
+  if (!current5) throw new HttpError(404, "not found");
+  if (current5 === "owner" || current5 === next) return;
   return grants.beginRoleChange(ctx.identity, id2, uid2);
 }
 __name(retire, "retire");
@@ -38407,14 +38627,14 @@ var SESSION_PATH = "/api/session";
 var IDLE_MS = 60 * 60 * 1e3;
 var COOKIE_SECONDS = 10 * 60 * 60;
 var MOVE_MS = 60 * 1e3;
-function whoOf(identity) {
-  return identity.uid || identity.email;
+function whoOf(identity2) {
+  return identity2.uid || identity2.email;
 }
 __name(whoOf, "whoOf");
-async function checkSession(request, identity, key, now, use) {
-  const who = whoOf(identity);
+async function checkSession(request, identity2, key, now, use) {
+  const who = whoOf(identity2);
   const held2 = await open2(key, cookieOf(request, SESSION_COOKIE), now);
-  const signedIn = (identity.issuedAt ?? now / 1e3) * 1e3;
+  const signedIn = (identity2.issuedAt ?? now / 1e3) * 1e3;
   const last = Math.max(
     held2 && held2.who === who && typeof held2.used === "number" ? held2.used : 0,
     signedIn
@@ -38570,11 +38790,11 @@ async function handleApi(request, env, deps = {}) {
     return json({ error: "not found" }, 404);
   const stepUpApp = staffHigh;
   if (stepUpApp && !env.STEP_UP_AUD) return json({ error: "not found" }, 404);
-  let identity;
+  let identity2;
   let signInCookie;
   if (deps.verify || staffPath || !signIn) {
     try {
-      identity = await (deps.verify ?? verifyAccess)(request, {
+      identity2 = await (deps.verify ?? verifyAccess)(request, {
         teamDomain: env.ACCESS_TEAM_DOMAIN,
         audience: stepUpApp ? env.STEP_UP_AUD : env.ACCESS_AUD
       });
@@ -38600,11 +38820,11 @@ async function handleApi(request, env, deps = {}) {
       }) : json({ error: "not signed in" }, 401);
       return withCookie(res, session.cookie);
     }
-    identity = session.identity;
+    identity2 = session.identity;
     signInCookie = session.cookie;
   }
-  identity.stepUp = staffHigh && stepUpFresh(identity);
-  identity.fresh = signIn ? url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity) : !!archiveBox && await archiveFresh(request, env, identity.uid, archiveBox);
+  identity2.stepUp = staffHigh && stepUpFresh(identity2);
+  identity2.fresh = signIn ? url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity2) : !!archiveBox && await archiveFresh(request, env, identity2.uid, archiveBox);
   if (report2)
     return withCookie(
       await handleErrorReport(request, env, deps.fetcher),
@@ -38614,7 +38834,7 @@ async function handleApi(request, env, deps = {}) {
   if (env.KEYCLOAK_CLIENT_SECRET && !SIGN_OUT_TRIP.has(url.pathname)) {
     const check = await checkSession(
       request,
-      identity,
+      identity2,
       await cookieKey(env.KEYCLOAK_CLIENT_SECRET),
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
@@ -38640,7 +38860,7 @@ async function handleApi(request, env, deps = {}) {
   }
   return withCookie(
     withCookie(
-      await routeApi(request, env, url, identity, deps),
+      await routeApi(request, env, url, identity2, deps),
       sessionCookie
     ),
     signInCookie
@@ -38682,12 +38902,12 @@ function withCookie(res, cookie) {
   return out;
 }
 __name(withCookie, "withCookie");
-async function routeApi(request, env, url, identity, deps) {
+async function routeApi(request, env, url, identity2, deps) {
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const data = consoleData(env);
   const ctx = {
     url,
-    identity,
+    identity: identity2,
     dir,
     data,
     connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
@@ -38739,33 +38959,33 @@ async function looks(...args) {
 }
 __name(looks, "looks");
 async function builtIn(url, env, ctx) {
-  const { identity, dir } = ctx;
+  const { identity: identity2, dir } = ctx;
   switch (url.pathname) {
     case "/api/me": {
-      const accounts = dir && identity.uid ? await dir.accountsOf(identity.uid) : [];
-      if (identity.uid && !frozen(env))
+      const accounts = dir && identity2.uid ? await dir.accountsOf(identity2.uid) : [];
+      if (identity2.uid && !frozen(env))
         await claimAdoptedOrders(
           ctx.data?.system(),
-          identity.uid,
+          identity2.uid,
           accounts,
           dir
         );
       const staff = !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount);
-      const staffRole = staff && dir && ctx.staffAccount ? await staffRoleOf(dir, ctx.staffAccount, identity.uid) : null;
+      const staffRole = staff && dir && ctx.staffAccount ? await staffRoleOf(dir, ctx.staffAccount, identity2.uid) : null;
       if (staff)
         accounts.sort(
           (a, b2) => Number(b2.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
         );
-      const kc = dir?.nameOf && identity.uid ? await dir.nameOf(identity.uid).catch(() => null) : null;
+      const kc = dir?.nameOf && identity2.uid ? await dir.nameOf(identity2.uid).catch(() => null) : null;
       const full = kc ? `${kc.first} ${kc.last}`.trim() : "";
       return json({
-        email: identity.email,
-        name: full || identity.name,
+        email: identity2.email,
+        name: full || identity2.name,
         firstName: kc?.first.trim() || null,
-        uid: identity.uid,
+        uid: identity2.uid,
         // Whether this sign-in used a second step. Null when the sign-in
         // did not say how it was made.
-        secondStep: identity.amr?.length ? identity.amr.some((m) => m === "otp" || m === "hwk") : null,
+        secondStep: identity2.amr?.length ? identity2.amr.some((m) => m === "otp" || m === "hwk") : null,
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
         staffRole,
@@ -38775,13 +38995,13 @@ async function builtIn(url, env, ctx) {
         // get no widget: they answer in the desk.
         supportDesk: configuredDeskOrigin(env),
         supportClaims: ctx.syncStatusInChatwoot ? true : void 0,
-        supportChat: staff ? null : await supportChat(env, identity.uid)
+        supportChat: staff ? null : await supportChat(env, identity2.uid)
       });
     }
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
-      const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];
-      const claws = clawsFor(identity.email, records, on);
+      const on = dir && identity2.uid ? await boxesOn(dir, identity2.uid, records) : [];
+      const claws = clawsFor(identity2.email, records, on);
       if (ctx.data && claws.some((claw) => claw.account)) {
         const archived = await openArchives(ctx.data.system());
         for (const claw of claws) {
@@ -38819,11 +39039,11 @@ async function handleConsoleSignIn(request, url, env) {
   if (signInOn(env) || !archiveAccessOn(env) || !isSignInPath(url.pathname))
     return handleSignIn(request, env);
   try {
-    const identity = await verifyAccess(request, {
+    const identity2 = await verifyAccess(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
       audience: env.ACCESS_AUD
     });
-    const session = await archiveAccessSession(request, identity.uid);
+    const session = await archiveAccessSession(request, identity2.uid);
     if (!session) return json({ error: "not signed in", reason: "access" }, 401);
     if (request.method === "GET" && url.pathname === SIGN_IN)
       await authorizeArchiveSignIn(
@@ -38832,7 +39052,7 @@ async function handleConsoleSignIn(request, url, env) {
           claws: env.CLAWS,
           data: consoleData(env),
           dir: directoryFrom(env),
-          identity
+          identity: identity2
         },
         url.searchParams.get("archive")
       );
@@ -38929,8 +39149,8 @@ var index_default = {
       out.headers.set("cache-control", "no-store");
     return out;
   },
-  async scheduled(event, env) {
-    if (event.cron === BACKUP_CRON) {
+  async scheduled(event2, env) {
+    if (event2.cron === BACKUP_CRON) {
       try {
         const backup = pgBackupData(env);
         if (!backup)
@@ -38946,7 +39166,7 @@ var index_default = {
     }
     const data = consoleData(env);
     if (!data || frozen(env)) return;
-    if (event.cron === CHATWOOT_INBOUND_CRON) {
+    if (event2.cron === CHATWOOT_INBOUND_CRON) {
       await flushChatwootInbound(env, data.system());
       return;
     }

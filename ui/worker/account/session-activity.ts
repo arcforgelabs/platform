@@ -7,6 +7,8 @@ import { visible, type Scope } from './scope'
 type Session = {
   accountId: string
   sessionId: string // Stable console ID, never an upstream key
+  // Optional for adapters that already collapse to one observation.
+  sequence?: number
   target: Agent & { scope: 'agent' }
   actor: { kind: 'member'; uid: string } | { kind: 'automation' | 'unknown' }
   lastActivity: number
@@ -15,8 +17,40 @@ type Session = {
   currentUntil: number
 }
 
-// A bounded projection, one latest observation per console session after
-// replay/deletion handling. null means no observation, not zero sessions.
+type Tombstone = Pick<Session, 'accountId' | 'sessionId'> & {
+  deleted: true
+  sequence: number
+}
+export type Observation = Session | Tombstone
+
+// A session ID is unique within an account, including across replacements.
+// Apply the newest revision before filtering to avoid reviving stale work
+// when a grant, a generation, the actor or the final status has changed.
+function latest(account: string, rows: readonly Observation[]) {
+  const selected = new Map<string, Observation>()
+  for (const row of rows) {
+    if (row.accountId !== account) continue
+    if (
+      typeof row.sessionId !== 'string' ||
+      !row.sessionId ||
+      row.sessionId.length > 128 ||
+      !Number.isSafeInteger(row.sequence ?? 0) ||
+      (row.sequence ?? 0) < 0
+    )
+      return null
+    const previous = selected.get(row.sessionId)
+    if (
+      !previous ||
+      (row.sequence ?? 0) > (previous.sequence ?? 0) ||
+      ((row.sequence ?? 0) === (previous.sequence ?? 0) && 'deleted' in row)
+    )
+      selected.set(row.sessionId, row)
+  }
+  return selected.values()
+}
+
+// A bounded projection containing the latest observations, including any
+// tombstones needed to resolve replay. null means no observation.
 type Source = {
   enabled: boolean
   read(
@@ -25,7 +59,7 @@ type Source = {
     from: number,
     until: number
   ): Promise<{
-    sessions: readonly Session[]
+    sessions: readonly Observation[]
     observedAt: number
     // Explicit session permission for this viewer, independent of membership
     // administration. Unverified attribution must arrive as unknown.
@@ -67,11 +101,14 @@ export function sessionActivity(source: Source): Route {
     const params = ctx.url.searchParams
     const from = Number(params.get('from'))
     const until = Number(params.get('until'))
+    const actor = params.get('actor')
     const person = params.get('person')
     const agent = params.get('agent')
     const after = params.get('cursor')
     const current = params.get('current') ?? '0'
     if (
+      (actor !== null &&
+        (person !== null || !['automation', 'unknown'].includes(actor))) ||
       !params.has('from') ||
       !Number.isSafeInteger(from) ||
       from < 0 ||
@@ -88,13 +125,22 @@ export function sessionActivity(source: Source): Route {
     if (!snapshot) return json({ error: 'unavailable' }, 503)
     const now = Date.now()
     const sessions = []
-    for (const row of snapshot.sessions) {
+    const latestRows = latest(account, snapshot.sessions)
+    if (
+      !latestRows ||
+      !Number.isSafeInteger(snapshot.observedAt) ||
+      snapshot.observedAt < 0 ||
+      snapshot.observedAt > now
+    )
+      return json({ error: 'unavailable' }, 503)
+    for (const row of latestRows) {
+      if ('deleted' in row) continue
       if (
         !['member', 'automation', 'unknown'].includes(row.actor.kind) ||
         !['running', 'completed', 'failed', 'unknown'].includes(row.status) ||
-        !row.sessionId ||
-        row.sessionId.length > 128 ||
-        row.accountId !== account ||
+        (actor !== null && row.actor.kind !== actor) ||
+        (row.actor.kind === 'member' &&
+          (!row.actor.uid || typeof row.actor.uid !== 'string')) ||
         row.target.scope !== 'agent' ||
         !Number.isSafeInteger(row.retainedUntil) ||
         row.retainedUntil <= now ||
@@ -140,6 +186,7 @@ export function sessionActivity(source: Source): Route {
       until,
       agent,
       person,
+      actor,
       current,
     ])
     const hash = await crypto.subtle.digest(

@@ -18,6 +18,46 @@ type PendingReview = {
   excerpt: string | null
 }
 
+// A missing bridge configuration also hides the normal recovery list.
+// Inspect one existing Console ticket before considering any operator action.
+// This lookup never creates a contact, queues a message or grants access.
+export async function provisionStatus(
+  db: ConsoleDb,
+  account: string,
+  id: string
+) {
+  const row = await db
+    .prepare(
+      `
+    SELECT t.state, p.ticket_id AS queued, p.attempted_at, l.ticket_id AS linked,
+           l.destination_blocked
+      FROM support_tickets t
+      LEFT JOIN support_chatwoot_provision p ON p.ticket_id=t.id
+      LEFT JOIN support_chatwoot_links l ON l.ticket_id=t.id
+     WHERE t.account_id=? AND t.id=? AND t.source='console'
+  `
+    )
+    .bind(account, id)
+    .first<{
+      state: string
+      queued: string | null
+      attempted_at: number | null
+      linked: string | null
+      destination_blocked: number | null
+    }>()
+  if (!row) throw new HttpError(404, 'not found')
+  const status = row.linked
+    ? row.destination_blocked
+      ? 'blocked'
+      : 'linked'
+    : !row.queued
+      ? 'no_record'
+      : row.attempted_at === null
+        ? 'queued'
+        : 'check_receipt'
+  return { status, state: row.state }
+}
+
 export async function listChatwootRecovery(
   db: ConsoleDb,
   desk: Desk,

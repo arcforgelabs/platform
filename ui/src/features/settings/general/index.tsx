@@ -1,10 +1,12 @@
 import { useCallback } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
+import { useMe } from '@/lib/api'
 import { actionUrl } from '@/lib/me-account-api'
 import { useTheme } from '@/context/theme-provider'
 import { useSidebar } from '@/components/ui/sidebar'
 import { Switch } from '@/components/ui/switch'
 import { AccountPage, Go, Part, Row } from '../components/account'
+import { NotificationSettings } from './notifications'
 import { OrgName } from './org-name'
 
 const route = getRouteApi('/_authenticated/settings/general')
@@ -12,6 +14,7 @@ const route = getRouteApi('/_authenticated/settings/general')
 // The settings that are about the person, not about signing in, at the top
 // of Settings (Samuel, 25 Nov 2026).
 export function SettingsGeneral() {
+  const { data: me } = useMe()
   const { done } = route.useSearch()
   const navigate = route.useNavigate()
   const clearDone = useCallback(
@@ -39,6 +42,15 @@ export function SettingsGeneral() {
               </Row>
             </Part>
             <Preferences />
+            {me?.uid &&
+              me.accounts?.map((org) => (
+                <NotificationSettings
+                  key={me.uid + '/' + org.id}
+                  account={org.id}
+                  recipient={me.uid!}
+                  name={org.name}
+                />
+              ))}
           </div>
         )
       }}
