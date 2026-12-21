@@ -31,13 +31,14 @@ it('accepts exact AUD values and keeps fees monotonic across tier boundaries', (
 })
 
 it.each([
-  [500, false],
-  [0, false],
-  [1150, true],
-  [0, true],
+  [500, false, false],
+  [0, false, false],
+  [1150, true, false],
+  [1150, true, true],
+  [0, true, false],
 ] as const)(
-  'credits face value once with %i cents tax and volume pricing %s',
-  async (tax, volume) => {
+  'credits face value once with %i cents tax and volume pricing %s, lost response %s',
+  async (tax, volume, lost) => {
     const mf = new Miniflare(
       convertV4MiniflareOptions({
         workers: [
@@ -63,14 +64,13 @@ it.each([
           ''
         )
       const run = schema('credit-sandbox.sql')
-      const lease = volume ? schema('volume-sandbox.sql') : ''
       if (db.alterTestSchema)
         await db.alterTestSchema(
-          (run + lease).replaceAll(' credit_topups', ' console.credit_topups')
+          run.replace(' credit_topups', ' console.credit_topups')
         )
       else
         await db.batch(
-          (schema('../migrations/0004_credit_topups.sql') + run + lease)
+          (schema('../migrations/0004_credit_topups.sql') + run)
             .split(';')
             .filter((s) => s.trim())
             .map((s) => db.prepare(s))
@@ -203,6 +203,7 @@ it.each([
               return Response.json({ data: { id: 'contract' } })
             case '/v2/contracts/edit': {
               edits++
+              if (lost) throw Error('Lost response')
               const edit = JSON.parse(String(init?.body))
               expect(edit.uniqueness_key).toBe('topup-' + topup)
               expect(
@@ -274,6 +275,20 @@ it.each([
       expect(await send(success)).toBe(503)
       wrongPrice = false
       expect(edits).toBe(0)
+      if (lost) {
+        expect(await send(success)).toBe(503)
+        const claim = () =>
+          db
+            .prepare('SELECT paid_at, commit_id FROM credit_topups')
+            .first<{ paid_at: number; commit_id: string | null }>()
+        const first = await claim()
+        expect(first?.paid_at).toBeGreaterThan(0)
+        expect(first?.commit_id).toBeNull()
+        expect(await send(success)).toBe(503)
+        expect(await claim()).toEqual(first)
+        expect(edits).toBe(1)
+        return
+      }
       if (volume) {
         const responses = await Promise.all([send(success), send(success)])
         expect(responses).toContain(204)

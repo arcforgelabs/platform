@@ -171,14 +171,13 @@ export async function settleVolume(
     )
   }
   requireMatch(lines.data.reduce((a, l) => a + l.amount_tax, 0) === tax)
-  // Serialize provider writes across Worker instances. Crash recovery reuses
-  // the first timestamp and the same contract and grant uniqueness keys.
-  const now = Date.now()
+  // This is a single-use test. Only the first delivery can write to the
+  // provider. An interrupted claim stays closed for operator reconciliation.
   const claim = await c.db
     .prepare(
-      'UPDATE credit_topups SET paid_at = COALESCE(paid_at, ?), grant_until = ? WHERE id = ? AND commit_id IS NULL AND (grant_until IS NULL OR grant_until < ?)'
+      'UPDATE credit_topups SET paid_at = ? WHERE id = ? AND paid_at IS NULL AND commit_id IS NULL'
     )
-    .bind(now, now + 180000, id, now)
+    .bind(Date.now(), id)
     .run()
   const stored = await c.db
     .prepare('SELECT paid_at, commit_id FROM credit_topups WHERE id = ?')
