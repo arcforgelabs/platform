@@ -1,0 +1,1 @@
+import{n as e}from"./support-desk-Cty1F1Bz.js";var t=e;export{t as component};
