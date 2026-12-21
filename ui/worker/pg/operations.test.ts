@@ -25,6 +25,7 @@ it('isolates the private operation stores and rolls back a mixed-account reserva
       'billing_records',
       'billing_heads',
       'billing_usage',
+      'notice_delivery',
     ]) {
       await expect(app.prepare('SELECT * FROM ' + table).all()).rejects.toThrow(
         /permission denied/
@@ -44,6 +45,21 @@ it('isolates the private operation stores and rolls back a mixed-account reserva
     await expect(event.bind('c00002', 'one-event', '{}').run()).rejects.toThrow(
       /unique/
     )
+    const preference =
+      "INSERT INTO notice_preferences VALUES (?,?, 'billing','email',1,'r1')"
+    await system.prepare(preference).bind('c00002', actorId).run()
+    await expect(
+      app.prepare(preference).bind('c00002', 'user-b').run()
+    ).rejects.toThrow(/row-level security/)
+    await app.prepare(preference).bind(accountId, actorId).run()
+    expect(
+      (await app.prepare('SELECT account_id FROM notice_preferences').all())
+        .results
+    ).toEqual([{ account_id: accountId }])
+    expect(
+      (await app.prepare('UPDATE notice_preferences SET enabled=0').run()).meta
+        .changes
+    ).toBe(1)
     const tx = gatewayTransaction(pools.system, accountId)
     const job = JSON.stringify(['job', accountId, 'one'])
     await expect(

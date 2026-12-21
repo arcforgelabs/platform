@@ -43,9 +43,11 @@ billing and support remain under [existing checks](../authz.ts).
 
 D1 0044 and Postgres 20 implement the append-only member grant history.
 0045–0047 and Postgres 21–23 register Gateways, Signals and Customize.
-0048/24 registers Billing. 0049/25 remains reserved for Account.
+0048/24 registers Billing. 0049/25 registers Account. Account checks the
+recipient before using the account-scoped preference policy. The delivery
+ledger requires a system connection.
 
-The four new stores have forced RLS and no direct app grants. Use
+The Gateways, Signals, Customize and Billing stores have forced RLS and no direct app grants. Use
 [operations.ts](operations.ts) only from trusted services. Gateway jobs run
 in a serializable transaction. Propagate conflicts and reconcile uncertain
 outcomes before retrying. Customize binds the upstream ID alongside the
