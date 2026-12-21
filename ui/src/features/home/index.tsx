@@ -1,4 +1,4 @@
-import { type CSSProperties, useState } from 'react'
+import { type CSSProperties, useContext, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
@@ -15,12 +15,15 @@ import { MascotPreview } from '@/components/mascot-preview'
 import { MASCOTS, mascotOf } from '@/components/mascots'
 import { PixelGlyph } from '@/components/pixel-glyph'
 import { ClawStatus } from '@/features/claws/claw-card'
+import { AgentPicker } from '@/features/gateways/agent-picker'
+import { GatewayContext } from '@/features/gateways/context'
 
 // Home, measured from the Blacksmith home (Samuel, 24 Nov 2026): an 845 px
 // column in the middle of the window; the greeting; two 300 px cards side
 // by side with a 14 px gap; then 131 px wide rows. Every card and row has
 // 20 px padding, its own pixel glyph, and a hover state.
 export function Home() {
+  const picker = useContext(GatewayContext)
   const { data: me } = useMe()
   // The first name from Settings, General, else the whole name, exactly as
   // the person wrote it (Samuel, 25 Nov 2026).
@@ -38,7 +41,7 @@ export function Home() {
             {demo && <Badge variant='outline'>Demo data</Badge>}
           </div>
           <div className='grid gap-3.5 md:grid-cols-2'>
-            <AgentTile />
+            {picker ? <AgentPicker data={picker} /> : <AgentTile />}
             <SupportTile />
           </div>
           <UsageRow />
