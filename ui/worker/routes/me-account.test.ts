@@ -87,6 +87,38 @@ async function signIn(sub = ME, start = '/api/me/account/connect') {
   return { go, to, back, seen, cookies: jar(back, cookies) }
 }
 
+function identityRead(url: string) {
+  if (url.endsWith('/credentials'))
+    return Response.json([
+      {
+        userCredentialMetadatas: [
+          { credential: { id: 'p', type: 'password' } },
+          {
+            credential: {
+              id: '9d2f6a1e-0c4b-4f7a-8e3d-1b5c7a9e2f40',
+              type: 'otp',
+            },
+          },
+        ],
+      },
+    ])
+  if (url.endsWith('/linked-accounts'))
+    return Response.json([
+      { providerAlias: 'google', connected: false },
+      { providerAlias: 'github', connected: true },
+    ])
+  if (url.endsWith('/sessions/devices'))
+    return Response.json([
+      {
+        sessions: [
+          { id: 's1', current: false },
+          { id: 's2', current: true },
+        ],
+      },
+    ])
+  return Response.json({})
+}
+
 describe('the account page acts as the person', () => {
   it('starts a silent PKCE sign-in to the public account client', async () => {
     const res = await call('/api/me/account/connect')
@@ -146,6 +178,20 @@ describe('the account page acts as the person', () => {
     })
   })
 
+  it('refuses a callback after the console user changes before exchanging its code', async () => {
+    const go = await call('/api/me/account/action?add=password')
+    const state = new URL(go.headers.get('location')!).searchParams.get('state')
+    const exchange = vi.fn()
+    vi.stubGlobal('fetch', exchange)
+    const result = await call(
+      '/api/me/account/done?state=' + state + '&code=x',
+      { headers: { cookie: jar(go) } },
+      { uid: OTHER }
+    )
+    expect(result.headers.get('location')).toBe('/settings/security?done=error')
+    expect(exchange).not.toHaveBeenCalled()
+  })
+
   it('refuses a return with the wrong state', async () => {
     const go = await call('/api/me/account/connect')
     const back = await call('/api/me/account/done?state=forged&code=abc', {
@@ -186,6 +232,10 @@ describe('the account page acts as the person', () => {
   })
 
   it('starts each change as a Keycloak action, and nothing else', async () => {
+    const { cookies } = await signIn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+      identityRead(String(input))
+    )
     const want: Record<string, string> = {
       'add=name': 'UPDATE_PROFILE',
       'add=password': 'UPDATE_PASSWORD',
@@ -197,7 +247,18 @@ describe('the account page acts as the person', () => {
       'link=google': 'idp_link:google',
     }
     for (const [q, kc] of Object.entries(want)) {
-      const res = await call(`/api/me/account/action?${q}`)
+      const res = await call(`/api/me/account/action?${q}`, {
+        headers: { cookie: cookies },
+      })
+      expect(
+        new URL(res.headers.get('location')!).searchParams.get('max_age')
+      ).toBe('0')
+      const target = new URL(res.headers.get('location')!).searchParams.get(
+        'claims'
+      )
+      expect(JSON.parse(target!)).toEqual({
+        id_token: { sub: { essential: true, value: ME } },
+      })
       expect(
         new URL(res.headers.get('location')!).searchParams.get('kc_action')
       ).toBe(kc)
@@ -333,6 +394,7 @@ describe('the account page acts as the person', () => {
     vi.stubGlobal(
       'fetch',
       async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'GET') return identityRead(String(input))
         asked.push(`${init?.method} ${String(input)}`)
         return new Response(null, { status: 204 })
       }
@@ -350,6 +412,9 @@ describe('the account page acts as the person', () => {
         },
       })
     }
+    expect((await post('/api/me/account/sign-out', { id: 's2' })).status).toBe(
+      404
+    )
     expect((await post('/api/me/account/sign-out', { id: 's1' })).status).toBe(
       200
     )

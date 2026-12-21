@@ -1,0 +1,278 @@
+// Revision 1. Billing owns payment verification. This worker consumes only
+// its server-side verified order lookup, never webhook or return URL data.
+type Host = { computerId: string; gatewayId: string; generation: number }
+type Agent = Host & { agentId: string; upstreamAgentId: string }
+type Selection = {
+  version: 1
+  accountId: string
+  actorId: string
+  requestId: string
+  source: { kind: 'template' | 'import'; id: string; revision: string }
+  placement: { kind: 'new'; offerId: string } | { kind: 'existing'; host: Host }
+}
+type Quote = Selection & {
+  orderId: string
+  quoteRevision: string
+  currency: string
+  amountMinor: number
+  validUntil: number
+}
+type Payment = Quote & {
+  paymentState: 'verified'
+  eventId: string
+  recordedAt: number
+}
+type Job = {
+  quote: Quote
+  jobId: string
+  state:
+    | 'accepted'
+    | 'provisioning'
+    | 'configuring'
+    | 'verifying'
+    | 'ready'
+    | 'failed'
+  host: Host | null
+  target: Agent | null
+  operationId: string | null
+}
+type Order = Job | { quote: Quote }
+type Transaction = {
+  get<T>(key: string): Promise<T | undefined>
+  put<T>(key: string, value: T): Promise<void>
+}
+type Services = {
+  // Serializable. The job and reservation must commit atomically.
+  transaction<T>(fn: (tx: Transaction) => Promise<T>): Promise<T>
+  billing: {
+    quote(request: Selection): Promise<Quote>
+    accept(orderId: string, actorId: string, revision: string): Promise<Quote>
+    verified(orderId: string): Promise<Payment | null>
+  }
+  // Fresh membership, source trust, grant, capacity, compatibility and
+  // Signals decisions for this exact placement. Recheck at provider apply.
+  allowed(
+    request: Selection,
+    host: Host | null,
+    reservation?: Readonly<Job>
+  ): Promise<boolean>
+  // Operation IDs are provider idempotency keys. An uncertain dispatch
+  // can only be inspected by key, never blindly submitted a second time.
+  dispatch(job: Readonly<Job>): Promise<void>
+  inspect(job: Readonly<Job>): Promise<'absent' | 'pending' | 'failed' | Host>
+  verify(job: Readonly<Job>): Promise<Agent | null>
+}
+function hostKey(h: Host) {
+  return [h.computerId, h.gatewayId, h.generation]
+}
+function valid(h: Host) {
+  return (
+    !!h.computerId &&
+    !!h.gatewayId &&
+    Number.isSafeInteger(h.generation) &&
+    h.generation > 0
+  )
+}
+function selection(r: Selection) {
+  const p = r.placement
+  return JSON.stringify([
+    r.version,
+    r.accountId,
+    r.actorId,
+    r.requestId,
+    r.source.kind,
+    r.source.id,
+    r.source.revision,
+    p.kind,
+    p.kind === 'new' ? p.offerId : hostKey(p.host),
+  ])
+}
+function binding(q: Quote) {
+  return JSON.stringify([
+    selection(q),
+    q.orderId,
+    q.quoteRevision,
+    q.currency,
+    q.amountMinor,
+    q.validUntil,
+  ])
+}
+function progress(j: Job) {
+  const { version, accountId, orderId } = j.quote
+  return {
+    version,
+    accountId,
+    orderId,
+    jobId: j.jobId,
+    state: j.state,
+    target: j.target,
+    reason: j.state === 'failed' ? 'build_failed' : null,
+  }
+}
+
+export function provisioning(enabled: boolean, services: Services) {
+  const { billing } = services
+  const transaction = services.transaction.bind(services)
+  async function check(
+    r: Selection,
+    host: Host | null,
+    reservation?: Readonly<Job>
+  ) {
+    if (enabled !== true) throw new Error('unavailable')
+    if (!(await services.allowed(r, host, reservation)))
+      throw new Error('denied')
+  }
+  function placement(r: Selection) {
+    return r.placement.kind === 'existing' ? r.placement.host : null
+  }
+  async function quote(r: Selection) {
+    await check(r, placement(r))
+    const key = JSON.stringify(['create', r.accountId, r.actorId, r.requestId])
+    await transaction(async (tx) => {
+      const prior = await tx.get<Selection>(key)
+      if (prior && selection(prior) !== selection(r))
+        throw new Error('conflict')
+      if (!prior) await tx.put(key, r)
+    })
+    const offer = await billing.quote(r)
+    if (selection(offer) !== selection(r)) throw new Error('conflict')
+    await transaction(async (tx) => {
+      const offered = JSON.stringify([
+        'offer',
+        r.accountId,
+        r.actorId,
+        r.requestId,
+      ])
+      const prior = await tx.get<Quote>(offered)
+      if (prior && binding(prior) !== binding(offer))
+        throw new Error('conflict')
+      if (!prior) await tx.put(offered, offer)
+    })
+    return offer
+  }
+  async function accept(q: Quote) {
+    await check(q, placement(q))
+    const prior = await transaction((tx) =>
+      tx.get<Quote>(
+        JSON.stringify(['offer', q.accountId, q.actorId, q.requestId])
+      )
+    )
+    if (!prior || binding(prior) !== binding(q)) throw new Error('conflict')
+    const accepted = await billing.accept(q.orderId, q.actorId, q.quoteRevision)
+    if (binding(accepted) !== binding(q)) throw new Error('conflict')
+    await transaction(async (tx) => {
+      const key = JSON.stringify(['job', q.accountId, q.orderId])
+      const old = await tx.get<Order>(key)
+      if (old && binding(old.quote) !== binding(q)) throw new Error('conflict')
+      if (!old) await tx.put(key, { quote: accepted })
+    })
+  }
+  // Internal order consumer. Every tick revalidates the accepted terms
+  // and entitlement, including recovery after a lost notification.
+  async function advance(accountId: string, orderId: string) {
+    if (enabled !== true) throw new Error('unavailable')
+    const key = JSON.stringify(['job', accountId, orderId])
+    const saved = await transaction((tx) => tx.get<Order>(key))
+    const q = saved?.quote
+    if (!q || q.accountId !== accountId || q.orderId !== orderId)
+      throw new Error('not_found')
+    const reservation = saved && 'jobId' in saved ? saved : undefined
+    await check(q, reservation?.host ?? placement(q), reservation)
+    const paid = await billing.verified(orderId)
+    if (
+      !paid ||
+      paid.paymentState !== 'verified' ||
+      binding(paid) !== binding(q)
+    )
+      throw new Error('denied')
+    const job = await transaction(async (tx) => {
+      const current = await tx.get<Order>(key)
+      if (!current || binding(current.quote) !== binding(q))
+        throw new Error('conflict')
+      if ('jobId' in current) return current
+      const created: Job = {
+        quote: q,
+        jobId: crypto.randomUUID(),
+        state: 'accepted',
+        target: null,
+        host: placement(q),
+        operationId: null,
+      }
+      await tx.put(key, created)
+      return created
+    })
+    await check(q, job.host, job)
+    if (job.state === 'failed' || job.state === 'ready') return progress(job)
+    async function save(change: Partial<Job>) {
+      return transaction(async (tx) => {
+        const current = await tx.get<Job>(key)
+        if (
+          !current ||
+          current.jobId !== job.jobId ||
+          current.state !== job.state ||
+          current.operationId !== job.operationId
+        )
+          throw new Error('conflict')
+        const next = { ...current, ...change }
+        await tx.put(key, next)
+        return next
+      })
+    }
+    if (job.state === 'accepted')
+      return progress(
+        await save({ state: job.host ? 'configuring' : 'provisioning' })
+      )
+    if (job.state === 'verifying') {
+      const agent = await services.verify(job)
+      if (!agent) return progress(job)
+      if (
+        !job.host ||
+        !agent.agentId ||
+        !agent.upstreamAgentId ||
+        JSON.stringify(hostKey(agent)) !== JSON.stringify(hostKey(job.host))
+      )
+        throw new Error('conflict')
+      await check(q, job.host, job)
+      return progress(
+        await save({
+          state: 'ready',
+          target: {
+            ...job.host,
+            agentId: agent.agentId,
+            upstreamAgentId: agent.upstreamAgentId,
+          },
+        })
+      )
+    }
+    if (!job.operationId) {
+      const claimed = await save({ operationId: crypto.randomUUID() })
+      await services.dispatch(claimed)
+      return progress(claimed)
+    }
+    const result = await services.inspect(job)
+    // Only authoritative absence permits redelivery under the SAME key.
+    // Timeouts and eventually consistent misses must remain pending.
+    if (result === 'absent') {
+      await check(q, job.host, job)
+      await services.dispatch(job)
+      return progress(job)
+    }
+    if (result === 'pending') return progress(job)
+    if (result === 'failed') return progress(await save({ state: 'failed' }))
+    if (
+      !valid(result) ||
+      (job.host &&
+        JSON.stringify(hostKey(result)) !== JSON.stringify(hostKey(job.host)))
+    )
+      throw new Error('conflict')
+    const { computerId, gatewayId, generation } = result
+    return progress(
+      await save({
+        state: job.state === 'provisioning' ? 'configuring' : 'verifying',
+        host: { computerId, gatewayId, generation },
+        operationId: null,
+      })
+    )
+  }
+  return { quote, accept, advance }
+}
