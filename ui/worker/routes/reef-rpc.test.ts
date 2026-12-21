@@ -30,7 +30,7 @@ const dir = {
   verifiedMemberInAnyGroup: async (a: string, u: string, paths: string[]) =>
     member && a === 'c11111' && u === staff && paths.includes(group),
 } as unknown as AccountsDirectory
-const env = () =>
+const env = (name = 'cw42km', account = 'cw42km') =>
   ({
     ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
     ACCESS_AUD: 'aud',
@@ -42,9 +42,7 @@ const env = () =>
     CHECKOUT_DB: store.d1,
     CLAWS: {
       get: async () =>
-        JSON.stringify([
-          { name: 'cw42km', account: 'cw42km', hostname: 'reef.example' },
-        ]),
+        JSON.stringify([{ name, account, hostname: 'reef.example' }]),
     },
   }) as unknown as Env
 function req(path: string, method: string, payload?: unknown) {
@@ -76,9 +74,8 @@ function api(
     directory: dir,
   })
 }
-function runner(op: string, job?: unknown, value?: unknown) {
+function runner(op: string, job?: unknown, value?: unknown, e = env()) {
   const r = req('/api/runner/reef-diagnostics', 'POST', { op, job, value })
-  const e = env()
   return handleRunner(r, e, {
     verify: async () => {},
     reef: (db) => runnerReef(r, db, e.CLAWS, dir, e.STAFF_ACCOUNT_ID),
@@ -291,3 +288,75 @@ it('accepts the current linked Chatwoot request only on a customer click', async
     vi.unstubAllGlobals()
   }
 }, 30000)
+
+it.each([
+  'expiry',
+  'revoke',
+  'transfer',
+  'rename',
+  'membership',
+  'job timeout',
+])(
+  'withholds a checked Reef result after %s',
+  async (change) => {
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      expect(
+        (await api(owner, customer, 'PUT', { version: null })).status
+      ).toBe(200)
+      const { version, until } = await (
+        await api(owner, customer)
+      ).json<{ version: string; until: number }>()
+      expect(until).toBe(start + 15 * 60_000)
+      clock.mockReturnValue(until - (change === 'job timeout' ? 90_000 : 5000))
+      expect((await api(staff, desk, 'POST', { version })).status).toBe(200)
+      const { job } = await (
+        await runner('next')
+      ).json<{ job: { expires_ms: number } }>()
+      expect(job.expires_ms).toBe(Math.min(until, Date.now() + 60_000))
+      expect(await (await runner('claim', job)).json()).toEqual({
+        claimed: true,
+      })
+      expect((await runner('current', job)).status).toBe(200)
+      const result = { state: 'connected', checkedAt: Date.now() }
+      expect((await runner('record', job, 'checked')).status).toBe(200)
+
+      if (change === 'expiry' || change === 'job timeout')
+        clock.mockReturnValue(job.expires_ms)
+      if (change === 'revoke')
+        expect((await api(owner, customer, 'DELETE', { version })).status).toBe(
+          200
+        )
+      if (change === 'membership') member = false
+      const e = env(
+        change === 'rename' ? 'c22222' : 'cw42km',
+        change === 'transfer' ? 'c22222' : 'cw42km'
+      )
+      expect((await runner('current', job, undefined, e)).status).toBe(409)
+      expect((await runner('finish', job, result, e)).status).toBe(409)
+      const read = await api(staff, desk, 'GET', undefined, e)
+      if (
+        change === 'transfer' ||
+        change === 'rename' ||
+        change === 'membership'
+      ) {
+        expect(read.status).toBe(404)
+      } else if (change === 'job timeout') {
+        expect(await read.json()).toMatchObject({
+          until,
+          job: { state: 'expired', checkedAt: null },
+        })
+        return
+      } else {
+        expect(await read.json()).toMatchObject({ until: null, job: null })
+      }
+      expect((await api(staff, desk, 'POST', { version }, e)).ok).toBe(false)
+      expect(await (await runner('next')).json()).toMatchObject({ job: null })
+    } finally {
+      member = true
+      clock.mockRestore()
+    }
+  },
+  30000
+)
