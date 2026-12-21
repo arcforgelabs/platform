@@ -69,6 +69,7 @@ import { boxesOn, handleBoxes } from './routes/boxes'
 import { handleConnectorSettings } from './routes/connector'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
+import { handleDesktopDownloads } from './routes/desktop-downloads'
 import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
@@ -201,6 +202,7 @@ const routes: Route[] = [
   handleTickets,
   handleTicketAccess,
   handleBackups,
+  handleDesktopDownloads,
   handleDevices,
   handleConnectorSettings,
   handleMeAccount,

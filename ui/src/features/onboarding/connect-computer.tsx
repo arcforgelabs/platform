@@ -2,7 +2,13 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, Download, Laptop } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
-import { ARCFORGE_LINUX_DESKTOP, DOWNLOADS, WARP } from '@/lib/downloads'
+import { useMe } from '@/lib/api'
+import {
+  desktopDownloads,
+  type DesktopDownloads,
+  DOWNLOADS,
+  WARP,
+} from '@/lib/downloads'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -77,13 +83,7 @@ async function request<T>(
   return response.json()
 }
 
-const installers = [
-  { name: 'Windows', href: DOWNLOADS.windows.href, logo: 'windows' },
-  { name: 'Ubuntu', href: ARCFORGE_LINUX_DESKTOP.linux, logo: 'ubuntu' },
-  { name: 'macOS', href: DOWNLOADS.mac.href, logo: 'apple' },
-] as const
-
-function SystemLogo({ logo }: { logo: (typeof installers)[number]['logo'] }) {
+function SystemLogo({ logo }: { logo: 'windows' | 'ubuntu' | 'apple' }) {
   return (
     <svg aria-hidden className='size-4' viewBox='0 0 24 24' fill='currentColor'>
       {logo === 'windows' && (
@@ -119,7 +119,9 @@ function SystemLogo({ logo }: { logo: (typeof installers)[number]['logo'] }) {
 function CopySetupPrompt({
   url,
   canApprove,
+  desktop,
 }: {
+  desktop: DesktopDownloads
   url: string
   canApprove: boolean
 }) {
@@ -137,7 +139,7 @@ function CopySetupPrompt({
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(
-              computerSetupPrompt(url, canApprove)
+              computerSetupPrompt(url, canApprove, desktop)
             )
             setMessage('Prompt copied.')
           } catch {
@@ -185,6 +187,13 @@ function when(ms: number | null) {
 }
 
 export function BoxDevices({ box }: { box: Box }) {
+  const desktop = desktopDownloads(useMe().data?.staff === true)
+  const installers = [
+    { name: 'Windows', href: desktop.windows.href, logo: 'windows' },
+    { name: 'Ubuntu', href: desktop.ubuntu.href, logo: 'ubuntu' },
+    { name: 'macOS', href: desktop.mac.href, logo: 'apple' },
+  ] as const
+
   const path =
     '/api/accounts/' +
     encodeURIComponent(box.account) +
@@ -226,7 +235,11 @@ export function BoxDevices({ box }: { box: Box }) {
       )}
       {d && (
         <>
-          <CopySetupPrompt url={d.url} canApprove={d.can_approve} />
+          <CopySetupPrompt
+            desktop={desktop}
+            url={d.url}
+            canApprove={d.can_approve}
+          />
           <ol className='divide-y'>
             <Step n={1} title='Sign in'>
               <p className='text-muted-foreground'>
@@ -259,6 +272,13 @@ export function BoxDevices({ box }: { box: Box }) {
                 Verify its checksum, extract the folder, then run
                 ArcForgeOpenClaw.exe.
               </p>
+              {desktop.staff && (
+                <p className='text-muted-foreground'>
+                  Ubuntu downloads Arc Chromium Desktop for staff. Sign in to
+                  GitHub with Platform access. Install Google Chrome Stable
+                  first.
+                </p>
+              )}
               <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
                 {installers.map(({ name, href, logo }) => (
                   <Button
@@ -279,7 +299,7 @@ export function BoxDevices({ box }: { box: Box }) {
               <div className='flex flex-wrap gap-x-4 gap-y-2 text-muted-foreground'>
                 <a
                   className='underline underline-offset-2'
-                  href={DOWNLOADS.windows.installGuide}
+                  href={desktop.windows.installGuide}
                   target='_blank'
                   rel='noreferrer'
                 >
@@ -287,7 +307,7 @@ export function BoxDevices({ box }: { box: Box }) {
                 </a>
                 <a
                   className='underline underline-offset-2'
-                  href={ARCFORGE_LINUX_DESKTOP.installGuide}
+                  href={desktop.ubuntu.installGuide}
                   target='_blank'
                   rel='noreferrer'
                 >
