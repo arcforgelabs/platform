@@ -7,6 +7,8 @@ import time
 # No live issuer receipt has been qualified. Review each release on main.
 # Entries bind the exact plan and a short UTC interval to a private Deploy.
 ISSUER_QUALIFICATION = None
+# Only pin a digest after independent qualification of the one-time installation.
+DELEGATION_SHA256 = None
 RELEASES = ()
 PILOT = "a12170db-2a1a-414b-8b88-96a48d72b2c1"
 

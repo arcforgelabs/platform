@@ -30,6 +30,7 @@ from github_plan import BAO, check_pointer
 from github_writer import authorization
 from writer import require_pilot_access
 from writer_permissions import verify_installed
+import writer_release
 
 
 class PlatformAPI:
@@ -112,6 +113,7 @@ def approve_and_admit(
     publisher,
     *,
     inspector,
+    delegation=None,
     clock=time.time,
 ):
     """Run inside the trusted attended terminal with private, verified inputs."""
@@ -153,7 +155,17 @@ def approve_and_admit(
     require(inspector and inspector not in (requester, publisher), "distinct metadata reader required")
 
     def check_permissions():
+        if writer_release.DELEGATION_SHA256 is not None:
+            import job_delegation as jobs
+            installed, staged = delegation
+            require(jobs.digest(installed) == writer_release.DELEGATION_SHA256
+                    and installed["entity"] == entity and staged["window"]["deploy"] == manifest["deploy"]
+                    and manifest["expires_at"] <= staged["end"],
+                    "unexpected installed delegation or approval deadline")
+            return jobs.verify_admission(dispatch, get, installed, staged, inspector, bao, clock())
+        require(delegation is None, "delegation has not been qualified")
         verify_installed(dispatch, get, lambda path: bao("GET", path, inspector))
+        return paths(str(dispatch.run))
 
     check_permissions()
 
@@ -197,10 +209,10 @@ def approve_and_admit(
     }
     require(admit(Path("/usr/bin/psql"), environment, fields), "database admission refused")
     require(encode(current()) == original, "run or plan changed after admission")
-    check_permissions()
+    _, target = check_permissions()
     check_pointer(record["plan_pointer"], dispatch.inputs.grant, dispatch.inputs.plan_sha256)
     require(clock() < manifest["expires_at"], "Staff approval elapsed")
-    create_once(bao, publisher, paths(str(dispatch.run))[1], record)
+    create_once(bao, publisher, target, record)
     return payload
 
 
@@ -283,16 +295,27 @@ def main():
     settings = load("staff-approval-settings.json")
     manifest = load("approval.json")
     receipt = load("plan-receipt.json")
-    requester = read(REQUESTER).decode("ascii").strip()
+    delegated = writer_release.DELEGATION_SHA256 is not None
+    delegation = None
+    if delegated:
+        import job_delegation as jobs
+        installed = jobs.read_installation(load, writer_release.DELEGATION_SHA256)
+        writer_release.check(manifest["grant"], settings["plan_sha256"], "create", "github", time.time())
+    else:
+        requester = read(REQUESTER).decode("ascii").strip()
     require(
-        native["ACCESSOR"].fullmatch(requester) and not (CONFIG / "staff-approval.json").exists(),
+        (delegated or native["ACCESSOR"].fullmatch(requester)) and not (CONFIG / "staff-approval.json").exists(),
         "requester unavailable or prior approval retained",
     )
     client = PlatformAPI()
     dispatch = dispatch_create(client, settings["runtime_sha"], manifest, receipt, settings)
     run = str(dispatch.run)
-    print("Waiting run", run, "must remain pending. Prepare separate exact-run roles and a metadata reader.")
-    input("Press Enter when the verifier and publisher are ready. ")
+    print("Waiting run", run, "must remain pending.")
+    input("Press Enter when the independent grants and cleanup are verified. ")
+    if delegated:
+        delegation = installed, load(f"staged-{run}.json")
+        requester = read(CONFIG / f"requester-{run}").decode("ascii").strip()
+        require(native["ACCESSOR"].fullmatch(requester), "invalid delegated requester")
     publisher = read(CONFIG / f"publisher-{run}").decode("ascii").strip()
     require(native["ACCESSOR"].fullmatch(publisher) and publisher != requester, "separate publisher required")
     inspector = read(CONFIG / f"inspector-{run}").decode("ascii").strip()
@@ -304,7 +327,11 @@ def main():
     def verify(api, number, expected):
         print("Separate verifier must confirm the retained native receipt for run", number, expected)
         input("Press Enter after independent verification in OpenBao. ")
-        verified_admission(api, publisher, number, expected)
+        if delegated:
+            row = api("GET", jobs.paths(number, dispatch.source)[0], publisher)["data"]
+            require(row["metadata"]["version"] == 1 and row["data"] == expected, "wrong admission receipt")
+        else:
+            verified_admission(api, publisher, number, expected)
 
     def deliver(terms, link):
         print(json.dumps(terms, indent=2))
@@ -336,6 +363,7 @@ def main():
         bundle,
         publisher,
         inspector=inspector,
+        delegation=delegation,
     )
     print("First custody version published. GitHub approval remains separate.")
 
