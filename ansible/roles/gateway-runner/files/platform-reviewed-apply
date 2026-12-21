@@ -343,7 +343,7 @@ def support_policy_shape(before, after, matches) -> str:
     }, sort_keys=True, separators=(",", ":"))
 
 
-def console_artifact_fields(body, configuration):
+def console_artifact_fields(body, configuration, *, expected_hash="12afab6b6fe5c310223bb164ea9ffb7f0a72271fb904e75d666f72d6bdf4180f"):
     """The Worker address alone does not authorize its settings or bindings."""
     before, after = body.get("before"), body.get("after")
     if not isinstance(before, dict) or not isinstance(after, dict):
@@ -394,7 +394,7 @@ def console_artifact_fields(body, configuration):
         elif value not in (None, False):
             raise Refused("Console artifact plan has unknown Worker configuration")
     known(unknown)
-    if after.get("content_sha256") != "12afab6b6fe5c310223bb164ea9ffb7f0a72271fb904e75d666f72d6bdf4180f":
+    if after.get("content_sha256") != expected_hash:
         raise Refused("Console artifact Worker hash differs from reviewed release")
 
 
@@ -704,6 +704,85 @@ def console_listing_plan(plan, *, selected=False, full_checks=()):
         residual[key] = sorted((row for row in rows if row.get("address") != CONSOLE_LISTING_KV),
                                key=lambda row: row.get("address", ""))
     return kv, residual
+
+
+def console_2399_plan(plan):
+    """Private comparison only. Never print plan values, addresses or diagnostics."""
+    (old, new, before, after, actions), _ = console_listing_plan(plan)
+    if (plan.get("resource_drift") and not console_empty_tail_drift(plan)
+            or plan.get("applyable") is False or outputs_change(plan)):
+        raise Refused("unexpected drift or outputs")
+    if any(item.get("before") != item.get("after") or profile_unknown(item.get("after_unknown", False))
+           for item in (plan.get("output_changes") or {}).values()):
+        raise Refused("unknown outputs")
+    # Require exact compact JSON records including original field order and escapes.
+    original = [r for r in old if r["name"] == "c235hc"]
+    rehearsal = [r for r in old if r["name"] == "b2ka0z"]
+    if (actions != ["update"] or len(original) != 1 or len(rehearsal) != 1
+            or any(r.get("account") != "c235hc" for r in original + rehearsal)):
+        raise Refused("unexpected listing scope")
+    raw = before["value"]
+    decoder = json.JSONDecoder()
+    pos, keep = 1, []
+    for index, row in enumerate(old):
+        if index:
+            if raw[pos:pos+1] != ",":
+                raise Refused("unexpected listing encoding")
+            pos += 1
+        _, end = decoder.raw_decode(raw, pos)
+        if row["name"] != "c235hc":
+            keep.append(raw[pos:end])
+        pos = end
+    if raw[pos:] != "]" or after["value"] != "[" + ",".join(keep) + "]":
+        raise Refused("listing changes beyond retirement")
+    worker = None
+    database = None
+    for row in plan["resource_changes"]:
+        body = row["change"]
+        if row["address"] == CONSOLE_LISTING_KV:
+            continue
+        if row["address"] == 'cloudflare_workers_script.console["console"]':
+            if row.get("mode") != "managed" or body["actions"] != ["update"]:
+                raise Refused("expected Worker update")
+            console_artifact_fields(body, plan.get("configuration"),
+                                    expected_hash="9c0608e8a693ed58784925da224555d8275f26e75979d9efd1ae9ae6f3d5f85b")
+            worker = body["after"]
+            # Cloudflare 5.29.0 getAssetManifestHash over the 234 reviewed dist files.
+            manifest = "04e6b84ba82d4ef3517614205af5d5b64b2ca7190675b15f72f920e5e50f2882"
+            prior = body["before"]
+            prior_assets = prior.get("assets")
+            if not isinstance(prior_assets, dict) or any(
+                    not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value)
+                    for value in (prior.get("content_sha256"), prior_assets.get("asset_manifest_sha256"))):
+                raise Refused("missing prior Console artifact identity")
+            if (worker.get("content_file") != "bundle/dist-worker/index.js"
+                    or worker.get("assets", {}).get("directory") != "bundle/dist"
+                    or worker["assets"].get("asset_manifest_sha256") != manifest
+                    or body["before"].get("assets", {}).get("asset_manifest_sha256") == manifest
+                    or body["before"].get("content_sha256") == worker["content_sha256"]
+                    or profile_unknown(body.get("after_unknown", {}).get("assets", {}))
+                    or profile_unknown(body.get("after_unknown", {}).get("content_sha256", False))):
+                raise Refused("Console UI or Worker artifact identity mismatch")
+            continue
+        if (body["actions"] != ["no-op"] or body.get("before") != body.get("after")
+                or profile_unknown(body.get("after_unknown", {}))):
+            raise Refused("unexpected additional effect")
+        if row["address"] == "cloudflare_d1_database.orders[0]":
+            db = body["after"]
+            if db["name"] != "arcforge-console-orders" or db["account_id"] != WARP_ACCOUNT:
+                raise Refused("orders identity mismatch")
+            database = db["id"]
+    if not database or not worker or worker["account_id"] != WARP_ACCOUNT or worker["script_name"] != "arcforge-console":
+        raise Refused("missing Worker or orders database")
+    bindings = {b["name"]: b for b in worker["bindings"]}
+    forbidden = {"BILLING_SHADOW", "BILLING_RATED_USAGE", "BILLING_SANDBOX_PORTAL",
+                 "BILLING_SANDBOX_ACCOUNT", "BILLING_SANDBOX_WEBHOOK_SECRET", "CONSOLE_PG", "CONSOLE_PG_SYSTEM"}
+    if (len(bindings) != len(worker["bindings"]) or forbidden.intersection(bindings)
+            or bindings["CHECKOUT_DB"]["type"] != "d1" or bindings["CHECKOUT_DB"]["id"] != database
+            or bindings["CLAWS"]["namespace_id"] != before["namespace_id"]
+            or any(bindings[name]["type"] != "secret_text" or not bindings[name].get("text")
+                   for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "METRONOME_API_KEY"))):
+        raise Refused("incompatible Worker bindings")
 
 
 def console_listing_expected(before, desired):

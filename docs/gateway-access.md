@@ -101,6 +101,35 @@ Stop on any other difference or incomplete evidence. Verify Agents and
 rehearsal access after deployment. Never restore the retired listing on
 rollback. Retire the command after the order through reviewed source.
 
+For #2399 only, after reviewed installation and release clearance, the existing
+ordinary hardware operator runs the following command at an attended terminal.
+
+```
+sudo -n /usr/local/sbin/platform-tofu apply tofu/console 5bd54359cc7f91a388ab1ab621cfaca091810731
+```
+
+Do not repeat the earlier read-only plan. Its credential intentionally lacks
+the Stripe and Metronome secrets. The apply owner checks a fresh protected
+saved plan under the stack lock before the normal approval prompt. Require
+independent review of the comparison, exact Worker and source, two updates,
+unchanged bindings, disabled pilots and byte-preserved remaining listing
+records. The digest identifies the plan at the prompt. No plan values go to
+the journal. Decline on drift or incomplete evidence.
+
+Samuel approved keeping 0043 for this cut only. The handover migration
+sequence in console-redesign.md section 6 applies before enabling the new
+tables, as specified in tofu/console/README.md. The production entry has no
+pilot injection. Require 42 verified entries through 0043 and reassess any
+change to source, binding targets, writers or pilot state. This operation
+does not migrate, restore, change financial settings or admit a rollback.
+
+The approved attempt appends start and end to the same private order.
+Read back through the existing status command. Stop on a missing end,
+nonzero exit, failed verification or uncertain outcome. Never repeat a
+started write. Verify Worker traffic, assets, bindings, access and listing
+separately. Recovery needs a separately reviewed forward cut preserving
+the retirement and all revocations.
+
 ### Console D1 history through 0050
 
 After the gateway owner installs the reviewed tool and verifies the active

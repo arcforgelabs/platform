@@ -586,6 +586,33 @@ def console_plan_tail(output):
             "resources=" + ",".join(sorted(resources)), "attributes=" + ",".join(sorted(attributes))]
 
 
+def console_2399_receipt(journals, action, digest, status):
+    """Called under the ordinary apply's Console lock. No new command or grant."""
+    account = "samuel-direct-console-release"
+    private_journal(journals.journal_file(account), trusted_file)
+    rows = journals.journal_entries(account, strict=True)
+    record = dict(journal=CONSOLE_ORDER, source=CONSOLE_CUT, target="tofu/console")
+    if (not re.fullmatch("[0-9a-f]{64}", digest) or action not in ("review", "start", "end")
+            or [row["event"] for row in rows] != ["open", "start", "end"] + (["start"] if action == "end" else [])
+            or any(row.get(k) != v for row in rows for k, v in record.items())
+            or rows[0].get("order") != "https://github.com/arcforgelabs/platform/issues/2399"
+            or any(row.get("job") != "console-2399-plan" or row.get("caller") != "samuel"
+                   or row.get("command") != "platform-tofu plan tofu/console" for row in rows[1:3])
+            or rows[2].get("exit") != 0 or rows[2].get("provider_exit") != 0
+            or rows[2]["tail"][:2] != ["add=0 change=2 destroy=0",
+                                        "resources=cloudflare_workers_kv.claws,cloudflare_workers_script.console"]):
+        raise ValueError("Console order requires reconciliation")
+    if action == "review":
+        return
+    record.update(job="console-2399-apply", caller="samuel", plan_sha256=digest,
+                  command="platform-tofu apply tofu/console " + CONSOLE_CUT)
+    if action == "end":
+        if any(rows[3].get(k) != v for k, v in record.items()):
+            raise ValueError("Console apply start differs")
+        record.update(exit=int(status), tail=["saved plan applied" if status == "0" else "reconcile before retry"])
+    journals.journal_append(account, dict(record, event=action), durable=True)
+
+
 def console_plan(approval, launcher):
     role, shelf = approval.role, approval.shelf
     approval.account = "samuel-direct-console-release"
