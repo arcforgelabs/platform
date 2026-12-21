@@ -32,12 +32,17 @@ CIPHER = b'passphrase: ENC[AES256_GCM,synthetic]\nsops:\n    mac: ENC[AES256_GCM
 
 
 class Inputs(unittest.TestCase):
+    def test_restore_ciphertext_is_personal_only(self):
+        with patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(m.Refused):
+            m.main(["state-key", "writer-restore", SHA])
+        self.assertNotIn("writer-restore", m.STACKS)
+
     def test_unsafe_inputs_and_nonroot_never_load_owner(self):
         with patch.object(m.importlib.machinery, "SourceFileLoader") as load:
             for argv in ([], ["state-key"], ["state-key", STACK], ["state-key", STACK, "main"], ["state-key", STACK, SHA[:-1]],
                          ["state-key", STACK, "B" * 40], ["state-key", STACK, SHA + "\n"], ["state-key", STACK, SHA, "x"],
                          ["state-key", "tofu/" + STACK, SHA], ["state-key", "stripe", SHA], ["state-key", "../" + STACK, SHA],
-                         ["keys", "bootstrap", SHA], ["keys", STACK, SHA, "--any-ip"], ["mint", STACK, SHA],
+                         ["keys", "writer-restore", SHA], ["keys", "bootstrap", SHA], ["keys", STACK, SHA, "--any-ip"], ["mint", STACK, SHA],
                          ["state-key", "retire", SHA], ["keys", "retire", SHA],
                          ["retire-read-key", STACK, SHA], ["retire-read-key", "tofu/retire", SHA],
                          ["retire-read-key", "retire", "main"], ["retire-read-key", "retire", SHA[:-1]],
