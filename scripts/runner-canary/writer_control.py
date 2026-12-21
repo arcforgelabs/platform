@@ -172,6 +172,9 @@ def attended(event, approved, journal, observer, display, attest):
     while True:
         time.sleep(interval)
         validate_event(event, approved)
+        if action == "restore":
+            require(attest(event) == event["evidence"])
+            validate_event(event, approved)
         code, result = api(node, "POST", STAFF+"/oidc/poll", None, dict(state=data["state"],client_nonce=nonce))
         if code == 400 and result.get("errors") in (["authorization_pending"], ["slow_down"]):
             if result["errors"] == ["slow_down"]:
