@@ -345,6 +345,127 @@ def reusable(lane, fp, refs_for, allowed):
         return False
 
 
+# A role matrix result is not a receipt for every possible part. Use Actions'
+# per-attempt job records, never a cache key writable by a PR. Compare
+# the tested checkout's scoped Git blobs and modes, including CI and tests.
+ROLE_LANES = {"checks-roles", "roles-tool-shelf", "roles-openbao"}
+
+
+def role_api(path):
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{os.environ['REPO']}/{path}",
+        headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                 "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=8) as response:
+        return json.load(response)
+
+
+def role_passes(parts, keys, runner, get):
+    repo = os.environ["REPO"]
+    head = os.environ["HEAD"]
+    event = os.environ["EVENT"]
+    run_id, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+    ref = os.environ.get("PR_REF", "")
+    if event == "pull_request":
+        if os.environ.get("HEAD_REPO") != repo or not re.fullmatch(r"refs/pull/[1-9][0-9]*/merge", ref):
+            return {}, "foreign-pr"
+    elif event != "push" or os.environ.get("REF") != TRUSTED_REF:
+        return {}, "unsupported-ref"
+    if attempt > 1:
+        # A full retry may reuse the previous attempt's successful siblings,
+        # even if another job failed. Never read a different run or a future attempt.
+        run = get(f"actions/runs/{run_id}/attempts/{attempt - 1}")
+        if run["id"] != run_id or run["run_attempt"] != attempt - 1:
+            return {}, "wrong-attempt"
+        if event == "push" and run["head_branch"] != "main":
+            return {}, "wrong-branch"
+    elif event == "push":
+        pulls = get(f"commits/{head}/pulls")
+        merged = [p for p in pulls if p["merge_commit_sha"] == head and p["merged_at"]
+                  and p["base"]["ref"] == "main" and p["base"]["repo"]["full_name"] == repo
+                  and p["head"]["repo"]["full_name"] == repo]
+        if len(merged) != 1:
+            return {}, "no-unique-merge"
+        pr = merged[0]
+        head = pr["head"]["sha"]
+        ref = f"refs/pull/{int(pr['number'])}/merge"
+        if not SHA.fullmatch(head):
+            return {}, "invalid-head"
+        event = "pull_request"
+        runs = get(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=100")
+        if runs["total_count"] != 1 or len(runs["workflow_runs"]) != 1:
+            return {}, "no-unique-run"
+        run = runs["workflow_runs"][0]
+        if run["conclusion"] != "success":
+            return {}, "pr-not-green"
+    else:
+        return {}, "first-pr-attempt"
+
+    if (run["event"] != event or run["path"] != WORKFLOW or run["head_sha"] != head
+            or run["repository"]["full_name"] != repo or run["head_repository"]["full_name"] != repo
+            or run["status"] != "completed" or run["conclusion"] not in ("success", "failure")):
+        return {}, "wrong-source"
+    if event == "pull_request":
+        # GitHub can clear run.pull_requests after merge. Require a unique
+        # reverse association through the commit in that case, never a label alone.
+        links = run["pull_requests"]
+        if links == [] and os.environ["EVENT"] == "push":
+            links = get(f"commits/{head}/pulls")
+            if len(links) != 1 or links[0]["merge_commit_sha"] != os.environ["HEAD"]:
+                return {}, "unlinked-merge"
+        if (len(links) != 1 or ref != f"refs/pull/{links[0]['number']}/merge"
+                or links[0]["head"]["sha"] != head or links[0]["base"]["ref"] != "main"):
+            return {}, "wrong-pr"
+    rid, number = int(run["id"]), int(run["run_attempt"])
+    data = get(f"actions/runs/{rid}/attempts/{number}/jobs?per_page=100")
+    jobs = data["jobs"]
+    if len(jobs) != data["total_count"]:
+        return {}, "incomplete-jobs"
+    passed = {}
+    for part in parts:
+        matches = [j for j in jobs if j["name"] == f"checks-roles ({part})"]
+        if len(matches) != 1:
+            continue
+        job = matches[0]
+        receipt = f"Role inputs v1 {ref or TRUSTED_REF} {keys[part]} {part}"
+        if (job["run_id"] == rid and job["run_attempt"] == number and job["head_sha"] == head
+                and job["status"] == "completed" and job["conclusion"] == "success"
+                and job["labels"] == [runner] and [step["conclusion"] for step in job["steps"]
+                                                   if step["name"] == receipt] == ["success"]):
+            passed[part] = f"{rid}/{number}/{int(job['id'])}"
+    return passed, "missing-or-mismatched-job"
+
+
+def role_keys(scopes, files):
+    # Always include the full workflow and selector. The source list is the
+    # existing independently selected scope for each component, not the PR diff.
+    lanes = {"base": "checks-roles", "tool-shelf": "roles-tool-shelf",
+             "openbao-server": "roles-openbao", "openbao-agent": "roles-openbao"}
+    # The two OpenBao jobs share setup and fixtures with base. Their
+    # scheduling filter alone is not an exhaustive dependency list.
+    return {part: fingerprint(scopes[lane] + (scopes["checks-roles"] if lane == "roles-openbao" else []),
+                              files) for part, lane in lanes.items()}
+
+
+def role_matrix(selected, reuse, keys):
+    parts = ["base"]
+    if "roles-tool-shelf" in selected:
+        parts.append("tool-shelf")
+    if "roles-openbao" in selected:
+        parts += ["openbao-server", "openbao-agent"]
+    runner = os.environ.get("ROLE_RUNNER")
+    passed, reason = {}, "disabled-or-runner"
+    if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604"):
+        try:
+            passed, reason = role_passes(parts, keys, runner, role_api)
+        except Exception:
+            passed, reason = {}, "lookup-failed"
+    for part in parts:
+        print(f"checks-roles {part}: " + ("passed " + passed[part] if part in passed else "run " + reason),
+              file=sys.stderr)
+    return [part for part in parts if part not in passed]
+
+
 def main():
     scopes = json.loads(os.environ["SCOPES"])
     event = os.environ.get("EVENT")
@@ -396,6 +517,15 @@ def main():
     back = unreuse(lane_jobs(text, scopes), reused, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
+    if ROLE_LANES <= scopes.keys():
+        keys = role_keys(scopes, files or tracked())
+        pending = role_matrix(selected, reuse_on and not every, keys) if selected & ROLE_LANES else []
+        if pending:
+            selected.add("checks-roles")
+        else:
+            selected -= ROLE_LANES
+        print("role_keys=" + json.dumps(keys, separators=(",", ":")))
+        print("role_parts=" + json.dumps(pending, separators=(",", ":")))
     for lane in scopes:
         print(f"{lane.replace('-', '_')}={'true' if lane in selected else 'false'}")
     # platform/ci-gate fails when one of these jobs is skipped: a broken

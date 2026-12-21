@@ -55,6 +55,8 @@ jobs:
       check_shard: ${{ steps.scope.outputs.check_shard }}
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
+      role_parts: ${{ steps.scope.outputs.role_parts }}
+      role_keys: ${{ steps.scope.outputs.role_keys }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
       checks_c0test_native: ${{ steps.scope.outputs.checks_c0test_native }}
       roles_openbao: ${{ steps.scope.outputs.roles_openbao }}
@@ -129,7 +131,8 @@ jobs:
     - name: Select lanes from changed paths
       id: scope
       env:
-        REUSE_LANES: checks-roles,checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
+        ROLE_RUNNER: ${{ steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+        REUSE_LANES: checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
         REUSE: ${{ vars.PLATFORM_CI_REUSE }}
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
@@ -901,16 +904,12 @@ jobs:
         retention-days: 7
   checks-roles:
     needs: preflight
-    if: needs.preflight.outputs.checks_roles == 'true'
-    # Four parts run side by side, so the longest is about 4 minutes, not 11
-    # (Samuel, 27 Nov; measured on 64dd2c0c: tool shelf 3.1, OpenBao server
-    # 2.7, OpenBao Agent and Raft 2.4, the rest 3.2). The tool shelf and the two
-    # OpenBao parts start only when their own inputs change, as their steps did.
-    # The gate and lane-pass-markers read the one result of all the parts.
+    if: needs.preflight.outputs.checks_roles == 'true' || needs.preflight.outputs.roles_tool_shelf == 'true' || needs.preflight.outputs.roles_openbao == 'true'
+    # A successful sibling is reusable only with an authenticated job record.
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(format('["base"{0}{1}]', needs.preflight.outputs.roles_tool_shelf == 'true' && ',"tool-shelf"' || '', needs.preflight.outputs.roles_openbao == 'true' && ',"openbao-server","openbao-agent"' || '')) }}
+        part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     # 30: on a slow runner the apt step (7 min) and the tool shelf test
     # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
@@ -919,6 +918,8 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+    - name: Role inputs v1 ${{ github.ref }} ${{ fromJSON(needs.preflight.outputs.role_keys)[matrix.part] }} ${{ matrix.part }}
+      run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
     - name: Test PR failure classification against main
       if: matrix.part == 'base'
       run: node --test scripts/ci-known-main-red.test.mjs
@@ -1765,21 +1766,16 @@ jobs:
     # which preflight cannot see (it asks GitHub's caches API). This small
     # GitHub job saves the markers of the lanes that passed there, so
     # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on. It
-    # saves checks-roles, checks-ui-sign-in and checks-customers-recommended-setup
+    # saves checks-ui-sign-in and checks-customers-recommended-setup
     # on every runner: those lanes run in parts, and only the one result of all
     # its parts says the lane passed.
-    needs: [preflight, checks-roles, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-roles.result == 'success' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
+    needs: [preflight, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
     - name: Marker file
       run: ': > "$RUNNER_TEMP/lane-pass"'
-    - if: needs.checks-roles.result == 'success'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/lane-pass
-        key: ci-lane-pass-v1-checks-roles-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-roles'] }}
     - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-ui.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
