@@ -956,7 +956,9 @@ under the infrastructure approval. Use `--replace` only for rotation. Run
 `platform-order-setup cloudflare-usage SHA` with the installed main commit.
 It prints current seat counts and yesterday's UTC R2 bucket count, sum of
 individual peak payload sizes and observed requests. These are diagnostic
-totals. They cannot establish billable usage or identify a payer.
+totals. They cannot establish billable usage or identify a payer. A null
+payload total means no storage observations. Keep billing on hold and
+recheck coverage. An empty window alone does not call for key rotation.
 
 If initial setup fails, revoke the new token and verify its absence in
 Cloudflare. Keep the reader disabled until a fresh replacement passes.

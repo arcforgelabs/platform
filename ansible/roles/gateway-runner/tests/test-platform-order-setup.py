@@ -50,6 +50,11 @@ class CloudflareUsage(unittest.TestCase):
         account["storage"].append(row)
         with patch.object(m, "usage_request", side_effect=[page, graph]), self.assertRaises(m.Refused):
             m.usage_totals("dummy", day)
+        account["storage"] = []
+        with patch.object(m, "usage_request", side_effect=[page, graph]):
+            empty = m.usage_totals("dummy", day)
+            self.assertIsNone(empty["sum_bucket_peak_payload_bytes"])
+            self.assertEqual(empty["observed_requests"], 7)
         with patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(m.Refused):
             m.run("cloudflare-usage", None, None)
 

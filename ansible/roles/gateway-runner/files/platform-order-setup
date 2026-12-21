@@ -1350,7 +1350,7 @@ def usage_totals(token, day):
                                          "end": f"{tomorrow}T00:00:00Z"}}
     account, = usage_request(token, "/graphql", body)["data"]["viewer"]["accounts"]
     rows, operations = account["storage"], account["operations"]
-    if (not isinstance(rows, list) or not 0 < len(rows) < 10000
+    if (not isinstance(rows, list) or len(rows) >= 10000
             or not isinstance(operations, list) or len(operations) > 1):
         raise Refused("incomplete R2 groups")
     # Account-wide operations such as ListBuckets have no bucket name.
@@ -1366,7 +1366,7 @@ def usage_totals(token, day):
         seen.add(bucket)
         amount += value
     return {"day_utc": day.isoformat(), "occupied_now": occupied, "users_now": total,
-            "storage_buckets": len(seen), "sum_bucket_peak_payload_bytes": amount,
+            "storage_buckets": len(seen), "sum_bucket_peak_payload_bytes": amount if seen else None,
             "observed_requests": requests}
 
 
