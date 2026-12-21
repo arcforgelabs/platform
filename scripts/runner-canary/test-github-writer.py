@@ -101,8 +101,14 @@ class HostedWriter(unittest.TestCase):
         with self.assertRaises(Refused):
             job_identity(env | {"GITHUB_RUN_ATTEMPT": "2"})
         with tempfile.TemporaryDirectory() as temp:
-            connection = {"user": "fixture_a", "host": "db.example.psdb.cloud", "password": "fixture:x"}
+            connection = {"user": "pscale_api_runnera.branch123456", "host": "db.example.psdb.cloud", "password": "fixture:x"}
             result = pg_environment(connection, Path(temp), "runner")
+            self.assertIn("user=pscale_api_runnera.branch123456\n", Path(result["PGSERVICEFILE"]).read_text())
+            self.assertIn(":pscale_api_runnera.branch123456:", Path(result["PGPASSFILE"]).read_text())
+            for bad in ("fixture_a.branch123456", "pscale_api_runnera.", "pscale_api_runnera.a.b",
+                        "pscale_api_runnera.branch123456\n", "pscale_api_runnera.branch123456:extra"):
+                with self.subTest(bad=bad), self.assertRaises(Refused):
+                    pg_environment(connection | {"user": bad}, Path(temp), "bad")
             self.assertIn("sslmode=verify-full", Path(result["PGSERVICEFILE"]).read_text())
             self.assertIn(r"fixture\:x", Path(result["PGPASSFILE"]).read_text())
             with self.assertRaises(Refused):
