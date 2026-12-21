@@ -8,6 +8,7 @@ import {
 } from '../credits'
 import { consoleData, type DataEnv } from '../data'
 import { signedBody } from './receiver'
+import { startVolume, settleVolume, type Volume } from './volume-checkout'
 
 // Verified in the Metronome sandbox. A mode label alone cannot identify
 // an opaque API token. Require access to this sandbox-only card before writes.
@@ -24,6 +25,7 @@ type Bindings = {
   metronomeSandboxKey: string
   priceId: string
   creditProductId: string
+  volume?: Volume
 }
 
 function unavailable(): never {
@@ -93,13 +95,31 @@ export function creditSandbox(b: Bindings) {
         },
       ]),
     }
-    const db = await consoleData(env)?.forAccount(b.accountId)
-    if (!db) unavailable()
-    return { env, metronome, stripe, db }
+    const storage = consoleData(env)
+    if (!storage) unavailable()
+    const db = await storage.forAccount(b.accountId)
+    const volume = b.volume && {
+      volume: b.volume,
+      accountId: b.accountId,
+      origin: b.origin,
+      stripe,
+      // Like createTopUp and creditEvent, only the operator and signed
+      // webhook write billing rows. Account-scoped readers cannot write.
+      db: storage.system(),
+      metronome,
+      config: {
+        rate_card_id: card,
+        credit_product_id: b.creditProductId,
+        credit_type_id: aud,
+      },
+    }
+    return { env, metronome, stripe, db, volume }
   }
   return {
-    async start() {
-      const { env, metronome, stripe, db } = await checked()
+    async start(amountCents?: number) {
+      const { env, metronome, stripe, db, volume } = await checked()
+      if (volume ? amountCents === undefined : amountCents !== undefined)
+        unavailable()
       const price = await stripe.prices.retrieve(b.priceId)
       if (price.tax_behavior !== 'exclusive' || price.livemode !== false)
         unavailable()
@@ -118,6 +138,16 @@ export function creditSandbox(b: Bindings) {
           .first()
       )
         unavailable()
+      if (volume) {
+        if (
+          price.product !== volume.volume.product ||
+          !price.active ||
+          price.currency !== 'aud' ||
+          price.type !== 'one_time'
+        )
+          unavailable()
+        return startVolume(volume, amountCents!)
+      }
       return createTopUp(env, {
         accountId: b.accountId,
         uid: 'credit-sandbox',
@@ -168,7 +198,16 @@ export function creditSandbox(b: Bindings) {
       )
         return reply(400)
       try {
-        const { env, db } = await checked()
+        const { env, db, volume } = await checked()
+        if (volume) {
+          await settleVolume(
+            volume,
+            event,
+            session.metadata.topup_id,
+            session.id
+          )
+          return reply(204)
+        }
         const row = await db
           .prepare(
             'SELECT id FROM credit_topups WHERE id = ? AND session_id = ? AND account_id = ? AND sku = ? AND price_id = ? AND price_cents = 5000'

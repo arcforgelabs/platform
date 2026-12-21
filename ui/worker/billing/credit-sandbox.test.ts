@@ -2,11 +2,37 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import Stripe from 'stripe'
 import { expect, it, vi } from 'vitest'
+import { parseCreditAmount, quoteCredits } from './credit-quote'
 import { creditSandbox } from './credit-sandbox'
 
-it.each([500, 0])(
-  'credits face value once with %i cents tax',
-  async (tax) => {
+const tiers = [
+  { from: 500, feeBps: 3000, bonusBps: 0 },
+  { from: 5000, feeBps: 2500, bonusBps: 0 },
+  { from: 10000, feeBps: 2000, bonusBps: 200 },
+]
+it('accepts exact AUD values and keeps fees monotonic across tier boundaries', () => {
+  for (const invalid of ['4.99', '5.001', '-5', '1e2', '5x', ''])
+    expect(parseCreditAmount(invalid)).toBeNull()
+  expect(parseCreditAmount('5.00')).toBe(500)
+  expect(parseCreditAmount('27.51')).toBe(2751)
+  expect(() => quoteCredits(499, tiers)).toThrow()
+  expect(() => quoteCredits(500.5, tiers)).toThrow()
+  expect(quoteCredits(500, tiers).fee).toBe(150)
+  expect(quoteCredits(5000, tiers).fee).toBe(1250)
+  for (const n of [4999, 5000, 9999, 10000])
+    expect(quoteCredits(n + 1, tiers).subtotal).toBeGreaterThan(
+      quoteCredits(n, tiers).subtotal
+    )
+})
+
+it.each([
+  [500, false],
+  [0, false],
+  [1200, true],
+  [0, true],
+] as const)(
+  'credits face value once with %i cents tax and volume pricing %s',
+  async (tax, volume) => {
     const mf = new Miniflare(
       convertV4MiniflareOptions({
         workers: [
@@ -32,13 +58,14 @@ it.each([500, 0])(
           ''
         )
       const run = schema('credit-sandbox.sql')
+      const lease = volume ? schema('volume-sandbox.sql') : ''
       if (db.alterTestSchema)
         await db.alterTestSchema(
-          run.replace('ON credit_topups', 'ON console.credit_topups')
+          (run + lease).replaceAll(' credit_topups', ' console.credit_topups')
         )
       else
         await db.batch(
-          (schema('../migrations/0004_credit_topups.sql') + run)
+          (schema('../migrations/0004_credit_topups.sql') + run + lease)
             .split(';')
             .filter((s) => s.trim())
             .map((s) => db.prepare(s))
@@ -52,6 +79,9 @@ it.each([500, 0])(
         accountId: 'c00001',
         stripeAccount: 'acct_test',
         priceId: 'price_test',
+        volume: volume
+          ? { tiers, product: 'prod_credit', service: 'prod_service' }
+          : undefined,
         creditProductId: 'b846d824-874b-4071-93c5-d276fc168314',
       }
       const receiver = creditSandbox(b)
@@ -74,8 +104,8 @@ it.each([500, 0])(
         payment_status: paid ? 'paid' : 'unpaid',
         status: 'complete',
         automatic_tax: { enabled: true, status: 'complete' },
-        amount_subtotal: 5000,
-        amount_total: 5000 + tax + (wrongTotal ? 1 : 0),
+        amount_subtotal: volume ? 12000 : 5000,
+        amount_total: (volume ? 12000 : 5000) + tax + (wrongTotal ? 1 : 0),
         total_details: {
           amount_tax: tax,
           amount_discount: 0,
@@ -83,17 +113,35 @@ it.each([500, 0])(
         },
         line_items: {
           has_more: false,
-          data: [
-            {
-              quantity: 1,
-              amount_subtotal: 5000,
-              amount_total: 5000 + tax,
-              price: {
-                id: wrongPrice ? 'price_other' : b.priceId,
-                tax_behavior: 'exclusive',
-              },
-            },
-          ],
+          data: volume
+            ? [10000, 2000].map((amount, i) => ({
+                quantity: 1,
+                amount_subtotal: amount,
+                amount_total: amount + (tax ? amount / 10 : 0),
+                amount_discount: 0,
+                amount_tax: tax ? amount / 10 : 0,
+                price: {
+                  product: i
+                    ? wrongPrice
+                      ? 'prod_wrong'
+                      : 'prod_service'
+                    : 'prod_credit',
+                  unit_amount: amount,
+                  currency: 'aud',
+                  tax_behavior: 'exclusive',
+                },
+              }))
+            : [
+                {
+                  quantity: 1,
+                  amount_subtotal: 5000,
+                  amount_total: 5000 + tax,
+                  price: {
+                    id: wrongPrice ? 'price_other' : b.priceId,
+                    tax_behavior: 'exclusive',
+                  },
+                },
+              ],
         },
       })
       vi.stubGlobal(
@@ -115,6 +163,7 @@ it.each([500, 0])(
             case '/v1/prices/price_test':
               return Response.json({
                 id: b.priceId,
+                product: 'prod_credit',
                 active: true,
                 type: 'one_time',
                 currency: 'aud',
@@ -123,6 +172,16 @@ it.each([500, 0])(
                 tax_behavior: 'exclusive',
               })
             case '/v1/checkout/sessions':
+              if (volume) {
+                const form = new URLSearchParams(String(init?.body))
+                expect(form.get('line_items[0][price_data][unit_amount]')).toBe(
+                  '10000'
+                )
+                expect(form.get('line_items[1][price_data][unit_amount]')).toBe(
+                  '2000'
+                )
+                expect(form.get('automatic_tax[enabled]')).toBe('true')
+              }
               starts++
               return Response.json({
                 id: 'cs_test_one',
@@ -139,7 +198,7 @@ it.each([500, 0])(
               expect(edit.uniqueness_key).toBe('topup-' + topup)
               expect(
                 edit.add_commits[0].access_schedule.schedule_items[0].amount
-              ).toBe(50)
+              ).toBe(volume ? 102 : 50)
               expect(edit.add_commits[0].invoice_schedule).toBeUndefined()
               return Response.json({
                 data: { edit: { add_commits: [{ id: 'commit' }] } },
@@ -156,8 +215,9 @@ it.each([500, 0])(
       await expect(receiver.start()).rejects.toThrow()
       expect(lookups).toBe(1)
       card = 'cdf72c4a-ffd1-436c-8450-280717703301'
-      topup = (await receiver.start()).topup_id
-      await expect(receiver.start()).rejects.toThrow()
+      if (volume) await expect(receiver.start(499)).rejects.toThrow()
+      topup = (await receiver.start(volume ? 10000 : undefined)).topup_id
+      await expect(receiver.start(volume ? 10000 : undefined)).rejects.toThrow()
       expect(starts).toBe(1)
       async function send(
         type: string,
@@ -205,14 +265,20 @@ it.each([500, 0])(
       expect(await send(success)).toBe(503)
       wrongPrice = false
       expect(edits).toBe(0)
-      expect(await send(success)).toBe(204)
+      if (volume) {
+        const responses = await Promise.all([send(success), send(success)])
+        expect(responses).toContain(204)
+        expect(responses.every((code) => code === 204 || code === 503)).toBe(
+          true
+        )
+      } else expect(await send(success)).toBe(204)
       expect(await send(success)).toBe(204)
       expect(edits).toBe(1)
       expect(
         await db
           .prepare('SELECT commit_id, commit_cents FROM credit_topups')
           .first()
-      ).toEqual({ commit_id: 'commit', commit_cents: 5000 })
+      ).toEqual({ commit_id: 'commit', commit_cents: volume ? 10200 : 5000 })
     } finally {
       vi.unstubAllGlobals()
       await mf.dispose()

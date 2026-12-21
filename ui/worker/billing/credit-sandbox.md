@@ -1,5 +1,29 @@
 # One prepaid credit rehearsal
 
+## Optional volume rehearsal
+
+Apply billing/volume-sandbox.sql once after the isolation steps below.
+An isolated operator can supply `volume` with two distinct Stripe test product
+IDs (`product` for the credit price's product, `service` for the fee) and a
+reviewed array of `tiers`. No commercial rates ship by default. Each tier
+specifies `from` in AUD cents and `feeBps` and `bonusBps` in basis points.
+The first point is 500 cents. The fee in cents interpolates between points
+to avoid price drops. The final percentage applies beyond the last point.
+Bonuses use the whole base purchase at the matched tier. Set bonusBps to zero
+for no bonus. Review the cost of bonus grants before enabling them.
+
+The private operator uses `quickCredits` or `parseCreditAmount`, previews
+`quoteCredits` with that same schedule and calls `start(amountCents)`.
+Keep the configuration unchanged until reconciliation. Stripe Tax applies
+to both exclusive lines. A single Metronome grant includes the base amount
+and bonus only. The private D1 stores the base in the versioned SKU, the
+credit product ID in price_id, the pre-tax subtotal in price_cents and the
+grant in commit_cents. Reconcile outstanding reservations before teardown.
+The shared Console route stays disconnected. Without volume configuration
+the existing fixed A$50 rehearsal still uses `start()`.
+
+## Isolation and operator steps
+
 Source only. Platform 7 owns the separate test deployment. The shared Console,
 its database, order sandbox, existing Stripe destinations and provisioning
 services must stay disconnected. No live key, customer or migration is needed.
