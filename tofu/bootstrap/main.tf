@@ -18,7 +18,7 @@ variable "state_stacks" {
   # are retired. Removing this entry would propose deleting the state bucket.
   default = [
     "arc-a2a", "bootstrap", "chatwoot-host", "ci-runner", "clawrouter-access", "clawrouter-router", "clawrouter-staging", "clawsweeper-worker", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "gateway-widgets", "github", "grafana",
-    "keycloak", "keycloak-host", "keycloak-rehearsal", "maintenance-gateway", "octopool", "prod-arc-node", "prod-forge-gateway", "prod-forge-gateway-next", "prod-forge-openbao", "retire",
+    "keycloak", "keycloak-host", "keycloak-rehearsal", "maintenance-gateway", "octopool", "prod-arc-node", "prod-forge-gateway", "prod-forge-gateway-next", "prod-forge-openbao", "retire", "writer-restore",
     "runner-canary", "staff-keycloak", "staff-keycloak-host", "stripe", "sure-host", "tailscale", "vultr-identities", "wazuh-host", "website", "work-gateway", "xforge-b2",
     "xforge-p4-backup", "zone-security",
   ]

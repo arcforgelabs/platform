@@ -66,6 +66,7 @@
     // (tofu/keycloak-host, #215 step 5.1). Both send Wazuh agent events
     // from first boot; their own grants are below.
     "tag:openbao": ["autogroup:owner"],
+    "tag:writer-restore": ["autogroup:owner"],
     "tag:runner-canary-plan": ["autogroup:owner"],
     // The transit unseal box prod-forge-openbao-unseal (platform#675). It
     // holds the one key that unseals the OpenBao nodes. Only the gateway
@@ -81,6 +82,12 @@
   },
 
   "grants": [
+    {
+      // Dedicated restore host. OpenBao also pins the device address.
+      "src": ["tag:writer-restore"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
     {
       // Ephemeral GitHub Actions job. OpenBao separately authenticates the exact run.
       "src": ["tag:runner-canary-plan"],
@@ -378,6 +385,11 @@
   "ssh": [],
 
   "tests": [
+    {
+      "src": "tag:writer-restore",
+      "accept": ["tag:openbao:8200"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:openbao-unseal:8200", "tag:gateway:2222", "tag:staff-keycloak:8443"],
+    },
     {
       "src": "tag:runner-canary-plan",
       "accept": ["tag:openbao:8200"],
