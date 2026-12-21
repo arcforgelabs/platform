@@ -8,6 +8,7 @@
 import Stripe from 'stripe'
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
+import { pilotFor, reconcile, type LegacyReader } from '../billing/reconcile'
 import { keyMode, type CheckoutEnv } from '../checkout'
 import { json, type Route, type RouteContext } from './context'
 
@@ -131,8 +132,54 @@ export function billingRoute(portal: (ctx: RouteContext) => PortalPort | null) {
   return route
 }
 
-// index.ts joins this. The portal reads Stripe from the env.
-export const handleBilling: Route = (request, ctx) =>
+function legacyReader(env: CheckoutEnv, live: boolean): LegacyReader | null {
+  if (keyMode(env.STRIPE_SECRET_KEY) !== live) return null
+  const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
+    httpClient: Stripe.createFetchHttpClient(),
+    maxNetworkRetries: 0,
+    timeout: 10000,
+  })
+  return {
+    session: (id) => stripe.checkout.sessions.retrieve(id),
+    subscription: (id) =>
+      stripe.subscriptions.retrieve(id, { expand: ['latest_invoice'] }),
+  }
+}
+
+export function shadowRoute(reader = legacyReader): Route {
+  return async (request, ctx) => {
+    const match = /^\/api\/accounts\/([^/]+)\/billing\/reconciliation$/.exec(
+      ctx.url.pathname
+    )
+    if (!match) return null
+    if (!ctx.dir || !ACCOUNT_ID.test(match[1]))
+      throw new HttpError(404, 'not found')
+    await authorize(ctx.dir, ctx.identity, match[1], 'billing.manage')
+    const env = ctx.checkout
+    const pilot = pilotFor(match[1], env?.BILLING_SHADOW)
+    if (!env || !pilot) throw new HttpError(404, 'not found')
+    if (request.method !== 'GET')
+      return json({ error: 'method not allowed' }, 405)
+    const unavailable = () => json({ error: 'Billing unavailable' }, 503)
+    try {
+      const source = reader(env, pilot.live)
+      if (!ctx.data || !source) return unavailable()
+      return json(
+        await reconcile(
+          await ctx.data.forAccount(pilot.accountId),
+          pilot,
+          source
+        )
+      )
+    } catch {
+      return unavailable()
+    }
+  }
+}
+const shadow = shadowRoute()
+
+export const handleBilling: Route = async (request, ctx) =>
+  (await shadow(request, ctx)) ??
   billingRoute((c) => portalFrom((c.checkout ?? {}) as CheckoutEnv))(
     request,
     ctx

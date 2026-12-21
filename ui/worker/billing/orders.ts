@@ -1,0 +1,358 @@
+import Stripe from 'stripe'
+import { idOf, pilotFor, singlePrice } from './reconcile'
+
+// Trusted service boundary, revision 1 (dd722eae). Never deserialize a caller's
+// price, placement authority, customer or payment state from a return URL.
+type CreateRequest = {
+  version: 1
+  accountId: string
+  actorId: string
+  requestId: string
+  source: { kind: 'template' | 'import'; id: string; revision: string }
+  placement:
+    | { kind: 'new'; offerId: string }
+    | {
+        kind: 'existing'
+        host: { computerId: string; gatewayId: string; generation: number }
+      }
+}
+type Terms = {
+  priceId: string
+  amountMinor: number
+  currency: string
+  validUntil: number
+  recurringMinor: number
+  usageTerms: string
+}
+type Quote = CreateRequest &
+  Omit<Terms, 'priceId'> & { orderId: string; quoteRevision: string }
+type Payment = Quote & {
+  eventId: string
+  paymentState: 'verified'
+  recordedAt: number
+}
+type Snapshot = {
+  quote: Quote
+  priceId: string
+  customer: string
+  acceptedAt: number | null
+}
+
+// Access supplies durable, serializable transactions before integration.
+// A receipt, its invoice binding and the single Gateways entry commit together.
+// Retain the entry across delivery failures and consumer acknowledgements.
+type Transaction = {
+  get<T>(key: string): Promise<T | undefined>
+  put<T>(key: string, value: T): Promise<void>
+}
+type Services = {
+  transaction<T>(fn: (tx: Transaction) => Promise<T>): Promise<T>
+  // Resolve the current owner and exact authorised target on every invocation,
+  // including retries. The request comes from Gateways' persisted selection.
+  authorized(request: CreateRequest): Promise<boolean>
+  price(request: CreateRequest): Promise<Terms>
+  // Reload the invoice and resolve its payments, intent and latest charge.
+  // Return null for ambiguous, reversed or unsettled payments.
+  settledInvoice(invoiceId: string): Promise<Stripe.Invoice | null>
+  webhookSecret: string
+}
+
+function selection(request: CreateRequest) {
+  const { source, placement } = request
+  const target =
+    placement.kind === 'new'
+      ? [placement.offerId]
+      : [
+          placement.host.computerId,
+          placement.host.gatewayId,
+          String(placement.host.generation),
+        ]
+  if (
+    request.version !== 1 ||
+    !['template', 'import'].includes(source.kind) ||
+    !['new', 'existing'].includes(placement.kind) ||
+    (placement.kind === 'existing' &&
+      (!Number.isSafeInteger(placement.host.generation) ||
+        placement.host.generation < 1)) ||
+    ![
+      request.actorId,
+      request.requestId,
+      source.id,
+      source.revision,
+      ...target,
+    ].every((v) => typeof v === 'string' && v.trim().length > 0)
+  )
+    throw new Error('invalid')
+  return JSON.stringify([
+    source.kind,
+    source.id,
+    source.revision,
+    placement.kind,
+    ...target,
+  ])
+}
+
+// No live webhook registration or provider writes. Only an explicitly selected
+// sandbox organisation can use the adapter until Access allocates storage.
+export function sandboxBilling(
+  accountId: string,
+  setting: string | undefined,
+  services: Services
+) {
+  const pilot = pilotFor(accountId, setting)
+  if (!pilot || pilot.live || !services.webhookSecret)
+    throw new Error('unavailable')
+  const { customer } = pilot
+  const key = (...parts: string[]) => JSON.stringify(['billing-v1', ...parts])
+  const orderKey = (orderId: string) => key('order', accountId, orderId)
+  const verifiedKey = (orderId: string) => key('verified', accountId, orderId)
+  async function check(request: CreateRequest) {
+    if (
+      request.accountId !== accountId ||
+      !(await services.authorized(request))
+    )
+      throw new Error('denied')
+  }
+  async function load(orderId: string) {
+    const saved = await services.transaction((tx) =>
+      tx.get<Snapshot>(orderKey(orderId))
+    )
+    if (
+      !saved ||
+      saved.customer !== customer ||
+      saved.quote.accountId !== accountId ||
+      saved.quote.orderId !== orderId
+    )
+      throw new Error('not_found')
+    await check(saved.quote)
+    return saved
+  }
+
+  async function quote(request: CreateRequest): Promise<Quote> {
+    await check(request)
+    const input = selection(request)
+    const retry = key('quote', accountId, request.actorId, request.requestId)
+    const replay = (saved: Snapshot) => {
+      if (saved.customer !== customer || selection(saved.quote) !== input)
+        throw new Error('conflict')
+      if (saved.quote.validUntil <= Date.now()) throw new Error('expired')
+      return saved.quote
+    }
+    const existing = await services.transaction((tx) => tx.get<Snapshot>(retry))
+    if (existing) return replay(existing)
+    const {
+      priceId,
+      amountMinor,
+      currency,
+      validUntil,
+      recurringMinor,
+      usageTerms,
+    } = await services.price(request)
+    if (
+      !priceId ||
+      !usageTerms ||
+      !/^[A-Z]{3}$/.test(currency) ||
+      ![amountMinor, recurringMinor, validUntil].every(
+        (n) => Number.isSafeInteger(n) && n >= 0
+      )
+    )
+      throw new Error('invalid')
+    const { version, actorId, requestId, source, placement } = request
+    const offer: Quote = {
+      version,
+      accountId,
+      actorId,
+      requestId,
+      source,
+      placement,
+      orderId: crypto.randomUUID(),
+      quoteRevision: crypto.randomUUID(),
+      amountMinor,
+      currency,
+      validUntil,
+      recurringMinor,
+      usageTerms,
+    }
+    return services.transaction(async (tx) => {
+      const winner = await tx.get<Snapshot>(retry)
+      if (winner) return replay(winner)
+      if (validUntil <= Date.now()) throw new Error('expired')
+      const saved: Snapshot = {
+        quote: offer,
+        customer,
+        priceId,
+        acceptedAt: null,
+      }
+      await tx.put(retry, saved)
+      await tx.put(orderKey(offer.orderId), saved)
+      return offer
+    })
+  }
+
+  async function accept(orderId: string, actorId: string, revision: string) {
+    const { quote } = await load(orderId)
+    if (quote.actorId !== actorId) throw new Error('denied')
+    if (quote.quoteRevision !== revision) throw new Error('conflict')
+    return services.transaction(async (tx) => {
+      const saved = await tx.get<Snapshot>(orderKey(orderId))
+      if (
+        !saved ||
+        saved.quote.quoteRevision !== revision ||
+        saved.customer !== customer
+      )
+        throw new Error('conflict')
+      if (saved.acceptedAt === null) {
+        const now = Date.now()
+        if (now >= quote.validUntil) throw new Error('expired')
+        await tx.put(orderKey(orderId), { ...saved, acceptedAt: now })
+      }
+      return quote
+    })
+  }
+
+  async function verifyInvoice(
+    quote: Quote,
+    priceId: string,
+    invoiceId: string,
+    original?: Stripe.Invoice
+  ) {
+    // No zero-due entitlement producer yet. Never infer one from a paid URL.
+    if (quote.amountMinor === 0) throw new Error('unavailable')
+    const fresh = await services.settledInvoice(invoiceId)
+    if (!fresh) throw new Error('unavailable')
+    for (const invoice of original ? [original, fresh] : [fresh]) {
+      if (
+        invoice.id !== invoiceId ||
+        invoice.livemode !== false ||
+        invoice.status !== 'paid' ||
+        invoice.metadata?.account_id !== accountId ||
+        invoice.metadata.order_id !== quote.orderId ||
+        invoice.metadata.quote_revision !== quote.quoteRevision ||
+        idOf(invoice.customer) !== customer ||
+        invoice.currency !== quote.currency.toLowerCase() ||
+        invoice.amount_paid !== quote.amountMinor ||
+        invoice.amount_due !== quote.amountMinor ||
+        invoice.amount_remaining !== 0 ||
+        invoice.post_payment_credit_notes_amount !== 0 ||
+        (invoice.amount_paid_off_stripe !== undefined &&
+          invoice.amount_paid_off_stripe !== 0) ||
+        !singlePrice(invoice, priceId)
+      )
+        throw new Error('conflict')
+    }
+    // An invoice can be marked paid manually. Require one complete Stripe
+    // payment for this invoice, independent of the signed notification.
+    const payment = fresh.payments?.data[0]
+    const intent = payment?.payment.payment_intent
+    if (
+      fresh.payments?.has_more !== false ||
+      fresh.payments.data.length !== 1 ||
+      !payment ||
+      payment.status !== 'paid' ||
+      payment.livemode !== false ||
+      idOf(payment.invoice) !== invoiceId ||
+      payment.amount_paid !== quote.amountMinor ||
+      payment.currency !== fresh.currency ||
+      payment.payment.type !== 'payment_intent' ||
+      !intent ||
+      typeof intent === 'string' ||
+      !intent.id ||
+      intent.livemode !== false ||
+      intent.status !== 'succeeded' ||
+      intent.amount_received !== quote.amountMinor ||
+      intent.currency !== fresh.currency ||
+      idOf(intent.customer) !== customer
+    )
+      throw new Error('conflict')
+    const charge = intent.latest_charge
+    if (
+      !charge ||
+      typeof charge === 'string' ||
+      charge.livemode !== false ||
+      idOf(charge.payment_intent) !== intent.id ||
+      idOf(charge.customer) !== customer ||
+      charge.status !== 'succeeded' ||
+      charge.currency !== fresh.currency ||
+      charge.amount_captured !== quote.amountMinor ||
+      charge.amount_refunded !== 0 ||
+      charge.disputed !== false
+    )
+      throw new Error('conflict')
+  }
+
+  async function receive(payload: string, signature: string) {
+    let event: Stripe.Event
+    try {
+      event = await Stripe.webhooks.constructEventAsync(
+        payload,
+        signature,
+        services.webhookSecret,
+        300,
+        Stripe.createSubtleCryptoProvider()
+      )
+    } catch {
+      throw new Error('invalid')
+    }
+    if (
+      event.type !== 'invoice.paid' ||
+      event.livemode !== false ||
+      event.account ||
+      !event.id
+    )
+      throw new Error('invalid')
+    const original = event.data.object
+    if (
+      original.livemode !== false ||
+      !original.id ||
+      original.metadata?.account_id !== accountId ||
+      !original.metadata.order_id
+    )
+      throw new Error('invalid')
+    const orderId = original.metadata.order_id
+    const { quote, priceId, acceptedAt } = await load(orderId)
+    if (acceptedAt === null || acceptedAt >= quote.validUntil)
+      throw new Error('conflict')
+    await verifyInvoice(quote, priceId, original.id, original)
+    const payment: Payment = {
+      ...quote,
+      eventId: event.id,
+      paymentState: 'verified',
+      recordedAt: Date.now(),
+    }
+    const invoiceId = original.id
+    await check(quote)
+    return services.transaction(async (tx) => {
+      const receipt = key('event', event.id)
+      const invoice = key('invoice', invoiceId)
+      const order = verifiedKey(orderId)
+      const binding = key(accountId, orderId, invoiceId)
+      const prior = await tx.get<string>(receipt)
+      const owner = await tx.get<string>(invoice)
+      const existing = await tx.get<{ invoiceId: string }>(order)
+      if (
+        (prior && prior !== binding) ||
+        (owner && owner !== binding) ||
+        (existing && existing.invoiceId !== invoiceId)
+      )
+        throw new Error('conflict')
+      if (!prior) await tx.put(receipt, binding)
+      if (existing) return null
+      await tx.put(invoice, binding)
+      await tx.put(order, { invoiceId, payment })
+      return payment
+    })
+  }
+
+  // Gateways may recover a lost notification by order ID. The consumer
+  // keys its durable job on (accountId,orderId), never the event ID.
+  async function verified(orderId: string) {
+    const { quote, priceId } = await load(orderId)
+    const entry = await services.transaction((tx) =>
+      tx.get<{ invoiceId: string; payment: Payment }>(verifiedKey(orderId))
+    )
+    if (!entry) return null
+    await verifyInvoice(quote, priceId, entry.invoiceId)
+    return entry.payment
+  }
+  return { quote, accept, receive, verified }
+}

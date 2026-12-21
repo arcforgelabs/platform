@@ -32516,6 +32516,83 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
   }
 }, "handleBackups");
 
+// worker/billing/reconcile.ts
+function pilotFor(accountId, setting) {
+  const match = /^(test|live):(c[0-9a-hjkmnp-tv-z]{5}):(cus_[A-Za-z0-9]+)$/.exec(
+    setting ?? ""
+  );
+  if (!match || match[2] !== accountId) return null;
+  return { accountId, customer: match[3], live: match[1] === "live" };
+}
+__name(pilotFor, "pilotFor");
+function idOf(value) {
+  return typeof value === "string" ? value : value?.id;
+}
+__name(idOf, "idOf");
+function singlePrice(invoice, price) {
+  const line = invoice.lines.data[0];
+  if (invoice.lines.has_more || invoice.lines.data.length !== 1 || line.livemode !== invoice.livemode || line.currency !== invoice.currency || line.quantity !== 1 || idOf(line.pricing?.price_details?.price) !== price)
+    return null;
+  return line;
+}
+__name(singlePrice, "singlePrice");
+async function reconcile(db, pilot, reader) {
+  const { accountId, customer, live } = pilot;
+  const { results } = await db.prepare(
+    "SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? ORDER BY id LIMIT 21"
+  ).bind(accountId).all();
+  const hold = /* @__PURE__ */ __name((reason2) => ({ state: "review", reason: reason2 }), "hold");
+  if (!results.length) return hold("no_orders");
+  if (results.length > 20) return hold("inventory_limit");
+  const invoices = /* @__PURE__ */ new Set();
+  const periods = [];
+  let paidMinor = 0;
+  let creditMinor = 0;
+  let currency;
+  for (const order of results) {
+    if (!order.paid_at || !order.session_id || order.request_livemode !== null && order.request_livemode !== Number(live))
+      return hold("uncertain_order");
+    const session = await reader.session(order.session_id);
+    const subId = idOf(session.subscription);
+    if (!subId || session.id !== order.session_id || session.livemode !== live || session.mode !== "subscription" || session.status !== "complete" || session.metadata?.order_id !== order.id || idOf(session.customer) !== customer)
+      return hold("ownership");
+    const sub = await reader.subscription(subId);
+    const item = sub.items.data[0];
+    if (sub.id !== subId || sub.livemode !== live || idOf(sub.customer) !== customer || sub.metadata.order_id !== order.id || sub.status !== "active" || sub.cancel_at_period_end || sub.cancel_at || sub.schedule || sub.pause_collection || sub.pending_update || sub.items.has_more || sub.items.data.length !== 1 || item.price.id !== order.price_id || item.quantity !== 1)
+      return hold("subscription");
+    const invoice = sub.latest_invoice;
+    if (!invoice || typeof invoice === "string" || !invoice.id || invoices.has(invoice.id) || invoice.livemode !== live || idOf(invoice.customer) !== customer || idOf(invoice.parent?.subscription_details?.subscription) !== subId || invoice.status !== "paid" || invoice.amount_remaining !== 0 || invoice.amount_due !== invoice.amount_paid || invoice.ending_balance === null || !Number.isSafeInteger(invoice.starting_balance) || !Number.isSafeInteger(invoice.ending_balance) || invoice.starting_balance > invoice.ending_balance || invoice.ending_balance > 0 || !Number.isSafeInteger(invoice.total) || invoice.total + invoice.starting_balance - invoice.ending_balance !== invoice.amount_paid || invoice.post_payment_credit_notes_amount !== 0 || !Number.isSafeInteger(invoice.amount_paid) || invoice.amount_paid < 0 || !/^[a-z]{3}$/.test(invoice.currency) || currency && currency !== invoice.currency)
+      return hold("invoice");
+    const line = singlePrice(invoice, order.price_id);
+    const details = line?.parent?.subscription_item_details;
+    if (!line || !details || details.proration || details.subscription !== subId || details.subscription_item !== item.id || line.period.start >= line.period.end || !Number.isSafeInteger(line.period.start * 1e3) || !Number.isSafeInteger(line.period.end * 1e3))
+      return hold("coverage");
+    invoices.add(invoice.id);
+    currency = invoice.currency;
+    paidMinor += invoice.amount_paid;
+    const applied = invoice.ending_balance - invoice.starting_balance;
+    creditMinor += applied;
+    if (!Number.isSafeInteger(paidMinor) || !Number.isSafeInteger(creditMinor))
+      return hold("amount");
+    periods.push({
+      orderId: order.id,
+      from: line.period.start * 1e3,
+      paidThrough: line.period.end * 1e3,
+      paidMinor: invoice.amount_paid,
+      creditAppliedMinor: applied
+    });
+  }
+  return {
+    state: "observed",
+    accountId,
+    currency: currency.toUpperCase(),
+    latestInvoicesPaidMinor: paidMinor,
+    latestInvoicesCreditAppliedMinor: creditMinor,
+    periods
+  };
+}
+__name(reconcile, "reconcile");
+
 // worker/routes/billing.ts
 var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var CONFIGURATION = /^bpc_[A-Za-z0-9]{1,64}$/;
@@ -32601,7 +32678,52 @@ function billingRoute(portal) {
   return route3;
 }
 __name(billingRoute, "billingRoute");
-var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) => portalFrom(c.checkout ?? {}))(
+function legacyReader(env, live) {
+  if (keyMode(env.STRIPE_SECRET_KEY) !== live) return null;
+  const stripe = new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
+    httpClient: stripe_esm_worker_default.createFetchHttpClient(),
+    maxNetworkRetries: 0,
+    timeout: 1e4
+  });
+  return {
+    session: /* @__PURE__ */ __name((id2) => stripe.checkout.sessions.retrieve(id2), "session"),
+    subscription: /* @__PURE__ */ __name((id2) => stripe.subscriptions.retrieve(id2, { expand: ["latest_invoice"] }), "subscription")
+  };
+}
+__name(legacyReader, "legacyReader");
+function shadowRoute(reader = legacyReader) {
+  return async (request, ctx) => {
+    const match = /^\/api\/accounts\/([^/]+)\/billing\/reconciliation$/.exec(
+      ctx.url.pathname
+    );
+    if (!match) return null;
+    if (!ctx.dir || !ACCOUNT_ID5.test(match[1]))
+      throw new HttpError(404, "not found");
+    await authorize(ctx.dir, ctx.identity, match[1], "billing.manage");
+    const env = ctx.checkout;
+    const pilot = pilotFor(match[1], env?.BILLING_SHADOW);
+    if (!env || !pilot) throw new HttpError(404, "not found");
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const unavailable2 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
+    try {
+      const source = reader(env, pilot.live);
+      if (!ctx.data || !source) return unavailable2();
+      return json(
+        await reconcile(
+          await ctx.data.forAccount(pilot.accountId),
+          pilot,
+          source
+        )
+      );
+    } catch {
+      return unavailable2();
+    }
+  };
+}
+__name(shadowRoute, "shadowRoute");
+var shadow = shadowRoute();
+var handleBilling = /* @__PURE__ */ __name(async (request, ctx) => await shadow(request, ctx) ?? billingRoute((c) => portalFrom(c.checkout ?? {}))(
   request,
   ctx
 ), "handleBilling");
@@ -35537,12 +35659,15 @@ async function computerDays(db, account2, range2, now) {
 }
 __name(computerDays, "computerDays");
 var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/spend$/.exec(
+  const m = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/(spend|billing\/usage)$/.exec(
     ctx.url.pathname
   );
   if (!m) return null;
   if (!ctx.dir) throw new HttpError(404, "not found");
   await authorize(ctx.dir, ctx.identity, m[1], "billing.manage");
+  const usage = m[2] === "billing/usage";
+  if (usage && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
+    throw new HttpError(404, "not found");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
   if (!ctx.data) return json({ error: "Usage unavailable" }, 503);
@@ -35557,9 +35682,28 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
       return json({ error: "Invalid cursor" }, 400);
     now = cursor - 1;
   }
-  return json(
-    await computerDays(await ctx.data.forAccount(m[1]), m[1], range2, now)
+  const page = await computerDays(
+    await ctx.data.forAccount(m[1]),
+    m[1],
+    range2,
+    now
   );
+  if (!usage) return json(page);
+  return json({
+    version: 1,
+    accountId: m[1],
+    currency: page.currency,
+    timeZone: "UTC",
+    through: now,
+    nextCursor: page.more ? page.days[0].date : null,
+    days: page.days.map(({ date, computerCents, pending }) => ({
+      date,
+      computersMinor: computerCents,
+      tokensMinor: null,
+      backupsMinor: null,
+      pending
+    }))
+  });
 }, "handleSpend");
 
 // worker/routes/staff-accounts.ts
