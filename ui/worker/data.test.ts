@@ -13,6 +13,7 @@ const allowed = new Set(['data.ts', 'db.ts'])
 // read only rows the code already narrowed (claimAdoptedOrders by the
 // person's own id, withAppearances by the person's own boxes).
 const systemCallers = new Set([
+  'billing/credit-sandbox.ts', // Private operator and signed sandbox webhook only.
   'cancel-feedback.ts',
   'checkout.ts',
   'connector-api.ts',
