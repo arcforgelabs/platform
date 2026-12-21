@@ -1916,6 +1916,36 @@ class Console2399(unittest.TestCase):
         with self.assertRaises(ra.Refused):
             ra.console_2399_plan(self.plan)
 
+    def test_private_refusal_labels(self):
+        shell = (FILES / "platform-tofu").read_text()
+        compare = shell[shell.index("console_2399_compare() {"):shell.index("\napply() {")]
+        def check(raw, label=None, root=FILES):
+            result = subprocess.run(["bash", "-c", compare + '\nTOOLS="$1"; console_2399_compare', "bash",
+                                     str(root.parent)], input=raw, text=True, capture_output=True)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.returncode, int(label is not None))
+            self.assertEqual(result.stderr, "" if label is None else
+                             f"private Console comparison refused [{label}]; reconcile before apply\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shelf = Path(tmp) / "sbin"
+            shelf.mkdir()
+            check("private", "loader", shelf)
+            (shelf / "platform-reviewed-apply").symlink_to((FILES / "platform-reviewed-apply").resolve())
+            check("private", "input", shelf)
+            check(json.dumps(self.plan), None, shelf)
+            for label, change in (
+                ("prior-ui", lambda b: b["before"]["assets"].update(asset_manifest_sha256="private")),
+                ("prior-worker", lambda b: b["before"].update(content_sha256="private")),
+                ("desired-worker", lambda b: b["after"].update(content_sha256="private")),
+                ("binding-change", lambda b: b["after"]["bindings"][-1].update(text="private")),
+                ("worker-unknown", lambda b: b.update(after_unknown={"private": True})),
+                ("structure", lambda b: b.pop("actions")),
+            ):
+                bad = copy.deepcopy(self.plan)
+                change(bad["resource_changes"][1]["change"])
+                check(json.dumps(bad), label, shelf)
+
     def test_fixed_selector_outside_tool_shelf(self):
         role = FILES.parent
         fixed = "/usr/local/libexec/platform-runner/platform-operator-command"

@@ -3100,11 +3100,46 @@ PYTHON
 console_2399_compare() {
   python3 -I -c '
 import runpy, sys
+stage = "loader"
 try:
     rules = runpy.run_path(sys.argv[1])
-    rules["console_2399_plan"](rules["console_listing_json"](sys.stdin.read()))
-except Exception:
-    sys.exit("private Console comparison refused; reconcile before apply")
+    stage = "input"
+    plan = rules["console_listing_json"](sys.stdin.read())
+    stage = "structure"
+    rules["console_2399_plan"](plan)
+except Exception as exc:
+    # Only constant labels leave the private comparison. Never render a plan,
+    # exception, dynamic field name, address or traceback.
+    if stage == "structure" and type(exc) is rules["Refused"] and len(exc.args) == 1:
+        reason = exc.args[0]
+        if type(reason) is str:
+            if reason.startswith("listing "):
+                stage = "listing"
+            stage = {
+                "listing plan check did not pass": "checks",
+                "unexpected drift or outputs": "drift",
+                "unknown outputs": "outputs",
+                "unexpected listing scope": "retirement",
+                "unexpected listing encoding": "encoding",
+                "listing changes beyond retirement": "records",
+                "expected Worker update": "worker-action",
+                "Console artifact plan lacks complete Worker values": "worker-values",
+                "Console artifact plan lacks Worker unknown values": "worker-schema",
+                "Console artifact plan hides configured Worker metadata": "worker-metadata",
+                "Console artifact plan changes Worker field set": "worker-fields",
+                "Console artifact plan changes Worker configuration": "worker-config",
+                "Console artifact plan has unknown Worker configuration": "worker-unknown",
+                "Console artifact Worker hash differs from reviewed release": "desired-worker",
+                "Console artifact plan changes bindings": "binding-change",
+                "prior Console Worker identity mismatch": "prior-worker",
+                "prior Console UI identity mismatch": "prior-ui",
+                "Console UI or Worker artifact identity mismatch": "desired-artifacts",
+                "unexpected additional effect": "extra-effect",
+                "orders identity mismatch": "orders",
+                "missing Worker or orders database": "resources",
+                "incompatible Worker bindings": "bindings",
+            }.get(reason, stage)
+    sys.exit("private Console comparison refused [" + stage + "]; reconcile before apply")
 ' "$TOOLS/sbin/platform-reviewed-apply"
 }
 
