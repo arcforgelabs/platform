@@ -4,6 +4,7 @@
 import type { Identity } from '../access'
 import { allowed, blockedPath, HttpError, type Role } from '../authz'
 import type { ConsoleData } from '../db'
+import { visibleHosts } from '../gateways/inventory'
 import type { AccountsDirectory, BoxLevel } from '../keycloak'
 
 type Level = 'none' | 'guest' | 'viewer' | 'operator' | 'admin'
@@ -240,6 +241,13 @@ function unchanged(current: Access, previous: Access, capability: string) {
   )
 }
 
+type Inventory = Parameters<typeof visibleHosts>[0]['inventory']
+type AgentTarget = Host & {
+  scope: 'agent'
+  agentId: string
+  upstreamAgentId: string
+}
+
 export function accessShadow(source: Source) {
   async function visible(identity: Identity, accountId: string) {
     const rows = await compare(source, identity, accountId)
@@ -269,6 +277,64 @@ export function accessShadow(source: Source) {
         }
       )
       return current.some((a) => unchanged(a, previous, capability))
+    },
+
+    // Current server discovery only. Read once per check and repeat at
+    // execution. Never combine a stable agent ID and a sibling's upstream ID.
+    async agent(
+      identity: Identity,
+      accountId: string,
+      target: AgentTarget,
+      capability: 'discover' | 'agent.open' | 'agent.edit' | 'telemetry',
+      inventory: (account: string, computer: string) => Promise<Inventory>,
+      expectedRevision?: string
+    ) {
+      const { computerId, gatewayId, generation, agentId, upstreamAgentId } =
+        target
+      if (
+        target.scope !== 'agent' ||
+        !['discover', 'agent.open', 'agent.edit', 'telemetry'].includes(
+          capability
+        )
+      )
+        hidden()
+      const grants = await visible(identity, accountId)
+      const grant = grants.find((g) => g.computerId === computerId)
+      if (
+        !grant ||
+        grant.gatewayId !== gatewayId ||
+        grant.generation !== generation ||
+        !grant.capabilities.includes(capability) ||
+        (expectedRevision !== undefined &&
+          expectedRevision !== grant.grantRevision)
+      )
+        hidden()
+      const rows = (await inventory(accountId, computerId)).filter(
+        (row) =>
+          row.accountId === accountId && row.computer.computerId === computerId
+      )
+      if (rows.length !== 1) hidden()
+      const host = visibleHosts({
+        enabled: true,
+        accountId,
+        actorId: identity.uid,
+        grants,
+        inventory: rows,
+        now: Date.now(),
+      }).get(computerId)
+      const agent = host?.agents.find(
+        (a) => a.agentId === agentId && a.upstreamAgentId === upstreamAgentId
+      )
+      if (!agent) hidden()
+      const fresh = (await visible(identity, accountId)).find(
+        (g) => g.computerId === computerId
+      )
+      if (!fresh || !unchanged(fresh, grant, capability)) hidden()
+      return {
+        access: fresh,
+        target: { scope: 'agent' as const, ...agent },
+        inventoryRevision: rows[0].inventoryRevision,
+      }
     },
 
     // First scoped read (#1909). Keep SQL and the account handle inside the
