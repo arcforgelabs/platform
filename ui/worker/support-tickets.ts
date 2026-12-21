@@ -261,9 +261,8 @@ export async function createTicket(
   await db.batch([
     db
       .prepare(
-        input.receipt
-          ? `INSERT INTO support_tickets (${INSERT_COLUMNS}, creation_key, creation_digest) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`
-          : `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+        `INSERT INTO support_tickets (${INSERT_COLUMNS}${input.receipt ? ', creation_key, creation_digest' : ''})
+         VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?${input.receipt ? ', ?, ?' : ''})`
       )
       .bind(
         id,
