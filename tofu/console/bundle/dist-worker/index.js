@@ -26995,6 +26995,7 @@ var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var reject = /* @__PURE__ */ __name((status2, message2) => {
   throw new Rejection(status2, message2);
 }, "reject");
+var faceValueSku = "credits-face-50";
 function packs(env) {
   let rows2;
   try {
@@ -27192,8 +27193,11 @@ async function createTopUp(env, input2) {
   if (!pack) reject(400, "Select an available credit pack");
   if (live && stripeTax(env) && !await australiaRegistered(stripe))
     reject(503, "Credits are not configured");
+  const face = pack.sku === faceValueSku;
+  if (face && (live !== false || !stripeTax(env) || pack.price_cents !== 5e3 || pack.commit_cents !== 5e3))
+    reject(503, "Credit price unavailable");
   const price = await stripe.prices.retrieve(pack.price_id);
-  if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
+  if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents || face && (price.id !== pack.price_id || price.tax_behavior !== "exclusive"))
     reject(503, "Credit price unavailable");
   const id3 = crypto.randomUUID();
   await db.prepare(
@@ -27208,7 +27212,7 @@ async function createTopUp(env, input2) {
     pack.commit_cents,
     Date.now()
   ).run();
-  const tax = checkoutTax(env, "inclusive");
+  const tax = checkoutTax(env, face ? "exclusive" : "inclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
@@ -27245,8 +27249,12 @@ async function creditEvent(env, event2) {
     "INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
   ).bind(event2.id, topupId, event2.type, Date.now()).run();
   if (row.commit_id) return;
-  const live = await stripe.checkout.sessions.retrieve(row.session_id);
-  if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || live.amount_total !== row.price_cents)
+  const face = row.sku === faceValueSku;
+  const live = await stripe.checkout.sessions.retrieve(
+    row.session_id,
+    face ? { expand: ["line_items"] } : {}
+  );
+  if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || !face && live.amount_total !== row.price_cents)
     reject(502, "Provider top-up mismatch");
   if (live.payment_status !== "paid") {
     if (event2.type === "checkout.session.async_payment_failed")
@@ -27256,7 +27264,13 @@ async function creditEvent(env, event2) {
     return;
   }
   const paidAt = row.paid_at ?? Date.now();
-  const commit = stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
+  if (face) {
+    const line = live.line_items?.data[0];
+    const tax = live.total_details?.amount_tax;
+    if (mode !== false || !stripeTax(env) || row.commit_cents !== 5e3 || row.price_cents !== 5e3 || live.id !== row.session_id || live.client_reference_id !== row.id || live.metadata?.account_id !== row.account_id || live.status !== "complete" || live.automatic_tax?.enabled !== true || live.automatic_tax.status !== "complete" || live.line_items?.has_more !== false || live.line_items.data.length !== 1 || line?.price?.id !== row.price_id || line.price.tax_behavior !== "exclusive" || line.quantity !== 1 || line.amount_subtotal !== row.price_cents || live.amount_subtotal !== row.price_cents || live.total_details?.amount_discount !== 0 || live.total_details.amount_shipping !== 0 || tax == null || !Number.isSafeInteger(tax) || tax < 0 || live.amount_total !== row.price_cents + tax || line.amount_total !== live.amount_total)
+      reject(502, "Provider top-up mismatch");
+  }
+  const commit = face ? row.commit_cents : stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
   if (!Number.isInteger(commit) || commit <= 0 || commit > row.price_cents)
     reject(502, "Provider top-up mismatch");
   await db.prepare(
