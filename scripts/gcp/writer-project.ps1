@@ -4,7 +4,11 @@ param([Parameter(Mandatory)][string]$GoogleCli, [switch]$Create)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $project = 'arcforge-runner-2059'
-$owner = 'identity@arcforge.au'
+# Use the existing reviewed Staff owner without copying the address.
+$owners = @(Get-Content -LiteralPath "$PSScriptRoot/staff-keycloak-project" | Where-Object { $_ -cmatch '^OWNER=' })
+if ($owners.Count -ne 1 -or $owners[0] -cnotmatch '^OWNER="(identity@[^"\s]+)"$') { throw 'Check Staff owner' }
+$owner = $Matches[1]
+if ($owner.Split('@').Count -ne 2 -or $owner.Split('@')[1] -cne 'arcforge.au') { throw 'Check Staff domain' }
 $org = '162490701549'
 $lanes = 'requester','verifier','publisher','cleanup','inspector'
 $region = 'australia-southeast1'
@@ -63,7 +67,7 @@ Write-Host 'No runtime, network, recovery access, organization role changes or p
 if (!$Create) { return }
 if ((Read-Host 'Type the project name to create this exact set') -cne $project) { throw 'Stopped before creation' }
 Write-Host 'Creating empty project'
-$null = Invoke-CloudCommand projects create $project "--organization=$org" '--name=Arc Forge Writer' '--labels=env=prod,role=writer,owner=platform'
+$null = Invoke-CloudCommand projects create $project --no-enable-cloud-apis "--organization=$org" '--name=Arc Forge Writer' '--labels=env=prod,role=writer,owner=platform'
 $record = Invoke-CloudCommand projects describe $project
 if ($record.projectId -cne $project -or $record.parent.type -cne 'organization' -or
     $record.parent.id -ne $org -or $record.lifecycleState -cne 'ACTIVE') { throw 'Unexpected project' }
