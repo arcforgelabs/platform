@@ -1712,7 +1712,7 @@ class IntegrationTests(unittest.TestCase):
                             patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
                         self.assertEqual(forced.main(), expected)
                         self.assertEqual(run.call_count, int(expected == 0))
-        bad = ["customer-model-login c0test " + sha, "customer-apply prod-arc-haven-02 " + sha, "customer-apply c0test main",
+        bad = ["tofu-plan-writer-restore " + sha, "customer-model-login c0test " + sha, "customer-apply prod-arc-haven-02 " + sha, "customer-apply c0test main",
                "customer-apply c0test " + sha + " --tags=all", "customer-apply ../c0test " + sha, "customer-destroy c0test " + sha,
                "staff-keycloak-fetch-sealed " + sha, "staff-keycloak-apply main",
                "openbao-playbook " + sha, "openbao-raft-playbook " + sha, "openbao-init " + sha, "openbao-staff " + sha,
@@ -1743,7 +1743,10 @@ class IntegrationTests(unittest.TestCase):
         # A job that changes a live key is never a no-stop row.
         self.assertEqual(lanes["order-setup.console-key-scopes"]["lane"], "yubikey")
         plan = load("reviewed_plan", ROOT / "ansible/roles/gateway-runner/files/platform-reviewed-plan")
-        dedicated = ("bootstrap", "keycloak-rehearsal")
+        # #2059 admits only the attended state setup, never a normal plan.
+        self.assertEqual(lanes["order-setup.writer-restore-state-bucket"]["lane"], "yubikey")
+        self.assertTrue((ROOT / "tofu/writer-restore").is_dir())
+        dedicated = ("bootstrap", "keycloak-rehearsal", "writer-restore")
         stacks = sorted("tofu/" + d.name for d in (ROOT / "tofu").iterdir() if d.is_dir() and d.name not in ("modules", *dedicated))
         self.assertEqual(sorted(plan.STACKS), stacks)
         for stack in dedicated:
