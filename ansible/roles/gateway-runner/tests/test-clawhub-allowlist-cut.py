@@ -38,6 +38,89 @@ def plan():
     ))])
 
 
+class FleetSnapshot(unittest.TestCase):
+    def setUp(self):
+        code = FUNCTIONS.split("fleet_snapshot() {", 1)[1].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        self.owner = m = {"__name__": "fixture"}
+        exec(code, m)
+        panels = [dict(id=i + 1) for i in range(9)]
+        panels[-1]["targets"] = [dict(refId="A", expr="retained" + m["TERM"])]
+        self.live = dict(uid=m["UID"], panels=panels, version=1, schemaVersion=42, links=[])
+        m["BASE"] = m["digest"](self.live)
+        m["PANELS"] = m["digest"](panels)
+        m["ACCESS"] = m["digest"]([[["Admin", "", "Admin", False, False]]] * 2)
+        self.live["id"] = 123
+        self.expected = copy.deepcopy(self.live)
+        self.expected["panels"][-1]["targets"][0]["expr"] = "retained"
+        self.shared = False
+        self.permission = "Admin"
+        self.writes = []
+
+        def request(path, body=None):
+            if path.startswith("/api/access-control/"):
+                return [dict(permission=self.permission, builtInRole="Admin")]
+            if "public-dashboards" in path:
+                return dict(totalCount=int(self.shared), publicDashboards=[dict(dashboardUid=m["UID"])] if self.shared else [])
+            if body is None:
+                self.assertEqual(path, m["PATH"])
+                return dict(dashboard=self.live, meta=dict(folderUid=m["FOLDER"], version=self.live["version"], provisioned=False))
+            self.writes.append(body)
+            self.assertEqual(path, "/api/dashboards/db")
+            self.assertEqual(json.loads(body), dict(dashboard=self.expected, folderUid=m["FOLDER"], overwrite=False))
+            self.live = dict(self.expected, version=2)
+            return dict(id=123, uid=m["UID"], version=2, status="success")
+
+        m["request"] = request
+        def resource(d):
+            return dict(config_json=json.dumps(m["normalized"](d)), folder=m["FOLDER"],
+                        overwrite=False, dashboard_id=123, uid=m["UID"], version=1)
+        self.change = dict(actions=["update"], before=resource(self.live), after=resource(self.expected))
+        self.row = dict(mode="managed", address="grafana_dashboard.fleet", change=self.change,
+                        provider_name="registry.opentofu.org/grafana/grafana")
+        self.plan = dict(resource_changes=[self.row])
+        self.proof = [m["digest"]([self.plan, [[dict(permission="Admin", builtInRole="Admin")]] * 2,
+                                   self.live, dict(dashboard=self.expected, folderUid=m["FOLDER"], overwrite=False)])]
+
+    def test_snapshot_and_state(self):
+        self.owner["run"](self.plan, self.proof)
+        self.assertRaises(ValueError, self.owner["run"], self.plan, self.proof)
+        self.assertEqual(len(self.writes), 1)
+        drift = copy.deepcopy(self.row)
+        drift["change"]["after"]["version"] = 2
+        refresh = dict(resource_drift=[drift])
+        self.owner["reconcile"](self.plan, refresh)
+        for extra in (dict(resource_changes=[self.row]), dict(resource_drift=[drift, drift]),
+                      dict(errored=True), dict(complete=False), dict(applyable=False)):
+            self.assertRaises(ValueError, self.owner["reconcile"], self.plan, dict(refresh, **extra))
+        drift["change"]["after"]["version"] = 3
+        self.assertRaises(ValueError, self.owner["reconcile"], self.plan, refresh)
+
+    def test_snapshot_refusals(self):
+        run = self.owner["run"]
+        self.assertRaises(ValueError, run, self.plan, ["wrong"])
+        for extra in (dict(resource_changes=[self.row, self.row]), dict(resource_drift=[self.row]),
+                      dict(complete=False), dict(output_changes={"other": dict(actions=["update"])})):
+            self.assertRaises(ValueError, run, dict(self.plan, **extra), [])
+        for key, value in (("overwrite", True), ("config_json", "{}"), ("dashboard_id", 111)):
+            changed = copy.deepcopy(self.plan)
+            changed["resource_changes"][0]["change"]["after"][key] = value
+            self.assertRaises(ValueError, run, changed, [])
+        self.shared = True
+        self.assertRaises(ValueError, run, self.plan, [])
+        self.shared = False
+        self.permission = "Edit"
+        self.assertRaises(ValueError, run, self.plan, [])
+        self.permission = "Admin"
+        for key, value in (("schemaVersion", 39), ("version", 2), ("links", ["other"])):
+            old = self.live[key]
+            self.live[key] = value
+            self.assertRaises(ValueError, run, self.plan, [])
+            self.live[key] = old
+        self.live["panels"][0]["id"] = 99
+        self.assertRaises(ValueError, run, self.plan, [])
+        self.assertFalse(self.writes)
+
+
 class TargetedCuts(unittest.TestCase):
     def run_apply(self, data, *args, answer="yes\n", replanned=None, hosts=None):
         with tempfile.TemporaryDirectory() as folder:
@@ -81,6 +164,12 @@ tofu() {
 workspace=''
 ''' + FUNCTIONS + '\napply "$@"\n', "test", *args,
             ], cwd=root, input=answer, text=True, capture_output=True, check=False)
+
+    def test_ordinary_apply_cannot_update_fleet(self):
+        row = dict(address="grafana_dashboard.fleet", change=dict(actions=["update"]))
+        result = self.run_apply(dict(resource_changes=[row]), "tofu/grafana", SHA)
+        self.assertIn("ordinary Grafana plan refused", result.stderr)
+        self.assertNotIn("tofu apply", result.stdout)
 
     def test_staff_runner_isolated_from_other_client_rollouts(self):
         args = ("tofu/staff-keycloak", SHA, "--runner-approval-only")

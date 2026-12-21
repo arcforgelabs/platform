@@ -2522,6 +2522,185 @@ print("Verified one new Alloy push token for the rehearsal. No other changes.")
 PY
 }
 
+fleet_snapshot() {
+  # The provider forces overwrite on update. Never apply this plan through it.
+  python3 -I /dev/fd/3 "$@" 3<<'PY'
+import copy
+import hashlib
+import http.client
+import json
+import os
+import re
+import sys
+
+UID = "managed-box-health"
+FOLDER = "arcforge-box"
+PATH = "/api/dashboards/uid/" + UID
+BASE = "f1f9c5836f4f8015f5bc62d5836a2ffce8f77a6a0b330f73b4a69fc25b87beff"
+PANELS = "58b17435f7408c62ac8daaf57fa02fbdaf55b5e271d914a3e14a0ad8cee63570"
+TERM = ' or label_replace(vector(1), "box", "c235hc", "", "^$")'
+
+
+def require(ok):
+    if not ok:
+        raise ValueError()
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs))
+    return obj
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, allow_nan=False).encode()
+
+
+def digest(value):
+    return hashlib.sha256(encode(value)).hexdigest()
+
+
+def decode(raw):
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def request(path, body=None):
+    token = os.environ["GRAFANA_AUTH"]
+    require(re.fullmatch(r"[A-Za-z0-9_=-]{20,512}", token))
+    conn = http.client.HTTPSConnection("arcforgelabs.grafana.net", timeout=20)
+    try:
+        conn.request("GET" if body is None else "POST", path, body=body,
+                     headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        reply = conn.getresponse()
+        require(reply.status == 200)
+        raw = reply.read(4194305)
+        require(len(raw) <= 4194304)
+        return decode(raw)
+    finally:
+        conn.close()
+
+
+def check_plan(plan):
+    require(not any(plan.get(k) for k in ("resource_drift", "deferred_changes", "errored")))
+    require(all(plan.get(k, True) is True for k in ("complete", "applyable")))
+    require(all(c["actions"] == ["no-op"] for c in plan.get("output_changes", {}).values()))
+    updates = []
+    for row in plan["resource_changes"]:
+        c = row["change"]
+        require("previous_address" not in row and "deposed" not in row
+                and "importing" not in c and "generated_config" not in c)
+        if c["actions"] == ["no-op"] or (row["mode"] == "data" and c["actions"] == ["read"]):
+            continue
+        require(row["mode"] == "managed" and row["address"] == "grafana_dashboard.fleet"
+                and row["provider_name"] == "registry.opentofu.org/grafana/grafana"
+                and c["actions"] == ["update"] and not c.get("after_unknown") and not c.get("replace_paths"))
+        updates.append(c)
+    change, = updates
+    old, new = (dict(change[k]) for k in ("before", "after"))
+    configs = [decode(v.pop("config_json")) for v in (old, new)]
+    require(encode(old) == encode(new) and old["folder"] == FOLDER and old["overwrite"] is False
+            and old["uid"] == UID and encode(old["version"]) == b"1"
+            and type(old["dashboard_id"]) is int and old["dashboard_id"] > 0)
+    return old["dashboard_id"], configs
+
+
+def normalized(d):
+    # Compare the provider projection independently. Never source the POST from it.
+    projected = copy.deepcopy(d)
+    del projected["version"], projected["id"]
+    for panel in projected["panels"]:
+        del panel["id"]
+    return projected
+
+
+# Pin the reviewed Grafana organization roles and service accounts without logging them.
+ACCESS = "3d85ccee24c3646d2f59746b80d69a4afdee1a2b21bd8d98b1d9772a37fabd5c"
+
+
+def read():
+    shares = request("/api/dashboards/public-dashboards?perpage=100&page=1")
+    items = shares["publicDashboards"]
+    require(isinstance(items, list) and type(shares["totalCount"]) is int
+            and len(items) == shares["totalCount"] and all(x["dashboardUid"] != UID for x in items))
+    permissions = []
+    principals = []
+    for path in ("/api/access-control/folders/" + FOLDER, "/api/access-control/dashboards/" + UID):
+        acl = request(path)
+        require(isinstance(acl, list) and acl)
+        rows = []
+        for a in acl:
+            require(not a.get("teamId") and not a.get("teamUid"))
+            rows.append([a.get("builtInRole") or "", a.get("userUid") or "", a["permission"],
+                         a.get("isInherited", False), a.get("isServiceAccount", False)])
+        principals.append(sorted(rows))
+        permissions.append(sorted(acl, key=encode))
+    require(digest(principals) == ACCESS)
+    current = request(PATH)
+    d, meta = current["dashboard"], current["meta"]
+    require(meta["folderUid"] == FOLDER and meta.get("provisioned") is False
+            and encode(meta["version"]) == encode(d["version"]))
+    return d, permissions
+
+
+def run(plan, approved):
+    ident, configs = check_plan(plan)
+    d, acl = read()
+    require(encode(d["id"]) == encode(ident) and digest({k: v for k, v in d.items() if k != "id"}) == BASE)
+    require(digest(d["panels"]) == PANELS and d["panels"][8]["id"] == 9)
+    proposed = copy.deepcopy(d)
+    query = proposed["panels"][8]["targets"][0]
+    require(query["refId"] == "A" and query["expr"].count(TERM) == query["expr"].count("c235hc") == 1)
+    query["expr"] = query["expr"].replace(TERM, "")
+    require(encode(configs) == encode([normalized(d), normalized(proposed)]))
+    body = encode(dict(dashboard=proposed, folderUid=FOLDER, overwrite=False))
+    proof = digest([plan, acl, d, decode(body)])
+    if not approved:
+        print(proof)
+        return
+    require(approved == [proof])
+    reply = request("/api/dashboards/db", body)
+    require(encode([reply[k] for k in ("id", "uid", "version", "status")]) == encode([ident, UID, 2, "success"]))
+    actual, access = read()
+    require(encode(actual) == encode(dict(proposed, version=2)) and encode(access) == encode(acl))
+    print("Verified private fleet dashboard revision 2 and unchanged permissions.")
+
+
+def reconcile(original, refresh):
+    # Only persist the revision and expression we just verified. No other drift.
+    require(all(refresh.get(k, True) is True for k in ("complete", "applyable")))
+    require(not refresh.get("resource_changes") and not refresh.get("output_changes")
+            and not refresh.get("errored") and not refresh.get("deferred_changes"))
+    row, = refresh["resource_drift"]
+    previous, = [r for r in original["resource_changes"] if r["address"] == "grafana_dashboard.fleet"]
+    check_plan(original)
+    change = row["change"]
+    require(row["address"] == previous["address"] and row["mode"] == "managed"
+            and row["provider_name"] == previous["provider_name"]
+            and not any(k in row for k in ("previous_address", "deposed"))
+            and change["actions"] == ["update"] and not change.get("after_unknown")
+            and not any(k in change for k in ("replace_paths", "importing", "generated_config")))
+    for key in ("before", "after"):
+        actual = dict(change[key])
+        expected = dict(previous["change"][key])
+        if key == "after":
+            expected["version"] = 2
+        require(encode(decode(actual.pop("config_json"))) == encode(decode(expected.pop("config_json"))))
+        require(encode(actual) == encode(expected))
+
+
+if __name__ == "__main__":
+    try:
+        data = decode(sys.stdin.buffer.read())
+        if sys.argv[1:2] == ["reconcile"]:
+            with open(sys.argv[2], "rb") as source:
+                reconcile(decode(source.read()), data)
+        else:
+            run(data, sys.argv[1:])
+    except Exception:
+        sys.exit("Fleet snapshot refused or uncertain. Inspect dashboard, permissions and state before any retry.")
+PY
+}
+
 check_fleet_plan() {
   python3 -I /dev/fd/3 "$1" 3<<'PY'
 import json
@@ -2839,6 +3018,10 @@ apply() {
         [ -z "$workspace" ] || usage
         target=('-target=grafana_cloud_access_policy_token.alloy["prod-gw-b2ka0z-01"]')
         check=check_rehearsal_token_plan ;;
+      tofu/grafana:--fleet-retire-snapshot)
+        [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] || usage
+        target=(-target=grafana_dashboard.fleet)
+        check=fleet_snapshot ;;
       tofu/grafana:--fleet-dashboard-only)
         [ -z "$workspace" ] || usage
         target=(-target=grafana_dashboard.fleet)
@@ -2934,6 +3117,20 @@ PY
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
   elif [ "$check" = check_rehearsal_token_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "rehearsal token plan refused"
+  elif [ "$check" = fleet_snapshot ]; then
+    tofu show -json "$tmp/tfplan" >"$tmp/fleet.json" || die "cannot inspect fleet plan"
+    preflight="$(fleet_snapshot <"$tmp/fleet.json")" || die "fleet snapshot preview refused"
+    [[ "$preflight" =~ ^[a-f0-9]{64}$ ]] || die "missing fleet preview"
+    echo "Only remove one retired expectation from panel 9 A at revision 1. Then refresh only that dashboard in state."
+    read -r -t 300 -p "Save this exact dashboard update? Type yes: " answer
+    [ "$answer" = yes ] || die "not applied"
+    fleet_snapshot "$preflight" <"$tmp/fleet.json" || die "inspect before any retry"
+    tofu plan -input=false -refresh-only "${target[@]}" -out="$tmp/fleet-refresh"
+    tofu show -json "$tmp/fleet-refresh" | fleet_snapshot reconcile "$tmp/fleet.json" ||
+      die "unexpected state changes after dashboard save; reconcile before retry"
+    tofu apply -input=false "$tmp/fleet-refresh"
+    tofu plan -input=false "${target[@]}" -detailed-exitcode || die "verify dashboard and reconcile state"
+    return
   elif [ "$check" = check_fleet_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" "${target[0]#-target=}" || die "fleet plan refused"
   elif [ "$check" = check_clawhub_plan ]; then
@@ -2956,6 +3153,14 @@ PY
         tofu show -json "$tmp/tfplan" | "$check" reissue || die "$check refused"
         ;;
     esac
+  fi
+  if [ "$stack" = tofu/grafana ] && [ -z "$check" ]; then
+    tofu show -json "$tmp/tfplan" | python3 -I -c '
+import json, sys
+for row in json.load(sys.stdin)["resource_changes"]:
+    if row["address"] == "grafana_dashboard.fleet" and row["change"]["actions"] != ["no-op"]:
+        sys.exit("use a dedicated fleet dashboard cut")
+' || die "ordinary Grafana plan refused"
   fi
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"

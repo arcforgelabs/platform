@@ -15,6 +15,23 @@ dashboard by UID, confirm its private folder and nine panels, and compare
 with the existing measurements. If the outcome is uncertain, inspect the
 dashboard and state before any retry. Never fall back to a full stack apply.
 
+## Retire one fleet snapshot entry (#2338)
+
+The installed, attended Samuel command is
+`sudo -n platform-tofu apply tofu/grafana <installed commit> --fleet-retire-snapshot`.
+Use the journal and source checks above. Verify inventory sync, the private
+folder, permissions and the exact panel 9 A change independently before
+confirmation. Never activate unrelated tool changes for this cut.
+
+The provider drops panel IDs and forces overwrite on update. The wrapper
+checks a targeted plan against the complete revision 1 dashboard, checks
+sharing and permissions, then repeats the checks after confirmation. It
+sends one versioned save with overwrite disabled, checks revision 2 and
+permissions, and applies only a targeted refresh-only plan matching that
+change. The final target plan must be empty. The full stack marker stays
+unchanged. On any refusal or uncertain response, inspect state, sharing,
+revision and query before any further action. Never retry a write blindly.
+
 ## Long outage support alerts
 
 After the same source checks, confirm the gateway inventory timestamp is
