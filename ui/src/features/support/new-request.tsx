@@ -3,7 +3,6 @@ import { Plus } from 'lucide-react'
 import { type Claw, useClaws } from '@/lib/api'
 import { useCreateTicket } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   Sheet,
@@ -101,10 +100,9 @@ function RequestForm({
 }) {
   const claws = useClaws()
   const create = useCreateTicket()
-  const [title, setTitle] = useState(agent ? `Help with ${agent.label}` : '')
   const [body, setBody] = useState('')
   const [box, setBox] = useState(agent?.name ?? '')
-  const ready = title.trim() && body.trim()
+  const ready = body.trim()
   return (
     <form
       className='space-y-5'
@@ -115,7 +113,6 @@ function RequestForm({
         const legacy = agent && !agent.account
         create.mutate(
           {
-            title: title.trim(),
             body: legacy
               ? `${body.trim()}\n\nAgent: ${agent.name} (${new URL(agent.url).host})`
               : body.trim(),
@@ -126,15 +123,6 @@ function RequestForm({
         )
       }}
     >
-      <div className='space-y-2'>
-        <Label htmlFor='support-title'>Short title</Label>
-        <Input
-          id='support-title'
-          maxLength={120}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </div>
       <div className='space-y-2'>
         <Label htmlFor='support-details'>What went wrong?</Label>
         <Textarea

@@ -2,7 +2,7 @@
 //
 // Customer, any role in the account (authz.ts: support.tickets):
 //   GET  /api/accounts/:id/tickets                  -> {tickets, role}
-//   POST /api/accounts/:id/tickets  {title, body, box?}
+//   POST /api/accounts/:id/tickets  {title?, body, box?}
 //   GET  /api/accounts/:id/tickets/:t               -> {ticket, messages}
 //   POST /api/accounts/:id/tickets/:t/messages  {body}
 //   PUT  /api/accounts/:id/tickets/:t  {state: 'open' | 'closed'}
@@ -17,6 +17,7 @@
 //   POST /api/staff/tickets/:t/messages  {body, state?}
 //   PUT  /api/staff/tickets/:t  {state} or {box: <box ID> | null}
 // Each staff change is also written to the customer's audit list.
+import { supportTitle, type TitleModel } from '../account/support-title'
 import { audit } from '../audit'
 import { authorize, blockedFrom, blockedPath, HttpError } from '../authz'
 import {
@@ -238,7 +239,7 @@ async function openTicketSession(
 
 async function customerRoute(
   request: Request,
-  ctx: RouteContext,
+  ctx: RouteContext & { titleModel?: TitleModel },
   account: string,
   ticketId: string | undefined,
   messages: boolean,
@@ -288,16 +289,21 @@ async function customerRoute(
     const v = await readBody(
       request,
       ['title', 'body', 'box'],
-      'send {title, body, box?}'
+      'send {title?, body, box?}'
     )
     const box = await accountBox(ctx, account, v.box)
     if (await hidden(box)) throw new HttpError(400, PICK_BOX)
+    const body = text(v.body, BODY_MAX, 'the details')
+    const title =
+      'title' in v
+        ? text(v.title, TITLE_MAX, 'a title')
+        : await supportTitle(body, ctx.titleModel)
     const ticket = await createTicket(db, {
       account,
       box,
       originBox: null,
-      title: text(v.title, TITLE_MAX, 'a title'),
-      body: text(v.body, BODY_MAX, 'the details'),
+      title,
+      body,
       by: uid,
       name: ctx.identity.name || 'Customer',
       kind: 'customer',

@@ -121,7 +121,7 @@ export function useCreateTicket() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (input: {
-      title: string
+      title?: string
       body: string
       box: string | null
       // The box's own account (a card's Contact support); else the page's.

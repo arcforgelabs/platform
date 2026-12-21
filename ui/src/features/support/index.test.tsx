@@ -310,7 +310,9 @@ describe('Support page', () => {
     )
     const send = s.getByRole('button', { name: 'Send request' })
     await expect.element(send).toBeDisabled()
-    await userEvent.fill(s.getByLabelText('Short title'), 'Slow replies')
+    await expect
+      .element(s.getByLabelText('Short title'))
+      .not.toBeInTheDocument()
     await userEvent.fill(
       s.getByLabelText('What went wrong?'),
       'It takes a minute.'
@@ -323,7 +325,6 @@ describe('Support page', () => {
         {
           path: '/api/accounts/cqrs00/tickets',
           body: {
-            title: 'Slow replies',
             body: 'It takes a minute.',
             box: 'cqrs00',
           },
