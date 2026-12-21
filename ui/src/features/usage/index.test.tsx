@@ -1,6 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { demoUsage } from '@/lib/demo-data'
 
 describe('Usage page', () => {
@@ -36,7 +36,7 @@ describe('Usage page before usage is connected', () => {
     const paths: string[] = []
     vi.stubGlobal('fetch', async (url: string) => {
       paths.push(url)
-      return url === '/api/usage'
+      return url === '/api/usage' || url.includes('/billing/')
         ? Response.json({}, { status: 404 })
         : Response.json({
             currency: 'AUD',
@@ -58,5 +58,87 @@ describe('Usage page before usage is connected', () => {
     await expect
       .poll(() => paths)
       .toContain('/api/accounts/c7k2mq/spend?range=7')
+  })
+  it('separates pending, unavailable and zero spend and opens only the account invoice route', async () => {
+    const accountId = 'c7k2mq'
+    const now = Date.UTC(2026, 11, 1)
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/billing/statement'))
+        return Response.json({
+          state: 'observed',
+          profile: {
+            name: 'Acme',
+            email: 'owner@example.test',
+            country: 'AU',
+            card: { brand: 'Visa', last4: '4242' },
+            canUpdate: true,
+          },
+          accountId,
+          currency: 'AUD',
+          prepaidAudMinor: 9900,
+          latestInvoicesPaidMinor: 8500,
+          latestInvoicesCreditAppliedMinor: 500,
+          periods: [{ orderId: 'order-a', paidThrough: now, paidMinor: 8500 }],
+          invoices: [
+            {
+              id: 'in_1',
+              reference: 'INV-1',
+              status: 'paid',
+              issuedAt: now,
+              currency: 'AUD',
+              totalMinor: 9000,
+              paidMinor: 8500,
+              hosted: true,
+            },
+          ],
+          nextCursor: null,
+        })
+      if (url.includes('/billing/usage?'))
+        return Response.json({
+          version: 1,
+          accountId,
+          currency: 'AUD',
+          timeZone: 'UTC',
+          through: now,
+          nextCursor: null,
+          days: [
+            {
+              date: '2026-11-30',
+              computersMinor: 500,
+              tokensMinor: null,
+              backupsMinor: 0,
+              pending: true,
+            },
+          ],
+        })
+      return Response.json({}, { status: 404 })
+    })
+    const s = await renderRoute('/usage', {
+      claws: [],
+      me: {
+        email: 'owner@example.test',
+        accounts: [{ id: accountId, role: 'owner', name: 'Acme' }],
+      },
+    })
+    await expect
+      .element(s.getByRole('link', { name: 'View invoice INV-1' }))
+      .toHaveAttribute('href', '/api/accounts/c7k2mq/billing/statement/in_1')
+    await expect
+      .element(s.getByText('Unavailable', { exact: true }))
+      .toBeVisible()
+    await expect.element(s.getByText('$0.00', { exact: true })).toBeVisible()
+    await expect.element(s.getByText(/Includes pending charges/)).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Update payment method' }))
+      .toBeVisible()
+    await expect.element(s.getByText('Visa •••• 4242')).toBeVisible()
+    const prefix = import.meta.env.VITE_BILLING_CAPTURE_PREFIX
+    if (prefix) await import('@/styles/index.css')
+    if (prefix)
+      for (const width of [390, 1280]) {
+        await page.viewport(width, 1650)
+        await document.fonts.ready
+        await page.screenshot({ path: prefix + width + '.png' })
+      }
   })
 })
