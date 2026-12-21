@@ -30127,6 +30127,151 @@ CREATE POLICY account_rows ON member_grants TO console_app
 GRANT SELECT, INSERT ON member_grants TO console_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON member_grants TO console_system;
 `
+  },
+  {
+    version: 21,
+    d1: ["0045"],
+    sql: `
+CREATE TABLE gateway_hosts (
+ account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
+ gateway_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
+ inventory_revision TEXT NOT NULL, observed_at BIGINT NOT NULL,
+ PRIMARY KEY (account_id, computer_id, gateway_id, generation),
+ UNIQUE (account_id, gateway_id, generation)
+);
+CREATE TABLE gateway_agents (
+ account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
+ gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
+ agent_id TEXT NOT NULL, upstream_agent_id TEXT NOT NULL,
+ PRIMARY KEY (account_id, agent_id),
+ UNIQUE (account_id, gateway_id, generation, upstream_agent_id),
+ FOREIGN KEY (account_id,computer_id,gateway_id,generation)
+ REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
+);
+CREATE TABLE gateway_machines (
+ account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
+ gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
+ machine_id TEXT NOT NULL, node_id TEXT,
+ PRIMARY KEY (account_id,computer_id,gateway_id,generation,machine_id),
+ UNIQUE (account_id,computer_id,gateway_id,generation,node_id),
+ FOREIGN KEY (account_id,computer_id,gateway_id,generation)
+ REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
+);
+CREATE UNIQUE INDEX gateway_one_desktop ON gateway_machines
+ (account_id,computer_id,gateway_id,generation) WHERE node_id IS NULL;
+-- Server only. Keys encoded by provisioning.ts bind the request or order
+-- within the account. Store the full record, including provider operation ID.
+CREATE TABLE gateway_operations (
+ account_id TEXT NOT NULL, operation_key TEXT NOT NULL, payload TEXT NOT NULL,
+ PRIMARY KEY (account_id,operation_key)
+);
+ALTER TABLE gateway_hosts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gateway_hosts FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON gateway_hosts TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON gateway_hosts TO console_system;
+ALTER TABLE gateway_agents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gateway_agents FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON gateway_agents TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON gateway_agents TO console_system;
+ALTER TABLE gateway_machines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gateway_machines FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON gateway_machines TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON gateway_machines TO console_system;
+ALTER TABLE gateway_operations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gateway_operations FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON gateway_operations TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON gateway_operations TO console_system;
+`
+  },
+  {
+    version: 22,
+    d1: ["0046"],
+    sql: `
+CREATE TABLE signal_streams (
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  gateway_id TEXT NOT NULL,
+  generation BIGINT NOT NULL CHECK (generation > 0),
+  resource TEXT NOT NULL,
+  source TEXT NOT NULL,
+  sequence BIGINT NOT NULL,
+  observed_ms BIGINT NOT NULL,
+  expires_ms BIGINT NOT NULL,
+  revision TEXT NOT NULL,
+  state TEXT NOT NULL,
+  occurrence TEXT UNIQUE,
+  opened_ms BIGINT,
+  PRIMARY KEY (account_id, box_id, gateway_id, generation, resource, source)
+);
+CREATE TABLE signal_receipts (
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  occurrence TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  read_ms BIGINT NOT NULL,
+  dismissed_ms BIGINT,
+  PRIMARY KEY (account_id, box_id, occurrence, recipient)
+);
+ALTER TABLE signal_streams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signal_streams FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON signal_streams TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON signal_streams TO console_system;
+ALTER TABLE signal_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signal_receipts FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON signal_receipts TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON signal_receipts TO console_system;
+`
+  },
+  {
+    version: 23,
+    d1: ["0047"],
+    sql: `
+CREATE TABLE customize_operations (
+  account_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,
+  computer_id TEXT NOT NULL,
+  gateway_id TEXT NOT NULL,
+  generation INTEGER NOT NULL CHECK (generation > 0),
+  agent_id TEXT NOT NULL,
+  upstream_agent_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK (stage IN ('queued','claimed','dispatched','applied','cancelled','superseded')),
+  receipt TEXT,
+  PRIMARY KEY (account_id, actor_id, operation_id),
+  CHECK ((stage = 'applied') = (receipt IS NOT NULL))
+);
+CREATE UNIQUE INDEX customize_pending_target ON customize_operations
+  (account_id, computer_id, gateway_id, generation, agent_id)
+  WHERE stage IN ('queued','claimed','dispatched');
+
+CREATE TABLE customize_versions (
+  account_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  computer_id TEXT NOT NULL,
+  gateway_id TEXT NOT NULL,
+  generation INTEGER NOT NULL CHECK (generation > 0),
+  agent_id TEXT NOT NULL,
+  upstream_agent_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('template','workshop')),
+  document_id TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK (version > 0),
+  profile_revision TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, version),
+  UNIQUE (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, profile_revision, digest)
+);
+ALTER TABLE customize_operations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customize_operations FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON customize_operations TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON customize_operations TO console_system;
+ALTER TABLE customize_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customize_versions FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON customize_versions TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON customize_versions TO console_system;
+`
   }
 ];
 
