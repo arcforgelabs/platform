@@ -11,14 +11,20 @@ type Account = NonNullable<Me['accounts']>[number]
 function useRenameOrg(account: Account) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (name: string) => {
+    mutationFn: async ({
+      name,
+      expectedName,
+    }: {
+      name: string
+      expectedName: string
+    }) => {
       const saved = demo
         ? name
         : (
             await sendJson<{ name: string }>(
               'PUT',
               `/api/accounts/${account.id}/name`,
-              { name }
+              { name, expectedName }
             )
           ).name
       client.setQueryData<Me>(['me'], (me) =>
@@ -34,7 +40,10 @@ function useRenameOrg(account: Account) {
       return saved
     },
     onSuccess: (saved) => toast.success(`Organisation renamed to ${saved}.`),
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      void client.invalidateQueries({ queryKey: ['me'] })
+      toast.error(e.message)
+    },
   })
 }
 
@@ -57,6 +66,7 @@ export function OrgName() {
 function OrgNameRow({ account }: { account: Account }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(account.name)
+  const [original, setOriginal] = useState(account.name)
   const rename = useRenameOrg(account)
   const canRename = account.role === 'owner' || account.role === 'admin'
   return (
@@ -68,7 +78,10 @@ function OrgNameRow({ account }: { account: Account }) {
             e.preventDefault()
             const name = draft.trim()
             if (!name || name === account.name) return setEditing(false)
-            rename.mutate(name, { onSuccess: () => setEditing(false) })
+            rename.mutate(
+              { name, expectedName: original },
+              { onSuccess: () => setEditing(false) }
+            )
           }}
         >
           <Input
@@ -101,6 +114,7 @@ function OrgNameRow({ account }: { account: Account }) {
               size='sm'
               variant='outline'
               onClick={() => {
+                setOriginal(account.name)
                 setDraft(account.name)
                 setEditing(true)
               }}
