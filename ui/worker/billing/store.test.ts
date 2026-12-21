@@ -5,6 +5,8 @@ import { it, expect, vi } from 'vitest'
 import { consoleData } from '../data'
 import { provisioning } from '../gateways/provisioning'
 import { stripeSandbox } from './provider'
+import { rehearseMigration } from './rehearsal'
+import { rehearsalFixture } from './rehearsal.fixture'
 import { recordCharge, usagePage } from './usage'
 
 it('serializes competing quotes and merges measured costs behind the account boundary', async () => {
@@ -50,6 +52,42 @@ it('serializes competing quotes and merges measured costs behind the account bou
     const accountId = 'c00001'
     const setting = 'test:c00001:cus_a'
     const db = data.system()
+    const { evidence } = rehearsalFixture()
+    evidence.validUntil = Date.now() + 60000
+    const meter = {
+      accountId,
+      customer: 'meter',
+      contract: 'contract',
+      live: false,
+    } as const
+    const run = () => rehearseMigration(db, setting, evidence, meter)
+    const [first, replay] = await Promise.all([run(), run()])
+    expect(first.state).toBe('matched')
+    expect(replay).toEqual(first)
+    expect(
+      await rehearseMigration(db, setting, evidence, {
+        ...meter,
+        contract: 'other',
+      })
+    ).toMatchObject({ state: 'review' })
+    expect(
+      await rehearseMigration(
+        db,
+        setting,
+        { ...evidence, pendingInvoices: 1 },
+        meter
+      )
+    ).toMatchObject({ state: 'review' })
+    const foreign = JSON.parse(
+      JSON.stringify(evidence).replaceAll('c00001', 'c00002')
+    )
+    expect(
+      await rehearseMigration(db, 'test:c00002:cus_a', foreign, {
+        ...meter,
+        accountId: 'c00002',
+      })
+    ).toMatchObject({ state: 'review', reason: 'ledger' })
+    expect(await run()).toEqual(first)
     const secret = crypto.randomUUID()
     const connect = () =>
       stripeSandbox(
