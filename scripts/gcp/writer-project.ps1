@@ -103,8 +103,11 @@ if (@($policy.allowedValues).Count -ne 1 -or $policy.allowedValues[0] -cne $grou
 $locations = (Invoke-CloudCommand resource-manager org-policies describe gcp.resourceLocations "--project=$project" --effective).listPolicy
 $values = @($locations.allowedValues)
 $expanded = @($region, "$region-a", "$region-b", "$region-c")
+# The effective policy may also list the Sydney group without its in: prefix.
+$expandedWithGroup = $expanded + "$region-locations"
 if (!($values.Count -eq 1 -and $values[0] -ceq $group) -and
-    !($values.Count -eq 4 -and !(Compare-Object -CaseSensitive $expanded $values))) {
+    !($values.Count -eq 4 -and !(Compare-Object -CaseSensitive $expanded $values)) -and
+    !($values.Count -eq 5 -and !(Compare-Object -CaseSensitive $expandedWithGroup $values))) {
     throw 'Unexpected effective location policy'
 }
 Assert-BillingOwner
