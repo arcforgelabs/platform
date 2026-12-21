@@ -51,12 +51,14 @@ function cursor(key: string, row: { lastActivity: number; sessionId: string }) {
     .replace(/=+$/, '')
 }
 
-export function sessionActivity(source?: Source): Route {
+// Register alongside the legacy account audit route only after the release
+// owner supplies the projection. Never use audit rows as a session fallback.
+export function sessionActivity(source: Source): Route {
   return async (request, ctx) => {
     const match = path.exec(ctx.url.pathname)
     if (!match) return null
     const account = match[1]
-    if (!source?.enabled || !ACCOUNT_ID.test(account) || !ctx.dir)
+    if (!source.enabled || !ACCOUNT_ID.test(account) || !ctx.dir)
       return json({ error: 'not found' }, 404)
     await authorize(ctx.dir, ctx.identity, account, 'account.read')
     if (request.method !== 'GET')
