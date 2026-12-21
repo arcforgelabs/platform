@@ -46,8 +46,8 @@ billing and support remain under [existing checks](../authz.ts).
 
 ## Migration allocations
 
-Main at d25ff022 ends at D1 0043 and Postgres 19. Access reserves the
-following pairs in integration order. These are reservations only.
+D1 0044 and Postgres 20 implement the append-only member grant history.
+The remaining five pairs are reserved in integration order.
 
 | D1   | Postgres | Owner           | Intended change                                |
 | ---- | -------- | --------------- | ---------------------------------------------- |
@@ -62,6 +62,30 @@ Supply table definitions and denial cases to Access before integration.
 Access reconciles new main migrations and changes this list if order changes.
 Land each D1 migration, checksum, consecutive [Postgres entry](migrations.ts),
 grants and forced row policies together. Never fill a gap with an empty migration.
+
+## Revision and revocation producer
+
+Construct `memberGrants(data, directory, policy)` from [member-grants.ts](member-grants.ts).
+Pass its `load` method to `accessShadow`. A missing row denies access.
+The directory integration supplies a stable ID for each membership lifetime.
+It must change after removal and re-invitation. Never substitute a user ID.
+The inventory producer supplies current account, actor, role, expiry, generations
+and per-computer policy. Management requires authority over the entire account
+inventory, including future computers. Return null for partial authority.
+
+Call `get(identity, account, member)` for the allowed levels, grouped computers,
+assignment and opaque expectedRevision. Pass that revision and an Assignment
+to `save`. Passing null records a revocation. The unique predecessor constraint
+admits one successor, even under concurrent writes. Refresh after conflict.
+Each successful append records the manager, target, role and time.
+
+Stream owners construct [grantRevocation](grant-revocation.ts) with a fresh
+identity-bound recheck. Subscribe before opening, bind abort to transport
+closure, check current before each delivery or input and close on disconnect.
+The policy's revoke callback must reach every owner for the account and member.
+The registry is local to an owner. Cross-worker notification is a release
+dependency. A revocationPending result means the revision committed but
+delivery needs reconciliation. Do not repeat the edit.
 
 ## Before activation
 

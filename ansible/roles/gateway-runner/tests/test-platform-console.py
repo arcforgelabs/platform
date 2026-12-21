@@ -20,10 +20,10 @@ loader.exec_module(m)
 ROOT = PATH.parents[4]
 
 
-def manifest_0041(path):
+def historical_manifest(path, filename):
     """Reconstruct the historical input. The installed digest must still match exactly."""
     lines = path.read_bytes().splitlines(keepends=True)
-    last = next(i for i, line in enumerate(lines) if line.endswith(b"  0041_support_request_channel.sql\n"))
+    last = next(i for i, line in enumerate(lines) if line.endswith(b"  " + filename + b"\n"))
     path.write_bytes(b"".join(lines[:last + 1]))
 
 
@@ -154,7 +154,9 @@ class Job(unittest.TestCase):
                         target.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(ROOT / file, target)
                         if operation == "console-d1-0041" and target.name == "SHA256SUMS":
-                            manifest_0041(target)
+                            historical_manifest(target, b"0041_support_request_channel.sql")
+                        if operation == "console-d1-0043" and target.name == "SHA256SUMS":
+                            historical_manifest(target, b"0043_reef_reason.sql")
 
                 source.checkout.side_effect = checkout
                 if operation in ("console-d1-0041", "console-d1-0043"):
@@ -217,12 +219,16 @@ class Job(unittest.TestCase):
             shutil.copyfile(ROOT / "scripts/console/migrate-reef.py", reef)
             with self.assertRaisesRegex(ValueError, "0042"):
                 m.verify_console_0042_migrator(work)
+            # The 0043 approval must not admit the Access migration.
+            with self.assertRaisesRegex(ValueError, "0043"):
+                m.verify_console_0043_migrator(work)
+            historical_manifest(Path(work, files[1]), b"0043_reef_reason.sql")
             m.verify_console_0043_migrator(work)
             reef.write_bytes(reef.read_bytes() + b"\n")
             with self.assertRaisesRegex(ValueError, "0043"):
                 m.verify_console_0043_migrator(work)
             shutil.copyfile(ROOT / "scripts/console/migrate-reef.py", reef)
-            manifest_0041(Path(work, files[1]))
+            historical_manifest(Path(work, files[1]), b"0041_support_request_channel.sql")
             with self.assertRaisesRegex(ValueError, "0043"):
                 m.verify_console_0043_migrator(work)
             m.verify_console_0041_migrator(work)
