@@ -57,7 +57,8 @@ function History({
     until: String(until),
     current: current ? '1' : '0',
   })
-  if (person) params.set('person', person)
+  if (person.startsWith('member:')) params.set('person', person.slice(7))
+  else if (person) params.set('actor', person)
   if (agent) params.set('agent', agent)
   const path =
     '/api/accounts/' + account + '/session-activity?' + params.toString()
@@ -112,8 +113,10 @@ function History({
           onChange={(e) => choosePerson(e.target.value)}
         >
           <option value=''>Everyone</option>
+          <option value='automation'>Automation</option>
+          <option value='unknown'>Unknown actor</option>
           {members.map((m) => (
-            <option key={m.id} value={m.id}>
+            <option key={m.id} value={'member:' + m.id}>
               {m.name}
             </option>
           ))}
@@ -172,7 +175,30 @@ function History({
         </p>
       </figure>
       {people.length > 0 && (
-        <p>Active now · {people.map((m) => m.name).join(', ')}</p>
+        <div className='flex flex-wrap items-center gap-2 text-sm'>
+          Active now
+          {people.map((m) => (
+            <Button
+              key={m.id}
+              size='sm'
+              variant='outline'
+              aria-pressed={person === 'member:' + m.id}
+              onClick={() =>
+                choosePerson(
+                  person === 'member:' + m.id ? '' : 'member:' + m.id
+                )
+              }
+            >
+              <span
+                className='grid size-6 place-items-center rounded-full bg-primary/10 text-xs text-primary'
+                aria-hidden
+              >
+                {m.name.trim().slice(0, 1).toUpperCase()}
+              </span>
+              {m.name}
+            </Button>
+          ))}
+        </div>
       )}
       {!rows.length && <p role='status'>No matching sessions.</p>}
       <ol className='divide-y'>

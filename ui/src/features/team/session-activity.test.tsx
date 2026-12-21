@@ -1,5 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
 afterEach(() => vi.unstubAllGlobals())
 const account = { id: 'c00001', name: 'Test organisation', role: 'member' }
@@ -47,6 +48,13 @@ it('uses scoped session history and removes prior rows when permission ends', as
     team: { account, me: 'm1', members: [], claws: [] },
   })
   await expect.element(s.getByText('completed', { exact: true })).toBeVisible()
+  await userEvent.selectOptions(
+    s.getByRole('combobox', { name: 'Person' }),
+    'automation'
+  )
+  await expect
+    .poll(() => paths.some((p) => p.includes('actor=automation')))
+    .toBe(true)
   await s.getByRole('button', { name: 'Current work' }).click()
   await expect.poll(() => paths.some((p) => p.includes('current=1'))).toBe(true)
   await expect
