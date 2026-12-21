@@ -765,7 +765,7 @@ function createRemoteJWKSet(url, options) {
   }
   const reload = /* @__PURE__ */ __name(async () => {
     if (pendingFetch && isCloudflareWorkers() && (pendingFetch = void 0), !pendingFetch) {
-      const sequence = ++reloadSequence, current3 = pendingFetch = fetchJwks(href, headers2, AbortSignal.timeout(timeoutDuration), fetchImpl).then((json3) => {
+      const sequence = ++reloadSequence, current4 = pendingFetch = fetchJwks(href, headers2, AbortSignal.timeout(timeoutDuration), fetchImpl).then((json3) => {
         const next = createLocalJWKSet(json3);
         if (sequence <= appliedSequence)
           return;
@@ -773,7 +773,7 @@ function createRemoteJWKSet(url, options) {
         const updatedAt = Date.now();
         cache2 && (cache2.uat = updatedAt, cache2.jwks = json3), jwksTimestamp = updatedAt, appliedSequence = sequence;
       }).finally(() => {
-        pendingFetch === current3 && (pendingFetch = void 0);
+        pendingFetch === current4 && (pendingFetch = void 0);
       });
     }
     await pendingFetch;
@@ -2425,8 +2425,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
   return {
     ...reader,
     async hasEmailClaimReply(link, address, code) {
-      const current3 = await reader.conversation(link);
-      await verifyLinkedContact(link, current3);
+      const current4 = await reader.conversation(link);
+      await verifyLinkedContact(link, current4);
       let before;
       const codeMessageIds = /* @__PURE__ */ new Set();
       const forwardedIds = /* @__PURE__ */ new Set();
@@ -2445,7 +2445,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
         return false;
       const latest3 = await reader.conversation(link);
       await verifyLinkedContact(link, latest3);
-      return latest3.updatedAt === current3.updatedAt && latest3.lastMessageAt === current3.lastMessageAt;
+      return latest3.updatedAt === current4.updatedAt && latest3.lastMessageAt === current4.lastMessageAt;
     },
     requirePlatformInbox,
     async getPlatformContact(identifier, name) {
@@ -2537,9 +2537,9 @@ function createChatwootReader(config, fetchImpl = fetch) {
       return { ...verified, reference, identifier: contact.identifier };
     },
     async setPlatformStatus(link, state, beforeSend) {
-      const current3 = await reader.conversation(link);
-      await verifyLinkedContact(link, current3);
-      if (current3.state === state) return current3;
+      const current4 = await reader.conversation(link);
+      await verifyLinkedContact(link, current4);
+      if (current4.state === state) return current4;
       if (!await beforeSend()) return;
       await request(`${conversationPath(link)}/toggle_status`, {
         status: DESK_STATE[state]
@@ -2605,10 +2605,10 @@ async function recoverPlatformMessage(reader, link, message2) {
 }
 __name(recoverPlatformMessage, "recoverPlatformMessage");
 async function readConversationMessages(reader, link, privateReceipts) {
-  const current3 = await reader.conversation(link);
-  await reader.verifyLinkedContact(link, current3);
+  const current4 = await reader.conversation(link);
+  await reader.verifyLinkedContact(link, current4);
   const messages2 = /* @__PURE__ */ new Map();
-  const emailAudience = !privateReceipts && current3.channel === "Channel::Email" && current3.externalAddress ? { address: current3.externalAddress } : void 0;
+  const emailAudience = !privateReceipts && current4.channel === "Channel::Email" && current4.externalAddress ? { address: current4.externalAddress } : void 0;
   let before;
   while (true) {
     const page = await reader.messages(
@@ -2621,7 +2621,7 @@ async function readConversationMessages(reader, link, privateReceipts) {
     if (page.before === null) {
       const latest3 = await reader.conversation(link);
       await reader.verifyLinkedContact(link, latest3);
-      if (latest3.updatedAt !== current3.updatedAt || latest3.lastMessageAt !== current3.lastMessageAt || latest3.state !== current3.state || latest3.contactId !== current3.contactId || latest3.channel !== current3.channel || latest3.externalAddress !== current3.externalAddress || latest3.verifiedIdentifier !== current3.verifiedIdentifier)
+      if (latest3.updatedAt !== current4.updatedAt || latest3.lastMessageAt !== current4.lastMessageAt || latest3.state !== current4.state || latest3.contactId !== current4.contactId || latest3.channel !== current4.channel || latest3.externalAddress !== current4.externalAddress || latest3.verifiedIdentifier !== current4.verifiedIdentifier)
         throw new ChatwootApiError(
           409,
           "Chatwoot conversation changed during reconciliation"
@@ -3201,19 +3201,19 @@ function unavailable() {
 }
 __name(unavailable, "unavailable");
 async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
-  const current3 = await reader.conversation(ref).catch((error) => {
+  const current4 = await reader.conversation(ref).catch((error) => {
     if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
       throw new HttpError(404, "Support conversation was not found.");
     throw error;
   });
-  const channel = chatwootExternalChannel(current3.channel);
+  const channel = chatwootExternalChannel(current4.channel);
   if (!channel) throw new HttpError(400, "Pick an email or SMS conversation.");
-  if (!current3.externalAddress)
+  if (!current4.externalAddress)
     throw new HttpError(
       400,
       "This conversation has no contact address for the selected channel."
     );
-  if (!await reader.destinationProof(ref, current3))
+  if (!await reader.destinationProof(ref, current4))
     throw new ChatwootApiError(
       503,
       "Support linking is temporarily unavailable."
@@ -3235,12 +3235,12 @@ async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
     `
   ).bind(
     ref.accountId,
-    current3.inboxId,
+    current4.inboxId,
     ref.conversationId,
-    current3.contactId,
+    current4.contactId,
     channel,
     await digest(code),
-    await digest(JSON.stringify([code, current3.externalAddress])),
+    await digest(JSON.stringify([code, current4.externalAddress])),
     now + LIFETIME,
     ref.accountId,
     ref.conversationId
@@ -3267,14 +3267,14 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     inboxId: stored.inbox_id,
     conversationId: stored.conversation_id
   };
-  const current3 = await reader.conversation(ref).catch((error) => {
+  const current4 = await reader.conversation(ref).catch((error) => {
     if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
       throw unavailable();
     throw error;
   });
-  if (current3.contactId !== stored.contact_id || chatwootExternalChannel(current3.channel) !== stored.channel || !current3.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current3.externalAddress])))
+  if (current4.contactId !== stored.contact_id || chatwootExternalChannel(current4.channel) !== stored.channel || !current4.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current4.externalAddress])))
     throw unavailable();
-  const destinationProof = await reader.destinationProof(ref, current3);
+  const destinationProof = await reader.destinationProof(ref, current4);
   if (!destinationProof)
     throw new ChatwootApiError(
       503,
@@ -3282,8 +3282,8 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     );
   if (stored.channel === "email") {
     const confirmed = await reader.hasEmailClaimReply(
-      { ...ref, contactId: current3.contactId, destinationProof },
-      current3.externalAddress,
+      { ...ref, contactId: current4.contactId, destinationProof },
+      current4.externalAddress,
       code
     ).catch((error) => {
       if (error instanceof ChatwootApiError && [400, 404, 409].includes(error.status))
@@ -3294,7 +3294,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
   }
   const ticket = newTicketId();
   const claimedAt = Math.max(now, Date.now());
-  const title = stored.channel === "email" ? current3.emailSubject || "Email support request" : "SMS support request";
+  const title = stored.channel === "email" ? current4.emailSubject || "Email support request" : "SMS support request";
   const [take] = await db.batch([
     db.prepare(
       `
@@ -3317,7 +3317,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
       ticket,
       input2.account,
       title,
-      current3.state,
+      current4.state,
       input2.uid,
       input2.name,
       claimedAt,
@@ -3401,7 +3401,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
     now
   ).first();
   if (!claimed) return "idle";
-  const current3 = "id = ? AND chatwoot_status_lease = ? AND chatwoot_status_revision = ?";
+  const current4 = "id = ? AND chatwoot_status_lease = ? AND chatwoot_status_revision = ?";
   const currentArgs = [claimed.id, lease, claimed.revision];
   const release = /* @__PURE__ */ __name((nextCheck) => db.prepare(
     `
@@ -3447,7 +3447,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
       async () => Boolean(
         await db.prepare(
           `
-          SELECT 1 FROM support_tickets WHERE ${current3} AND chatwoot_status_lease_until > ?
+          SELECT 1 FROM support_tickets WHERE ${current4} AND chatwoot_status_lease_until > ?
            AND EXISTS (
              SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
            )
@@ -3463,7 +3463,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
       db.prepare(
         `
         UPDATE support_tickets SET chatwoot_status_lease = chatwoot_status_lease
-         WHERE ${current3}
+         WHERE ${current4}
       `
       ).bind(...currentArgs),
       db.prepare(
@@ -3471,7 +3471,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
         UPDATE support_chatwoot_links SET remote_status_updated_at = ?
          WHERE ticket_id = ? AND destination_blocked = 0
            AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
-           AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current3})
+           AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current4})
       `
       ).bind(
         confirmed.updatedAt,
@@ -28352,8 +28352,8 @@ function publicStatus(text6) {
   };
 }
 __name(publicStatus, "publicStatus");
-function mergeFields(current3, change3) {
-  const fields = { ...current3 };
+function mergeFields(current4, change3) {
+  const fields = { ...current4 };
   for (const [name, value] of Object.entries(change3)) {
     if (value === null) delete fields[name];
     else fields[name] = value;
@@ -28362,17 +28362,17 @@ function mergeFields(current3, change3) {
 }
 __name(mergeFields, "mergeFields");
 async function changeWanted(db, accountId, boxId, change3, by, now, expectedVersion) {
-  const current3 = await readWanted(db, boxId);
-  if (expectedVersion !== void 0 && current3?.version !== expectedVersion)
+  const current4 = await readWanted(db, boxId);
+  if (expectedVersion !== void 0 && current4?.version !== expectedVersion)
     throw new StaleError("wanted state changed");
-  const fields = mergeFields(current3?.fields, change3);
-  const version = (current3?.version ?? 0) + 1;
-  const name_revision = "agent.name" in change3 ? { version, source: "console" } : current3?.name_revision;
+  const fields = mergeFields(current4?.fields, change3);
+  const version = (current4?.version ?? 0) + 1;
+  const name_revision = "agent.name" in change3 ? { version, source: "console" } : current4?.name_revision;
   const text6 = JSON.stringify({ ...fields, _name_revision: name_revision });
-  const result = current3 ? await db.prepare(
+  const result = current4 ? await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = ?, updated_at = ?
             WHERE box_id = ? AND version = ?`
-  ).bind(version, text6, by, now, boxId, current3.version).run() : await db.prepare(
+  ).bind(version, text6, by, now, boxId, current4.version).run() : await db.prepare(
     `INSERT INTO box_wanted_state (box_id, account_id, version, fields, updated_by, updated_at)
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
   ).bind(boxId, accountId, version, text6, by, now).run();
@@ -28462,15 +28462,15 @@ async function keepReport(db, boxId, report2, now) {
     } else
       adopt[name] = value === void 0 ? null : value;
   }
-  const changed2 = Object.entries(adopt).filter(
+  const changed3 = Object.entries(adopt).filter(
     ([name, value]) => JSON.stringify(wanted.fields[name] ?? null) !== JSON.stringify(value)
   );
-  if (!changed2.length) return;
+  if (!changed3.length) return;
   const version = wanted.version + 1;
-  const name_revision = changed2.some(
+  const name_revision = changed3.some(
     ([name]) => name === "agent.name"
   ) ? { version, source: "gateway" } : wanted.name_revision;
-  const fields = mergeFields(wanted.fields, Object.fromEntries(changed2));
+  const fields = mergeFields(wanted.fields, Object.fromEntries(changed3));
   await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = 'box', updated_at = ?
        WHERE box_id = ? AND version = ?
@@ -29134,21 +29134,21 @@ var KeycloakDirectory = class _KeycloakDirectory {
   }
   async setRole(accountId, uid2, role) {
     const org = await this.mustOrg(accountId);
-    const current3 = await this.roleIn(org, uid2);
-    if (!current3) throw new KeycloakError(404, "not a member");
-    if (current3 === role) return;
+    const current4 = await this.roleIn(org, uid2);
+    if (!current4) throw new KeycloakError(404, "not a member");
+    if (current4 === role) return;
     const owners = await this.ensureGroup(org, "owners");
     const admins = await this.ensureGroup(org, "admins");
-    if (current3 === "owner" && (await this.groupMembers(org, owners)).length < 2)
+    if (current4 === "owner" && (await this.groupMembers(org, owners)).length < 2)
       throw new ConflictError("an account keeps one Owner");
     const member = /* @__PURE__ */ __name((g) => `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid2)}`, "member");
     if (role === "owner")
       await this.ok(await this.call("PUT", member(owners)), "set owner");
     if (role === "admin")
       await this.ok(await this.call("PUT", member(admins)), "set admin");
-    if (role !== "owner" && current3 === "owner")
+    if (role !== "owner" && current4 === "owner")
       await this.ok(await this.call("DELETE", member(owners)), "unset owner");
-    if (current3 === "admin" && role !== "admin")
+    if (current4 === "admin" && role !== "admin")
       await this.ok(await this.call("DELETE", member(admins)), "unset admin");
   }
   async invite(accountId, email) {
@@ -31301,11 +31301,11 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   const rows2 = (await db.prepare(
     "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
   ).bind(id2).all()).results;
-  const hidden2 = /* @__PURE__ */ new Set();
+  const hidden3 = /* @__PURE__ */ new Set();
   if (role !== "owner") {
     for (const box5 of new Set(rows2.map((r) => r.target.match(BOX_TARGET)?.[1])))
       if (box5 && await blockedFrom(ctx.dir, id2, box5, ctx.identity.uid))
-        hidden2.add(box5);
+        hidden3.add(box5);
   }
   const names2 = /* @__PURE__ */ new Map();
   for (const p of await ctx.dir.members(id2)) names2.set(p.uid, p.name);
@@ -31314,7 +31314,7 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
     for (const p of await ctx.dir.members(ctx.staffAccount))
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
-    activity: rows2.filter((r) => !hidden2.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
+    activity: rows2.filter((r) => !hidden3.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
       const byStaff = STAFF_ROW.test(r.action) || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names2.has(r.actor_uid);
       const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names2.get(r.actor_uid) ?? "A former member";
       const target = r.target.replace(
@@ -32089,10 +32089,10 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
   if (content?.confirm !== box5)
     return json({ error: `Type the agent ID ${box5} to continue.` }, 400);
   const db = await ctx.data.forAccount(account2);
-  const current3 = (await openArchives(db)).get(box5);
-  const status2 = current3 ? archiveStatus(current3) : null;
+  const current4 = (await openArchives(db)).get(box5);
+  const status2 = current4 ? archiveStatus(current4) : null;
   const now = Date.now();
-  if (current3) {
+  if (current4) {
     if (verb === "cancel-archive" && (status2 === "archiving" || status2 === "archive-blocked" || status2 === "archive-cancel-blocked")) {
       const cancellation = await db.prepare(
         `UPDATE box_archives SET cancel_by = ?1, retry_by = ?1, retry_at = ?2
@@ -32100,9 +32100,9 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
             AND (blocked_at = ?4 OR (blocked_at IS NULL AND ?4 IS NULL))`
       ).bind(
         ctx.identity.uid,
-        Math.max(now, (current3.blocked_at ?? 0) + 1),
-        current3.id,
-        current3.blocked_at
+        Math.max(now, (current4.blocked_at ?? 0) + 1),
+        current4.id,
+        current4.blocked_at
       ).run();
       if (!cancellation.meta.changes)
         return json(
@@ -32114,9 +32114,9 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
         `UPDATE box_archives SET retry_at = ?1, retry_by = ?4
                           WHERE id = ?2 AND state NOT IN ('restored', 'cancelled') AND blocked_at = ?3`
       ).bind(
-        Math.max(now, (current3.blocked_at ?? 0) + 1),
-        current3.id,
-        current3.blocked_at,
+        Math.max(now, (current4.blocked_at ?? 0) + 1),
+        current4.id,
+        current4.blocked_at,
         ctx.identity.uid
       ).run();
     } else if (status2 === "archived" && verb === "unarchive") {
@@ -32124,7 +32124,7 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
         `UPDATE box_archives SET restore_requested_at = ?1, restore_requested_by = ?2,
                                  retry_at = NULL, retry_by = NULL
                           WHERE id = ?3 AND state = 'archived' AND restore_requested_at IS NULL`
-      ).bind(now, ctx.identity.uid, current3.id).run();
+      ).bind(now, ctx.identity.uid, current4.id).run();
     } else {
       return json(
         { error: "An archive or unarchive request already exists.", status: status2 },
@@ -35059,7 +35059,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   const db = await ctx.data.forAccount(account2);
   const blocked = /* @__PURE__ */ new Map();
   let groupPaths;
-  const hidden2 = /* @__PURE__ */ __name(async (box5) => {
+  const hidden3 = /* @__PURE__ */ __name(async (box5) => {
     if (!box5 || role === "owner") return false;
     if (uid2 && ctx.dir?.memberGroupPaths) {
       groupPaths ??= ctx.dir.memberGroupPaths(account2, uid2);
@@ -35069,7 +35069,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     blocked.set(box5, check);
     return check;
   }, "hidden");
-  const gone = /* @__PURE__ */ __name(async (t) => await hidden2(t.box) || await hidden2(t.originBox), "gone");
+  const gone = /* @__PURE__ */ __name(async (t) => await hidden3(t.box) || await hidden3(t.originBox), "gone");
   const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
   if (!ticketId) {
     if (request.method === "GET") {
@@ -35120,7 +35120,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       "send {title?, body, box?}"
     );
     const box5 = await accountBox(ctx, account2, v2.box);
-    if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
+    if (await hidden3(box5)) throw new HttpError(400, PICK_BOX);
     const body8 = text(v2.body, BODY_MAX, "the details");
     const title = "title" in v2 ? text(v2.title, TITLE_MAX, "a title") : await supportTitle(body8, ctx.titleModel);
     const ticket2 = await createTicket(db, {
@@ -35139,7 +35139,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
-  const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden2(box5), "maySeeBox");
+  const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden3(box5), "maySeeBox");
   if (sessionMessageId)
     return openTicketSession(
       request,
@@ -35186,7 +35186,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     if (role === "member" || "state" in v || "expectedUpdated" in v)
       throw new HttpError(403, "forbidden");
     const box5 = await accountBox(ctx, account2, v.box);
-    if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
+    if (await hidden3(box5)) throw new HttpError(400, PICK_BOX);
     await setBox(db, ticket.id, box5);
     await audit(ctx, account2, "support.box", `${ticket.id}/${box5 ?? "-"}`);
     return json({ ok: true });
@@ -36570,6 +36570,241 @@ var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   return scoped(request, ctx, { kind: "account", account: account2 }, ACCOUNT_LEVELS);
 }, "handleSupportAccess");
 
+// worker/pg/member-grants.ts
+var changingRole = "role-change-pending";
+async function append(db, account2, member, identity, target, inv, revision, serialized) {
+  const next = crypto.randomUUID();
+  const saved = await db.prepare(
+    `INSERT INTO member_grants
+        (account_id,member_id,revision,previous_revision,membership_id,actor_id,organisation_role,assignment,changed_at)
+        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,member_id,previous_revision) DO NOTHING
+        RETURNING revision`
+  ).bind(
+    account2,
+    member,
+    next,
+    revision,
+    inv.membershipId,
+    identity.uid,
+    target,
+    serialized,
+    Date.now()
+  ).first();
+  if (!saved)
+    throw new ConflictError("Reload the current access before saving.");
+  return next;
+}
+__name(append, "append");
+async function current3(db, account2, member) {
+  return db.prepare(
+    `SELECT revision, organisation_role, membership_id, assignment, changed_at
+    FROM member_grants g WHERE account_id = ? AND member_id = ?
+    AND NOT EXISTS (SELECT 1 FROM member_grants next
+      WHERE next.account_id = g.account_id AND next.member_id = g.member_id
+      AND next.previous_revision = g.revision)`
+  ).bind(account2, member).first();
+}
+__name(current3, "current");
+function effective(row, inventory) {
+  if (!row?.assignment || row.assignment === changingRole || row.membership_id !== inventory.membershipId || row.organisation_role !== inventory.organisationRole)
+    return { mode: "restricted", byComputer: {} };
+  return JSON.parse(row.assignment);
+}
+__name(effective, "effective");
+function validate(value, allowed2, computers) {
+  const invalid2 = /* @__PURE__ */ __name(() => {
+    throw new HttpError(400, "invalid computer assignment");
+  }, "invalid");
+  const level3 = /* @__PURE__ */ __name((v) => typeof v === "string" && ["guest", "viewer", "operator", "admin"].includes(v) && allowed2.includes(v), "level");
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 2)
+    return invalid2();
+  const a = value;
+  if (a.mode === "all" && level3(a.defaultLevel))
+    return { mode: "all", defaultLevel: a.defaultLevel };
+  if (a.mode !== "restricted" || !a.byComputer || typeof a.byComputer !== "object" || Array.isArray(a.byComputer))
+    return invalid2();
+  const byComputer = /* @__PURE__ */ Object.create(null);
+  for (const [id2, v] of Object.entries(a.byComputer)) {
+    if (!computers.has(id2)) return invalid2();
+    if (v === "none") continue;
+    if (!level3(v)) return invalid2();
+    byComputer[id2] = v;
+  }
+  return { mode: "restricted", byComputer };
+}
+__name(validate, "validate");
+function hidden2() {
+  throw new HttpError(404, "not found");
+}
+__name(hidden2, "hidden");
+function memberGrants(data, dir, policy) {
+  async function inventory(account2, member) {
+    const inv = await policy.inventory(account2, member);
+    if (!inv || inv.accountId !== account2 || inv.actorId !== member || !inv.membershipId.trim() || !Number.isSafeInteger(inv.expiresAt) || inv.expiresAt <= Date.now())
+      hidden2();
+    return inv;
+  }
+  __name(inventory, "inventory");
+  async function manager(identity, account2, member) {
+    const caller = await authorize(dir, identity, account2, "boxes.users.manage");
+    const target = await dir.roleOf(account2, member);
+    if (!target) hidden2();
+    if (!mayBlock(caller, target, member === identity.uid))
+      throw new HttpError(403, "forbidden");
+    return target;
+  }
+  __name(manager, "manager");
+  async function read2(identity, account2, member) {
+    const target = await manager(identity, account2, member);
+    const scope2 = await policy.management(account2, identity.uid, member);
+    if (!scope2) hidden2();
+    const inv = await inventory(account2, member);
+    if (target !== inv.organisationRole) hidden2();
+    const ids2 = new Set(scope2.computers.map((c) => c.id));
+    if (ids2.size !== scope2.computers.length || ids2.size !== inv.computers.length || new Set(inv.computers.map((c) => c.computerId)).size !== ids2.size || inv.computers.some(
+      (c) => c.accountId !== account2 || !ids2.has(c.computerId)
+    ))
+      hidden2();
+    const db = await data.forAccount(account2);
+    const row = await current3(db, account2, member);
+    if (row?.assignment === changingRole)
+      throw new ConflictError("Role change in progress.");
+    const revision = row?.revision ?? "";
+    const assignment = effective(row, inv);
+    if (assignment.mode === "restricted") {
+      assignment.byComputer = Object.fromEntries(
+        Object.entries(assignment.byComputer).filter(([id2]) => ids2.has(id2))
+      );
+    }
+    if (inv.expiresAt <= Date.now()) hidden2();
+    const expectedRevision = JSON.stringify([
+      inv.membershipId,
+      target,
+      revision
+    ]);
+    return {
+      db,
+      inv,
+      target,
+      revision,
+      view: {
+        computers: scope2.computers,
+        allowed: scope2.allowed,
+        assignment,
+        expectedRevision
+      }
+    };
+  }
+  __name(read2, "read");
+  return {
+    // accessShadow checks live membership before calling this producer.
+    async load(account2, member) {
+      if (!(await dir.membershipsOf(member)).some((a) => a.id === account2))
+        return null;
+      const role = (await dir.members(account2)).find(
+        (m) => m.uid === member
+      )?.role;
+      if (!role) return null;
+      const inv = await inventory(account2, member);
+      if (inv.organisationRole !== role) return null;
+      const row = await current3(await data.forAccount(account2), account2, member);
+      if (!row) return null;
+      return {
+        ...inv,
+        grantRevision: row.revision,
+        assignment: effective(row, inv)
+      };
+    },
+    async get(identity, account2, member) {
+      return (await read2(identity, account2, member)).view;
+    },
+    // An interrupted request can strand the pending head. Only an owner
+    // retry can retire it, after the directory operation has settled. The
+    // original request must still match the pending revision to finish.
+    async reconcileRole(identity, account2, member) {
+      await authorize(dir, identity, account2, "owners.manage");
+      const db = await data.forAccount(account2);
+      const row = await current3(db, account2, member);
+      if (row?.assignment !== changingRole) return;
+      if (!Number.isSafeInteger(row.changed_at) || Date.now() - row.changed_at < 3e5)
+        throw new ConflictError(
+          "Role change in progress. Check again in five minutes."
+        );
+      const inv = await inventory(account2, member);
+      const role = await dir.roleOf(account2, member);
+      if (!role || role !== inv.organisationRole) hidden2();
+      await authorize(dir, identity, account2, "owners.manage");
+      await append(
+        db,
+        account2,
+        member,
+        identity,
+        row.organisation_role,
+        inv,
+        row.revision,
+        null
+      );
+      await policy.revoke(account2, member);
+    },
+    async beginRoleChange(identity, account2, member) {
+      await authorize(dir, identity, account2, "owners.manage");
+      const { db, revision, target, inv } = await read2(
+        identity,
+        account2,
+        member
+      );
+      const pending = await append(
+        db,
+        account2,
+        member,
+        identity,
+        target,
+        inv,
+        revision,
+        changingRole
+      );
+      return async () => append(db, account2, member, identity, target, inv, pending, null);
+    },
+    async save(identity, account2, member, expectedRevision, value) {
+      const { db, view: view4, revision, inv, target } = await read2(
+        identity,
+        account2,
+        member
+      );
+      if (view4.expectedRevision !== expectedRevision)
+        throw new ConflictError("Reload the current access before saving.");
+      const ids2 = new Set(view4.computers.map((c) => c.id));
+      const assignment = value === null ? null : validate(value, view4.allowed, ids2);
+      if (assignment) {
+        for (const c of inv.computers) {
+          const level3 = assignment.mode === "all" ? assignment.defaultLevel : assignment.byComputer[c.computerId];
+          if (level3 && !c.verifiedLevels.includes(level3))
+            throw new HttpError(403, "unsupported level");
+        }
+      }
+      if (await manager(identity, account2, member) !== target || inv.expiresAt <= Date.now())
+        hidden2();
+      const next = await append(
+        db,
+        account2,
+        member,
+        identity,
+        target,
+        inv,
+        revision,
+        assignment === null ? null : JSON.stringify(assignment)
+      );
+      try {
+        await policy.revoke(account2, member);
+      } catch {
+        return { grantRevision: next, revocationPending: true };
+      }
+      return { grantRevision: next, revocationPending: false };
+    }
+  };
+}
+__name(memberGrants, "memberGrants");
+
 // worker/routes/team.ts
 var UID7 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS2 = {
@@ -36577,6 +36812,7 @@ var PATHS2 = {
   invites: new RegExp("^/api/accounts/([a-z0-9]{6})/invites$"),
   invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID7})$`),
   resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID7})/resend$`),
+  access: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID7})/access$`),
   role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID7})/role$`),
   member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID7})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
@@ -36605,6 +36841,36 @@ async function syncMembers(ctx, id2) {
   );
 }
 __name(syncMembers, "syncMembers");
+async function retire(ctx, id2, uid2, next) {
+  if (!ctx.grantPolicy || id2 === ctx.staffAccount) return;
+  if (!ctx.data || !ctx.dir) throw new HttpError(404, "not found");
+  const grants = memberGrants(ctx.data, ctx.dir, ctx.grantPolicy);
+  await grants.reconcileRole(ctx.identity, id2, uid2);
+  const current4 = await ctx.dir.roleOf(id2, uid2);
+  if (!current4) throw new HttpError(404, "not found");
+  if (current4 === "owner" || current4 === next) return;
+  return grants.beginRoleChange(ctx.identity, id2, uid2);
+}
+__name(retire, "retire");
+async function changed2(ctx, id2, uid2, role) {
+  const action3 = role ? "role.set" : "member.remove";
+  const target = role ? uid2 + " " + role : uid2;
+  if (!ctx.grantPolicy) {
+    await audit(ctx, id2, action3, target);
+    await syncMembers(ctx, id2);
+    return json({ ok: true });
+  }
+  const results = await Promise.allSettled([
+    audit(ctx, id2, action3, target),
+    syncMembers(ctx, id2),
+    Promise.resolve().then(() => ctx.grantPolicy?.revoke(id2, uid2))
+  ]);
+  if (results.some((r) => r.status === "rejected")) {
+    return json({ ok: true, reconciliationPending: true }, 202);
+  }
+  return json({ ok: true });
+}
+__name(changed2, "changed");
 async function team(ctx, id2) {
   const dir = ctx.dir;
   const role = await authorize(dir, ctx.identity, id2, "members.read");
@@ -36636,6 +36902,7 @@ async function team(ctx, id2) {
   }
   const invites = await dir.invitations(id2);
   return json({
+    versionedGrants: ctx.grantPolicy && ctx.data && id2 !== ctx.staffAccount ? true : void 0,
     staffRoster: ctx.staffAccount === id2 || void 0,
     role,
     signinRule,
@@ -36680,6 +36947,34 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   switch (key) {
     case "GET team":
       return team(ctx, id2);
+    case "GET access":
+    case "PUT access": {
+      if (!ctx.grantPolicy || !ctx.data || id2 === ctx.staffAccount)
+        throw new HttpError(404, "not found");
+      const grants = memberGrants(ctx.data, dir, ctx.grantPolicy);
+      const uid2 = m[2];
+      if (request.method === "GET") return json(await grants.get(me, id2, uid2));
+      const input2 = await body6(request);
+      if (typeof input2.expectedRevision !== "string" || !input2.assignment || Object.keys(input2).length !== 2)
+        throw new HttpError(400, "send an assignment and revision");
+      try {
+        const result = await grants.save(
+          me,
+          id2,
+          uid2,
+          input2.expectedRevision,
+          input2.assignment
+        );
+        return json(result, result.revocationPending ? 202 : 200);
+      } catch (error) {
+        if (error instanceof ConflictError)
+          return json(
+            { error: "conflict", latest: await grants.get(me, id2, uid2) },
+            409
+          );
+        throw error;
+      }
+    }
     case "POST invites": {
       await authorize(dir, me, id2, "members.invite");
       staffRoster(ctx, id2);
@@ -36706,10 +37001,35 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       const role = (await body6(request)).role;
       if (!ROLES3.includes(role))
         throw new HttpError(400, "unknown role");
-      await dir.setRole(id2, m[2], role);
-      await audit(ctx, id2, "role.set", `${m[2]} ${role}`);
-      await syncMembers(ctx, id2);
-      return json({ ok: true });
+      let finish;
+      if (ctx.grantPolicy) {
+        if (me.uid === m[2]) throw new HttpError(403, "forbidden");
+        finish = await retire(ctx, id2, m[2], role);
+      }
+      const uid2 = m[2];
+      try {
+        if (ctx.grantPolicy) await authorize(dir, me, id2, "owners.manage");
+        await dir.setRole(id2, uid2, role);
+      } catch (error) {
+        if (!finish) throw error;
+        const observed = await dir.roleOf(id2, uid2);
+        if (observed !== role) {
+          await Promise.allSettled([
+            ctx.grantPolicy.revoke(id2, uid2),
+            syncMembers(ctx, id2),
+            audit(ctx, id2, "role.unconfirmed", uid2)
+          ]);
+          await finish();
+          throw error;
+        }
+      }
+      const response = await changed2(ctx, id2, uid2, role);
+      try {
+        await finish?.();
+      } catch {
+        return json({ ok: true, reconciliationPending: true }, 202);
+      }
+      return response;
     }
     case "DELETE member": {
       const caller = await authorize(dir, me, id2, "members.remove");
@@ -36717,10 +37037,9 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       const target = await dir.roleOf(id2, m[2]);
       if (!target) throw new HttpError(404, "not found");
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
+      if (ctx.grantPolicy) return json({ error: "unavailable" }, 501);
       await dir.removeMember(id2, m[2]);
-      await audit(ctx, id2, "member.remove", m[2]);
-      await syncMembers(ctx, id2);
-      return json({ ok: true });
+      return changed2(ctx, id2, m[2]);
     }
     case "PUT signin": {
       await authorize(dir, me, id2, "signin.manage");
