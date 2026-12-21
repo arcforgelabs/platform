@@ -1,13 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
+import { editHealth } from '../connector/health-decision'
 import { loadCustomize } from './connector'
 import {
   draftAgentName,
   readCustomize,
   type CustomizeContext,
 } from './inventory'
-import { advanceRename, confirmRename } from './publication'
+import {
+  advanceRename,
+  confirmRename,
+  type RenameTransaction,
+} from './publication'
 import {
   publicationStore,
   reconcileExpired,
@@ -434,6 +439,42 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
       healthRevision: 'h1',
       incidentId: null,
     } as const
+    const snapshot = {
+      ...org,
+      access,
+      target: writer,
+      enabled: true,
+      now,
+      inventoryRevision: 'i1',
+      maintenanceRevision: 'm1',
+      maintenanceClear: true,
+      verifiedUntil: now + 60000,
+      revision: 'r4',
+      evidence: [
+        signal,
+        { ...signal, source: 'runtime' as const },
+        {
+          ...signal,
+          source: 'probe' as const,
+          target: { ...host, scope: 'gateway' as const },
+        },
+      ],
+    }
+    const health = await editHealth(snapshot)
+    if (!health.healthRevision) throw Error()
+    change.healthRevision = health.healthRevision
+    const transaction: RenameTransaction = {
+      run: async (execute) =>
+        execute({
+          store,
+          fence: {
+            transaction: async (_stage, _change, check) => check(snapshot),
+          },
+          limit: (expiresAt) => {
+            if (expiresAt > change.expiresAt) throw Error()
+          },
+        }),
+    }
     const state = {
       ctx,
       signalsEnabled: true,
@@ -441,7 +482,7 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
       evidence: [signal],
     }
     expect(
-      await advanceRename(state, draft.draft, op, 'enqueue', store)
+      await advanceRename(state, draft.draft, op, 'enqueue', transaction)
     ).toMatchObject({ status: 'pending' })
     expect(
       await advanceRename(
@@ -449,11 +490,11 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
         draft.draft,
         op,
         'claim',
-        store
+        transaction
       )
     ).toMatchObject({ ok: false })
     expect(
-      await advanceRename(state, draft.draft, op, 'claim', store)
+      await advanceRename(state, draft.draft, op, 'claim', transaction)
     ).toMatchObject({ status: 'pending' })
     expect(
       await advanceRename(
@@ -461,14 +502,24 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
         draft.draft,
         op,
         'dispatch',
-        store
+        transaction
       )
     ).toMatchObject({ ok: false })
+    snapshot.maintenanceRevision = 'm2'
     expect(
-      await advanceRename(state, draft.draft, op, 'dispatch', store)
+      await advanceRename(state, draft.draft, op, 'dispatch', transaction)
+    ).toMatchObject({ ok: false, code: 'conflict' })
+    snapshot.maintenanceRevision = 'm1'
+    snapshot.maintenanceClear = false
+    expect(
+      await advanceRename(state, draft.draft, op, 'dispatch', transaction)
+    ).toMatchObject({ ok: false, code: 'TARGET_READ_ONLY' })
+    snapshot.maintenanceClear = true
+    expect(
+      await advanceRename(state, draft.draft, op, 'dispatch', transaction)
     ).toMatchObject({ status: 'dispatch' })
     expect(
-      await advanceRename(state, draft.draft, op, 'dispatch', store)
+      await advanceRename(state, draft.draft, op, 'dispatch', transaction)
     ).toMatchObject({ status: 'pending' })
     const receipt = { operationId: 'op1', revision: 'r5', completedAt: now }
     expect(await confirmRename(state, op, receipt, store)).toMatchObject({
@@ -492,7 +543,7 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
       result: { appliedRevision: 'r5', target: writer },
     })
     expect(
-      await advanceRename(next, draft.draft, op, 'enqueue', store)
+      await advanceRename(next, draft.draft, op, 'enqueue', transaction)
     ).toMatchObject({ status: 'applied' })
   } finally {
     sqlite.close()
