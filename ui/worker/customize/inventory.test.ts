@@ -2,6 +2,7 @@ import { generateKeyPairSync, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
+import { signedInventory } from '../../../extensions/connector/src/signed-inventory'
 import { editHealth } from '../connector/health-decision'
 import { loadCustomize } from './connector'
 import {
@@ -628,8 +629,66 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
         source
       )
     ).toMatchObject({ ok: false })
+    const command = { ...change, action: 'agent.name' as const }
+    const profile = {
+      entries: { main: { name: 'First' }, writer: { name: 'Original' } },
+      revision: 'r4',
+    }
+    const authority = { ...access, online: true, agents: [main, writer] }
+    let writable = false,
+      committed = false
+    const connector = signedInventory(
+      {
+        current: () => authority,
+        now: () => now,
+        snapshot: async (method, params) => {
+          expect(method).toBe('profile.read')
+          expect(params).toEqual({ agentId: 'writer' })
+          return { observedAt: now, revision: profile.revision, value: profile }
+        },
+        commit: async (_, apply) => {
+          if (committed) return null
+          if (
+            !apply({
+              authority,
+              healthRevision: change.healthRevision,
+              writable,
+              approved: command,
+              profile,
+              nextRevision: 'r5',
+            })
+          )
+            return null
+          committed = true
+          profile.revision = 'r5'
+          return { revision: 'r5', completedAt: now }
+        },
+      },
+      pair.privateKey
+    )
+    expect(await connector.execute(command)).toBeNull()
+    writable = true
+    authority.online = false
+    expect(await connector.execute(command)).toBeNull()
+    authority.online = true
+    expect(await connector.execute({ ...command, target: main })).toBeNull()
     expect(
-      await confirmRename(resolve, op, receipt, store, source)
+      await connector.execute({ ...command, name: 'Unapproved' })
+    ).toBeNull()
+    expect(
+      await connector.execute({ ...command, grantRevision: 'old' })
+    ).toBeNull()
+    expect(profile.entries.writer.name).toBe('Original')
+    const actual = await connector.execute(command)
+    expect(actual).toEqual(receipt)
+    expect(profile.entries.main.name).toBe('First')
+    expect(await connector.execute(command)).toBeNull()
+    if (!actual) throw Error()
+    expect(
+      await confirmRename(resolve, op, actual, store, {
+        ...source,
+        read: connector.read,
+      })
     ).toMatchObject({
       status: 'applied',
       result: { appliedRevision: 'r5', target: writer },

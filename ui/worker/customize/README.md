@@ -66,3 +66,13 @@ Sign the exact UTF-8 JSON.stringify array and use unpadded base64url. Expand ide
 ```
 
 Require a separate exact-agent compare-and-set capability for the second signature. Send only the first dispatch command from advanceRename after commit. The producer must reject expired or stale commands at execution. Return operationId, revision, completedAt and signature. confirmRename requires a subsequent signed profile read, refreshed authorization and a checked store. Verify with two agents on a disposable gateway before activation. Leave all unsupported actions and automatic repair disabled.
+
+## Signed connector integration
+
+The [opt-in producer](../../../extensions/connector/src/signed-inventory.ts) exports signedInventory(port, key). It has no listener and does not change v1 wanted settings. Construct a port per authenticated actor with a generation-specific signing key. Supply a current grant and verified stable-to-upstream mapping independently of the request. Return no authority on disconnect. Never share a port between actors or load keys from reply data.
+
+Supply actual snapshot timestamps and revisions. Map agents.list and node.list to the private runtime roster and paired node reports. Map plugins.list and skills.status to the native methods above. Pass the explicit upstream ID for skills. For profile.read, supply the exact configuration entries and their configuration revision. This producer exposes only the name. An existing unnamed entry returns an explicit null with the current revision. A missing entry has no profile. It omits settings until a portable settings projection is available.
+
+Bind the same trusted SignedSource to signedDiscovery(source) and signedReader(source). The discovery calls use the gateway scope and their own method names and fresh challenges under customize.read.v1. Resolve the pinned public key independently before and after each response. Keep raw roster evidence private and use gatewayEvidence for customer visibility.
+
+Pass execute only the command from a committed dispatch. The optional commit provider must lock the current grant, health and config with the approved unconsumed operation. Supply an isolated mutable profile draft. Commit changes and consume the operation exactly once only if the callback returns a deadline still in the future. Roll back on refusal or error. Keep execution disabled if the backend cannot provide those guarantees. A missing receipt after dispatch is uncertain. Reconcile before taking any further action. A signed receipt still requires confirmRename with a fresh signed profile and renewed authorization.
