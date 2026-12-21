@@ -1,9 +1,17 @@
+import { readFileSync } from 'node:fs'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
+import type { ConsoleDb } from '../db'
+import { loadCustomize } from './connector'
 import {
   draftAgentName,
   readCustomize,
   type CustomizeContext,
 } from './inventory'
+import { advanceRename, confirmRename } from './publication'
+import { publicationStore, reconcileExpired } from './store'
+import { previewTemplate, exportTemplate, importTemplate } from './templates'
+import { saveVersion, restoreDraft } from './versions'
 
 // Only the relevant slice of the dd722eae examples. Reports are synthetic
 // because connector v1 has no inventory or exact-agent profile method.
@@ -228,4 +236,261 @@ describe('Customize', () => {
       )
     ).toEqual({ ok: false, code: 'unavailable' })
   })
+})
+
+function database() {
+  const sqlite = new DatabaseSync(':memory:')
+  sqlite.exec(readFileSync('worker/customize/schema.sql', 'utf8'))
+  const db = {
+    prepare(sql: string) {
+      const q = sqlite.prepare(sql)
+      return {
+        bind(...values: SQLInputValue[]) {
+          return {
+            async first() {
+              return q.get(...values) ?? null
+            },
+            async run() {
+              return { meta: q.run(...values) }
+            },
+          }
+        },
+      }
+    },
+  } as unknown as ConsoleDb
+  return { db, sqlite }
+}
+
+it('rechecks grants after independent scoped connector reads', async () => {
+  let current = ctx
+  const reader = {
+    plugins: async () => reports.plugins,
+    skills: async () => {
+      throw Error()
+    },
+    profile: async () => reports.profile,
+  }
+  expect(
+    await loadCustomize(async () => current, writer, reader)
+  ).toMatchObject({
+    plugins: { data: [plugin] },
+    skills: null,
+    profile: { revision: 'r4' },
+  })
+  expect(
+    await loadCustomize(async () => current, writer, {
+      ...reader,
+      skills: async () => {
+        current = { ...ctx, access: null }
+        return reports.skills
+      },
+    })
+  ).toEqual({ ok: false, code: 'not_found' })
+})
+
+it('limits portable profiles and preserves immutable versions across retries', async () => {
+  const bytes = (value: unknown) =>
+    new TextEncoder().encode(JSON.stringify(value))
+  const type = 'application/json'
+  expect(
+    importTemplate(type, bytes({ version: 1, path: '../test' }))
+  ).toBeNull()
+  expect(importTemplate(type, new Uint8Array(16385))).toBeNull()
+  expect(
+    exportTemplate(
+      { name: 'Private', overrides: { model: 'public', voice: 'hidden' } },
+      new Set(['public'])
+    )
+  ).toBe('{"version":1,"model":"public"}')
+  const source = {
+    kind: 'template',
+    mediaType: type,
+    bytes: bytes({
+      version: 1,
+      plugins: ['missing'],
+      skills: ['private'],
+      name: 'Editor',
+    }),
+  } as const
+  expect(
+    await previewTemplate(ctx, writer, 'r4', type, source.bytes)
+  ).toMatchObject({
+    requiredPlugins: ['missing'],
+    unavailableSkills: [],
+    affectedAgents: ['a1', 'a2'],
+    canPublish: false,
+  })
+  const { db, sqlite } = database()
+  try {
+    const save = (version: number) =>
+      saveVersion(db, ctx, writer, 'r4', 'draft', version, source)
+    expect(await save(0)).toMatchObject({ ok: true, version: 1 })
+    expect(
+      await restoreDraft(db, ctx, writer, 'template', 'draft', 1)
+    ).toMatchObject({ ok: true, expectedRevision: 'r4', canPublish: false })
+    expect(await save(0)).toMatchObject({ ok: true, version: 1 })
+    expect(
+      await saveVersion(db, ctx, writer, 'r4', 'draft', 0, {
+        ...source,
+        bytes: bytes({ version: 1, name: 'Other' }),
+      })
+    ).toEqual({ ok: false, code: 'conflict' })
+    expect(
+      await saveVersion(db, ctx, main, 'r4', 'draft', 0, source)
+    ).toMatchObject({ ok: false })
+  } finally {
+    sqlite.close()
+  }
+})
+
+it('dispatches once and requires matching read-back under fresh Signals and Access', async () => {
+  const { db, sqlite } = database()
+  try {
+    const store = publicationStore(db)
+    const draft = draftAgentName(ctx, edit)
+    if (!draft.ok) throw Error()
+    const change = {
+      ...edit,
+      operationId: 'op1',
+      healthRevision: 'h1',
+      expiresAt: now + 30000,
+    }
+    const op = { change, name: edit.name }
+    const signal = {
+      ...org,
+      target: writer,
+      source: 'connector',
+      sequence: 21,
+      observedAt: now - 1000,
+      expiresAt: now + 179000,
+      state: 'connected',
+      allowedActions: ['agent.edit'],
+      reason: 'fresh_report',
+      healthRevision: 'h1',
+      incidentId: null,
+    } as const
+    const state = {
+      ctx,
+      signalsEnabled: true,
+      exactAgentRename: true,
+      evidence: [signal],
+    }
+    expect(
+      await advanceRename(state, draft.draft, op, 'enqueue', store)
+    ).toMatchObject({ status: 'pending' })
+    expect(
+      await advanceRename(
+        { ...state, evidence: [{ ...signal, observedAt: now - 180000 }] },
+        draft.draft,
+        op,
+        'claim',
+        store
+      )
+    ).toMatchObject({ ok: false })
+    expect(
+      await advanceRename(state, draft.draft, op, 'claim', store)
+    ).toMatchObject({ status: 'pending' })
+    expect(
+      await advanceRename(
+        { ...state, ctx: { ...ctx, access: null } },
+        draft.draft,
+        op,
+        'dispatch',
+        store
+      )
+    ).toMatchObject({ ok: false })
+    expect(
+      await advanceRename(state, draft.draft, op, 'dispatch', store)
+    ).toMatchObject({ status: 'dispatch' })
+    expect(
+      await advanceRename(state, draft.draft, op, 'dispatch', store)
+    ).toMatchObject({ status: 'pending' })
+    const receipt = { operationId: 'op1', revision: 'r5', completedAt: now }
+    expect(await confirmRename(state, op, receipt, store)).toMatchObject({
+      status: 'pending',
+    })
+    const next = {
+      ...state,
+      ctx: {
+        ...ctx,
+        reports: {
+          profile: {
+            ...reports.profile,
+            revision: 'r5',
+            data: { name: 'Editor' },
+          },
+        },
+      },
+    }
+    expect(await confirmRename(next, op, receipt, store)).toMatchObject({
+      status: 'applied',
+      result: { appliedRevision: 'r5', target: writer },
+    })
+    expect(
+      await advanceRename(next, draft.draft, op, 'enqueue', store)
+    ).toMatchObject({ status: 'applied' })
+  } finally {
+    sqlite.close()
+  }
+})
+
+it('releases expired claims but retains uncertain dispatches until verified reconciliation', async () => {
+  const { db, sqlite } = database()
+  try {
+    const store = publicationStore(db)
+    const op = {
+      change: {
+        ...edit,
+        healthRevision: 'h1',
+        operationId: 'op1',
+        expiresAt: now,
+      },
+      name: 'Editor',
+    }
+    await store.transition(op, 'enqueue')
+    await store.transition(op, 'claim')
+    expect(await reconcileExpired(db, op, now - 1)).toBe(false)
+    expect(await reconcileExpired(db, op, now)).toBe(true)
+    const other = { ...op, change: { ...op.change, operationId: 'op2' } }
+    expect(await store.transition(other, 'enqueue')).toBe('accepted')
+    await store.transition(other, 'claim')
+    await store.transition(other, 'dispatch')
+    expect(await reconcileExpired(db, other, now)).toBe(false)
+    const proof = {
+      ...org,
+      actorId: access.actorId,
+      operationId: 'op2',
+      target: writer,
+      outcome: { status: 'applied', revision: 'r5' } as const,
+      completedAt: now - 1,
+      observedAt: now,
+      revision: 'r5',
+      name: 'Editor',
+    }
+    expect(
+      await reconcileExpired(db, other, now, { ...proof, target: main })
+    ).toBe(false)
+    expect(await reconcileExpired(db, other, now, proof)).toBe(true)
+    expect(await store.lookup(other)).toMatchObject({ appliedRevision: 'r5' })
+    const next = { ...other, change: { ...other.change, operationId: 'op3' } }
+    for (const stage of ['enqueue', 'claim', 'dispatch'] as const)
+      await store.transition(next, stage)
+    expect(
+      await reconcileExpired(db, next, now, {
+        ...proof,
+        operationId: 'op3',
+        revision: 'r6',
+        name: 'Later',
+      })
+    ).toBe(true)
+    expect(await store.lookup(next)).toBe('conflict')
+    expect(
+      await store.transition(
+        { ...next, change: { ...next.change, operationId: 'op4' } },
+        'enqueue'
+      )
+    ).toBe('accepted')
+  } finally {
+    sqlite.close()
+  }
 })
