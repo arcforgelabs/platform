@@ -1,6 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { expect, it } from 'vitest'
-import { signedInventory } from '../../../extensions/connector/src/signed-inventory'
+import { expect, it, vi } from 'vitest'
 import { signedReader, type SignedSource } from '../customize/signed'
 import { readDiscovery } from './discovery'
 import { signedDiscovery } from './signed-discovery'
@@ -78,6 +77,20 @@ it('authenticates each host observation and strips private inventory before tran
     'profile.read': { entries: { writer: {} } },
   }
   let revoke = false
+  // Load the real plugin only during tests. The UI build is self-contained.
+  const { signedInventory } = await vi.importActual<{
+    signedInventory(
+      port: {
+        current(): typeof auth
+        now(): number
+        snapshot(
+          kind: keyof typeof reports,
+          params: { agentId?: string }
+        ): Promise<{ observedAt: number; revision: string; value: unknown }>
+      },
+      key: typeof pair.privateKey
+    ): Pick<SignedSource, 'read'>
+  }>('../../../extensions/connector/src/signed-inventory')
   const connector = signedInventory(
     {
       current: () => auth,

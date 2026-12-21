@@ -1,8 +1,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
-import { signedInventory } from '../../../extensions/connector/src/signed-inventory'
+import { describe, expect, it, vi } from 'vitest'
 import { editHealth } from '../connector/health-decision'
 import { loadCustomize } from './connector'
 import {
@@ -637,6 +636,43 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
     const authority = { ...access, online: true, agents: [main, writer] }
     let writable = false,
       committed = false
+    // The isolated UI build contains no extension sources. Exercise the
+    // actual producer at test time against the consumer's wire contract.
+    const { signedInventory } = await vi.importActual<{
+      signedInventory(
+        port: {
+          current(): typeof authority
+          now(): number
+          snapshot(
+            method: string,
+            params: { agentId?: string }
+          ): Promise<{
+            observedAt: number
+            revision: string
+            value: typeof profile
+          }>
+          commit(
+            id: string,
+            apply: (locked: {
+              authority: typeof authority
+              healthRevision: string
+              writable: boolean
+              approved: typeof command
+              profile: typeof profile
+              nextRevision: string
+            }) => number | null
+          ): Promise<{ revision: string; completedAt: number } | null>
+        },
+        key: typeof pair.privateKey
+      ): {
+        execute(
+          input: Omit<typeof command, 'target'> & {
+            target: typeof main | typeof writer
+          }
+        ): Promise<typeof receipt | null>
+        read: SignedSource['read']
+      }
+    }>('../../../extensions/connector/src/signed-inventory')
     const connector = signedInventory(
       {
         current: () => authority,
