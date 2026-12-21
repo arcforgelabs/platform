@@ -32,5 +32,6 @@ devices:
     jobs: []
     tags:
       - tag:workstation
+      - tag:remote-desktop
   # win11-gpu (the Windows VM on X Forge) is not on the tailnet, so it is not
   # supported: future work in docs/remote-desktop.md (Samuel, 27 Oct 2026).
