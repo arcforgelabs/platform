@@ -28,6 +28,8 @@ export interface CheckoutEnv extends DataEnv {
   // tofu/stripe's customer portal configuration (tofu/console): card,
   // invoices and cancel with a reason step (routes/billing.ts).
   PORTAL_CONFIGURATION?: string
+  // Single verified read-only pilot, <test|live>:<account>:<customer>.
+  BILLING_SHADOW?: string
   // "automatic" (tofu/console stripe_tax): Stripe Tax decides GST from the
   // buyer's billing address, in place of the fixed GST_TAX_RATES.
   STRIPE_TAX?: string
