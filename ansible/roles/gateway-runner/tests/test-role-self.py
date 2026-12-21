@@ -872,6 +872,8 @@ class RoleSelfTests(unittest.TestCase):
         sha, journal = direct.CONSOLE_CUT, direct.CONSOLE_ORDER
         for cmd in direct.CONSOLE_PLAN:
             self.assertEqual(direct.parse_request([cmd, sha, journal]), (sha, journal, None))
+            with self.assertRaises(ValueError):
+                direct.parse_request([cmd, "8688a5f91c2d9e4fa717e34a518fe9aee4b437bc", "console-2399-release-8688a5f9"])
             for args in ([cmd, SHA, journal], [cmd, sha, "another"], [cmd, sha, journal, "apply"]):
                 with self.assertRaises(ValueError):
                     direct.parse_request(args)
@@ -882,6 +884,8 @@ class RoleSelfTests(unittest.TestCase):
             "add=0 change=1 destroy=0", "resources=cloudflare_workers_script.console",
             "attributes=content_sha256,other"])
         self.assertEqual(direct.console_plan_tail(plan + plan), ["plan counts unavailable; reconcile"])
+        listing = b"  # cloudflare_workers_kv.claws will be updated in-place\nPlan: 0 to add, 1 to change, 0 to destroy.\n"
+        self.assertIn("resources=cloudflare_workers_kv.claws", direct.console_plan_tail(listing))
 
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))

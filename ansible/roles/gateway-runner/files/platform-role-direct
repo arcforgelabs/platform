@@ -19,8 +19,8 @@ import time
 
 TARGET = "prod-forge-gateway"
 ACCOUNT = "samuel-direct"
-CONSOLE_CUT = "8688a5f91c2d9e4fa717e34a518fe9aee4b437bc"
-CONSOLE_ORDER = "console-2399-release-8688a5f9"
+CONSOLE_CUT = "bbc1fb757f70bb126e8973df32adceff6336f656"
+CONSOLE_ORDER = "console-2399-release-bbc1fb75"
 CONSOLE_PLAN = ("console-plan-2399", "console-plan-2399-status")
 CONSOLE_PLAN_ROOT = "/run"
 ARCHIVE_TARGET = "arcforge-console-orders"
@@ -577,8 +577,8 @@ def console_plan_tail(output):
         return ["plan counts unavailable; reconcile"]
     changes = re.findall(rb"^  # ([a-z0-9_]+\.[a-z0-9_]+)(?:\[.*?\])? (?:will |must |is )", clean, re.MULTILINE)
     fields = re.findall(rb"^ +[~+-] +([a-z_][a-z0-9_]{0,63}) +=", clean, re.MULTILINE)
-    resources = {"cloudflare_workers_script.console" if r == b"cloudflare_workers_script.console"
-                 else "other" for r in changes}
+    allowed_resources = {b"cloudflare_workers_script.console", b"cloudflare_workers_kv.claws"}
+    resources = {r.decode() if r in allowed_resources else "other" for r in changes}
     allowed = {b"assets", b"content_sha256", b"content_file", b"bindings", b"modified_on",
                b"created_on", b"etag", b"deployment_id", b"version_id", b"tags", b"id"}
     attributes = {f.decode() if f in allowed else "other" for f in fields}

@@ -79,7 +79,7 @@ verification, use Samuel's existing hardware session on prod-forge-gateway.
 Check the queue record and confirmed Console bundle first. The only plan is
 
 ```
-sudo -n /usr/local/sbin/platform-role-direct console-plan-2399 8688a5f91c2d9e4fa717e34a518fe9aee4b437bc console-2399-release-8688a5f9
+sudo -n /usr/local/sbin/platform-role-direct console-plan-2399 bbc1fb757f70bb126e8973df32adceff6336f656 console-2399-release-bbc1fb75
 ```
 
 Use the same arguments with `console-plan-2399-status` for readback. It reads
@@ -92,7 +92,11 @@ Keep the order open. A missing end, unexpected change or missing counts needs
 reconciliation. No replay. The summary cannot prove the absence of hidden
 changes. Require independent plan review and binding evidence. This entry
 cannot apply, close the order, run migrations or grant additional access.
-Retire the command after the order through reviewed source.
+For #2326 verify the refreshed listing separately. Only the retired Ultra
+may disappear. Preserve the rehearsal and every other record byte for byte.
+Stop on any other difference or incomplete evidence. Verify Agents and
+rehearsal access after deployment. Never restore the retired listing on
+rollback. Retire the command after the order through reviewed source.
 
 ### Console D1 history through 0050
 
