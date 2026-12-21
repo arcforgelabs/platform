@@ -4,6 +4,7 @@
 // A change made by Arc Forge staff shows as "Arc Forge support" with the
 // staff member's first name, so the customer always sees when we acted.
 import { ACCOUNT_ID } from '../access'
+import { sessionActivity } from '../account/session-activity'
 import { authorize, blockedFrom } from '../authz'
 import { json, type Route } from './context'
 
@@ -20,7 +21,7 @@ const BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/
 
 type Row = { actor_uid: string; action: string; target: string; at: number }
 
-export const handleActivity: Route = async (request, ctx) => {
+const auditFeed: Route = async (request, ctx) => {
   const m = PATH.exec(ctx.url.pathname)
   if (!m) return null
   const id = m[1]
@@ -77,3 +78,9 @@ export const handleActivity: Route = async (request, ctx) => {
       }),
   })
 }
+
+// Keep the legacy envelope and privilege check solely on the audit feed.
+// No session source until the release owner connects the verified projection.
+const sessions = sessionActivity()
+export const handleActivity: Route = async (request, ctx) =>
+  (await sessions(request, ctx)) ?? auditFeed(request, ctx)
