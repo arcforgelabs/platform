@@ -1,1 +1,0 @@
-import{g as e}from"./index-CUiAHclG.js";var t=e;export{t as component};

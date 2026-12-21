@@ -1,1 +1,0 @@
-import{t as e}from"./support-DWXshQwK.js";var t=e;export{t as component};
