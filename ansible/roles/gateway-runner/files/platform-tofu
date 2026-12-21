@@ -2722,7 +2722,55 @@ if plan.get("errored"):
     sys.exit("Staff plan errored")
 if plan.get("deferred_changes"):
     sys.exit("Staff plan has deferred changes")
-if plan.get("resource_drift"):
+
+
+def empty_optional_readback():
+    # Locked Keycloak 5.10.0 stores null on create and reads [] on refresh.
+    # Prove this one representation change against all three no-op rows.
+    # The normal checks below still require the literal [] in configuration.
+    from uuid import UUID
+
+    drift = plan["resource_drift"]
+    if not isinstance(drift, list) or len(drift) != 1:
+        return False
+    item = drift[0]
+    optional = "keycloak_openid_client_optional_scopes.runner_canary_approval[0]"
+    if item.get("address") != optional or item.get("mode") != "managed":
+        return False
+    if any(key in item for key in ("previous_address", "deposed")):
+        return False
+    change = item.get("change", {})
+    if (change.get("actions") != ["update"] or change.get("after_unknown") != {}
+            or any(key in change for key in ("importing", "generated_config", "replace_paths"))):
+        return False
+    new = change.get("after")
+    if not isinstance(new, dict):
+        return False
+    client = new.get("client_id")
+    try:
+        if not isinstance(client, str) or not UUID(client).int or str(UUID(client)) != client:
+            return False
+    except ValueError:
+        return False
+    refreshed = dict(id="staff/" + client, client_id=client, realm_id="staff", optional_scopes=[])
+    if new != refreshed or change.get("before") != dict(refreshed, optional_scopes=None):
+        return False
+    current = {}
+    for row in plan["resource_changes"]:
+        if row["address"] not in expected:
+            continue
+        action = row["change"]
+        if (action.get("actions") != ["no-op"] or action.get("after_unknown") != {}
+                or action.get("before") != action.get("after") or not isinstance(action.get("after"), dict)):
+            return False
+        current[row["address"]] = action["after"]
+    default = current.get("keycloak_openid_client_default_scopes.runner_canary_approval[0]", {})
+    return (current.get(optional) == refreshed
+            and current.get("keycloak_openid_client.runner_canary_approval[0]", {}).get("id") == client
+            and default.get("client_id") == client and default.get("id") == refreshed["id"])
+
+
+if plan.get("resource_drift") and not empty_optional_readback():
     labels = {
         "keycloak_openid_client.runner_canary_approval[0]": "client",
         "keycloak_openid_client_default_scopes.runner_canary_approval[0]": "default scopes",
