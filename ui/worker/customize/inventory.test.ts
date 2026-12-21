@@ -267,7 +267,7 @@ function database() {
       return (
         sqlite
           .prepare(
-            "INSERT INTO customize_operations (account_id, actor_id, operation_id, computer_id, gateway_id, generation, agent_id, payload, stage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued') ON CONFLICT DO NOTHING"
+            "INSERT INTO customize_operations (account_id, actor_id, operation_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, payload, stage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued') ON CONFLICT DO NOTHING"
           )
           .run(
             ...key,
@@ -275,6 +275,7 @@ function database() {
             t.gatewayId,
             t.generation,
             t.agentId,
+            t.upstreamAgentId,
             payload
           ).changes === 1
       )

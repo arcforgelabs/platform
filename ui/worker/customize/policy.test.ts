@@ -27,7 +27,7 @@ it('keeps the proposed 0047/23 tables private and version history immutable', as
       .run()
     await system
       .prepare(
-        "INSERT INTO customize_operations VALUES ('c00001','actor','op','b00001','gw',1,'a','payload','queued',NULL)"
+        "INSERT INTO customize_operations VALUES ('c00001','actor','op','b00001','gw',1,'a','writer','payload','queued',NULL)"
       )
       .run()
     await expect(
