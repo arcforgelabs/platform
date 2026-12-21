@@ -301,11 +301,14 @@ class NativePolicy(unittest.TestCase):
         return rows, dict(boot=boot,ticks=1)
 
     def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False, org_actions=False,
-                  replacement_context=None, root_check=None, sure_args=None, sure_user="samuel"):
+                  replacement_context=None, root_check=None, sure_args=None, sure_user="samuel", fleet_user=None):
         replacement = replacement_context is not None
         account = sure_user if sure_args else 'samuel' if replacement else 'fixture'
         argv = sure_args or (['clawhub', SHA] if org_actions else [SHA] if replacement else ['place', SHA] if fergus
                              else ['apply', 'tofu/console', SHA])
+        if fleet_user:
+            account = fleet_user
+            argv = ["apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
         context=replacement_context or types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10),
             invocation=lambda *a: argv, ticks=lambda pid:rows[pid]['ticks'])
         def root(path):
@@ -328,6 +331,24 @@ class NativePolicy(unittest.TestCase):
             return owner.native_admission(argv, fergus=fergus, replacement=replacement, org_actions=org_actions,
                                           sure_setup=sure_args is not None and argv[0] != "runner-first-approval",
                                           first_approval=argv[0] == "runner-first-approval")
+
+    def test_fleet_account_comes_from_hardware_lineage(self):
+        for account in ("fixture", "samuel"):
+            rows, floor = self.model(split=True)
+            for pid in (10, 11):
+                rows[pid]["argv"] = ["sudo", "-n", "platform-tofu", "apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
+            for pid in (13, 14):
+                rows[pid]["argv"][0] = rows[pid]["argv"][0].replace("fixture", account)
+            policy = self.base / "policy"
+            policy.write_text(policy.read_text().replace('"account": "fixture"', f'"account": "{account}"'))
+            if account == "samuel":
+                (self.base / "ordinary-samuel.authorized_keys").write_bytes(
+                    (self.base / "ordinary-fixture.authorized_keys").read_bytes())
+                with mock.patch.dict(os.environ, SUDO_USER="fixture"):
+                    self.assertEqual(self.admission(rows, floor, fleet_user=account), account)
+            else:
+                with mock.patch.dict(os.environ, SUDO_USER="samuel"), self.assertRaisesRegex(ValueError, "fleet snapshot"):
+                    self.admission(rows, floor, fleet_user=account)
 
     def test_hardware_lineage_accepts_only_fixed_setup_operations(self):
         for tool, argv in (("platform-order-setup", ["sure-state-bucket", SHA]),

@@ -2,6 +2,10 @@
 """Exercise the apply guard without sudo, provider credentials or network."""
 
 import copy
+import os
+import pty
+import runpy
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -80,6 +84,44 @@ class FleetSnapshot(unittest.TestCase):
         self.plan = dict(resource_changes=[self.row])
         self.proof = [m["digest"]([self.plan, [[dict(permission="Admin", builtInRole="Admin")]] * 2,
                                    self.live, dict(dashboard=self.expected, folderUid=m["FOLDER"], overwrite=False)])]
+
+    def test_attended_handoff(self):
+        main = runpy.run_path(str(SCRIPT.with_name("platform-ordinary-provider")))["main"]
+        owner = main.__globals__
+        command = ["apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
+        role, context = mock.Mock(PATH="/usr/bin:/bin", LIBEXEC="/fixture"), mock.MagicMock()
+        job = context.start.return_value.__enter__.return_value
+        job.run.return_value.returncode = 0
+        admit = mock.Mock(return_value="samuel")
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(owner, {
+            "WORK": work, "native_admission": admit,
+            "load": lambda name, path: role if name == "ordinary_role" else context,
+        }), mock.patch.object(os, "geteuid", return_value=0), mock.patch.dict(os.environ, SUDO_USER="other"):
+            self.assertEqual(main(command), 0)
+            self.assertEqual(admit.call_count, 2)
+            env = job.run.call_args.kwargs["env"]
+            self.assertEqual(env, dict(PATH=role.PATH, HOME="/root", LANG="C.UTF-8", SUDO_USER="samuel"))
+            self.assertEqual(job.run.call_args.args[0][1:], command)
+            # Reach the actual apply dispatcher and stop before locks and credentials.
+            shell = "set -eu; workspace=''; usage() { exit 7; }; stack_name() { echo grafana; }; main_commit() { exit 42; };\n"
+            args = ["bash", "-c", shell + FUNCTIONS + '\napply "$@"', "test", *command[1:]]
+            master, slave = pty.openpty()
+            try:
+                self.assertEqual(subprocess.run(args, env=env, stdin=slave, stdout=slave).returncode, 42)
+                self.assertEqual(subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=slave).returncode, 7)
+                clean = {k: v for k, v in env.items() if k != "SUDO_USER"}
+                self.assertEqual(subprocess.run(args, env=clean, stdin=slave, stdout=slave).returncode, 7)
+            finally:
+                os.close(master)
+                os.close(slave)
+            for args in (command[:-1], command[:-1] + ["--fleet-dashboard-only"], ["apply", "tofu/console", SHA]):
+                self.assertEqual(main(args), 0)
+                self.assertNotIn("SUDO_USER", job.run.call_args.kwargs["env"])
+            job.run.reset_mock()
+            admit.side_effect = ["samuel", "other"]
+            with mock.patch.dict(os.environ, SUDO_USER="samuel"), self.assertRaises(ValueError):
+                main(command)
+            job.run.assert_not_called()
 
     def test_snapshot_and_state(self):
         self.owner["run"](self.plan, self.proof)
