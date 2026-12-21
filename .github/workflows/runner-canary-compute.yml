@@ -47,5 +47,6 @@ jobs:
           python3 -B test-github-plan.py
           python3 -B test-first-install.py
           python3 -B test-github-writer.py
+          python3 -B test-verify-job.py
           python3 -B test-github-writer-dispatch.py
           python3 -B test-hosted-admission.py
