@@ -676,15 +676,15 @@ async function importWithAlgCache(cache2, jwk, entry) {
 }
 __name(importWithAlgCache, "importWithAlgCache");
 function createLocalJWKSet(jwks) {
-  let snapshot;
+  let snapshot2;
   try {
-    snapshot = structuredClone(jwks);
+    snapshot2 = structuredClone(jwks);
   } catch (cause) {
     throw new JWKSInvalid("JSON Web Key Set malformed", { cause });
   }
-  if (!isJwkSet(snapshot))
+  if (!isJwkSet(snapshot2))
     throw new JWKSInvalid("JSON Web Key Set malformed");
-  const metadata = snapshot.keys.map((jwk) => {
+  const metadata = snapshot2.keys.map((jwk) => {
     const normalized = snapshotJwk(jwk);
     return Array.isArray(normalized.key_ops) && (normalized.key_ops = [...normalized.key_ops]), normalized;
   }), cached = /* @__PURE__ */ new WeakMap();
@@ -692,7 +692,7 @@ function createLocalJWKSet(jwks) {
     const { alg, kid } = { ...protectedHeader, ...token?.header }, entry = typeof alg == "string" ? JWS[alg] : void 0;
     if (!entry || entry.secret)
       throw new JOSENotSupported('Unsupported "alg" value for a JSON Web Key Set');
-    const candidates = snapshot.keys.filter((_, index) => isUsableJWK(metadata[index], entry, alg, kid)), { 0: jwk, length } = candidates;
+    const candidates = snapshot2.keys.filter((_, index) => isUsableJWK(metadata[index], entry, alg, kid)), { 0: jwk, length } = candidates;
     if (!length)
       throw new JWKSNoMatchingKey();
     if (length !== 1) {
@@ -707,7 +707,7 @@ function createLocalJWKSet(jwks) {
     }
     return importWithAlgCache(cached, jwk, entry);
   }, "jwks", {
-    value: /* @__PURE__ */ __name(() => structuredClone(snapshot), "value")
+    value: /* @__PURE__ */ __name(() => structuredClone(snapshot2), "value")
   });
 }
 __name(createLocalJWKSet, "createLocalJWKSet");
@@ -1310,13 +1310,13 @@ function agentNames(rows2) {
   return new Map(
     rows2.map((row) => {
       const read2 = /* @__PURE__ */ __name((text6) => text6 ? JSON.parse(text6)["agent.name"] : void 0, "read");
-      const active = read2(row.reported);
+      const active2 = read2(row.reported);
       const wanted = read2(row.wanted);
-      const state = !wanted || active === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
+      const state = !wanted || active2 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active2 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
       return [
         row.box_id,
         {
-          label: active || row.label || void 0,
+          label: active2 || row.label || void 0,
           ...wanted && state ? { nameUpdate: { target: wanted, state } } : {}
         }
       ];
@@ -1466,9 +1466,9 @@ var HttpError = class extends Error {
     __name(this, "HttpError");
   }
 };
-async function authorize(dir, identity2, accountId, permission) {
-  if (!identity2.uid) throw new HttpError(404, "not found");
-  const role = await dir.roleOf(accountId, identity2.uid);
+async function authorize(dir, identity3, accountId, permission) {
+  if (!identity3.uid) throw new HttpError(404, "not found");
+  const role = await dir.roleOf(accountId, identity3.uid);
   if (!role) throw new HttpError(404, "not found");
   if (!allowed(role, permission)) throw new HttpError(403, "forbidden");
   return role;
@@ -1484,9 +1484,9 @@ async function blockedFrom(dir, accountId, boxId, uid2) {
   return dir.inGroup(accountId, uid2, blockedPath(boxId));
 }
 __name(blockedFrom, "blockedFrom");
-async function authorizeBox(dir, identity2, accountId, boxId, permission) {
-  const role = await authorize(dir, identity2, accountId, permission);
-  if (role !== "owner" && await blockedFrom(dir, accountId, boxId, identity2.uid))
+async function authorizeBox(dir, identity3, accountId, boxId, permission) {
+  const role = await authorize(dir, identity3, accountId, permission);
+  if (role !== "owner" && await blockedFrom(dir, accountId, boxId, identity3.uid))
     throw new HttpError(404, "not found");
   return role;
 }
@@ -1904,14 +1904,14 @@ async function createTicket(db, input2, now = Date.now()) {
       400,
       `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
     );
-  const id2 = newTicketId();
+  const id3 = newTicketId();
   const source = input2.kind === "agent" ? "agent" : "console";
   await db.batch([
     db.prepare(
       `INSERT INTO support_tickets (${INSERT_COLUMNS}${input2.receipt ? ", creation_key, creation_digest" : ""})
          VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?${input2.receipt ? ", ?, ?" : ""})`
     ).bind(
-      id2,
+      id3,
       input2.account,
       input2.box,
       input2.originBox,
@@ -1923,15 +1923,15 @@ async function createTicket(db, input2, now = Date.now()) {
       now,
       ...input2.receipt ? [input2.receipt.key, input2.receipt.digest] : []
     ),
-    insertMessage(db, id2, input2, now),
+    insertMessage(db, id3, input2, now),
     ...input2.provisionInChatwoot ? [
       db.prepare(
         "INSERT INTO support_chatwoot_provision (ticket_id, ticket_ref, check_at) VALUES (?, ?, ?)"
-      ).bind(id2, `arcforge-ticket:${crypto.randomUUID()}`, now)
+      ).bind(id3, `arcforge-ticket:${crypto.randomUUID()}`, now)
     ] : []
   ]);
   return toTicket({
-    id: id2,
+    id: id3,
     account_id: input2.account,
     box_id: input2.box,
     origin_box: input2.originBox,
@@ -1971,28 +1971,28 @@ async function listTickets(db, filter, limit = 200) {
   return rows2.results.map(toTicket);
 }
 __name(listTickets, "listTickets");
-async function getTicket(db, id2) {
-  if (!TICKET_ID.test(id2)) return null;
-  const row = await db.prepare(`SELECT * FROM support_tickets WHERE id = ?`).bind(id2).first();
+async function getTicket(db, id3) {
+  if (!TICKET_ID.test(id3)) return null;
+  const row = await db.prepare(`SELECT * FROM support_tickets WHERE id = ?`).bind(id3).first();
   return row ? toTicket(row) : null;
 }
 __name(getTicket, "getTicket");
-async function ticketMessages(db, id2, maySeeOrigin, sessionLink) {
-  return (await ticketMessagePage(db, id2, maySeeOrigin, sessionLink)).messages;
+async function ticketMessages(db, id3, maySeeOrigin, sessionLink) {
+  return (await ticketMessagePage(db, id3, maySeeOrigin, sessionLink)).messages;
 }
 __name(ticketMessages, "ticketMessages");
-async function ticketMessagePage(db, id2, maySeeOrigin, sessionLink, before) {
-  const cursor = before !== void 0 && before !== null ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before) : null;
-  const at2 = cursor ? Number(cursor[1]) : Number.MAX_SAFE_INTEGER;
-  const messageId = cursor ? Number(cursor[2]) : Number.MAX_SAFE_INTEGER;
-  if (before != null && !cursor || !Number.isSafeInteger(messageId))
+async function ticketMessagePage(db, id3, maySeeOrigin, sessionLink, before) {
+  const cursor2 = before !== void 0 && before !== null ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before) : null;
+  const at2 = cursor2 ? Number(cursor2[1]) : Number.MAX_SAFE_INTEGER;
+  const messageId = cursor2 ? Number(cursor2[2]) : Number.MAX_SAFE_INTEGER;
+  if (before != null && !cursor2 || !Number.isSafeInteger(messageId))
     throw new HttpError(400, "This message page is unavailable.");
   const includeSession = !!sessionLink && await acceptsSessionOrigin(db);
   const rows2 = await db.prepare(
     `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
        FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
        ORDER BY at DESC, id DESC LIMIT ?`
-  ).bind(id2, at2, messageId, MESSAGES_MAX + 1).all();
+  ).bind(id3, at2, messageId, MESSAGES_MAX + 1).all();
   const page = rows2.results.slice(0, MESSAGES_MAX).reverse();
   const oldest = page[0];
   const messages2 = await Promise.all(
@@ -2071,16 +2071,16 @@ async function acceptsReplyKeys(db) {
 }
 __name(acceptsReplyKeys, "acceptsReplyKeys");
 async function customerReply(db, ticket, input2) {
-  const receipt = /* @__PURE__ */ __name(() => db.prepare(readKeyedMessage).bind(ticket.id, input2.by, input2.requestId).first(), "receipt");
-  let row = await receipt();
+  const receipt2 = /* @__PURE__ */ __name(() => db.prepare(readKeyedMessage).bind(ticket.id, input2.by, input2.requestId).first(), "receipt");
+  let row = await receipt2();
   if (!row) {
     try {
       await reply(db, ticket, { ...input2, kind: "customer", state: "open" });
     } catch (error) {
-      row = await receipt();
+      row = await receipt2();
       if (!row) throw error;
     }
-    row ??= await receipt();
+    row ??= await receipt2();
   }
   if (!row || !Number.isSafeInteger(row.id))
     throw new Error("Unconfirmed support reply");
@@ -2128,26 +2128,26 @@ async function updateCustomerState(db, ticket, state, sync = false) {
   return (await write2.run()).meta.changes === 1;
 }
 __name(updateCustomerState, "updateCustomerState");
-async function setState(db, id2, state, now = Date.now(), syncStatusInChatwoot = false) {
-  await ticketStateWrite(db, id2, state, now, syncStatusInChatwoot).run();
+async function setState(db, id3, state, now = Date.now(), syncStatusInChatwoot = false) {
+  await ticketStateWrite(db, id3, state, now, syncStatusInChatwoot).run();
 }
 __name(setState, "setState");
-function ticketStateWrite(db, id2, state, now, syncStatusInChatwoot = false) {
+function ticketStateWrite(db, id3, state, now, syncStatusInChatwoot = false) {
   return syncStatusInChatwoot ? db.prepare(
     `
         UPDATE support_tickets SET state = ?, updated_at = ?,
           chatwoot_status_revision = ?, chatwoot_status_check_at = ?
         WHERE id = ?
       `
-  ).bind(state, now, crypto.randomUUID(), now, id2) : db.prepare(
+  ).bind(state, now, crypto.randomUUID(), now, id3) : db.prepare(
     "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, now, id2);
+  ).bind(state, now, id3);
 }
 __name(ticketStateWrite, "ticketStateWrite");
-async function setBox(db, id2, box5, now = Date.now()) {
+async function setBox(db, id3, box5, now = Date.now()) {
   await db.prepare(
     "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
-  ).bind(box5, now, id2).run();
+  ).bind(box5, now, id3).run();
 }
 __name(setBox, "setBox");
 var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id) VALUES (?,?,?,?,?,?,?)";
@@ -2260,10 +2260,10 @@ function chatwootExternalChannel(channel) {
 __name(chatwootExternalChannel, "chatwootExternalChannel");
 function textMessage(row, privateNote = false) {
   if (row.private !== privateNote || row.status === "failed") return void 0;
-  const { id: id2, content, content_type, created_at, message_type } = row;
+  const { id: id3, content, content_type, created_at, message_type } = row;
   const direction = message_type === 0 ? "incoming" : message_type === 1 ? "outgoing" : null;
   const attributes = row.content_attributes == null ? void 0 : object(row.content_attributes);
-  if (attributes?.deleted === true || attributes?.forwarded_message_id != null || !direction || !positiveId(id2) || !timestamp(created_at) || content_type !== "text" && content_type !== "incoming_email")
+  if (attributes?.deleted === true || attributes?.forwarded_message_id != null || !direction || !positiveId(id3) || !timestamp(created_at) || content_type !== "text" && content_type !== "incoming_email")
     return void 0;
   const sourceId = row.source_id;
   const platformSource = typeof sourceId === "string" && PLATFORM_SOURCE.test(sourceId);
@@ -2278,7 +2278,7 @@ function textMessage(row, privateNote = false) {
   }
   if (typeof text6 !== "string" || !text6.trim()) return void 0;
   return {
-    id: id2,
+    id: id3,
     direction,
     text: text6,
     createdAt: created_at,
@@ -2293,7 +2293,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
     throw new ChatwootApiError(503, "Chatwoot bridge is not configured");
   const base = new URL(origin);
   const accountPath = `/api/v1/accounts/${config.accountId}`;
-  async function destinationProof(ref, conversation) {
+  async function destinationProof(ref2, conversation) {
     const channel = chatwootExternalChannel(conversation.channel);
     if (!channel || !conversation.externalAddress || !config.destinationKey)
       return;
@@ -2301,9 +2301,9 @@ function createChatwootReader(config, fetchImpl = fetch) {
       config.destinationKey,
       JSON.stringify([
         "chatwoot-external-destination-v1",
-        ref.accountId,
+        ref2.accountId,
         conversation.inboxId,
-        ref.conversationId,
+        ref2.conversationId,
         conversation.contactId,
         channel,
         conversation.externalAddress
@@ -2335,14 +2335,14 @@ function createChatwootReader(config, fetchImpl = fetch) {
       throw new ChatwootDestinationChanged();
   }
   __name(verifyLinkedContact, "verifyLinkedContact");
-  function conversationPath(ref) {
-    if (ref.accountId !== config.accountId || ref.inboxId !== void 0 && !config.inboxIds.has(ref.inboxId) || !positiveId(ref.conversationId))
+  function conversationPath(ref2) {
+    if (ref2.accountId !== config.accountId || ref2.inboxId !== void 0 && !config.inboxIds.has(ref2.inboxId) || !positiveId(ref2.conversationId))
       throw new ChatwootApiError(400, "invalid Chatwoot conversation reference");
-    return `${accountPath}/conversations/${ref.conversationId}`;
+    return `${accountPath}/conversations/${ref2.conversationId}`;
   }
   __name(conversationPath, "conversationPath");
-  async function request(path, body8) {
-    const response = await fetchImpl(new URL(path, base), {
+  async function request(path2, body8) {
+    const response = await fetchImpl(new URL(path2, base), {
       method: body8 === void 0 ? "GET" : "POST",
       headers: {
         Accept: "application/json",
@@ -2364,8 +2364,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
   async function requirePlatformInbox(inboxId) {
     if (!config.inboxIds.has(inboxId))
       throw new ChatwootApiError(400, "invalid Platform inbox");
-    const inbox = await request(`${accountPath}/inboxes/${inboxId}`);
-    if (inbox.id !== inboxId || inbox.channel_type !== "Channel::Api" || inbox.hmac_mandatory !== true)
+    const inbox2 = await request(`${accountPath}/inboxes/${inboxId}`);
+    if (inbox2.id !== inboxId || inbox2.channel_type !== "Channel::Api" || inbox2.hmac_mandatory !== true)
       throw new ChatwootDestinationChanged(
         "Platform inbox must require identity verification"
       );
@@ -2417,12 +2417,12 @@ function createChatwootReader(config, fetchImpl = fetch) {
   const reader = {
     destinationProof,
     verifyLinkedContact,
-    async conversation(ref) {
-      const payload = await request(conversationPath(ref));
+    async conversation(ref2) {
+      const payload = await request(conversationPath(ref2));
       const state = typeof payload.status === "string" ? STATES2.get(payload.status) : void 0;
-      if (ref.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config.inboxIds.has(payload.inbox_id)))
+      if (ref2.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config.inboxIds.has(payload.inbox_id)))
         throw new ChatwootApiError(404, "Chatwoot inbox is outside the bridge");
-      if (payload.id !== ref.conversationId || payload.account_id !== ref.accountId || !positiveId(payload.inbox_id) || ref.inboxId !== void 0 && payload.inbox_id !== ref.inboxId || !state || !timestamp(payload.updated_at))
+      if (payload.id !== ref2.conversationId || payload.account_id !== ref2.accountId || !positiveId(payload.inbox_id) || ref2.inboxId !== void 0 && payload.inbox_id !== ref2.inboxId || !state || !timestamp(payload.updated_at))
         throw new ChatwootApiError(502, "unexpected Chatwoot conversation");
       const meta = object(payload.meta);
       const sender = object(meta.sender);
@@ -2453,22 +2453,22 @@ function createChatwootReader(config, fetchImpl = fetch) {
         verifiedIdentifier: meta.hmac_verified === true && typeof sender.identifier === "string" && sender.identifier.length > 0 ? sender.identifier : null
       };
     },
-    async messages(ref, before, privateReceipts = false, emailAudience) {
+    async messages(ref2, before, privateReceipts = false, emailAudience) {
       if (before !== void 0 && !positiveId(before))
         throw new ChatwootApiError(400, "invalid Chatwoot message cursor");
       const query2 = before === void 0 ? "" : `?before=${before}`;
-      const page = await request(`${conversationPath(ref)}/messages${query2}`);
+      const page = await request(`${conversationPath(ref2)}/messages${query2}`);
       if (!Array.isArray(page.payload))
         throw new ChatwootApiError(502, "invalid Chatwoot message page");
       const messages2 = [];
       const forwardedMessageIds = [];
       let unsafeClaimReply = false;
-      let cursor = null;
+      let cursor2 = null;
       for (const value of page.payload) {
         const row = object(value);
-        if (!positiveId(row.id) || before !== void 0 && row.id >= before || row.inbox_id !== ref.inboxId || row.conversation_id !== ref.conversationId || row.account_id !== void 0 && row.account_id !== ref.accountId)
+        if (!positiveId(row.id) || before !== void 0 && row.id >= before || row.inbox_id !== ref2.inboxId || row.conversation_id !== ref2.conversationId || row.account_id !== void 0 && row.account_id !== ref2.accountId)
           throw new ChatwootApiError(502, "unexpected Chatwoot message");
-        cursor = cursor === null ? row.id : Math.min(cursor, row.id);
+        cursor2 = cursor2 === null ? row.id : Math.min(cursor2, row.id);
         const message2 = textMessage(row, privateReceipts);
         if (emailAudience?.linkCode) {
           if (row.message_type !== 1 || row.private !== false) continue;
@@ -2490,7 +2490,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       messages2.sort((a, b2) => a.id - b2.id);
       return {
         messages: messages2,
-        before: cursor,
+        before: cursor2,
         ...unsafeClaimReply ? { unsafeClaimReply } : {},
         ...forwardedMessageIds.length ? { forwardedMessageIds } : {}
       };
@@ -2511,15 +2511,15 @@ function createChatwootReader(config, fetchImpl = fetch) {
         });
         if (page.unsafeClaimReply) return false;
         for (const message2 of page.messages) codeMessageIds.add(message2.id);
-        for (const id2 of page.forwardedMessageIds ?? []) forwardedIds.add(id2);
+        for (const id3 of page.forwardedMessageIds ?? []) forwardedIds.add(id3);
         if (page.before === null) break;
         before = page.before;
       }
-      if (!codeMessageIds.size || [...codeMessageIds].some((id2) => forwardedIds.has(id2)))
+      if (!codeMessageIds.size || [...codeMessageIds].some((id3) => forwardedIds.has(id3)))
         return false;
-      const latest3 = await reader.conversation(link);
-      await verifyLinkedContact(link, latest3);
-      return latest3.updatedAt === current5.updatedAt && latest3.lastMessageAt === current5.lastMessageAt;
+      const latest4 = await reader.conversation(link);
+      await verifyLinkedContact(link, latest4);
+      return latest4.updatedAt === current5.updatedAt && latest4.lastMessageAt === current5.lastMessageAt;
     },
     requirePlatformInbox,
     async getPlatformContact(identifier, name) {
@@ -2585,8 +2585,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
       if (total === 1)
         return verifyProvisionedConversation(object(result.payload[0]), input2);
     },
-    async provisionedReference(ref) {
-      const row = await request(conversationPath(ref));
+    async provisionedReference(ref2) {
+      const row = await request(conversationPath(ref2));
       const reference2 = object(
         row.additional_attributes ?? {}
       ).arcforge_ticket_ref;
@@ -2596,14 +2596,14 @@ function createChatwootReader(config, fetchImpl = fetch) {
       if (!positiveId(contact.id) || typeof contact.identifier !== "string")
         return;
       const input2 = {
-        inboxId: ref.inboxId,
+        inboxId: ref2.inboxId,
         contactId: contact.id,
         identifier: contact.identifier,
         reference: reference2
       };
       verifyConversationRequest(input2);
       const verified = verifyProvisionedConversation(row, input2);
-      if (verified.conversationId !== ref.conversationId)
+      if (verified.conversationId !== ref2.conversationId)
         throw new ChatwootApiError(
           409,
           "Chatwoot conversation reference changed"
@@ -2652,8 +2652,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
   };
 }
 __name(createChatwootReader, "createChatwootReader");
-function findPlatformMessage(snapshot, message2) {
-  const matchingSource = snapshot.messages.filter(
+function findPlatformMessage(snapshot2, message2) {
+  const matchingSource = snapshot2.messages.filter(
     (row) => row.sourceId === message2.sourceId
   );
   if (matchingSource.length === 0) return void 0;
@@ -2668,14 +2668,14 @@ async function readLinkedChatwootConversation(reader, link) {
 }
 __name(readLinkedChatwootConversation, "readLinkedChatwootConversation");
 async function recoverPlatformMessage(reader, link, message2) {
-  const snapshot = await readConversationMessages(
+  const snapshot2 = await readConversationMessages(
     reader,
     link,
     message2.noteChannel !== void 0
   );
-  if (message2.noteChannel && chatwootExternalChannel(snapshot.channel) !== message2.noteChannel)
+  if (message2.noteChannel && chatwootExternalChannel(snapshot2.channel) !== message2.noteChannel)
     throw new ChatwootApiError(409, "Chatwoot channel changed");
-  return findPlatformMessage(snapshot, message2);
+  return findPlatformMessage(snapshot2, message2);
 }
 __name(recoverPlatformMessage, "recoverPlatformMessage");
 async function readConversationMessages(reader, link, privateReceipts) {
@@ -2693,15 +2693,15 @@ async function readConversationMessages(reader, link, privateReceipts) {
     );
     for (const message2 of page.messages) messages2.set(message2.id, message2);
     if (page.before === null) {
-      const latest3 = await reader.conversation(link);
-      await reader.verifyLinkedContact(link, latest3);
-      if (latest3.updatedAt !== current5.updatedAt || latest3.lastMessageAt !== current5.lastMessageAt || latest3.state !== current5.state || latest3.contactId !== current5.contactId || latest3.channel !== current5.channel || latest3.externalAddress !== current5.externalAddress || latest3.verifiedIdentifier !== current5.verifiedIdentifier)
+      const latest4 = await reader.conversation(link);
+      await reader.verifyLinkedContact(link, latest4);
+      if (latest4.updatedAt !== current5.updatedAt || latest4.lastMessageAt !== current5.lastMessageAt || latest4.state !== current5.state || latest4.contactId !== current5.contactId || latest4.channel !== current5.channel || latest4.externalAddress !== current5.externalAddress || latest4.verifiedIdentifier !== current5.verifiedIdentifier)
         throw new ChatwootApiError(
           409,
           "Chatwoot conversation changed during reconciliation"
         );
       return {
-        ...latest3,
+        ...latest4,
         messages: [...messages2.values()].sort((a, b2) => a.id - b2.id)
       };
     }
@@ -2778,9 +2778,9 @@ function syncHint(payload, config) {
   const accountId = account2 ?? conversationAccount;
   if (accountId !== config.accountId || conversationAccount !== void 0 && accountId !== conversationAccount)
     return null;
-  const inbox = id(record(event2.inbox)?.id);
+  const inbox2 = id(record(event2.inbox)?.id);
   const conversationInbox = id(conversation.inbox_id);
-  const inboxId = inbox ?? conversationInbox;
+  const inboxId = inbox2 ?? conversationInbox;
   if (!inboxId || !config.inboxIds.has(inboxId) || conversationInbox !== void 0 && inboxId !== conversationInbox)
     return null;
   const conversationId = id(conversation.display_id ?? conversation.id);
@@ -2846,11 +2846,11 @@ __name(receiveChatwootWebhook, "receiveChatwootWebhook");
 var CHATWOOT_REVIEW_DELAY = 15 * 6e4;
 var CHATWOOT_RECONCILE_INTERVAL = 15 * 6e4;
 var WEBHOOK_RECEIPT_LIFETIME = 24 * 60 * 6e4;
-function referenceValues(ref) {
-  return [ref.accountId, ref.inboxId, ref.conversationId];
+function referenceValues(ref2) {
+  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
 }
 __name(referenceValues, "referenceValues");
-async function enqueueChatwootConversation(db, ref, now = Date.now()) {
+async function enqueueChatwootConversation(db, ref2, now = Date.now()) {
   await db.prepare(
     `
     INSERT INTO support_chatwoot_inbound (
@@ -2859,13 +2859,13 @@ async function enqueueChatwootConversation(db, ref, now = Date.now()) {
     ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
       revision = excluded.revision, available_at = excluded.available_at
   `
-  ).bind(...referenceValues(ref), crypto.randomUUID(), now).run();
+  ).bind(...referenceValues(ref2), crypto.randomUUID(), now).run();
 }
 __name(enqueueChatwootConversation, "enqueueChatwootConversation");
-async function queueWebhook(db, ref, now) {
+async function queueWebhook(db, ref2, now) {
   const revision = crypto.randomUUID();
-  const keys = ref.deliveryReceipt ? [ref.receipt, ref.deliveryReceipt] : [ref.receipt];
-  const receipt = db.prepare(`
+  const keys = ref2.deliveryReceipt ? [ref2.receipt, ref2.deliveryReceipt] : [ref2.receipt];
+  const receipt2 = db.prepare(`
     INSERT INTO support_chatwoot_webhook_receipts (receipt, revision, expires_at)
     VALUES (?, ?, ?)
     ON CONFLICT (receipt) DO UPDATE SET revision = excluded.revision, expires_at = excluded.expires_at
@@ -2873,7 +2873,7 @@ async function queueWebhook(db, ref, now) {
   `);
   await db.batch([
     ...keys.map(
-      (key) => receipt.bind(key, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
+      (key) => receipt2.bind(key, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
     ),
     db.prepare(
       `
@@ -2884,11 +2884,11 @@ async function queueWebhook(db, ref, now) {
           revision = excluded.revision, available_at = excluded.available_at
       `
     ).bind(
-      ...referenceValues(ref),
+      ...referenceValues(ref2),
       now,
-      ref.receipt,
+      ref2.receipt,
       revision,
-      ref.deliveryReceipt ?? ref.receipt,
+      ref2.deliveryReceipt ?? ref2.receipt,
       revision
     )
   ]);
@@ -2906,8 +2906,8 @@ async function pruneChatwootWebhookReceipts(db, now = Date.now()) {
   ).bind(now, now).run();
 }
 __name(pruneChatwootWebhookReceipts, "pruneChatwootWebhookReceipts");
-async function enqueueChatwootRecheck(db, scope2, now = Date.now()) {
-  const inboxes = [...scope2.inboxIds];
+async function enqueueChatwootRecheck(db, scope4, now = Date.now()) {
+  const inboxes = [...scope4.inboxIds];
   if (!inboxes.length) return false;
   const result = await db.prepare(
     `
@@ -2924,7 +2924,7 @@ async function enqueueChatwootRecheck(db, scope2, now = Date.now()) {
        ORDER BY l.reconcile_after, l.inbox_id, l.conversation_id LIMIT 1
       ON CONFLICT (account_id, inbox_id, conversation_id) DO NOTHING
     `
-  ).bind(crypto.randomUUID(), now, scope2.accountId, now, ...inboxes).run();
+  ).bind(crypto.randomUUID(), now, scope4.accountId, now, ...inboxes).run();
   return result.meta.changes === 1;
 }
 __name(enqueueChatwootRecheck, "enqueueChatwootRecheck");
@@ -2992,26 +2992,26 @@ async function retryChatwootConversation(db, claim3, availableAt) {
 }
 __name(retryChatwootConversation, "retryChatwootConversation");
 function chatwootId(value) {
-  const id2 = Number(value);
-  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(id2) ? id2 : void 0;
+  const id3 = Number(value);
+  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(id3) ? id3 : void 0;
 }
 __name(chatwootId, "chatwootId");
 function chatwootBridgeScope(env) {
   const accountId = chatwootId(env.CHATWOOT_BRIDGE_ACCOUNT_ID ?? "");
-  const inboxIds = (env.CHATWOOT_BRIDGE_INBOX_IDS ?? "").split(",").map((id2) => chatwootId(id2.trim()));
-  return accountId && inboxIds.every((id2) => id2 !== void 0) ? { accountId, inboxIds: new Set(inboxIds) } : void 0;
+  const inboxIds = (env.CHATWOOT_BRIDGE_INBOX_IDS ?? "").split(",").map((id3) => chatwootId(id3.trim()));
+  return accountId && inboxIds.every((id3) => id3 !== void 0) ? { accountId, inboxIds: new Set(inboxIds) } : void 0;
 }
 __name(chatwootBridgeScope, "chatwootBridgeScope");
 async function handleChatwootInbound(request, env, db, now = Date.now()) {
   const secret = env.CHATWOOT_WEBHOOK_SECRET;
-  const scope2 = chatwootBridgeScope(env);
-  if (!secret || !scope2) return json({ error: "not found" }, 404);
+  const scope4 = chatwootBridgeScope(env);
+  if (!secret || !scope4) return json({ error: "not found" }, 404);
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   try {
     const reference2 = await receiveChatwootWebhook(
       request,
-      { secret, ...scope2 },
+      { secret, ...scope4 },
       Math.floor(now / 1e3)
     );
     if (reference2) {
@@ -3029,20 +3029,20 @@ async function handleChatwootInbound(request, env, db, now = Date.now()) {
 __name(handleChatwootInbound, "handleChatwootInbound");
 
 // worker/chatwoot-links.ts
-function referenceValues2(ref) {
-  return [ref.accountId, ref.inboxId, ref.conversationId];
+function referenceValues2(ref2) {
+  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
 }
 __name(referenceValues2, "referenceValues");
-async function holdChatwootLink(db, ref) {
+async function holdChatwootLink(db, ref2) {
   await db.prepare(
     `
       UPDATE support_chatwoot_links SET destination_blocked = ?
        WHERE account_id = ? AND inbox_id = ? AND conversation_id = ? AND destination_blocked = 0
     `
-  ).bind(Date.now(), ...referenceValues2(ref)).run();
+  ).bind(Date.now(), ...referenceValues2(ref2)).run();
 }
 __name(holdChatwootLink, "holdChatwootLink");
-async function linkChatwootTicket(db, ref, ticket, verifiedContactId) {
+async function linkChatwootTicket(db, ref2, ticket, verifiedContactId) {
   if (!Number.isSafeInteger(verifiedContactId) || verifiedContactId < 1)
     throw new Error("Verified Chatwoot contact required");
   const [, signal] = await db.batch([
@@ -3055,7 +3055,7 @@ async function linkChatwootTicket(db, ref, ticket, verifiedContactId) {
     ON CONFLICT DO NOTHING
   `
     ).bind(
-      ...referenceValues2(ref),
+      ...referenceValues2(ref2),
       verifiedContactId,
       ticket.id,
       ticket.account
@@ -3074,7 +3074,7 @@ async function linkChatwootTicket(db, ref, ticket, verifiedContactId) {
     ).bind(
       crypto.randomUUID(),
       Date.now(),
-      ...referenceValues2(ref),
+      ...referenceValues2(ref2),
       verifiedContactId,
       ticket.id,
       ticket.account
@@ -3088,10 +3088,10 @@ __name(linkChatwootTicket, "linkChatwootTicket");
 // worker/chatwoot-provision.ts
 var CHECK_DELAY = 6e4;
 function chatwootProvisionConfig(env) {
-  const scope2 = chatwootBridgeScope(env);
+  const scope4 = chatwootBridgeScope(env);
   const inboxId = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
   const identityKey = env.CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY;
-  return scope2?.inboxIds.has(inboxId) && env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && identityKey ? { inboxId, identityKey } : void 0;
+  return scope4?.inboxIds.has(inboxId) && env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && identityKey ? { inboxId, identityKey } : void 0;
 }
 __name(chatwootProvisionConfig, "chatwootProvisionConfig");
 async function processChatwootProvision(db, reader, config, now = Date.now(), review) {
@@ -3209,8 +3209,8 @@ async function processChatwootProvision(db, reader, config, now = Date.now(), re
   }
 }
 __name(processChatwootProvision, "processChatwootProvision");
-async function restoreProvisionedConversation(db, reader, ref) {
-  const candidate = await reader.provisionedReference(ref);
+async function restoreProvisionedConversation(db, reader, ref2) {
+  const candidate = await reader.provisionedReference(ref2);
   if (!candidate) return false;
   const ticket = await db.prepare(
     `
@@ -3236,16 +3236,16 @@ __name(restoreProvisionedConversation, "restoreProvisionedConversation");
 var CODE = /^[a-f0-9]{32}$/;
 var LIFETIME = 24 * 60 * 6e4;
 function chatwootClaimsConfig(env) {
-  const scope2 = chatwootBridgeScope(env);
+  const scope4 = chatwootBridgeScope(env);
   const origin = env.CHATWOOT_BRIDGE_URL;
   const token = env.CHATWOOT_BRIDGE_API_TOKEN;
-  if (!scope2 || !origin || !token || !env.CHATWOOT_WEBHOOK_SECRET) return;
+  if (!scope4 || !origin || !token || !env.CHATWOOT_WEBHOOK_SECRET) return;
   return {
-    ...scope2,
+    ...scope4,
     platformInboxId: Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID),
     provision: chatwootProvisionConfig(env),
     reader: createChatwootReader({
-      ...scope2,
+      ...scope4,
       origin,
       token,
       destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
@@ -3274,8 +3274,8 @@ function unavailable() {
   );
 }
 __name(unavailable, "unavailable");
-async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
-  const current5 = await reader.conversation(ref).catch((error) => {
+async function issueChatwootClaim(db, reader, ref2, now = Date.now()) {
+  const current5 = await reader.conversation(ref2).catch((error) => {
     if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
       throw new HttpError(404, "Support conversation was not found.");
     throw error;
@@ -3287,7 +3287,7 @@ async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
       400,
       "This conversation has no contact address for the selected channel."
     );
-  if (!await reader.destinationProof(ref, current5))
+  if (!await reader.destinationProof(ref2, current5))
     throw new ChatwootApiError(
       503,
       "Support linking is temporarily unavailable."
@@ -3308,16 +3308,16 @@ async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
       WHERE support_chatwoot_claims.claimed_ticket_id IS NULL
     `
   ).bind(
-    ref.accountId,
+    ref2.accountId,
     current5.inboxId,
-    ref.conversationId,
+    ref2.conversationId,
     current5.contactId,
     channel,
     await digest(code),
     await digest(JSON.stringify([code, current5.externalAddress])),
     now + LIFETIME,
-    ref.accountId,
-    ref.conversationId
+    ref2.accountId,
+    ref2.conversationId
   ).run();
   if (issued.meta.changes !== 1)
     throw new HttpError(400, "This conversation is already linked.");
@@ -3336,19 +3336,19 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     `
   ).bind(codeDigest, now).first();
   if (!stored) throw unavailable();
-  const ref = {
+  const ref2 = {
     accountId: stored.account_id,
     inboxId: stored.inbox_id,
     conversationId: stored.conversation_id
   };
-  const current5 = await reader.conversation(ref).catch((error) => {
+  const current5 = await reader.conversation(ref2).catch((error) => {
     if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
       throw unavailable();
     throw error;
   });
   if (current5.contactId !== stored.contact_id || chatwootExternalChannel(current5.channel) !== stored.channel || !current5.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current5.externalAddress])))
     throw unavailable();
-  const destinationProof = await reader.destinationProof(ref, current5);
+  const destinationProof = await reader.destinationProof(ref2, current5);
   if (!destinationProof)
     throw new ChatwootApiError(
       503,
@@ -3356,7 +3356,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     );
   if (stored.channel === "email") {
     const confirmed = await reader.hasEmailClaimReply(
-      { ...ref, contactId: current5.contactId, destinationProof },
+      { ...ref2, contactId: current5.contactId, destinationProof },
       current5.externalAddress,
       code
     ).catch((error) => {
@@ -3379,7 +3379,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
             WHERE account_id = ? AND conversation_id = ?
          )
     `
-    ).bind(ticket, codeDigest, claimedAt, ref.accountId, ref.conversationId),
+    ).bind(ticket, codeDigest, claimedAt, ref2.accountId, ref2.conversationId),
     db.prepare(
       `
       INSERT INTO support_tickets
@@ -3432,9 +3432,9 @@ function chatwootStatusConfigured(env) {
   );
 }
 __name(chatwootStatusConfigured, "chatwootStatusConfigured");
-async function processChatwootStatus(db, reader, scope2, platformInboxId, now = Date.now()) {
+async function processChatwootStatus(db, reader, scope4, platformInboxId, now = Date.now()) {
   const lease = crypto.randomUUID();
-  const inboxes = [...scope2.inboxIds];
+  const inboxes = [...scope4.inboxIds];
   const unleased = "(chatwoot_status_lease_until IS NULL OR chatwoot_status_lease_until <= ?)";
   const claimed = await db.prepare(
     `
@@ -3465,11 +3465,11 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
   ).bind(
     lease,
     now + LEASE_DURATION,
-    scope2.accountId,
+    scope4.accountId,
     ...inboxes,
     now,
     now,
-    scope2.inboxIds.has(platformInboxId) ? platformInboxId : 0,
+    scope4.inboxIds.has(platformInboxId) ? platformInboxId : 0,
     now - CHATWOOT_REVIEW_DELAY,
     now,
     now
@@ -3498,7 +3498,7 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
   ), "release");
   let link = null;
   try {
-    const identity2 = await db.prepare(
+    const identity3 = await db.prepare(
       `
         SELECT l.account_id AS "accountId", l.inbox_id AS "inboxId",
                l.conversation_id AS "conversationId", l.contact_id AS "contactId",
@@ -3508,11 +3508,11 @@ async function processChatwootStatus(db, reader, scope2, platformInboxId, now = 
          WHERE l.ticket_id = ? AND l.destination_blocked = 0
       `
     ).bind(claimed.id).first();
-    if (identity2) {
-      const { platformAccount, openedBy, ...ref } = identity2;
+    if (identity3) {
+      const { platformAccount, openedBy, ...ref2 } = identity3;
       link = {
-        ...ref,
-        expectedIdentifier: ref.destinationProof ? void 0 : await platformContactIdentifier(platformAccount, openedBy)
+        ...ref2,
+        expectedIdentifier: ref2.destinationProof ? void 0 : await platformContactIdentifier(platformAccount, openedBy)
       };
     }
     const confirmed = link && await reader.setPlatformStatus(
@@ -3574,9 +3574,9 @@ function sameHost(a, b2) {
   return a.computerId === b2.computerId && a.gatewayId === b2.gatewayId && a.generation === b2.generation;
 }
 __name(sameHost, "sameHost");
-function visible(scope2, account2, uid2, target, now) {
-  if (!scope2) return false;
-  const { access, inventory } = scope2;
+function visible(scope4, account2, uid2, target, now) {
+  if (!scope4) return false;
+  const { access, inventory } = scope4;
   if (access.version !== 1 || inventory.version !== 1 || access.accountId !== account2 || inventory.accountId !== account2 || access.actorId !== uid2 || !access.grantRevision || !Number.isSafeInteger(access.expiresAt) || access.expiresAt <= now || !access.capabilities.includes("discover") || !target.computerId || !target.gatewayId || !Number.isSafeInteger(target.generation) || target.generation < 1 || !sameHost(access, target) || !sameHost(inventory.computer, target))
     return false;
   switch (target.scope) {
@@ -3794,10 +3794,23 @@ async function readPreference(db, p) {
   };
 }
 __name(readPreference, "readPreference");
+async function savePreference(db, p) {
+  const revision = crypto.randomUUID();
+  const result = p.preferenceRevision === "new" ? await db.prepare(insertPreference).bind(...identity(p), Number(p.enabled), revision).run() : await db.prepare(replacePreference).bind(
+    Number(p.enabled),
+    revision,
+    ...identity(p),
+    p.preferenceRevision
+  ).run();
+  return result.meta.changes === 1 ? { ...p, preferenceRevision: revision } : null;
+}
+__name(savePreference, "savePreference");
 var selectDelivery = "SELECT revision, entry_json FROM notice_delivery WHERE account_id = ? AND delivery_key = ?";
 var replaceDelivery = "UPDATE notice_delivery SET revision = ?, state = ?, entry_json = ?, updated_at = ? WHERE account_id = ? AND delivery_key = ? AND revision = ?";
 var insertDelivery = "INSERT INTO notice_delivery (revision,state,entry_json,updated_at,account_id,delivery_key,category) VALUES (?,?,?,?,?,?,?) ON CONFLICT (account_id,delivery_key) DO NOTHING";
 var selectPreference = "SELECT enabled,revision FROM notice_preferences WHERE account_id = ? AND recipient_id = ? AND category = ? AND channel = ?";
+var insertPreference = "INSERT INTO notice_preferences (account_id,recipient_id,category,channel,enabled,revision) VALUES (?,?,?,?,?,?) ON CONFLICT (account_id,recipient_id,category,channel) DO NOTHING";
+var replacePreference = "UPDATE notice_preferences SET enabled = ?, revision = ? WHERE account_id = ? AND recipient_id = ? AND category = ? AND channel = ? AND revision = ?";
 
 // worker/account/support-notices.ts
 function event(row) {
@@ -3822,10 +3835,10 @@ function supportNotices(s) {
       return null;
     const match = /^support\.reply:(s[a-z0-9]{9}):(desk|local):([1-9]\d*)$/.exec(d.eventId);
     if (!match) return null;
-    const id2 = Number(match[3]);
-    if (!Number.isSafeInteger(id2)) return null;
+    const id3 = Number(match[3]);
+    if (!Number.isSafeInteger(id3)) return null;
     const desk = match[2] === "desk";
-    const row = await db.prepare(current).bind(account2, since, match[1], desk ? id2 : null, desk ? null : id2).first();
+    const row = await db.prepare(current).bind(account2, since, match[1], desk ? id3 : null, desk ? null : id3).first();
     if (!row || event(row) !== d.eventId || row.opened_by !== d.recipientId || invitation.test(row.body))
       return null;
     const role = await directory2.roleOf(account2, row.opened_by);
@@ -3879,9 +3892,9 @@ __name(supportNotices, "supportNotices");
 
 // worker/chatwoot-delivery.ts
 var RECOVERY_DELAY = 6e4;
-async function processChatwootDelivery(db, reader, scope2, platformInboxId, now = Date.now(), review) {
+async function processChatwootDelivery(db, reader, scope4, platformInboxId, now = Date.now(), review) {
   const reviewMessageId = review?.id ?? 0;
-  const inboxes = [...scope2.inboxIds];
+  const inboxes = [...scope4.inboxIds];
   const pending2 = await db.prepare(
     `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
@@ -3903,9 +3916,9 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
      LIMIT 1
   `
   ).bind(
-    scope2.accountId,
+    scope4.accountId,
     ...inboxes,
-    scope2.inboxIds.has(platformInboxId) ? platformInboxId : 0,
+    scope4.inboxIds.has(platformInboxId) ? platformInboxId : 0,
     reviewMessageId,
     now,
     reviewMessageId,
@@ -4021,7 +4034,7 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
     await delayCheck(db, pending2.id, now);
     return "awaiting-receipt";
   }
-  const receipt = await db.prepare(
+  const receipt2 = await db.prepare(
     `
     UPDATE support_chatwoot_delivery SET remote_message_id = ?
      WHERE message_id = ? AND remote_message_id IS NULL
@@ -4030,7 +4043,7 @@ async function processChatwootDelivery(db, reader, scope2, platformInboxId, now 
        )
   `
   ).bind(remoteId, pending2.id, pending2.ticket_id).run();
-  return receipt.meta.changes ? "delivered" : "idle";
+  return receipt2.meta.changes ? "delivered" : "idle";
 }
 __name(processChatwootDelivery, "processChatwootDelivery");
 function platformMessage(pending2) {
@@ -4061,11 +4074,11 @@ __name(delayCheck, "delayCheck");
 
 // worker/chatwoot-sync.ts
 var CHATWOOT_INBOUND_CRON = "* * * * *";
-function referenceValues3(ref) {
-  return [ref.accountId, ref.inboxId, ref.conversationId];
+function referenceValues3(ref2) {
+  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
 }
 __name(referenceValues3, "referenceValues");
-async function findLink(db, ref) {
+async function findLink(db, ref2) {
   return db.prepare(
     `
     SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
@@ -4073,10 +4086,10 @@ async function findLink(db, ref) {
       FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
   `
-  ).bind(...referenceValues3(ref)).first();
+  ).bind(...referenceValues3(ref2)).first();
 }
 __name(findLink, "findLink");
-async function applySnapshot(db, claim3, link, snapshot, now) {
+async function applySnapshot(db, claim3, link, snapshot2, now) {
   const currentLease = `
     account_id = ? AND inbox_id = ? AND conversation_id = ?
     AND lease_token = ? AND revision = ? AND lease_until > ?
@@ -4096,11 +4109,11 @@ async function applySnapshot(db, claim3, link, snapshot, now) {
   const writeArgs = [
     link.ticket_id,
     claim3.revision,
-    snapshot.updatedAt,
+    snapshot2.updatedAt,
     ...leaseArgs
   ];
-  const lastPublicMessageAt = snapshot.messages.reduce(
-    (latest3, message2) => Math.max(latest3, Math.round(message2.createdAt * 1e3)),
+  const lastPublicMessageAt = snapshot2.messages.reduce(
+    (latest4, message2) => Math.max(latest4, Math.round(message2.createdAt * 1e3)),
     0
   );
   await db.batch([
@@ -4137,14 +4150,14 @@ async function applySnapshot(db, claim3, link, snapshot, now) {
          AND ${hasLease}
     `
     ).bind(
-      snapshot.state,
+      snapshot2.state,
       now,
       link.ticket_id,
       link.ticket_updated_at,
-      snapshot.state,
+      snapshot2.state,
       lastPublicMessageAt,
       link.ticket_id,
-      snapshot.updatedAt,
+      snapshot2.updatedAt,
       ...leaseArgs
     ),
     db.prepare(
@@ -4158,9 +4171,9 @@ async function applySnapshot(db, claim3, link, snapshot, now) {
            ) AND ${hasLease}
       `
     ).bind(
-      snapshot.updatedAt,
+      snapshot2.updatedAt,
       link.ticket_id,
-      snapshot.updatedAt,
+      snapshot2.updatedAt,
       link.ticket_id,
       link.ticket_updated_at,
       now,
@@ -4184,14 +4197,14 @@ async function applySnapshot(db, claim3, link, snapshot, now) {
          AND (remote_updated_at IS NULL OR remote_updated_at <= ?) AND ${hasLease}
     `
     ).bind(
-      snapshot.updatedAt,
+      snapshot2.updatedAt,
       claim3.revision,
       link.ticket_id,
       link.contact_id,
-      snapshot.updatedAt,
+      snapshot2.updatedAt,
       ...leaseArgs
     ),
-    ...snapshot.messages.map(
+    ...snapshot2.messages.map(
       (message2) => db.prepare(
         `
         INSERT INTO support_messages
@@ -4257,7 +4270,7 @@ async function processChatwootInbound(db, reader, platformInboxId) {
       await completeChatwootConversation(db, claim3);
       return "held";
     }
-    const snapshot = await readLinkedChatwootConversation(reader, {
+    const snapshot2 = await readLinkedChatwootConversation(reader, {
       ...claim3,
       contactId: link.contact_id,
       destinationProof: link.destination_proof,
@@ -4266,7 +4279,7 @@ async function processChatwootInbound(db, reader, platformInboxId) {
         link.opened_by
       )
     });
-    await applySnapshot(db, claim3, link, snapshot, Date.now());
+    await applySnapshot(db, claim3, link, snapshot2, Date.now());
     await completeChatwootConversation(db, claim3);
     return "processed";
   } catch (error) {
@@ -4296,12 +4309,12 @@ async function flushChatwootInbound(env, db, notices) {
 }
 __name(flushChatwootInbound, "flushChatwootInbound");
 async function flushBridge(env, db) {
-  const scope2 = chatwootBridgeScope(env);
+  const scope4 = chatwootBridgeScope(env);
   const origin = env.CHATWOOT_BRIDGE_URL;
   const token = env.CHATWOOT_BRIDGE_API_TOKEN;
-  if (!scope2 || !origin || !token) return;
+  if (!scope4 || !origin || !token) return;
   const reader = createChatwootReader({
-    ...scope2,
+    ...scope4,
     origin,
     token,
     destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
@@ -4317,12 +4330,12 @@ async function flushBridge(env, db) {
         reader,
         provision?.inboxId
       );
-      if (result === "idle" && syncToDesk && await enqueueChatwootRecheck(db, scope2))
+      if (result === "idle" && syncToDesk && await enqueueChatwootRecheck(db, scope4))
         await processChatwootInbound(db, reader, provision?.inboxId);
     })(),
-    syncToDesk ? processChatwootDelivery(db, reader, scope2, platformInbox) : void 0,
+    syncToDesk ? processChatwootDelivery(db, reader, scope4, platformInbox) : void 0,
     provision ? processChatwootProvision(db, reader, provision) : void 0,
-    syncToDesk ? processChatwootStatus(db, reader, scope2, platformInbox) : void 0
+    syncToDesk ? processChatwootStatus(db, reader, scope4, platformInbox) : void 0
   ]);
   for (const result of outcomes)
     if (result.status === "rejected") throw result.reason;
@@ -4578,17 +4591,17 @@ function jsonStringifyRequestData(data) {
   return JSON.stringify(data, dateTimeReplacer);
 }
 __name(jsonStringifyRequestData, "jsonStringifyRequestData");
-function validatePath(path) {
-  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
-    throw new Error(`Request path must be a string beginning with a single "/", got: ${JSON.stringify(path)}`);
+function validatePath(path2) {
+  if (typeof path2 !== "string" || !path2.startsWith("/") || path2.startsWith("//")) {
+    throw new Error(`Request path must be a string beginning with a single "/", got: ${JSON.stringify(path2)}`);
   }
 }
 __name(validatePath, "validatePath");
-function getAPIMode(path) {
-  if (!path) {
+function getAPIMode(path2) {
+  if (!path2) {
     return "v1";
   }
-  return path.startsWith("/v2") ? "v2" : "v1";
+  return path2.startsWith("/v2") ? "v2" : "v1";
 }
 __name(getAPIMode, "getAPIMode");
 function parseHttpHeaderAsString(header) {
@@ -4649,7 +4662,7 @@ var HttpClient = class _HttpClient {
   getClientName() {
     throw new Error("getClientName not implemented.");
   }
-  makeRequest(host, port, path, method, headers2, requestData, protocol, timeout) {
+  makeRequest(host, port, path2, method, headers2, requestData, protocol, timeout) {
     throw new Error("makeRequest not implemented.");
   }
   /** Helper to make a consistent timeout error across implementations. */
@@ -4816,12 +4829,12 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
   getClientName() {
     return "fetch";
   }
-  async makeRequest(host, port, path, method, headers2, requestData, protocol, timeout) {
+  async makeRequest(host, port, path2, method, headers2, requestData, protocol, timeout) {
     const isInsecureConnection = protocol === "http";
-    if (!path.startsWith("/")) {
-      throw new Error(`Only relative paths are supported, got: "${path}"`);
+    if (!path2.startsWith("/")) {
+      throw new Error(`Only relative paths are supported, got: "${path2}"`);
     }
-    const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path}`);
+    const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path2}`);
     url.port = port;
     const methodHasPayload = method == "POST" || method == "PUT" || method == "PATCH";
     const body8 = requestData || (methodHasPayload ? "" : void 0);
@@ -6551,8 +6564,8 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
     return sleepSeconds * 1e3;
   }
   // Max retries can be set on a per request basis. Favor those over the global setting
-  _getMaxNetworkRetries(settings = {}) {
-    return settings.maxNetworkRetries !== void 0 && Number.isInteger(settings.maxNetworkRetries) ? settings.maxNetworkRetries : this._stripe.getMaxNetworkRetries();
+  _getMaxNetworkRetries(settings2 = {}) {
+    return settings2.maxNetworkRetries !== void 0 && Number.isInteger(settings2.maxNetworkRetries) ? settings2.maxNetworkRetries : this._stripe.getMaxNetworkRetries();
   }
   _defaultIdempotencyKey(method, apiMode) {
     const genKey = /* @__PURE__ */ __name(() => {
@@ -6641,7 +6654,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
       }
     }
   }
-  _rawRequest(method, path, params, options, usage) {
+  _rawRequest(method, path2, params, options, usage) {
     return new Promise((resolve2, reject3) => {
       try {
         const requestMethod = method.toUpperCase();
@@ -6655,7 +6668,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
         }
         const apiBase = processed.apiBase || (options?.apiBase ?? null);
         const host = apiBase ? this._stripe.resolveBaseAddress(apiBase) : null;
-        this._request(requestMethod, host, path, data, processed.authenticator, {
+        this._request(requestMethod, host, path2, data, processed.authenticator, {
           headers: processed.headers,
           settings: processed.settings,
           streaming: processed.streaming
@@ -6677,11 +6690,11 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
   /**
    * This is the main HTTP method that all resources eventually call
    */
-  _request(method, host, path, data, authenticator, options, usage = [], callback, requestDataProcessor = null) {
+  _request(method, host, path2, data, authenticator, options, usage = [], callback, requestDataProcessor = null) {
     let requestData;
     authenticator = authenticator ?? this._stripe._authenticator;
-    validatePath(path);
-    const apiMode = getAPIMode(path);
+    validatePath(path2);
+    const apiMode = getAPIMode(path2);
     const retryRequest = /* @__PURE__ */ __name((requestFn, apiVersion, headers2, requestRetries) => {
       return setTimeout(requestFn, this._getSleepTimeInMS(requestRetries), apiVersion, headers2, requestRetries + 1);
     }, "retryRequest");
@@ -6690,7 +6703,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
       const request = {
         host: host || this._stripe.getApiField("host"),
         port: this._stripe.getApiField("port"),
-        path,
+        path: path2,
         method,
         headers: Object.assign({}, headers2),
         body: requestData,
@@ -6707,7 +6720,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
           account: parseHttpHeaderAsString(headers2["Stripe-Account"]),
           idempotency_key: parseHttpHeaderAsString(headers2["Idempotency-Key"]),
           method,
-          path,
+          path: path2,
           body: this._stripe.getEmitEventBodiesEnabled() ? data ?? void 0 : void 0,
           request_start_time: requestStartTime
         });
@@ -6898,14 +6911,14 @@ var V1Iterator = class {
   static {
     __name(this, "V1Iterator");
   }
-  constructor(firstPagePromise, params, options, method, path, spec, stripeResource) {
+  constructor(firstPagePromise, params, options, method, path2, spec, stripeResource) {
     this.index = 0;
     this.pagePromise = firstPagePromise;
     this.promiseCache = { currentPromise: null };
     this.params = params;
     this.options = options;
     this.method = method;
-    this.path = path;
+    this.path = path2;
     this.spec = spec;
     this.stripeResource = stripeResource;
   }
@@ -7041,14 +7054,14 @@ var V2ListIterator = class {
     return nextPromise;
   }
 };
-var makeAutoPaginationMethods = /* @__PURE__ */ __name((stripeResource, params, options, method, path, spec, firstPagePromise) => {
-  const apiMode = getAPIMode(path);
+var makeAutoPaginationMethods = /* @__PURE__ */ __name((stripeResource, params, options, method, path2, spec, firstPagePromise) => {
+  const apiMode = getAPIMode(path2);
   const methodType = spec?.methodType;
   if (apiMode !== "v2" && methodType === "search") {
-    return makeAutoPaginationMethodsFromIterator(new V1SearchIterator(firstPagePromise, params, options, method, path, spec, stripeResource));
+    return makeAutoPaginationMethodsFromIterator(new V1SearchIterator(firstPagePromise, params, options, method, path2, spec, stripeResource));
   }
   if (apiMode !== "v2" && methodType === "list") {
-    return makeAutoPaginationMethodsFromIterator(new V1ListIterator(firstPagePromise, params, options, method, path, spec, stripeResource));
+    return makeAutoPaginationMethodsFromIterator(new V1ListIterator(firstPagePromise, params, options, method, path2, spec, stripeResource));
   }
   if (apiMode === "v2" && methodType === "list") {
     return makeAutoPaginationMethodsFromIterator(new V2ListIterator(firstPagePromise, options, spec, stripeResource));
@@ -7225,13 +7238,13 @@ var StripeResource = class {
   }
   initialize(_stripe, _deprecatedUrlData) {
   }
-  _makeRequest(method, path, params, options, spec) {
+  _makeRequest(method, path2, params, options, spec) {
     const requestMethod = method.toUpperCase();
     const encode2 = spec?.encode || ((data2) => data2);
     let data = encode2(params ? { ...params } : {});
-    if (spec?.methodType === "search" && getAPIMode(path) === "v2" && data.limit !== void 0) {
-      if (!path.includes("?")) {
-        path = `${path}?limit=${encodeURIComponent(String(data.limit))}`;
+    if (spec?.methodType === "search" && getAPIMode(path2) === "v2" && data.limit !== void 0) {
+      if (!path2.includes("?")) {
+        path2 = `${path2}?limit=${encodeURIComponent(String(data.limit))}`;
       }
       delete data.limit;
     }
@@ -7274,7 +7287,7 @@ var StripeResource = class {
       __name(requestCallback, "requestCallback");
       const emptyQuery = Object.keys(queryData).length === 0;
       const fullPath = [
-        path,
+        path2,
         emptyQuery ? "" : "?",
         queryStringifyRequestData(queryData)
       ].join("");
@@ -7285,7 +7298,7 @@ var StripeResource = class {
       }, usage, requestCallback, this.requestDataProcessor?.bind(this));
     });
     if (spec?.methodType) {
-      Object.assign(innerPromise, makeAutoPaginationMethods(this, params ? { ...params } : {}, options, requestMethod, path, spec, innerPromise));
+      Object.assign(innerPromise, makeAutoPaginationMethods(this, params ? { ...params } : {}, options, requestMethod, path2, spec, innerPromise));
     }
     return innerPromise;
   }
@@ -7709,8 +7722,8 @@ var AccountTokenResource = class extends StripeResource {
    * Retrieves an Account Token.
    * @throws Stripe.RateLimitError
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/core/account_tokens/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/core/account_tokens/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -7730,38 +7743,38 @@ var AccountResource = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Account.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Disables your access to a Financial Connections Account. You will no longer be able to access data associated with the account (e.g. balances, transactions).
    */
-  disconnect(id2, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/disconnect`, params, options);
+  disconnect(id3, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/disconnect`, params, options);
   }
   /**
    * Refreshes the data associated with a Financial Connections Account.
    */
-  refresh(id2, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/refresh`, params, options);
+  refresh(id3, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/refresh`, params, options);
   }
   /**
    * Subscribes to periodic refreshes of data associated with a Financial Connections Account. When the account status is active, data is typically refreshed once a day.
    */
-  subscribe(id2, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/subscribe`, params, options);
+  subscribe(id3, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/subscribe`, params, options);
   }
   /**
    * Unsubscribes from periodic refreshes of data associated with a Financial Connections Account.
    */
-  unsubscribe(id2, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/unsubscribe`, params, options);
+  unsubscribe(id3, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/unsubscribe`, params, options);
   }
   /**
    * Lists all owners for a given Account
    */
-  listOwners(id2, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id2)}/owners`, params, options, {
+  listOwners(id3, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/owners`, params, options, {
       methodType: "list"
     });
   }
@@ -7828,15 +7841,15 @@ var PersonResource = class extends StripeResource {
    * Delete a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  del(accountId, id2, params, options) {
-    return this._makeRequest("DELETE", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options);
+  del(accountId, id3, params, options) {
+    return this._makeRequest("DELETE", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(accountId, id2, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(accountId, id3, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -7852,8 +7865,8 @@ var PersonResource = class extends StripeResource {
    * Updates a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  update(accountId, id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options, {
+  update(accountId, id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -7903,8 +7916,8 @@ var PersonTokenResource = class extends StripeResource {
    * Retrieves a Person Token associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(accountId, id2, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/person_tokens/${encodeURIComponent(id2)}`, params, options);
+  retrieve(accountId, id3, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/person_tokens/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -8005,8 +8018,8 @@ var AccountResource2 = class extends StripeResource {
    * Retrieves the details of an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8032,8 +8045,8 @@ var AccountResource2 = class extends StripeResource {
    * Updates the details of an Account.
    * @throws Stripe.RateLimitError
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -8078,8 +8091,8 @@ var AccountResource2 = class extends StripeResource {
    * Removes access to the Account and its associated resources. Closed Accounts can no longer be operated on, but limited information can still be retrieved through the API in order to be able to track their history.
    * @throws Stripe.RateLimitError
    */
-  close(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id2)}/close`, params, options, {
+  close(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id3)}/close`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8119,8 +8132,8 @@ var ActiveEntitlementResource = class extends StripeResource {
   /**
    * Retrieve an active entitlement
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/entitlements/active_entitlements/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/entitlements/active_entitlements/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -8140,8 +8153,8 @@ var AdjustmentResource = class extends StripeResource {
   /**
    * Retrieves the details of an Adjustment by ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/adjustments/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/adjustments/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -8167,26 +8180,26 @@ var AlertResource = class extends StripeResource {
   /**
    * Retrieves a billing alert given an ID
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/billing/alerts/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/billing/alerts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Reactivates this alert, allowing it to trigger again.
    */
-  activate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id2)}/activate`, params, options);
+  activate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id3)}/activate`, params, options);
   }
   /**
    * Archives this alert, removing it from the list view and APIs. This is non-reversible.
    */
-  archive(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id2)}/archive`, params, options);
+  archive(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id3)}/archive`, params, options);
   }
   /**
    * Deactivates this alert, preventing it from triggering.
    */
-  deactivate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id2)}/deactivate`, params, options);
+  deactivate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id3)}/deactivate`, params, options);
   }
 };
 
@@ -8227,21 +8240,21 @@ var AuthenticationResource = class extends StripeResource {
   /**
    * This endpoint retrieves a 3DS Authentication.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/three_d_secure/authentications/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/three_d_secure/authentications/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * This endpoint cancels a 3DS Authentication. You can cancel a 3DS Authentication object when it's in a non-final status:
    * requires_submission or requires_challenge.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id3)}/cancel`, params, options);
   }
   /**
    * This endpoint submits a 3DS Authentication. You can submit a 3DS Authentication object when it has status requires_submission. Refer to the [Submit the 3DS Authentication object section of the Standalone 3DS guide](https://docs.stripe.com/payments/3d-secure/standalone-3d-secure#submit-the-3ds-authentication-object) for more information.
    */
-  submit(id2, params, options) {
-    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id2)}/submit`, params, options);
+  submit(id3, params, options) {
+    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id3)}/submit`, params, options);
   }
 };
 
@@ -8439,8 +8452,8 @@ var AuthorizationResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Authorization object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/authorizations/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/authorizations/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8608,8 +8621,8 @@ var AuthorizationResource = class extends StripeResource {
   /**
    * Updates the specified Issuing Authorization object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8779,8 +8792,8 @@ var AuthorizationResource = class extends StripeResource {
    * This method is deprecated. Instead, [respond directly to the webhook request to approve an authorization](https://docs.stripe.com/docs/issuing/controls/real-time-authorizations#authorization-handling).
    * @deprecated
    */
-  approve(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id2)}/approve`, params, options, {
+  approve(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id3)}/approve`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8950,8 +8963,8 @@ var AuthorizationResource = class extends StripeResource {
    * This method is deprecated. Instead, [respond directly to the webhook request to decline an authorization](https://docs.stripe.com/docs/issuing/controls/real-time-authorizations#authorization-handling).
    * @deprecated
    */
-  decline(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id2)}/decline`, params, options, {
+  decline(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id3)}/decline`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -9332,8 +9345,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Capture a test-mode authorization.
    */
-  capture(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/capture`, params, options, {
+  capture(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/capture`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -9554,8 +9567,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Expire a test-mode Authorization.
    */
-  expire(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/expire`, params, options, {
+  expire(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/expire`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -9723,8 +9736,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Finalize the amount on an Authorization prior to capture, when the initial authorization was for an estimated amount.
    */
-  finalizeAmount(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/finalize_amount`, params, options, {
+  finalizeAmount(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/finalize_amount`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -9929,8 +9942,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Respond to a fraud challenge on a testmode Issuing authorization, simulating either a confirmation of fraud or a correction of legitimacy.
    */
-  respond(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/fraud_challenges/respond`, params, options, {
+  respond(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/fraud_challenges/respond`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10098,8 +10111,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Increment a test-mode Authorization.
    */
-  increment(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/increment`, params, options, {
+  increment(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/increment`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10267,8 +10280,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Reverse a test-mode Authorization.
    */
-  reverse(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id2)}/reverse`, params, options, {
+  reverse(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/reverse`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10443,8 +10456,8 @@ var CalculationResource = class extends StripeResource {
   /**
    * Retrieves a Tax Calculation object, if the calculation hasn't expired.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Calculates tax based on the input and returns a Tax Calculation object.
@@ -10455,8 +10468,8 @@ var CalculationResource = class extends StripeResource {
   /**
    * Retrieves the line items of a tax calculation as a collection, if the calculation hasn't expired.
    */
-  listLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id2)}/line_items`, params, options, {
+  listLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id3)}/line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -10484,14 +10497,14 @@ var CardholderResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Cardholder object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/cardholders/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/cardholders/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified Issuing Cardholder object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/cardholders/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/cardholders/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -10517,14 +10530,14 @@ var CardResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Card object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/cards/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/cards/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified Issuing Card object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/cards/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/cards/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -10536,32 +10549,32 @@ var CardResource2 = class extends StripeResource {
   /**
    * Updates the shipping status of the specified Issuing Card object to delivered.
    */
-  deliverCard(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/deliver`, params, options);
+  deliverCard(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/deliver`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to failure.
    */
-  failCard(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/fail`, params, options);
+  failCard(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/fail`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to returned.
    */
-  returnCard(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/return`, params, options);
+  returnCard(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/return`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to shipped.
    */
-  shipCard(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/ship`, params, options);
+  shipCard(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/ship`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to submitted. This method requires Stripe Version ‘2024-09-30.acacia' or later.
    */
-  submitCard(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id2)}/shipping/submit`, params, options);
+  submitCard(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/submit`, params, options);
   }
 };
 
@@ -10587,14 +10600,14 @@ var ConfigurationResource = class extends StripeResource {
   /**
    * Retrieves a configuration that describes the functionality of the customer portal.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/billing_portal/configurations/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/billing_portal/configurations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a configuration that describes the functionality of the customer portal.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing_portal/configurations/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing_portal/configurations/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -10606,20 +10619,20 @@ var ConfigurationResource2 = class extends StripeResource {
   /**
    * Deletes a Configuration object.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/configurations/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/configurations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a Configuration object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/configurations/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/configurations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a new Configuration object.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/configurations/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/configurations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of Configuration objects.
@@ -10692,8 +10705,8 @@ var CreditBalanceTransactionResource = class extends StripeResource {
   /**
    * Retrieves a credit balance transaction.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/billing/credit_balance_transactions/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/billing/credit_balance_transactions/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -10719,26 +10732,26 @@ var CreditGrantResource = class extends StripeResource {
   /**
    * Retrieves a credit grant.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/billing/credit_grants/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/billing/credit_grants/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a credit grant.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Expires a credit grant.
    */
-  expire(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id2)}/expire`, params, options);
+  expire(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id3)}/expire`, params, options);
   }
   /**
    * Voids a credit grant.
    */
-  voidGrant(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id2)}/void`, params, options);
+  voidGrant(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id3)}/void`, params, options);
   }
 };
 
@@ -10764,8 +10777,8 @@ var CreditReversalResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing CreditReversal by passing the unique CreditReversal ID from either the CreditReversal creation request or CreditReversal list
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/credit_reversals/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/credit_reversals/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -10777,8 +10790,8 @@ var CustomerResource = class extends StripeResource {
   /**
    * Create a test incoming bank transfer
    */
-  fundCashBalance(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/customers/${encodeURIComponent(id2)}/fund_cash_balance`, params, options);
+  fundCashBalance(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/customers/${encodeURIComponent(id3)}/fund_cash_balance`, params, options);
   }
 };
 
@@ -10804,8 +10817,8 @@ var DebitReversalResource = class extends StripeResource {
   /**
    * Retrieves a DebitReversal object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/debit_reversals/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/debit_reversals/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -10831,20 +10844,20 @@ var DisputeResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Dispute object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/disputes/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/disputes/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified Issuing Dispute object by setting the values of the parameters passed. Any parameters not provided will be left unchanged. Properties on the evidence object can be unset by passing in an empty string.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Submits an Issuing Dispute to the card network. Stripe validates that all evidence fields required for the dispute's reason are present. For more details, see [Dispute reasons and evidence](https://docs.stripe.com/docs/issuing/purchases/disputes#dispute-reasons-and-evidence).
    */
-  submit(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id2)}/submit`, params, options);
+  submit(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id3)}/submit`, params, options);
   }
 };
 
@@ -10866,8 +10879,8 @@ var EarlyFraudWarningResource = class extends StripeResource {
    *
    * Please refer to the [early fraud warning](https://docs.stripe.com/api#early_fraud_warning_object) object reference for more details.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/radar/early_fraud_warnings/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/radar/early_fraud_warnings/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -10893,38 +10906,38 @@ var EventDestinationResource = class extends StripeResource {
   /**
    * Delete an event destination.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v2/core/event_destinations/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v2/core/event_destinations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the details of an event destination.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/core/event_destinations/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/core/event_destinations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Update the details of an event destination.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Disable an event destination.
    */
-  disable(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id2)}/disable`, params, options);
+  disable(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id3)}/disable`, params, options);
   }
   /**
    * Enable an event destination.
    */
-  enable(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id2)}/enable`, params, options);
+  enable(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id3)}/enable`, params, options);
   }
   /**
    * Send a `ping` event to an event destination.
    */
-  ping(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id2)}/ping`, params, options);
+  ping(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id3)}/ping`, params, options);
   }
 };
 
@@ -10952,11 +10965,11 @@ var EventResource = class extends StripeResource {
    * Retrieves the details of an event if it was created in the last 30 days. Supply the unique
    * identifier of the event, which might have been delivered to your event destination.
    */
-  retrieve(id2, params, options) {
+  retrieve(id3, params, options) {
     const transformResponseData = /* @__PURE__ */ __name((response) => {
       return this.addFetchRelatedObjectIfNeeded(response);
     }, "transformResponseData");
-    return this._makeRequest("GET", `/v2/core/events/${encodeURIComponent(id2)}`, params, options, {
+    return this._makeRequest("GET", `/v2/core/events/${encodeURIComponent(id3)}`, params, options, {
       transformResponseData
     });
   }
@@ -11007,14 +11020,14 @@ var FeatureResource = class extends StripeResource {
   /**
    * Retrieves a feature
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/entitlements/features/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/entitlements/features/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Update a feature's metadata or permanently deactivate it.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/entitlements/features/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/entitlements/features/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -11040,20 +11053,20 @@ var FeedbackOptionResource = class extends StripeResource {
   /**
    * Retrieves a feedback option object given an ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/billing/feedback_options/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/billing/feedback_options/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the description of an existing feedback option.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Deactivates a feedback option. Deactivated feedback options cannot be used in portal configurations.
    */
-  deactivate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id2)}/deactivate`, params, options);
+  deactivate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id3)}/deactivate`, params, options);
   }
 };
 
@@ -11079,32 +11092,32 @@ var FinancialAccountResource = class extends StripeResource {
   /**
    * Retrieves the details of a FinancialAccount.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the details of a FinancialAccount.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Closes a FinancialAccount. A FinancialAccount can only be closed if it has a zero balance, has no pending InboundTransfers, and has canceled all attached Issuing cards.
    */
-  close(id2, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}/close`, params, options);
+  close(id3, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}/close`, params, options);
   }
   /**
    * Updates the Features associated with a FinancialAccount.
    */
-  updateFeatures(id2, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}/features`, params, options);
+  updateFeatures(id3, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}/features`, params, options);
   }
   /**
    * Retrieves Features information associated with the FinancialAccount.
    */
-  retrieveFeatures(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id2)}/features`, params, options);
+  retrieveFeatures(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}/features`, params, options);
   }
 };
 
@@ -11124,14 +11137,14 @@ var FinancialAccountResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing FinancialAccount.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/financial_accounts/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/financial_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing FinancialAccount using the provided parameters.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/financial_accounts/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/financial_accounts/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -11159,8 +11172,8 @@ var FinancialAddressResource = class extends StripeResource {
   /**
    * Retrieve a FinancialAddress (V2 shape).
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/financial_addresses/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/financial_addresses/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -11173,8 +11186,8 @@ var FinancialAddressResource2 = class extends StripeResource {
    * Simulate crediting a FinancialAddress in a Sandbox environment. This can be used to add virtual funds and increase your balance for testing.
    * @throws Stripe.FeatureNotEnabledError
    */
-  credit(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/test_helpers/financial_addresses/${encodeURIComponent(id2)}/credit`, params, options);
+  credit(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/test_helpers/financial_addresses/${encodeURIComponent(id3)}/credit`, params, options);
   }
 };
 
@@ -11204,8 +11217,8 @@ var GbBankAccountResource = class extends StripeResource {
   /**
    * Retrieve a GB bank account.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Archive a GBBankAccount object. Archived GBBankAccount objects cannot be used as outbound destinations
@@ -11213,15 +11226,15 @@ var GbBankAccountResource = class extends StripeResource {
    * @throws Stripe.CannotProceedError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id2)}/archive`, params, options);
+  archive(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id3)}/archive`, params, options);
   }
   /**
    * Unarchive a GBBankAccount object.
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id2)}/unarchive`, params, options);
+  unarchive(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id3)}/unarchive`, params, options);
   }
 };
 
@@ -11334,8 +11347,8 @@ var ImportResource = class extends StripeResource {
   /**
    * Retrieves a ProductCatalogImport by ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/commerce/product_catalog/imports/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/commerce/product_catalog/imports/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -11387,20 +11400,20 @@ var InboundTransferResource = class extends StripeResource {
   /**
    * Transitions a test mode created InboundTransfer to the failed status. The InboundTransfer must already be in the processing state.
    */
-  fail(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id2)}/fail`, params, options);
+  fail(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id3)}/fail`, params, options);
   }
   /**
    * Marks the test mode InboundTransfer object as returned and links the InboundTransfer to a ReceivedDebit. The InboundTransfer must already be in the succeeded state.
    */
-  returnInboundTransfer(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id2)}/return`, params, options);
+  returnInboundTransfer(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id3)}/return`, params, options);
   }
   /**
    * Transitions a test mode created InboundTransfer to the succeeded status. The InboundTransfer must already be in the processing state.
    */
-  succeed(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id2)}/succeed`, params, options);
+  succeed(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id3)}/succeed`, params, options);
   }
 };
 
@@ -11426,14 +11439,14 @@ var InboundTransferResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing InboundTransfer.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/inbound_transfers/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/inbound_transfers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Cancels an InboundTransfer.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/inbound_transfers/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/inbound_transfers/${encodeURIComponent(id3)}/cancel`, params, options);
   }
 };
 
@@ -11460,8 +11473,8 @@ var InboundTransferResource3 = class extends StripeResource {
   /**
    * Retrieve an InboundTransfer by ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/inbound_transfers/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/inbound_transfers/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -11487,20 +11500,20 @@ var InstallResource = class extends StripeResource {
   /**
    * Retrieves an app install. The installing account, the app's developer (with the keys of the account that owns the app or of the app's managed sandbox), and the embedding platform that created the install can retrieve it.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/apps/installs/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/apps/installs/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Reauthorizes an app install. The installer grants the permissions, content security policy entries, and endpoints that the version being installed requests. An account reauthorizes its own installs on any channel with its own key, which grants all of that access, so only give app_install_write to keys that may approve an app's access. App developers and embedding platforms reauthorize installs on connected accounts through Stripe-Account. An app developer can't grant new access. An embedding platform can grant new access only once the app's developer approves its request to embed the app. For private apps, the version being installed is the newest completed upload.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Uninstalls an app from the account that installed it.
    */
-  uninstall(id2, params, options) {
-    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id2)}/uninstall`, params, options);
+  uninstall(id3, params, options) {
+    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id3)}/uninstall`, params, options);
   }
 };
 
@@ -11530,8 +11543,8 @@ var LocationResource = class extends StripeResource {
   /**
    * Fetch the details of a specific tax location using its unique identifier. Use a tax location to calculate taxes based on the location of the end product, such as a performance, instead of the customer address. For more details, check the [integration guide](https://docs.stripe.com/tax/tax-for-tickets/integration-guide).
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax/locations/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax/locations/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -11543,20 +11556,20 @@ var LocationResource2 = class extends StripeResource {
   /**
    * Deletes a Location object.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/locations/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/locations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a Location object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/locations/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/locations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a Location object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/locations/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/locations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of Location objects.
@@ -11678,32 +11691,32 @@ var MeterResource = class extends StripeResource {
   /**
    * Retrieves a billing meter given an ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a billing meter.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * When a meter is deactivated, no more meter events will be accepted for this meter. You can't attach a deactivated meter to a price.
    */
-  deactivate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id2)}/deactivate`, params, options);
+  deactivate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id3)}/deactivate`, params, options);
   }
   /**
    * When a meter is reactivated, events for this meter can be accepted and you can attach the meter to a price.
    */
-  reactivate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id2)}/reactivate`, params, options);
+  reactivate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id3)}/reactivate`, params, options);
   }
   /**
    * Retrieve a list of billing meter event summaries.
    */
-  listEventSummaries(id2, params, options) {
-    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id2)}/event_summaries`, params, options, {
+  listEventSummaries(id3, params, options) {
+    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id3)}/event_summaries`, params, options, {
       methodType: "list"
     });
   }
@@ -11780,8 +11793,8 @@ var OrderResource = class extends StripeResource {
   /**
    * Retrieves the details of a Climate order object with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/climate/orders/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/climate/orders/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -11791,8 +11804,8 @@ var OrderResource = class extends StripeResource {
   /**
    * Updates the specified order by setting the values of the parameters passed.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -11805,8 +11818,8 @@ var OrderResource = class extends StripeResource {
    * might cancel reservations if suppliers fail to deliver. If Frontier cancels the reservation, Stripe
    * provides 90 days advance notice and refunds the amount_total.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id2)}/cancel`, params, options, {
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id3)}/cancel`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -11823,26 +11836,26 @@ var OutboundPaymentResource = class extends StripeResource {
   /**
    * Updates a test mode created OutboundPayment with tracking details. The OutboundPayment must not be cancelable, and cannot be in the canceled or failed states.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the failed status. The OutboundPayment must already be in the processing state.
    */
-  fail(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id2)}/fail`, params, options);
+  fail(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id3)}/fail`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the posted status. The OutboundPayment must already be in the processing state.
    */
-  post(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id2)}/post`, params, options);
+  post(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id3)}/post`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the returned status. The OutboundPayment must already be in the processing state.
    */
-  returnOutboundPayment(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id2)}/return`, params, options);
+  returnOutboundPayment(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id3)}/return`, params, options);
   }
 };
 
@@ -11868,14 +11881,14 @@ var OutboundPaymentResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundPayment by passing the unique OutboundPayment ID from either the OutboundPayment creation request or OutboundPayment list.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/outbound_payments/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/outbound_payments/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Cancel an OutboundPayment.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/outbound_payments/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/outbound_payments/${encodeURIComponent(id3)}/cancel`, params, options);
   }
 };
 
@@ -11907,16 +11920,16 @@ var OutboundPaymentResource3 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundPayment by passing the unique OutboundPayment ID from either the OutboundPayment create or list response.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/outbound_payments/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/outbound_payments/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Cancels an OutboundPayment. Only processing OutboundPayments can be canceled.
    * @throws Stripe.AlreadyCanceledError
    * @throws Stripe.NotCancelableError
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_payments/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_payments/${encodeURIComponent(id3)}/cancel`, params, options);
   }
 };
 
@@ -11947,8 +11960,8 @@ var OutboundSetupIntentResource = class extends StripeResource {
   /**
    * Retrieve an OutboundSetupIntent object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Update an OutboundSetupIntent object.
@@ -11956,14 +11969,14 @@ var OutboundSetupIntentResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Cancel an OutboundSetupIntent object.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id3)}/cancel`, params, options);
   }
 };
 
@@ -11975,26 +11988,26 @@ var OutboundTransferResource = class extends StripeResource {
   /**
    * Updates a test mode created OutboundTransfer with tracking details. The OutboundTransfer must not be cancelable, and cannot be in the canceled or failed states.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the failed status. The OutboundTransfer must already be in the processing state.
    */
-  fail(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id2)}/fail`, params, options);
+  fail(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id3)}/fail`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the posted status. The OutboundTransfer must already be in the processing state.
    */
-  post(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id2)}/post`, params, options);
+  post(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id3)}/post`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the returned status. The OutboundTransfer must already be in the processing state.
    */
-  returnOutboundTransfer(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id2)}/return`, params, options);
+  returnOutboundTransfer(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id3)}/return`, params, options);
   }
 };
 
@@ -12020,14 +12033,14 @@ var OutboundTransferResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundTransfer by passing the unique OutboundTransfer ID from either the OutboundTransfer creation request or OutboundTransfer list.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/outbound_transfers/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/outbound_transfers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * An OutboundTransfer can be canceled if the funds have not yet been paid out.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/outbound_transfers/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/outbound_transfers/${encodeURIComponent(id3)}/cancel`, params, options);
   }
 };
 
@@ -12069,8 +12082,8 @@ var PayoutIntentResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing PayoutIntent by passing the unique PayoutIntent ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an editable PayoutIntent in the `pending` or `requires_action` state.
@@ -12078,34 +12091,34 @@ var PayoutIntentResource = class extends StripeResource {
    * @throws Stripe.RecipientNotNotifiableError
    * @throws Stripe.FeatureNotEnabledError
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Cancels a PayoutIntent in the `pending` or `requires_action` state, or a `processing` PayoutIntent with a cancelable OutboundPayment.
    * @throws Stripe.NotCancelableError
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}/cancel`, params, options);
   }
   /**
    * Confirms a PayoutIntent in the `requires_action` state, transitioning it to `pending`.
    * @throws Stripe.FxQuoteNeedsRefreshError
    */
-  confirm(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}/confirm`, params, options);
+  confirm(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}/confirm`, params, options);
   }
   /**
    * Refreshes the FX quote for a PayoutIntent.
    */
-  refreshFxQuote(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}/refresh_fx_quote`, params, options);
+  refreshFxQuote(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}/refresh_fx_quote`, params, options);
   }
   /**
    * Refreshes the recipient verification for a PayoutIntent.
    */
-  refreshRecipientVerification(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id2)}/refresh_recipient_verification`, params, options);
+  refreshRecipientVerification(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}/refresh_recipient_verification`, params, options);
   }
 };
 
@@ -12126,8 +12139,8 @@ var PayoutMethodResource = class extends StripeResource {
    * Retrieve a PayoutMethod object.
    * @throws Stripe.InvalidPayoutMethodError
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/payout_methods/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/payout_methods/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Archive a `PayoutMethod`. Archiving prevents the Payout Method from being used for outbound payments
@@ -12137,8 +12150,8 @@ var PayoutMethodResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id2)}/archive`, params, options);
+  archive(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id3)}/archive`, params, options);
   }
   /**
    * Unarchive a `PayoutMethod`. Unarchiving restores the Payout Method to normal list results and clears
@@ -12146,8 +12159,8 @@ var PayoutMethodResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id2)}/unarchive`, params, options);
+  unarchive(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id3)}/unarchive`, params, options);
   }
 };
 
@@ -12188,14 +12201,14 @@ var PersonalizationDesignResource = class extends StripeResource {
   /**
    * Retrieves a personalization design object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/personalization_designs/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/personalization_designs/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a card personalization object.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/personalization_designs/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/personalization_designs/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12207,20 +12220,20 @@ var PersonalizationDesignResource2 = class extends StripeResource {
   /**
    * Updates the status of the specified testmode personalization design object to active.
    */
-  activate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id2)}/activate`, params, options);
+  activate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id3)}/activate`, params, options);
   }
   /**
    * Updates the status of the specified testmode personalization design object to inactive.
    */
-  deactivate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id2)}/deactivate`, params, options);
+  deactivate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id3)}/deactivate`, params, options);
   }
   /**
    * Updates the status of the specified testmode personalization design object to rejected.
    */
-  reject(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id2)}/reject`, params, options);
+  reject(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id3)}/reject`, params, options);
   }
 };
 
@@ -12240,8 +12253,8 @@ var PhysicalBundleResource = class extends StripeResource {
   /**
    * Retrieves a physical bundle object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/physical_bundles/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/physical_bundles/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12273,8 +12286,8 @@ var ProductResource = class extends StripeResource {
   /**
    * Retrieves the details of a Climate product with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/climate/products/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/climate/products/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons_available: { kind: "decimal_string" } }
@@ -12291,20 +12304,20 @@ var ReaderResource = class extends StripeResource {
   /**
    * Deletes a Reader object.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/readers/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/readers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a Reader object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/readers/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/readers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a Reader object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of Reader objects.
@@ -12323,50 +12336,50 @@ var ReaderResource = class extends StripeResource {
   /**
    * Cancels the current reader action. See [Programmatic Cancellation](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven#programmatic-cancellation) for more details.
    */
-  cancelAction(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/cancel_action`, params, options);
+  cancelAction(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/cancel_action`, params, options);
   }
   /**
    * Initiates an [input collection flow](https://docs.stripe.com/docs/terminal/features/collect-inputs) on a Reader to display input forms and collect information from your customers.
    */
-  collectInputs(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/collect_inputs`, params, options);
+  collectInputs(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/collect_inputs`, params, options);
   }
   /**
    * Initiates a payment flow on a Reader and updates the PaymentIntent with card details before manual confirmation. See [Collecting a Payment method](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=inspect#collect-a-paymentmethod) for more details.
    */
-  collectPaymentMethod(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/collect_payment_method`, params, options);
+  collectPaymentMethod(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/collect_payment_method`, params, options);
   }
   /**
    * Finalizes a payment on a Reader. See [Confirming a Payment](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=inspect#confirm-the-paymentintent) for more details.
    */
-  confirmPaymentIntent(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/confirm_payment_intent`, params, options);
+  confirmPaymentIntent(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/confirm_payment_intent`, params, options);
   }
   /**
    * Initiates a payment flow on a Reader. See [process the payment](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=immediately#process-payment) for more details.
    */
-  processPaymentIntent(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/process_payment_intent`, params, options);
+  processPaymentIntent(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/process_payment_intent`, params, options);
   }
   /**
    * Initiates a SetupIntent flow on a Reader. See [Save directly without charging](https://docs.stripe.com/docs/terminal/features/saving-payment-details/save-directly) for more details.
    */
-  processSetupIntent(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/process_setup_intent`, params, options);
+  processSetupIntent(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/process_setup_intent`, params, options);
   }
   /**
    * Initiates an in-person refund on a Reader. See [Refund an Interac Payment](https://docs.stripe.com/docs/terminal/payments/regional?integration-country=CA#refund-an-interac-payment) for more details.
    */
-  refundPayment(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/refund_payment`, params, options);
+  refundPayment(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/refund_payment`, params, options);
   }
   /**
    * Sets the reader display to show [cart details](https://docs.stripe.com/docs/terminal/features/display).
    */
-  setReaderDisplay(id2, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id2)}/set_reader_display`, params, options);
+  setReaderDisplay(id3, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/set_reader_display`, params, options);
   }
 };
 
@@ -12378,20 +12391,20 @@ var ReaderResource2 = class extends StripeResource {
   /**
    * Presents a payment method on a simulated reader. Can be used to simulate accepting a payment, saving a card or refunding a transaction.
    */
-  presentPaymentMethod(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id2)}/present_payment_method`, params, options);
+  presentPaymentMethod(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id3)}/present_payment_method`, params, options);
   }
   /**
    * Use this endpoint to trigger a successful input collection on a simulated reader.
    */
-  succeedInputCollection(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id2)}/succeed_input_collection`, params, options);
+  succeedInputCollection(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id3)}/succeed_input_collection`, params, options);
   }
   /**
    * Use this endpoint to complete an input collection with a timeout error on a simulated reader.
    */
-  timeoutInputCollection(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id2)}/timeout_input_collection`, params, options);
+  timeoutInputCollection(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id3)}/timeout_input_collection`, params, options);
   }
 };
 
@@ -12424,8 +12437,8 @@ var ReceivedCreditResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing ReceivedCredit by passing the unique ReceivedCredit ID from the ReceivedCredit list.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/received_credits/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/received_credits/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12445,8 +12458,8 @@ var ReceivedCreditResource3 = class extends StripeResource {
   /**
    * Retrieve a ReceivedCredit by ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/received_credits/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/received_credits/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12479,8 +12492,8 @@ var ReceivedDebitResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing ReceivedDebit by passing the unique ReceivedDebit ID from the ReceivedDebit list
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/received_debits/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/received_debits/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12498,14 +12511,14 @@ var RecipientVerificationResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing RecipientVerification by passing the unique RecipientVerification ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/recipient_verifications/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/recipient_verifications/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Acknowledges an existing RecipientVerification in the `awaiting_acknowledgement` state.
    */
-  acknowledge(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/recipient_verifications/${encodeURIComponent(id2)}/acknowledge`, params, options);
+  acknowledge(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/recipient_verifications/${encodeURIComponent(id3)}/acknowledge`, params, options);
   }
 };
 
@@ -12517,8 +12530,8 @@ var RefundResource = class extends StripeResource {
   /**
    * Expire a refund with a status of requires_action.
    */
-  expire(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/refunds/${encodeURIComponent(id2)}/expire`, params, options);
+  expire(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/refunds/${encodeURIComponent(id3)}/expire`, params, options);
   }
 };
 
@@ -12544,16 +12557,16 @@ var RegistrationResource = class extends StripeResource {
   /**
    * Returns a Tax Registration object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax/registrations/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax/registrations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing Tax Registration object.
    *
    * A registration cannot be deleted after it has been created. If you wish to end a registration you may do so by setting expires_at.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/tax/registrations/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/tax/registrations/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12579,8 +12592,8 @@ var ReportRunResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing Report Run.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/reporting/report_runs/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/reporting/report_runs/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12600,8 +12613,8 @@ var ReportTypeResource = class extends StripeResource {
   /**
    * Retrieves the details of a Report Type. (Certain report types require a [live-mode API key](https://stripe.com/docs/keys#test-live-modes).)
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/reporting/report_types/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/reporting/report_types/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12627,8 +12640,8 @@ var RequestResource = class extends StripeResource {
   /**
    * Retrieves a ForwardingRequest object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/forwarding/requests/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/forwarding/requests/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12648,8 +12661,8 @@ var ScheduledQueryRunResource = class extends StripeResource {
   /**
    * Retrieves the details of a scheduled query run.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/sigma/scheduled_query_runs/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/sigma/scheduled_query_runs/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -12909,8 +12922,8 @@ var SessionResource2 = class extends StripeResource {
   /**
    * Retrieves a Checkout Session object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -12999,8 +13012,8 @@ var SessionResource2 = class extends StripeResource {
    *
    * Related guide: [Dynamically update a Checkout Session](https://docs.stripe.com/payments/advanced/dynamic-updates)
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -13106,8 +13119,8 @@ var SessionResource2 = class extends StripeResource {
    *
    * After it expires, a customer can't complete a Checkout Session and customers loading the Checkout Session see a message saying the Checkout Session is expired.
    */
-  expire(id2, params, options) {
-    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id2)}/expire`, params, options, {
+  expire(id3, params, options) {
+    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id3)}/expire`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -13194,8 +13207,8 @@ var SessionResource2 = class extends StripeResource {
   /**
    * When retrieving a Checkout Session, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id2)}/line_items`, params, options, {
+  listLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id3)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -13278,8 +13291,8 @@ var SessionResource3 = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Session
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/sessions/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/sessions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * To launch the Financial Connections authorization flow, create a Session. The session's client_secret can be used to launch the flow using Stripe.js.
@@ -13324,8 +13337,8 @@ var SupplierResource = class extends StripeResource {
   /**
    * Retrieves a Climate supplier object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/climate/suppliers/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/climate/suppliers/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -13337,14 +13350,14 @@ var TestClockResource = class extends StripeResource {
   /**
    * Deletes a test clock.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/test_helpers/test_clocks/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/test_helpers/test_clocks/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a test clock.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/test_helpers/test_clocks/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/test_helpers/test_clocks/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of your test clocks.
@@ -13363,8 +13376,8 @@ var TestClockResource = class extends StripeResource {
   /**
    * Starts advancing a test clock to a specified time in the future. Advancement is done when status changes to Ready.
    */
-  advance(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/test_clocks/${encodeURIComponent(id2)}/advance`, params, options);
+  advance(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/test_clocks/${encodeURIComponent(id3)}/advance`, params, options);
   }
 };
 
@@ -13384,14 +13397,14 @@ var TokenResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Token object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/tokens/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/tokens/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Attempts to update the specified Issuing Token object to the status specified.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/tokens/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/tokens/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -13604,8 +13617,8 @@ var TransactionEntryResource = class extends StripeResource {
   /**
    * Retrieves a TransactionEntry object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/transaction_entries/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/transaction_entries/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -13811,8 +13824,8 @@ var TransactionEntryResource2 = class extends StripeResource {
   /**
    * Retrieves the details of a TransactionEntry by ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/transaction_entries/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/transaction_entries/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -13832,8 +13845,8 @@ var TransactionResource = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Transaction
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/transactions/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/transactions/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -13943,8 +13956,8 @@ var TransactionResource2 = class extends StripeResource {
   /**
    * Retrieves an Issuing Transaction object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/transactions/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/transactions/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14032,8 +14045,8 @@ var TransactionResource2 = class extends StripeResource {
   /**
    * Updates the specified Issuing Transaction object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/transactions/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/transactions/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14128,8 +14141,8 @@ var TransactionResource3 = class extends StripeResource {
   /**
    * Retrieves a Tax Transaction object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Creates a Tax Transaction from a calculation, if that calculation hasn't expired. Calculations expire after 90 days.
@@ -14146,8 +14159,8 @@ var TransactionResource3 = class extends StripeResource {
   /**
    * Retrieves the line items of a committed standalone transaction as a collection.
    */
-  listLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id2)}/line_items`, params, options, {
+  listLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id3)}/line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -14161,8 +14174,8 @@ var TransactionResource4 = class extends StripeResource {
   /**
    * Refund a test-mode Transaction.
    */
-  refund(id2, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/transactions/${encodeURIComponent(id2)}/refund`, params, options, {
+  refund(id3, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/transactions/${encodeURIComponent(id3)}/refund`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14768,8 +14781,8 @@ var TransactionResource5 = class extends StripeResource {
   /**
    * Retrieves the details of an existing Transaction.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/transactions/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/transactions/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -15001,20 +15014,20 @@ var TransactionResource6 = class extends StripeResource {
   /**
    * Retrieves the details of a Transaction by ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/transactions/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/transactions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing Transaction. You can update its description and metadata.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Creates a fresh hosted URL for a Transaction's regulatory receipt.
    */
-  refreshRegulatoryReceipt(id2, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id2)}/refresh_regulatory_receipt`, params, options);
+  refreshRegulatoryReceipt(id3, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id3)}/refresh_regulatory_receipt`, params, options);
   }
 };
 
@@ -15040,14 +15053,14 @@ var TrialOfferResource = class extends StripeResource {
   /**
    * Retrieves the trial offer with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/product_catalog/trial_offers/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/product_catalog/trial_offers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified trial offer by setting the values of the parameters passed. Any parameters not provided are left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/product_catalog/trial_offers/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/product_catalog/trial_offers/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -15077,8 +15090,8 @@ var UsBankAccountResource = class extends StripeResource {
   /**
    * Retrieve a USBankAccount object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Update a USBankAccount object. This is limited to supplying a previously empty routing_number field.
@@ -15087,8 +15100,8 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.QuotaExceededError
    * @throws Stripe.CannotProceedError
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Archive a USBankAccount object. USBankAccount objects will not be automatically archived by Stripe.
@@ -15097,8 +15110,8 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.CannotProceedError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}/archive`, params, options);
+  archive(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}/archive`, params, options);
   }
   /**
    * Confirm microdeposits amounts or descriptor code that you have received from the Send Microdeposits request. Once you correctly confirm this, this US Bank Account will be verified and eligible to transfer funds with.
@@ -15107,23 +15120,23 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.VerificationNotInitiatedError
    * @throws Stripe.VerificationExpiredError
    */
-  confirmMicrodeposits(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}/confirm_microdeposits`, params, options);
+  confirmMicrodeposits(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}/confirm_microdeposits`, params, options);
   }
   /**
    * Send microdeposits in order to verify your US Bank Account so it is eligible to transfer funds. This will start the verification process and you must Confirm Microdeposits to successfully verify your US Bank Account.
    * @throws Stripe.ControlledByAlternateResourceError
    * @throws Stripe.CannotProceedError
    */
-  sendMicrodeposits(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}/send_microdeposits`, params, options);
+  sendMicrodeposits(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}/send_microdeposits`, params, options);
   }
   /**
    * Unarchive a USBankAccount object.
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id2, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id2)}/unarchive`, params, options);
+  unarchive(id3, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}/unarchive`, params, options);
   }
 };
 
@@ -15135,14 +15148,14 @@ var ValueListItemResource = class extends StripeResource {
   /**
    * Deletes a ValueListItem object, removing it from its parent value list.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/radar/value_list_items/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/radar/value_list_items/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a ValueListItem object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/radar/value_list_items/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/radar/value_list_items/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of ValueListItem objects. The objects are sorted in descending order by creation date, with the most recently created object appearing first.
@@ -15168,20 +15181,20 @@ var ValueListResource = class extends StripeResource {
   /**
    * Deletes a ValueList object, also deleting any items contained within the value list. To be deleted, a value list must not be referenced in any rules.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/radar/value_lists/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/radar/value_lists/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a ValueList object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/radar/value_lists/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/radar/value_lists/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a ValueList object by setting the values of the parameters passed. Any parameters not provided will be left unchanged. Note that item_type is immutable.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/radar/value_lists/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/radar/value_lists/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of ValueList objects. The objects are sorted in descending order by creation date, with the most recently created object appearing first.
@@ -15215,8 +15228,8 @@ var VerificationReportResource = class extends StripeResource {
   /**
    * Retrieves an existing VerificationReport
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/identity/verification_reports/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/identity/verification_reports/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -15251,8 +15264,8 @@ var VerificationSessionResource = class extends StripeResource {
    * When the session status is requires_input, you can use this method to retrieve a valid
    * client_secret or url to allow re-submission.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/identity/verification_sessions/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/identity/verification_sessions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a VerificationSession object.
@@ -15260,16 +15273,16 @@ var VerificationSessionResource = class extends StripeResource {
    * When the session status is requires_input, you can use this method to update the
    * verification check and options.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * A VerificationSession object can be canceled when it is in requires_input [status](https://docs.stripe.com/docs/identity/how-sessions-work).
    *
    * Once canceled, future submission attempts are disabled. This cannot be undone. [Learn more](https://docs.stripe.com/docs/identity/verification-sessions#cancel).
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id3)}/cancel`, params, options);
   }
   /**
    * Redact a VerificationSession to remove all collected information from Stripe. This will redact
@@ -15292,8 +15305,8 @@ var VerificationSessionResource = class extends StripeResource {
    *
    * [Learn more](https://docs.stripe.com/docs/identity/verification-sessions#redact).
    */
-  redact(id2, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id2)}/redact`, params, options);
+  redact(id3, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id3)}/redact`, params, options);
   }
 };
 
@@ -15311,15 +15324,15 @@ var AccountResource3 = class extends StripeResource {
    *
    * If you want to delete your own account, use the [account information tab in your account settings](https://dashboard.stripe.com/settings/account) instead.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the details of an account. Pass `null` as the account id to retrieve details about your own account.
    */
-  retrieve(id2, params, options) {
-    if (typeof id2 === "string") {
-      return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    if (typeof id3 === "string") {
+      return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id3)}`, params, options);
     } else {
       return this._makeRequest("GET", "/v1/account", params, options);
     }
@@ -15339,8 +15352,8 @@ var AccountResource3 = class extends StripeResource {
    * To update your own account, use the [Dashboard](https://dashboard.stripe.com/settings/account). Refer to our
    * [Connect](https://docs.stripe.com/docs/connect/updating-accounts) documentation to learn more about updating accounts.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the details of an account.
@@ -15372,8 +15385,8 @@ var AccountResource3 = class extends StripeResource {
    *
    * Only accounts where your platform is liable for negative account balances, which includes Custom and Express accounts, can be rejected.
    */
-  reject(id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/reject`, params, options);
+  reject(id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/reject`, params, options);
   }
   /**
    * With Connect, you can unreject accounts that you have previously rejected.
@@ -15382,40 +15395,40 @@ var AccountResource3 = class extends StripeResource {
    *
    * Unreject will only enable charges and/or payouts if there are no other restrictions other than those placed by a previous rejection. If you have separately paused charges and/or payouts outside of rejection, those pauses will remain in place after unrejection.
    */
-  unreject(id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/unreject`, params, options);
+  unreject(id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/unreject`, params, options);
   }
   /**
    * Returns a list of capabilities associated with the account. The capabilities are returned sorted by creation date, with the most recent capability appearing first.
    */
-  listCapabilities(id2, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id2)}/capabilities`, params, options, {
+  listCapabilities(id3, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id3)}/capabilities`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves information about the specified Account Capability.
    */
-  retrieveCapability(accountId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id2)}`, params, options);
+  retrieveCapability(accountId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing Account Capability. Request or remove a capability by updating its requested parameter.
    */
-  updateCapability(accountId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id2)}`, params, options);
+  updateCapability(accountId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Delete a specified external account for a given account.
    */
-  deleteExternalAccount(accountId, id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id2)}`, params, options);
+  deleteExternalAccount(accountId, id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieve a specified external account for a given account.
    */
-  retrieveExternalAccount(accountId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id2)}`, params, options);
+  retrieveExternalAccount(accountId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the metadata, account holder name, account holder type of a bank account belonging to
@@ -15427,62 +15440,62 @@ var AccountResource3 = class extends StripeResource {
    * You can re-enable a disabled bank account by performing an update call without providing any
    * arguments or changes.
    */
-  updateExternalAccount(accountId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id2)}`, params, options);
+  updateExternalAccount(accountId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * List external accounts for an account.
    */
-  listExternalAccounts(id2, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id2)}/external_accounts`, params, options, {
+  listExternalAccounts(id3, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id3)}/external_accounts`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Create an external account for a given account.
    */
-  createExternalAccount(id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/external_accounts`, params, options);
+  createExternalAccount(id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/external_accounts`, params, options);
   }
   /**
    * Creates a login link for a connected account to access the Express Dashboard.
    *
    * You can only create login links for accounts that use the [Express Dashboard](https://docs.stripe.com/connect/express-dashboard) and are connected to your platform.
    */
-  createLoginLink(id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/login_links`, params, options);
+  createLoginLink(id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/login_links`, params, options);
   }
   /**
    * Deletes an existing person's relationship to the account's legal entity. Any person with a relationship for an account can be deleted through the API, except if the person is the representative. If your integration is using the executive parameter, you cannot delete the only verified executive on file.
    */
-  deletePerson(accountId, id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options);
+  deletePerson(accountId, id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves an existing person.
    */
-  retrievePerson(accountId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options);
+  retrievePerson(accountId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing person.
    */
-  updatePerson(accountId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id2)}`, params, options);
+  updatePerson(accountId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of people associated with the account's legal entity. The people are returned sorted by creation date, with the most recent people appearing first.
    */
-  listPersons(id2, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id2)}/persons`, params, options, {
+  listPersons(id3, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id3)}/persons`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a new person.
    */
-  createPerson(id2, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id2)}/persons`, params, options);
+  createPerson(id3, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/persons`, params, options);
   }
 };
 
@@ -15520,14 +15533,14 @@ var ApplePayDomainResource = class extends StripeResource {
   /**
    * Delete an apple pay domain.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/apple_pay/domains/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/apple_pay/domains/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieve an apple pay domain.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/apple_pay/domains/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/apple_pay/domains/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * List apple pay domains.
@@ -15561,28 +15574,28 @@ var ApplicationFeeResource = class extends StripeResource {
   /**
    * Retrieves the details of an application fee that your account has collected. The same information is returned when refunding the application fee.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * By default, you can see the 10 most recent refunds stored directly on the application fee object, but you can also retrieve details about a specific refund stored on the application fee.
    */
-  retrieveRefund(feeId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id2)}`, params, options);
+  retrieveRefund(feeId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified application fee refund by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request only accepts metadata as an argument.
    */
-  updateRefund(feeId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id2)}`, params, options);
+  updateRefund(feeId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * You can see a list of the refunds belonging to a specific application fee. Note that the 10 most recent refunds are always available by default on the application fee object. If you need more than those 10, you can use this API method and the limit and starting_after parameters to page through additional refunds.
    */
-  listRefunds(id2, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id2)}/refunds`, params, options, {
+  listRefunds(id3, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id3)}/refunds`, params, options, {
       methodType: "list"
     });
   }
@@ -15597,8 +15610,8 @@ var ApplicationFeeResource = class extends StripeResource {
    * This method will raise an error when called on an already-refunded application fee,
    * or when trying to refund more money than is left on an application fee.
    */
-  createRefund(id2, params, options) {
-    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(id2)}/refunds`, params, options);
+  createRefund(id3, params, options) {
+    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(id3)}/refunds`, params, options);
   }
 };
 
@@ -15657,8 +15670,8 @@ var BalanceTransactionResource = class extends StripeResource {
    *
    * Note that this endpoint previously used the path /v1/balance/history/:id.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/balance_transactions/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/balance_transactions/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -15684,14 +15697,14 @@ var ChargeResource = class extends StripeResource {
   /**
    * Retrieves the details of a charge that has previously been created. Supply the unique charge ID that was returned from your previous request, and Stripe will return the corresponding charge information. The same information is returned when creating or refunding the charge.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/charges/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/charges/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified charge by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Search for charges you've previously created using Stripe's [Search Query Language](https://docs.stripe.com/docs/search#search-query-language).
@@ -15707,8 +15720,8 @@ var ChargeResource = class extends StripeResource {
   /**
    * This method is deprecated and will be removed soon. If your integration uses it, you need to update it to use a different payment flow, such as [the Payment Intents API](https://docs.stripe.com/docs/payments/payment-intents).
    */
-  capture(id2, params, options) {
-    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id2)}/capture`, params, options);
+  capture(id3, params, options) {
+    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id3)}/capture`, params, options);
   }
 };
 
@@ -15720,8 +15733,8 @@ var ConfirmationTokenResource2 = class extends StripeResource {
   /**
    * Retrieves an existing ConfirmationToken object
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/confirmation_tokens/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/confirmation_tokens/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -15741,8 +15754,8 @@ var CountrySpecResource = class extends StripeResource {
   /**
    * Returns a Country Spec for a given Country code.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/country_specs/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/country_specs/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -15754,20 +15767,20 @@ var CouponResource = class extends StripeResource {
   /**
    * You can delete coupons via the [coupon management](https://dashboard.stripe.com/coupons) page of the Stripe dashboard. However, deleting a coupon does not affect any customers who have already applied the coupon; it means that new customers can't redeem the coupon. You can also delete coupons via the API.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/coupons/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/coupons/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the coupon with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/coupons/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/coupons/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the metadata of a coupon. Other coupon details (currency, duration, amount_off) are, by design, not editable.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/coupons/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/coupons/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of your coupons.
@@ -15888,8 +15901,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Retrieves the credit note object with the given identifier.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -15917,8 +15930,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Updates an existing credit note.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -15987,8 +16000,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Marks a credit note as void. Learn more about [voiding credit notes](https://docs.stripe.com/docs/billing/invoices/credit-notes#voiding).
    */
-  voidCreditNote(id2, params, options) {
-    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id2)}/void`, params, options, {
+  voidCreditNote(id3, params, options) {
+    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id3)}/void`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16053,8 +16066,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * When retrieving a credit note, you'll get a lines property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id2)}/lines`, params, options, {
+  listLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id3)}/lines`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -16085,22 +16098,22 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Permanently deletes a customer. It cannot be undone. Also immediately cancels any active subscriptions on the customer.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a Customer object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified customer by setting the values of the parameters passed. Any parameters not provided are left unchanged. For example, if you pass the source parameter, that becomes the customer's active source (such as a card) to be used for all charges in the future. When you update a customer to a new valid card source by passing the source parameter: for each of the customer's current subscriptions, if the subscription bills automatically and is in the past_due state, then the latest open invoice for the subscription with automatic collection enabled is retried. This retry doesn't count as an automatic retry, and doesn't affect the next regularly scheduled payment for the invoice. Changing the default_source for a customer doesn't trigger this behavior.
    *
    * This request accepts mostly the same arguments as the customer creation call.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16219,8 +16232,8 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Removes the currently applied discount on a customer.
    */
-  deleteDiscount(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id2)}/discount`, params, options);
+  deleteDiscount(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id3)}/discount`, params, options);
   }
   /**
    * Returns a list of your customers. The customers are returned sorted by creation date, with the most recent customers appearing first.
@@ -16602,82 +16615,82 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Returns a list of transactions that updated the customer's [balances](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  listBalanceTransactions(id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/balance_transactions`, params, options, {
+  listBalanceTransactions(id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/balance_transactions`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates an immutable transaction that updates the customer's credit [balance](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  createBalanceTransaction(id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/balance_transactions`, params, options);
+  createBalanceTransaction(id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/balance_transactions`, params, options);
   }
   /**
    * Retrieves a specific customer balance transaction that updated the customer's [balances](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  retrieveBalanceTransaction(customerId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id2)}`, params, options);
+  retrieveBalanceTransaction(customerId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Most credit balance transaction fields are immutable, but you may update its description and metadata.
    */
-  updateBalanceTransaction(customerId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id2)}`, params, options);
+  updateBalanceTransaction(customerId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a customer's cash balance.
    */
-  retrieveCashBalance(id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/cash_balance`, params, options);
+  retrieveCashBalance(id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/cash_balance`, params, options);
   }
   /**
    * Changes the settings on a customer's cash balance.
    */
-  updateCashBalance(id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/cash_balance`, params, options);
+  updateCashBalance(id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/cash_balance`, params, options);
   }
   /**
    * Returns a list of transactions that modified the customer's [cash balance](https://docs.stripe.com/docs/payments/customer-balance).
    */
-  listCashBalanceTransactions(id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/cash_balance_transactions`, params, options, {
+  listCashBalanceTransactions(id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/cash_balance_transactions`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves a specific cash balance transaction, which updated the customer's [cash balance](https://docs.stripe.com/docs/payments/customer-balance).
    */
-  retrieveCashBalanceTransaction(customerId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/cash_balance_transactions/${encodeURIComponent(id2)}`, params, options);
+  retrieveCashBalanceTransaction(customerId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/cash_balance_transactions/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieve funding instructions for a customer cash balance. If funding instructions do not yet exist for the customer, new
    * funding instructions will be created. If funding instructions have already been created for a given customer, the same
    * funding instructions will be retrieved. In other words, we will return the same funding instructions each time.
    */
-  createFundingInstructions(id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/funding_instructions`, params, options);
+  createFundingInstructions(id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/funding_instructions`, params, options);
   }
   /**
    * Returns a list of PaymentMethods for a given Customer
    */
-  listPaymentMethods(id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/payment_methods`, params, options, {
+  listPaymentMethods(id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/payment_methods`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves a PaymentMethod object for a given Customer.
    */
-  retrievePaymentMethod(customerId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/payment_methods/${encodeURIComponent(id2)}`, params, options);
+  retrievePaymentMethod(customerId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/payment_methods/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * List sources for a specified customer.
    */
-  listSources(id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/sources`, params, options, {
+  listSources(id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/sources`, params, options, {
       methodType: "list"
     });
   }
@@ -16688,58 +16701,58 @@ var CustomerResource2 = class extends StripeResource {
    * However, if the owner already has a default, then it will not change.
    * To change the default, you should [update the customer](https://docs.stripe.com/api/customers/update) to have a new default_source.
    */
-  createSource(id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/sources`, params, options);
+  createSource(id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/sources`, params, options);
   }
   /**
    * Retrieve a specified source for a given customer.
    */
-  retrieveSource(customerId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id2)}`, params, options);
+  retrieveSource(customerId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Update a specified source for a given customer.
    */
-  updateSource(customerId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id2)}`, params, options);
+  updateSource(customerId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Delete a specified source for a given customer.
    */
-  deleteSource(customerId, id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id2)}`, params, options);
+  deleteSource(customerId, id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Verify a specified bank account for a given customer.
    */
-  verifySource(customerId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id2)}/verify`, params, options);
+  verifySource(customerId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id3)}/verify`, params, options);
   }
   /**
    * Deletes an existing tax_id object.
    */
-  deleteTaxId(customerId, id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id2)}`, params, options);
+  deleteTaxId(customerId, id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the tax_id object with the given identifier.
    */
-  retrieveTaxId(customerId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id2)}`, params, options);
+  retrieveTaxId(customerId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of tax IDs for a customer.
    */
-  listTaxIds(id2, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id2)}/tax_ids`, params, options, {
+  listTaxIds(id3, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/tax_ids`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a new tax_id object for a customer.
    */
-  createTaxId(id2, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id2)}/tax_ids`, params, options);
+  createTaxId(id3, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/tax_ids`, params, options);
   }
 };
 
@@ -16772,24 +16785,24 @@ var DisputeResource2 = class extends StripeResource {
   /**
    * Retrieves the dispute with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/disputes/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/disputes/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * When you get a dispute, contacting your customer is always the best first step. If that doesn't work, you can submit evidence to help us resolve the dispute in your favor. You can do this in your [dashboard](https://dashboard.stripe.com/disputes), but if you prefer, you can use the API to submit evidence programmatically.
    *
    * Depending on your dispute type, different evidence fields will give you a better chance of winning your dispute. To figure out which evidence fields to provide, see our [guide to dispute types](https://docs.stripe.com/docs/disputes/categories).
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Closing the dispute for a charge indicates that you do not have any evidence to submit and are essentially dismissing the dispute (accepting it), acknowledging it as lost.
    *
    * The status of the dispute will change from needs_response to lost. Closing a dispute is irreversible.
    */
-  close(id2, params, options) {
-    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id2)}/close`, params, options);
+  close(id3, params, options) {
+    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id3)}/close`, params, options);
   }
 };
 
@@ -16801,8 +16814,8 @@ var EphemeralKeyResource = class extends StripeResource {
   /**
    * Invalidates a short-lived API key for a given resource.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/ephemeral_keys/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/ephemeral_keys/${encodeURIComponent(id3)}`, params, options);
   }
   create(params, options) {
     return this._makeRequest("POST", "/v1/ephemeral_keys", params, options, {
@@ -16831,8 +16844,8 @@ var EventResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an event if it was created in the last 30 days. Supply the unique identifier of the event, which you might have received in a webhook.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/events/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/events/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -16858,8 +16871,8 @@ var ExchangeRateResource = class extends StripeResource {
    * Retrieves the exchange rates from the given currency to every supported currency.
    * @deprecated
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/exchange_rates/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/exchange_rates/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -16959,8 +16972,8 @@ var FileResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing file object. After you supply a unique file ID, Stripe returns the corresponding file object. Learn how to [access file contents](https://docs.stripe.com/docs/file-upload#download-file-contents).
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/files/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/files/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -16986,14 +16999,14 @@ var FileLinkResource = class extends StripeResource {
   /**
    * Retrieves the file link with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/file_links/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/file_links/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing file link object. Expired links can no longer be updated.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/file_links/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/file_links/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -17005,14 +17018,14 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Permanently deletes a one-off invoice draft. This cannot be undone. Attempts to delete invoices that are no longer in a draft state will fail; once an invoice has been finalized or if an invoice is for a subscription, it must be [voided](https://docs.stripe.com/api/invoices/void).
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/invoices/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/invoices/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the invoice with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17058,8 +17071,8 @@ var InvoiceResource = class extends StripeResource {
    * sending reminders for, or [automatically reconciling](https://docs.stripe.com/docs/billing/invoices/reconciliation) invoices, pass
    * auto_advance=false.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17243,8 +17256,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Adds multiple line items to an invoice. This is only possible when an invoice is still a draft.
    */
-  addLines(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/add_lines`, params, options, {
+  addLines(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/add_lines`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -17311,8 +17324,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * See: [Partial payments](https://docs.stripe.com/docs/invoicing/partial-payments) to learn more.
    */
-  attachPayment(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/attach_payment`, params, options, {
+  attachPayment(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/attach_payment`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17352,8 +17365,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Stripe automatically finalizes drafts before sending and attempting payment on invoices. However, if you'd like to finalize a draft invoice manually, you can do so using this method.
    */
-  finalizeInvoice(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/finalize`, params, options, {
+  finalizeInvoice(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/finalize`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17393,8 +17406,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Marking an invoice as uncollectible is useful for keeping track of bad debts that can be written off for accounting purposes.
    */
-  markUncollectible(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/mark_uncollectible`, params, options, {
+  markUncollectible(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/mark_uncollectible`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17434,8 +17447,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Stripe automatically creates and then attempts to collect payment on invoices for customers on subscriptions according to your [subscriptions settings](https://dashboard.stripe.com/account/billing/automatic). However, if you'd like to attempt payment on an invoice out of the normal collection schedule or for some other reason, you can do so.
    */
-  pay(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/pay`, params, options, {
+  pay(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/pay`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17475,8 +17488,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Removes multiple line items from an invoice. This is only possible when an invoice is still a draft.
    */
-  removeLines(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/remove_lines`, params, options, {
+  removeLines(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/remove_lines`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17518,8 +17531,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * Requests made in test-mode result in no emails being sent, despite sending an invoice.sent event.
    */
-  sendInvoice(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/send`, params, options, {
+  sendInvoice(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/send`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17559,8 +17572,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Updates multiple line items on an invoice. This is only possible when an invoice is still a draft.
    */
-  updateLines(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/update_lines`, params, options, {
+  updateLines(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/update_lines`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -17620,8 +17633,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * Consult with local regulations to determine whether and how an invoice might be amended, canceled, or voided in the jurisdiction you're doing business in. You might need to [issue another invoice or <a href="/api/credit_notes/create">credit note](https://docs.stripe.com/api/invoices/create) instead. Stripe recommends that you consult with your legal counsel for advice specific to your business.
    */
-  voidInvoice(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id2)}/void`, params, options, {
+  voidInvoice(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/void`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17787,8 +17800,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * When retrieving an invoice, you'll get a lines property containing the total count of line items and the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id2)}/lines`, params, options, {
+  listLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id3)}/lines`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -17827,8 +17840,8 @@ var InvoiceResource = class extends StripeResource {
    * item and the invoice line item, so updates on this endpoint will propagate to the invoice item as well.
    * Updating an invoice's line item is only possible before the invoice is finalized.
    */
-  updateLineItem(invoiceId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(invoiceId)}/lines/${encodeURIComponent(id2)}`, params, options, {
+  updateLineItem(invoiceId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(invoiceId)}/lines/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -17872,14 +17885,14 @@ var InvoiceItemResource = class extends StripeResource {
   /**
    * Deletes an invoice item, removing it from an invoice. Deleting invoice items is only possible when they're not attached to invoices, or if it's attached to a draft invoice.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/invoiceitems/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/invoiceitems/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the invoice item with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/invoiceitems/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/invoiceitems/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17903,8 +17916,8 @@ var InvoiceItemResource = class extends StripeResource {
   /**
    * Updates the amount or description of an invoice item on an upcoming invoice. Updating an invoice item is only possible before the invoice it's attached to is closed.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoiceitems/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoiceitems/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -18024,8 +18037,8 @@ var InvoicePaymentResource = class extends StripeResource {
   /**
    * Retrieves the invoice payment with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/invoice_payments/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/invoice_payments/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -18045,20 +18058,20 @@ var InvoiceRenderingTemplateResource = class extends StripeResource {
   /**
    * Retrieves an invoice rendering template with the given ID. It by default returns the latest version of the template. Optionally, specify a version to see previous versions.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/invoice_rendering_templates/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/invoice_rendering_templates/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the status of an invoice rendering template to ‘archived' so no new Stripe objects (customers, invoices, etc.) can reference it. The template can also no longer be updated. However, if the template is already set on a Stripe object, it will continue to be applied on invoices generated by it.
    */
-  archive(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id2)}/archive`, params, options);
+  archive(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id3)}/archive`, params, options);
   }
   /**
    * Unarchive an invoice rendering template so it can be used on new Stripe objects again.
    */
-  unarchive(id2, params, options) {
-    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id2)}/unarchive`, params, options);
+  unarchive(id3, params, options) {
+    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id3)}/unarchive`, params, options);
   }
 };
 
@@ -18070,8 +18083,8 @@ var MandateResource = class extends StripeResource {
   /**
    * Retrieves a Mandate object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/mandates/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/mandates/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -18087,9 +18100,9 @@ var OAuthResource = class extends StripeResource {
   authorizeUrl(params, options) {
     params = params || {};
     options = options || {};
-    let path = "oauth/authorize";
+    let path2 = "oauth/authorize";
     if (options.express) {
-      path = `express/${path}`;
+      path2 = `express/${path2}`;
     }
     if (!params.response_type) {
       params.response_type = "code";
@@ -18101,7 +18114,7 @@ var OAuthResource = class extends StripeResource {
       params.scope = "read_write";
     }
     const connectHost = this._stripe.resolveBaseAddress("connect");
-    return `https://${connectHost}/${path}?${queryStringifyRequestData(params)}`;
+    return `https://${connectHost}/${path2}?${queryStringifyRequestData(params)}`;
   }
   token(params, options) {
     return this._makeRequest("POST", "/oauth/token", params, options, {
@@ -18134,8 +18147,8 @@ var PaymentAttemptRecordResource = class extends StripeResource {
   /**
    * Retrieves a Payment Attempt Record with the given ID
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_attempt_records/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_attempt_records/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -18174,8 +18187,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * If you retrieve a PaymentIntent with a publishable key, it only returns a subset of properties. Refer to the [payment intent](https://docs.stripe.com/api/payment_intents/object) object reference for more details.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates properties on a PaymentIntent object without confirming.
@@ -18186,8 +18199,8 @@ var PaymentIntentResource = class extends StripeResource {
    * update and confirm at the same time, we recommend updating properties through
    * the [confirm API](https://docs.stripe.com/docs/api/payment_intents/confirm) instead.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Search for PaymentIntents you've previously created using Stripe's [Search Query Language](https://docs.stripe.com/docs/search#search-query-language).
@@ -18203,8 +18216,8 @@ var PaymentIntentResource = class extends StripeResource {
   /**
    * Manually reconcile the remaining amount for a customer_balance PaymentIntent.
    */
-  applyCustomerBalance(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/apply_customer_balance`, params, options);
+  applyCustomerBalance(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/apply_customer_balance`, params, options);
   }
   /**
    * You can cancel a PaymentIntent object when it's in one of these statuses: requires_payment_method, requires_capture, requires_confirmation, requires_action or, [in rare cases](https://docs.stripe.com/docs/payments/intents), processing.
@@ -18213,8 +18226,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * You can directly cancel the PaymentIntent for a Checkout Session only when the PaymentIntent has a status of requires_capture. Otherwise, you must [expire the Checkout Session](https://docs.stripe.com/docs/api/checkout/sessions/expire).
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/cancel`, params, options);
   }
   /**
    * Capture the funds of an existing uncaptured PaymentIntent when its status is requires_capture.
@@ -18223,8 +18236,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * Learn more about [separate authorization and capture](https://docs.stripe.com/docs/payments/capture-later).
    */
-  capture(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/capture`, params, options);
+  capture(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/capture`, params, options);
   }
   /**
    * Confirm that your customer intends to pay with current or provided
@@ -18258,8 +18271,8 @@ var PaymentIntentResource = class extends StripeResource {
    * After this limit is reached, any further calls to this endpoint will
    * transition the PaymentIntent to the canceled state.
    */
-  confirm(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/confirm`, params, options);
+  confirm(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/confirm`, params, options);
   }
   /**
    * Perform an incremental authorization on an eligible
@@ -18289,20 +18302,20 @@ var PaymentIntentResource = class extends StripeResource {
    * [in-person payments](https://docs.stripe.com/docs/terminal/features/incremental-authorizations) and
    * [online payments](https://docs.stripe.com/docs/payments/incremental-authorization?platform=web&ui=elements).
    */
-  incrementAuthorization(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/increment_authorization`, params, options);
+  incrementAuthorization(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/increment_authorization`, params, options);
   }
   /**
    * Verifies microdeposits on a PaymentIntent object.
    */
-  verifyMicrodeposits(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id2)}/verify_microdeposits`, params, options);
+  verifyMicrodeposits(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/verify_microdeposits`, params, options);
   }
   /**
    * Lists all LineItems of a given PaymentIntent.
    */
-  listAmountDetailsLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id2)}/amount_details_line_items`, params, options, {
+  listAmountDetailsLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id3)}/amount_details_line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -18504,8 +18517,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * Retrieve a payment link.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18585,8 +18598,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * Updates a payment link.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_links/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_links/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18666,8 +18679,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * When retrieving a payment link, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id2)}/line_items`, params, options, {
+  listLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id3)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -18766,14 +18779,14 @@ var PaymentMethodResource = class extends StripeResource {
   /**
    * Retrieves a PaymentMethod object attached to the StripeAccount. To retrieve a payment method attached to a Customer, you should use [Retrieve a Customer's PaymentMethods](https://docs.stripe.com/docs/api/payment_methods/customer)
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_methods/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_methods/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a PaymentMethod object. A PaymentMethod must be attached to a customer to be updated.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Attaches a PaymentMethod object to a Customer.
@@ -18790,14 +18803,14 @@ var PaymentMethodResource = class extends StripeResource {
    * set [invoice_settings.default_payment_method](https://docs.stripe.com/docs/api/customers/update#update_customer-invoice_settings-default_payment_method),
    * on the Customer to the PaymentMethod's ID.
    */
-  attach(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id2)}/attach`, params, options);
+  attach(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id3)}/attach`, params, options);
   }
   /**
    * Detaches a PaymentMethod object from a Customer. Detachment is permanent and irreversible — once detached, a PaymentMethod can no longer be used for payments or re-attached to a Customer.
    */
-  detach(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id2)}/detach`, params, options);
+  detach(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id3)}/detach`, params, options);
   }
 };
 
@@ -18823,14 +18836,14 @@ var PaymentMethodConfigurationResource = class extends StripeResource {
   /**
    * Retrieve payment method configuration
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_method_configurations/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_method_configurations/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Update payment method configuration
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_configurations/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_configurations/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -18856,14 +18869,14 @@ var PaymentMethodDomainResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing payment method domain.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_method_domains/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_method_domains/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing payment method domain.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Some payment methods might require additional steps to register a domain. If the requirements weren't satisfied when the domain was created, the payment method will be inactive on the domain.
@@ -18873,8 +18886,8 @@ var PaymentMethodDomainResource = class extends StripeResource {
    *
    * Related guides: [Payment method domains](https://docs.stripe.com/docs/payments/payment-methods/pmd-registration).
    */
-  validate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id2)}/validate`, params, options);
+  validate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id3)}/validate`, params, options);
   }
 };
 
@@ -18894,49 +18907,49 @@ var PaymentRecordResource = class extends StripeResource {
   /**
    * Retrieves a Payment Record with the given ID
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payment_records/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payment_records/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Report a new payment attempt on the specified Payment Record. A new payment
    *  attempt can only be specified if all other payment attempts are canceled or failed.
    */
-  reportPaymentAttempt(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt`, params, options);
+  reportPaymentAttempt(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was canceled.
    */
-  reportPaymentAttemptCanceled(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt_canceled`, params, options);
+  reportPaymentAttemptCanceled(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt_canceled`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  failed or errored.
    */
-  reportPaymentAttemptFailed(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt_failed`, params, options);
+  reportPaymentAttemptFailed(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt_failed`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was guaranteed.
    */
-  reportPaymentAttemptGuaranteed(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt_guaranteed`, params, options);
+  reportPaymentAttemptGuaranteed(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt_guaranteed`, params, options);
   }
   /**
    * Report informational updates on the specified Payment Record.
    */
-  reportPaymentAttemptInformational(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_payment_attempt_informational`, params, options);
+  reportPaymentAttemptInformational(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt_informational`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was refunded.
    */
-  reportRefund(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id2)}/report_refund`, params, options);
+  reportRefund(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_refund`, params, options);
   }
   /**
    * Report a new Payment Record. You may report a Payment Record as it is
@@ -18974,28 +18987,28 @@ var PayoutResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing payout. Supply the unique payout ID from either a payout creation request or the payout list. Stripe returns the corresponding payout information.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/payouts/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/payouts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified payout by setting the values of the parameters you pass. We don't change parameters that you don't provide. This request only accepts the metadata as arguments.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * You can cancel a previously created payout if its status is pending. Stripe refunds the funds to your available balance. You can't cancel automatic Stripe payouts.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id3)}/cancel`, params, options);
   }
   /**
    * Reverses a payout by debiting the destination bank account. At this time, you can only reverse payouts for connected accounts to US and Canadian bank accounts. If the payout is manual and in the pending status, use /v1/payouts/:id/cancel instead.
    *
    * By requesting a reversal through /v1/payouts/:id/reverse, you confirm that the authorized signatory of the selected bank account authorizes the debit on the bank account and that no other authorization is required.
    */
-  reverse(id2, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id2)}/reverse`, params, options);
+  reverse(id3, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id3)}/reverse`, params, options);
   }
 };
 
@@ -19007,14 +19020,14 @@ var PlanResource = class extends StripeResource {
   /**
    * Deleting plans means new subscribers can't be added. Existing subscribers aren't affected.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/plans/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/plans/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the plan with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/plans/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/plans/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19042,8 +19055,8 @@ var PlanResource = class extends StripeResource {
   /**
    * Updates the specified plan by setting the values of the parameters passed. Any parameters not provided are left unchanged. By design, you cannot change a plan's ID, amount, currency, or billing cycle.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/plans/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/plans/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19328,8 +19341,8 @@ var PriceResource = class extends StripeResource {
   /**
    * Retrieves the price with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/prices/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/prices/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19388,8 +19401,8 @@ var PriceResource = class extends StripeResource {
   /**
    * Updates the specified price by setting the values of the parameters passed. Any parameters not provided are left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/prices/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/prices/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19527,20 +19540,20 @@ var ProductResource2 = class extends StripeResource {
   /**
    * Delete a product. Deleting a product is only possible if it has no prices associated with it. Additionally, deleting a product with type=good is only possible if it has no SKUs associated with it.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the details of an existing product. Supply the unique product ID from either a product creation request or the product list, and Stripe will return the corresponding product information.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specific product by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of your products. The products are returned sorted by creation date, with the most recently created products appearing first.
@@ -19601,28 +19614,28 @@ var ProductResource2 = class extends StripeResource {
   /**
    * Deletes the feature attachment to a product
    */
-  deleteFeature(productId, id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id2)}`, params, options);
+  deleteFeature(productId, id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves a product_feature, which represents a feature attachment to a product
    */
-  retrieveFeature(productId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id2)}`, params, options);
+  retrieveFeature(productId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieve a list of features for a product
    */
-  listFeatures(id2, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id2)}/features`, params, options, {
+  listFeatures(id3, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id3)}/features`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a product_feature, which represents a feature attachment to a product
    */
-  createFeature(id2, params, options) {
-    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id2)}/features`, params, options);
+  createFeature(id3, params, options) {
+    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id3)}/features`, params, options);
   }
 };
 
@@ -19648,14 +19661,14 @@ var PromotionCodeResource = class extends StripeResource {
   /**
    * Retrieves the promotion code with the given ID. In order to retrieve a promotion code by the customer-facing code use [list](https://docs.stripe.com/docs/api/promotion_codes/list) with the desired code.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/promotion_codes/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/promotion_codes/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified promotion code by setting the values of the parameters passed. Most fields are, by design, not editable.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/promotion_codes/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/promotion_codes/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -19879,8 +19892,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Retrieves the quote with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19974,8 +19987,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * A quote models prices and services for a customer.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -20086,8 +20099,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Accepts the specified quote.
    */
-  accept(id2, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id2)}/accept`, params, options, {
+  accept(id3, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id3)}/accept`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20181,8 +20194,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Cancels the quote.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id2)}/cancel`, params, options, {
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id3)}/cancel`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20276,8 +20289,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Finalizes the quote.
    */
-  finalizeQuote(id2, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id2)}/finalize`, params, options, {
+  finalizeQuote(id3, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id3)}/finalize`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20371,8 +20384,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Download the PDF for a finalized quote. Explanation for special handling can be found [here](https://docs.stripe.com/quotes/overview#quote_pdf)
    */
-  pdf(id2, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id2)}/pdf`, params, options, {
+  pdf(id3, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id3)}/pdf`, params, options, {
       apiBase: "files",
       streaming: true
     });
@@ -20380,8 +20393,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * When retrieving a quote, there is an includable [computed.upfront.line_items](https://stripe.com/docs/api/quotes/object#quote_object-computed-upfront-line_items) property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of upfront line items.
    */
-  listComputedUpfrontLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id2)}/computed_upfront_line_items`, params, options, {
+  listComputedUpfrontLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id3)}/computed_upfront_line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -20457,8 +20470,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * When retrieving a quote, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id2, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id2)}/line_items`, params, options, {
+  listLineItems(id3, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id3)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -20565,24 +20578,24 @@ var RefundResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing refund.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/refunds/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/refunds/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the refund that you specify by setting the values of the passed parameters. Any parameters that you don't provide remain unchanged.
    *
    * This request only accepts metadata as an argument.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Cancels a refund with a status of requires_action.
    *
    * You can't cancel refunds in other states. Only refunds for payment methods that require customer action can enter the requires_action state.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id3)}/cancel`, params, options);
   }
 };
 
@@ -20602,14 +20615,14 @@ var ReviewResource = class extends StripeResource {
   /**
    * Retrieves a Review object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/reviews/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/reviews/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Approves a Review object, closing it and removing it from the list of reviews.
    */
-  approve(id2, params, options) {
-    return this._makeRequest("POST", `/v1/reviews/${encodeURIComponent(id2)}/approve`, params, options);
+  approve(id3, params, options) {
+    return this._makeRequest("POST", `/v1/reviews/${encodeURIComponent(id3)}/approve`, params, options);
   }
 };
 
@@ -20657,22 +20670,22 @@ var SetupIntentResource = class extends StripeResource {
    *
    * When retrieved with a publishable key, only a subset of properties will be returned. Please refer to the [SetupIntent](https://docs.stripe.com/api#setup_intent_object) object reference for more details.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/setup_intents/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/setup_intents/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates a SetupIntent object.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * You can cancel a SetupIntent object when it's in one of these statuses: requires_payment_method, requires_confirmation, or requires_action.
    *
    * After you cancel it, setup is abandoned and any operations on the SetupIntent fail with an error. You can't cancel the SetupIntent for a Checkout Session. [Expire the Checkout Session](https://docs.stripe.com/docs/api/checkout/sessions/expire) instead.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id3)}/cancel`, params, options);
   }
   /**
    * Confirm that your customer intends to set up the current or
@@ -20690,14 +20703,14 @@ var SetupIntentResource = class extends StripeResource {
    * requires_payment_method status or the canceled status if the
    * confirmation limit is reached.
    */
-  confirm(id2, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id2)}/confirm`, params, options);
+  confirm(id3, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id3)}/confirm`, params, options);
   }
   /**
    * Verifies microdeposits on a SetupIntent object.
    */
-  verifyMicrodeposits(id2, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id2)}/verify_microdeposits`, params, options);
+  verifyMicrodeposits(id3, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id3)}/verify_microdeposits`, params, options);
   }
 };
 
@@ -20723,14 +20736,14 @@ var ShippingRateResource = class extends StripeResource {
   /**
    * Returns the shipping rate object with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/shipping_rates/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/shipping_rates/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing shipping rate object.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/shipping_rates/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/shipping_rates/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -20742,16 +20755,16 @@ var SourceResource = class extends StripeResource {
   /**
    * Retrieves an existing source object. Supply the unique source ID from a source creation request and Stripe will return the corresponding up-to-date source object information.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified source by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request accepts the metadata and owner as arguments. It is also possible to update type specific information for selected payment methods. Please refer to our [payment method guides](https://docs.stripe.com/docs/sources) for more detail.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Creates a new source object.
@@ -20762,14 +20775,14 @@ var SourceResource = class extends StripeResource {
   /**
    * Verify a given source.
    */
-  verify(id2, params, options) {
-    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id2)}/verify`, params, options);
+  verify(id3, params, options) {
+    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id3)}/verify`, params, options);
   }
   /**
    * List source transactions for a given source.
    */
-  listSourceTransactions(id2, params, options) {
-    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id2)}/source_transactions`, params, options, {
+  listSourceTransactions(id3, params, options) {
+    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id3)}/source_transactions`, params, options, {
       methodType: "list"
     });
   }
@@ -20787,8 +20800,8 @@ var SubscriptionResource = class extends StripeResource {
    *
    * By default, upon subscription cancellation, Stripe stops automatic collection of all finalized invoices for the customer. This is intended to prevent unexpected payment attempts after the customer has canceled a subscription. However, you can resume automatic collection of the invoices manually after subscription cancellation to have us proceed. Or, you could check for unpaid invoices before allowing the customer to cancel the subscription at all.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id2)}`, params, options, {
+  cancel(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20890,8 +20903,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Retrieves the subscription with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/subscriptions/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/subscriptions/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -21013,8 +21026,8 @@ var SubscriptionResource = class extends StripeResource {
    *
    * Updating the quantity on a subscription many times in an hour may result in [rate limiting. If you need to bill for a frequently changing quantity, consider integrating <a href="/docs/billing/subscriptions/usage-based">usage-based billing](https://docs.stripe.com/docs/rate-limits) instead.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -21145,8 +21158,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Removes the currently applied discount on a subscription.
    */
-  deleteDiscount(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id2)}/discount`, params, options);
+  deleteDiscount(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id3)}/discount`, params, options);
   }
   /**
    * By default, returns a list of subscriptions that have not been canceled. In order to list canceled subscriptions, specify status=canceled.
@@ -21516,8 +21529,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Upgrade the billing_mode of an existing subscription.
    */
-  migrate(id2, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id2)}/migrate`, params, options, {
+  migrate(id3, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id3)}/migrate`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -21619,8 +21632,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Pauses a subscription by transitioning it to the paused status. A paused subscription does not generate invoices and will not advance to new billing periods. The subscription can be resumed later using the resume endpoint. Cannot pause subscriptions with attached schedules.
    */
-  pause(id2, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id2)}/pause`, params, options, {
+  pause(id3, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id3)}/pause`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -21722,8 +21735,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Initiates resumption of a paused subscription, optionally resetting the billing cycle anchor and creating prorations. Resume is only available for subscriptions that use charge_automatically collection. If Stripe doesn't generate a resumption invoice, the subscription becomes active immediately. When a resumption invoice is generated, Stripe finalizes it immediately. If the invoice is paid or marked uncollectible, the subscription becomes active. If the invoice is manually voided, the subscription stays paused. If there is no payment attempt within 23 hours, Stripe voids the invoice and the subscription stays paused. Learn more about [resuming subscriptions](https://docs.stripe.com/docs/billing/subscriptions/pause#resume-subscriptions).
    */
-  resume(id2, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id2)}/resume`, params, options, {
+  resume(id3, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id3)}/resume`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -21832,14 +21845,14 @@ var SubscriptionItemResource = class extends StripeResource {
   /**
    * Deletes an item from the subscription. Removing a subscription item from a subscription will not cancel the subscription.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscription_items/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscription_items/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the subscription item with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/subscription_items/${encodeURIComponent(id2)}`, params, options, {
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/subscription_items/${encodeURIComponent(id3)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -21928,8 +21941,8 @@ var SubscriptionItemResource = class extends StripeResource {
   /**
    * Updates the plan or quantity of an item on a current subscription.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_items/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_items/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -22288,14 +22301,14 @@ var SubscriptionScheduleResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing subscription schedule. You only need to supply the unique subscription schedule identifier that was returned upon subscription schedule creation.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/subscription_schedules/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/subscription_schedules/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing subscription schedule.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id2)}`, params, options, {
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id3)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -22342,14 +22355,14 @@ var SubscriptionScheduleResource = class extends StripeResource {
   /**
    * Cancels a subscription schedule and its associated subscription immediately (if the subscription schedule has an active subscription). A subscription schedule can only be canceled if its status is not_started or active.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id3)}/cancel`, params, options);
   }
   /**
    * Releases the subscription schedule immediately, which will stop scheduling of its phases, but leave any existing subscription in place. A schedule can only be released if its status is not_started or active. If the subscription schedule is currently associated with a subscription, releasing it will remove its subscription property and set the subscription's ID to the released_subscription property.
    */
-  release(id2, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id2)}/release`, params, options);
+  release(id3, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id3)}/release`, params, options);
   }
 };
 
@@ -22369,8 +22382,8 @@ var TaxCodeResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing tax code. Supply the unique tax code ID and Stripe will return the corresponding tax code information.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax_codes/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax_codes/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -22382,14 +22395,14 @@ var TaxIdResource = class extends StripeResource {
   /**
    * Deletes an existing account or customer tax_id object.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/tax_ids/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/tax_ids/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves an account or customer tax_id object.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax_ids/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax_ids/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of tax IDs.
@@ -22429,14 +22442,14 @@ var TaxRateResource = class extends StripeResource {
   /**
    * Retrieves a tax rate with the given ID
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tax_rates/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tax_rates/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates an existing tax rate.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/tax_rates/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/tax_rates/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -22448,8 +22461,8 @@ var TokenResource2 = class extends StripeResource {
   /**
    * Retrieves the token with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/tokens/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/tokens/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Creates a single-use token that represents a bank account's details.
@@ -22482,20 +22495,20 @@ var TopupResource = class extends StripeResource {
   /**
    * Retrieves the details of a top-up that has previously been created. Supply the unique top-up ID that was returned from your previous request, and Stripe will return the corresponding top-up information.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/topups/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/topups/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the metadata of a top-up. Other top-up details are not editable by design.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Cancels a top-up. Only pending top-ups can be canceled.
    */
-  cancel(id2, params, options) {
-    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id2)}/cancel`, params, options);
+  cancel(id3, params, options) {
+    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id3)}/cancel`, params, options);
   }
 };
 
@@ -22521,22 +22534,22 @@ var TransferResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing transfer. Supply the unique transfer ID from either a transfer creation request or the transfer list, and Stripe will return the corresponding transfer information.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified transfer by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request accepts only metadata as an argument.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * You can see a list of the reversals belonging to a specific transfer. Note that the 10 most recent reversals are always available by default on the transfer object. If you need more than those 10, you can use this API method and the limit and starting_after parameters to page through additional reversals.
    */
-  listReversals(id2, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id2)}/reversals`, params, options, {
+  listReversals(id3, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id3)}/reversals`, params, options, {
       methodType: "list"
     });
   }
@@ -22547,22 +22560,22 @@ var TransferResource = class extends StripeResource {
    *
    * Once entirely reversed, a transfer can't be reversed again. This method will return an error when called on an already-reversed transfer, or when trying to reverse more money than is left on a transfer.
    */
-  createReversal(id2, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id2)}/reversals`, params, options);
+  createReversal(id3, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id3)}/reversals`, params, options);
   }
   /**
    * By default, you can see the 10 most recent reversals stored directly on the transfer object, but you can also retrieve details about a specific reversal stored on the transfer.
    */
-  retrieveReversal(transferId, id2, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id2)}`, params, options);
+  retrieveReversal(transferId, id3, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the specified reversal by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request only accepts metadata and description as arguments.
    */
-  updateReversal(transferId, id2, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id2)}`, params, options);
+  updateReversal(transferId, id3, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id3)}`, params, options);
   }
 };
 
@@ -22574,20 +22587,20 @@ var WebhookEndpointResource = class extends StripeResource {
   /**
    * You can also delete webhook endpoints via the [webhook endpoint management](https://dashboard.stripe.com/account/webhooks) page of the Stripe dashboard.
    */
-  del(id2, params, options) {
-    return this._makeRequest("DELETE", `/v1/webhook_endpoints/${encodeURIComponent(id2)}`, params, options);
+  del(id3, params, options) {
+    return this._makeRequest("DELETE", `/v1/webhook_endpoints/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Retrieves the webhook endpoint with the given ID.
    */
-  retrieve(id2, params, options) {
-    return this._makeRequest("GET", `/v1/webhook_endpoints/${encodeURIComponent(id2)}`, params, options);
+  retrieve(id3, params, options) {
+    return this._makeRequest("GET", `/v1/webhook_endpoints/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Updates the webhook endpoint. You may edit the url, the list of enabled_events, and the status of your endpoint.
    */
-  update(id2, params, options) {
-    return this._makeRequest("POST", `/v1/webhook_endpoints/${encodeURIComponent(id2)}`, params, options);
+  update(id3, params, options) {
+    return this._makeRequest("POST", `/v1/webhook_endpoints/${encodeURIComponent(id3)}`, params, options);
   }
   /**
    * Returns a list of your webhook endpoints.
@@ -23813,8 +23826,8 @@ var Stripe = class _Stripe {
    * @param params - The parameters to include in the request body.
    * @param options - Additional request options.
    */
-  rawRequest(method, path, params, options) {
-    return this._requestSender._rawRequest(method, path, params, options);
+  rawRequest(method, path2, params, options) {
+    return this._requestSender._rawRequest(method, path2, params, options);
   }
   /**
    * @private
@@ -24236,11 +24249,11 @@ function toPostgres(sql) {
 }
 __name(toPostgres, "toPostgres");
 var ROLE = { app: "console_app", system: "console_system" };
-async function enter(query2, scope2) {
+async function enter(query2, scope4) {
   await query2(
     `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
             set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
-    scope2.role === "app" ? [ROLE.app, scope2.account, scope2.boxes.join(",")] : [ROLE.system, "", ""]
+    scope4.role === "app" ? [ROLE.app, scope4.account, scope4.boxes.join(",")] : [ROLE.system, "", ""]
   );
 }
 __name(enter, "enter");
@@ -24274,9 +24287,9 @@ var PgStatement = class _PgStatement {
   }
 };
 var PgDatabase = class {
-  constructor(pool, scope2) {
+  constructor(pool, scope4) {
     this.pool = pool;
-    this.scope = scope2;
+    this.scope = scope4;
   }
   pool;
   scope;
@@ -24306,13 +24319,13 @@ function param(value) {
   return value;
 }
 __name(param, "param");
-function pgDatabase(pool, scope2) {
-  if (scope2.role === "app") {
-    if (!ACCOUNT.test(scope2.account)) throw new Error("bad account id");
-    for (const box5 of scope2.boxes)
+function pgDatabase(pool, scope4) {
+  if (scope4.role === "app") {
+    if (!ACCOUNT.test(scope4.account)) throw new Error("bad account id");
+    for (const box5 of scope4.boxes)
       if (!BOX.test(box5)) throw new Error("bad box id");
   }
-  return new PgDatabase(pool, scope2);
+  return new PgDatabase(pool, scope4);
 }
 __name(pgDatabase, "pgDatabase");
 var WritesPaused = class extends Error {
@@ -24556,19 +24569,19 @@ function Socket() {
 }
 __name(Socket, "Socket");
 function setImmediate(fn) {
-  const id2 = ids++;
-  tasks.add(id2);
+  const id3 = ids++;
+  tasks.add(id3);
   queueMicrotask(() => {
-    if (tasks.has(id2)) {
+    if (tasks.has(id3)) {
       fn();
-      tasks.delete(id2);
+      tasks.delete(id3);
     }
   });
-  return id2;
+  return id3;
 }
 __name(setImmediate, "setImmediate");
-function clearImmediate(id2) {
-  tasks.delete(id2);
+function clearImmediate(id3) {
+  tasks.delete(id3);
 }
 __name(clearImmediate, "clearImmediate");
 
@@ -25284,7 +25297,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     backoff: backoff2,
     target_session_attrs
   } = options;
-  const sent = queue_default(), id2 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
+  const sent = queue_default(), id3 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
   let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
   const connection3 = {
     queue: queues.closed,
@@ -25298,7 +25311,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     cancel,
     end,
     count: 0,
-    id: id2
+    id: id3
   };
   queues.closed && queues.closed.push(connection3);
   return connection3;
@@ -25384,7 +25397,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     q.prepared = q.prepare && q.signature in statements;
     q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
     q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
-    typeof options.debug === "function" && options.debug(id2, string, parameters, types2);
+    typeof options.debug === "function" && options.debug(id3, string, parameters, types2);
   }
   __name(build2, "build");
   function write2(x, fn) {
@@ -26200,13 +26213,13 @@ function Subscribe(postgres2, options) {
     }
     __name(data, "data");
     function handle(a, b2) {
-      const path = b2.relation.schema + "." + b2.relation.table;
+      const path2 = b2.relation.schema + "." + b2.relation.table;
       call("*", a, b2);
-      call("*:" + path, a, b2);
-      b2.relation.keys.length && call("*:" + path + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+      call("*:" + path2, a, b2);
+      b2.relation.keys.length && call("*:" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
       call(b2.command, a, b2);
-      call(b2.command + ":" + path, a, b2);
-      b2.relation.keys.length && call(b2.command + ":" + path + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+      call(b2.command + ":" + path2, a, b2);
+      b2.relation.keys.length && call(b2.command + ":" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
     }
     __name(handle, "handle");
     function pong() {
@@ -26327,8 +26340,8 @@ function parseEvent(x) {
   const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
   if (!xs)
     throw new Error("Malformed subscribe pattern: " + x);
-  const [, command, path, key] = xs;
-  return (command || "*") + (path ? ":" + (path.indexOf(".") === -1 ? "public." + path : path) : "") + (key ? "=" + key : "");
+  const [, command, path2, key] = xs;
+  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key ? "=" + key : "");
 }
 __name(parseEvent, "parseEvent");
 
@@ -26480,10 +26493,10 @@ function Postgres(a, b2) {
       return query2;
     }
     __name(unsafe, "unsafe");
-    function file(path, args = [], options2 = {}) {
+    function file(path2, args = [], options2 = {}) {
       arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
       const query2 = new Query([], args, (query3) => {
-        fs.readFile(path, "utf8", (err, string) => {
+        fs.readFile(path2, "utf8", (err, string) => {
           if (err)
             return query3.reject(err);
           query3.strings = [string];
@@ -26517,24 +26530,24 @@ function Postgres(a, b2) {
         c in listen.channels && listen.channels[c].listeners.forEach((l) => l.fn(x));
       }
     }));
-    const channels = listen.channels || (listen.channels = {}), exists = name in channels;
+    const channels2 = listen.channels || (listen.channels = {}), exists = name in channels2;
     if (exists) {
-      channels[name].listeners.push(listener);
-      const result2 = await channels[name].result;
+      channels2[name].listeners.push(listener);
+      const result2 = await channels2[name].result;
       listener.onlisten && listener.onlisten();
       return { state: result2.state, unlisten };
     }
-    channels[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
-    const result = await channels[name].result;
+    channels2[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
+    const result = await channels2[name].result;
     listener.onlisten && listener.onlisten();
     return { state: result.state, unlisten };
     async function unlisten() {
-      if (name in channels === false)
+      if (name in channels2 === false)
         return;
-      channels[name].listeners = channels[name].listeners.filter((x) => x !== listener);
-      if (channels[name].listeners.length)
+      channels2[name].listeners = channels2[name].listeners.filter((x) => x !== listener);
+      if (channels2[name].listeners.length)
         return;
-      delete channels[name];
+      delete channels2[name];
       return sql2`unlisten ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`;
     }
     __name(unlisten, "unlisten");
@@ -26573,13 +26586,13 @@ function Postgres(a, b2) {
     try {
       await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
       return await Promise.race([
-        scope2(connection3, fn),
+        scope4(connection3, fn),
         new Promise((_, reject3) => connection3.onclose = reject3)
       ]);
     } catch (error) {
       throw error;
     }
-    async function scope2(c, fn2, name) {
+    async function scope4(c, fn2, name) {
       const sql2 = Sql(handler2);
       sql2.savepoint = savepoint;
       sql2.prepare = (x) => prepare = x.replace(/[^a-z0-9$-_. ]/gi);
@@ -26604,7 +26617,7 @@ function Postgres(a, b2) {
         if (name2 && Array.isArray(name2.raw))
           return savepoint((sql3) => sql3.apply(sql3, arguments));
         arguments.length === 1 && (fn3 = name2, name2 = null);
-        return scope2(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
+        return scope4(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
       }
       __name(savepoint, "savepoint");
       function handler2(q) {
@@ -26613,7 +26626,7 @@ function Postgres(a, b2) {
       }
       __name(handler2, "handler");
     }
-    __name(scope2, "scope");
+    __name(scope4, "scope");
     function onexecute(c) {
       connection3 = c;
       move(c, reserved);
@@ -27022,8 +27035,8 @@ function configured(env) {
 }
 __name(configured, "configured");
 function metronomeClient(key) {
-  return async (method, path, body8) => {
-    const res = await fetch(METRONOME + path, {
+  return async (method, path2, body8) => {
+    const res = await fetch(METRONOME + path2, {
       method,
       headers: {
         authorization: "Bearer " + key,
@@ -27043,7 +27056,7 @@ function metronomeClient(key) {
   };
 }
 __name(metronomeClient, "metronomeClient");
-var at = /* @__PURE__ */ __name((value, ...path) => path.reduce(
+var at = /* @__PURE__ */ __name((value, ...path2) => path2.reduce(
   (o, k) => o && typeof o === "object" ? o[k] : void 0,
   value
 ), "at");
@@ -27182,11 +27195,11 @@ async function createTopUp(env, input2) {
   const price = await stripe.prices.retrieve(pack.price_id);
   if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
     reject(503, "Credit price unavailable");
-  const id2 = crypto.randomUUID();
+  const id3 = crypto.randomUUID();
   await db.prepare(
     "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
-    id2,
+    id3,
     input2.accountId,
     input2.uid,
     pack.sku,
@@ -27201,24 +27214,24 @@ async function createTopUp(env, input2) {
       mode: "payment",
       line_items: [{ price: pack.price_id, quantity: 1, ...tax.line }],
       ...tax.session,
-      client_reference_id: id2,
-      metadata: { topup_id: id2, account_id: input2.accountId },
+      client_reference_id: id3,
+      metadata: { topup_id: id3, account_id: input2.accountId },
       payment_intent_data: {
-        metadata: { topup_id: id2, account_id: input2.accountId }
+        metadata: { topup_id: id3, account_id: input2.accountId }
       },
       // A tax invoice for the GST collected now (cash basis, Samuel).
       invoice_creation: { enabled: true },
       // Adaptive pricing showed US dollars in the sandbox proof.
       adaptive_pricing: { enabled: false },
-      success_url: env.CHECKOUT_ORIGIN + "/?topup=" + id2,
-      cancel_url: env.CHECKOUT_ORIGIN + "/?topup=" + id2
+      success_url: env.CHECKOUT_ORIGIN + "/?topup=" + id3,
+      cancel_url: env.CHECKOUT_ORIGIN + "/?topup=" + id3
     },
-    { idempotencyKey: "topup-v1-" + id2 }
+    { idempotencyKey: "topup-v1-" + id3 }
   );
   if (session.livemode !== live || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
     reject(502, "Unexpected provider answer");
-  await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id2).run();
-  return { topup_id: id2, url: session.url };
+  await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id3).run();
+  return { topup_id: id3, url: session.url };
 }
 __name(createTopUp, "createTopUp");
 async function creditEvent(env, event2) {
@@ -27312,7 +27325,7 @@ async function addCommit(db, metronome, mc, row, paidAt) {
 __name(addCommit, "addCommit");
 
 // worker/errors.ts
-var PLACEHOLDER_DSN = "https://console@platform.arcforge.au/1";
+var PLACEHOLDER_DSN = "https://console@console.invalid/1";
 var MAX_REPORT = 64 * 1024;
 function parseDsn(value) {
   if (!value) return null;
@@ -27350,14 +27363,14 @@ var text3 = /* @__PURE__ */ __name((value, max = 200) => typeof value === "strin
 var num = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) ? value : void 0, "num");
 function scrubFrame(frame) {
   if (!isObject3(frame)) return null;
-  const path = /* @__PURE__ */ __name((v) => {
+  const path2 = /* @__PURE__ */ __name((v) => {
     if (typeof v !== "string") return void 0;
     const p = v.startsWith("http") ? pathOnly(v) : v.split(/[?#]/)[0];
     return p === void 0 ? void 0 : redact(p).slice(0, 500);
   }, "path");
   return {
-    filename: path(frame.filename),
-    abs_path: path(frame.abs_path),
+    filename: path2(frame.filename),
+    abs_path: path2(frame.abs_path),
     function: text3(frame.function),
     module: text3(frame.module),
     lineno: num(frame.lineno),
@@ -27420,8 +27433,8 @@ function scrubEvent(event2) {
         stacktrace: scrubStack(v.stacktrace)
       }))
     };
-  const path = isObject3(event2.request) ? pathOnly(event2.request.url) : void 0;
-  if (path) out.request = { url: path };
+  const path2 = isObject3(event2.request) ? pathOnly(event2.request.url) : void 0;
+  if (path2) out.request = { url: path2 };
   const contexts = event2.contexts;
   if (isObject3(contexts)) {
     const keep = {};
@@ -27536,7 +27549,7 @@ async function handleErrorReport(request, env, fetcher = fetch) {
   return new Response(null, { status: res.ok ? 200 : 502 });
 }
 __name(handleErrorReport, "handleErrorReport");
-function workerEvent(error, path, now = Date.now()) {
+function workerEvent(error, path2, now = Date.now()) {
   const e = error instanceof Error ? error : new Error(String(error));
   return {
     event_id: crypto.randomUUID().replace(/-/g, ""),
@@ -27557,12 +27570,12 @@ function workerEvent(error, path, now = Date.now()) {
         }
       ]
     },
-    request: { url: path }
+    request: { url: path2 }
   };
 }
 __name(workerEvent, "workerEvent");
-async function reportWorkerError(error, path, env, fetcher = fetch) {
-  await send(scrubEvent(workerEvent(error, path)), env, fetcher);
+async function reportWorkerError(error, path2, env, fetcher = fetch) {
+  await send(scrubEvent(workerEvent(error, path2)), env, fetcher);
 }
 __name(reportWorkerError, "reportWorkerError");
 async function reportPurchase(order, env, fetcher = fetch) {
@@ -28055,12 +28068,12 @@ async function webhook(request, env, accounts) {
 __name(webhook, "webhook");
 async function handleCheckout(request, env, accounts) {
   try {
-    const path = new URL(request.url).pathname;
-    if (path === "/webhooks/stripe") {
+    const path2 = new URL(request.url).pathname;
+    if (path2 === "/webhooks/stripe") {
       if (request.method !== "POST") reject2(405, "Method not allowed");
       return await webhook(request, env, accounts);
     }
-    if (path === "/checkout/catalogue" && request.method === "GET") {
+    if (path2 === "/checkout/catalogue" && request.method === "GET") {
       return json2({
         products: catalogue(env).map(({ sku, label }) => ({ sku, label })),
         site_key: env.TURNSTILE_SITE_KEY || null
@@ -28068,12 +28081,12 @@ async function handleCheckout(request, env, accounts) {
     }
     const { db, stripe, live } = configured2(env);
     await limited(request, env);
-    if (request.method === "GET" && path === "/checkout/status")
+    if (request.method === "GET" && path2 === "/checkout/status")
       return json2(await status(await owner(request, db), stripe, live));
     if (request.method !== "POST") reject2(405, "Method not allowed");
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
       reject2(403, "Origin not allowed");
-    if (path === "/checkout/orders") {
+    if (path2 === "/checkout/orders") {
       if (live)
         reject2(410, "Plans are in the console. Sign in and create an agent.");
       const body8 = await input(request);
@@ -28085,7 +28098,7 @@ async function handleCheckout(request, env, accounts) {
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
-      const id2 = crypto.randomUUID();
+      const id3 = crypto.randomUUID();
       const secret = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
         (b2) => b2.toString(16).padStart(2, "0")
@@ -28093,21 +28106,21 @@ async function handleCheckout(request, env, accounts) {
       await db.prepare(
         "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
       ).bind(
-        id2,
+        id3,
         await hash(secret),
         product.sku,
         product.price_id,
         Date.now(),
         env.CHECKOUT_ORIGIN
       ).run();
-      const response = json2({ order_id: id2 }, 201);
+      const response = json2({ order_id: id3 }, 201);
       response.headers.set(
         "set-cookie",
-        "__Host-checkout=" + id2 + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
+        "__Host-checkout=" + id3 + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
       );
       return response;
     }
-    if (path === "/checkout/session") {
+    if (path2 === "/checkout/session") {
       const session = await createSession(await owner(request, db), env);
       if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
         reject2(409, "Checkout is closed. Check payment status.");
@@ -28121,12 +28134,12 @@ async function handleCheckout(request, env, accounts) {
   }
 }
 __name(handleCheckout, "handleCheckout");
-async function readSubscription(env, id2) {
+async function readSubscription(env, id3) {
   const { stripe, live } = configured2(env);
-  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id2)) reject2(400, "Give a subscription ID");
+  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id3)) reject2(400, "Give a subscription ID");
   let sub;
   try {
-    sub = await stripe.subscriptions.retrieve(id2, {
+    sub = await stripe.subscriptions.retrieve(id3, {
       expand: ["latest_invoice"]
     });
   } catch {
@@ -28170,8 +28183,8 @@ async function createAccountOrder(env, input2) {
     input2.requestId || ""
   ))
     reject2(400, "A purchase request ID is required");
-  const scope2 = input2.accountId || "first";
-  const selectionFor = /* @__PURE__ */ __name((name) => JSON.stringify([scope2, input2.sku, name, input2.accountName ?? null]), "selectionFor");
+  const scope4 = input2.accountId || "first";
+  const selectionFor = /* @__PURE__ */ __name((name) => JSON.stringify([scope4, input2.sku, name, input2.accountName ?? null]), "selectionFor");
   const selection = selectionFor(input2.agentName);
   const matches = /* @__PURE__ */ __name((saved2) => saved2.selection === selection || input2.previousDefaultAgentName !== void 0 && saved2.selection === selectionFor(input2.previousDefaultAgentName), "matches");
   const find = /* @__PURE__ */ __name(() => db.prepare(
@@ -28190,17 +28203,17 @@ async function createAccountOrder(env, input2) {
   const price = await stripe.prices.retrieve(product.price_id);
   if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
     reject2(503, "Subscription price unavailable");
-  const id2 = crypto.randomUUID();
+  const id3 = crypto.randomUUID();
   const tax = checkoutTax(env, "exclusive");
-  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id2 + (input2.accountId ? "?account=" + input2.accountId : "");
+  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id3 + (input2.accountId ? "?account=" + input2.accountId : "");
   const params = {
     mode: "subscription",
     ui_mode: "hosted_page",
     line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
     ...tax.session,
-    client_reference_id: id2,
-    metadata: { order_id: id2 },
-    subscription_data: { metadata: { order_id: id2 } },
+    client_reference_id: id3,
+    metadata: { order_id: id3 },
+    subscription_data: { metadata: { order_id: id3 } },
     ...coupon ? { discounts: [{ coupon }] } : {},
     payment_method_collection: "if_required",
     adaptive_pricing: { enabled: false },
@@ -28210,7 +28223,7 @@ async function createAccountOrder(env, input2) {
   await db.prepare(
     "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
   ).bind(
-    id2,
+    id3,
     await hash(crypto.randomUUID()),
     product.sku,
     product.price_id,
@@ -28450,12 +28463,12 @@ function sessionOrigin(value) {
   if (value === void 0) return void 0;
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new HttpError(400, "invalid session origin");
-  const { key, id: id2, revision } = value;
+  const { key, id: id3, revision } = value;
   if (Object.keys(value).length !== 3 || typeof key !== "string" || !key.trim() || key.length > 512 || Array.from(key).some(
     (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127
-  ) || typeof id2 !== "string" || !TRANSCRIPT_ID.test(id2) || typeof revision !== "string" || !TRANSCRIPT_ID.test(revision))
+  ) || typeof id3 !== "string" || !TRANSCRIPT_ID.test(id3) || typeof revision !== "string" || !TRANSCRIPT_ID.test(revision))
     throw new HttpError(400, "invalid session origin");
-  return { key, id: id2, revision };
+  return { key, id: id3, revision };
 }
 __name(sessionOrigin, "sessionOrigin");
 async function availableOrigin(db, value) {
@@ -28674,10 +28687,10 @@ function parseReport(input2) {
   const applied = input2.applied_version;
   if (!Number.isSafeInteger(applied) || applied < 0)
     throw new ContractError("bad applied_version");
-  const { fields, results, status: status2 } = input2;
-  if (!isObject4(fields) || !isObject4(results) || !isObject4(status2))
+  const { fields: fields2, results, status: status2 } = input2;
+  if (!isObject4(fields2) || !isObject4(results) || !isObject4(status2))
     throw new ContractError("report parts must be objects");
-  for (const [name, value] of Object.entries(fields)) {
+  for (const [name, value] of Object.entries(fields2)) {
     if (!isField(name) || !FIELDS[name].check(value, "box"))
       throw new ContractError(`bad reported field ${name}`);
   }
@@ -28694,7 +28707,7 @@ function parseReport(input2) {
   return {
     contract: CONTRACT_VERSION,
     applied_version: applied,
-    fields,
+    fields: fields2,
     results,
     status: {
       openclaw: status2.openclaw,
@@ -28716,10 +28729,10 @@ async function readWanted(db, boxId) {
     "SELECT version, fields, updated_by, updated_at FROM box_wanted_state WHERE box_id = ?"
   ).bind(boxId).first();
   if (!row) return null;
-  const { _name_revision: name_revision, ...fields } = JSON.parse(
+  const { _name_revision: name_revision, ...fields2 } = JSON.parse(
     row.fields
   );
-  return { ...row, fields, name_revision };
+  return { ...row, fields: fields2, name_revision };
 }
 __name(readWanted, "readWanted");
 function readReportRow(db, boxId) {
@@ -28749,22 +28762,22 @@ function publicStatus(text6) {
 }
 __name(publicStatus, "publicStatus");
 function mergeFields(current5, change3) {
-  const fields = { ...current5 };
+  const fields2 = { ...current5 };
   for (const [name, value] of Object.entries(change3)) {
-    if (value === null) delete fields[name];
-    else fields[name] = value;
+    if (value === null) delete fields2[name];
+    else fields2[name] = value;
   }
-  return fields;
+  return fields2;
 }
 __name(mergeFields, "mergeFields");
 async function changeWanted(db, accountId, boxId, change3, by, now, expectedVersion) {
   const current5 = await readWanted(db, boxId);
   if (expectedVersion !== void 0 && current5?.version !== expectedVersion)
     throw new StaleError("wanted state changed");
-  const fields = mergeFields(current5?.fields, change3);
+  const fields2 = mergeFields(current5?.fields, change3);
   const version = (current5?.version ?? 0) + 1;
   const name_revision = "agent.name" in change3 ? { version, source: "console" } : current5?.name_revision;
-  const text6 = JSON.stringify({ ...fields, _name_revision: name_revision });
+  const text6 = JSON.stringify({ ...fields2, _name_revision: name_revision });
   const result = current5 ? await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = ?, updated_at = ?
             WHERE box_id = ? AND version = ?`
@@ -28773,7 +28786,7 @@ async function changeWanted(db, accountId, boxId, change3, by, now, expectedVers
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
   ).bind(boxId, accountId, version, text6, by, now).run();
   if (result.meta.changes !== 1) throw new StaleError("wanted state changed");
-  return { version, fields, updated_by: by, updated_at: now, name_revision };
+  return { version, fields: fields2, updated_by: by, updated_at: now, name_revision };
 }
 __name(changeWanted, "changeWanted");
 async function saveReport(db, boxId, report2, now) {
@@ -28866,7 +28879,7 @@ async function keepReport(db, boxId, report2, now) {
   const name_revision = changed3.some(
     ([name]) => name === "agent.name"
   ) ? { version, source: "gateway" } : wanted.name_revision;
-  const fields = mergeFields(wanted.fields, Object.fromEntries(changed3));
+  const fields2 = mergeFields(wanted.fields, Object.fromEntries(changed3));
   await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = 'box', updated_at = ?
        WHERE box_id = ? AND version = ?
@@ -28874,7 +28887,7 @@ async function keepReport(db, boxId, report2, now) {
            AND applied_version = ? AND status = ? AND fields = ? AND results = ?)`
   ).bind(
     version,
-    JSON.stringify({ ...fields, _name_revision: name_revision }),
+    JSON.stringify({ ...fields2, _name_revision: name_revision }),
     now,
     boxId,
     wanted.version,
@@ -28977,6 +28990,1276 @@ async function handleConnector(request, env, deps = {}) {
 }
 __name(handleConnector, "handleConnector");
 
+// worker/account/preferences.ts
+var categories = [
+  "agent.ready",
+  "backup.failed",
+  "billing",
+  "support.reply",
+  "incident"
+];
+var channels = ["email", "inbox"];
+function preferences(enabled) {
+  return async (request, ctx) => {
+    const match = /^\/api\/accounts\/([^/]+)\/preferences$/.exec(
+      ctx.url.pathname
+    );
+    if (!match) return null;
+    const accountId = match[1];
+    if (!enabled || !ctx.dir || !ctx.data || !ACCOUNT_ID.test(accountId))
+      return json({ error: "not found" }, 404);
+    const role = await authorize(
+      ctx.dir,
+      ctx.identity,
+      accountId,
+      "account.read"
+    );
+    const recipientId = ctx.identity.uid;
+    const db = await ctx.data.forAccount(accountId);
+    const supported2 = categories.filter(
+      (c) => c !== "billing" || allowed(role, "billing.manage")
+    );
+    if (request.method === "GET") {
+      const entries = await Promise.all(
+        supported2.flatMap(
+          (category) => channels.map(
+            (channel) => readPreference(db, { accountId, recipientId, category, channel })
+          )
+        )
+      );
+      return json({ preferences: entries });
+    }
+    if (request.method !== "PUT")
+      return json({ error: "method not allowed" }, 405);
+    const input2 = await request.json().catch(() => null);
+    if (!input2 || Object.keys(input2).some(
+      (k) => !["category", "channel", "enabled", "preferenceRevision"].includes(k)
+    ) || !input2.category || !supported2.includes(input2.category) || !input2.channel || !channels.includes(input2.channel) || typeof input2.enabled !== "boolean" || typeof input2.preferenceRevision !== "string" || !input2.preferenceRevision || input2.preferenceRevision.length > 64)
+      return json({ error: "invalid" }, 400);
+    const saved = await savePreference(db, {
+      version: 1,
+      accountId,
+      recipientId,
+      category: input2.category,
+      channel: input2.channel,
+      enabled: input2.enabled,
+      preferenceRevision: input2.preferenceRevision
+    });
+    return saved ? json({ preference: saved }) : json({ error: "conflict" }, 409);
+  };
+}
+__name(preferences, "preferences");
+
+// worker/account/session-activity.ts
+function latest(account2, rows2) {
+  const selected = /* @__PURE__ */ new Map();
+  for (const row of rows2) {
+    if (row.accountId !== account2) continue;
+    if (typeof row.sessionId !== "string" || !row.sessionId || row.sessionId.length > 128 || !Number.isSafeInteger(row.sequence ?? 0) || (row.sequence ?? 0) < 0)
+      return null;
+    const previous2 = selected.get(row.sessionId);
+    if (!previous2 || (row.sequence ?? 0) > (previous2.sequence ?? 0) || (row.sequence ?? 0) === (previous2.sequence ?? 0) && "deleted" in row)
+      selected.set(row.sessionId, row);
+  }
+  return selected.values();
+}
+__name(latest, "latest");
+var path = /^\/api\/accounts\/([a-z0-9]{6})\/session-activity$/;
+var day = 864e5;
+var pageSize = 50;
+function cursor(key, row) {
+  const data = new TextEncoder().encode(
+    JSON.stringify([key, row.lastActivity, row.sessionId])
+  );
+  return btoa(String.fromCharCode(...data)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+__name(cursor, "cursor");
+function sessionActivity(source) {
+  return async (request, ctx) => {
+    const match = path.exec(ctx.url.pathname);
+    if (!match) return null;
+    const account2 = match[1];
+    if (!source.enabled || !ACCOUNT_ID.test(account2) || !ctx.dir)
+      return json({ error: "not found" }, 404);
+    await authorize(ctx.dir, ctx.identity, account2, "account.read");
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const uid2 = ctx.identity.uid;
+    const params = ctx.url.searchParams;
+    const from = Number(params.get("from"));
+    const until = Number(params.get("until"));
+    const actor = params.get("actor");
+    const person = params.get("person");
+    const agent2 = params.get("agent");
+    const after = params.get("cursor");
+    const current5 = params.get("current") ?? "0";
+    if (actor !== null && (person !== null || !["automation", "unknown"].includes(actor)) || !params.has("from") || !Number.isSafeInteger(from) || from < 0 || !Number.isSafeInteger(until) || until <= from || until > 864e13 || until - from > 90 * day || !["0", "1"].includes(current5) || after !== null && !/^[\w-]{1,1024}$/.test(after))
+      return json({ error: "invalid" }, 400);
+    const snapshot2 = await source.read(account2, uid2, from, until);
+    if (!snapshot2) return json({ error: "unavailable" }, 503);
+    const now = Date.now();
+    const sessions = [];
+    const latestRows = latest(account2, snapshot2.sessions);
+    if (!latestRows || !Number.isSafeInteger(snapshot2.observedAt) || snapshot2.observedAt < 0 || snapshot2.observedAt > now)
+      return json({ error: "unavailable" }, 503);
+    for (const row of latestRows) {
+      if ("deleted" in row) continue;
+      if (!["member", "automation", "unknown"].includes(row.actor.kind) || !["running", "completed", "failed", "unknown"].includes(row.status) || actor !== null && row.actor.kind !== actor || row.actor.kind === "member" && (!row.actor.uid || typeof row.actor.uid !== "string") || row.target.scope !== "agent" || !Number.isSafeInteger(row.retainedUntil) || row.retainedUntil <= now || !Number.isSafeInteger(row.lastActivity) || row.lastActivity > now || row.lastActivity < from || row.lastActivity >= until || agent2 !== null && row.target.agentId !== agent2 || !visible(snapshot2.scopeFor(row.target), account2, uid2, row.target, now))
+        continue;
+      const memberId = row.actor.kind === "member" ? row.actor.uid : null;
+      if (memberId !== null && !snapshot2.canSeeMember(memberId) || person !== null && person !== memberId)
+        continue;
+      const status2 = row.status === "running" && (!Number.isSafeInteger(row.currentUntil) || row.currentUntil <= now) ? "unknown" : row.status;
+      if (current5 === "1" && status2 !== "running") continue;
+      sessions.push({
+        sessionId: row.sessionId,
+        agentId: row.target.agentId,
+        lastActivity: row.lastActivity,
+        status: status2,
+        actor: row.actor.kind,
+        memberId
+      });
+    }
+    sessions.sort(
+      (a, b2) => b2.lastActivity - a.lastActivity || (a.sessionId < b2.sessionId ? -1 : a.sessionId === b2.sessionId ? 0 : 1)
+    );
+    const filters = JSON.stringify([
+      account2,
+      uid2,
+      from,
+      until,
+      agent2,
+      person,
+      actor,
+      current5
+    ]);
+    const hash2 = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(filters)
+    );
+    const key = btoa(String.fromCharCode(...new Uint8Array(hash2)));
+    let start2 = 0;
+    if (after) {
+      for (const row of sessions) {
+        start2++;
+        if (cursor(key, row) === after) break;
+      }
+      if (start2 >= sessions.length) return json({ error: "conflict" }, 409);
+    }
+    const counts = {};
+    const present = /* @__PURE__ */ new Set();
+    for (const row of sessions) {
+      const date = new Date(row.lastActivity).toISOString().slice(0, 10);
+      counts[date] = (counts[date] ?? 0) + 1;
+      if (row.status === "running" && row.memberId) present.add(row.memberId);
+    }
+    const rows2 = sessions.slice(start2, start2 + pageSize);
+    const nextCursor = start2 + pageSize < sessions.length ? cursor(key, rows2[rows2.length - 1]) : null;
+    return json({
+      sessions: rows2,
+      total: sessions.length,
+      counts,
+      present: [...present],
+      nextCursor,
+      observedAt: snapshot2.observedAt
+    });
+  };
+}
+__name(sessionActivity, "sessionActivity");
+
+// worker/gateways/inventory.ts
+function id2(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+__name(id2, "id");
+function validHost(host) {
+  return id2(host.computerId) && id2(host.gatewayId) && Number.isSafeInteger(host.generation) && host.generation > 0;
+}
+__name(validHost, "validHost");
+function sameHost2(a, b2) {
+  return a.computerId === b2.computerId && a.gatewayId === b2.gatewayId && a.generation === b2.generation;
+}
+__name(sameHost2, "sameHost");
+function validAgent(agent2) {
+  return validHost(agent2) && id2(agent2.agentId) && id2(agent2.upstreamAgentId);
+}
+__name(validAgent, "validAgent");
+function uniqueBy(rows2, key) {
+  const index = /* @__PURE__ */ new Map();
+  for (const row of rows2) {
+    const value = key(row);
+    index.set(value, index.has(value) ? null : row);
+  }
+  return index;
+}
+__name(uniqueBy, "uniqueBy");
+function resolvedAgents(row) {
+  const { computerId, gatewayId, generation } = row.computer;
+  const agents = [];
+  const claims = row.agents.filter((agent2) => sameHost2(agent2, row.computer));
+  const byAgent = uniqueBy(claims, (agent2) => agent2.agentId);
+  const byUpstream = uniqueBy(claims, (agent2) => agent2.upstreamAgentId);
+  for (const agent2 of byUpstream.values()) {
+    if (!agent2 || !validAgent(agent2) || !byAgent.get(agent2.agentId)) continue;
+    agents.push({
+      computerId,
+      gatewayId,
+      generation,
+      agentId: agent2.agentId,
+      upstreamAgentId: agent2.upstreamAgentId
+    });
+  }
+  return agents;
+}
+__name(resolvedAgents, "resolvedAgents");
+function visibleHosts(read2) {
+  const hosts = /* @__PURE__ */ new Map();
+  if (read2.enabled !== true || !id2(read2.accountId) || !id2(read2.actorId) || !Number.isSafeInteger(read2.now))
+    return hosts;
+  const grants = uniqueBy(
+    read2.grants.filter(
+      (g) => g.version === 1 && g.accountId === read2.accountId && g.actorId === read2.actorId
+    ),
+    (g) => g.computerId
+  );
+  const current5 = read2.inventory.filter((row) => {
+    if (row.version !== 1 || row.accountId !== read2.accountId) return false;
+    const grant2 = grants.get(row.computer.computerId);
+    return grant2 && sameHost2(grant2, row.computer);
+  });
+  for (const row of uniqueBy(current5, (r) => r.computer.computerId).values()) {
+    if (!row || !id2(row.inventoryRevision)) continue;
+    const grant2 = grants.get(row.computer.computerId);
+    if (!grant2 || !validHost(grant2) || !id2(grant2.grantRevision) || !Number.isSafeInteger(grant2.expiresAt) || read2.now >= grant2.expiresAt || !Array.isArray(grant2.capabilities) || !grant2.capabilities.includes("discover"))
+      continue;
+    hosts.set(grant2.computerId, {
+      grant: grant2,
+      agents: resolvedAgents(row),
+      nodes: Array.from(
+        uniqueBy(row.pairedNodeIds ?? [], (n) => n).values()
+      ).filter(id2)
+    });
+  }
+  return hosts;
+}
+__name(visibleHosts, "visibleHosts");
+function visibleAgents(read2) {
+  return Array.from(visibleHosts(read2).values()).flatMap((host) => host.agents);
+}
+__name(visibleAgents, "visibleAgents");
+function resolveAgentOpen(read2, selector) {
+  if (read2.enabled !== true) return { code: "unavailable" };
+  if (selector?.scope !== "agent" || !validAgent(selector))
+    return { code: "invalid" };
+  const host = visibleHosts(read2).get(selector.computerId);
+  if (!host || selector.gatewayId !== host.grant.gatewayId)
+    return { code: "not_found" };
+  if (selector.generation !== host.grant.generation) return { code: "conflict" };
+  const agent2 = host.agents.find(
+    (a) => a.upstreamAgentId === selector.upstreamAgentId
+  );
+  if (!agent2 || agent2.agentId !== selector.agentId) return { code: "not_found" };
+  if (!host.grant.capabilities.includes("agent.open")) return { code: "denied" };
+  return { target: { scope: "agent", ...agent2 } };
+}
+__name(resolveAgentOpen, "resolveAgentOpen");
+
+// worker/pg/access.ts
+var guest = ["discover", "agent.open"];
+var viewer = [...guest, "telemetry", "desktop.view"];
+var operator = [...viewer, "desktop.control", "desktop.audio"];
+var ceiling = {
+  none: [],
+  guest,
+  viewer,
+  operator,
+  admin: [...operator, "agent.edit", "gateway.edit"]
+};
+function levelFor2(assignment, id3) {
+  const level3 = assignment.mode === "all" ? assignment.defaultLevel : assignment.mode === "restricted" && Object.hasOwn(assignment.byComputer, id3) ? assignment.byComputer[id3] : "none";
+  return typeof level3 === "string" && Object.hasOwn(ceiling, level3) ? level3 : "none";
+}
+__name(levelFor2, "levelFor");
+function capabilities(level3, baseline, computer) {
+  if (!computer.verifiedLevels.includes(level3)) return [];
+  const prior = ceiling[baseline];
+  const permitted = ceiling[level3].filter(
+    (c) => prior.includes(c) && computer.policy.includes(c) && computer.runtime.includes(c)
+  );
+  if (!permitted.includes("discover")) return [];
+  return permitted.filter(
+    (c) => c !== "desktop.control" && c !== "desktop.audio" || permitted.includes("desktop.view")
+  );
+}
+__name(capabilities, "capabilities");
+function hidden() {
+  throw new HttpError(404, "not found");
+}
+__name(hidden, "hidden");
+async function compare(source, identity3, accountId) {
+  const actorId = identity3.uid;
+  const dir = source.directory;
+  if (source.enabled !== true || !actorId || !(await dir.membershipsOf(actorId)).some((a) => a.id === accountId))
+    hidden();
+  const role = (await dir.members(accountId)).find(
+    (m) => m.uid === actorId
+  )?.role;
+  if (!role || !allowed(role, "boxes.read")) hidden();
+  const snapshot2 = await source.load(accountId, actorId);
+  if (!snapshot2 || snapshot2.accountId !== accountId || snapshot2.actorId !== actorId || !snapshot2.grantRevision.trim() || !Number.isSafeInteger(snapshot2.expiresAt) || snapshot2.expiresAt <= Date.now())
+    hidden();
+  const { grantRevision, expiresAt, assignment } = snapshot2;
+  const hosts = snapshot2.computers.filter((c) => c.accountId === accountId);
+  if (new Set(hosts.map((c) => c.computerId)).size !== hosts.length || new Set(hosts.map((c) => c.gatewayId)).size !== hosts.length)
+    hidden();
+  const levels = /* @__PURE__ */ new Map();
+  for (const computer of hosts) {
+    const { computerId, gatewayId, generation } = computer;
+    if (!computerId.trim() || !gatewayId.trim() || !Number.isSafeInteger(generation) || generation <= 0)
+      hidden();
+    const users = (await dir.boxUsers(accountId, computerId)).filter(
+      (u) => u.uid === actorId
+    );
+    if (users.length === 1) levels.set(computerId, users[0].level);
+  }
+  const groups = await dir.memberGroupPaths?.(accountId, actorId);
+  if (!groups || !(await dir.membershipsOf(actorId)).some((a) => a.id === accountId))
+    hidden();
+  const rows2 = [];
+  for (const computer of hosts) {
+    const { computerId, gatewayId, generation } = computer;
+    const explicit = [
+      `boxes/${computerId}/operate`,
+      `boxes/${computerId}/administer`
+    ].filter((path2) => groups.has(`/${path2}`));
+    if (explicit.length && !await dir.verifiedMemberInAnyGroup?.(accountId, actorId, explicit))
+      hidden();
+    const legacy = groups.has(`/${blockedPath(computerId)}`) ? null : levels.get(computerId) ?? null;
+    const baseline = legacyLevel(legacy);
+    const proposed = levelFor2(assignment, computerId);
+    const access = {
+      version: 1,
+      actorId,
+      accountId,
+      organisationRole: role,
+      computerId,
+      gatewayId,
+      generation,
+      grantRevision,
+      expiresAt,
+      capabilities: capabilities(proposed, baseline, computer)
+    };
+    rows2.push({ legacy, baseline, proposed, access });
+  }
+  if (expiresAt <= Date.now()) hidden();
+  return rows2;
+}
+__name(compare, "compare");
+function legacyLevel(level3) {
+  if (level3 === "administer") return "admin";
+  if (level3 === "operate") return "operator";
+  return "none";
+}
+__name(legacyLevel, "legacyLevel");
+function permits(access, target, capability) {
+  return access.version === 1 && Number.isSafeInteger(access.expiresAt) && access.expiresAt > Date.now() && access.actorId === target.actorId && access.accountId === target.accountId && access.computerId === target.computerId && access.gatewayId === target.gatewayId && Number.isSafeInteger(access.generation) && access.generation > 0 && access.generation === target.generation && access.capabilities.includes("discover") && (capability !== "desktop.control" && capability !== "desktop.audio" || access.capabilities.includes("desktop.view")) && ceiling.admin.some(
+    (c) => c === capability && access.capabilities.includes(c)
+  );
+}
+__name(permits, "permits");
+function unchanged(current5, previous2, capability) {
+  return current5.grantRevision === previous2.grantRevision && current5.organisationRole === previous2.organisationRole && permits(current5, previous2, capability) && permits(previous2, current5, capability);
+}
+__name(unchanged, "unchanged");
+function accessShadow(source) {
+  async function visible2(identity3, accountId) {
+    const rows2 = await compare(source, identity3, accountId);
+    return rows2.flatMap(
+      ({ access }) => access.capabilities.includes("discover") ? [access] : []
+    );
+  }
+  __name(visible2, "visible");
+  return {
+    // For internal migration review only. Never serialize comparison rows.
+    compare: /* @__PURE__ */ __name((identity3, accountId) => compare(source, identity3, accountId), "compare"),
+    visible: visible2,
+    // Repeat at claim and apply. Earlier decisions are selectors, never proof.
+    async recheck(identity3, previous2, capability) {
+      if (previous2.version !== 1 || previous2.actorId !== identity3.uid || !Number.isSafeInteger(previous2.expiresAt) || previous2.expiresAt <= Date.now())
+        return false;
+      const current5 = await visible2(identity3, previous2.accountId).catch(
+        (error) => {
+          if (error instanceof HttpError && error.status === 404) return [];
+          throw error;
+        }
+      );
+      return current5.some((a) => unchanged(a, previous2, capability));
+    },
+    // Current server discovery only. Read once per check and repeat at
+    // execution. Never combine a stable agent ID and a sibling's upstream ID.
+    async agent(identity3, accountId, target, capability, inventory, expectedRevision) {
+      const { computerId, gatewayId, generation, agentId, upstreamAgentId } = target;
+      if (target.scope !== "agent" || !["discover", "agent.open", "agent.edit", "telemetry"].includes(
+        capability
+      ))
+        hidden();
+      const grants = await visible2(identity3, accountId);
+      const grant2 = grants.find((g) => g.computerId === computerId);
+      if (!grant2 || grant2.gatewayId !== gatewayId || grant2.generation !== generation || !grant2.capabilities.includes(capability) || expectedRevision !== void 0 && expectedRevision !== grant2.grantRevision)
+        hidden();
+      const rows2 = (await inventory(accountId, computerId)).filter(
+        (row) => row.accountId === accountId && row.computer.computerId === computerId
+      );
+      if (rows2.length !== 1) hidden();
+      const host = visibleHosts({
+        enabled: true,
+        accountId,
+        actorId: identity3.uid,
+        grants,
+        inventory: rows2,
+        now: Date.now()
+      }).get(computerId);
+      const agent2 = host?.agents.find(
+        (a) => a.agentId === agentId && a.upstreamAgentId === upstreamAgentId
+      );
+      if (!agent2) hidden();
+      const fresh = (await visible2(identity3, accountId)).find(
+        (g) => g.computerId === computerId
+      );
+      if (!fresh || !unchanged(fresh, grant2, capability)) hidden();
+      return {
+        access: fresh,
+        target: { scope: "agent", ...agent2 },
+        inventoryRevision: rows2[0].inventoryRevision
+      };
+    },
+    // First scoped read (#1909). Keep SQL and the account handle inside the
+    // adapter. D1 has no RLS and Postgres allows account-wide appearance reads.
+    async labels(data, identity3, accountId) {
+      const grants = await visible2(identity3, accountId);
+      if (!grants.length) return [];
+      const db = await data.forAccount(accountId);
+      const labels = [];
+      for (let i = 0; i < grants.length; i += 99) {
+        const ids2 = grants.slice(i, i + 99).map((a) => a.computerId);
+        const result = await db.prepare(
+          `SELECT box_id, label FROM agent_appearance
+           WHERE account_id = ? AND box_id IN (${ids2.map(() => "?").join(", ")})
+           ORDER BY box_id`
+        ).bind(accountId, ...ids2).all();
+        labels.push(...result.results);
+      }
+      const current5 = new Map(
+        (await visible2(identity3, accountId)).map((a) => [a.computerId, a])
+      );
+      for (const grant2 of grants) {
+        const fresh = current5.get(grant2.computerId);
+        if (!fresh || !unchanged(fresh, grant2, "discover")) hidden();
+      }
+      return labels;
+    }
+  };
+}
+__name(accessShadow, "accessShadow");
+
+// worker/customize/inventory.ts
+function settings(input2) {
+  if (!input2) return void 0;
+  const { avatar, model, voice, tools, skills } = input2;
+  return {
+    avatar,
+    model,
+    voice,
+    tools: tools?.slice(),
+    skills: skills?.slice()
+  };
+}
+__name(settings, "settings");
+function sameHost3(a, b2) {
+  return a.computerId === b2.computerId && a.gatewayId === b2.gatewayId && a.generation === b2.generation;
+}
+__name(sameHost3, "sameHost");
+function sameAgent(a, b2) {
+  return sameHost3(a, b2) && a.agentId === b2.agentId && a.upstreamAgentId === b2.upstreamAgentId;
+}
+__name(sameAgent, "sameAgent");
+function snapshot(ctx, target, report2, project) {
+  if (!report2 || report2.version !== 1 || report2.accountId !== ctx.accountId || !sameHost3(report2.target, target) || report2.target.scope !== target.scope || target.scope === "agent" && (report2.target.scope !== "agent" || !sameAgent(report2.target, target)) || !report2.revision || !Number.isSafeInteger(report2.observedAt) || report2.observedAt > ctx.now || report2.observedAt < 0)
+    return null;
+  return {
+    target,
+    revision: report2.revision,
+    observedAt: report2.observedAt,
+    stale: ctx.now - report2.observedAt >= 18e4,
+    data: project(report2.data)
+  };
+}
+__name(snapshot, "snapshot");
+function failure(code) {
+  return { ok: false, code };
+}
+__name(failure, "failure");
+function readCustomize(ctx, selected) {
+  const { access, inventory, reports, now } = ctx;
+  if (ctx.enabled !== true) return failure("unavailable");
+  if (!selected || selected.scope !== "agent") return failure("invalid");
+  if (!ctx.actorId || !ctx.accountId || !access || access.version !== 1 || ctx.version !== 1 || access.accountId !== ctx.accountId || access.actorId !== ctx.actorId || !access.capabilities.includes("discover") || !sameHost3(access, selected))
+    return failure("not_found");
+  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(access.expiresAt) || now >= access.expiresAt)
+    return failure("expired");
+  if (!access.capabilities.includes("agent.open")) return failure("denied");
+  if (!inventory) return failure("unavailable");
+  if (inventory.version !== 1 || inventory.accountId !== ctx.accountId || !sameHost3(inventory.computer, selected) || !Number.isSafeInteger(selected.generation) || selected.generation <= 0 || !selected.computerId || !selected.gatewayId || !selected.agentId || !selected.upstreamAgentId)
+    return failure("not_found");
+  const matches = inventory.agents.filter(
+    (a) => sameHost3(a, selected) && (a.agentId === selected.agentId || a.upstreamAgentId === selected.upstreamAgentId)
+  );
+  if (matches.length !== 1 || !sameAgent(matches[0], selected))
+    return failure("not_found");
+  const { computerId, gatewayId, generation } = inventory.computer;
+  const host = { computerId, gatewayId, generation };
+  const gateway = { ...host, scope: "gateway" };
+  const { agentId, upstreamAgentId } = matches[0];
+  const agent2 = {
+    ...host,
+    scope: "agent",
+    agentId,
+    upstreamAgentId
+  };
+  const profile2 = snapshot(
+    ctx,
+    agent2,
+    reports.profile,
+    ({ name, defaults, overrides }) => ({
+      defaults: settings(defaults),
+      overrides: settings(overrides),
+      name
+    })
+  );
+  return {
+    ok: true,
+    target: agent2,
+    plugins: snapshot(
+      ctx,
+      gateway,
+      reports.plugins,
+      (items) => items.map(({ id: id3, bundled, enabled, status: status2, restartRequired }) => ({
+        id: id3,
+        bundled,
+        enabled,
+        status: status2,
+        restartRequired
+      }))
+    ),
+    skills: snapshot(
+      ctx,
+      agent2,
+      reports.skills,
+      (items) => items.map(({ id: id3, origin, eligible, missingRequirements }) => ({
+        id: id3,
+        origin,
+        eligible,
+        missingRequirements
+      }))
+    ),
+    profile: profile2,
+    canDraftName: access.capabilities.includes("agent.edit") && !!access.grantRevision && !!profile2 && !profile2.stale,
+    // Connector v1 cannot target an arbitrary agent or confirm publication.
+    canPublish: false,
+    canManagePlugins: false,
+    canManageSkills: false
+  };
+}
+__name(readCustomize, "readCustomize");
+
+// worker/customize/connector.ts
+async function loadCustomizeContext(resolve2, selected, reader) {
+  const initial = await resolve2();
+  const view4 = readCustomize({ ...initial, reports: {} }, selected);
+  if (!view4.ok) return view4;
+  const { computerId, gatewayId, generation } = view4.target;
+  const request = {
+    version: 1,
+    accountId: initial.accountId,
+    target: view4.target
+  };
+  const [plugins, skills, profile2] = await Promise.allSettled([
+    Promise.resolve().then(
+      () => reader.plugins?.({
+        ...request,
+        target: { computerId, gatewayId, generation, scope: "gateway" }
+      })
+    ),
+    Promise.resolve().then(() => reader.skills?.(request)),
+    Promise.resolve().then(() => reader.profile?.(request))
+  ]);
+  const current5 = await resolve2();
+  if (current5.actorId !== initial.actorId || current5.accountId !== initial.accountId || current5.access?.grantRevision !== initial.access?.grantRevision)
+    return { ok: false, code: "not_found" };
+  const context = {
+    ...current5,
+    reports: {
+      plugins: plugins.status === "fulfilled" ? plugins.value : void 0,
+      skills: skills.status === "fulfilled" ? skills.value : void 0,
+      profile: profile2.status === "fulfilled" ? profile2.value : void 0
+    }
+  };
+  const checked2 = readCustomize(context, view4.target);
+  return checked2.ok ? { ok: true, context, view: checked2 } : checked2;
+}
+__name(loadCustomizeContext, "loadCustomizeContext");
+
+// worker/local-gateway-proof.ts
+function decodeProof(value, size2) {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
+  const bytes = Uint8Array.from(
+    atob(value.replaceAll("-", "+").replaceAll("_", "/")),
+    (char) => char.charCodeAt(0)
+  );
+  if (bytes.length !== size2 || btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
+    throw new Error("invalid encoding");
+  return bytes;
+}
+__name(decodeProof, "decodeProof");
+async function verifyLocalProof(key, signature, fields2) {
+  try {
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      decodeProof(key, 32),
+      "Ed25519",
+      false,
+      ["verify"]
+    );
+    return await crypto.subtle.verify(
+      "Ed25519",
+      publicKey,
+      decodeProof(signature, 64),
+      new TextEncoder().encode(JSON.stringify(fields2))
+    );
+  } catch {
+    return false;
+  }
+}
+__name(verifyLocalProof, "verifyLocalProof");
+
+// worker/customize/native.ts
+function object2(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+__name(object2, "object");
+function validId(value) {
+  return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value);
+}
+__name(validId, "validId");
+function gatewayPlugins(reply2) {
+  if (!object2(reply2) || !Array.isArray(reply2.plugins) || reply2.plugins.length > 4096)
+    return;
+  const result = [];
+  const ids2 = /* @__PURE__ */ new Set();
+  for (const p of reply2.plugins) {
+    if (!object2(p) || typeof p.installed !== "boolean") return;
+    if (!p.installed) continue;
+    if (!validId(p.id) || ids2.has(p.id) || typeof p.enabled !== "boolean" || typeof p.origin !== "string" || !object2(p.runtime))
+      return;
+    ids2.add(p.id);
+    const state = p.runtime.state;
+    const status2 = p.state === "error" || state === "service-failed" ? "failed" : state === "active" ? "loaded" : state === "disabled" ? "disabled" : "unknown";
+    result.push({
+      id: p.id,
+      bundled: p.origin === "bundled",
+      enabled: p.enabled,
+      status: status2,
+      restartRequired: null
+    });
+  }
+  return result;
+}
+__name(gatewayPlugins, "gatewayPlugins");
+function missingCount(missing) {
+  if (!object2(missing)) return;
+  let count = 0;
+  for (const field of ["bins", "anyBins", "env", "config", "os"]) {
+    const items = missing[field];
+    if (!Array.isArray(items) || items.length > 256 || items.some((v) => typeof v !== "string"))
+      return;
+    count += field === "anyBins" ? Number(items.length > 0) : items.length;
+  }
+  return count;
+}
+__name(missingCount, "missingCount");
+function agentSkills(upstreamAgentId, reply2) {
+  if (!upstreamAgentId || !object2(reply2) || reply2.agentId !== upstreamAgentId || !Array.isArray(reply2.skills) || reply2.skills.length > 4096)
+    return;
+  const result = [];
+  const ids2 = /* @__PURE__ */ new Set();
+  for (const s of reply2.skills) {
+    if (!object2(s) || typeof s.blockedByAllowlist !== "boolean" || typeof s.blockedByAgentFilter !== "boolean" || typeof s.modelVisible !== "boolean" || typeof s.commandVisible !== "boolean")
+      return;
+    if (s.blockedByAllowlist || s.blockedByAgentFilter || !s.modelVisible && !s.commandVisible)
+      continue;
+    if (!validId(s.skillKey) || ids2.has(s.skillKey) || typeof s.bundled !== "boolean" || typeof s.eligible !== "boolean" || typeof s.disabled !== "boolean")
+      return;
+    const missingRequirements = missingCount(s.missing);
+    if (missingRequirements === void 0) return;
+    ids2.add(s.skillKey);
+    result.push({
+      id: s.skillKey,
+      origin: s.bundled ? "bundled" : s.source === "openclaw-workspace" ? "workspace" : s.source === "openclaw-managed" ? "shared" : "other",
+      eligible: s.eligible && !s.disabled && missingRequirements === 0,
+      missingRequirements
+    });
+  }
+  return result;
+}
+__name(agentSkills, "agentSkills");
+function connectorReader(transport) {
+  return {
+    async plugins(request) {
+      const report2 = await transport.listPlugins?.(request);
+      if (!report2) return;
+      const { reply: reply2, ...context } = report2;
+      const data = gatewayPlugins(reply2);
+      return data ? { ...context, data } : void 0;
+    },
+    async skills(request) {
+      const agentId = request.target.upstreamAgentId;
+      const report2 = await transport.skillStatus?.(request, { agentId });
+      if (!report2) return;
+      const { reply: reply2, ...context } = report2;
+      const data = agentSkills(agentId, reply2);
+      return data ? { ...context, data } : void 0;
+    },
+    profile: transport.profile
+  };
+}
+__name(connectorReader, "connectorReader");
+
+// worker/customize/templates.ts
+var fields = ["model", "voice", "avatar", "tools", "skills"];
+var ref = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
+function validList(value) {
+  return Array.isArray(value) && value.length <= 100 && new Set(value).size === value.length && value.every((item) => typeof item === "string" && ref.test(item));
+}
+__name(validList, "validList");
+function importTemplate(type, bytes) {
+  if (type !== "application/json" || bytes.byteLength > 16384) return null;
+  try {
+    const obj = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes)
+    );
+    if (!obj || obj.version !== 1 || Object.keys(obj).some(
+      (k) => !["version", "name", ...fields, "plugins"].includes(k)
+    ))
+      return null;
+    const result = {};
+    if ("name" in obj) {
+      if (!FIELDS["agent.name"].check(obj.name, "console")) return null;
+      result.name = obj.name;
+    }
+    for (const k of [...fields, "plugins"]) {
+      if (!(k in obj)) continue;
+      if (k === "tools" || k === "skills" || k === "plugins") {
+        if (!validList(obj[k])) return null;
+        result[k] = [...obj[k]].sort();
+      } else {
+        if (typeof obj[k] !== "string" || !ref.test(obj[k])) return null;
+        result[k] = obj[k];
+      }
+    }
+    return Object.keys(result).length ? result : null;
+  } catch {
+    return null;
+  }
+}
+__name(importTemplate, "importTemplate");
+function exportTemplate(profile2, publicIds) {
+  const out = {};
+  for (const k of fields) {
+    const v = profile2.overrides?.[k];
+    if (k === "skills" || k === "tools") {
+      if (Array.isArray(v) && validList(v) && v.every((id3) => publicIds.has(id3)))
+        out[k] = [...v].sort();
+    } else if (typeof v === "string" && ref.test(v) && publicIds.has(v))
+      out[k] = v;
+  }
+  return Object.keys(out).length ? JSON.stringify({ version: 1, ...out }) : null;
+}
+__name(exportTemplate, "exportTemplate");
+async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes) {
+  const view4 = readCustomize(ctx, target);
+  if (!view4.ok) return view4;
+  if (!view4.profile || view4.profile.stale)
+    return { ok: false, code: "unavailable" };
+  if (!view4.canDraftName) return { ok: false, code: "denied" };
+  if (expectedRevision !== view4.profile.revision)
+    return {
+      ok: false,
+      code: "conflict",
+      currentRevision: view4.profile.revision
+    };
+  const manifest = importTemplate(mediaType, bytes);
+  if (!manifest) return { ok: false, code: "invalid" };
+  const { name, defaults, overrides } = view4.profile.data;
+  const changes = [];
+  if (manifest.name !== void 0 && manifest.name !== name)
+    changes.push({ field: "name", before: name, after: manifest.name });
+  for (const field of fields) {
+    const before = overrides?.[field] ?? defaults?.[field] ?? null;
+    const after = manifest[field];
+    if (after !== void 0 && JSON.stringify(Array.isArray(before) ? [...before].sort() : before) !== JSON.stringify(after))
+      changes.push({ field, before, after });
+  }
+  const requiredPlugins = (manifest.plugins ?? []).filter(
+    (id3) => !view4.plugins || view4.plugins.stale || !view4.plugins.data.some(
+      (p) => p.id === id3 && p.enabled && p.status === "loaded" && p.restartRequired === false
+    )
+  );
+  const unavailableSkills = (manifest.skills ?? []).filter(
+    (id3) => !view4.skills || view4.skills.stale || !view4.skills.data.some(
+      (s) => s.id === id3 && s.eligible && s.missingRequirements === 0
+    )
+  );
+  const content = JSON.stringify({ version: 1, ...manifest });
+  const digest2 = await contentDigest(content);
+  return {
+    ok: true,
+    accountId: ctx.accountId,
+    actorId: ctx.actorId,
+    target: view4.target,
+    expectedRevision,
+    digest: digest2,
+    content,
+    changes,
+    requiredPlugins,
+    unavailableSkills,
+    affectedAgents: requiredPlugins.length ? ctx.inventory.agents.filter(
+      (a) => a.computerId === target.computerId && a.gatewayId === target.gatewayId && a.generation === target.generation
+    ).map((a) => a.agentId) : [],
+    canPublish: false
+  };
+}
+__name(previewTemplate, "previewTemplate");
+async function contentDigest(content) {
+  const digest2 = Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content))
+    ),
+    (b2) => b2.toString(16).padStart(2, "0")
+  ).join("");
+  return digest2;
+}
+__name(contentDigest, "contentDigest");
+
+// worker/customize/signed.ts
+function identity2({ accountId, target: t }) {
+  return [
+    accountId,
+    t.computerId,
+    t.gatewayId,
+    t.generation,
+    t.scope,
+    ...t.scope === "agent" ? [t.agentId, t.upstreamAgentId] : []
+  ];
+}
+__name(identity2, "identity");
+async function verify(source, query2) {
+  const key = await source.key(query2);
+  if (!key) return;
+  const challenge = crypto.randomUUID();
+  const fields2 = [
+    "customize.read.v1",
+    query2.kind,
+    challenge,
+    ...identity2(query2)
+  ];
+  const reply2 = await source.read({ ...query2, challenge });
+  if (!reply2) return;
+  const { observedAt, revision, body: body8, signature } = reply2;
+  if (typeof signature !== "string" || signature.length !== 86 || typeof revision !== "string" || !revision.trim() || revision.length > 256 || !Number.isSafeInteger(observedAt) || observedAt < 0 || typeof body8 !== "string" || body8.length > 262144 || new TextEncoder().encode(body8).length > 262144)
+    return;
+  if (await source.key(query2) !== key || !await verifyLocalProof(key, signature, [
+    ...fields2,
+    observedAt,
+    revision,
+    body8
+  ]))
+    return;
+  const now = source.now();
+  if (!Number.isSafeInteger(now) || observedAt > now || now - observedAt >= 18e4)
+    return;
+  try {
+    return { revision, observedAt, reply: JSON.parse(body8) };
+  } catch {
+    return;
+  }
+}
+__name(verify, "verify");
+function profile(input2) {
+  if (!input2 || typeof input2 !== "object" || !("name" in input2) || typeof input2.name !== "string" || !FIELDS["agent.name"].check(input2.name, "console"))
+    return;
+  const result = { name: input2.name };
+  for (const field of ["defaults", "overrides"]) {
+    if (!Object.hasOwn(input2, field)) continue;
+    const values2 = input2[field];
+    if (!values2 || typeof values2 !== "object" || Array.isArray(values2) || Object.keys(values2).some(
+      (k) => !["model", "voice", "tools", "skills", "avatar"].includes(k)
+    ))
+      return;
+    if (!Object.keys(values2).length) {
+      result[field] = {};
+      continue;
+    }
+    const settings2 = importTemplate(
+      "application/json",
+      new TextEncoder().encode(JSON.stringify({ version: 1, ...values2 }))
+    );
+    if (!settings2) return;
+    result[field] = settings2;
+  }
+  return result;
+}
+__name(profile, "profile");
+function signedReader(source) {
+  return connectorReader({
+    async listPlugins(request) {
+      const snapshot2 = await verify(source, {
+        ...request,
+        kind: "plugins.list"
+      });
+      return snapshot2 && { ...request, ...snapshot2 };
+    },
+    async skillStatus(request) {
+      const snapshot2 = await verify(source, {
+        ...request,
+        kind: "skills.status"
+      });
+      return snapshot2 && { ...request, ...snapshot2 };
+    },
+    async profile(request) {
+      const snapshot2 = await verify(source, {
+        ...request,
+        kind: "profile.read"
+      });
+      if (!snapshot2) return;
+      const data = profile(snapshot2.reply);
+      if (data)
+        return {
+          ...request,
+          observedAt: snapshot2.observedAt,
+          revision: snapshot2.revision,
+          data
+        };
+    }
+  });
+}
+__name(signedReader, "signedReader");
+
+// worker/customize/versions.ts
+async function saveVersion(db, ctx, target, base, documentId, previous2, source) {
+  if (!ref.test(documentId) || !Number.isSafeInteger(previous2) || previous2 < 0 || previous2 >= 2147483647)
+    return { ok: false, code: "invalid" };
+  const view4 = readCustomize(ctx, target);
+  if (!view4.ok) return view4;
+  if (!view4.canDraftName || !view4.profile)
+    return { ok: false, code: "denied" };
+  if (base !== view4.profile.revision)
+    return {
+      ok: false,
+      code: "conflict",
+      currentRevision: view4.profile.revision
+    };
+  let content;
+  if (source.kind === "template") {
+    const plan = await previewTemplate(
+      ctx,
+      target,
+      base,
+      source.mediaType,
+      source.bytes
+    );
+    if (!plan.ok) return plan;
+    content = plan.content;
+  } else {
+    if (source.kind !== "workshop" || typeof source.notes !== "string" || !source.notes.trim() || source.notes.length > 8192)
+      return { ok: false, code: "invalid" };
+    content = source.notes;
+  }
+  const digest2 = await contentDigest(content);
+  const t = view4.target;
+  const stored = await db.append(
+    versionScope(ctx, t, source.kind, documentId),
+    previous2,
+    { base, digest: digest2, content, createdAt: ctx.now }
+  );
+  return stored ? { ok: true, version: stored.version, digest: digest2 } : { ok: false, code: "conflict" };
+}
+__name(saveVersion, "saveVersion");
+function versionScope(ctx, t, kind, documentId) {
+  const key = [
+    ctx.accountId,
+    ctx.actorId,
+    t.computerId,
+    t.gatewayId,
+    t.generation,
+    t.agentId,
+    t.upstreamAgentId,
+    kind,
+    documentId
+  ];
+  return key;
+}
+__name(versionScope, "versionScope");
+async function restoreDraft(db, ctx, target, kind, documentId, version) {
+  const view4 = readCustomize(ctx, target);
+  if (!view4.ok) return view4;
+  if (!view4.canDraftName || !view4.profile)
+    return { ok: false, code: "denied" };
+  if (!Number.isSafeInteger(version) || version < 1 || !ref.test(documentId) || !["template", "workshop"].includes(kind))
+    return { ok: false, code: "invalid" };
+  const row = await db.readVersion(
+    versionScope(ctx, view4.target, kind, documentId),
+    version
+  );
+  if (!row || await contentDigest(row.content) !== row.digest)
+    return { ok: false, code: "not_found" };
+  if (kind === "workshop")
+    return { ok: true, notes: row.content, version };
+  return previewTemplate(
+    ctx,
+    target,
+    view4.profile.revision,
+    "application/json",
+    new TextEncoder().encode(row.content)
+  );
+}
+__name(restoreDraft, "restoreDraft");
+
+// worker/customize/route.ts
+async function scope(services, identity3, accountId, selected) {
+  const actorId = identity3.uid;
+  const hidden4 = {
+    version: 1,
+    enabled: true,
+    accountId,
+    actorId,
+    now: Date.now(),
+    inventory: null,
+    access: null
+  };
+  if (!actorId || !services.enabled(accountId))
+    return { ...hidden4, enabled: false };
+  const grants = await services.grants(identity3, accountId);
+  const candidates = grants.filter(
+    (g) => g.accountId === accountId && g.actorId === actorId && g.computerId === selected.computerId
+  );
+  const target = { ...selected, actorId, accountId };
+  if (candidates.length !== 1 || !permits(candidates[0], target, "agent.open"))
+    return hidden4;
+  const access = candidates[0];
+  const inventory = await services.inventory(access);
+  const read2 = {
+    enabled: true,
+    actorId,
+    accountId,
+    now: Date.now(),
+    grants: [access],
+    inventory
+  };
+  const resolved = resolveAgentOpen(read2, selected);
+  if (!("target" in resolved)) return hidden4;
+  const { computerId, gatewayId, generation } = resolved.target;
+  return {
+    ...hidden4,
+    now: read2.now,
+    access,
+    inventory: {
+      version: 1,
+      accountId,
+      computer: { computerId, gatewayId, generation },
+      agents: visibleAgents(read2)
+    }
+  };
+}
+__name(scope, "scope");
+async function readImport(request) {
+  const body8 = request.body?.getReader();
+  if (!body8) return null;
+  const bytes = new Uint8Array(16384);
+  let length = 0;
+  try {
+    while (true) {
+      const { done: done2, value } = await body8.read();
+      if (done2) return bytes.subarray(0, length);
+      if (value.length > bytes.length - length) {
+        await body8.cancel();
+        return null;
+      }
+      bytes.set(value, length);
+      length += value.length;
+    }
+  } finally {
+    body8.releaseLock();
+  }
+}
+__name(readImport, "readImport");
+function respond(result) {
+  if (result.ok) return json(result);
+  const code = result.code;
+  return json(
+    result,
+    code === "not_found" ? 404 : code === "denied" ? 403 : code === "conflict" ? 409 : code === "expired" ? 403 : code === "unavailable" ? 503 : 400
+  );
+}
+__name(respond, "respond");
+function customizeRoute(services) {
+  return async (request, { url, identity: identity3 }) => {
+    const match = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/customize(?:\/(preview|export|versions))?$/.exec(
+      url.pathname
+    );
+    if (!match) return null;
+    const [, accountId, action3] = match;
+    if (!services.enabled(accountId)) return json({ code: "not_found" }, 404);
+    const saving = action3 === "versions" && request.method === "POST";
+    if (saving && request.headers.get("origin") !== url.origin)
+      return json({ code: "denied" }, 403);
+    if (request.method !== (action3 === "preview" || saving ? "POST" : "GET"))
+      return json({ code: "denied" }, 405);
+    const q = url.searchParams;
+    const get = /* @__PURE__ */ __name((key) => q.getAll(key).length === 1 ? q.get(key) : "", "get");
+    const selected = {
+      scope: "agent",
+      computerId: get("computerId"),
+      gatewayId: get("gatewayId"),
+      generation: Number(get("generation")),
+      agentId: get("agentId"),
+      upstreamAgentId: get("upstreamAgentId")
+    };
+    if (!Number.isSafeInteger(selected.generation) || selected.generation <= 0 || ![
+      selected.computerId,
+      selected.gatewayId,
+      selected.agentId,
+      selected.upstreamAgentId
+    ].every((id3) => id3.length > 0 && id3.length <= 256 && id3.trim() === id3))
+      return json({ code: "invalid" }, 400);
+    try {
+      let bytes = null;
+      if (action3 === "preview" || saving) {
+        if (request.headers.get("content-type") !== "application/json" || !get("expectedRevision"))
+          return json({ code: "invalid" }, 400);
+        bytes = await readImport(request);
+        if (!bytes) return json({ code: "invalid" }, 400);
+      }
+      const loaded = await loadCustomizeContext(
+        () => scope(services, identity3, accountId, selected),
+        selected,
+        signedReader(services.source)
+      );
+      if (!loaded.ok) return respond(loaded);
+      const { view: view4, context } = loaded;
+      if (action3 === "versions") {
+        if (!services.versions || !context.access)
+          return json({ code: "unavailable" }, 503);
+        if (!view4.canDraftName || !view4.profile)
+          return json({ code: "denied" }, 403);
+        if (get("grantRevision") !== context.access.grantRevision || get("expectedRevision") !== view4.profile.revision)
+          return json(
+            { code: "conflict", currentRevision: view4.profile.revision },
+            409
+          );
+        const kind = get("kind");
+        const id3 = get("documentId");
+        const version = get("version");
+        if (kind !== "template" && kind !== "workshop" || !/^\d{1,10}$/.test(version) || !id3)
+          return json({ code: "invalid" }, 400);
+        const store = services.versions(context.access, view4.target);
+        if (!store) return json({ code: "unavailable" }, 503);
+        if (!saving)
+          return respond(
+            await restoreDraft(
+              store,
+              context,
+              view4.target,
+              kind,
+              id3,
+              Number(version)
+            )
+          );
+        if (!bytes) return json({ code: "invalid" }, 400);
+        if (kind === "template")
+          return respond(
+            await saveVersion(
+              store,
+              context,
+              view4.target,
+              view4.profile.revision,
+              id3,
+              Number(version),
+              { kind, mediaType: "application/json", bytes }
+            )
+          );
+        let notes;
+        try {
+          notes = JSON.parse(
+            new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+              bytes
+            )
+          );
+        } catch {
+          return json({ code: "invalid" }, 400);
+        }
+        if (typeof notes !== "string") return json({ code: "invalid" }, 400);
+        return respond(
+          await saveVersion(
+            store,
+            context,
+            view4.target,
+            view4.profile.revision,
+            id3,
+            Number(version),
+            { kind, notes }
+          )
+        );
+      }
+      if (action3 === "export") {
+        if (!view4.canDraftName || !view4.profile)
+          return json({ code: "denied" }, 403);
+        const content = exportTemplate(view4.profile.data, services.publicIds);
+        if (!content) return json({ code: "unavailable" }, 503);
+        return new Response(content, {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="profile.json"',
+            "X-Content-Type-Options": "nosniff"
+          }
+        });
+      }
+      if (action3 === "preview" && bytes) {
+        if (get("grantRevision") !== context.access?.grantRevision)
+          return json({ code: "conflict" }, 409);
+        const plan = await previewTemplate(
+          context,
+          selected,
+          get("expectedRevision"),
+          "application/json",
+          bytes
+        );
+        return respond(plan);
+      }
+      return json({
+        ...view4,
+        actorId: context.actorId,
+        accountId: context.accountId,
+        grantRevision: context.access?.grantRevision,
+        expiresAt: context.access?.expiresAt
+      });
+    } catch {
+      return json({ code: "unavailable" }, 503);
+    }
+  };
+}
+__name(customizeRoute, "customizeRoute");
+
 // worker/keycloak.ts
 var SIGNIN_RULES = [
   "none",
@@ -29058,7 +30341,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   }
   // One admin call on the Organizations API. Only this path family is
   // routed at the edge, so the Worker never builds any other path.
-  async call(method, path, body8, form) {
+  async call(method, path2, body8, form) {
     const headers2 = {
       authorization: `Bearer ${await this.accessToken()}`,
       "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
@@ -29071,7 +30354,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       payload = JSON.stringify(body8);
     }
     return this.fetcher(
-      `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
+      `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path2}`,
       { method, headers: headers2, body: payload }
     );
   }
@@ -29119,17 +30402,17 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!org) throw new KeycloakError(404, "no such account");
     return org;
   }
-  async group(org, path, full = false) {
+  async group(org, path2, full = false) {
     const res = await this.call(
       "GET",
-      `/${org.id}/groups/group-by-path/${path.split("/").map(encodeURIComponent).join("/")}${full ? "?briefRepresentation=false" : ""}`
+      `/${org.id}/groups/group-by-path/${path2.split("/").map(encodeURIComponent).join("/")}${full ? "?briefRepresentation=false" : ""}`
     );
     if (res.status === 404) return null;
     return this.json(res, "group");
   }
   // Makes /a, then /a/b, and so on. Organization groups only.
-  async ensureGroup(org, path) {
-    const parts = path.split("/");
+  async ensureGroup(org, path2) {
+    const parts = path2.split("/");
     let parent = null;
     for (let i = 0; i < parts.length; i++) {
       const at2 = parts.slice(0, i + 1).join("/");
@@ -29204,15 +30487,15 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!org) return null;
     return this.roleIn(org, uid2);
   }
-  async groupMemberIds(accountId, path) {
+  async groupMemberIds(accountId, path2) {
     const org = await this.mustOrg(accountId);
-    const g = await this.group(org, path);
+    const g = await this.group(org, path2);
     return g ? (await this.groupMembers(org, g)).map((u) => u.id) : [];
   }
-  async setInGroup(accountId, uid2, path, on) {
+  async setInGroup(accountId, uid2, path2, on) {
     if (!USER_ID.test(uid2)) throw new KeycloakError(404, "no such person");
     const org = await this.mustOrg(accountId);
-    const g = on ? await this.ensureGroup(org, path) : await this.group(org, path);
+    const g = on ? await this.ensureGroup(org, path2) : await this.group(org, path2);
     if (!g) return;
     await this.ok(
       await this.call(
@@ -29235,13 +30518,13 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (u.id !== uid2 || u.enabled !== true || u.emailVerified !== true || !u.email?.trim())
       return false;
     const groups = await this.memberGroups(org, uid2);
-    return groups?.some((g) => paths.some((path) => g.path === `/${path}`)) === true;
+    return groups?.some((g) => paths.some((path2) => g.path === `/${path2}`)) === true;
   }
-  async inGroup(accountId, uid2, path) {
+  async inGroup(accountId, uid2, path2) {
     const org = await this.org(accountId);
     if (!org) return false;
     const groups = await this.memberGroups(org, uid2);
-    return !!groups?.some((g) => g.path === `/${path}`);
+    return !!groups?.some((g) => g.path === `/${path2}`);
   }
   async memberGroupPaths(accountId, uid2) {
     const org = await this.org(accountId);
@@ -29428,10 +30711,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     }
     for (let tries = 0; tries < 5; tries++) {
-      const id2 = newAccountId();
+      const id3 = newAccountId();
       const res = await this.call("POST", "", {
-        name: `${clean} (${id2})`,
-        alias: id2,
+        name: `${clean} (${id3})`,
+        alias: id3,
         enabled: true,
         redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
         attributes: {
@@ -29441,11 +30724,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
       });
       if (res.status === 409) continue;
       await this.ok(res, "make account");
-      const org = await this.mustOrg(id2);
+      const org = await this.mustOrg(id3);
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
       await this.inviteSelf(org, uid2);
-      return { id: id2, name: accountName(org), pending: true };
+      return { id: id3, name: accountName(org), pending: true };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -29456,10 +30739,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!clean) throw new ConflictError("name is empty");
     for (let tries = 0; tries < 5; tries++) {
-      const id2 = newAccountId();
+      const id3 = newAccountId();
       const res = await this.call("POST", "", {
-        name: `${clean} (${id2})`,
-        alias: id2,
+        name: `${clean} (${id3})`,
+        alias: id3,
         enabled: true,
         redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
         attributes: {
@@ -29469,11 +30752,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
       });
       if (res.status === 409) continue;
       await this.ok(res, "make account");
-      const org = await this.mustOrg(id2);
+      const org = await this.mustOrg(id3);
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
-      await this.invite(id2, address);
-      return { id: id2, name: accountName(org) };
+      await this.invite(id3, address);
+      return { id: id3, name: accountName(org) };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -29513,8 +30796,8 @@ var KeycloakDirectory = class _KeycloakDirectory {
       ),
       "members"
     );
-    const ids2 = /* @__PURE__ */ __name(async (path) => {
-      const g = await this.group(org, path);
+    const ids2 = /* @__PURE__ */ __name(async (path2) => {
+      const g = await this.group(org, path2);
       return new Set(
         g ? (await this.groupMembers(org, g)).map((u) => u.id) : []
       );
@@ -29679,8 +30962,8 @@ var KeycloakDirectory = class _KeycloakDirectory {
       "members"
     );
     const managers = /* @__PURE__ */ new Set();
-    for (const path of ["owners", "admins"]) {
-      const g = await this.group(org, path);
+    for (const path2 of ["owners", "admins"]) {
+      const g = await this.group(org, path2);
       if (g) for (const u of await this.groupMembers(org, g)) managers.add(u.id);
     }
     for (const u of all)
@@ -29709,11 +30992,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!groups) throw new KeycloakError(404, "not a member");
     const inside = new Set(groups.map((g) => g.path));
     for (const l of ["operate", "administer"]) {
-      const path = `boxes/${boxId}/${l}`;
-      const g = await this.ensureGroup(org, path);
+      const path2 = `boxes/${boxId}/${l}`;
+      const g = await this.ensureGroup(org, path2);
       const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid2)}`;
       if (l === level3) await this.ok(await this.call("PUT", at2), "set box user");
-      else if (inside.has(`/${path}`))
+      else if (inside.has(`/${path2}`))
         await this.ok(await this.call("DELETE", at2), "unset box user");
     }
   }
@@ -29736,6 +31019,531 @@ function randomBytes(n) {
   return crypto.getRandomValues(new Uint8Array(n));
 }
 __name(randomBytes, "randomBytes");
+
+// worker/pg/member-grants.ts
+var changingRole = "role-change-pending";
+async function append(db, account2, member, identity3, target, inv, revision, serialized) {
+  const next = crypto.randomUUID();
+  const saved = await db.prepare(
+    `INSERT INTO member_grants
+        (account_id,member_id,revision,previous_revision,membership_id,actor_id,organisation_role,assignment,changed_at)
+        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,member_id,previous_revision) DO NOTHING
+        RETURNING revision`
+  ).bind(
+    account2,
+    member,
+    next,
+    revision,
+    inv.membershipId,
+    identity3.uid,
+    target,
+    serialized,
+    Date.now()
+  ).first();
+  if (!saved)
+    throw new ConflictError("Reload the current access before saving.");
+  return next;
+}
+__name(append, "append");
+async function current2(db, account2, member) {
+  return db.prepare(
+    `SELECT revision, organisation_role, membership_id, assignment, changed_at
+    FROM member_grants g WHERE account_id = ? AND member_id = ?
+    AND NOT EXISTS (SELECT 1 FROM member_grants next
+      WHERE next.account_id = g.account_id AND next.member_id = g.member_id
+      AND next.previous_revision = g.revision)`
+  ).bind(account2, member).first();
+}
+__name(current2, "current");
+function effective(row, inventory) {
+  if (!row?.assignment || row.assignment === changingRole || row.membership_id !== inventory.membershipId || row.organisation_role !== inventory.organisationRole)
+    return { mode: "restricted", byComputer: {} };
+  return JSON.parse(row.assignment);
+}
+__name(effective, "effective");
+function validate(value, allowed2, computers) {
+  const invalid2 = /* @__PURE__ */ __name(() => {
+    throw new HttpError(400, "invalid computer assignment");
+  }, "invalid");
+  const level3 = /* @__PURE__ */ __name((v) => typeof v === "string" && ["guest", "viewer", "operator", "admin"].includes(v) && allowed2.includes(v), "level");
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 2)
+    return invalid2();
+  const a = value;
+  if (a.mode === "all" && level3(a.defaultLevel))
+    return { mode: "all", defaultLevel: a.defaultLevel };
+  if (a.mode !== "restricted" || !a.byComputer || typeof a.byComputer !== "object" || Array.isArray(a.byComputer))
+    return invalid2();
+  const byComputer = /* @__PURE__ */ Object.create(null);
+  for (const [id3, v] of Object.entries(a.byComputer)) {
+    if (!computers.has(id3)) return invalid2();
+    if (v === "none") continue;
+    if (!level3(v)) return invalid2();
+    byComputer[id3] = v;
+  }
+  return { mode: "restricted", byComputer };
+}
+__name(validate, "validate");
+function hidden2() {
+  throw new HttpError(404, "not found");
+}
+__name(hidden2, "hidden");
+function memberGrants(data, dir, policy) {
+  async function inventory(account2, member) {
+    const inv = await policy.inventory(account2, member);
+    if (!inv || inv.accountId !== account2 || inv.actorId !== member || !inv.membershipId.trim() || !Number.isSafeInteger(inv.expiresAt) || inv.expiresAt <= Date.now())
+      hidden2();
+    return inv;
+  }
+  __name(inventory, "inventory");
+  async function manager(identity3, account2, member) {
+    const caller = await authorize(dir, identity3, account2, "boxes.users.manage");
+    const target = await dir.roleOf(account2, member);
+    if (!target) hidden2();
+    if (!mayBlock(caller, target, member === identity3.uid))
+      throw new HttpError(403, "forbidden");
+    return target;
+  }
+  __name(manager, "manager");
+  async function read2(identity3, account2, member) {
+    const target = await manager(identity3, account2, member);
+    const scope4 = await policy.management(account2, identity3.uid, member);
+    if (!scope4) hidden2();
+    const inv = await inventory(account2, member);
+    if (target !== inv.organisationRole) hidden2();
+    const ids2 = new Set(scope4.computers.map((c) => c.id));
+    if (ids2.size !== scope4.computers.length || ids2.size !== inv.computers.length || new Set(inv.computers.map((c) => c.computerId)).size !== ids2.size || inv.computers.some(
+      (c) => c.accountId !== account2 || !ids2.has(c.computerId)
+    ))
+      hidden2();
+    const db = await data.forAccount(account2);
+    const row = await current2(db, account2, member);
+    if (row?.assignment === changingRole)
+      throw new ConflictError("Role change in progress.");
+    const revision = row?.revision ?? "";
+    const assignment = effective(row, inv);
+    if (assignment.mode === "restricted") {
+      assignment.byComputer = Object.fromEntries(
+        Object.entries(assignment.byComputer).filter(([id3]) => ids2.has(id3))
+      );
+    }
+    if (inv.expiresAt <= Date.now()) hidden2();
+    const expectedRevision = JSON.stringify([
+      inv.membershipId,
+      target,
+      revision
+    ]);
+    return {
+      db,
+      inv,
+      target,
+      revision,
+      view: {
+        computers: scope4.computers,
+        allowed: scope4.allowed,
+        assignment,
+        expectedRevision
+      }
+    };
+  }
+  __name(read2, "read");
+  return {
+    // accessShadow checks live membership before calling this producer.
+    async load(account2, member) {
+      if (!(await dir.membershipsOf(member)).some((a) => a.id === account2))
+        return null;
+      const role = (await dir.members(account2)).find(
+        (m) => m.uid === member
+      )?.role;
+      if (!role) return null;
+      const inv = await inventory(account2, member);
+      if (inv.organisationRole !== role) return null;
+      const row = await current2(await data.forAccount(account2), account2, member);
+      if (!row) return null;
+      return {
+        ...inv,
+        grantRevision: row.revision,
+        assignment: effective(row, inv)
+      };
+    },
+    async get(identity3, account2, member) {
+      return (await read2(identity3, account2, member)).view;
+    },
+    // An interrupted request can strand the pending head. Only an owner
+    // retry can retire it, after the directory operation has settled. The
+    // original request must still match the pending revision to finish.
+    async reconcileRole(identity3, account2, member) {
+      await authorize(dir, identity3, account2, "owners.manage");
+      const db = await data.forAccount(account2);
+      const row = await current2(db, account2, member);
+      if (row?.assignment !== changingRole) return;
+      if (!Number.isSafeInteger(row.changed_at) || Date.now() - row.changed_at < 3e5)
+        throw new ConflictError(
+          "Role change in progress. Check again in five minutes."
+        );
+      const inv = await inventory(account2, member);
+      const role = await dir.roleOf(account2, member);
+      if (!role || role !== inv.organisationRole) hidden2();
+      await authorize(dir, identity3, account2, "owners.manage");
+      await append(
+        db,
+        account2,
+        member,
+        identity3,
+        row.organisation_role,
+        inv,
+        row.revision,
+        null
+      );
+      await policy.revoke(account2, member);
+    },
+    async beginRoleChange(identity3, account2, member) {
+      await authorize(dir, identity3, account2, "owners.manage");
+      const { db, revision, target, inv } = await read2(
+        identity3,
+        account2,
+        member
+      );
+      const pending2 = await append(
+        db,
+        account2,
+        member,
+        identity3,
+        target,
+        inv,
+        revision,
+        changingRole
+      );
+      return async () => append(db, account2, member, identity3, target, inv, pending2, null);
+    },
+    async save(identity3, account2, member, expectedRevision, value) {
+      const { db, view: view4, revision, inv, target } = await read2(
+        identity3,
+        account2,
+        member
+      );
+      if (view4.expectedRevision !== expectedRevision)
+        throw new ConflictError("Reload the current access before saving.");
+      const ids2 = new Set(view4.computers.map((c) => c.id));
+      const assignment = value === null ? null : validate(value, view4.allowed, ids2);
+      if (assignment) {
+        for (const c of inv.computers) {
+          const level3 = assignment.mode === "all" ? assignment.defaultLevel : assignment.byComputer[c.computerId];
+          if (level3 && !c.verifiedLevels.includes(level3))
+            throw new HttpError(403, "unsupported level");
+        }
+      }
+      if (await manager(identity3, account2, member) !== target || inv.expiresAt <= Date.now())
+        hidden2();
+      const next = await append(
+        db,
+        account2,
+        member,
+        identity3,
+        target,
+        inv,
+        revision,
+        assignment === null ? null : JSON.stringify(assignment)
+      );
+      try {
+        await policy.revoke(account2, member);
+      } catch {
+        return { grantRevision: next, revocationPending: true };
+      }
+      return { grantRevision: next, revocationPending: false };
+    }
+  };
+}
+__name(memberGrants, "memberGrants");
+
+// worker/signals/audience.ts
+function inboxAudience(access, identity3, accountId, discover) {
+  return async () => {
+    const grants = await access.visible(identity3, accountId);
+    const inventory = grants.length ? await discover() : [];
+    const now = Date.now();
+    const agents = visibleAgents({
+      enabled: true,
+      actorId: identity3.uid,
+      accountId,
+      now,
+      grants,
+      inventory
+    });
+    const visible2 = [];
+    for (const g of grants) {
+      if (g.actorId !== identity3.uid || g.accountId !== accountId || !g.capabilities.includes("discover") || !(g.expiresAt > now) || !g.grantRevision || grants.filter((other) => other.computerId === g.computerId).length !== 1)
+        continue;
+      const rows2 = inventory.filter(
+        (i) => i.version === 1 && i.accountId === accountId && i.computer.computerId === g.computerId
+      );
+      if (rows2.length !== 1 || !rows2[0].inventoryRevision || rows2[0].computer.gatewayId !== g.gatewayId || rows2[0].computer.generation !== g.generation)
+        continue;
+      visible2.push({
+        accountId,
+        recipient: identity3.uid,
+        computerId: g.computerId,
+        gatewayId: g.gatewayId,
+        generation: g.generation,
+        grantRevision: g.grantRevision,
+        expiresAt: g.expiresAt,
+        agents: agents.filter((a) => a.computerId === g.computerId)
+      });
+    }
+    return { accountId, recipient: identity3.uid, grants: visible2 };
+  };
+}
+__name(inboxAudience, "inboxAudience");
+
+// worker/signals/store.ts
+var titles = {
+  offline: "Gateway or agent offline",
+  updating: "Update in progress",
+  stale: "Connection report expired",
+  unknown: "Waiting for a fresh check"
+};
+function scope2(account2, host) {
+  return [account2, host.computerId, host.gatewayId, host.generation];
+}
+__name(scope2, "scope");
+var whereHost = "account_id=? AND box_id=? AND gateway_id=? AND generation=?";
+var feed = `SELECT s.occurrence,s.resource,s.state,s.opened_ms,r.read_ms FROM signal_streams s
+LEFT JOIN signal_receipts r ON r.account_id=s.account_id AND r.box_id=s.box_id AND r.occurrence=s.occurrence AND r.recipient=?
+WHERE s.account_id=? AND s.box_id=? AND s.gateway_id=? AND s.generation=?
+AND s.occurrence IS NOT NULL AND (r.dismissed_ms IS NULL OR ?=1)
+AND NOT EXISTS (
+  SELECT 1 FROM signal_streams parent
+  WHERE parent.account_id=s.account_id AND parent.box_id=s.box_id
+    AND parent.gateway_id=s.gateway_id AND parent.generation=s.generation
+    AND parent.resource='gateway' AND parent.source='probe' AND parent.state='offline'
+    AND (s.resource<>'gateway' OR s.source<>'probe')
+) ORDER BY s.opened_ms DESC,s.occurrence`;
+async function active(db, grant2, now, includeDismissed) {
+  if (!(grant2.expiresAt > now) || !grant2.recipient) return [];
+  const rows2 = await db.prepare(feed).bind(
+    grant2.recipient,
+    ...scope2(grant2.accountId, grant2),
+    includeDismissed ? 1 : 0
+  ).all();
+  const visible2 = new Set(
+    grant2.agents.map((a) => JSON.stringify([a.agentId, a.upstreamAgentId]))
+  );
+  return rows2.results.filter(
+    (r) => r.resource === "gateway" || visible2.has(r.resource)
+  );
+}
+__name(active, "active");
+async function inbox(db, grant2, now) {
+  return (await active(db, grant2, now, false)).map((r) => ({
+    occurrence: r.occurrence,
+    title: titles[r.state],
+    at: r.opened_ms,
+    read: r.read_ms !== null,
+    computerId: grant2.computerId,
+    gatewayId: grant2.gatewayId,
+    generation: grant2.generation,
+    agentId: r.resource === "gateway" ? null : JSON.parse(r.resource)[0]
+  }));
+}
+__name(inbox, "inbox");
+var mark = `INSERT INTO signal_receipts(account_id,box_id,occurrence,recipient,read_ms,dismissed_ms)
+SELECT account_id,box_id,occurrence,?,?,? FROM signal_streams WHERE ${whereHost} AND occurrence=? AND resource=?
+ON CONFLICT(account_id,box_id,occurrence,recipient) DO UPDATE SET dismissed_ms=COALESCE(signal_receipts.dismissed_ms,excluded.dismissed_ms)`;
+async function receipt(db, grant2, occurrence, action3, now) {
+  if (!(grant2.expiresAt > now) || !grant2.recipient) return false;
+  const lookup = `SELECT resource FROM signal_streams WHERE ${whereHost} AND occurrence=?`;
+  const row = await db.prepare(lookup).bind(...scope2(grant2.accountId, grant2), occurrence).first();
+  if (!row || row.resource !== "gateway" && !grant2.agents.some(
+    (a) => JSON.stringify([a.agentId, a.upstreamAgentId]) === row.resource
+  ))
+    return false;
+  return (await db.prepare(mark).bind(
+    grant2.recipient,
+    now,
+    action3 === "dismiss" ? now : null,
+    ...scope2(grant2.accountId, grant2),
+    occurrence,
+    row.resource
+  ).run()).meta.changes === 1;
+}
+__name(receipt, "receipt");
+
+// worker/signals/inbox-api.ts
+async function handleInbox(request, ctx) {
+  const reply2 = /* @__PURE__ */ __name((body8, status2 = 200) => Response.json(body8, {
+    status: status2,
+    headers: { "cache-control": "private, no-store" }
+  }), "reply");
+  const hidden4 = /* @__PURE__ */ __name(() => reply2({ code: "not_found" }, 404), "hidden");
+  if (!ctx.enabled) return hidden4();
+  const path2 = new URL(request.url).pathname.match(
+    /^\/api\/accounts\/([a-z0-9]{6})\/notifications(?:\/([a-f0-9-]{36})\/receipt)?$/
+  );
+  if (!path2) return hidden4();
+  const [, account2, occurrence] = path2;
+  const write2 = !!occurrence;
+  if (request.method !== (write2 ? "PUT" : "GET")) return hidden4();
+  const action3 = write2 ? await request.json().then((b2) => b2?.action).catch(() => null) : null;
+  if (write2 && action3 !== "read" && action3 !== "dismiss")
+    return reply2({ code: "invalid" }, 400);
+  try {
+    const user = await ctx.authorize();
+    if (!user || user.accountId !== account2) return hidden4();
+    const now = Date.now();
+    const items = [];
+    for (const grant2 of user.grants) {
+      if (grant2.accountId !== account2 || grant2.recipient !== user.recipient || grant2.expiresAt <= now)
+        continue;
+      if (action3 === "read" || action3 === "dismiss") {
+        if (await receipt(ctx.db, grant2, occurrence, action3, Date.now()))
+          return reply2({ ok: true });
+      } else items.push(...await inbox(ctx.db, grant2, now));
+    }
+    if (write2) return hidden4();
+    if (user.grants.some((g) => g.expiresAt <= Date.now()))
+      return reply2({ code: "expired" }, 409);
+    const current5 = await ctx.authorize();
+    if (!current5 || current5.accountId !== account2 || current5.recipient !== user.recipient || user.grants.some(
+      (g) => !current5.grants.some(
+        (f) => f.accountId === account2 && f.recipient === user.recipient && f.computerId === g.computerId && f.gatewayId === g.gatewayId && f.generation === g.generation && f.grantRevision === g.grantRevision && f.expiresAt > Date.now() && g.agents.every(
+          (a) => f.agents.some(
+            (b2) => a.agentId === b2.agentId && a.upstreamAgentId === b2.upstreamAgentId
+          )
+        )
+      )
+    ))
+      return hidden4();
+    items.sort(
+      (a, b2) => b2.at - a.at || a.occurrence.localeCompare(b2.occurrence)
+    );
+    return reply2({ items, count: items.length });
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return hidden4();
+    return reply2({ code: "unavailable" }, 503);
+  }
+}
+__name(handleInbox, "handleInbox");
+
+// worker/signals/route.ts
+function notificationsRoute(services) {
+  return async (request, ctx) => {
+    const path2 = new URL(request.url).pathname;
+    const match = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/notifications(?:\/|$)/.exec(
+      path2
+    );
+    if (!match) return null;
+    if (services.enabled !== true || !ctx.dir || !ctx.identity.uid || path2 !== ctx.url.pathname)
+      return Response.json(
+        { code: "not_found" },
+        { status: 404, headers: { "cache-control": "no-store" } }
+      );
+    const accountId = match[1];
+    const access = accessShadow({
+      enabled: true,
+      directory: ctx.dir,
+      load: services.load
+    });
+    const authorize2 = inboxAudience(
+      access,
+      ctx.identity,
+      accountId,
+      () => services.inventory(accountId, ctx.identity.uid)
+    );
+    return handleInbox(request, { enabled: true, db: services.db, authorize: authorize2 });
+  };
+}
+__name(notificationsRoute, "notificationsRoute");
+
+// worker/console-pilot.ts
+function pilotAccount(pilot, accounts) {
+  return accounts.length === 1 && ACCOUNT_ID.test(accounts[0].id) && pilot?.enabled(accounts[0].id) ? accounts[0].id : void 0;
+}
+__name(pilotAccount, "pilotAccount");
+async function consoleRoute(request, ctx, pilot) {
+  const path2 = /^\/api\/accounts\/([^/]+)\/(notifications(?:\/[^/]+\/receipt)?|preferences|agents|agents\/resolve|customize(?:\/[^/]+)?|session-activity)$/.exec(
+    ctx.url.pathname
+  );
+  if (!path2 || !pilot) return null;
+  const [, accountId, action3] = path2;
+  const hidden4 = /* @__PURE__ */ __name(() => json({ code: "not_found" }, 404), "hidden");
+  const unavailable2 = /* @__PURE__ */ __name(() => json({ code: "unavailable" }, 503), "unavailable");
+  const { dir, identity: identity3 } = ctx;
+  const actorId = identity3.uid;
+  if (!dir || !actorId || !ACCOUNT_ID.test(accountId) || !pilot.enabled(accountId))
+    return hidden4();
+  if (pilotAccount(pilot, await dir.accountsOf(actorId)) !== accountId)
+    return hidden4();
+  if (action3.startsWith("notifications"))
+    return pilot.signals && ctx.data && ctx.grantPolicy ? notificationsRoute({
+      ...pilot.signals,
+      load: memberGrants(ctx.data, dir, ctx.grantPolicy).load
+    })(request, ctx) : hidden4();
+  if (action3 === "preferences")
+    return preferences(pilot.preferences === true)(request, ctx);
+  if (action3.startsWith("customize"))
+    return pilot.customize ? customizeRoute(pilot.customize)(request, ctx) : hidden4();
+  if (action3 === "session-activity")
+    return pilot.sessions ? sessionActivity(pilot.sessions)(request, ctx) : hidden4();
+  const opening = action3 === "agents/resolve";
+  if (request.method !== (opening ? "POST" : "GET")) return hidden4();
+  const body8 = opening ? await request.json().catch(() => null) : null;
+  if (opening && (!body8?.target || body8.actorId !== actorId)) return hidden4();
+  const snapshot2 = await pilot.snapshot(identity3, accountId);
+  const now = Date.now();
+  if (!snapshot2 || !snapshot2.grantRevision || !Number.isSafeInteger(snapshot2.expiresAt) || snapshot2.expiresAt <= now)
+    return unavailable2();
+  const { grantRevision, grants, inventory } = snapshot2;
+  if (grants.some(
+    (g) => g.grantRevision !== grantRevision || g.expiresAt < snapshot2.expiresAt
+  ))
+    return unavailable2();
+  const read2 = { enabled: true, accountId, actorId, now, grants, inventory };
+  if (body8) {
+    if (body8.grantRevision !== grantRevision) return hidden4();
+    const resolved = resolveAgentOpen(read2, body8.target);
+    if (!("target" in resolved)) return hidden4();
+    const origin = snapshot2.origin(resolved.target);
+    if (!origin) return unavailable2();
+    let url;
+    try {
+      url = new URL(origin);
+    } catch {
+      return unavailable2();
+    }
+    if (url.protocol !== "https:" || url.origin !== origin) return unavailable2();
+    url.pathname = "/new";
+    url.searchParams.set("agent", resolved.target.upstreamAgentId);
+    return json({ href: url.href });
+  }
+  const hosts = Array.from(visibleHosts(read2).values());
+  const agents = hosts.flatMap(
+    ({ grant: grant2, agents: agents2 }) => agents2.map((agent2) => ({
+      ...agent2,
+      label: agent2.agentId,
+      canOpen: grant2.capabilities.includes("agent.open")
+    }))
+  );
+  return json({
+    accountId,
+    actorId,
+    grantRevision,
+    expiresAt: snapshot2.expiresAt,
+    agents,
+    targets: ctx.grantPolicy && ctx.data && pilot.signals?.enabled ? hosts.flatMap(({ grant: grant2, agents: agents2 }) => {
+      const { computerId, gatewayId, generation } = grant2;
+      const host = { accountId, computerId, gatewayId, generation };
+      return [
+        { ...host, label: computerId, agentId: null },
+        ...agents2.map((a) => ({
+          ...host,
+          agentId: a.agentId,
+          label: a.agentId
+        }))
+      ];
+    }) : void 0,
+    customize: !!pilot.customize?.enabled(accountId)
+  });
+}
+__name(consoleRoute, "consoleRoute");
 
 // worker/pg/schema.ts
 var schema_default = (
@@ -30998,11 +32806,11 @@ async function tables(query2) {
     []
   )).rows;
   const order = [];
-  const visit = /* @__PURE__ */ __name((t, path = []) => {
+  const visit = /* @__PURE__ */ __name((t, path2 = []) => {
     if (order.includes(t)) return;
-    if (path.includes(t)) throw new Error("foreign key loop");
+    if (path2.includes(t)) throw new Error("foreign key loop");
     for (const l of links)
-      if (l.child === t && l.parent !== t) visit(l.parent, [...path, t]);
+      if (l.child === t && l.parent !== t) visit(l.parent, [...path2, t]);
     order.push(t);
   }, "visit");
   names2.forEach((t) => visit(t));
@@ -31364,7 +33172,7 @@ async function open(bytes, key, objectKey2) {
   return dumped;
 }
 __name(open, "open");
-async function verify(dumped) {
+async function verify2(dumped) {
   const out = [];
   for (const t of dumped.tables)
     out.push({
@@ -31374,7 +33182,7 @@ async function verify(dumped) {
     });
   return out;
 }
-__name(verify, "verify");
+__name(verify2, "verify");
 function objectKey(at2) {
   const iso = new Date(at2).toISOString();
   const [d, t] = iso.split("T");
@@ -31386,12 +33194,12 @@ async function nightly(b2, now = Date.now()) {
   const dumped = await dump(b2.system, now);
   const name = objectKey(now);
   const sealed = await seal(dumped, b2.key, name);
-  const id2 = await keyId(b2.key);
+  const id3 = await keyId(b2.key);
   const rows2 = dumped.tables.reduce((n, t) => n + t.count, 0);
   await b2.bucket.put(name, sealed, {
     sha256: await crypto.subtle.digest("SHA-256", sealed),
     customMetadata: {
-      key_id: id2,
+      key_id: id3,
       migration: String(dumped.migration),
       tables: String(dumped.tables.length),
       rows: String(rows2)
@@ -31404,7 +33212,7 @@ async function nightly(b2, now = Date.now()) {
     b2.key,
     name
   );
-  const report2 = await verify(back2);
+  const report2 = await verify2(back2);
   const match = report2.length === dumped.tables.length && report2.every(
     (r, i) => r.match && r.table === dumped.tables[i].name && back2.tables[i].checksum === dumped.tables[i].checksum
   );
@@ -31412,7 +33220,7 @@ async function nightly(b2, now = Date.now()) {
   return {
     object: name,
     bytes: sealed.length,
-    key_id: id2,
+    key_id: id3,
     tables: report2,
     match
   };
@@ -31420,16 +33228,16 @@ async function nightly(b2, now = Date.now()) {
 __name(nightly, "nightly");
 async function listBackups(bucket, limit = 7) {
   const found = [];
-  let cursor;
+  let cursor2;
   do {
     const page = await bucket.list({
       prefix: "console/",
-      cursor,
+      cursor: cursor2,
       include: ["customMetadata"]
     });
     found.push(...page.objects);
-    cursor = page.truncated ? page.cursor : void 0;
-  } while (cursor);
+    cursor2 = page.truncated ? page.cursor : void 0;
+  } while (cursor2);
   return found.filter((o) => OBJECT.test(o.key)).sort((a, b2) => a.key < b2.key ? 1 : -1).slice(0, limit).map((o) => ({
     object: o.key,
     bytes: o.size,
@@ -31441,18 +33249,18 @@ async function listBackups(bucket, limit = 7) {
 }
 __name(listBackups, "listBackups");
 async function fetchBackup(bucket, key, name) {
-  const object2 = name ?? (await listBackups(bucket, 1))[0]?.object;
-  if (!object2) throw new BackupRefused("there is no console backup yet");
-  if (!OBJECT.test(object2)) throw new BackupRefused("not a backup name");
-  const stored = await bucket.get(object2);
+  const object3 = name ?? (await listBackups(bucket, 1))[0]?.object;
+  if (!object3) throw new BackupRefused("there is no console backup yet");
+  if (!OBJECT.test(object3)) throw new BackupRefused("not a backup name");
+  const stored = await bucket.get(object3);
   if (!stored) throw new BackupRefused("there is no backup with that name");
   return {
-    object: object2,
-    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key, object2)
+    object: object3,
+    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key, object3)
   };
 }
 __name(fetchBackup, "fetchBackup");
-async function restore(target, object2, dumped, options) {
+async function restore(target, object3, dumped, options) {
   if (options.write && !("admin" in target))
     throw new Error("a restore that writes needs the admin pool");
   const run = /* @__PURE__ */ __name((fn) => "admin" in target ? target.admin.transaction(({ query: query2 }) => fn(query2)) : target.system.transaction(fn), "run");
@@ -31553,11 +33361,11 @@ async function restore(target, object2, dumped, options) {
     if (options.write && !match) throw new RestoreMismatch(report2);
     if (options.write) await stamp(query2, sums);
     if (!options.write) throw new RestoreMismatch(report2, true);
-    return { object: object2, written: true, match, tables: report2 };
+    return { object: object3, written: true, match, tables: report2 };
   }).catch((e) => {
     if (e instanceof RestoreMismatch)
       return {
-        object: object2,
+        object: object3,
         written: false,
         match: e.check && e.report.every((r) => r.match),
         tables: e.report
@@ -31585,9 +33393,9 @@ var SUPPORT_GROUP = "staff/support";
 var STEP_UP_PREFIX = "/api/staff/high/";
 var STEP_UP_SECONDS = 15 * 60;
 var SKEW_SECONDS = 60;
-function stepUpFresh(identity2, now = Date.now()) {
-  const t = identity2.authTime;
-  if (!t || !identity2.amr?.includes("hwk")) return false;
+function stepUpFresh(identity3, now = Date.now()) {
+  const t = identity3.authTime;
+  if (!t || !identity3.amr?.includes("hwk")) return false;
   const age = now / 1e3 - t;
   return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
 }
@@ -31625,12 +33433,12 @@ async function staffRoleOf(dir, staffAccount, uid2) {
   return await dir.inGroup(staffAccount, uid2, SUPPORT_GROUP) ? "support" : null;
 }
 __name(staffRoleOf, "staffRoleOf");
-async function authorizeStaff(dir, staffAccount, identity2, action3) {
+async function authorizeStaff(dir, staffAccount, identity3, action3) {
   if (!dir || !staffAccount) throw new HttpError(404, "not found");
-  const role = await staffRoleOf(dir, staffAccount, identity2.uid);
+  const role = await staffRoleOf(dir, staffAccount, identity3.uid);
   if (!role) throw new HttpError(404, "not found");
   if (!staffAllowed(role, action3)) throw new HttpError(403, "forbidden");
-  if (needsStepUp(action3) && !identity2.stepUp)
+  if (needsStepUp(action3) && !identity3.stepUp)
     throw new HttpError(403, "step-up needed");
   return role;
 }
@@ -31670,12 +33478,12 @@ async function body2(request) {
 __name(body2, "body");
 function accountsRoute(orders) {
   const route3 = /* @__PURE__ */ __name(async (request, ctx) => {
-    const path = ctx.url.pathname;
-    if (path === "/api/accounts") return emptyAccount(request, ctx);
-    const order = path.match(
+    const path2 = ctx.url.pathname;
+    if (path2 === "/api/accounts") return emptyAccount(request, ctx);
+    const order = path2.match(
       /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
     );
-    const first = path.match(/^\/api\/orders(?:\/([^/]+)(\/session)?)?$/);
+    const first = path2.match(/^\/api\/orders(?:\/([^/]+)(\/session)?)?$/);
     if (!order && !first) return null;
     if (!ctx.dir || !ctx.identity.uid)
       return json({ error: "not connected" }, 404);
@@ -31946,30 +33754,30 @@ var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH3.exec(ctx.url.pathname);
   if (!m) return null;
-  const id2 = m[1];
-  if (!ACCOUNT_ID.test(id2) || !ctx.dir) return json({ error: "not found" }, 404);
-  const role = await authorize(ctx.dir, ctx.identity, id2, "members.invite");
+  const id3 = m[1];
+  if (!ACCOUNT_ID.test(id3) || !ctx.dir) return json({ error: "not found" }, 404);
+  const role = await authorize(ctx.dir, ctx.identity, id3, "members.invite");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
   if (!ctx.data) return json({ activity: [] });
-  const db = await ctx.data.forAccount(id2);
+  const db = await ctx.data.forAccount(id3);
   const rows2 = (await db.prepare(
     "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
-  ).bind(id2).all()).results;
-  const hidden3 = /* @__PURE__ */ new Set();
+  ).bind(id3).all()).results;
+  const hidden4 = /* @__PURE__ */ new Set();
   if (role !== "owner") {
     for (const box5 of new Set(rows2.map((r) => r.target.match(BOX_TARGET)?.[1])))
-      if (box5 && await blockedFrom(ctx.dir, id2, box5, ctx.identity.uid))
-        hidden3.add(box5);
+      if (box5 && await blockedFrom(ctx.dir, id3, box5, ctx.identity.uid))
+        hidden4.add(box5);
   }
   const names2 = /* @__PURE__ */ new Map();
-  for (const p of await ctx.dir.members(id2)) names2.set(p.uid, p.name);
+  for (const p of await ctx.dir.members(id3)) names2.set(p.uid, p.name);
   const staff = /* @__PURE__ */ new Map();
-  if (ctx.staffAccount && ctx.staffAccount !== id2)
+  if (ctx.staffAccount && ctx.staffAccount !== id3)
     for (const p of await ctx.dir.members(ctx.staffAccount))
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
-    activity: rows2.filter((r) => !hidden3.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
+    activity: rows2.filter((r) => !hidden4.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
       const byStaff = STAFF_ROW.test(r.action) || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names2.has(r.actor_uid);
       const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names2.get(r.actor_uid) ?? "A former member";
       const target = r.target.replace(
@@ -32004,11 +33812,11 @@ var FIELDS2 = [
 var LIST = "/api/staff/adoptions";
 var ADOPT = "/api/staff/high/adoptions";
 var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  if (path !== LIST && path !== ADOPT) return null;
+  const path2 = ctx.url.pathname;
+  if (path2 !== LIST && path2 !== ADOPT) return null;
   if (!ctx.dir || !ctx.staffAccount || !ctx.data || !ctx.checkout)
     return json({ error: "not found" }, 404);
-  if (path === LIST) {
+  if (path2 === LIST) {
     await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
@@ -32334,8 +34142,8 @@ function archiveAccessOn(env) {
   return !!(env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET);
 }
 __name(archiveAccessOn, "archiveAccessOn");
-function isSignInPath(path) {
-  return path === SIGN_IN || path === CALLBACK;
+function isSignInPath(path2) {
+  return path2 === SIGN_IN || path2 === CALLBACK;
 }
 __name(isSignInPath, "isSignInPath");
 var keyOf = /* @__PURE__ */ __name((env, kind) => cookieKey(env.KEYCLOAK_CLIENT_SECRET, `console-signin-${kind}-v1`), "keyOf");
@@ -32664,8 +34472,8 @@ var ASK = new RegExp(
   `^/api/high/claws/(${BOX3})/(archive|unarchive|cancel-archive)$`
 );
 var READY = new RegExp(`^/api/high/claws/(${BOX3})/archive-ready$`);
-function archiveBoxOnPath(path) {
-  return (ASK.exec(path) ?? READY.exec(path))?.[1];
+function archiveBoxOnPath(path2) {
+  return (ASK.exec(path2) ?? READY.exec(path2))?.[1];
 }
 __name(archiveBoxOnPath, "archiveBoxOnPath");
 function archiveBoxes(value) {
@@ -32717,9 +34525,9 @@ async function authorizeArchiveSignIn(ctx, box5) {
 }
 __name(authorizeArchiveSignIn, "authorizeArchiveSignIn");
 var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  const ready2 = READY.exec(path);
-  const action3 = ASK.exec(path) ?? ready2;
+  const path2 = ctx.url.pathname;
+  const ready2 = READY.exec(path2);
+  const action3 = ASK.exec(path2) ?? ready2;
   if (!action3) return null;
   const [, box5, verb] = action3;
   if (!ctx.data || !ctx.dir) return json({ error: "not found" }, 404);
@@ -32905,15 +34713,15 @@ async function ask(ctx, db, record3, kind, point = null, start2) {
       },
       409
     );
-  const id2 = crypto.randomUUID();
+  const id3 = crypto.randomUUID();
   const now = Date.now();
-  const extra = start2 ? await start2(id2) : {};
+  const extra = start2 ? await start2(id3) : {};
   await db.prepare(
     `INSERT INTO backup_requests
          (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at, object)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
-    id2,
+    id3,
     record3.account,
     record3.name,
     kind,
@@ -32922,7 +34730,7 @@ async function ask(ctx, db, record3, kind, point = null, start2) {
     ctx.identity.uid ?? "",
     now,
     now,
-    start2 ? importObject(record3.name, id2) : null
+    start2 ? importObject(record3.name, id3) : null
   ).run();
   await audit(
     ctx,
@@ -32930,11 +34738,11 @@ async function ask(ctx, db, record3, kind, point = null, start2) {
     kind === "update" ? "box.update" : `backup.${kind}`,
     point ? `${record3.name}/${point}` : record3.name
   );
-  if (start2) return json({ request: id2, state: "uploading", ...extra }, 201);
-  return json({ request: id2, state: "queued" }, 202);
+  if (start2) return json({ request: id3, state: "uploading", ...extra }, 201);
+  return json({ request: id3, state: "queued" }, 202);
 }
 __name(ask, "ask");
-var importObject = /* @__PURE__ */ __name((box5, id2) => `imports/${box5}/${id2}.tar.gz`, "importObject");
+var importObject = /* @__PURE__ */ __name((box5, id3) => `imports/${box5}/${id3}.tar.gz`, "importObject");
 function startImport(ctx, db, record3, value) {
   only(value, ["bytes"]);
   const { bytes } = value;
@@ -32946,26 +34754,26 @@ function startImport(ctx, db, record3, value) {
     );
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
-  return ask(ctx, db, record3, "import", null, async (id2) => {
+  return ask(ctx, db, record3, "import", null, async (id3) => {
     const upload = await exports.createMultipartUpload(
-      importObject(record3.name, id2),
+      importObject(record3.name, id3),
       { httpMetadata: { contentType: "application/gzip" } }
     );
     return { upload: upload.uploadId, part_bytes: IMPORT_PART_BYTES };
   });
 }
 __name(startImport, "startImport");
-async function uploading(db, box5, id2) {
+async function uploading(db, box5, id3) {
   const row = await db.prepare(
     `SELECT state, object FROM backup_requests
         WHERE id = ? AND box_id = ? AND kind = 'import'`
-  ).bind(id2, box5).first();
+  ).bind(id3, box5).first();
   if (!row) throw new HttpError(404, "not found");
   if (row.state !== "uploading") throw new BadRequest("this upload is finished");
   return row.object;
 }
 __name(uploading, "uploading");
-async function putImportPart(ctx, db, record3, id2, n, request) {
+async function putImportPart(ctx, db, record3, id3, n, request) {
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
   const uploadId = ctx.url.searchParams.get("upload") ?? "";
@@ -32975,14 +34783,14 @@ async function putImportPart(ctx, db, record3, id2, n, request) {
     throw new BadRequest("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
     throw new BadRequest("a part is 1 byte to 32 MiB");
-  const key = await uploading(db, record3.name, id2);
+  const key = await uploading(db, record3.name, id3);
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength !== length) throw new BadRequest("send the whole part");
   const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putImportPart, "putImportPart");
-async function finishImport(ctx, db, record3, id2, value) {
+async function finishImport(ctx, db, record3, id3, value) {
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
   only(value, ["upload", "parts"]);
@@ -32997,21 +34805,21 @@ async function finishImport(ctx, db, record3, id2, value) {
       throw new BadRequest("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key = await uploading(db, record3.name, id2);
+  const key = await uploading(db, record3.name, id3);
   const done2 = await exports.resumeMultipartUpload(key, upload).complete(list3);
   if (done2.size > IMPORT_MAX_BYTES) {
     await exports.delete(key);
     await db.prepare(
       `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
-    ).bind(Date.now(), id2).run();
+    ).bind(Date.now(), id3).run();
     return json({ error: "The archive is larger than 5 GB." }, 413);
   }
   await db.prepare(
     `UPDATE backup_requests SET state = 'queued', updated_at = ?
         WHERE id = ? AND state = 'uploading'`
-  ).bind(Date.now(), id2).run();
-  await audit(ctx, record3.account, "backup.import", `${record3.name}/${id2}`);
-  return json({ request: id2, state: "queued" }, 202);
+  ).bind(Date.now(), id3).run();
+  await audit(ctx, record3.account, "backup.import", `${record3.name}/${id3}`);
+  return json({ request: id3, state: "queued" }, 202);
 }
 __name(finishImport, "finishImport");
 function report(text6) {
@@ -33137,19 +34945,19 @@ var notYet = /* @__PURE__ */ __name(() => json(
   501
 ), "notYet");
 var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
+  const path2 = ctx.url.pathname;
   const m = {
-    list: LIST2.exec(path),
-    schedule: SCHEDULE.exec(path),
-    now: NOW2.exec(path),
-    restore: RESTORE.exec(path),
-    one: ONE.exec(path),
-    exp: EXPORT.exec(path),
-    dl: DOWNLOAD.exec(path),
-    update: UPDATE.exec(path),
-    imp: IMPORT.exec(path),
-    part: IMPORT_PART.exec(path),
-    impDone: IMPORT_DONE.exec(path)
+    list: LIST2.exec(path2),
+    schedule: SCHEDULE.exec(path2),
+    now: NOW2.exec(path2),
+    restore: RESTORE.exec(path2),
+    one: ONE.exec(path2),
+    exp: EXPORT.exec(path2),
+    dl: DOWNLOAD.exec(path2),
+    update: UPDATE.exec(path2),
+    imp: IMPORT.exec(path2),
+    part: IMPORT_PART.exec(path2),
+    impDone: IMPORT_DONE.exec(path2)
   };
   if (!Object.values(m).some(Boolean)) return null;
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
@@ -33399,15 +35207,15 @@ async function statement(db, pilot, reader, url, action3) {
     ) && /^[a-z]{3}$/.test(invoice.currency) && Number.isSafeInteger(invoice.total) && Number.isSafeInteger(invoice.amount_paid) && Number.isSafeInteger(invoice.created * 1e3);
   }
   __name(owned, "owned");
-  const lookup = /* @__PURE__ */ __name(async (id2) => {
-    if (!reference.test(id2)) return null;
-    const item = await reader.invoice(id2).catch((error) => {
+  const lookup = /* @__PURE__ */ __name(async (id3) => {
+    if (!reference.test(id3)) return null;
+    const item = await reader.invoice(id3).catch((error) => {
       if (error instanceof Error && "code" in error && error.code === "resource_missing")
         return null;
       throw error;
     });
     if (!item) return null;
-    return item.id === id2 && owned(item) ? item : null;
+    return item.id === id3 && owned(item) ? item : null;
   }, "lookup");
   if (action3) {
     const item = await lookup(action3);
@@ -33427,26 +35235,26 @@ async function statement(db, pilot, reader, url, action3) {
   }
   if (after && !await lookup(after)) return missing();
   const visible2 = [];
-  let cursor = after;
+  let cursor2 = after;
   let complete2 = false;
   for (let i = 0; i < 5 && visible2.length <= 12; i++) {
-    const page = await reader.invoices(pilot.customer, cursor);
+    const page = await reader.invoices(pilot.customer, cursor2);
     visible2.push(...page.data.filter(owned));
     if (!page.has_more) {
       complete2 = true;
       break;
     }
     const last = page.data.at(-1);
-    if (!last?.id || last.id === cursor || last.livemode !== pilot.live || idOf(last.customer) !== pilot.customer)
+    if (!last?.id || last.id === cursor2 || last.livemode !== pilot.live || idOf(last.customer) !== pilot.customer)
       break;
-    cursor = last.id;
+    cursor2 = last.id;
   }
   const credit = await creditLeftCents(db, pilot.accountId, Date.now());
   if (!Number.isSafeInteger(credit)) return json({ state: "review" });
-  const profile = await reader.profile(pilot).catch(() => null);
+  const profile2 = await reader.profile(pilot).catch(() => null);
   return json({
     ...inventory,
-    profile,
+    profile: profile2,
     prepaidAudMinor: credit,
     invoices: visible2.slice(0, 12).map((item) => ({
       id: item.id,
@@ -33561,9 +35369,9 @@ function legacyReader(env, live) {
   return {
     ...profileReader(stripe, env),
     invoices: /* @__PURE__ */ __name((customer, after) => stripe.invoices.list({ customer, starting_after: after, limit: 50 }), "invoices"),
-    invoice: /* @__PURE__ */ __name((id2) => stripe.invoices.retrieve(id2), "invoice"),
-    session: /* @__PURE__ */ __name((id2) => stripe.checkout.sessions.retrieve(id2), "session"),
-    subscription: /* @__PURE__ */ __name((id2) => stripe.subscriptions.retrieve(id2, { expand: ["latest_invoice"] }), "subscription")
+    invoice: /* @__PURE__ */ __name((id3) => stripe.invoices.retrieve(id3), "invoice"),
+    session: /* @__PURE__ */ __name((id3) => stripe.checkout.sessions.retrieve(id3), "session"),
+    subscription: /* @__PURE__ */ __name((id3) => stripe.subscriptions.retrieve(id3, { expand: ["latest_invoice"] }), "subscription")
   };
 }
 __name(legacyReader, "legacyReader");
@@ -33656,8 +35464,8 @@ var ACCOUNT2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var UID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var NAME4 = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/;
 var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  if (path !== PATH5) return null;
+  const path2 = ctx.url.pathname;
+  if (path2 !== PATH5) return null;
   if (!ctx.dir || !ctx.staffAccount || !ctx.data)
     return json({ error: "not found" }, 404);
   await authorizeStaff(
@@ -33681,8 +35489,8 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
       400,
       "Send only the request ID, account, owner ID and agent name"
     );
-  const { id: id2, account: account2, recipient, agent_name } = input2;
-  if (typeof id2 !== "string" || !REQUEST_ID.test(id2) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
+  const { id: id3, account: account2, recipient, agent_name } = input2;
+  if (typeof id3 !== "string" || !REQUEST_ID.test(id3) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
     throw new HttpError(
       400,
       "Give a request UUID, an account ID, an owner UUID and an agent name (1 to 40 letters, digits, spaces or dashes; start and end with a letter or digit)"
@@ -33696,15 +35504,15 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   const inserted = await db.prepare(
     `INSERT INTO staff_box_build_requests (${FIELDS3}) VALUES (?, ?, ?, ?, ?, ?)
               ON CONFLICT (id) DO NOTHING`
-  ).bind(id2, account2, recipient, name, actor, Date.now()).run();
-  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id2).first();
+  ).bind(id3, account2, recipient, name, actor, Date.now()).run();
+  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id3).first();
   if (!row || row.account !== account2 || row.recipient !== recipient || row.agent_name !== name || row.requested_by !== actor)
     return json({ error: "Request ID is already in use" }, 409);
   return json(display(row), inserted.meta.changes ? 201 : 200);
 }, "handleBoxBuildRequests");
 var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 var BOX5 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
-async function reportStaffBoxBuild(db, id2, input2) {
+async function reportStaffBoxBuild(db, id3, input2) {
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
     return json({ error: "invalid build report" }, 400);
   const { account: account2, recipient, agent_name, box_id, status: status2 } = input2;
@@ -33716,16 +35524,16 @@ async function reportStaffBoxBuild(db, id2, input2) {
        SELECT id, ?, 'building' FROM staff_box_build_requests
         WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ?
        ON CONFLICT DO NOTHING`
-    ).bind(box_id, id2, account2, recipient, agent_name).run();
+    ).bind(box_id, id3, account2, recipient, agent_name).run();
   }
   const row = await db.prepare(
     `${REQUESTS} WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ? AND box_id = ?`
-  ).bind(id2, account2, recipient, agent_name, box_id).first();
+  ).bind(id3, account2, recipient, agent_name, box_id).first();
   if (!row) return json({ error: "request or slot does not match" }, 409);
   await db.prepare(
     `UPDATE staff_box_build_results SET status = ?
       WHERE request_id = ? AND box_id = ? AND status <> 'ready'`
-  ).bind(status2, id2, box_id).run();
+  ).bind(status2, id3, box_id).run();
   return json({ recorded: true });
 }
 __name(reportStaffBoxBuild, "reportStaffBoxBuild");
@@ -33798,9 +35606,9 @@ async function queueUsers(ctx, accountId, boxId) {
 }
 __name(queueUsers, "queueUsers");
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  const list3 = LIST3.exec(path);
-  const user = list3 ? null : USER.exec(path);
+  const path2 = ctx.url.pathname;
+  const list3 = LIST3.exec(path2);
+  const user = list3 ? null : USER.exec(path2);
   if (!list3 && !user) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
   const dir = ctx.dir;
@@ -33910,7 +35718,7 @@ async function box(ctx, accountId, boxId) {
   return record3;
 }
 __name(box, "box");
-async function viewer(ctx, accountId, boxId) {
+async function viewer2(ctx, accountId, boxId) {
   const role = await authorizeBox(
     ctx.dir,
     ctx.identity,
@@ -33924,7 +35732,7 @@ async function viewer(ctx, accountId, boxId) {
     throw new HttpError(404, "not found");
   return role;
 }
-__name(viewer, "viewer");
+__name(viewer2, "viewer");
 async function view2(db, boxId, role) {
   const [wanted, reported, health] = await Promise.all([
     readWanted(db, boxId),
@@ -33961,20 +35769,20 @@ async function change(request) {
   }
   if (typeof value !== "object" || value === null || Object.keys(value).some((k) => k !== "fields"))
     throw new BadRequest3('send {"fields": {...}}');
-  let fields;
+  let fields2;
   try {
-    fields = parseChange(value.fields);
+    fields2 = parseChange(value.fields);
   } catch (e) {
     if (e instanceof ContractError) throw new BadRequest3(e.message);
     throw e;
   }
-  for (const [name, v] of Object.entries(fields)) {
+  for (const [name, v] of Object.entries(fields2)) {
     if (ownerOf(name) !== "user")
       throw new HttpError(403, `${name} is kept by Arc Forge`);
     if (name === "agent.picture" && v?.source === "custom")
       throw new BadRequest3("upload a custom picture with the picture upload");
   }
-  return fields;
+  return fields2;
 }
 __name(change, "change");
 var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
@@ -33987,7 +35795,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
     const db = await ctx.data.forAccount(accountId);
     if (request.method === "GET")
       return json(
-        await view2(db, record3.name, await viewer(ctx, accountId, boxId))
+        await view2(db, record3.name, await viewer2(ctx, accountId, boxId))
       );
     if (request.method === "PUT") {
       const role = await authorizeBox(
@@ -33997,7 +35805,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         boxId,
         "boxes.settings.manage"
       );
-      const fields = await change(request);
+      const fields2 = await change(request);
       if (await readConnection(db, boxId) !== "connected")
         return json(
           { error: "Settings are read-only until the next connection report." },
@@ -34008,7 +35816,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
           db,
           accountId,
           record3.name,
-          fields,
+          fields2,
           ctx.identity.uid ?? "",
           Date.now()
         );
@@ -34024,7 +35832,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         ctx,
         accountId,
         "box.settings",
-        `${record3.name}/${Object.keys(fields).sort().join(",")}`
+        `${record3.name}/${Object.keys(fields2).sort().join(",")}`
       );
       return json(await view2(db, record3.name, role));
     }
@@ -34137,8 +35945,8 @@ function selectDesktop(releases, platform) {
   }
 }
 __name(selectDesktop, "selectDesktop");
-async function github(path) {
-  const response = await fetch("https://api.github.com/repos/" + path, {
+async function github(path2) {
+  const response = await fetch("https://api.github.com/repos/" + path2, {
     headers: {
       "User-Agent": "ArcForge-Console",
       Accept: "application/vnd.github+json"
@@ -34156,8 +35964,8 @@ async function github(path) {
 __name(github, "github");
 async function resolvePublic(platform) {
   if (platform === "mac") {
-    const latest3 = await github(upstream + "/releases/latest");
-    if (!Array.isArray(latest3)) return selectDesktop([latest3], platform);
+    const latest4 = await github(upstream + "/releases/latest");
+    if (!Array.isArray(latest4)) return selectDesktop([latest4], platform);
     return;
   }
   for (let page = 1; page <= 5; page++) {
@@ -34168,10 +35976,10 @@ async function resolvePublic(platform) {
   }
 }
 __name(resolvePublic, "resolvePublic");
-async function assetLocation(id2) {
-  if (!id2 || !Number.isSafeInteger(id2) || id2 < 1) return;
+async function assetLocation(id3) {
+  if (!id3 || !Number.isSafeInteger(id3) || id3 < 1) return;
   const response = await fetch(
-    "https://api.github.com/repos/" + fork + "/releases/assets/" + id2,
+    "https://api.github.com/repos/" + fork + "/releases/assets/" + id3,
     {
       headers: {
         "User-Agent": "ArcForge-Console",
@@ -34190,14 +35998,14 @@ async function assetLocation(id2) {
 }
 __name(assetLocation, "assetLocation");
 var desktopPath = /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/;
-var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, staffAccount, identity: identity2 }) => {
+var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, staffAccount, identity: identity3 }) => {
   const match = desktopPath.exec(url.pathname);
   if (!match || request.method !== "GET") return null;
   const [, platform, action3] = match;
   let repo;
   let build2;
   if (platform === "chromium") {
-    if (!staffAccount || !dir || !identity2.uid || !(await dir.membershipsOf(identity2.uid)).some(
+    if (!staffAccount || !dir || !identity3.uid || !(await dir.membershipsOf(identity3.uid)).some(
       (a) => a.id === staffAccount
     ))
       return json({ error: "not found" }, 404);
@@ -34216,11 +36024,11 @@ var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, 
       { error: "The approved download is unavailable. Try again later." },
       503
     );
-  const path = action3 === "guide" ? "tag/" + build2.tag : `download/${build2.tag}/${build2.file}`;
+  const path2 = action3 === "guide" ? "tag/" + build2.tag : `download/${build2.tag}/${build2.file}`;
   return new Response(null, {
     status: 302,
     headers: {
-      Location: signed ?? `https://github.com/${repo}/releases/${path}`,
+      Location: signed ?? `https://github.com/${repo}/releases/${path2}`,
       "Cache-Control": "private, no-store",
       "Referrer-Policy": "no-referrer"
     }
@@ -34260,7 +36068,7 @@ async function box2(ctx, accountId, boxId) {
   return record3;
 }
 __name(box2, "box");
-async function viewer2(ctx, accountId, boxId) {
+async function viewer3(ctx, accountId, boxId) {
   const role = await authorize(ctx.dir, ctx.identity, accountId, "boxes.read");
   if (role === "owner" || role === "admin") return role;
   const users = await ctx.dir.boxUsers(accountId, boxId);
@@ -34268,7 +36076,7 @@ async function viewer2(ctx, accountId, boxId) {
     throw new HttpError(404, "not found");
   return role;
 }
-__name(viewer2, "viewer");
+__name(viewer3, "viewer");
 function parse2(text6) {
   if (!text6) return null;
   try {
@@ -34353,14 +36161,14 @@ async function ask2(ctx, db, record3, kind, point) {
       409
     );
   }
-  const id2 = crypto.randomUUID();
+  const id3 = crypto.randomUUID();
   const now = Date.now();
   await db.prepare(
     `INSERT INTO backup_requests
          (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
   ).bind(
-    id2,
+    id3,
     record3.account,
     record3.name,
     kind,
@@ -34376,7 +36184,7 @@ async function ask2(ctx, db, record3, kind, point) {
       `box.${kind}`,
       kind === "device-auto" ? record3.name : `${record3.name}/${point}`
     );
-  return json({ request: id2, state: "queued" }, 202);
+  return json({ request: id3, state: "queued" }, 202);
 }
 __name(ask2, "ask");
 async function action(request) {
@@ -34393,14 +36201,14 @@ async function action(request) {
 }
 __name(action, "action");
 var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
+  const path2 = ctx.url.pathname;
   const m = {
-    list: LIST4.exec(path),
-    check: CHECK.exec(path),
-    connect: CONNECT.exec(path),
-    decide: DECIDE.exec(path),
-    remove: REMOVE.exec(path),
-    allow: ALLOW.exec(path)
+    list: LIST4.exec(path2),
+    check: CHECK.exec(path2),
+    connect: CONNECT.exec(path2),
+    decide: DECIDE.exec(path2),
+    remove: REMOVE.exec(path2),
+    allow: ALLOW.exec(path2)
   };
   const hit = m.list ?? m.check ?? m.connect ?? m.decide ?? m.remove ?? m.allow;
   if (!hit) return null;
@@ -34412,12 +36220,12 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
     if (m.list) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
-      return await list2(db, record3, await viewer2(ctx, accountId, boxId));
+      return await list2(db, record3, await viewer3(ctx, accountId, boxId));
     }
     if (m.check) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      await viewer2(ctx, accountId, boxId);
+      await viewer3(ctx, accountId, boxId);
       return await ask2(ctx, db, record3, "devices", null);
     }
     if (m.connect) {
@@ -34430,18 +36238,18 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
-      const id2 = m.decide[3];
-      if (!REQUEST_ID2.test(id2)) throw new BadRequest4("invalid request id");
+      const id3 = m.decide[3];
+      if (!REQUEST_ID2.test(id3)) throw new BadRequest4("invalid request id");
       const verb = await action(request);
       const report3 = parse2((await lastRead(db, record3.name))?.report ?? null);
-      const asked = report3?.requests.find((r) => r.id === id2);
+      const asked = report3?.requests.find((r) => r.id === id3);
       if (!asked) throw new HttpError(404, "not found");
       const answer = await ask2(
         ctx,
         db,
         record3,
         verb === "approve" ? "device-approve" : "device-refuse",
-        id2
+        id3
       );
       if (verb === "approve" && answer.status === 202)
         await db.prepare(
@@ -34591,39 +36399,6 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ ok: true });
 }, "handleGrants");
 
-// worker/local-gateway-proof.ts
-function decodeProof(value, size2) {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
-  const bytes = Uint8Array.from(
-    atob(value.replaceAll("-", "+").replaceAll("_", "/")),
-    (char) => char.charCodeAt(0)
-  );
-  if (bytes.length !== size2 || btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
-    throw new Error("invalid encoding");
-  return bytes;
-}
-__name(decodeProof, "decodeProof");
-async function verifyLocalProof(key, signature, fields) {
-  try {
-    const publicKey = await crypto.subtle.importKey(
-      "raw",
-      decodeProof(key, 32),
-      "Ed25519",
-      false,
-      ["verify"]
-    );
-    return await crypto.subtle.verify(
-      "Ed25519",
-      publicKey,
-      decodeProof(signature, 64),
-      new TextEncoder().encode(JSON.stringify(fields))
-    );
-  } catch {
-    return false;
-  }
-}
-__name(verifyLocalProof, "verifyLocalProof");
-
 // worker/self-hosted.ts
 var ENROLLMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var SELF_HOSTED_REPORT = "/api/self-hosted/report";
@@ -34635,12 +36410,12 @@ function selfHostedPilot(env) {
     return;
   try {
     const value = JSON.parse(env.SELF_HOSTED_PILOT);
-    const { account: account2, id: id2, hostname, audience, email } = value;
-    if (typeof account2 !== "string" || !ACCOUNT_ID.test(account2) || typeof id2 !== "string" || !ENROLLMENT_ID.test(id2) || typeof hostname !== "string" || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/.test(hostname) || hostname !== env.SELF_HOSTED_PUBLIC_HOST || typeof audience !== "string" || !audience || typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email))
+    const { account: account2, id: id3, hostname, audience, email } = value;
+    if (typeof account2 !== "string" || !ACCOUNT_ID.test(account2) || typeof id3 !== "string" || !ENROLLMENT_ID.test(id3) || typeof hostname !== "string" || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/.test(hostname) || hostname !== env.SELF_HOSTED_PUBLIC_HOST || typeof audience !== "string" || !audience || typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email))
       return;
     return {
       account: account2,
-      id: id2,
+      id: id3,
       hostname,
       audience,
       email: email.toLowerCase(),
@@ -34716,11 +36491,11 @@ async function readReport(request) {
   return null;
 }
 __name(readReport, "readReport");
-async function reportSelfHosted(request, env, data, verify2 = verifyService) {
+async function reportSelfHosted(request, env, data, verify3 = verifyService) {
   const pilot = selfHostedPilot(env);
   if (!pilot || !data || request.method !== "POST") return denied();
   try {
-    await verify2(request, {
+    await verify3(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
       audience: pilot.reportAudience,
       clientId: pilot.reportClientId
@@ -34837,13 +36612,13 @@ function leasedSocket(upstream2, waitUntil, leaseMs = SOCKET_LEASE_MS) {
   return client;
 }
 __name(leasedSocket, "leasedSocket");
-async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = verifyAccess) {
+async function openSelfHostedBrowser(request, env, data, dir, ctx, verify3 = verifyAccess) {
   const began = Date.now();
   const pilot = selfHostedPilot(env);
   const url = new URL(request.url);
   if (!pilot || !data || !dir || url.hostname !== pilot.hostname || url.protocol !== "https:")
     return denied();
-  const access = await verify2(request, {
+  const access = await verify3(request, {
     teamDomain: env.ACCESS_TEAM_DOMAIN,
     audience: pilot.audience
   }).catch((error) => {
@@ -34907,19 +36682,19 @@ var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{
 var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = route2.exec(ctx.url.pathname);
   if (!match) return null;
-  const [, account2, id2, action3] = match;
-  const { data, dir, identity: identity2 } = ctx;
-  if (!data || !dir || !identity2.uid || !ACCOUNT_ID.test(account2) || id2 && !ENROLLMENT_ID.test(id2))
+  const [, account2, id3, action3] = match;
+  const { data, dir, identity: identity3 } = ctx;
+  if (!data || !dir || !identity3.uid || !ACCOUNT_ID.test(account2) || id3 && !ENROLLMENT_ID.test(id3))
     return json({ error: "not found" }, 404);
   const pilot = ctx.selfHosted?.account === account2 ? ctx.selfHosted : void 0;
-  const eligible = pilot && identity2.email.toLowerCase() === pilot.email;
+  const eligible = pilot && identity3.email.toLowerCase() === pilot.email;
   if (action3) {
-    if (!pilot || pilot.id !== id2) return json({ error: "not found" }, 404);
-    await authorize(dir, identity2, account2, "local-gateways.manage");
+    if (!pilot || pilot.id !== id3) return json({ error: "not found" }, 404);
+    await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     if (action3 === "open" && request.method === "GET") {
       const row = await pilotRow(db, pilot);
-      if (!eligible || row?.remote_owner !== identity2.uid || !remoteReadyFor(row))
+      if (!eligible || row?.remote_owner !== identity3.uid || !remoteReadyFor(row))
         return json({ error: "Remote access is unavailable." }, 409);
       return new Response(null, {
         status: 302,
@@ -34941,7 +36716,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
       const result = await changeRemote(
         db,
         pilot,
-        body8.enabled ? identity2.uid : null,
+        body8.enabled ? identity3.uid : null,
         body8.revision
       );
       if (result === "missing") return json({ error: "not found" }, 404);
@@ -34954,8 +36729,8 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     return json({ error: "method not allowed" }, 405);
   }
-  if (request.method === "GET" && !id2) {
-    const role = await authorize(dir, identity2, account2, "boxes.read");
+  if (request.method === "GET" && !id3) {
+    const role = await authorize(dir, identity3, account2, "boxes.read");
     const db = await data.forAccount(account2);
     const { results } = await db.prepare(
       "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
@@ -34976,15 +36751,15 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
             revision: row.remote_revision,
             readyForMs,
             canManage: role === "owner" && Boolean(eligible || row.remote_owner),
-            canOpen: readyForMs > 0 && eligible && role === "owner" && row.remote_owner === identity2.uid,
+            canOpen: readyForMs > 0 && eligible && role === "owner" && row.remote_owner === identity3.uid,
             enabled: !!row.remote_owner
           }
         } : gateway
       )
     );
   }
-  if (request.method === "POST" && !id2) {
-    await authorize(dir, identity2, account2, "local-gateways.manage");
+  if (request.method === "POST" && !id3) {
+    await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     const now = Date.now();
     const pairing = crypto.randomUUID();
@@ -34993,11 +36768,11 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(now).run();
     await db.prepare(
       "INSERT INTO local_gateway_pairings (id, account_id, owner_id, expires_at) VALUES (?, ?, ?, ?)"
-    ).bind(pairing, account2, identity2.uid, now + 5 * 6e4).run();
+    ).bind(pairing, account2, identity3.uid, now + 5 * 6e4).run();
     return json({ pairing, account: account2 }, 201);
   }
-  if (request.method === "PUT" && id2) {
-    await authorize(dir, identity2, account2, "local-gateways.manage");
+  if (request.method === "PUT" && id3) {
+    await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     let key;
     let name;
@@ -35010,7 +36785,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
       if (!await verifyLocalProof(key, proof.signature, [
         "arcforge-local-v1",
         account2,
-        id2,
+        id3,
         name
       ]))
         return json({ error: "Invalid pairing response." }, 400);
@@ -35024,7 +36799,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
        SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
        WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?
        ON CONFLICT DO NOTHING`
-    ).bind(name, key, now, id2, account2, identity2.uid, now).run();
+    ).bind(name, key, now, id3, account2, identity3.uid, now).run();
     if (!result.meta.changes)
       return json(
         {
@@ -35032,14 +36807,14 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
         },
         409
       );
-    return json({ id: id2, name, paired_at: now }, 201);
+    return json({ id: id3, name, paired_at: now }, 201);
   }
-  if (request.method === "DELETE" && id2) {
-    await authorize(dir, identity2, account2, "local-gateways.manage");
+  if (request.method === "DELETE" && id3) {
+    await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     const result = await db.prepare(
       "UPDATE local_gateways SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL"
-    ).bind(Date.now(), id2, account2).run();
+    ).bind(Date.now(), id3, account2).run();
     if (!result.meta.changes) return json({ error: "not found" }, 404);
     return json({ disconnected: true });
   }
@@ -35074,8 +36849,8 @@ async function challengeOf2(verifier) {
   );
 }
 __name(challengeOf2, "challengeOf");
-function issuerUrl(issuer, path) {
-  return `${issuer.replace(/\/+$/, "")}${path}`;
+function issuerUrl(issuer, path2) {
+  return `${issuer.replace(/\/+$/, "")}${path2}`;
 }
 __name(issuerUrl, "issuerUrl");
 async function start(ctx, key, now, opts) {
@@ -35253,8 +37028,8 @@ async function held(request, ctx, key, now) {
   return h.token;
 }
 __name(held, "held");
-async function account(ctx, token, method, path) {
-  const res = await fetch(issuerUrl(ctx.meAccount.issuer, `/account${path}`), {
+async function account(ctx, token, method, path2) {
+  const res = await fetch(issuerUrl(ctx.meAccount.issuer, `/account${path2}`), {
     method,
     headers: {
       authorization: `Bearer ${token}`,
@@ -35268,7 +37043,7 @@ async function account(ctx, token, method, path) {
 }
 __name(account, "account");
 async function overview(ctx, token) {
-  const [profile, creds, devices, linked] = await Promise.all([
+  const [profile2, creds, devices, linked] = await Promise.all([
     account(ctx, token, "GET", "").then((r) => r.json()),
     account(ctx, token, "GET", "/credentials").then(
       (r) => r.json()
@@ -35282,9 +37057,9 @@ async function overview(ctx, token) {
   ]);
   return {
     profile: {
-      email: profile.email ?? "",
-      firstName: profile.firstName ?? "",
-      lastName: profile.lastName ?? ""
+      email: profile2.email ?? "",
+      firstName: profile2.firstName ?? "",
+      lastName: profile2.lastName ?? ""
     },
     // Only id, type, label and date: never the credential data.
     methods: creds.flatMap(
@@ -35328,18 +37103,18 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
   const key = await cookieKey(ctx.meAccount.keySource);
   const now = Date.now();
-  const path = url.pathname.slice(BASE2.length);
-  if (request.method === "GET" && path === "/done")
+  const path2 = url.pathname.slice(BASE2.length);
+  if (request.method === "GET" && path2 === "/done")
     return done(request, ctx, key, now);
-  if (request.method === "GET" && path === "/end")
+  if (request.method === "GET" && path2 === "/end")
     return start(ctx, key, now, { silent: true, end: true });
   const page = url.searchParams.get("from") === "general" ? GENERAL : void 0;
-  if (request.method === "GET" && path === "/connect")
+  if (request.method === "GET" && path2 === "/connect")
     return start(ctx, key, now, {
       silent: url.searchParams.get("ask") !== "1",
       page
     });
-  if (request.method === "GET" && path === "/action") {
+  if (request.method === "GET" && path2 === "/action") {
     const p = url.searchParams;
     const add = p.get("add");
     const remove = p.get("remove");
@@ -35387,19 +37162,19 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   try {
     const token = await held(request, ctx, key, now);
-    if (request.method === "GET" && path === "")
+    if (request.method === "GET" && path2 === "")
       return json(await overview(ctx, token));
-    if (request.method === "POST" && path === "/sign-out") {
-      const { id: id2 } = await request.json().catch(() => ({}));
-      if (typeof id2 !== "string" || !ID.test(id2))
+    if (request.method === "POST" && path2 === "/sign-out") {
+      const { id: id3 } = await request.json().catch(() => ({}));
+      if (typeof id3 !== "string" || !ID.test(id3))
         throw new HttpError(400, "which device?");
       const { sessions } = await overview(ctx, token);
-      if (!sessions.some((s) => s.id === id2 && !s.current))
+      if (!sessions.some((s) => s.id === id3 && !s.current))
         return json({ error: "not found" }, 404);
-      await account(ctx, token, "DELETE", `/sessions/${id2}`);
+      await account(ctx, token, "DELETE", `/sessions/${id3}`);
       return json({ ok: true });
     }
-    if (request.method === "POST" && path === "/unlink") {
+    if (request.method === "POST" && path2 === "/unlink") {
       const { alias } = await request.json().catch(() => ({}));
       if (typeof alias !== "string" || !ALIAS.test(alias))
         throw new HttpError(400, "which provider?");
@@ -35428,15 +37203,15 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
 var action2 = "support.channels.status";
 var box3 = "cw42km";
 var uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-function requireScope(scope2) {
-  if (scope2.box !== box3 || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(scope2.account))
+function requireScope(scope4) {
+  if (scope4.box !== box3 || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(scope4.account))
     throw new Error("outside pilot");
 }
 __name(requireScope, "requireScope");
-function checked(id2) {
-  if (typeof id2 !== "string" || !uuid.test(id2) || id2 === "00000000-0000-0000-0000-000000000000")
+function checked(id3) {
+  if (typeof id3 !== "string" || !uuid.test(id3) || id3 === "00000000-0000-0000-0000-000000000000")
     throw new Error("missing identity");
-  return id2;
+  return id3;
 }
 __name(checked, "checked");
 async function changed(statement2) {
@@ -35445,65 +37220,65 @@ async function changed(statement2) {
 __name(changed, "changed");
 function diagnostics(db, auth, clock = Date.now) {
   return {
-    async open(scope2, until, previous2) {
-      requireScope(scope2);
-      const actor = checked(await auth.customer(scope2));
+    async open(scope4, until, previous2) {
+      requireScope(scope4);
+      const actor = checked(await auth.customer(scope4));
       const now = clock();
       if (!Number.isSafeInteger(until) || until <= now || until - now > 6048e5)
         throw new Error("invalid end");
-      const id2 = crypto.randomUUID();
+      const id3 = crypto.randomUUID();
       if (previous2 === null) {
         await changed(
           db.prepare(
             "INSERT INTO rpc_grants (account_id, box_id, id, action, approved_by, starts_ms, ends_ms) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
-          ).bind(scope2.account, box3, id2, action2, actor, now, until)
+          ).bind(scope4.account, box3, id3, action2, actor, now, until)
         );
       } else {
         await changed(
           db.prepare(
             "UPDATE rpc_grants SET id=?, approved_by=?, starts_ms=?, ends_ms=?, ended_ms=NULL WHERE account_id=? AND box_id=? AND action=? AND id=?"
           ).bind(
-            id2,
+            id3,
             actor,
             now,
             until,
-            scope2.account,
+            scope4.account,
             box3,
             action2,
             checked(previous2)
           )
         );
       }
-      return id2;
+      return id3;
     },
-    async end(scope2, grant2) {
-      requireScope(scope2);
-      await auth.customer(scope2).then(checked);
+    async end(scope4, grant2) {
+      requireScope(scope4);
+      await auth.customer(scope4).then(checked);
       const tombstone = crypto.randomUUID();
       await changed(
         db.prepare(
           "UPDATE rpc_grants SET id=?, ended_ms=? WHERE account_id=? AND box_id=? AND action=? AND id=? AND ended_ms IS NULL"
-        ).bind(tombstone, clock(), scope2.account, box3, action2, checked(grant2))
+        ).bind(tombstone, clock(), scope4.account, box3, action2, checked(grant2))
       );
       return tombstone;
     },
-    async issue(scope2, grant2, until) {
-      requireScope(scope2);
-      const staff = checked(await auth.support(scope2));
+    async issue(scope4, grant2, until) {
+      requireScope(scope4);
+      const staff = checked(await auth.support(scope4));
       const now = clock();
       if (!Number.isSafeInteger(until) || until <= now)
         throw new Error("invalid end");
       const expires = Math.min(now + 6e4, until);
-      const id2 = crypto.randomUUID();
+      const id3 = crypto.randomUUID();
       await changed(
         db.prepare(
           "INSERT INTO rpc_jobs (id,account_id,box_id,action,grant_id,staff_subject,issued_ms,expires_ms) SELECT ?,account_id,box_id,action,id,?,?,? FROM rpc_grants WHERE account_id=? AND box_id=? AND action=? AND id=? AND ended_ms IS NULL AND starts_ms<=? AND ends_ms=?"
         ).bind(
-          id2,
+          id3,
           staff,
           now,
           expires,
-          scope2.account,
+          scope4.account,
           box3,
           action2,
           checked(grant2),
@@ -35512,8 +37287,8 @@ function diagnostics(db, auth, clock = Date.now) {
         )
       );
       return {
-        id: id2,
-        account: scope2.account,
+        id: id3,
+        account: scope4.account,
         box: box3,
         action: action2,
         grant_id: grant2,
@@ -35547,7 +37322,7 @@ async function claim2(db, job, now = Date.now()) {
   return result.meta.changes === 1;
 }
 __name(claim2, "claim");
-async function current2(db, directory2, job, clock = Date.now) {
+async function current3(db, directory2, job, clock = Date.now) {
   requireScope(job);
   const owner2 = await directory2.owner(box3);
   if (owner2 !== job.account || await directory2.supportMember(checked(job.staff_subject)) !== true)
@@ -35583,7 +37358,7 @@ async function current2(db, directory2, job, clock = Date.now) {
     current_support_member: true
   };
 }
-__name(current2, "current");
+__name(current3, "current");
 async function record2(db, job, outcome, now = Date.now()) {
   requireScope(job);
   if (job.action !== action2 || !["claimed", "checked", "withheld"].includes(outcome))
@@ -35649,7 +37424,7 @@ async function supportTitle(body8, model) {
 __name(supportTitle, "supportTitle");
 
 // worker/chatwoot-recovery.ts
-async function provisionStatus(db, account2, id2) {
+async function provisionStatus(db, account2, id3) {
   const row = await db.prepare(
     `
     SELECT t.state, p.ticket_id AS queued, p.attempted_at, l.ticket_id AS linked,
@@ -35659,7 +37434,7 @@ async function provisionStatus(db, account2, id2) {
       LEFT JOIN support_chatwoot_links l ON l.ticket_id=t.id
      WHERE t.account_id=? AND t.id=? AND t.source='console'
   `
-  ).bind(account2, id2).first();
+  ).bind(account2, id3).first();
   if (!row) throw new HttpError(404, "not found");
   const status2 = row.linked ? row.destination_blocked ? "blocked" : "linked" : !row.queued ? "no_record" : row.attempted_at === null ? "queued" : "check_receipt";
   return { status: status2, state: row.state };
@@ -35735,21 +37510,21 @@ async function listChatwootRecovery(db, desk, now = Date.now()) {
   }));
 }
 __name(listChatwootRecovery, "listChatwootRecovery");
-async function retryChatwootSend(db, desk, kind, id2, attemptedAt, now = Date.now()) {
-  if (typeof id2 !== "string" || typeof attemptedAt !== "number" || !Number.isSafeInteger(attemptedAt) || attemptedAt <= 0)
+async function retryChatwootSend(db, desk, kind, id3, attemptedAt, now = Date.now()) {
+  if (typeof id3 !== "string" || typeof attemptedAt !== "number" || !Number.isSafeInteger(attemptedAt) || attemptedAt <= 0)
     throw new HttpError(400, "Select a send to review.");
-  if (kind === "message" && /^[1-9]\d{0,15}$/.test(id2) && Number.isSafeInteger(Number(id2)))
+  if (kind === "message" && /^[1-9]\d{0,15}$/.test(id3) && Number.isSafeInteger(Number(id3)))
     return processChatwootDelivery(
       db,
       desk.reader,
       desk,
       desk.platformInboxId,
       now,
-      { id: Number(id2), attemptedAt }
+      { id: Number(id3), attemptedAt }
     );
-  if (kind === "conversation" && /^s[0-9a-hjkmnp-tv-z]{9}$/.test(id2) && desk.provision)
+  if (kind === "conversation" && /^s[0-9a-hjkmnp-tv-z]{9}$/.test(id3) && desk.provision)
     return processChatwootProvision(db, desk.reader, desk.provision, now, {
-      id: id2,
+      id: id3,
       attemptedAt
     });
   throw new HttpError(400, "Select a send to review.");
@@ -35778,9 +37553,9 @@ async function accountBox(ctx, account2, value) {
 }
 __name(accountBox, "accountBox");
 var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  const claim3 = CLAIM.exec(path);
-  if (path === "/api/staff/tickets/chatwoot-recovery") {
+  const path2 = ctx.url.pathname;
+  const claim3 = CLAIM.exec(path2);
+  if (path2 === "/api/staff/tickets/chatwoot-recovery") {
     try {
       return await recoveryRoute(request, ctx);
     } catch (error) {
@@ -35789,7 +37564,7 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
       throw error;
     }
   }
-  if (claim3 || path === "/api/staff/tickets/issue-claim") {
+  if (claim3 || path2 === "/api/staff/tickets/issue-claim") {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     try {
@@ -35800,9 +37575,9 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
       throw error;
     }
   }
-  const staff = STAFF.exec(path);
+  const staff = STAFF.exec(path2);
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3]);
-  const m = ACCOUNT6.exec(path);
+  const m = ACCOUNT6.exec(path2);
   if (!m) return null;
   return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4]);
 }, "handleTickets");
@@ -35934,7 +37709,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   const db = await ctx.data.forAccount(account2);
   const blocked = /* @__PURE__ */ new Map();
   let groupPaths;
-  const hidden3 = /* @__PURE__ */ __name(async (box5) => {
+  const hidden4 = /* @__PURE__ */ __name(async (box5) => {
     if (!box5 || role === "owner") return false;
     if (uid2 && ctx.dir?.memberGroupPaths) {
       groupPaths ??= ctx.dir.memberGroupPaths(account2, uid2);
@@ -35944,19 +37719,19 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     blocked.set(box5, check);
     return check;
   }, "hidden");
-  const gone = /* @__PURE__ */ __name(async (t) => await hidden3(t.box) || await hidden3(t.originBox), "gone");
+  const gone = /* @__PURE__ */ __name(async (t) => await hidden4(t.box) || await hidden4(t.originBox), "gone");
   const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
   if (!ticketId) {
     if (request.method === "GET") {
       const creationKeys = await acceptsCreationKeys(db);
-      const cursor = ctx.url.searchParams.get("cursor");
+      const cursor2 = ctx.url.searchParams.get("cursor");
       let after;
-      if (cursor !== null) {
-        if (!/^[A-Za-z0-9+/=]{1,100}$/.test(cursor))
+      if (cursor2 !== null) {
+        if (!/^[A-Za-z0-9+/=]{1,100}$/.test(cursor2))
           return json({ error: "invalid" }, 400);
         let decoded;
         try {
-          decoded = atob(cursor);
+          decoded = atob(cursor2);
         } catch {
           return json({ error: "invalid" }, 400);
         }
@@ -35998,7 +37773,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       "send {title?, body, box?, requestId?}"
     );
     const box5 = await accountBox(ctx, account2, v2.box);
-    if (await hidden3(box5)) throw new HttpError(400, PICK_BOX);
+    if (await hidden4(box5)) throw new HttpError(400, PICK_BOX);
     const body8 = text(v2.body, BODY_MAX, "the details");
     const supplied = "title" in v2 ? text(v2.title, TITLE_MAX, "a title") : null;
     let attempt;
@@ -36051,7 +37826,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
-  const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden3(box5), "maySeeBox");
+  const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden4(box5), "maySeeBox");
   if (sessionMessageId)
     return openTicketSession(
       request,
@@ -36117,7 +37892,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     if (role === "member" || "state" in v || "expectedUpdated" in v)
       throw new HttpError(403, "forbidden");
     const box5 = await accountBox(ctx, account2, v.box);
-    if (await hidden3(box5)) throw new HttpError(400, PICK_BOX);
+    if (await hidden4(box5)) throw new HttpError(400, PICK_BOX);
     await setBox(db, ticket.id, box5);
     await audit(ctx, account2, "support.box", `${ticket.id}/${box5 ?? "-"}`);
     return json({ ok: true });
@@ -36210,9 +37985,9 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
   return json({ ok: true });
 }
 __name(staffRoute, "staffRoute");
-async function checkChatRequest(db, ctx, id2, previousEnd) {
+async function checkChatRequest(db, ctx, id3, previousEnd) {
   const desk = ctx.chatwootClaims?.();
-  if (!desk?.provision || typeof id2 !== "number" || !Number.isSafeInteger(id2) || id2 < 1)
+  if (!desk?.provision || typeof id3 !== "number" || !Number.isSafeInteger(id3) || id3 < 1)
     return false;
   const readRequest = /* @__PURE__ */ __name(() => db.prepare(
     `SELECT m.ticket_id,m.chatwoot_message_id,m.body,m.at,m.author_uid
@@ -36221,14 +37996,14 @@ async function checkChatRequest(db, ctx, id2, previousEnd) {
  AND t.account_id='cw42km' AND t.box_id='cw42km' AND t.source='console' AND t.origin_box IS NULL
  AND t.state<>'closed' AND t.opened_by=?
  AND NOT EXISTS (SELECT 1 FROM support_messages n WHERE n.ticket_id=m.ticket_id AND (n.at,n.id)>(m.at,m.id))`
-  ).bind(id2, ctx.identity.uid).first(), "readRequest");
+  ).bind(id3, ctx.identity.uid).first(), "readRequest");
   const row = await readRequest();
   if (!row || row.author_uid !== `chatwoot:${desk.accountId}:${desk.provision.inboxId}` || row.at <= previousEnd)
     return false;
   const match = invitation.exec(row.body);
   if (!match || row.at > Date.now() || row.at + 9e5 <= Date.now())
     return false;
-  const ref = {
+  const ref2 = {
     accountId: desk.accountId,
     inboxId: desk.provision.inboxId,
     conversationId: Number(match[2])
@@ -36236,11 +38011,11 @@ async function checkChatRequest(db, ctx, id2, previousEnd) {
   const readLink = /* @__PURE__ */ __name(() => ctx.data?.system().prepare(
     `SELECT contact_id FROM support_chatwoot_links
   WHERE ticket_id=? AND account_id=? AND inbox_id=? AND conversation_id=? AND destination_blocked=0`
-  ).bind(row.ticket_id, ref.accountId, ref.inboxId, ref.conversationId).first(), "readLink");
+  ).bind(row.ticket_id, ref2.accountId, ref2.inboxId, ref2.conversationId).first(), "readLink");
   const link = await readLink();
   if (!link) return false;
   const page = await readLinkedChatwootConversation(desk.reader, {
-    ...ref,
+    ...ref2,
     contactId: link.contact_id,
     expectedIdentifier: await platformContactIdentifier(
       "cw42km",
@@ -36264,8 +38039,8 @@ var reasons = /* @__PURE__ */ new Set([
   "setup_failed"
 ]);
 var box4 = "cw42km";
-var scope = { account: box4, box: box4 };
-var hidden = /* @__PURE__ */ __name(() => json({ error: "not found" }, 404), "hidden");
+var scope3 = { account: box4, box: box4 };
+var hidden3 = /* @__PURE__ */ __name(() => json({ error: "not found" }, 404), "hidden");
 var refused = /* @__PURE__ */ __name(() => json({ error: "Check unavailable. Refresh and try again." }, 409), "refused");
 function directory(claws, dir, staff) {
   return {
@@ -36273,9 +38048,9 @@ function directory(claws, dir, staff) {
       const rows2 = parseClaws(await claws.get("claws")).filter(
         (c) => c.name === box4
       );
-      if (rows2.length !== 1 || rows2[0].account !== scope.account)
+      if (rows2.length !== 1 || rows2[0].account !== scope3.account)
         throw new HttpError(404, "not found");
-      return scope.account;
+      return scope3.account;
     },
     // Staff admins are owners of the Staff account, never customer admins.
     async supportMember(uid2) {
@@ -36303,17 +38078,17 @@ var handleReef = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleReef");
 async function reefRequest(request, ctx, staffDb) {
   const staff = ctx.url.pathname === "/api/staff/reef-diagnostics";
-  if (staff !== !!staffDb) return hidden();
+  if (staff !== !!staffDb) return hidden3();
   if (!ctx.reefDiagnostics || !ctx.data || !ctx.dir || !ctx.identity.uid || ctx.url.search)
-    return hidden();
+    return hidden3();
   const uid2 = ctx.identity.uid;
   const live = directory(ctx.claws, ctx.dir, ctx.staffAccount);
   await live.owner();
   if (staff) {
-    if (!await live.supportMember(uid2)) return hidden();
+    if (!await live.supportMember(uid2)) return hidden3();
   } else
     await authorizeBox(ctx.dir, ctx.identity, box4, box4, "boxes.support.manage");
-  const db = staffDb ? staffDb() : await ctx.data.forAccount(scope.account);
+  const db = staffDb ? staffDb() : await ctx.data.forAccount(scope3.account);
   const row = await grant(db);
   const until = row && row.ended_ms === null && row.ends_ms > Date.now() ? row.ends_ms : null;
   if (request.method === "GET") {
@@ -36339,7 +38114,7 @@ async function reefRequest(request, ctx, staffDb) {
     });
   }
   if (staff ? request.method !== "POST" : !["PUT", "DELETE"].includes(request.method))
-    return hidden();
+    return hidden3();
   const body8 = await request.json().catch(() => null);
   const chat = !staff && request.method === "PUT" && exact(body8, ["version", "chatMessage"]);
   if (!chat && !exact(body8, ["version"]) || body8.version !== (row?.id ?? null))
@@ -36351,7 +38126,7 @@ async function reefRequest(request, ctx, staffDb) {
   try {
     if (staff) {
       if (!row || !until) return refused();
-      await api.issue(scope, row.id, until);
+      await api.issue(scope3, row.id, until);
     } else if (request.method === "PUT") {
       if (chat && (until || !await checkChatRequest(
         db,
@@ -36360,10 +38135,10 @@ async function reefRequest(request, ctx, staffDb) {
         row?.ended_ms ?? row?.ends_ms ?? 0
       )))
         return refused();
-      await api.open(scope, Date.now() + 15 * 60 * 1e3, row?.id ?? null);
+      await api.open(scope3, Date.now() + 15 * 60 * 1e3, row?.id ?? null);
     } else {
       if (!row) return refused();
-      await api.end(scope, row.id);
+      await api.end(scope3, row.id);
     }
   } catch {
     return refused();
@@ -36380,7 +38155,7 @@ async function reefRequest(request, ctx, staffDb) {
 __name(reefRequest, "reefRequest");
 async function runnerReef(request, db, claws, dir, staff) {
   if (!dir || !staff || new URL(request.url).search || request.method !== "POST")
-    return hidden();
+    return hidden3();
   const live = directory(claws, dir, staff);
   const input2 = await request.json().catch(() => null);
   try {
@@ -36414,7 +38189,7 @@ async function runnerReef(request, db, claws, dir, staff) {
       await record2(db, job, input2.value);
       return json({ ok: true });
     }
-    const access = await current2(db, live, job);
+    const access = await current3(db, live, job);
     if (input2.op === "current") return json(access);
     if (input2.op !== "finish" || !exact(input2.value, ["state", "checkedAt"]))
       return refused();
@@ -36449,8 +38224,8 @@ __name(runnerReef, "runnerReef");
 var FRESH_PREFIX = "/api/high/";
 var FRESH_SECONDS2 = 10 * 60;
 var SKEW_SECONDS2 = 60;
-function freshSignIn(identity2, now = Date.now()) {
-  const t = identity2.authTime;
+function freshSignIn(identity3, now = Date.now()) {
+  const t = identity3.authTime;
   if (!t) return false;
   const age = now / 1e3 - t;
   return age >= -SKEW_SECONDS2 && age <= FRESH_SECONDS2;
@@ -36469,16 +38244,16 @@ async function boxRecord(ctx, box5) {
   return record3;
 }
 __name(boxRecord, "boxRecord");
-async function latest(db, box5) {
+async function latest2(db, box5) {
   return db.prepare(
     `SELECT state, stage, requested_at FROM box_removals
         WHERE box_id = ? ORDER BY requested_at DESC LIMIT 1`
   ).bind(box5).first();
 }
-__name(latest, "latest");
+__name(latest2, "latest");
 var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  if (path === READY2) {
+  const path2 = ctx.url.pathname;
+  if (path2 === READY2) {
     if (request.method !== "GET") return json({ error: "not found" }, 404);
     const to2 = ctx.url.searchParams.get("to") ?? "";
     const back2 = BACK2.test(to2) && !to2.startsWith("//") ? to2 : "/";
@@ -36489,8 +38264,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
     });
   }
   if (!ctx.removalsOpen) return null;
-  const read2 = STATE.exec(path);
-  const ask3 = ASK2.exec(path);
+  const read2 = STATE.exec(path2);
+  const ask3 = ASK2.exec(path2);
   if (!read2 && !ask3) return null;
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const data = ctx.data;
@@ -36506,7 +38281,7 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       "boxes.read"
     );
     const db2 = await data.forAccount(record4.account);
-    return json({ removal: await latest(db2, record4.name) });
+    return json({ removal: await latest2(db2, record4.name) });
   }
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
@@ -36553,7 +38328,7 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
     );
   if (ctx.archiveBoxes?.has(record3.name) && await archiveConflict(db, record3.name))
     return json({ error: "Unarchive this agent before deleting it." }, 409);
-  const open3 = await latest(db, record3.name);
+  const open3 = await latest2(db, record3.name);
   if (open3)
     return json(
       {
@@ -36563,13 +38338,13 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       409
     );
   const now = Date.now();
-  const id2 = crypto.randomUUID();
+  const id3 = crypto.randomUUID();
   try {
     await db.prepare(
       `INSERT INTO box_removals
           (id, account_id, box_id, order_id, requested_by, requested_at, updated_at)
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
-    ).bind(id2, record3.account, record3.name, order.id, ctx.identity.uid, now).run();
+    ).bind(id3, record3.account, record3.name, order.id, ctx.identity.uid, now).run();
   } catch (e) {
     if (String(e).includes("box lifecycle conflict"))
       return json({ error: "Unarchive this agent before deleting it." }, 409);
@@ -36584,7 +38359,7 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
     kind: "box.destroy",
     account_id: record3.account,
     box_id: record3.name,
-    request_id: id2
+    request_id: id3
   });
   return json(
     {
@@ -36623,7 +38398,7 @@ async function boxRecord2(ctx, box5) {
   return record3;
 }
 __name(boxRecord2, "boxRecord");
-async function current3(db, box5, account2) {
+async function current4(db, box5, account2) {
   const order = await db.prepare(
     `SELECT o.id, o.sku FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
         WHERE r.box_id = ?1 AND r.state = 'built' AND o.account_id = ?2
@@ -36636,14 +38411,14 @@ async function current3(db, box5, account2) {
   ).bind(box5).first();
   return { order: order.id, sku: grown?.to_sku ?? order.sku };
 }
-__name(current3, "current");
-async function latest2(db, box5) {
+__name(current4, "current");
+async function latest3(db, box5) {
   return db.prepare(
     `SELECT to_sku, state, stage, requested_at FROM box_resizes
         WHERE box_id = ? ORDER BY requested_at DESC LIMIT 1`
   ).bind(box5).first();
 }
-__name(latest2, "latest");
+__name(latest3, "latest");
 var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH7.exec(ctx.url.pathname);
   if (!m) return null;
@@ -36661,7 +38436,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
       "boxes.read"
     );
     const db2 = await ctx.data.forAccount(account2);
-    const now2 = await current3(db2, record3.name, account2);
+    const now2 = await current4(db2, record3.name, account2);
     return json({
       sku: now2?.sku ?? null,
       sizes: now2 ? sizes.filter((s) => s.grows_from.includes(now2.sku)).map(({ sku, label, price_aud_month }) => ({
@@ -36669,7 +38444,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
         label,
         price_aud_month
       })) : [],
-      resize: await latest2(db2, record3.name)
+      resize: await latest3(db2, record3.name)
     });
   }
   if (request.method !== "POST")
@@ -36689,7 +38464,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     value = null;
   }
   const one = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value : {};
-  const now = await current3(db, record3.name, account2);
+  const now = await current4(db, record3.name, account2);
   if (!now)
     return json(
       {
@@ -36706,21 +38481,21 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   if (removal) return json({ error: "This box is being deleted." }, 409);
   if (ctx.archiveBoxes?.has(record3.name) && await archiveConflict(db, record3.name))
     return json({ error: "Unarchive this agent before resizing it." }, 409);
-  const open3 = await latest2(db, record3.name);
+  const open3 = await latest3(db, record3.name);
   if (open3 && open3.state !== "resized")
     return json(
       { error: "This box is already being resized.", resize: open3 },
       409
     );
   const at2 = Date.now();
-  const id2 = crypto.randomUUID();
+  const id3 = crypto.randomUUID();
   try {
     await db.prepare(
       `INSERT INTO box_resizes
           (id, account_id, box_id, order_id, from_sku, to_sku, requested_by, requested_at, updated_at)
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`
     ).bind(
-      id2,
+      id3,
       account2,
       record3.name,
       now.order,
@@ -36743,7 +38518,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     kind: "box.resize",
     account_id: account2,
     box_id: record3.name,
-    request_id: id2
+    request_id: id3
   });
   return json(
     {
@@ -36774,11 +38549,11 @@ function amount2(v) {
 __name(amount2, "amount");
 async function usagePage(accountId, now, range2, computers, db) {
   const days = /* @__PURE__ */ new Map();
-  for (const day of computers.days)
-    days.set(day.date, {
-      date: day.date,
-      computersMinor: day.computerCents,
-      pending: day.pending,
+  for (const day2 of computers.days)
+    days.set(day2.date, {
+      date: day2.date,
+      computersMinor: day2.computerCents,
+      pending: day2.pending,
       tokensMinor: null,
       backupsMinor: null,
       tokenUnits: null,
@@ -36817,9 +38592,9 @@ __name(usagePage, "usagePage");
 async function computerDays(db, account2, range2, now) {
   const end = new Date(now).toISOString().slice(0, 10);
   const start2 = range2 === "all" ? "0001-01-01" : new Date(now - (Number(range2) - 1) * 864e5).toISOString().slice(0, 10);
-  const day = "substr(transaction_id, length(transaction_id) - 9, 10)";
+  const day2 = "substr(transaction_id, length(transaction_id) - 9, 10)";
   const rows2 = await db.prepare(
-    "SELECT " + day + " AS day, SUM(cents) AS cents, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM credit_usage WHERE account_id = ? AND kind = ? AND " + day + " BETWEEN ? AND ? GROUP BY " + day + " ORDER BY " + day + " DESC LIMIT 366"
+    "SELECT " + day2 + " AS day, SUM(cents) AS cents, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM credit_usage WHERE account_id = ? AND kind = ? AND " + day2 + " BETWEEN ? AND ? GROUP BY " + day2 + " ORDER BY " + day2 + " DESC LIMIT 366"
   ).bind(account2, "claw_day", start2, end).all();
   const entries = rows2.results.slice(0, 365).map((r) => ({
     date: r.day,
@@ -36857,10 +38632,10 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
   const before = ctx.url.searchParams.get("before");
   let now = Date.now();
   if (before !== null) {
-    const cursor = Date.parse(before);
-    if (range2 !== "all" || !/^\d{4}-\d{2}-\d{2}$/.test(before) || !Number.isFinite(cursor) || cursor > now || new Date(cursor).toISOString().slice(0, 10) !== before)
+    const cursor2 = Date.parse(before);
+    if (range2 !== "all" || !/^\d{4}-\d{2}-\d{2}$/.test(before) || !Number.isFinite(cursor2) || cursor2 > now || new Date(cursor2).toISOString().slice(0, 10) !== before)
       return json({ error: "Invalid cursor" }, 400);
-    now = cursor - 1;
+    now = cursor2 - 1;
   }
   const account2 = await ctx.data.forAccount(m[1]);
   const page = await computerDays(account2, m[1], range2, now);
@@ -36879,11 +38654,11 @@ var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var UID5 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  if (path === "/api/staff/reef-diagnostics")
+  const path2 = ctx.url.pathname;
+  if (path2 === "/api/staff/reef-diagnostics")
     return reefRequest(request, ctx, () => ctx.data.system());
-  const card = CARD.exec(path);
-  if (path !== SEARCH && !card) return null;
+  const card = CARD.exec(path2);
+  if (path2 !== SEARCH && !card) return null;
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
   const dir = ctx.dir;
   if (request.method !== "GET")
@@ -36892,22 +38667,22 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     const q = (ctx.url.searchParams.get("q") ?? "").trim();
     if (q.length < 2 || q.length > 254)
       throw new HttpError(400, "Give 2 to 254 letters to look for");
-    const id2 = q.toLowerCase();
+    const id3 = q.toLowerCase();
     const found = /* @__PURE__ */ new Map();
     let complete2 = true;
-    if (ACCOUNT_ID8.test(id2) || BOX_ID4.test(id2)) {
+    if (ACCOUNT_ID8.test(id3) || BOX_ID4.test(id3)) {
       const box5 = parseClaws(await ctx.claws.get("claws")).find(
-        (r) => r.name === id2 && r.account
+        (r) => r.name === id3 && r.account
       );
-      for (const accountId2 of [id2, box5?.account]) {
+      for (const accountId2 of [id3, box5?.account]) {
         if (!accountId2 || found.has(accountId2)) continue;
         const account3 = await dir.account(accountId2);
         if (account3) found.set(account3.id, account3);
       }
-    } else if (UID5.test(id2)) {
-      for (const a of await dir.membershipsOf(id2)) found.set(a.id, a);
+    } else if (UID5.test(id3)) {
+      for (const a of await dir.membershipsOf(id3)) found.set(a.id, a);
     } else if (EMAIL3.test(q)) {
-      const result = await dir.accountsWithEmail(id2);
+      const result = await dir.accountsWithEmail(id3);
       for (const a of result.accounts) found.set(a.id, a);
       complete2 = result.complete;
     } else {
@@ -36973,42 +38748,42 @@ async function body4(request) {
 }
 __name(body4, "body");
 var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  const match = Object.entries(PATHS).map(([name2, re]) => [name2, path.match(re)]).find(([, m2]) => m2);
+  const path2 = ctx.url.pathname;
+  const match = Object.entries(PATHS).map(([name2, re]) => [name2, path2.match(re)]).find(([, m2]) => m2);
   if (!match) return null;
   const [name, m] = match;
   const key = `${request.method} ${name}`;
   const staff = /* @__PURE__ */ __name((action3) => authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, action3), "staff");
-  const customer = /* @__PURE__ */ __name((id2) => {
-    if (id2 === ctx.staffAccount)
+  const customer = /* @__PURE__ */ __name((id3) => {
+    if (id3 === ctx.staffAccount)
       throw new ConflictError("Change the Arc Forge team on its own page");
-    return id2;
+    return id3;
   }, "customer");
   switch (key) {
     case "POST invites": {
       await staff("staff.invite");
-      const id2 = customer(m[1]);
+      const id3 = customer(m[1]);
       const email = String((await body4(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL4.test(email)) throw new HttpError(400, "enter a valid email");
-      await ctx.dir.invite(id2, email);
-      await audit(ctx, id2, "staff.member.invite", email);
+      await ctx.dir.invite(id3, email);
+      await audit(ctx, id3, "staff.member.invite", email);
       return json({ ok: true }, 202);
     }
     case "POST resend": {
       await staff("staff.invite");
-      const id2 = customer(m[1]);
-      await ctx.dir.resendInvite(id2, m[2]);
-      await audit(ctx, id2, "staff.member.invite.resend", m[2]);
+      const id3 = customer(m[1]);
+      await ctx.dir.resendInvite(id3, m[2]);
+      await audit(ctx, id3, "staff.member.invite.resend", m[2]);
       return json({ ok: true }, 202);
     }
     case "PUT role": {
       await staff("staff.roles");
-      const id2 = customer(m[1]);
+      const id3 = customer(m[1]);
       const role = (await body4(request)).role;
       if (!ROLES.includes(role))
         throw new HttpError(400, "unknown role");
-      await ctx.dir.setRole(id2, m[2], role);
-      await audit(ctx, id2, "staff.role.set", `${m[2]} ${role}`);
+      await ctx.dir.setRole(id3, m[2], role);
+      await audit(ctx, id3, "staff.role.set", `${m[2]} ${role}`);
       return json({ ok: true });
     }
     case "GET support": {
@@ -37140,11 +38915,11 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     at: new Date(now).toISOString()
   };
   await ctx.dir.setSupportGrant(record3.account, record3.name, grant2);
-  const id2 = crypto.randomUUID();
+  const id3 = crypto.randomUUID();
   await db.batch([
     db.prepare(
       "INSERT INTO backup_requests (id, account_id, box_id, kind, state, requested_by, requested_at, updated_at) VALUES (?, ?, ?, 'support', 'queued', ?, ?, ?)"
-    ).bind(id2, record3.account, record3.name, ctx.identity.uid, now, now),
+    ).bind(id3, record3.account, record3.name, ctx.identity.uid, now, now),
     db.prepare(
       "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
     ).bind(
@@ -37156,7 +38931,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     )
   ]);
   return json(
-    { grant: grant2, request: id2, state: "queued", host_status: "unverified" },
+    { grant: grant2, request: id3, state: "queued", host_status: "unverified" },
     202
   );
 }, "handleSupport");
@@ -37293,7 +39068,7 @@ function encodeGrant(g) {
   return value;
 }
 __name(encodeGrant, "encodeGrant");
-function decodeGrant(value, scope2, now = Date.now()) {
+function decodeGrant(value, scope4, now = Date.now()) {
   if (typeof value !== "string" || value.length > VALUE_MAX)
     throw new GrantError("invalid stored grant");
   const parts = value.split("|");
@@ -37303,14 +39078,14 @@ function decodeGrant(value, scope2, now = Date.now()) {
   const reason2 = parts.slice(6).join("|");
   if (!STORED_SOURCES.includes(source))
     throw new GrantError("invalid stored grant");
-  const stored = scope2.kind === "box" ? BOX_LEVELS : ACCOUNT_LEVELS;
+  const stored = scope4.kind === "box" ? BOX_LEVELS : ACCOUNT_LEVELS;
   if (!stored.includes(level3))
     throw new GrantError("invalid stored grant");
   const lvl = level3;
   const grant2 = {
     lane: LEVELS3[lvl].lane,
     level: lvl,
-    scope: scope2,
+    scope: scope4,
     source,
     role: LEVELS3[lvl].lane === "deep" ? "support-deep" : "support",
     holders: [],
@@ -37327,15 +39102,15 @@ __name(decodeGrant, "decodeGrant");
 var BOX_PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support\/access$/;
 var ACCOUNT_PATH = /^\/api\/accounts\/([a-z0-9]{6})\/support\/access$/;
 var SWITCH_PATH = /^\/api\/accounts\/([a-z0-9]{6})\/support\/access\/boxes$/;
-async function read(ctx, scope2) {
-  const box5 = scope2.kind === "box" ? scope2.box : null;
-  const lines = await ctx.dir.supportGrants(scope2.account, box5);
+async function read(ctx, scope4) {
+  const box5 = scope4.kind === "box" ? scope4.box : null;
+  const lines = await ctx.dir.supportGrants(scope4.account, box5);
   const now = Date.now();
   const grants = [];
   let invalid2 = 0;
   for (const line of lines) {
     try {
-      grants.push(decodeGrant(line, scope2, now));
+      grants.push(decodeGrant(line, scope4, now));
     } catch {
       invalid2++;
     }
@@ -37343,20 +39118,20 @@ async function read(ctx, scope2) {
   return { grants, invalid: invalid2 };
 }
 __name(read, "read");
-async function write(ctx, scope2, grants) {
-  const box5 = scope2.kind === "box" ? scope2.box : null;
+async function write(ctx, scope4, grants) {
+  const box5 = scope4.kind === "box" ? scope4.box : null;
   const now = Date.now();
   await ctx.dir.setSupportGrants(
-    scope2.account,
+    scope4.account,
     box5,
     grants.filter((g) => isOpen(g, now)).map(encodeGrant)
   );
 }
 __name(write, "write");
-async function change2(ctx, scope2, edit, holds) {
+async function change2(ctx, scope4, edit, holds) {
   for (let i = 0; i < 3; i++) {
-    await write(ctx, scope2, edit((await read(ctx, scope2)).grants));
-    if (holds((await read(ctx, scope2)).grants)) return;
+    await write(ctx, scope4, edit((await read(ctx, scope4)).grants));
+    if (holds((await read(ctx, scope4)).grants)) return;
   }
   throw new ConflictError(
     "another change was saved at the same time; try again"
@@ -37399,7 +39174,7 @@ function reason(value) {
   return r;
 }
 __name(reason, "reason");
-function build(scope2, lvl, until, why, uid2, now) {
+function build(scope4, lvl, until, why, uid2, now) {
   let end = null;
   if (until !== null) {
     const t = typeof until === "string" ? Date.parse(until) : NaN;
@@ -37410,7 +39185,7 @@ function build(scope2, lvl, until, why, uid2, now) {
   const g = {
     lane: LEVELS3[lvl].lane,
     level: lvl,
-    scope: scope2,
+    scope: scope4,
     source: end === null ? "standing" : "customer",
     role: "support",
     holders: [],
@@ -37431,10 +39206,10 @@ function build(scope2, lvl, until, why, uid2, now) {
   return g;
 }
 __name(build, "build");
-async function scoped(request, ctx, scope2, allowedLevels) {
-  const target = scope2.kind === "box" ? scope2.box : "account";
+async function scoped(request, ctx, scope4, allowedLevels) {
+  const target = scope4.kind === "box" ? scope4.box : "account";
   if (request.method === "GET") {
-    const { grants, invalid: invalid2 } = await read(ctx, scope2);
+    const { grants, invalid: invalid2 } = await read(ctx, scope4);
     const now = Date.now();
     return json({
       grants: grants.filter((g) => isOpen(g, now)).map(view3),
@@ -37449,25 +39224,25 @@ async function scoped(request, ctx, scope2, allowedLevels) {
     if (Object.keys(v).some((k) => !["level", "until", "reason"].includes(k)))
       throw new HttpError(400, "send {level, until, reason}");
     const lvl = level2(v.level, allowedLevels);
-    const g = build(scope2, lvl, v.until, reason(v.reason), uid2, Date.now());
+    const g = build(scope4, lvl, v.until, reason(v.reason), uid2, Date.now());
     await change2(
       ctx,
-      scope2,
+      scope4,
       (grants) => [...grants.filter((x) => x.level !== lvl), g],
       (grants) => grants.some((x) => x.level === lvl && x.at === g.at)
     );
-    await audit(ctx, scope2.account, "support.access.grant", `${target}/${lvl}`);
+    await audit(ctx, scope4.account, "support.access.grant", `${target}/${lvl}`);
     return json({ grant: view3(g) });
   }
   if (request.method === "DELETE") {
     const lvl = level2(ctx.url.searchParams.get("level"), allowedLevels);
     await change2(
       ctx,
-      scope2,
+      scope4,
       (grants) => grants.filter((x) => x.level !== lvl),
       (grants) => !grants.some((x) => x.level === lvl)
     );
-    await audit(ctx, scope2.account, "support.access.end", `${target}/${lvl}`);
+    await audit(ctx, scope4.account, "support.access.end", `${target}/${lvl}`);
     return json({ ended: lvl });
   }
   return json({ error: "method not allowed" }, 405);
@@ -37487,11 +39262,11 @@ async function bigSwitch(request, ctx, account2) {
   const lvl = v.on ? level2(v.level, BOX_LEVELS) : null;
   const why = v.on ? reason(v.reason) : "";
   for (const box5 of boxes) {
-    const scope2 = { kind: "box", account: account2, box: box5 };
-    const g = lvl ? build(scope2, lvl, null, why, uid2, now) : null;
+    const scope4 = { kind: "box", account: account2, box: box5 };
+    const g = lvl ? build(scope4, lvl, null, why, uid2, now) : null;
     await change2(
       ctx,
-      scope2,
+      scope4,
       (grants) => {
         const kept = grants.filter((x) => x.source !== "standing");
         return g ? [...kept.filter((x) => x.level !== g.level), g] : kept;
@@ -37509,10 +39284,10 @@ async function bigSwitch(request, ctx, account2) {
 }
 __name(bigSwitch, "bigSwitch");
 var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  const b2 = BOX_PATH.exec(path);
-  const a = ACCOUNT_PATH.exec(path);
-  const s = SWITCH_PATH.exec(path);
+  const path2 = ctx.url.pathname;
+  const b2 = BOX_PATH.exec(path2);
+  const a = ACCOUNT_PATH.exec(path2);
+  const s = SWITCH_PATH.exec(path2);
   if (!b2 && !a && !s) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
   if (b2) {
@@ -37540,241 +39315,6 @@ var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   if (s) return bigSwitch(request, ctx, account2);
   return scoped(request, ctx, { kind: "account", account: account2 }, ACCOUNT_LEVELS);
 }, "handleSupportAccess");
-
-// worker/pg/member-grants.ts
-var changingRole = "role-change-pending";
-async function append(db, account2, member, identity2, target, inv, revision, serialized) {
-  const next = crypto.randomUUID();
-  const saved = await db.prepare(
-    `INSERT INTO member_grants
-        (account_id,member_id,revision,previous_revision,membership_id,actor_id,organisation_role,assignment,changed_at)
-        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,member_id,previous_revision) DO NOTHING
-        RETURNING revision`
-  ).bind(
-    account2,
-    member,
-    next,
-    revision,
-    inv.membershipId,
-    identity2.uid,
-    target,
-    serialized,
-    Date.now()
-  ).first();
-  if (!saved)
-    throw new ConflictError("Reload the current access before saving.");
-  return next;
-}
-__name(append, "append");
-async function current4(db, account2, member) {
-  return db.prepare(
-    `SELECT revision, organisation_role, membership_id, assignment, changed_at
-    FROM member_grants g WHERE account_id = ? AND member_id = ?
-    AND NOT EXISTS (SELECT 1 FROM member_grants next
-      WHERE next.account_id = g.account_id AND next.member_id = g.member_id
-      AND next.previous_revision = g.revision)`
-  ).bind(account2, member).first();
-}
-__name(current4, "current");
-function effective(row, inventory) {
-  if (!row?.assignment || row.assignment === changingRole || row.membership_id !== inventory.membershipId || row.organisation_role !== inventory.organisationRole)
-    return { mode: "restricted", byComputer: {} };
-  return JSON.parse(row.assignment);
-}
-__name(effective, "effective");
-function validate(value, allowed2, computers) {
-  const invalid2 = /* @__PURE__ */ __name(() => {
-    throw new HttpError(400, "invalid computer assignment");
-  }, "invalid");
-  const level3 = /* @__PURE__ */ __name((v) => typeof v === "string" && ["guest", "viewer", "operator", "admin"].includes(v) && allowed2.includes(v), "level");
-  if (!value || typeof value !== "object" || Object.keys(value).length !== 2)
-    return invalid2();
-  const a = value;
-  if (a.mode === "all" && level3(a.defaultLevel))
-    return { mode: "all", defaultLevel: a.defaultLevel };
-  if (a.mode !== "restricted" || !a.byComputer || typeof a.byComputer !== "object" || Array.isArray(a.byComputer))
-    return invalid2();
-  const byComputer = /* @__PURE__ */ Object.create(null);
-  for (const [id2, v] of Object.entries(a.byComputer)) {
-    if (!computers.has(id2)) return invalid2();
-    if (v === "none") continue;
-    if (!level3(v)) return invalid2();
-    byComputer[id2] = v;
-  }
-  return { mode: "restricted", byComputer };
-}
-__name(validate, "validate");
-function hidden2() {
-  throw new HttpError(404, "not found");
-}
-__name(hidden2, "hidden");
-function memberGrants(data, dir, policy) {
-  async function inventory(account2, member) {
-    const inv = await policy.inventory(account2, member);
-    if (!inv || inv.accountId !== account2 || inv.actorId !== member || !inv.membershipId.trim() || !Number.isSafeInteger(inv.expiresAt) || inv.expiresAt <= Date.now())
-      hidden2();
-    return inv;
-  }
-  __name(inventory, "inventory");
-  async function manager(identity2, account2, member) {
-    const caller = await authorize(dir, identity2, account2, "boxes.users.manage");
-    const target = await dir.roleOf(account2, member);
-    if (!target) hidden2();
-    if (!mayBlock(caller, target, member === identity2.uid))
-      throw new HttpError(403, "forbidden");
-    return target;
-  }
-  __name(manager, "manager");
-  async function read2(identity2, account2, member) {
-    const target = await manager(identity2, account2, member);
-    const scope2 = await policy.management(account2, identity2.uid, member);
-    if (!scope2) hidden2();
-    const inv = await inventory(account2, member);
-    if (target !== inv.organisationRole) hidden2();
-    const ids2 = new Set(scope2.computers.map((c) => c.id));
-    if (ids2.size !== scope2.computers.length || ids2.size !== inv.computers.length || new Set(inv.computers.map((c) => c.computerId)).size !== ids2.size || inv.computers.some(
-      (c) => c.accountId !== account2 || !ids2.has(c.computerId)
-    ))
-      hidden2();
-    const db = await data.forAccount(account2);
-    const row = await current4(db, account2, member);
-    if (row?.assignment === changingRole)
-      throw new ConflictError("Role change in progress.");
-    const revision = row?.revision ?? "";
-    const assignment = effective(row, inv);
-    if (assignment.mode === "restricted") {
-      assignment.byComputer = Object.fromEntries(
-        Object.entries(assignment.byComputer).filter(([id2]) => ids2.has(id2))
-      );
-    }
-    if (inv.expiresAt <= Date.now()) hidden2();
-    const expectedRevision = JSON.stringify([
-      inv.membershipId,
-      target,
-      revision
-    ]);
-    return {
-      db,
-      inv,
-      target,
-      revision,
-      view: {
-        computers: scope2.computers,
-        allowed: scope2.allowed,
-        assignment,
-        expectedRevision
-      }
-    };
-  }
-  __name(read2, "read");
-  return {
-    // accessShadow checks live membership before calling this producer.
-    async load(account2, member) {
-      if (!(await dir.membershipsOf(member)).some((a) => a.id === account2))
-        return null;
-      const role = (await dir.members(account2)).find(
-        (m) => m.uid === member
-      )?.role;
-      if (!role) return null;
-      const inv = await inventory(account2, member);
-      if (inv.organisationRole !== role) return null;
-      const row = await current4(await data.forAccount(account2), account2, member);
-      if (!row) return null;
-      return {
-        ...inv,
-        grantRevision: row.revision,
-        assignment: effective(row, inv)
-      };
-    },
-    async get(identity2, account2, member) {
-      return (await read2(identity2, account2, member)).view;
-    },
-    // An interrupted request can strand the pending head. Only an owner
-    // retry can retire it, after the directory operation has settled. The
-    // original request must still match the pending revision to finish.
-    async reconcileRole(identity2, account2, member) {
-      await authorize(dir, identity2, account2, "owners.manage");
-      const db = await data.forAccount(account2);
-      const row = await current4(db, account2, member);
-      if (row?.assignment !== changingRole) return;
-      if (!Number.isSafeInteger(row.changed_at) || Date.now() - row.changed_at < 3e5)
-        throw new ConflictError(
-          "Role change in progress. Check again in five minutes."
-        );
-      const inv = await inventory(account2, member);
-      const role = await dir.roleOf(account2, member);
-      if (!role || role !== inv.organisationRole) hidden2();
-      await authorize(dir, identity2, account2, "owners.manage");
-      await append(
-        db,
-        account2,
-        member,
-        identity2,
-        row.organisation_role,
-        inv,
-        row.revision,
-        null
-      );
-      await policy.revoke(account2, member);
-    },
-    async beginRoleChange(identity2, account2, member) {
-      await authorize(dir, identity2, account2, "owners.manage");
-      const { db, revision, target, inv } = await read2(
-        identity2,
-        account2,
-        member
-      );
-      const pending2 = await append(
-        db,
-        account2,
-        member,
-        identity2,
-        target,
-        inv,
-        revision,
-        changingRole
-      );
-      return async () => append(db, account2, member, identity2, target, inv, pending2, null);
-    },
-    async save(identity2, account2, member, expectedRevision, value) {
-      const { db, view: view4, revision, inv, target } = await read2(
-        identity2,
-        account2,
-        member
-      );
-      if (view4.expectedRevision !== expectedRevision)
-        throw new ConflictError("Reload the current access before saving.");
-      const ids2 = new Set(view4.computers.map((c) => c.id));
-      const assignment = value === null ? null : validate(value, view4.allowed, ids2);
-      if (assignment) {
-        for (const c of inv.computers) {
-          const level3 = assignment.mode === "all" ? assignment.defaultLevel : assignment.byComputer[c.computerId];
-          if (level3 && !c.verifiedLevels.includes(level3))
-            throw new HttpError(403, "unsupported level");
-        }
-      }
-      if (await manager(identity2, account2, member) !== target || inv.expiresAt <= Date.now())
-        hidden2();
-      const next = await append(
-        db,
-        account2,
-        member,
-        identity2,
-        target,
-        inv,
-        revision,
-        assignment === null ? null : JSON.stringify(assignment)
-      );
-      try {
-        await policy.revoke(account2, member);
-      } catch {
-        return { grantRevision: next, revocationPending: true };
-      }
-      return { grantRevision: next, revocationPending: false };
-    }
-  };
-}
-__name(memberGrants, "memberGrants");
 
 // worker/routes/team.ts
 var UID7 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -37805,36 +39345,36 @@ async function boxesOf(ctx, accountId) {
   return all.filter((b2) => b2.account === accountId).map((b2) => ({ id: b2.name, label: b2.label }));
 }
 __name(boxesOf, "boxesOf");
-async function syncMembers(ctx, id2) {
+async function syncMembers(ctx, id3) {
   if (!ctx.queue) return;
   await Promise.all(
-    (await boxesOf(ctx, id2)).map((box5) => queueUsers(ctx, id2, box5.id))
+    (await boxesOf(ctx, id3)).map((box5) => queueUsers(ctx, id3, box5.id))
   );
 }
 __name(syncMembers, "syncMembers");
-async function retire(ctx, id2, uid2, next) {
-  if (!ctx.grantPolicy || id2 === ctx.staffAccount) return;
+async function retire(ctx, id3, uid2, next) {
+  if (!ctx.grantPolicy || id3 === ctx.staffAccount) return;
   if (!ctx.data || !ctx.dir) throw new HttpError(404, "not found");
   const grants = memberGrants(ctx.data, ctx.dir, ctx.grantPolicy);
-  await grants.reconcileRole(ctx.identity, id2, uid2);
-  const current5 = await ctx.dir.roleOf(id2, uid2);
+  await grants.reconcileRole(ctx.identity, id3, uid2);
+  const current5 = await ctx.dir.roleOf(id3, uid2);
   if (!current5) throw new HttpError(404, "not found");
   if (current5 === "owner" || current5 === next) return;
-  return grants.beginRoleChange(ctx.identity, id2, uid2);
+  return grants.beginRoleChange(ctx.identity, id3, uid2);
 }
 __name(retire, "retire");
-async function changed2(ctx, id2, uid2, role) {
+async function changed2(ctx, id3, uid2, role) {
   const action3 = role ? "role.set" : "member.remove";
   const target = role ? uid2 + " " + role : uid2;
   if (!ctx.grantPolicy) {
-    await audit(ctx, id2, action3, target);
-    await syncMembers(ctx, id2);
+    await audit(ctx, id3, action3, target);
+    await syncMembers(ctx, id3);
     return json({ ok: true });
   }
   const results = await Promise.allSettled([
-    audit(ctx, id2, action3, target),
-    syncMembers(ctx, id2),
-    Promise.resolve().then(() => ctx.grantPolicy?.revoke(id2, uid2))
+    audit(ctx, id3, action3, target),
+    syncMembers(ctx, id3),
+    Promise.resolve().then(() => ctx.grantPolicy?.revoke(id3, uid2))
   ]);
   if (results.some((r) => r.status === "rejected")) {
     return json({ ok: true, reconciliationPending: true }, 202);
@@ -37842,11 +39382,11 @@ async function changed2(ctx, id2, uid2, role) {
   return json({ ok: true });
 }
 __name(changed2, "changed");
-async function team(ctx, id2) {
+async function team(ctx, id3) {
   const dir = ctx.dir;
-  const role = await authorize(dir, ctx.identity, id2, "members.read");
-  const members = await dir.members(id2);
-  const signinRule = await dir.signinRule(id2);
+  const role = await authorize(dir, ctx.identity, id3, "members.read");
+  const members = await dir.members(id3);
+  const signinRule = await dir.signinRule(id3);
   if (role === "member") {
     return json({
       role,
@@ -37856,25 +39396,25 @@ async function team(ctx, id2) {
       seatsIncluded: null
     });
   }
-  const all = await boxesOf(ctx, id2);
+  const all = await boxesOf(ctx, id3);
   const blockedOf = /* @__PURE__ */ new Map();
   for (const b2 of all)
-    blockedOf.set(b2.id, await dir.groupMemberIds(id2, blockedPath(b2.id)));
+    blockedOf.set(b2.id, await dir.groupMemberIds(id3, blockedPath(b2.id)));
   const boxes = all.filter(
     (b2) => role === "owner" || !blockedOf.get(b2.id).includes(ctx.identity.uid)
   );
   const onBox = /* @__PURE__ */ new Map();
   const noAccess = /* @__PURE__ */ new Map();
   for (const b2 of boxes) {
-    for (const u of await dir.boxUsers(id2, b2.id))
+    for (const u of await dir.boxUsers(id3, b2.id))
       onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b2.id]);
     for (const uid2 of blockedOf.get(b2.id))
       noAccess.set(uid2, [...noAccess.get(uid2) ?? [], b2.id]);
   }
-  const invites = await dir.invitations(id2);
+  const invites = await dir.invitations(id3);
   return json({
-    versionedGrants: ctx.grantPolicy && ctx.data && id2 !== ctx.staffAccount ? true : void 0,
-    staffRoster: ctx.staffAccount === id2 || void 0,
+    versionedGrants: ctx.grantPolicy && ctx.data && id3 !== ctx.staffAccount ? true : void 0,
+    staffRoster: ctx.staffAccount === id3 || void 0,
     role,
     signinRule,
     members: [
@@ -37899,39 +39439,39 @@ async function team(ctx, id2) {
   });
 }
 __name(team, "team");
-function staffRoster(ctx, id2) {
-  if (ctx.staffAccount && id2 === ctx.staffAccount)
+function staffRoster(ctx, id3) {
+  if (ctx.staffAccount && id3 === ctx.staffAccount)
     throw new ConflictError("Staff join and leave by the staff roster");
 }
 __name(staffRoster, "staffRoster");
 var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path = ctx.url.pathname;
-  if (!path.startsWith("/api/accounts/")) return null;
-  const match = Object.entries(PATHS2).map(([name2, re]) => [name2, path.match(re)]).find(([, m2]) => m2);
+  const path2 = ctx.url.pathname;
+  if (!path2.startsWith("/api/accounts/")) return null;
+  const match = Object.entries(PATHS2).map(([name2, re]) => [name2, path2.match(re)]).find(([, m2]) => m2);
   if (!match) return null;
   const [name, m] = match;
-  const id2 = m[1];
-  if (!ACCOUNT_ID.test(id2) || !ctx.dir) return json({ error: "not found" }, 404);
+  const id3 = m[1];
+  if (!ACCOUNT_ID.test(id3) || !ctx.dir) return json({ error: "not found" }, 404);
   const dir = ctx.dir;
   const me = ctx.identity;
   const key = `${request.method} ${name}`;
   switch (key) {
     case "GET team":
-      return team(ctx, id2);
+      return team(ctx, id3);
     case "GET access":
     case "PUT access": {
-      if (!ctx.grantPolicy || !ctx.data || id2 === ctx.staffAccount)
+      if (!ctx.grantPolicy || !ctx.data || id3 === ctx.staffAccount)
         throw new HttpError(404, "not found");
       const grants = memberGrants(ctx.data, dir, ctx.grantPolicy);
       const uid2 = m[2];
-      if (request.method === "GET") return json(await grants.get(me, id2, uid2));
+      if (request.method === "GET") return json(await grants.get(me, id3, uid2));
       const input2 = await body6(request);
       if (typeof input2.expectedRevision !== "string" || !input2.assignment || Object.keys(input2).length !== 2)
         throw new HttpError(400, "send an assignment and revision");
       try {
         const result = await grants.save(
           me,
-          id2,
+          id3,
           uid2,
           input2.expectedRevision,
           input2.assignment
@@ -37940,61 +39480,61 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       } catch (error) {
         if (error instanceof ConflictError)
           return json(
-            { error: "conflict", latest: await grants.get(me, id2, uid2) },
+            { error: "conflict", latest: await grants.get(me, id3, uid2) },
             409
           );
         throw error;
       }
     }
     case "POST invites": {
-      await authorize(dir, me, id2, "members.invite");
-      staffRoster(ctx, id2);
+      await authorize(dir, me, id3, "members.invite");
+      staffRoster(ctx, id3);
       const email = String((await body6(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL5.test(email)) throw new HttpError(400, "enter a valid email");
-      await dir.invite(id2, email);
-      await audit(ctx, id2, "member.invite", email);
+      await dir.invite(id3, email);
+      await audit(ctx, id3, "member.invite", email);
       return json({ ok: true }, 202);
     }
     case "DELETE invite": {
-      await authorize(dir, me, id2, "members.invite");
-      await dir.cancelInvite(id2, m[2]);
-      await audit(ctx, id2, "member.invite.cancel", m[2]);
+      await authorize(dir, me, id3, "members.invite");
+      await dir.cancelInvite(id3, m[2]);
+      await audit(ctx, id3, "member.invite.cancel", m[2]);
       return json({ ok: true });
     }
     case "POST resend": {
-      await authorize(dir, me, id2, "members.invite");
-      await dir.resendInvite(id2, m[2]);
-      await audit(ctx, id2, "member.invite.resend", m[2]);
+      await authorize(dir, me, id3, "members.invite");
+      await dir.resendInvite(id3, m[2]);
+      await audit(ctx, id3, "member.invite.resend", m[2]);
       return json({ ok: true }, 202);
     }
     case "PUT role": {
-      await authorize(dir, me, id2, "owners.manage");
+      await authorize(dir, me, id3, "owners.manage");
       const role = (await body6(request)).role;
       if (!ROLES3.includes(role))
         throw new HttpError(400, "unknown role");
       let finish;
       if (ctx.grantPolicy) {
         if (me.uid === m[2]) throw new HttpError(403, "forbidden");
-        finish = await retire(ctx, id2, m[2], role);
+        finish = await retire(ctx, id3, m[2], role);
       }
       const uid2 = m[2];
       try {
-        if (ctx.grantPolicy) await authorize(dir, me, id2, "owners.manage");
-        await dir.setRole(id2, uid2, role);
+        if (ctx.grantPolicy) await authorize(dir, me, id3, "owners.manage");
+        await dir.setRole(id3, uid2, role);
       } catch (error) {
         if (!finish) throw error;
-        const observed = await dir.roleOf(id2, uid2);
+        const observed = await dir.roleOf(id3, uid2);
         if (observed !== role) {
           await Promise.allSettled([
-            ctx.grantPolicy.revoke(id2, uid2),
-            syncMembers(ctx, id2),
-            audit(ctx, id2, "role.unconfirmed", uid2)
+            ctx.grantPolicy.revoke(id3, uid2),
+            syncMembers(ctx, id3),
+            audit(ctx, id3, "role.unconfirmed", uid2)
           ]);
           await finish();
           throw error;
         }
       }
-      const response = await changed2(ctx, id2, uid2, role);
+      const response = await changed2(ctx, id3, uid2, role);
       try {
         await finish?.();
       } catch {
@@ -38003,22 +39543,22 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       return response;
     }
     case "DELETE member": {
-      const caller = await authorize(dir, me, id2, "members.remove");
-      staffRoster(ctx, id2);
-      const target = await dir.roleOf(id2, m[2]);
+      const caller = await authorize(dir, me, id3, "members.remove");
+      staffRoster(ctx, id3);
+      const target = await dir.roleOf(id3, m[2]);
       if (!target) throw new HttpError(404, "not found");
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
       if (ctx.grantPolicy) return json({ error: "unavailable" }, 501);
-      await dir.removeMember(id2, m[2]);
-      return changed2(ctx, id2, m[2]);
+      await dir.removeMember(id3, m[2]);
+      return changed2(ctx, id3, m[2]);
     }
     case "PUT signin": {
-      await authorize(dir, me, id2, "signin.manage");
+      await authorize(dir, me, id3, "signin.manage");
       const rule = (await body6(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
-      await dir.setSigninRule(id2, rule);
-      await audit(ctx, id2, "signin.rule.set", String(rule));
+      await dir.setSigninRule(id3, rule);
+      await audit(ctx, id3, "signin.rule.set", String(rule));
       return json({ ok: true });
     }
     default:
@@ -38180,29 +39720,29 @@ async function handleRunner(request, env, deps = {}) {
     throw e;
   }
   const url = new URL(request.url);
-  const path = url.pathname;
+  const path2 = url.pathname;
   try {
-    if (path === "/api/runner/reef-diagnostics" && deps.reef)
+    if (path2 === "/api/runner/reef-diagnostics" && deps.reef)
       return await deps.reef(db);
-    const staffBox = STAFF_BOX.exec(path);
+    const staffBox = STAFF_BOX.exec(path2);
     if (staffBox) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await reportStaffBoxBuild(db, staffBox[1], await body7(request));
     }
-    const receipt = SUPPORT_RECEIPT.exec(path);
-    if (receipt) {
+    const receipt2 = SUPPORT_RECEIPT.exec(path2);
+    if (receipt2) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       if (url.search) return json({ error: "query not allowed" }, 400);
-      return await supportReceipt(db, receipt[1] ?? null);
+      return await supportReceipt(db, receipt2[1] ?? null);
     }
-    if (path === "/api/runner/orders") {
+    if (path2 === "/api/runner/orders") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ orders: await openOrders(db), ...await latch(db) });
     }
-    const health = HEALTH.exec(path);
+    const health = HEALTH.exec(path2);
     if (health) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
@@ -38217,14 +39757,14 @@ async function handleRunner(request, env, deps = {}) {
         checked_at: await gatewayCheck(env, row.box_id)
       });
     }
-    const order = ORDER.exec(path);
+    const order = ORDER.exec(path2);
     if (order) {
       if (request.method === "GET") return await oneOrder(db, order[1]);
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await reportOrder(db, order[1], await body7(request));
     }
-    const progress = PROGRESS.exec(path);
+    const progress = PROGRESS.exec(path2);
     if (progress) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
@@ -38234,70 +39774,70 @@ async function handleRunner(request, env, deps = {}) {
         await body7(request, MAX_PROGRESS + MAX_BODY2)
       );
     }
-    if (path === "/api/runner/pg/backups") {
+    if (path2 === "/api/runner/pg/backups") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       if (!env.PG_BACKUPS) return json({ error: "not found" }, 404);
       return json({ backups: await listBackups(env.PG_BACKUPS) });
     }
-    if (path === "/api/runner/pg/restore") {
+    if (path2 === "/api/runner/pg/restore") {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await restoreRoute(env, await body7(request));
     }
-    const pgMode = PG_ROUTES[path];
+    const pgMode = PG_ROUTES[path2];
     if (pgMode) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await pgRoute(env, pgMode, await body7(request));
     }
-    if (path === "/api/runner/halt" || path === "/api/runner/halt/clear") {
+    if (path2 === "/api/runner/halt" || path2 === "/api/runner/halt/clear") {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await setHalt(db, path.endsWith("/clear"), await body7(request));
+      return await setHalt(db, path2.endsWith("/clear"), await body7(request));
     }
-    const archive = ARCHIVE.exec(path);
-    if (path === "/api/runner/archives" || archive) {
+    const archive = ARCHIVE.exec(path2);
+    if (path2 === "/api/runner/archives" || archive) {
       if (archive && request.method === "POST")
         return await reportArchive(db, archive[1], await body7(request));
       if (!archive && request.method === "GET")
         return json({ archives: await queuedArchives(db) });
       return json({ error: "method not allowed" }, 405);
     }
-    if (path === "/api/runner/removals") {
+    if (path2 === "/api/runner/removals") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ removals: await openRemovals(db) });
     }
-    const removal = REMOVAL.exec(path);
+    const removal = REMOVAL.exec(path2);
     if (removal) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await reportRemoval(db, removal[1], await body7(request));
     }
-    if (path === "/api/runner/resizes") {
+    if (path2 === "/api/runner/resizes") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ resizes: await openResizes(db) });
     }
-    const resize = RESIZE.exec(path);
+    const resize = RESIZE.exec(path2);
     if (resize) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await reportResize(db, resize[1], await body7(request));
     }
-    if (path === "/api/runner/backups") {
+    if (path2 === "/api/runner/backups") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ requests: await openBackups(db) });
     }
-    const imp = IMPORT_GET.exec(path);
+    const imp = IMPORT_GET.exec(path2);
     if (imp) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return await importArchive(db, env.BOX_EXPORTS, imp[1]);
     }
-    const backup = BACKUP.exec(path);
+    const backup = BACKUP.exec(path2);
     if (backup) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
@@ -38309,13 +39849,13 @@ async function handleRunner(request, env, deps = {}) {
         await body7(request, MAX_DEVICE_REPORT + MAX_BODY2)
       );
     }
-    const upload = UPLOAD.exec(path);
+    const upload = UPLOAD.exec(path2);
     if (upload) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await startUpload(db, env.BOX_EXPORTS, upload[1]);
     }
-    const done2 = UPLOAD_DONE.exec(path);
+    const done2 = UPLOAD_DONE.exec(path2);
     if (done2) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
@@ -38326,7 +39866,7 @@ async function handleRunner(request, env, deps = {}) {
         await body7(request, MAX_LIST_BODY * 16)
       );
     }
-    const part = PART3.exec(path);
+    const part = PART3.exec(path2);
     if (part) {
       if (request.method !== "PUT")
         return json({ error: "method not allowed" }, 405);
@@ -38338,14 +39878,14 @@ async function handleRunner(request, env, deps = {}) {
         request
       );
     }
-    const refused2 = BOX_REFUSED.exec(path);
+    const refused2 = BOX_REFUSED.exec(path2);
     if (refused2) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       const rows2 = await refusals(db, refused2[1]);
       return json({ devices: rows2.map((r) => r.device_id) });
     }
-    const box5 = BOX_BACKUPS.exec(path);
+    const box5 = BOX_BACKUPS.exec(path2);
     if (box5) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
@@ -38404,12 +39944,12 @@ async function queuedArchives(db) {
   return results;
 }
 __name(queuedArchives, "queuedArchives");
-async function reportArchive(db, id2, value) {
+async function reportArchive(db, id3, value) {
   const row = await db.prepare(
     `
     SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
   `
-  ).bind(id2).first();
+  ).bind(id3).first();
   if (!row) return json({ error: "not found" }, 404);
   if (value.from !== row.state || row.state === "restored" || row.state === "cancelled")
     return json({ error: "This archive has already advanced." }, 409);
@@ -38422,11 +39962,11 @@ async function reportArchive(db, id2, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3
           AND (retry_at = ?4 OR (retry_at IS NULL AND ?4 IS NULL))`
-    ).bind(now, id2, row.state, revision);
+    ).bind(now, id3, row.state, revision);
   } else if (value.effect === "cancelled" && row.cancel_by && (row.state === "requested" || row.state === "verified") && (value.point ?? null) === row.backup_key) {
     write2 = db.prepare(
       "UPDATE box_archives SET state = 'cancelled', blocked_at = NULL WHERE id = ?1 AND state = ?2 AND cancel_by IS NOT NULL"
-    ).bind(id2, row.state);
+    ).bind(id3, row.state);
   } else if (value.effect === "verified" && row.state === "requested" && !row.cancel_by) {
     if (typeof value.point !== "string" || !POINT_KEY.test(value.point) || typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256) || typeof value.source_server_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
       value.source_server_id
@@ -38437,7 +39977,7 @@ async function reportArchive(db, id2, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
                           source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
-    ).bind(value.point, value.sha256, value.source_server_id, id2);
+    ).bind(value.point, value.sha256, value.source_server_id, id3);
   } else {
     const next = row.state === "verified" ? "archived" : row.state === "archived" && row.restore_requested_at != null ? "restoring" : row.state === "restoring" ? "restored" : null;
     if (!next || next !== value.effect || !row.backup_key || value.point !== row.backup_key)
@@ -38448,7 +39988,7 @@ async function reportArchive(db, id2, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET state = ?1, blocked_at = NULL
                           WHERE id = ?2 AND state = ?3 AND backup_key = ?4`
-    ).bind(next, id2, row.state, row.backup_key);
+    ).bind(next, id3, row.state, row.backup_key);
   }
   const result = await write2.run();
   return result.meta.changes ? json({ ok: true }) : json({ error: "This archive has already advanced." }, 409);
@@ -38479,20 +40019,20 @@ async function openRemovals(db) {
   }));
 }
 __name(openRemovals, "openRemovals");
-async function reportRemoval(db, id2, value) {
+async function reportRemoval(db, id3, value) {
   only2(value, ["state", "stage"]);
   const { state, stage } = value;
   if (typeof state !== "string" || !["removing", "removed", "halted"].includes(state))
     throw new BadRequest5("state is removing, removed or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest5("stage is a whole number from 0 to 9");
-  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id2).first();
+  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id3).first();
   if (!row) return json({ error: "not found" }, 404);
   if (!REMOVAL_MOVES[row.state]?.includes(state))
     return json({ error: `a ${row.state} removal cannot be ${state}` }, 409);
   await db.prepare(
     "UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id2, row.state).run();
+  ).bind(state, stage, Date.now(), id3, row.state).run();
   return json({ ok: true });
 }
 __name(reportRemoval, "reportRemoval");
@@ -38522,20 +40062,20 @@ async function openResizes(db) {
   }));
 }
 __name(openResizes, "openResizes");
-async function reportResize(db, id2, value) {
+async function reportResize(db, id3, value) {
   only2(value, ["state", "stage"]);
   const { state, stage } = value;
   if (typeof state !== "string" || !["resizing", "resized", "halted"].includes(state))
     throw new BadRequest5("state is resizing, resized or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest5("stage is a whole number from 0 to 9");
-  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id2).first();
+  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id3).first();
   if (!row) return json({ error: "not found" }, 404);
   if (!RESIZE_MOVES[row.state]?.includes(state))
     return json({ error: `a ${row.state} resize cannot be ${state}` }, 409);
   await db.prepare(
     "UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id2, row.state).run();
+  ).bind(state, stage, Date.now(), id3, row.state).run();
   return json({ ok: true });
 }
 __name(reportResize, "reportResize");
@@ -38647,16 +40187,16 @@ async function openBackups(db) {
   }));
 }
 __name(openBackups, "openBackups");
-async function reportBackup(db, exports, id2, value) {
+async function reportBackup(db, exports, id3, value) {
   only2(value, ["state", "object", "report"]);
   const { state } = value;
-  const object2 = value.object ?? null;
+  const object3 = value.object ?? null;
   const report2 = value.report ?? null;
   if (state !== "running" && state !== "done" && state !== "failed")
     throw new BadRequest5("state is running, done or failed");
   const row = await db.prepare(
     "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
-  ).bind(id2).first();
+  ).bind(id3).first();
   if (!row) return json({ error: "not found" }, 404);
   let reportText = null;
   const listing = DEVICE_KINDS.includes(row.kind);
@@ -38672,63 +40212,63 @@ async function reportBackup(db, exports, id2, value) {
       throw new BadRequest5("report is the finished import job's report");
   }
   if (listing) {
-    if (object2 !== null) throw new BadRequest5("a devices read names no object");
+    if (object3 !== null) throw new BadRequest5("a devices read names no object");
     if (row.kind === "devices" && state === "done" && reportText === null)
       throw new BadRequest5("a done devices read gives its list");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
-      if (row.state === state) return json({ id: id2, state });
+      if (row.state === state) return json({ id: id3, state });
       return json({ error: "the ask is finished" }, 409);
     }
     await db.prepare(
       "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id2).run();
-    return json({ id: id2, state });
+    ).bind(state, reportText, Date.now(), id3).run();
+    return json({ id: id3, state });
   }
   if (row.kind === "import") {
-    if (object2 !== null) throw new BadRequest5("an import names no object");
+    if (object3 !== null) throw new BadRequest5("an import names no object");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
-      if (row.state === state) return json({ id: id2, state });
+      if (row.state === state) return json({ id: id3, state });
       return json({ error: "the ask is finished" }, 409);
     }
     if (row.state !== "queued" && row.state !== "running")
       return json({ error: "the upload is not finished" }, 409);
     await db.prepare(
       "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id2).run();
+    ).bind(state, reportText, Date.now(), id3).run();
     if (state !== "running" && row.object) await exports?.delete(row.object);
-    return json({ id: id2, state });
+    return json({ id: id3, state });
   }
-  if (object2 !== null) {
-    if (row.kind !== "export" || state !== "done" || typeof object2 !== "string" || !EXPORT_OBJECT.test(object2) || !object2.startsWith(`exports/${row.box_id}/${id2}`))
+  if (object3 !== null) {
+    if (row.kind !== "export" || state !== "done" || typeof object3 !== "string" || !EXPORT_OBJECT.test(object3) || !object3.startsWith(`exports/${row.box_id}/${id3}`))
       throw new BadRequest5(
         "object is the export archive of this ask, when done"
       );
   } else if (row.kind === "export" && state === "done")
     throw new BadRequest5("a done export names its archive");
   const finished = row.state === "done" || row.state === "failed";
-  if (!finished && typeof object2 === "string" && !await exports?.head(object2))
+  if (!finished && typeof object3 === "string" && !await exports?.head(object3))
     throw new BadRequest5("the archive is not in the export bucket");
   if (finished) {
-    if (row.state === state && row.object === object2) return json({ id: id2, state });
+    if (row.state === state && row.object === object3) return json({ id: id3, state });
     return json({ error: "the ask is finished" }, 409);
   }
   await db.prepare(
     "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, object2, Date.now(), id2).run();
-  return json({ id: id2, state });
+  ).bind(state, object3, Date.now(), id3).run();
+  return json({ id: id3, state });
 }
 __name(reportBackup, "reportBackup");
-async function importArchive(db, exports, id2) {
+async function importArchive(db, exports, id3) {
   if (!exports) return json({ error: "not found" }, 404);
   const row = await db.prepare(
     "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
-  ).bind(id2).first();
+  ).bind(id3).first();
   if (!row || row.kind !== "import") return json({ error: "not found" }, 404);
   if (row.state !== "running")
     return json({ error: "report the import running first" }, 409);
-  if (row.object !== `imports/${row.box_id}/${id2}.tar.gz`)
+  if (row.object !== `imports/${row.box_id}/${id3}.tar.gz`)
     return json({ error: "not found" }, 404);
   const file = await exports.get(row.object);
   if (!file) return json({ error: "not found" }, 404);
@@ -38751,10 +40291,10 @@ async function reportBox(db, boxId, value) {
   const points2 = list3.map((p) => {
     if (typeof p !== "object" || p === null || Array.isArray(p))
       throw new BadRequest5("a point is {id, at, kind}");
-    const { id: id2, at: at2, kind } = p;
-    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id2 !== "string" || !POINT_KEY.test(id2) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
+    const { id: id3, at: at2, kind } = p;
+    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id3 !== "string" || !POINT_KEY.test(id3) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
       throw new BadRequest5("a point is {id, at, kind}");
-    return { id: id2, at: at2, kind };
+    return { id: id3, at: at2, kind };
   });
   await db.prepare(
     `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?1, ?2, ?3, ?4)
@@ -38763,24 +40303,24 @@ async function reportBox(db, boxId, value) {
   return json({ box_id: boxId, state: value.state, points: points2.length });
 }
 __name(reportBox, "reportBox");
-async function exportAsk(db, id2) {
-  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id2).first();
+async function exportAsk(db, id3) {
+  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id3).first();
   if (!row || row.kind !== "export") throw new BadRequest5("not an export ask");
   if (row.state !== "running")
     throw new BadRequest5("report the export running first");
-  return `exports/${row.box_id}/${id2}.tar.gz`;
+  return `exports/${row.box_id}/${id3}.tar.gz`;
 }
 __name(exportAsk, "exportAsk");
-async function startUpload(db, exports, id2) {
+async function startUpload(db, exports, id3) {
   if (!exports) return json({ error: "not found" }, 404);
-  const key = await exportAsk(db, id2);
+  const key = await exportAsk(db, id3);
   const upload = await exports.createMultipartUpload(key, {
     httpMetadata: { contentType: "application/gzip" }
   });
   return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
 }
 __name(startUpload, "startUpload");
-async function putPart(db, exports, id2, n, request) {
+async function putPart(db, exports, id3, n, request) {
   if (!exports) return json({ error: "not found" }, 404);
   const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
@@ -38789,14 +40329,14 @@ async function putPart(db, exports, id2, n, request) {
     throw new BadRequest5("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
     throw new BadRequest5("a part is 1 byte to 32 MiB");
-  const key = await exportAsk(db, id2);
+  const key = await exportAsk(db, id3);
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength !== length) throw new BadRequest5("send the whole part");
   const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putPart, "putPart");
-async function finishUpload(db, exports, id2, value) {
+async function finishUpload(db, exports, id3, value) {
   if (!exports) return json({ error: "not found" }, 404);
   only2(value, ["upload", "parts"]);
   const { upload, parts } = value;
@@ -38810,7 +40350,7 @@ async function finishUpload(db, exports, id2, value) {
       throw new BadRequest5("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key = await exportAsk(db, id2);
+  const key = await exportAsk(db, id3);
   await exports.resumeMultipartUpload(key, upload).complete(list3);
   return json({ object: key });
 }
@@ -38859,7 +40399,7 @@ async function restoreRoute(env, value) {
       throw new CopyRefused(
         "restore writes only during the write freeze (tofu/console console_write_freeze)"
       );
-    const { object: object2, dumped } = await fetchBackup(
+    const { object: object3, dumped } = await fetchBackup(
       env.PG_BACKUPS,
       env.PG_BACKUP_KEY,
       value.object
@@ -38867,7 +40407,7 @@ async function restoreRoute(env, value) {
     return json(
       await restore(
         write2 ? { admin: pg.admin } : { system: backup.system },
-        object2,
+        object3,
         dumped,
         { write: write2 }
       )
@@ -38886,14 +40426,14 @@ var SESSION_PATH = "/api/session";
 var IDLE_MS = 60 * 60 * 1e3;
 var COOKIE_SECONDS = 10 * 60 * 60;
 var MOVE_MS = 60 * 1e3;
-function whoOf(identity2) {
-  return identity2.uid || identity2.email;
+function whoOf(identity3) {
+  return identity3.uid || identity3.email;
 }
 __name(whoOf, "whoOf");
-async function checkSession(request, identity2, key, now, use) {
-  const who = whoOf(identity2);
+async function checkSession(request, identity3, key, now, use) {
+  const who = whoOf(identity3);
   const held2 = await open2(key, cookieOf(request, SESSION_COOKIE), now);
-  const signedIn = (identity2.issuedAt ?? now / 1e3) * 1e3;
+  const signedIn = (identity3.issuedAt ?? now / 1e3) * 1e3;
   const last = Math.max(
     held2 && held2.who === who && typeof held2.used === "number" ? held2.used : 0,
     signedIn
@@ -39020,8 +40560,8 @@ function writeRefused(request, env) {
     return json({ error: "forbidden" }, 403);
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "0");
-  const path = new URL(request.url).pathname;
-  if (request.method === "PUT" && IMPORT_PART.test(path)) {
+  const path2 = new URL(request.url).pathname;
+  if (request.method === "PUT" && IMPORT_PART.test(path2)) {
     if (type !== "application/octet-stream")
       return json({ error: "unsupported media type" }, 415);
     if (!Number.isFinite(length) || length > IMPORT_PART_BYTES)
@@ -39030,7 +40570,7 @@ function writeRefused(request, env) {
   }
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
     return json({ error: "unsupported media type" }, 415);
-  const max = IMPORT_DONE_PATH.test(path) ? MAX_IMPORT_DONE_BODY : MAX_BODY3;
+  const max = IMPORT_DONE_PATH.test(path2) ? MAX_IMPORT_DONE_BODY : MAX_BODY3;
   if (!Number.isFinite(length) || length > max)
     return json({ error: "too large" }, 413);
   return null;
@@ -39049,11 +40589,11 @@ async function handleApi(request, env, deps = {}) {
     return json({ error: "not found" }, 404);
   const stepUpApp = staffHigh;
   if (stepUpApp && !env.STEP_UP_AUD) return json({ error: "not found" }, 404);
-  let identity2;
+  let identity3;
   let signInCookie;
   if (deps.verify || staffPath || !signIn) {
     try {
-      identity2 = await (deps.verify ?? verifyAccess)(request, {
+      identity3 = await (deps.verify ?? verifyAccess)(request, {
         teamDomain: env.ACCESS_TEAM_DOMAIN,
         audience: stepUpApp ? env.STEP_UP_AUD : env.ACCESS_AUD
       });
@@ -39079,11 +40619,11 @@ async function handleApi(request, env, deps = {}) {
       }) : json({ error: "not signed in" }, 401);
       return withCookie(res, session.cookie);
     }
-    identity2 = session.identity;
+    identity3 = session.identity;
     signInCookie = session.cookie;
   }
-  identity2.stepUp = staffHigh && stepUpFresh(identity2);
-  identity2.fresh = signIn ? url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity2) : !!archiveBox && await archiveFresh(request, env, identity2.uid, archiveBox);
+  identity3.stepUp = staffHigh && stepUpFresh(identity3);
+  identity3.fresh = signIn ? url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity3) : !!archiveBox && await archiveFresh(request, env, identity3.uid, archiveBox);
   if (report2)
     return withCookie(
       await handleErrorReport(request, env, deps.fetcher),
@@ -39093,7 +40633,7 @@ async function handleApi(request, env, deps = {}) {
   if (env.KEYCLOAK_CLIENT_SECRET && !SIGN_OUT_TRIP.has(url.pathname)) {
     const check = await checkSession(
       request,
-      identity2,
+      identity3,
       await cookieKey(env.KEYCLOAK_CLIENT_SECRET),
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
@@ -39119,7 +40659,7 @@ async function handleApi(request, env, deps = {}) {
   }
   return withCookie(
     withCookie(
-      await routeApi(request, env, url, identity2, deps),
+      await routeApi(request, env, url, identity3, deps),
       sessionCookie
     ),
     signInCookie
@@ -39161,12 +40701,12 @@ function withCookie(res, cookie) {
   return out;
 }
 __name(withCookie, "withCookie");
-async function routeApi(request, env, url, identity2, deps) {
+async function routeApi(request, env, url, identity3, deps) {
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const data = consoleData(env);
   const ctx = {
     url,
-    identity: identity2,
+    identity: identity3,
     dir,
     data,
     connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
@@ -39189,12 +40729,19 @@ async function routeApi(request, env, url, identity2, deps) {
     meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
+    const account2 = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\//.exec(
+      url.pathname
+    )?.[1];
+    if (account2 && account2 !== ctx.staffAccount && deps.pilot?.enabled(account2))
+      ctx.grantPolicy = deps.pilot.grantPolicy;
+    const response = await consoleRoute(request, ctx, deps.pilot);
+    if (response) return response;
     for (const route3 of routes) {
       const res = await route3(request, ctx);
       if (res) return res;
     }
     if (request.method !== "GET") return json({ error: "not found" }, 404);
-    return await builtIn(url, env, ctx);
+    return await builtIn(url, env, ctx, deps.pilot);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
     if (e instanceof WritesPaused) return paused();
@@ -39217,50 +40764,59 @@ async function looks(...args) {
   }
 }
 __name(looks, "looks");
-async function builtIn(url, env, ctx) {
-  const { identity: identity2, dir } = ctx;
+async function builtIn(url, env, ctx, pilot) {
+  const { identity: identity3, dir } = ctx;
   switch (url.pathname) {
     case "/api/me": {
-      const accounts = dir && identity2.uid ? await dir.accountsOf(identity2.uid) : [];
-      if (identity2.uid && !frozen(env))
+      const accounts = dir && identity3.uid ? await dir.accountsOf(identity3.uid) : [];
+      if (identity3.uid && !frozen(env))
         await claimAdoptedOrders(
           ctx.data?.system(),
-          identity2.uid,
+          identity3.uid,
           accounts,
           dir
         );
       const staff = !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount);
-      const staffRole = staff && dir && ctx.staffAccount ? await staffRoleOf(dir, ctx.staffAccount, identity2.uid) : null;
+      const staffRole = staff && dir && ctx.staffAccount ? await staffRoleOf(dir, ctx.staffAccount, identity3.uid) : null;
       if (staff)
         accounts.sort(
           (a, b2) => Number(b2.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
         );
-      const kc = dir?.nameOf && identity2.uid ? await dir.nameOf(identity2.uid).catch(() => null) : null;
+      const kc = dir?.nameOf && identity3.uid ? await dir.nameOf(identity3.uid).catch(() => null) : null;
+      const pilotId = pilotAccount(pilot, accounts);
+      const choices = pilotId && pilot?.sessions?.enabled ? await pilot.sessions.choices(identity3, pilotId).catch(() => null) : null;
       const full = kc ? `${kc.first} ${kc.last}`.trim() : "";
       return json({
-        email: identity2.email,
-        name: full || identity2.name,
+        email: identity3.email,
+        name: full || identity3.name,
         firstName: kc?.first.trim() || null,
-        uid: identity2.uid,
+        uid: identity3.uid,
         // Whether this sign-in used a second step. Null when the sign-in
         // did not say how it was made.
-        secondStep: identity2.amr?.length ? identity2.amr.some((m) => m === "otp" || m === "hwk") : null,
+        secondStep: identity3.amr?.length ? identity3.amr.some((m) => m === "otp" || m === "hwk") : null,
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
         staffRole,
+        pilotAccount: pilotId,
+        accountFeatures: pilotId && (pilot?.preferences || choices) ? {
+          [pilotId]: {
+            preferences: pilot?.preferences === true,
+            activity: choices ? { agents: choices } : void 0
+          }
+        } : void 0,
         accounts,
         // The support desk's address (staff open tickets there), and the
         // chat widget's settings for a customer (support-desk.ts). Staff
         // get no widget: they answer in the desk.
         supportDesk: configuredDeskOrigin(env),
         supportClaims: ctx.syncStatusInChatwoot ? true : void 0,
-        supportChat: staff ? null : await supportChat(env, identity2.uid)
+        supportChat: staff ? null : await supportChat(env, identity3.uid)
       });
     }
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
-      const on = dir && identity2.uid ? await boxesOn(dir, identity2.uid, records) : [];
-      const claws = clawsFor(identity2.email, records, on);
+      const on = dir && identity3.uid ? await boxesOn(dir, identity3.uid, records) : [];
+      const claws = clawsFor(identity3.email, records, on);
       if (ctx.data && claws.some((claw) => claw.account)) {
         const archived = await openArchives(ctx.data.system());
         for (const claw of claws) {
@@ -39298,11 +40854,11 @@ async function handleConsoleSignIn(request, url, env) {
   if (signInOn(env) || !archiveAccessOn(env) || !isSignInPath(url.pathname))
     return handleSignIn(request, env);
   try {
-    const identity2 = await verifyAccess(request, {
+    const identity3 = await verifyAccess(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
       audience: env.ACCESS_AUD
     });
-    const session = await archiveAccessSession(request, identity2.uid);
+    const session = await archiveAccessSession(request, identity3.uid);
     if (!session) return json({ error: "not signed in", reason: "access" }, 401);
     if (request.method === "GET" && url.pathname === SIGN_IN)
       await authorizeArchiveSignIn(
@@ -39311,7 +40867,7 @@ async function handleConsoleSignIn(request, url, env) {
           claws: env.CLAWS,
           data: consoleData(env),
           dir: directoryFrom(env),
-          identity: identity2
+          identity: identity3
         },
         url.searchParams.get("archive")
       );

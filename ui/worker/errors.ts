@@ -16,7 +16,7 @@ export interface ErrorsEnv {
 
 // The page's placeholder address (src/lib/error-reports.ts). The SDK needs a
 // well-formed address; the Worker swaps in the real one.
-export const PLACEHOLDER_DSN = 'https://console@platform.arcforge.au/1'
+export const PLACEHOLDER_DSN = 'https://console@console.invalid/1'
 
 // A browser report is a few kilobytes. More is not a real error report.
 const MAX_REPORT = 64 * 1024

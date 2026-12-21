@@ -10,6 +10,7 @@ import { AppTitle } from './app-title'
 import { sidebarData } from './data/sidebar-data'
 import { NavGroup } from './nav-group'
 import { OrgSwitcher } from './org-switcher'
+import { PilotInbox } from './pilot-inbox'
 import { SidebarLive } from './sidebar-live'
 
 // As the Blacksmith console: word mark, account switcher, the work, then
@@ -28,6 +29,7 @@ export function AppSidebar() {
         ))}
       </SidebarContent>
       <SidebarFooter>
+        <PilotInbox />
         <SidebarLive />
       </SidebarFooter>
       <SidebarRail />

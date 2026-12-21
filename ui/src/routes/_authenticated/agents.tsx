@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Claws } from '@/features/claws'
+import { AgentsPage } from '@/features/gateways/pilot'
 
 export const Route = createFileRoute('/_authenticated/agents')({
   validateSearch: (
@@ -10,5 +10,5 @@ export const Route = createFileRoute('/_authenticated/agents')({
       : typeof s.backup === 'string' && s.backup
         ? { backup: s.backup }
         : {},
-  component: Claws,
+  component: AgentsPage,
 })
