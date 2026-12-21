@@ -105,24 +105,36 @@ export function TicketSheet({
   )
 }
 
-function TicketBody({
+export function TicketBody({
   ticket: ref,
   staff,
+  onClose,
 }: {
   ticket: TicketRef
   staff: boolean
+  onClose?: () => void
 }) {
   const thread = useTicket(ref, staff)
   const decision = useTicketAction(ref, staff)
   const unavailable =
     thread.error instanceof ApiError && [403, 404].includes(thread.error.status)
   const ticket = unavailable ? undefined : thread.data?.ticket
+  const Header = onClose ? 'header' : SheetHeader
+  const Title = onClose ? 'h2' : SheetTitle
+  const Description = onClose ? 'p' : SheetDescription
+  const Container = onClose ? 'section' : 'div'
   return (
-    <>
-      <SheetHeader>
-        <SheetTitle>{ticket?.title ?? 'Support request'}</SheetTitle>
+    <Container
+      role={onClose ? 'dialog' : undefined}
+      aria-label={onClose ? (ticket?.title ?? 'Support request') : undefined}
+      className='min-w-0 overflow-auto'
+    >
+      <Header className='space-y-2 p-4'>
+        <Title className='font-semibold wrap-anywhere'>
+          {ticket?.title ?? 'Support request'}
+        </Title>
         {ticket && (
-          <SheetDescription>
+          <Description className='text-sm text-muted-foreground'>
             {staff ? `Account ${ticket.account} · ` : ''}
             {ticket.box ? `Agent ${ticket.box} · ` : ''}
             Opened by {ticket.openedName}
@@ -130,9 +142,14 @@ function TicketBody({
               channel={ticket.channel}
               source={ticket.source}
             /> · {since(ticket.created)}
-          </SheetDescription>
+          </Description>
         )}
-      </SheetHeader>
+        {onClose && (
+          <Button variant='ghost' size='sm' onClick={onClose}>
+            Close
+          </Button>
+        )}
+      </Header>
       <div className='space-y-4 px-4 pb-4'>
         {unavailable ? (
           <p role='alert' className='text-sm text-muted-foreground'>
@@ -255,7 +272,7 @@ function TicketBody({
           </QueryView>
         )}
       </div>
-    </>
+    </Container>
   )
 }
 

@@ -146,7 +146,7 @@ describe('Support page', () => {
     await expect
       .element(s.getByText('Invoice question'))
       .not.toBeInTheDocument()
-    await userEvent.click(s.getByRole('button', { name: 'Closed (1)' }))
+    await userEvent.click(s.getByRole('button', { name: 'Resolved' }))
     await expect.element(s.getByText('Invoice question')).toBeVisible()
     await expect.element(s.getByText('Text', { exact: true })).toBeVisible()
     await s.getByRole('searchbox').fill('sms')
@@ -296,7 +296,14 @@ describe('Support page', () => {
     })
     const s = await renderRoute('/support', {
       me,
-      claws: [{ name: 'cqrs00', label: 'Quarry agent', url: 'https://q' }],
+      claws: [
+        {
+          account: 'cqrs00',
+          name: 'cqrs00',
+          label: 'Quarry agent',
+          url: 'https://q',
+        },
+      ],
     })
     await userEvent.click(
       s.getByRole('button', { name: 'New request', exact: true })
