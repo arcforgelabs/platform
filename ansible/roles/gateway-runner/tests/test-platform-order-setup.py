@@ -396,10 +396,8 @@ class PlanGate(unittest.TestCase):
             ("sure-state-bucket", "-exclude=" + m.EXCLUDE, False),
             ("sure-state-bucket", "-target=" + m.EXCLUDE, False),
             ("", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
-            ("writer-restore-state-bucket", '-target=cloudflare_r2_bucket.state["writer-restore"]', True),
             ("clawrouter-staging-state-bucket", '-target=cloudflare_r2_bucket.state["clawrouter-staging"]', True),
             ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["runner-canary"]', True),
-            ("writer-restore-state-bucket", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
             ("clawrouter-staging-state-bucket", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
             ("runner-canary-state-bucket", '-target=cloudflare_r2_bucket.state["sure-host"]', False),
         ):
@@ -654,43 +652,6 @@ class Custody(unittest.TestCase):
             self.assertEqual([args[2] for args in self.runs], ["init", "plan", "show"])
             self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
             self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
-
-    def test_restore_bucket_leaves_other_pending_jobs_untouched(self):
-        m.custody()
-        marker = m.JOB / "state-buckets.pending"
-        pending = json.dumps({"token": m.bootstrap_name(), "ttl": "1h"}).encode()
-        m.exclusive(marker, pending)
-        with self.assertRaisesRegex(m.Refused, "reconcile the pending"):
-            self.job(m.run, "writer-restore-state-bucket", None, self.root / "tree")
-        self.assertEqual(marker.read_bytes(), pending)
-        self.assertEqual((self.minted, self.runs), ([], []))
-
-    def test_restore_bucket_owns_only_its_exact_plan_and_revokes(self):
-        row = bucket("writer-restore")
-        row["values"] = row.pop("change")["after"]
-        present = {**plan(), "planned_values": {"root_module": {"resources": [row]}}}
-        wrong = copy.deepcopy(present)
-        wrong["planned_values"]["root_module"]["resources"][0]["values"]["name"] = "another-bucket"
-        for result, allowed in ((plan(bucket("writer-restore")), True),
-                                (plan(bucket("writer-restore"), bucket("sure-host")), False),
-                                (plan(bucket("writer-restore", location="weur")), False),
-                                (plan(), False), (wrong, False)):
-            with self.subTest(plan=result):
-                self.plans, self.runs, self.minted = [result, present], [], []
-                args = ("writer-restore-state-bucket", None, self.root / "tree")
-                if allowed:
-                    self.job(m.run, *args)
-                else:
-                    with self.assertRaises(m.Refused):
-                        self.job(m.run, *args)
-                self.assertEqual("apply" in [r[2] for r in self.runs], allowed)
-                self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
-                self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
-        with self.assertRaises(m.Refused):
-            m.planned_buckets(plan(bucket("writer-restore")))
-        self.plans, self.runs, self.minted = [present], [], []
-        self.job(m.run, "writer-restore-state-bucket", None, self.root / "tree")
-        self.assertNotIn("apply", [r[2] for r in self.runs])
 
     def test_canary_bucket_owns_only_its_exact_plan_and_revokes(self):
         row = bucket("runner-canary")

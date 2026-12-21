@@ -331,7 +331,6 @@ class NativePolicy(unittest.TestCase):
 
     def test_hardware_lineage_accepts_only_fixed_setup_operations(self):
         for tool, argv in (("platform-order-setup", ["sure-state-bucket", SHA]),
-                           ("platform-order-setup", ["writer-restore-state-bucket", SHA]),
                            ("platform-order-setup", ["clawrouter-staging-state-bucket", SHA]),
                            ("platform-openbao", ["runner-first-approval", SHA, "a"*64]),
                            ("platform-stack-setup", ["keys", "clawrouter-staging", SHA]),

@@ -132,9 +132,6 @@ def _terminal(RS, argv, *, first):
                 elif argv[0] == "clawrouter-staging-state-bucket":
                     operation = ("mint the temporary token to create the private ClawRouter staging state bucket"
                                  if action == "mint" else "revoke the temporary ClawRouter staging bucket token")
-                elif argv[0] == "writer-restore-state-bucket":
-                    operation = ("mint the temporary token to create the private writer restore state bucket"
-                                 if action == "mint" else "revoke the temporary writer restore bucket token")
                 elif argv[0] == "runner-canary-state-bucket":
                     operation = ("mint the temporary token to create the private runner canary state bucket"
                                  if action == "mint" else "revoke the temporary runner canary bucket token")
