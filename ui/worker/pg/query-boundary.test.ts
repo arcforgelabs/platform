@@ -37,7 +37,9 @@ const {['prepare']:query}=raw
 declare function route(ctx:{data:{db:ConsoleDb}}):void
 route(raw)
 const ctx={data:{db:raw}}
-route(ctx)`
+route(ctx)
+declare function asyncRaw():Promise<any>
+const future:Promise<ConsoleDb>=asyncRaw()`
       : read(name)
   const program = ts.createProgram([...files, probe], options, host)
   const checker = program.getTypeChecker()
@@ -73,20 +75,35 @@ route(ctx)`
     }
     if (!(expected.flags & ts.TypeFlags.Object)) return false
     seen.add(expected)
-    const unsafe = expected.getProperties().some((field) => {
-      const d = field.valueDeclaration
-      if (!d || d.getSourceFile().isDeclarationFile) return false
-      const given = actual.getProperty(field.name)
-      if (!given && !(actual.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)))
-        return false
-      return unchecked(
-        checker.getTypeOfSymbolAtLocation(field, d).getNonNullableType(),
-        given
-          ? checker.getTypeOfSymbolAtLocation(given, d).getNonNullableType()
-          : actual,
-        seen
-      )
-    })
+    const awaited = checker.getAwaitedType(expected)
+    const element = expected.getNumberIndexType()
+    const unsafe =
+      !!(
+        awaited &&
+        awaited !== expected &&
+        unchecked(awaited, checker.getAwaitedType(actual) ?? actual, seen)
+      ) ||
+      !!(
+        element &&
+        unchecked(element, actual.getNumberIndexType() ?? actual, seen)
+      ) ||
+      expected.getProperties().some((field) => {
+        const d = field.valueDeclaration
+        if (!d || d.getSourceFile().isDeclarationFile) return false
+        const given = actual.getProperty(field.name)
+        if (
+          !given &&
+          !(actual.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+        )
+          return false
+        return unchecked(
+          checker.getTypeOfSymbolAtLocation(field, d).getNonNullableType(),
+          given
+            ? checker.getTypeOfSymbolAtLocation(given, d).getNonNullableType()
+            : actual,
+          seen
+        )
+      })
     seen.delete(expected)
     return unsafe
   }
@@ -175,6 +192,7 @@ route(ctx)`
         'query-guard-probe.ts: unchecked input at line 8',
         'query-guard-probe.ts: unchecked input at line 10',
         'query-guard-probe.ts: unchecked input at line 12',
+        'query-guard-probe.ts: unchecked input at line 14',
       ])
       failures.length = 0
       checked = 0
