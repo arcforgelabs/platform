@@ -106,6 +106,59 @@ workspace=''
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("tofu apply", result.stdout)
         self.assertNotIn("floor ", result.stdout)
+        # OpenTofu 1.13.1 with Keycloak 5.10.0 stores null at creation, then
+        # refreshes the same empty optional set as [] with a no-op plan.
+        client = "12345678-1234-4321-abcd-1234567890ab"
+        state = [
+            dict(rows[0]["change"]["after"], id=client),
+            dict(rows[1]["change"]["after"], client_id=client, id="staff/" + client),
+            dict(rows[2]["change"]["after"], client_id=client, id="staff/" + client),
+        ]
+        noop = [dict(r, change=dict(actions=["no-op"], before=a, after=a, after_unknown={}))
+                for r, a in zip(rows, state)]
+        drift = dict(actions=["update"], before=dict(state[2], optional_scopes=None),
+                     after=state[2], after_unknown={})
+        refresh = dict(rows[2], change=drift)
+        empty = dict(data, resource_changes=noop, resource_drift=[refresh])
+        result = self.run_apply(empty, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("No apply required", result.stdout)
+        self.assertNotIn("tofu apply", result.stdout)
+        self.assertNotIn("floor ", result.stdout)
+
+        def different(index, **fields):
+            copy = noop.copy()
+            changed = dict(state[index], **fields)
+            copy[index] = dict(noop[index], change=dict(noop[index]["change"], before=changed, after=changed))
+            return copy
+
+        for bad in (
+            dict(resource_changes=rows), dict(resource_changes=noop[:2]),
+            dict(resource_changes=different(0, id="other")), dict(resource_changes=different(1, client_id="other")),
+            dict(resource_changes=different(1, id="staff/99999999-1234-4321-abcd-1234567890ab")),
+            dict(resource_changes=different(2, optional_scopes=None)),
+            dict(resource_changes=different(2, optional_scopes=["email"])),
+            dict(resource_drift=[refresh, refresh]), dict(resource_drift=[refresh, existing[1]]),
+            dict(resource_drift=[dict(refresh, previous_address="other")]),
+            dict(resource_drift=[dict(refresh, deposed="other")]),
+            dict(configuration={}), dict(output_changes={"x": {"actions": ["create"]}}),
+            *[dict(resource_drift=[dict(refresh, change=dict(drift, **fields))]) for fields in (
+                dict(actions=["delete", "create"]), dict(importing={"id": "private-fixture"}),
+                dict(after_unknown={"optional_scopes": True}), dict(before=state[2]),
+                dict(before=dict(drift["before"], id="other")),
+                dict(before=dict(drift["before"], optional_scopes=["private-fixture"])),
+                dict(after=dict(state[2], optional_scopes=["private-fixture"])),
+                dict(after=dict(state[2], realm_id="other")), dict(after=dict(state[2], extra=None)),
+                dict(after=dict(state[2], optional_scopes=None)), dict(before=None),
+            )],
+        ):
+            with self.subTest(fields=list(bad)):
+                result = self.run_apply(dict(empty, **bad), *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("tofu apply", result.stdout)
+                self.assertNotIn("floor ", result.stdout)
+                self.assertNotIn("private-fixture", result.stdout + result.stderr)
+
         # A human-readable no-change result can still fail the saved-plan check.
         for extra, reason in (
             (dict(errored=True), "Staff plan errored"),
