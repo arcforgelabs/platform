@@ -75,7 +75,7 @@ def exchange_checks():
             return value == kms.digest(receipt) and (mode != "revoked" or not logged_in)
 
         def access(email):
-            assert email == "writer-publisher@arcforge-runner-2059.iam.gserviceaccount.com"
+            assert email == f"writer-publisher@{kms.PROJECT}.iam.gserviceaccount.com"
             if mode == "private-error":
                 raise ValueError("private-example")
             return "fake"
