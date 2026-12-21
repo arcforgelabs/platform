@@ -495,6 +495,82 @@ Run `python3 -I -B scripts/runner-canary/test-pilot-owner.py /path/to/verified/b
 with only loopback networking and verified stock OpenBao 2.7.4. Discovery,
 GitHub, custody and expiry time are simulated. Live qualification is separate.
 
+### One-time delegation for repeated jobs (held)
+
+The earlier owner window is a single-run option. Do not combine it with
+job_delegation.py. The delegated route is off. It cannot grant itself owner
+access. Keep DELEGATION_SHA256 and ISSUER_QUALIFICATION unset and RELEASES
+empty until an independent live qualification. Never replay the first grant.
+
+**Once.** Require separate approval for this exact scope. Use the owner
+adapter's private Deploy, lock, source proof, cluster, backup, issuance and
+identity inventory, audit, independent rollback custody and time checks.
+Check the dedicated Staff client, subject, group and two existing ACLs.
+Use bind_staff only for an absent binding under its own reviewed scope.
+Authorize the requester store separately if missing. Inspect existing
+objects before any action. Reconcile partial work without retrying.
+
+Install requires fresh names for six JWT mounts and their job roles,
+five ACLs and a separate runner-canary-delegated KV v2 mount. No shared
+default changes. The GitHub mount trusts GitHub discovery. Pin five
+independently held RSA 3072-bit public keys for requester, verifier, publisher,
+inspector and cleanup. Require separate authenticated signers with
+non-exportable keys, no general signing interface and no access to each
+other's keys. The existing requester can request approval for the fixed
+pilot only. It cannot approve. Never deliver it to GitHub. Inspect the
+mounts, config, ACLs, roles, accessors, store UUIDs, effective grants and
+audit before releasing the owner. Revoke and prove denial, then verify all
+services independently. An interrupted install might leave active roles.
+Keep signers and the GitHub job disabled. Independent owner cleanup must
+isolate those roles and reconcile the exact reservation before proceeding.
+
+**Each job.** Keep the private plan, quote, cap, release check, protected
+GitHub environment, Staff hardware approval and separate database gate.
+Only GitHub create on main, first attempt, is covered. The signed run,
+source and workflow revision select one custody key. Never use two
+creates for one grant. A second qualification run must have no external
+effects. A service signer can issue for other pilot runs within its lane.
+It must independently verify the same signed approval, observe the exact
+pending dispatch, reserve each run once and enforce the 15-second claim
+and 45-second staging deadlines. Stock OpenBao validates signatures,
+claims and expiry. It cannot enforce the private approval or detect a
+replayed signed assertion. Exchange immediately in the isolated service
+and never export assertions. Audit all exchanges.
+
+Pin only the digest of the private installation record in reviewed source.
+It binds cluster, entity, subject, delegated store, public keys, approval,
+accessors, inspection proof and issuer qualification. Use stage with the
+digest of the actual proposal, window and installation. Only acknowledge
+arm from a running independent supervise timer. Inspect and compare the
+proof before staging other sessions. Quarantine every grant until the
+durable staged-RUN receipt is verified. A partial grant can still work
+until it expires. On failure keep GitHub pending and reconcile. Never
+redispatch. Keep the public keys in compact delegation-keys.json and the rest in delegation.json. Verify the combined digest. Deliver both files, staged-RUN.json and each private
+session only to the configured consumer. The inspector must read the
+same reviewed configuration before Staff, SQL and publication. The
+independent verifier writes the signed-off result to the first delegated
+path. The publisher reads that version and creates only the second.
+Both writes require CAS zero. Provider scope, expiry, plan and revocation
+proofs remain mandatory. No admin, gateway or new permission per job.
+
+**Expiry.** Allow a 290 to 300 second approval. Requester, inspector,
+verifier and publisher grants last 120 seconds. The writer gets a 60-second
+read token. Even a new login cannot read a version after 90 seconds.
+The independent 480-second cleanup grant has only metadata read and
+delete rights for that pair. Verify provider revocation, job closure,
+both matching versions, deadlines, durable journal and audit before
+destroying either. Soft expiry alone leaves recoverable data. Hold
+mismatches and interrupted deletes for reconciliation.
+
+Run test-job-delegation.py with a verified OpenBao 2.7.4 binary as the
+first argument and --expiry in an isolated network with loopback only.
+It uses PyJWT and cryptography, temporary signing keys and fake identities.
+It revokes the test admin before the first job. The clock for destruction
+is simulated. The expiry case waits 93 real seconds without cleanup.
+Live signers, authenticated service transport, hardware approval, provider
+access and a separate installation rollback procedure still require
+qualification. A passing fixture does not authorize production.
+
 ## First installation and release
 
 The one-time owner adapter for first_install.py must be independently admitted.

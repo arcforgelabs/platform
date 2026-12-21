@@ -50,6 +50,13 @@ def custody(opener, env, run, operation):
         opener, oidc_url(env["ACTIONS_ID_TOKEN_REQUEST_URL"], AUDIENCE), "GitHub writer identity",
         headers={"Authorization": f"Bearer {env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"},
     )["value"]
+    import writer_release
+    if writer_release.DELEGATION_SHA256 is not None:
+        import job_delegation
+        if operation != "create" or job_identity(env)[0] != run or env["GITHUB_WORKFLOW_SHA"] != env["GITHUB_SHA"]:
+            raise Refused("unexpected delegated writer")
+        writer_release.check(env["GRANT"], env["PLAN_SHA256"], operation, "github", time.time())
+        return job_delegation.custody(opener, identity, run, env["GITHUB_SHA"], metadata)
     login = metadata(
         opener, f"{BAO}/v1/auth/{AUTH_MOUNT}/login", "OpenBao writer login",
         headers={"Content-Type": "application/json"},
