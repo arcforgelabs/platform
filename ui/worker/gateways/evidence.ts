@@ -1,4 +1,4 @@
-import type { ConsoleData } from '../db'
+import type { ConsoleDb } from '../db'
 import { permits, type Access } from '../pg/access'
 import type { gatewayConsole } from './console'
 import { readDiscovery } from './discovery'
@@ -79,8 +79,22 @@ type Row = {
   node_id: string | null
 }
 
+// Construct only in the trusted composition root with an uncached private
+// registry reader. The console loader has no general database capability.
+export function gatewayRegistry(db: Pick<ConsoleDb, 'prepare'>) {
+  return async (grant: Access) => {
+    if (!permits(grant, grant, 'discover')) return []
+    const { accountId, computerId, gatewayId, generation } = grant
+    const { results } = await db
+      .prepare(registry)
+      .bind(accountId, computerId, gatewayId, generation)
+      .all<Row>()
+    return results
+  }
+}
+
 export function gatewayEvidence(
-  data: Pick<ConsoleData, 'system'>,
+  registryRead: ReturnType<typeof gatewayRegistry>,
   source: GatewaySources
 ): Load {
   return async (grant) => {
@@ -100,14 +114,7 @@ export function gatewayEvidence(
     )
       return null
     const computer = { computerId, gatewayId, generation }
-    const read = async () =>
-      (
-        await data
-          .system()
-          .prepare(registry)
-          .bind(accountId, computerId, gatewayId, generation)
-          .all<Row>()
-      ).results
+    const read = () => registryRead(grant)
     const rows = await read()
     const inventoryRevision = rows[0]?.inventory_revision
     if (!inventoryRevision || !permits(grant, grant, 'discover')) return null
