@@ -12,12 +12,14 @@ The source adapters use [revision 1](https://github.com/arcforgelabs/platform/bl
 
 ## Write boundaries
 
-| Owner | Path | Required gate |
-| --- | --- | --- |
-| Console integration | [Appearance](../routes/appearance.ts) and [connector edits](../routes/connector.ts) call [changeWanted](../connector/store.ts) | Check before changing desired state. Require an exact agent or whole-host scope. |
-| Customize and Gateways | New jobs, retries, batch changes and existing-host placement | Bind the actor, account, canonical operation and revision at enqueue. Recheck before claim and apply. |
-| Connector integration | [Wanted state polling](../connector-api.ts) and the installed runtime | Reject stale cached intent after reconnect. A GET does not prove that an operation was applied. |
-| Support | Independent diagnostics and recovery | Keep existing consent and approval boundaries. No implicit connector edit. |
+| Owner                  | Path                                                                                                                           | Required gate                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Console integration    | [Appearance](../routes/appearance.ts) and [connector edits](../routes/connector.ts) call [changeWanted](../connector/store.ts) | Check before changing desired state. Require an exact agent or whole-host scope.                      |
+| Customize and Gateways | New jobs, retries, batch changes and existing-host placement                                                                   | Bind the actor, account, canonical operation and revision at enqueue. Recheck before claim and apply. |
+| Connector integration  | [Wanted state polling](../connector-api.ts) and the installed runtime                                                          | Reject stale cached intent after reconnect. A GET does not prove that an operation was applied.       |
+| Support                | Independent diagnostics and recovery                                                                                           | Keep existing consent and approval boundaries. No implicit connector edit.                            |
+
+Use the revision returned by `availability` for a change. Supply the same inventory revision and a maintenance revision that advances on entry and exit, including after a short lease. The raw connector revision alone cannot authorize a queued operation.
 
 Provide `checkWrite` a transaction implementation that reloads grants, generation, configuration, maintenance and `currentEvidence` inside the write fence. The action owner must check the callback result and deadline before committing its mutation in that same transaction. Do not reuse a successful result across stages. Pass no fence when the providers cannot enforce that boundary. Legacy v1 does not carry a claim or apply fence. Do not expose new writes through it.
 

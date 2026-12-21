@@ -1,4 +1,7 @@
-import { decideConnectorHealth } from '../connector/health-decision'
+import {
+  editHealth,
+  type decideConnectorHealth,
+} from '../connector/health-decision'
 import type { ConsoleDb } from '../db'
 import { pollAlloy } from './alloy'
 import { expireSignals } from './store'
@@ -88,31 +91,12 @@ export async function currentEvidence(db: ConsoleDb, input: Input) {
   return samples
 }
 
-export async function availability(db: ConsoleDb, input: Input) {
-  const evidence = await currentEvidence(db, input)
-  const result = decideConnectorHealth({ ...input, evidence })
-  if (result.state !== 'connected') return result
-  // Caller-visible readiness must also fail closed when a required source
-  // has never reported. The transaction owns the separate lease checks.
-  if (
-    !evidence.some(
-      (s) => s.source === 'probe' && s.target.scope === 'gateway'
-    ) ||
-    (input.target.scope === 'agent' &&
-      !evidence.some(
-        (s) => s.source === 'runtime' && s.target.scope === 'agent'
-      ))
-  )
-    return {
-      ...result,
-      state: 'unknown' as const,
-      reason: 'evidence_missing',
-      expiresAt: input.now,
-      allowedActions: [],
-    }
-  return result
+export async function availability(
+  db: ConsoleDb,
+  input: Parameters<typeof editHealth>[0]
+) {
+  return editHealth({ ...input, evidence: await currentEvidence(db, input) })
 }
-
 // Private staff handler only. The caller verifies the support grant for the
 // exact generation and commits an audit entry before returning the link.
 export async function investigate(

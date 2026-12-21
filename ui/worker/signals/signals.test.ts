@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { it, expect } from 'vitest'
+import { editHealth } from '../connector/health-decision'
 import { pgDatabase } from '../db'
 import { testPools } from '../pg/test-pool'
 import { checkWrite, type WriteFence } from './admission'
@@ -118,6 +119,10 @@ it('keeps one gateway incident and scopes its receipts to the recipient and occu
     const [first] = await inbox(db, grant, now)
     expect(first.title).toContain('offline')
     const input = {
+      inventoryRevision: 'i1',
+      maintenanceRevision: 'm1',
+      maintenanceClear: true,
+      verifiedUntil: now + 60000,
       version: 1 as const,
       accountId,
       target,
@@ -266,11 +271,22 @@ it('rechecks the authoritative snapshot on claim and apply', async () => {
     evidence: [report, { ...down, state: 'connected' as const }],
     verifiedUntil: now + 20000,
     maintenanceClear: true,
+    inventoryRevision: 'i1',
+    maintenanceRevision: 'm1',
   }
   const fence: WriteFence = {
     transaction: async (_stage, _change, check) => check(snapshot),
   }
+  change.healthRevision = (await editHealth(snapshot)).healthRevision!
   expect((await checkWrite(fence, 'enqueue', change)).ok).toBe(true)
+  snapshot.evidence.reverse()
+  expect((await checkWrite(fence, 'claim', change)).ok).toBe(true)
+  snapshot.maintenanceRevision = 'm2'
+  expect(await checkWrite(fence, 'apply', change)).toEqual({
+    ok: false,
+    code: 'conflict',
+  })
+  change.healthRevision = (await editHealth(snapshot)).healthRevision!
   access.grantRevision = 'g2'
   expect(await checkWrite(fence, 'claim', change)).toEqual({
     ok: false,
