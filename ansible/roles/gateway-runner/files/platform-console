@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed console jobs: sudo -n platform-console d1-history|migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test [stamp]|pg-restore [stamp]|pg-backup-key main|<main SHA>.
+"""Fixed console jobs: sudo -n platform-console release-status|d1-history|migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test [stamp]|pg-restore [stamp]|pg-backup-key main|<main SHA>.
 
 migrate: applies ui/worker/migrations to the console's D1 order database
 from a copy of merged main (scripts/console/migrate.py).
@@ -749,21 +749,26 @@ def history_manifest(dest):
     return account, names
 
 
-def read_d1_history(account, database):
+def console_plan_token():
     with os.fdopen(os.open(D1_PLAN, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
-            raise Refused("D1 history requires the root-only Console plan slot")
+            raise Refused("Worker and D1 reads require the root-only Console plan slot")
         tokens = [line.rstrip("\n").partition("=")[2] for line in stream
                   if line.startswith("CLOUDFLARE_API_TOKEN=")]
     if len(tokens) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{20,256}", tokens[0]):
-        raise Refused("D1 history requires one valid Console plan token")
+        raise Refused("Worker and D1 reads require one valid Console plan token")
+    return tokens[0]
+
+
+def read_d1_history(account, database):
+    token = console_plan_token()
     # No redirects, proxy settings, caller input, DDL or ledger bootstrap.
     client = http.client.HTTPSConnection("api.cloudflare.com", timeout=30)
     try:
         client.request("POST", f"/client/v4/accounts/{account}/d1/database/{database}/query",
                        json.dumps({"sql": "SELECT name FROM d1_migrations ORDER BY id LIMIT 50"}),
-                       {"Authorization": "Bearer " + tokens[0], "Content-Type": "application/json"})
+                       {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         response = client.getresponse()
         if response.status != 200:
             raise Refused("D1 history read unavailable")
@@ -795,7 +800,101 @@ def d1_history(dest, env):
     return 0
 
 
-MODES = ("d1-history", "migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values",
+APPLIED_CONSOLE = "/var/lib/platform-tofu-applied/console"
+WORKER_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+PILOT_BINDINGS = {"BILLING_SHADOW", "BILLING_RATED_USAGE", "BILLING_SANDBOX_PORTAL",
+                  "BILLING_SANDBOX_ACCOUNT", "BILLING_SANDBOX_WEBHOOK_SECRET"}
+
+
+def worker_get(account, token, suffix):
+    client = http.client.HTTPSConnection("api.cloudflare.com", timeout=15)
+    try:
+        client.request("GET", f"/client/v4/accounts/{account}/workers/scripts/arcforge-console/{suffix}",
+                       headers={"Authorization": "Bearer " + token})
+        response = client.getresponse()
+        if response.status != 200:
+            raise Refused("Console Worker read unavailable")
+        raw = response.read(1048577)
+        if len(raw) > 1048576:
+            raise Refused("oversized Worker response")
+        payload = json.loads(raw)
+        if payload.get("success") is not True or payload.get("errors"):
+            raise Refused("Console Worker read failed")
+        return payload["result"]
+    finally:
+        client.close()
+
+
+def deployment_rows(result):
+    rows = []
+    for deployment in result["deployments"][:2]:
+        versions = {}
+        if not WORKER_ID.fullmatch(deployment["id"]) or not 1 <= len(deployment["versions"]) <= 2:
+            raise Refused("unexpected Console deployment")
+        for entry in deployment["versions"]:
+            version, weight = entry["version_id"], entry["percentage"]
+            if (not WORKER_ID.fullmatch(version) or version in versions
+                    or type(weight) not in (float, int) or not 0 <= weight <= 100):
+                raise Refused("invalid Worker allocation")
+            versions[version] = weight
+        if sum(versions.values()) != 100:
+            raise Refused("incomplete Worker allocation")
+        rows.append(dict(deployment=deployment["id"], percentages=versions))
+    if not rows:
+        raise Refused("missing active deployment")
+    return rows
+
+
+def binding_summary(version, result):
+    if result["id"] != version:
+        raise Refused("Worker version mismatch")
+    bindings = {}
+    target_fields = {"d1": "database_id", "kv_namespace": "namespace_id", "r2_bucket": "bucket_name",
+                     "hyperdrive": "id", "service": "service"}
+    for binding in result["resources"]["bindings"]:
+        name, kind = binding["name"], binding["type"]
+        if (not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", name) or name in bindings
+                or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", kind)):
+            raise Refused("invalid Worker binding metadata")
+        bindings[name] = dict(type=kind)
+        if kind in target_fields:
+            target = binding.get(target_fields[kind])
+            if kind == "d1" and "id" in binding:
+                if "database_id" in binding and binding["id"] != target:
+                    raise Refused("conflicting D1 binding targets")
+                target = binding["id"]
+            if not isinstance(target, str) or not target:
+                raise Refused("missing Worker binding target")
+            bindings[name]["target_sha256"] = hashlib.sha256(target.encode()).hexdigest()
+    if not bindings:
+        raise Refused("missing Console bindings")
+    return dict(bindings=bindings, billing_pilot_absent=PILOT_BINDINGS.isdisjoint(bindings))
+
+
+def release_status(dest):
+    account, _ = history_manifest(dest)
+    with os.fdopen(os.open(APPLIED_CONSOLE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+            raise Refused("unsafe Console receipt")
+        receipt = stream.read(42)
+        if not re.fullmatch(rb"[0-9a-f]{40}\n", receipt):
+            raise Refused("invalid Console receipt")
+    token = console_plan_token()
+    rows = deployment_rows(worker_get(account, token, "deployments"))
+    versions = {}
+    for row in rows:
+        for version in row["percentages"]:
+            if version not in versions:
+                versions[version] = binding_summary(version, worker_get(account, token, "versions/" + version))
+    if deployment_rows(worker_get(account, token, "deployments")) != rows:
+        raise Refused("Console deployment changed during read")
+    print(json.dumps(dict(apply_floor=receipt.decode().strip(), active=rows[0],
+                          previous=rows[1] if len(rows) == 2 else None, versions=versions)))
+    return 0
+
+
+MODES = ("release-status", "d1-history", "migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values",
          "pg-setup", "pg-count", "pg-copy", "pg-copy-back", "pg-backups", "pg-restore-test", "pg-restore",
          "pg-backup-key", "pg-watch", "local-pilot-handoff")
 
@@ -811,8 +910,8 @@ def main(argv, *, direct=None):
         stamp = argv.pop(1)
     if len(argv) != 2 or argv[0] not in MODES or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
-    if argv[0] == "d1-history" and argv[1] == "main":
-        raise Refused("D1 history requires an exact main commit")
+    if argv[0] in ("d1-history", "release-status") and argv[1] == "main":
+        raise Refused("Console read requires an exact main commit")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
@@ -834,7 +933,7 @@ def main(argv, *, direct=None):
     # stack's lock, so this job must not hold it.
     # Tools-only installs share the role lock. Take the publication lock
     # first when the job must keep the active source fixed through its effect.
-    pin_active_source = direct is not None or argv[0] in ("local-pilot-handoff", "d1-history")
+    pin_active_source = direct is not None or argv[0] in ("local-pilot-handoff", "d1-history", "release-status")
     locks = [rs.host_lock(rs.TOOLS_LOCK)] if pin_active_source else []
     if argv[0] not in ("runner-token", "pg-backup-key", "local-pilot-handoff"):
         locks.append(rs.host_lock("console"))
@@ -843,7 +942,7 @@ def main(argv, *, direct=None):
         repo = json.load(stream)["repo"]
     tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if argv[0] in ("local-pilot-handoff", "d1-history"):
+    if argv[0] in ("local-pilot-handoff", "d1-history", "release-status"):
         sha = rs.resolve(tt.github, repo, token, argv[1], trains=False)
     elif direct is None:
         sha = rs.resolve(tt.github, repo, token, argv[1])
@@ -866,8 +965,8 @@ def main(argv, *, direct=None):
         provider_modes = ("stripe-values", "runner-token", "box-status-values", "account-values",
                           "pg-backup-key", "local-pilot-handoff")
         source = rs.installed_source()
-        if argv[0] == "d1-history" and (repo != "arcforgelabs/platform" or source.selected() != sha):
-            raise Refused("D1 history requires the active installed Platform source")
+        if argv[0] in ("d1-history", "release-status") and (repo != "arcforgelabs/platform" or source.selected() != sha):
+            raise Refused("Console read requires the active installed Platform source")
         if argv[0] == "local-pilot-handoff" and source.selected() != sha:
             raise ValueError("pilot handoff needs the active installed source")
         source.checkout(sha, dest)
@@ -912,6 +1011,8 @@ def main(argv, *, direct=None):
 
 def dispatch(rs, argv, dest, locks, stamp, sha):
     print("platform-console: " + argv[0] + " from main at " + sha, file=sys.stderr, flush=True)
+    if argv[0] == "release-status":
+        return release_status(dest)
     if argv[0] == "d1-history":
         return d1_history(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
     if argv[0] == "stripe-values":
