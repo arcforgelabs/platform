@@ -32,7 +32,10 @@ remain in service. A rehearsal match is evidence for review only.
    revision. Requery pending invoices and payment state on every attempt.
 3. Give Gateways the stripeSandbox adapter with current placement authority,
    server pricing and entitlement checks. Use quote, accept and verified.
-   Pass the unmodified signed test event body and signature to receive.
+   Mount receiveSandbox(request, billing, ensureJob) on the dedicated POST route.
+   Use an unmodified request, the stripeSandbox adapter and an idempotent
+   durable job reservation callback. Acknowledge only after persistence.
+   An ambiguous handoff returns 503. Retry with the same order key.
    Never enqueue a second job on webhook replay. Retry delivery by order ID.
    Pass the trusted result of Gateways.advance to recordFulfilment. A failed
    job requires review and cannot start another collection.
@@ -52,3 +55,51 @@ collection in place. It does not reverse a provider operation.
 
 Provider renewal, rollback, consent and cutover need separate release evidence.
 Local database and simulated Stripe checks do not establish those outcomes.
+
+## Provider activation checklist
+
+Use an isolated test Worker and database. Never replace the checkout key on a
+running environment. Platform 7 owns registration, bundle and release. Finance
+supplies verified identifiers and permissions through the approved secret store.
+Keep credentials, raw events and customer details out of review evidence.
+
+| Input                          | Required evidence                                                                                                                                                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| STRIPE_SECRET_KEY              | Restricted test key in the isolated Worker. Read the current account, customer, subscriptions, subscription schedules, invoice items, invoices and lines, invoice payments, intents, charges, refunds and checkout sessions. |
+| BILLING_SANDBOX_ACCOUNT        | Independently confirmed Stripe sandbox account ID. The current account must match.                                                                                                                                           |
+| BILLING_SANDBOX_WEBHOOK_SECRET | Signing secret for the dedicated sandbox invoice.paid endpoint. Never reuse STRIPE_WEBHOOK_SECRET. Preserve the raw body and Stripe-Signature header.                                                                        |
+| BILLING_SHADOW                 | One independently verified test organisation and customer. Confirm the corresponding test Metronome contract, usage watermark and credit balance.                                                                            |
+| MigrationEvidence              | Fresh independent resource inventory, paid invoice lines and service boundaries, stop evidence, consent, rated amounts and one proposed invoice. Use an unfinalised preview outside the collection queue.                    |
+
+Run inspectSandbox with the exact immutable snapshot immediately before
+rehearseMigration. Continue only on observed for that revision. It reads the
+provider without creating a preview, changing customer state or collecting
+money. It checks one customer with up to 20 resource lines. Pagination, extra
+subscriptions (including history), mismatched prices or quantities, unexpected
+renewals, unattached future schedules, pending items and draft, open or uncollectible invoices require
+review. The subscription period cross-check cannot prove payment. Finance must
+verify captured payments, disputes, refunds, adjustments, tax and credit receipts
+separately. Neither adapter approves activation.
+
+Use an independently provisioned test event with account_id, order_id and
+quote_revision on the invoice. Check the accepted server quote, customer, price,
+currency, captured amount and refund state. Replay the signed delivery and a
+different event ID for the same invoice. Retain one payment receipt and one
+Gateways job. A repeated test delivery must never initiate a payment request.
+Record revision, observation time, expected versus observed totals, receipt
+counts and hold reasons in the private release record.
+
+## Rollback rehearsal
+
+1. Pause the dedicated receiver and dispatch. Remove the test pilot setting and
+   disable rated reads and the sandbox portal. Keep the legacy endpoint intact.
+2. Preserve the account revision, immutable mappings, usage watermark, order,
+   invoice, payment and job receipts. Do not clear deduplication keys or replay
+   checkout. Inspect an uncertain job by its original operation ID.
+3. Compare both provider inventories against the last accepted paid-through
+   boundaries. Account for in-flight invoices, credit notes, refunds and late
+   events. Quarantine any unexplained difference. Never restart a retired
+   renewal automatically or let both collectors cover the same interval.
+4. Finance and release must document the single authorised collector for every
+   interval and verify the next invoice before resuming. Repeat the read checks
+   with fresh evidence. No live switching or customer edits are part of this drill.

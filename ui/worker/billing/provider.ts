@@ -4,6 +4,34 @@ import type { ConsoleDb } from '../db'
 import { idOf, pilotFor } from './reconcile'
 import { storedBilling } from './store'
 
+type SandboxEnv = CheckoutEnv & {
+  BILLING_SANDBOX_ACCOUNT?: string
+  BILLING_SANDBOX_WEBHOOK_SECRET?: string
+}
+
+export function sandboxReader(env: SandboxEnv, accountId: string) {
+  const pilot = pilotFor(accountId, env.BILLING_SHADOW)
+  const expected = env.BILLING_SANDBOX_ACCOUNT
+  if (
+    !pilot ||
+    pilot.live ||
+    keyMode(env.STRIPE_SECRET_KEY) !== false ||
+    !expected ||
+    !/^acct_[A-Za-z0-9]+$/.test(expected)
+  )
+    throw new Error('unavailable')
+  const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
+    httpClient: Stripe.createFetchHttpClient(),
+    maxNetworkRetries: 0,
+    timeout: 10000,
+  })
+  async function checkAccount() {
+    if ((await stripe.accounts.retrieveCurrent()).id !== expected)
+      throw new Error('unavailable')
+  }
+  return { stripe, pilot, checkAccount }
+}
+
 type Inputs = Parameters<typeof storedBilling>[3]
 
 // Shared server-side constructor for Gateways and a dedicated sandbox event
@@ -12,27 +40,23 @@ type Inputs = Parameters<typeof storedBilling>[3]
 // must never consume the same order as the new Gateways adapter.
 export function stripeSandbox(
   db: ConsoleDb,
-  env: CheckoutEnv,
+  env: SandboxEnv,
   accountId: string,
   inputs: Omit<Inputs, 'settledInvoice' | 'webhookSecret'>
 ) {
-  const pilot = pilotFor(accountId, env.BILLING_SHADOW)
+  const { stripe, pilot, checkAccount } = sandboxReader(env, accountId)
+  const secret = env.BILLING_SANDBOX_WEBHOOK_SECRET
   if (
-    !pilot ||
-    pilot.live ||
-    keyMode(env.STRIPE_SECRET_KEY) !== false ||
-    !env.STRIPE_WEBHOOK_SECRET
+    !secret?.startsWith('whsec_') ||
+    secret.length <= 6 ||
+    secret === env.STRIPE_WEBHOOK_SECRET
   )
     throw new Error('unavailable')
-  const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
-    httpClient: Stripe.createFetchHttpClient(),
-    maxNetworkRetries: 0,
-    timeout: 10000,
-  })
   return storedBilling(db, accountId, env.BILLING_SHADOW, {
     ...inputs,
-    webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+    webhookSecret: secret,
     async settledInvoice(id) {
+      await checkAccount()
       const invoice = await stripe.invoices.retrieve(id)
       if (
         invoice.id !== id ||
