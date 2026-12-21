@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it } from 'vitest'
 import { gatewayRecords } from './storage'
@@ -6,7 +7,7 @@ import { gatewayRecords } from './storage'
 it('isolates order recovery and rejects foreign, stale and duplicate claims', async () => {
   const db = new DatabaseSync(':memory:')
   try {
-    db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'))
+    db.exec(readFileSync(path.join(import.meta.dirname, 'schema.sql'), 'utf8'))
     const records = (account: string) =>
       gatewayRecords(account, {
         read: async (sql, args) =>
