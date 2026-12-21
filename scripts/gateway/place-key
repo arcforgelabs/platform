@@ -11,6 +11,7 @@
     <value> | sudo place-key order-runner/stripe-restricted-key [--replace]
     <value> | sudo place-key clawrouter/admin-token [--replace]
     <value> | sudo place-key clawrouter/metronome-key [--replace]
+    <value> | sudo place-key billing/cloudflare-reader [--replace]
     <value> | sudo place-key clawrouter/openai-boxes-key [--replace]
     <value> | sudo place-key clawrouter/baseten-boxes-key [--replace]
     <value> | sudo place-key clawrouter/meta-boxes-key [--replace]
@@ -279,6 +280,7 @@ GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
 # the form of its one value. A fixed list: no other folder or file is made.
 HEADER_VALUE = r"[\x21-\x7e]{16,512}"  # no space, no control character
 KEY_FILES = {
+    "billing/cloudflare-reader": re.compile(r"^[A-Za-z0-9_-]{40,256}\Z"),
     # platform-order-runner STRIPE_KEY: Subscriptions, Invoices, Coupons read.
     "order-runner/stripe-restricted-key": re.compile(r"^rk_(live|test)_[A-Za-z0-9]{20,200}$"),
     # platform-clawrouter ADMIN_TOKEN and METRONOME_KEY.
@@ -815,7 +817,8 @@ def migrate_openbao(target, secrets, preflight=False):
 # Provider/trust/code authority versus ordinary product credentials. This is
 # destination policy, not a caller-set "privileged" bit. OpenBao keeps its
 # own staff gate. Product billing/model/mail tokens remain ordinary writes.
-INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token"))
+INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token",
+                             "billing/cloudflare-reader"))
 INFRA_ENV_NAMES = frozenset((SSH_SUPPORT_MEMBERS, "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
 
 def infrastructure_slot(target, name=None):

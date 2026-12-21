@@ -30,6 +30,30 @@ loader.exec_module(m)
 SHA = "b" * 40
 
 
+class CloudflareUsage(unittest.TestCase):
+    def test_only_fixed_reads_and_redacted_totals(self):
+        seat = {"id": "private", "access_seat": True, "gateway_seat": True}
+        page = {"success": True, "result": [seat], "result_info": {"page": 1, "total_count": 1, "count": 1}}
+        row = {"dimensions": {"bucketName": "private"}, "max": {"payloadSize": 42}}
+        account = {"storage": [row], "operations": [{"sum": {"requests": 7}}]}
+        graph = {"data": {"viewer": {"accounts": [account]}}}
+        day = m.datetime.date(2026, 12, 21)
+        with patch.object(m, "usage_request", side_effect=[page, graph]) as call:
+            totals = m.usage_totals("dummy", day)
+            self.assertEqual(call.call_args_list[0].args, ("dummy", f"/accounts/{m.ACCOUNT}/access/users?page=1&per_page=100"))
+            _, path, body = call.call_args_list[1].args
+            self.assertEqual(path, "/graphql")
+            self.assertTrue(body["query"].startswith("query "))
+            self.assertEqual(body["variables"]["end"], "2026-12-22T00:00:00Z")
+            self.assertEqual(totals, {"day_utc": "2026-12-21", "occupied_now": 1, "users_now": 1,
+                                      "storage_buckets": 1, "sum_bucket_peak_payload_bytes": 42, "observed_requests": 7})
+        account["storage"].append(row)
+        with patch.object(m, "usage_request", side_effect=[page, graph]), self.assertRaises(m.Refused):
+            m.usage_totals("dummy", day)
+        with patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(m.Refused):
+            m.run("cloudflare-usage", None, None)
+
+
 class Job(unittest.TestCase):
     def test_unsafe_inputs_and_nonroot_never_load_owner(self):
         with patch.object(m.importlib.machinery, "SourceFileLoader") as load:

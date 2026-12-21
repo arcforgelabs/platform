@@ -941,6 +941,33 @@ moved stops it. If Cloudflare refuses that body (nothing written), it retries
 once with the fields the provider writes. A duration already set is left alone. It uses
 the tofu/customers apply key (Zero Trust Write). Run it once, before the first
 WARP app change. Lane YubiKey.
+
+**Cloudflare billing read (#2380)**
+
+Use the attended Staff route only. Install the reviewed gateway tools and
+activate the source before the first read. The token belongs to the platform
+account. Select Account Analytics Read and Access: Users Read only. Restrict
+the client address to the verified gateway egress and set a 90-day expiry.
+Check the summary before creation. Record the activation and expiry in the
+secret register. Never use a deployment key or grant R2 object access.
+
+Feed the token once on private input to `place-key billing/cloudflare-reader`
+under the infrastructure approval. Use `--replace` only for rotation. Run
+`platform-order-setup cloudflare-usage SHA` with the installed main commit.
+It prints current seat counts and yesterday's UTC R2 bucket count, sum of
+individual peak payload sizes and observed requests. These are diagnostic
+totals. They cannot establish billable usage or identify a payer.
+
+If initial setup fails, revoke the new token and verify its absence in
+Cloudflare. Keep the reader disabled until a fresh replacement passes.
+Before rotation, confirm the previous token is still active and restorable
+from approved secret custody. Stop if it cannot be restored. If the new read
+fails, restore the previous token via the same approved replacement route,
+verify the restored read, then revoke the failed token and check revocation.
+If restoration fails, keep the reader disabled and reconcile the journal.
+On success revoke the old token and check revocation. No operator wire, scheduled
+collection, customer debits or changes to Access seats are enabled here.
+
 `822 seat-expiry SHA` runs `platform-reviewed-apply seat-expiry SHA`: the
 same job for the account's seat expiry, `user_seat_expiration_inactive_time`
 set to 730h (one month, Cloudflare's smallest value). Cloudflare then removes
