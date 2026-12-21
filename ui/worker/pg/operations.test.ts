@@ -22,11 +22,28 @@ it('isolates the private operation stores and rolls back a mixed-account reserva
       'signal_receipts',
       'customize_operations',
       'customize_versions',
+      'billing_records',
+      'billing_heads',
+      'billing_usage',
     ]) {
       await expect(app.prepare('SELECT * FROM ' + table).all()).rejects.toThrow(
         /permission denied/
       )
     }
+    const system = pgDatabase(pools.system, { role: 'system' })
+    await system
+      .prepare('INSERT INTO billing_heads VALUES (?,?)')
+      .bind(accountId, 'r1')
+      .run()
+    await system
+      .prepare('INSERT INTO billing_heads VALUES (?,?)')
+      .bind('c00002', 'r2')
+      .run()
+    const event = system.prepare('INSERT INTO billing_records VALUES (?,?,?)')
+    await event.bind(accountId, 'one-event', '{}').run()
+    await expect(event.bind('c00002', 'one-event', '{}').run()).rejects.toThrow(
+      /unique/
+    )
     const tx = gatewayTransaction(pools.system, accountId)
     const job = JSON.stringify(['job', accountId, 'one'])
     await expect(
