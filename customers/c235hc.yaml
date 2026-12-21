@@ -10,6 +10,7 @@ boxes:
     plan: "vx1-g-2c-8g-120s"
   c235hc:
     box_status: false
+    console_listed: false
     agent_name: "Arc Forge Ultra"
     order: "2a294471-62a1-466c-a7a2-ae22a1fab0fc"
     build: "team-server"
