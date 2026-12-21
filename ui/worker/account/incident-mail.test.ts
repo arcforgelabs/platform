@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { pgDatabase } from '../db'
 import { testPools } from '../pg/test-pool'
@@ -11,16 +10,6 @@ import type { Scope } from './scope'
 it('rechecks the active occurrence and grant before delivering redacted mail once', async () => {
   const pools = await testPools()
   try {
-    const sql = (file: string) =>
-      readFileSync(import.meta.dirname + '/' + file, 'utf8')
-    await pools.pg.exec(
-      'BEGIN; SET LOCAL ROLE console_owner; SET LOCAL search_path=console;' +
-        sql('../signals/0046.sql') +
-        sql('../signals/22-policy.sql') +
-        sql('0049.sql') +
-        sql('25-policy.sql') +
-        'COMMIT;'
-    )
     const db = pgDatabase(pools.system, { role: 'system' })
     const now = Date.now()
     const base = { accountId: 'c00001', version: 1 } as const
