@@ -19,6 +19,10 @@ import time
 
 TARGET = "prod-forge-gateway"
 ACCOUNT = "samuel-direct"
+CONSOLE_CUT = "8688a5f91c2d9e4fa717e34a518fe9aee4b437bc"
+CONSOLE_ORDER = "console-2399-release-8688a5f9"
+CONSOLE_PLAN = ("console-plan-2399", "console-plan-2399-status")
+CONSOLE_PLAN_ROOT = "/run"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
 SURE_ACCOUNT = "samuel-direct-sure"
@@ -180,6 +184,8 @@ MODES = {
 
 
 def parse_request(argv):
+    if len(argv) == 3 and argv[0] in CONSOLE_PLAN and argv[1:] == [CONSOLE_CUT, CONSOLE_ORDER]:
+        return CONSOLE_CUT, CONSOLE_ORDER, None
     if (len(argv) == 2 and (argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status") or SHA.fullmatch(argv[0]))
             and JOURNAL.fullmatch(argv[1])):
         return argv[0], argv[1], None
@@ -561,6 +567,80 @@ class Approval:
             journals.journal_append(self.account, entry, durable=True)
 
 
+def console_plan_tail(output):
+    # Only structural summaries. Never retain provider text, attribute values,
+    # customer keys, diagnostics, or a plan capable of being applied.
+    clean = re.sub(rb"\x1b\[[0-9;]*m", b"", output)
+    counts = re.findall(rb"^Plan: (\d{1,6}) to add, (\d{1,6}) to change, (\d{1,6}) to destroy\.$",
+                        clean, re.MULTILINE)
+    if len(counts) != 1:
+        return ["plan counts unavailable; reconcile"]
+    changes = re.findall(rb"^  # ([a-z0-9_]+\.[a-z0-9_]+)(?:\[.*?\])? (?:will |must |is )", clean, re.MULTILINE)
+    fields = re.findall(rb"^ +[~+-] +([a-z_][a-z0-9_]{0,63}) +=", clean, re.MULTILINE)
+    resources = {"cloudflare_workers_script.console" if r == b"cloudflare_workers_script.console"
+                 else "other" for r in changes}
+    allowed = {b"assets", b"content_sha256", b"content_file", b"bindings", b"modified_on",
+               b"created_on", b"etag", b"deployment_id", b"version_id", b"tags", b"id"}
+    attributes = {f.decode() if f in allowed else "other" for f in fields}
+    return ["add=%d change=%d destroy=%d" % tuple(map(int, counts[0])),
+            "resources=" + ",".join(sorted(resources)), "attributes=" + ",".join(sorted(attributes))]
+
+
+def console_plan(approval, launcher):
+    role, shelf = approval.role, approval.shelf
+    approval.account = "samuel-direct-console-release"
+    role.host_lock(role.TOOLS_LOCK)
+    role.host_lock("console")
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    if (SHELVES.parent / "current").resolve(strict=True) != shelf:
+        raise ValueError("Console plan launcher changed")
+    journals = approval.journal_owner()
+    account = approval.account
+    entries = journals.journal_entries(account, strict=True)
+    if approval.argv[0] == CONSOLE_PLAN[1]:
+        print(json.dumps([e for e in entries if e.get("journal") == CONSOLE_ORDER]))
+        return 0
+    if entries:
+        raise ValueError("Console plan already opened; reconcile the original journal")
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend",
+                            "--type=service", "--state=active,activating,deactivating,reloading",
+                            "platform-apply-console-*"], check=True, capture_output=True)
+    if units.stdout.strip():
+        raise ValueError("an active Console apply needs reconciliation")
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("unexpected Console repository")
+    github = approval.load("console_plan_github", shelf / "libexec/platform-runner/platform-github-token")
+    role.resolve(github.github, repo, github.installation_token({"contents": "read"}), CONSOLE_CUT, trains=False)
+    role.ci_gate_passed(repo, CONSOLE_CUT)
+    installed = role.installed_source()
+    current = Path(installed.snapshot(installed.selected()))
+    tofu = approval.trusted(shelf / "sbin/platform-tofu")
+    for path in (launcher, tofu):
+        if path.read_bytes() != (current / "ansible/roles/gateway-runner/files" / path.name).read_bytes():
+            raise ValueError("installed Console plan tools differ")
+    with tempfile.TemporaryDirectory(prefix="console-2399-", dir=CONSOLE_PLAN_ROOT) as dest:
+        installed.checkout(CONSOLE_CUT, dest)
+        native = approval.load("console_plan_native", shelf / "sbin/platform-ordinary-provider")
+        if approval.admitted_session(native) != approval.session:
+            raise ValueError("Console plan session changed")
+        record = dict(journal=CONSOLE_ORDER, source=CONSOLE_CUT, target="tofu/console")
+        journals.journal_append(account, dict(record, event="open",
+                                order="https://github.com/arcforgelabs/platform/issues/2399"), durable=True)
+        record.update(job="console-2399-plan", caller="samuel", command="platform-tofu plan tofu/console")
+        journals.journal_append(account, dict(record, event="start"), durable=True)
+        # An interruption leaves the start unresolved. Never infer success or replay.
+        result = subprocess.run([str(tofu), "plan", "tofu/console"], cwd=dest, stdin=subprocess.DEVNULL,
+                                env={"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8"},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        tail = console_plan_tail(result.stdout) if result.returncode == 0 else ["Console plan failed"]
+        exit_code = 0 if result.returncode == 0 and tail[0].startswith("add=") else 1
+        receipt = dict(record, event="end", exit=exit_code, provider_exit=result.returncode, tail=tail)
+        journals.journal_append(account, receipt, durable=True)
+        print(json.dumps(receipt))
+        return exit_code
+
+
 def reef_support(approval, launcher):
     role, shelf = approval.role, approval.shelf
     libexec = shelf / "libexec/platform-runner"
@@ -786,6 +866,8 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status"):
         return approval.status()
     approval.prepare()
+    if argv[0] in CONSOLE_PLAN:
+        return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
     if argv[0] == ROBOFORGE_RECOVERY:

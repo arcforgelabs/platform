@@ -83,6 +83,22 @@ class RehearsalPolicy(unittest.TestCase):
         hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
         return hardware
 
+    def test_console_plan_admission_pins_order_and_source(self):
+        sha = "8688a5f91c2d9e4fa717e34a518fe9aee4b437bc"
+        order = "console-2399-release-8688a5f9"
+        with mock.patch.object(owner, "load"), mock.patch.object(
+                owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
+            for command in ("console-plan-2399", "console-plan-2399-status"):
+                with self.assertRaisesRegex(ValueError, "checking installed owner"):
+                    owner.native_admission([command, sha, order], direct_role=True)
+                self.assertTrue(verify.call_args.args[0].endswith("/sbin/platform-role-direct"))
+                verify.reset_mock()
+                for args in ([command, SHA, order], [command, sha, "other"], [command, sha, order, "apply"],
+                             [command + "-apply", sha, order]):
+                    with self.assertRaisesRegex(ValueError, "invalid fixed direct role"):
+                        owner.native_admission(args, direct_role=True)
+                    verify.assert_not_called()
+
     def test_reason_command_reaches_installed_owner_check_only_for_exact_forms(self):
         with mock.patch.object(owner, "load"), mock.patch.object(
                 owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
@@ -172,6 +188,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_mint_scripts=[], inventory_hostname=host,
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
+                self.assertEqual(route + " ^console-plan-2399(-status)? 8688a5f91c2d9e4fa717e34a518fe9aee4b437bc console-2399-release-8688a5f9$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)

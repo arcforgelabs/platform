@@ -867,6 +867,62 @@ class RoleSelfTests(unittest.TestCase):
                     rs.main(argv, direct=mock.Mock(mode=selected))
             lock.assert_not_called()
 
+    def test_console_order_plan_is_fixed_and_redacts_the_tail(self):
+        direct = rs.load("console_plan_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        sha, journal = direct.CONSOLE_CUT, direct.CONSOLE_ORDER
+        for cmd in direct.CONSOLE_PLAN:
+            self.assertEqual(direct.parse_request([cmd, sha, journal]), (sha, journal, None))
+            for args in ([cmd, SHA, journal], [cmd, sha, "another"], [cmd, sha, journal, "apply"]):
+                with self.assertRaises(ValueError):
+                    direct.parse_request(args)
+        plan = (b'  # cloudflare_workers_script.console["private"] will be updated in-place\n'
+                b'  ~ content_sha256 = "before" -> "after"\n  ~ private_field = "private"\n'
+                b'\x1b[1mPlan:\x1b[0m 0 to add, 1 to change, 0 to destroy.\n')
+        self.assertEqual(direct.console_plan_tail(plan), [
+            "add=0 change=1 destroy=0", "resources=cloudflare_workers_script.console",
+            "attributes=content_sha256,other"])
+        self.assertEqual(direct.console_plan_tail(plan + plan), ["plan counts unavailable; reconcile"])
+
+    def test_console_plan_journals_once_with_no_apply_or_replay(self):
+        direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        request = mock.Mock(argv=[direct.CONSOLE_PLAN[0], direct.CONSOLE_CUT, direct.CONSOLE_ORDER])
+        request.admitted_session.return_value = request.session
+        journals = request.journal_owner.return_value
+        entries = []
+        journals.journal_entries.return_value = entries
+        def append(account, event, *, durable):
+            self.assertEqual(account, "samuel-direct-console-release")
+            self.assertTrue(durable)
+            entries.append(event)
+        journals.journal_append.side_effect = append
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(direct.subprocess, "run") as run:
+            direct.CONSOLE_PLAN_ROOT = temp
+            direct.SHELVES = Path(temp, "releases")
+            request.shelf = direct.SHELVES / "selected"
+            Path(temp, "current").symlink_to(request.shelf)
+            request.trusted.side_effect = Path
+            request.role.PATH = "/fixed"
+            request.role.CONFIG = Path(temp, "config")
+            request.role.CONFIG.write_text('{"repo":"arcforgelabs/platform"}')
+            request.role.installed_source.return_value.snapshot.return_value = temp
+            for name in ("platform-role-direct", "platform-tofu"):
+                for directory in ("releases/selected/sbin", "ansible/roles/gateway-runner/files"):
+                    path = Path(temp, directory, name)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(name)
+            launcher = request.shelf / "sbin/platform-role-direct"
+            run.side_effect = [mock.Mock(stdout=b""), mock.Mock(returncode=0, stdout=b"private")]
+            with mock.patch("builtins.print"):
+                self.assertEqual(direct.console_plan(request, launcher), 1)
+                with self.assertRaisesRegex(ValueError, "already opened"):
+                    direct.console_plan(request, launcher)
+            self.assertEqual([e["event"] for e in entries], ["open", "start", "end"])
+            self.assertEqual(entries[-1]["exit"], 1)
+            self.assertEqual(entries[-1]["provider_exit"], 0)
+            self.assertNotIn("private", str(entries))
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0], [str(request.shelf / "sbin/platform-tofu"), "plan", "tofu/console"])
+
     def test_direct_check_and_tools_requests_are_exact_and_keep_old_forms(self):
         direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         for mode in ("check", "tools", "grafana-key-dates", "grafana-key-dates-reconcile",
