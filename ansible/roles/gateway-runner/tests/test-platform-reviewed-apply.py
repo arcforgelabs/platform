@@ -1916,6 +1916,52 @@ class Console2399(unittest.TestCase):
         with self.assertRaises(ra.Refused):
             ra.console_2399_plan(self.plan)
 
+    def test_fixed_selector_outside_tool_shelf(self):
+        role = FILES.parent
+        fixed = "/usr/local/libexec/platform-runner/platform-operator-command"
+        self.assertIn("platform_libexec_dir: " + str(Path(fixed).parent),
+                      (role / "defaults/main.yml").read_text())
+        self.assertIn('dest: "{{ platform_libexec_dir }}/platform-operator-command"',
+                      (role / "tasks/scripts.yml").read_text())
+        shell = (FILES / "platform-tofu").read_text()
+        receipt = shell[shell.index("console_2399_receipt() {"):shell.index("console_2399_compare() {")]
+        branch = shell[shell.index('  elif [ "$stack" = tofu/console ] && [ "$sha" = ' + self.sha):]
+        check = branch[:branch.index("    tofu plan")]
+        for name in ("platform-role-direct", "platform-role-self"):
+            self.assertIn('trusted "$TOOLS/sbin/' + name + '"', check)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shelf = root / "opt/platform-tools/releases" / ("f" * 40)
+            (shelf / "sbin").mkdir(parents=True)
+            selector = root / fixed.lstrip("/")
+            selector.parent.mkdir(parents=True)
+            selector.write_bytes((FILES / "platform-operator-command").read_bytes())
+            (shelf / "sbin/platform-role-self").write_bytes((FILES / "platform-role-self").read_bytes())
+            # Retain the real journal loader. Stand in for root custody and the live ledger only.
+            direct = (FILES / "platform-role-direct").read_text()
+            self.assertIn(fixed, direct)
+            (shelf / "sbin/platform-role-direct").write_text(direct + """
+def trusted_file(path):
+    assert path == %r
+    return Path(%r)
+def private_journal(path, trusted):
+    assert path.parent.name == "samuel-direct-console-release"
+def console_2399_receipt(journals, action, digest, status):
+    assert callable(journals.journal_entries) and callable(journals.journal_append)
+    print(action, digest, status)
+""" % (fixed, str(selector)))
+            script = receipt + 'console_2399_receipt review fixture 0\n'
+            def invoke():
+                return subprocess.run(["bash", "-ec", script], capture_output=True, text=True,
+                                      env={"TOOLS": str(shelf), "PATH": os.environ["PATH"]})
+            result = invoke()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "review fixture 0")
+            misplaced = shelf / "libexec/platform-runner/platform-operator-command"
+            misplaced.parent.mkdir(parents=True)
+            selector.rename(misplaced)
+            self.assertNotEqual(invoke().returncode, 0)
+
     def test_native_scope_and_journal(self):
         argv = ["apply", "tofu/console", self.sha]
         self.assertTrue(self.provider.console_release(argv))

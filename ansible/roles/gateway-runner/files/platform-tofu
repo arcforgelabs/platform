@@ -3091,8 +3091,9 @@ console_2399_receipt() {
 import runpy, sys, types
 root, action, digest, status = sys.argv[1:]
 owner = runpy.run_path(root + "/sbin/platform-role-direct")
-journals = runpy.run_path(root + "/libexec/platform-runner/platform-operator-command")
-owner["console_2399_receipt"](types.SimpleNamespace(**journals), action, digest, status)
+role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
+journals = owner["JournalOwner"](role, owner["trusted_file"], "samuel-direct-console-release").journal_owner()
+owner["console_2399_receipt"](journals, action, digest, status)
 PYTHON
 }
 
@@ -3230,7 +3231,7 @@ PY
       die "attended Console operator required"
     trusted "$TOOLS/sbin/platform-role-direct"
     trusted "$TOOLS/sbin/platform-reviewed-apply"
-    trusted "$LIBEXEC/platform-operator-command"
+    trusted "$TOOLS/sbin/platform-role-self"
     tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Console saved plan unavailable"
     tofu show -json "$tmp/tfplan" 2>/dev/null | console_2399_compare || die "Console comparison failed"
     console_digest="$(sha256sum <"$tmp/tfplan")"

@@ -365,10 +365,23 @@ def archive_stop_status(native, request_id):
     return ARCHIVE_STOPS.get(reason, f"archive-{phase[1]}-failed" if phase else "unclassified-stop")
 
 
-class Approval:
-    def __init__(self, role, trusted, shelf, argv):
+class JournalOwner:
+    def __init__(self, role, trusted, account):
         self.role = role
         self.trusted = trusted
+        self.account = account
+
+    def load(self, name, path):
+        return self.role.load(name, str(self.trusted(path)))
+
+    def journal_owner(self):
+        journals = self.load("direct_journal", "/usr/local/libexec/platform-runner/platform-operator-command")
+        private_journal(journals.journal_file(self.account), self.trusted)
+        return journals
+
+class Approval(JournalOwner):
+    def __init__(self, role, trusted, shelf, argv):
+        super().__init__(role, trusted, ACCOUNT)
         self.shelf = shelf
         self.argv = argv
         self.sha, self.journal, self.recovery_of = parse_request(argv)
@@ -384,14 +397,6 @@ class Approval:
         self.ledger = None
         self.prior_sha = None
         self.retry_of = None
-
-    def load(self, name, path):
-        return self.role.load(name, str(self.trusted(path)))
-
-    def journal_owner(self):
-        journals = self.load("direct_journal", "/usr/local/libexec/platform-runner/platform-operator-command")
-        private_journal(journals.journal_file(self.account), self.trusted)
-        return journals
 
     def admitted_session(self, native):
         if self.trusted(SWITCH).read_text(encoding="ascii") != TARGET + "\n":
