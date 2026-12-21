@@ -135,6 +135,15 @@ class PolicyTests(unittest.TestCase):
                    if "tag:deploy-lane" in grant["dst"] or "*" in grant["dst"]]
         self.assertEqual(inbound, [])
 
+    def test_writer_signers_only_reach_the_openbao_api(self) -> None:
+        rules = policy()
+        tag = "tag:writer-signers"
+        self.assertEqual(rules["tagOwners"][tag], ["autogroup:owner"])
+        self.assertFalse(any(tag in owners for owners in rules["tagOwners"].values()))
+        self.assertFalse(any(tag in g["dst"] or "*" in g["dst"] for g in rules["grants"]))
+        outbound = [g for g in rules["grants"] if tag in g["src"] or "*" in g["src"]]
+        self.assertEqual(outbound, [{"src": [tag], "dst": ["tag:openbao"], "ip": ["tcp:8200"]}])
+
     def test_no_agent_tag_joins_the_tailnet(self) -> None:
         # Agents work through pull requests and the support jump host; they
         # do not join the tailnet. operator-agent-1 was removed
