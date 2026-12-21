@@ -16,7 +16,7 @@ Source inspection at d25ff022 covers the [v1 field list](../connector/contract.t
 
 ## Integration boundary
 
-Resolve the verified session and current computer grant before fetching the filtered inventory. Use the server clock. Supply only bounded, authenticated snapshots from the integration owner, with customer-safe IDs and normalized fields. Never pass browser state or raw connector payloads as context. The adapter does not validate signatures or grant new rights.
+Resolve the verified session and current computer grant before fetching the filtered inventory. Use the server clock. Supply only bounded, authenticated snapshots from the integration owner, with customer-safe IDs and normalized fields. Never pass browser state or raw connector payloads as context. The account route verifies signed snapshots. A signature conveys no user permissions.
 
 Clear the previous selection on switch. A missing snapshot returns `null`. Only a successful list with zero entries means empty. Stale reports retain their observation time for display. Each list and the profile have separate revisions.
 
@@ -24,7 +24,7 @@ A name draft records its actor, account, grant revision, exact target and base p
 
 ## Connector and release handoff
 
-The integration owner supplies the methods in [CustomizeReader](connector.ts) after checking the signed computer identity, agent mapping and negotiated capabilities. Bound each list, strip private paths and diagnostics, and reject duplicate IDs before accepting a report. The Worker resolves access again after the reads using the Gateways resolver and Access checks. A denied or failed method cannot supply inventory. Mount [CustomizePage](../../src/features/customize/index.tsx) only for a current authorized selection. Remove it on account, visibility or grant loss. Keep the shell picker and routes with the release lead.
+The integration owner supplies [SignedSource](signed.ts) after checking the signed computer identity, agent mapping and negotiated capabilities. Bound each list, strip private paths and diagnostics, and reject duplicate IDs before accepting a report. The Worker resolves access again after the reads using the Gateways resolver and Access checks. A denied or failed method cannot supply inventory. Mount [CustomizePage](../../src/features/customize/index.tsx) only for a current authorized selection. Remove it on account, visibility or grant loss. Keep the shell picker and routes with the release lead.
 
 For an exact-agent rename, require a separately negotiated compare-and-set method that takes the full Change envelope and approved name. Never map it to the default agent. Persist approval against that immutable request before enqueue. Refresh the server context, Signals evidence and runtime capability for each advance. Dispatch only on the first successful claimed-to-dispatched transition. The connector must recheck authority and expected revision at apply. Verify signed receipts against the authenticated account, actor, target, generation and operation before confirmation. Reconcile uncertain or expired operations through a fresh read before releasing the lock. No automatic retries or repair.
 
@@ -49,3 +49,20 @@ All requests use the account path and the five target selectors (computer, gatew
 The [native reader](native.ts) projects the pinned [plugin list](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/src/gateway/server-methods/plugins.ts) and [skill status](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/src/skills/discovery/status.types.ts) shapes. The connector owner must authenticate each report and bind its revision and observation time. Never use plugin registry generation as computer generation. The skill reply must echo the requested upstream ID. Unverified restart requirements remain unknown.
 
 Access should register [23-policy.sql](23-policy.sql) with the paired schema. Actor identity is absent from the current Postgres app role, so direct app access stays denied. The checked service must restrict every transaction by actor, account, grant and full target. Bind the Signals fence and operation store in one transaction and enforce the earliest expiry at commit. If those guarantees are unavailable leave publication disabled. There is no HTTP publication endpoint.
+
+## Platform 7 activation checklist
+
+1. Keep the page and route off until the server can supply authoritative grants, current inventory, a trusted clock and the signed read capability. Register `customizeRoute({enabled, grants, inventory, publicIds, source, versions})` in the authenticated account router. Omit optional `versions` until checked storage is bound. Keep `publicIds` empty without a reviewed catalogue.
+2. Call `fetchCustomize({accountId, actorId, grantRevision, target}, signal)` from the shell. Use its successful return value as CustomizePage props. Clear the view on a null result, error, expiry or scope change. Use the exact agent picker result. Never infer a default agent.
+3. Supply `source.now` in Unix milliseconds and resolve `source.key` independently by account, computer, gateway and generation. Return the trusted raw Ed25519 public key encoded as unpadded base64url or null. Do not enroll keys from reports. The proposed capability below requires a connector producer. Computer authentication alone cannot enable it.
+
+For `source.read`, return null when unsupported. Otherwise echo the requested kind, challenge and target in the signature. Send observedAt, revision, body and signature. Use a bounded UTF-8 JSON string for body (256 KiB maximum), a nonempty revision up to 256 characters and an observation less than 180 seconds old. Use native plugins.list for gateway scope, skills.status with upstreamAgentId as agentId for agent scope and profile.read with name and optional defaults and overrides for agent scope. Only portable references are accepted for settings.
+
+Sign the exact UTF-8 JSON.stringify array and use unpadded base64url. Expand identity into accountId, computerId, gatewayId, generation and scope, followed for agent scope only by agentId and upstreamAgentId.
+
+```js
+['customize.read.v1', kind, challenge, ...identity, observedAt, revision, body]
+['customize.applied.v1', 'agent.name', ...identity, actorId, operationId, grantRevision, healthRevision, expectedRevision, expiresAt, name, revision, completedAt]
+```
+
+Require a separate exact-agent compare-and-set capability for the second signature. Send only the first dispatch command from advanceRename after commit. The producer must reject expired or stale commands at execution. Return operationId, revision, completedAt and signature. confirmRename requires a subsequent signed profile read, refreshed authorization and a checked store. Verify with two agents on a disposable gateway before activation. Leave all unsupported actions and automatic repair disabled.

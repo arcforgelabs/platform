@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
@@ -13,6 +14,7 @@ import {
   confirmRename,
   type RenameTransaction,
 } from './publication'
+import type { SignedSource } from './signed'
 import {
   publicationStore,
   reconcileExpired,
@@ -518,33 +520,122 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
     snapshot.maintenanceClear = true
     expect(
       await advanceRename(state, draft.draft, op, 'dispatch', transaction)
-    ).toMatchObject({ status: 'dispatch' })
+    ).toMatchObject({
+      status: 'dispatch',
+      command: {
+        ...change,
+        action: 'agent.name',
+        target: writer,
+        name: 'Editor',
+      },
+    })
     expect(
       await advanceRename(state, draft.draft, op, 'dispatch', transaction)
     ).toMatchObject({ status: 'pending' })
-    const receipt = { operationId: 'op1', revision: 'r5', completedAt: now }
-    expect(await confirmRename(state, op, receipt, store)).toMatchObject({
-      status: 'pending',
-    })
-    const next = {
-      ...state,
-      ctx: {
-        ...ctx,
-        reports: {
-          profile: {
-            ...reports.profile,
-            revision: 'r5',
-            data: { name: 'Editor' },
-          },
-        },
+    const pair = generateKeyPairSync('ed25519')
+    const key = pair.publicKey.export({ format: 'jwk' }).x!
+    function signature(fields: (string | number)[]) {
+      return sign(
+        null,
+        Buffer.from(JSON.stringify(fields)),
+        pair.privateKey
+      ).toString('base64url')
+    }
+    const fields = [
+      org.accountId,
+      host.computerId,
+      host.gatewayId,
+      host.generation,
+      'agent',
+      writer.agentId,
+      writer.upstreamAgentId,
+    ]
+    const receipt = {
+      operationId: 'op1',
+      revision: 'r5',
+      completedAt: now,
+      signature: signature([
+        'customize.applied.v1',
+        'agent.name',
+        ...fields,
+        access.actorId,
+        'op1',
+        'g1',
+        change.healthRevision,
+        'r4',
+        change.expiresAt,
+        'Editor',
+        'r5',
+        now,
+      ]),
+    }
+    let observedAt = now - 1
+    let name = 'Editor'
+    let reads = 0
+    const source: SignedSource = {
+      key: async () => key,
+      now: () => now,
+      read: async ({ challenge, kind }) => {
+        reads++
+        const body = JSON.stringify({ name })
+        return {
+          body,
+          observedAt,
+          revision: 'r5',
+          signature: signature([
+            'customize.read.v1',
+            kind,
+            challenge,
+            ...fields,
+            observedAt,
+            'r5',
+            body,
+          ]),
+        }
       },
     }
-    expect(await confirmRename(next, op, receipt, store)).toMatchObject({
+    const resolve = async () => state
+    expect(
+      await confirmRename(
+        resolve,
+        op,
+        { ...receipt, revision: 'r6' },
+        store,
+        source
+      )
+    ).toMatchObject({ status: 'pending' })
+    expect(reads).toBe(0)
+    expect(
+      await confirmRename(resolve, op, receipt, store, source)
+    ).toMatchObject({ status: 'pending' })
+    observedAt = now
+    name = 'Other'
+    expect(
+      await confirmRename(resolve, op, receipt, store, source)
+    ).toMatchObject({ status: 'pending' })
+    name = 'Editor'
+    let refreshed = false
+    expect(
+      await confirmRename(
+        async () => {
+          if (refreshed) return { ...state, ctx: { ...ctx, access: null } }
+          refreshed = true
+          return state
+        },
+        op,
+        receipt,
+        store,
+        source
+      )
+    ).toMatchObject({ ok: false })
+    expect(
+      await confirmRename(resolve, op, receipt, store, source)
+    ).toMatchObject({
       status: 'applied',
       result: { appliedRevision: 'r5', target: writer },
     })
     expect(
-      await advanceRename(next, draft.draft, op, 'enqueue', transaction)
+      await advanceRename(state, draft.draft, op, 'enqueue', transaction)
     ).toMatchObject({ status: 'applied' })
   } finally {
     sqlite.close()

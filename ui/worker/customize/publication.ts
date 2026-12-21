@@ -1,10 +1,12 @@
 import { decideConnectorHealth } from '../connector/health-decision'
+import { verifyLocalProof } from '../local-gateway-proof'
 import { checkWrite, type WriteFence } from '../signals/admission'
 import {
   draftAgentName,
   readCustomize,
   type CustomizeContext,
 } from './inventory'
+import { identity, signedReader, type SignedSource } from './signed'
 
 type Draft = Extract<ReturnType<typeof draftAgentName>, { ok: true }>['draft']
 type Change = Omit<Draft, 'patch'> & {
@@ -135,15 +137,33 @@ export async function advanceRename(
       c
     )
     if (!admission.ok) return admission
+    if (c.expiresAt > admission.expiresAt)
+      return { ok: false, code: 'expired' } as const
     limit(admission.expiresAt)
     const result = await store.transition(op, stage)
     if (result === 'conflict') return { ok: false, code: 'conflict' } as const
     if (typeof result === 'object')
       return { ok: true, status: 'applied', result } as const
+    if (result !== 'accepted' || stage !== 'dispatch')
+      return { ok: true, status: 'pending' } as const
+    // Allowlist the exact command. Never forward arbitrary fields from
+    // a selector, approval or connector request to the runtime.
     return {
       ok: true,
-      status:
-        result === 'accepted' && stage === 'dispatch' ? 'dispatch' : 'pending',
+      status: 'dispatch',
+      command: {
+        version: 1,
+        action: 'agent.name',
+        target: draft.draft.target,
+        accountId: c.accountId,
+        actorId: c.actorId,
+        operationId: c.operationId,
+        grantRevision: c.grantRevision,
+        healthRevision: c.healthRevision,
+        expectedRevision: c.expectedRevision,
+        expiresAt: c.expiresAt,
+        name,
+      },
     } as const
   })
 }
@@ -151,35 +171,90 @@ export async function advanceRename(
 // A connector acknowledgement alone is never Applied. The receipt and a
 // later verified profile must agree on operation, target, revision and name.
 export async function confirmRename(
-  state: State,
+  resolve: () => Promise<State>,
   op: Operation,
-  receipt: { operationId: string; revision: string; completedAt: number },
-  store: PublicationStore
+  receipt: {
+    operationId: string
+    revision: string
+    completedAt: number
+    signature: string
+  },
+  store: PublicationStore,
+  source: SignedSource
 ) {
-  const { ctx } = state
-  const { change: c } = op
-  const error = authorize(state, op)
+  const pending = { ok: true, status: 'pending' } as const
+  const { change: c, name } = op
+  const initial = await resolve()
+  const error = authorize(initial, op)
   if (error) return { ok: false, code: error } as const
-  const view = readCustomize(ctx, c.target)
-  if (!view.ok) return view
+  const { operationId, revision, completedAt, signature } = receipt
   if (
+    !operationId ||
+    operationId !== c.operationId ||
+    typeof revision !== 'string' ||
+    !revision.trim() ||
+    revision.length > 256 ||
+    revision === c.expectedRevision ||
+    typeof signature !== 'string' ||
+    signature.length !== 86 ||
+    !Number.isSafeInteger(completedAt) ||
+    completedAt < 0 ||
+    completedAt > initial.ctx.now ||
+    completedAt >= c.expiresAt
+  )
+    return pending
+  const request = {
+    version: 1 as const,
+    accountId: c.accountId,
+    target: c.target,
+  }
+  const key = await source.key(request)
+  if (
+    !key ||
+    !(await verifyLocalProof(key, signature, [
+      'customize.applied.v1',
+      'agent.name',
+      ...identity(request),
+      c.actorId,
+      operationId,
+      c.grantRevision,
+      c.healthRevision,
+      c.expectedRevision,
+      c.expiresAt,
+      name,
+      revision,
+      completedAt,
+    ]))
+  )
+    return pending
+  // The receipt cannot supply the read-back. Require a new challenge after
+  // signature verification, then refresh authority before saving a result.
+  const profile = await signedReader(source).profile?.(request)
+  if (
+    !profile ||
+    profile.revision !== revision ||
+    profile.observedAt < completedAt ||
+    profile.data.name !== name
+  )
+    return pending
+  const current = await resolve()
+  const denied = authorize(current, op)
+  if (denied) return { ok: false, code: denied } as const
+  const ctx = current.ctx
+  const view = readCustomize({ ...ctx, reports: { profile } }, c.target)
+  if (
+    !view.ok ||
     !view.profile ||
     view.profile.stale ||
-    receipt.operationId !== c.operationId ||
-    !Number.isSafeInteger(receipt.completedAt) ||
-    receipt.completedAt < 0 ||
-    view.profile.observedAt < receipt.completedAt ||
-    receipt.revision === c.expectedRevision ||
-    view.profile.revision !== receipt.revision ||
-    view.profile.data.name !== op.name
+    (await source.key(request)) !== key
   )
-    return { ok: true, status: 'pending' } as const
+    return pending
   const result = await store.confirm(op, {
     version: 1,
     accountId: c.accountId,
     operationId: c.operationId,
     target: view.target,
-    appliedRevision: view.profile.revision,
+    appliedRevision: revision,
     verifiedAt: ctx.now,
   })
   return { ok: true, status: 'applied', result } as const

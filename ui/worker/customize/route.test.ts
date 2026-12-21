@@ -1,7 +1,17 @@
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
-import { connectorReader } from './native'
 import { customizeRoute } from './route'
+import type { SignedSource } from './signed'
 
+const pair = generateKeyPairSync('ed25519')
+const key = pair.publicKey.export({ format: 'jwk' }).x!
+function signature(fields: (string | number)[]) {
+  return sign(
+    null,
+    Buffer.from(JSON.stringify(fields)),
+    pair.privateKey
+  ).toString('base64url')
+}
 const accountId = 'c00001'
 const host = { computerId: 'b00001', gatewayId: 'gw-a', generation: 2 }
 const writer = { ...host, agentId: 'a2', upstreamAgentId: 'writer' }
@@ -69,61 +79,81 @@ function setup() {
     ],
     inventory: async () => [inventory],
     publicIds: new Set(['standard']),
-    reader: connectorReader({
-      listPlugins: async (req) => ({
-        ...req,
-        ...report,
-        reply: {
-          plugins: [
-            { installed: false, id: 'catalog' },
-            {
-              installed: true,
-              id: 'shared',
-              enabled: true,
-              origin: 'bundled',
-              runtime: { state: 'active', error: 'private' },
-            },
-          ],
-        },
-      }),
-      skillStatus: async (req, params) => ({
-        ...req,
-        ...report,
-        reply: {
-          agentId: params.agentId,
-          skills: [
-            {
-              blockedByAllowlist: false,
-              blockedByAgentFilter: true,
-              modelVisible: true,
-              commandVisible: true,
-              skillKey: 'hidden',
-            },
-            {
-              blockedByAllowlist: false,
-              blockedByAgentFilter: false,
-              modelVisible: true,
-              commandVisible: true,
-              disabled: false,
-              eligible: true,
-              bundled: false,
-              source: 'openclaw-workspace',
-              skillKey: 'writing',
-              filePath: 'private',
-              missing: { bins: [], anyBins: [], env: [], os: [], config: [] },
-            },
-          ],
-        },
-      }),
-      profile: async (req) => ({
-        ...req,
-        ...report,
-        data: {
-          name: 'Writer',
-          overrides: { model: 'standard', voice: 'private' },
-        },
-      }),
-    }),
+    source: {
+      now: Date.now,
+      key: async () => key,
+      read: async ({ kind, challenge, target: t }) => {
+        const body = JSON.stringify(
+          kind === 'plugins.list'
+            ? {
+                plugins: [
+                  { installed: false, id: 'catalog' },
+                  {
+                    installed: true,
+                    id: 'shared',
+                    enabled: true,
+                    origin: 'bundled',
+                    runtime: { state: 'active', error: 'private' },
+                  },
+                ],
+              }
+            : kind === 'skills.status'
+              ? {
+                  agentId: writer.upstreamAgentId,
+                  skills: [
+                    {
+                      blockedByAllowlist: false,
+                      blockedByAgentFilter: true,
+                      modelVisible: true,
+                      commandVisible: true,
+                      skillKey: 'hidden',
+                    },
+                    {
+                      blockedByAllowlist: false,
+                      blockedByAgentFilter: false,
+                      modelVisible: true,
+                      commandVisible: true,
+                      disabled: false,
+                      eligible: true,
+                      bundled: false,
+                      source: 'openclaw-workspace',
+                      skillKey: 'writing',
+                      filePath: 'private',
+                      missing: {
+                        bins: [],
+                        anyBins: [],
+                        env: [],
+                        os: [],
+                        config: [],
+                      },
+                    },
+                  ],
+                }
+              : {
+                  name: 'Writer',
+                  overrides: { model: 'standard', voice: 'private' },
+                }
+        )
+        return {
+          ...report,
+          body,
+          signature: signature([
+            'customize.read.v1',
+            kind,
+            challenge,
+            accountId,
+            t.computerId,
+            t.gatewayId,
+            t.generation,
+            t.scope,
+            ...(t.scope === 'agent' ? [t.agentId, t.upstreamAgentId] : []),
+            now,
+            report.revision,
+            body,
+          ]),
+        }
+      },
+    } satisfies SignedSource,
   }
   return service
 }
@@ -144,16 +174,50 @@ describe('Customize route behind verified server producers', () => {
     const mismatched = await route(...request('', undefined, { agentId: 'a1' }))
     expect(mismatched?.status).toBe(404)
   })
+  it('rejects replay, altered bodies and a sibling signature independently', async () => {
+    const service = setup()
+    const route = customizeRoute({
+      ...service,
+      source: {
+        ...service.source,
+        read: async (query) => {
+          if (query.kind === 'plugins.list')
+            return service.source.read({ ...query, challenge: 'old' })
+          if (query.kind === 'skills.status')
+            return service.source.read({
+              ...query,
+              target: {
+                ...writer,
+                scope: 'agent',
+                agentId: 'a1',
+                upstreamAgentId: 'main',
+              },
+            })
+          return {
+            ...(await service.source.read(query)),
+            body: JSON.stringify({ name: 'Other' }),
+          }
+        },
+      },
+    })
+    expect(await (await route(...request()))?.json()).toMatchObject({
+      plugins: null,
+      skills: null,
+      profile: null,
+      canDraftName: false,
+    })
+  })
   it('rejects ambiguous inventory before any connector read', async () => {
     const services = setup()
     let reads = 0
     const route = customizeRoute({
       ...services,
       inventory: async () => [inventory, inventory],
-      reader: {
-        plugins: async () => {
+      source: {
+        ...services.source,
+        read: async () => {
           reads++
-          return undefined
+          return null
         },
       },
     })

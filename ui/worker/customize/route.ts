@@ -1,8 +1,9 @@
 import { resolveAgentOpen, visibleAgents } from '../gateways/inventory'
 import { permits, type Access } from '../pg/access'
 import { json, type Route, type RouteContext } from '../routes/context'
-import { loadCustomizeContext, type CustomizeReader } from './connector'
+import { loadCustomizeContext } from './connector'
 import type { CustomizeContext } from './inventory'
+import { signedReader, type SignedSource } from './signed'
 import { previewTemplate, exportTemplate } from './templates'
 import { saveVersion, restoreDraft, type VersionStorage } from './versions'
 
@@ -18,7 +19,7 @@ type Services = {
     accountId: string
   ) => Promise<readonly Access[]>
   inventory: (access: Access) => Promise<Read['inventory']>
-  reader: CustomizeReader
+  source: SignedSource
   // Resolve inside the checked data layer. Each read/append must recheck
   // actor, grant, generation and agent under the same transaction.
   versions?: (
@@ -173,7 +174,7 @@ export function customizeRoute(services: Services): Route {
       const loaded = await loadCustomizeContext(
         () => scope(services, identity, accountId, selected),
         selected,
-        services.reader
+        signedReader(services.source)
       )
       if (!loaded.ok) return respond(loaded)
       const { view, context } = loaded
