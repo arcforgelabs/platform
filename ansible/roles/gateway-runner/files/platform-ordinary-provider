@@ -145,6 +145,11 @@ def native_probe(argv):
         raise ValueError("native SSH qualification command failed or timed out") from None
 
 
+def fleet_snapshot(argv):
+    return (len(argv) == 4 and argv[:2] == ["apply", "tofu/grafana"]
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None and argv[3] == "--fleet-retire-snapshot")
+
+
 def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False, keycloak=False, sure_setup=False, first_approval=False):
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
@@ -335,6 +340,10 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         raise ValueError("native authentication floor changed during admission")
     if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
         raise ValueError("native trust changed during admission")
+    if fleet_snapshot(argv):
+        if account.pw_name != "samuel":
+            raise ValueError("fleet snapshot requires Samuel's hardware account")
+        return account.pw_name
     if replacement or direct_role or keycloak or sure_setup or first_approval:
         return dict(boot=boot.replace("-", ""), local=local, remote=remote,
                     session_us=min(int(ssh_user["ticks"]), int(privileged["ticks"]))
@@ -369,9 +378,14 @@ def main(argv):
     os.makedirs(WORK, mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="job-", dir=WORK) as dest:
         approved.checkout(sha, dest)
-        native_admission(argv)  # recheck after source copy, immediately before effects
+        admitted = native_admission(argv)  # recheck after source copy, immediately before effects
         with context.start(__file__, sha, source=dest, authority="installed") as job:
             env = dict(PATH=rs.PATH, HOME="/root", LANG="C.UTF-8")
+            if fleet_snapshot(argv):
+                # The attended shell also checks the invoker. Never inherit caller values.
+                if admitted != "samuel":
+                    raise ValueError("fleet snapshot lost native admission")
+                env["SUDO_USER"] = admitted
             if argv[0] == "vultr-place-keys":
                 out = job.run([root + "/sbin/platform-tofu", "output", "tofu/vultr-identities"], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
                 if out.returncode: return out.returncode
