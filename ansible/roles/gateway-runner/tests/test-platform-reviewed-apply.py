@@ -1868,7 +1868,7 @@ class Console2399(unittest.TestCase):
                       bindings=[dict(name="CLAWS", namespace_id="kv", type="kv_namespace"),
                                 dict(name="CHECKOUT_DB", id="orders", type="d1")] + [
                                     dict(type="secret_text", name=name, text="fixture")
-                                    for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "METRONOME_API_KEY")])
+                                    for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET")])
         db = dict(id="orders", account_id=self.account, name="arcforge-console-orders")
         def resource(address, old, new):
             return dict(address=address, type=address.split(".")[0], mode="managed",
@@ -1934,6 +1934,26 @@ class Console2399(unittest.TestCase):
             (shelf / "platform-reviewed-apply").symlink_to((FILES / "platform-reviewed-apply").resolve())
             check("private", "input", shelf)
             check(json.dumps(self.plan), None, shelf)
+            for name in ("CREDITS_MODE", "CREDIT_PACKS", "METRONOME_CONFIG", "METRONOME_API_KEY"):
+                for sides in (("before", "after"), ("after",), ("before",)):
+                    bad = copy.deepcopy(self.plan)
+                    for side in sides:
+                        bad["resource_changes"][1]["change"][side]["bindings"].append(
+                            dict(name=name, type="secret_text", text="private"))
+                    check(json.dumps(bad), "bindings" if len(sides) == 2 else "binding-change", shelf)
+            for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"):
+                for mutation in ("missing", "empty", "wrong-type"):
+                    bad = copy.deepcopy(self.plan)
+                    for side in ("before", "after"):
+                        bindings = bad["resource_changes"][1]["change"][side]["bindings"]
+                        item = next(b for b in bindings if b["name"] == name)
+                        if mutation == "missing":
+                            bindings.remove(item)
+                        elif mutation == "empty":
+                            item["text"] = ""
+                        else:
+                            item["type"] = "plain_text"
+                    check(json.dumps(bad), "bindings", shelf)
             for label, change in (
                 ("prior-ui", lambda b: b["before"]["assets"].update(asset_manifest_sha256="private")),
                 ("prior-worker", lambda b: b["before"].update(content_sha256="private")),
