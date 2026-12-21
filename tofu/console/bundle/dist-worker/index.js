@@ -2488,10 +2488,10 @@ function createChatwootReader(config, fetchImpl = fetch) {
     },
     async provisionedReference(ref) {
       const row = await request(conversationPath(ref));
-      const reference = object(
+      const reference2 = object(
         row.additional_attributes ?? {}
       ).arcforge_ticket_ref;
-      if (typeof reference !== "string" || !PLATFORM_TICKET.test(reference))
+      if (typeof reference2 !== "string" || !PLATFORM_TICKET.test(reference2))
         return;
       const contact = object(object(row.meta).sender);
       if (!positiveId(contact.id) || typeof contact.identifier !== "string")
@@ -2500,7 +2500,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
         inboxId: ref.inboxId,
         contactId: contact.id,
         identifier: contact.identifier,
-        reference
+        reference: reference2
       };
       verifyConversationRequest(input2);
       const verified = verifyProvisionedConversation(row, input2);
@@ -2509,7 +2509,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
           409,
           "Chatwoot conversation reference changed"
         );
-      return { ...verified, reference, identifier: contact.identifier };
+      return { ...verified, reference: reference2, identifier: contact.identifier };
     },
     async setPlatformStatus(link, state, beforeSend) {
       const current3 = await reader.conversation(link);
@@ -2713,18 +2713,18 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
   );
   if (!await crypto.subtle.verify("HMAC", key, supplied, signed))
     throw new ChatwootWebhookError(401, "invalid webhook signature");
-  let reference;
+  let reference2;
   try {
     const text6 = new TextDecoder("utf-8", {
       fatal: true,
       ignoreBOM: false
     }).decode(body8);
-    reference = syncHint(JSON.parse(text6), config);
+    reference2 = syncHint(JSON.parse(text6), config);
   } catch {
     throw new ChatwootWebhookError(400, "invalid webhook body");
   }
-  if (!reference) return null;
-  const result = { ...reference, receipt: signature };
+  if (!reference2) return null;
+  const result = { ...reference2, receipt: signature };
   const delivery = request.headers.get("X-Chatwoot-Delivery") ?? "";
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery))
     return result;
@@ -2910,15 +2910,15 @@ async function handleChatwootInbound(request, env, db, now = Date.now()) {
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   try {
-    const reference = await receiveChatwootWebhook(
+    const reference2 = await receiveChatwootWebhook(
       request,
       { secret, ...scope2 },
       Math.floor(now / 1e3)
     );
-    if (reference) {
+    if (reference2) {
       const queue = db();
       if (!queue) return json({ error: "webhook temporarily unavailable" }, 503);
-      await queueWebhook(queue, reference, now);
+      await queueWebhook(queue, reference2, now);
     }
     return new Response(null, { status: 204 });
   } catch (error) {
@@ -25577,9 +25577,9 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     console.error("Postgres.js : Unknown Auth:", type);
   }
   __name(UnknownAuth, "UnknownAuth");
-  function Bind(parameters, types2, statement = "", portal = "") {
+  function Bind(parameters, types2, statement2 = "", portal = "") {
     let prev, type;
-    bytes_default().B().str(portal + bytes_default.N).str(statement + bytes_default.N).i16(0).i16(parameters.length);
+    bytes_default().B().str(portal + bytes_default.N).str(statement2 + bytes_default.N).i16(0).i16(parameters.length);
     parameters.forEach((x, i) => {
       if (x === null)
         return bytes_default.i32(4294967295);
@@ -32536,7 +32536,7 @@ function singlePrice(invoice, price) {
   return line;
 }
 __name(singlePrice, "singlePrice");
-async function reconcile(db, pilot, reader) {
+async function reconcile(db, pilot, reader, subscriptions) {
   const { accountId, customer, live } = pilot;
   const { results } = await db.prepare(
     "SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? ORDER BY id LIMIT 21"
@@ -32567,6 +32567,7 @@ async function reconcile(db, pilot, reader) {
     const details = line?.parent?.subscription_item_details;
     if (!line || !details || details.proration || details.subscription !== subId || details.subscription_item !== item.id || line.period.start >= line.period.end || !Number.isSafeInteger(line.period.start * 1e3) || !Number.isSafeInteger(line.period.end * 1e3))
       return hold("coverage");
+    subscriptions?.set(subId, order.id);
     invoices.add(invoice.id);
     currency = invoice.currency;
     paidMinor += invoice.amount_paid;
@@ -32592,6 +32593,101 @@ async function reconcile(db, pilot, reader) {
   };
 }
 __name(reconcile, "reconcile");
+
+// worker/claw-day.ts
+var TWO_YEARS_MS = 2 * 365.25 * 24 * 3600 * 1e3;
+async function creditLeftCents(db, accountId, now) {
+  const bought = await db.prepare(
+    "SELECT COALESCE(SUM(commit_cents), 0) AS c FROM credit_topups WHERE account_id = ? AND commit_id IS NOT NULL AND paid_at > ?"
+  ).bind(accountId, now - TWO_YEARS_MS + 24 * 3600 * 1e3).first("c");
+  const used = await db.prepare(
+    "SELECT COALESCE(SUM(cents), 0) AS c FROM credit_usage WHERE account_id = ?"
+  ).bind(accountId).first("c");
+  return (bought ?? 0) - (used ?? 0);
+}
+__name(creditLeftCents, "creditLeftCents");
+
+// worker/billing/statement.ts
+var reference = /^in_[a-zA-Z0-9_]{1,100}$/;
+async function statement(db, pilot, reader, url, action3) {
+  const missing = /* @__PURE__ */ __name(() => json({ error: "not found" }, 404), "missing");
+  const after = url.searchParams.get("after") ?? void 0;
+  if (after !== void 0 && !reference.test(after)) return missing();
+  const subscriptions = /* @__PURE__ */ new Map();
+  const inventory = await reconcile(db, pilot, reader, subscriptions);
+  if (inventory.state !== "observed") return json({ state: "review" });
+  function owned(invoice) {
+    const parent = invoice.parent?.subscription_details;
+    const subscription = idOf(parent?.subscription);
+    return invoice.id && reference.test(invoice.id) && invoice.livemode === pilot.live && idOf(invoice.customer) === pilot.customer && subscription && subscriptions.has(subscription) && parent?.metadata?.order_id === subscriptions.get(subscription) && ["paid", "open", "void", "uncollectible"].includes(
+      invoice.status ?? ""
+    ) && /^[a-z]{3}$/.test(invoice.currency) && Number.isSafeInteger(invoice.total) && Number.isSafeInteger(invoice.amount_paid) && Number.isSafeInteger(invoice.created * 1e3);
+  }
+  __name(owned, "owned");
+  const lookup = /* @__PURE__ */ __name(async (id2) => {
+    if (!reference.test(id2)) return null;
+    const item = await reader.invoice(id2).catch((error) => {
+      if (error instanceof Error && "code" in error && error.code === "resource_missing")
+        return null;
+      throw error;
+    });
+    if (!item) return null;
+    return item.id === id2 && owned(item) ? item : null;
+  }, "lookup");
+  if (action3) {
+    const item = await lookup(action3);
+    if (!item?.hosted_invoice_url || !["paid", "open"].includes(item.status ?? ""))
+      return missing();
+    const target = new URL(item.hosted_invoice_url);
+    if (target.origin !== "https://invoice.stripe.com" || target.username || target.password)
+      return missing();
+    return new Response(null, {
+      status: 303,
+      headers: {
+        location: target.href,
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer"
+      }
+    });
+  }
+  if (after && !await lookup(after)) return missing();
+  const visible = [];
+  let cursor = after;
+  let complete = false;
+  for (let i = 0; i < 5 && visible.length <= 12; i++) {
+    const page = await reader.invoices(pilot.customer, cursor);
+    visible.push(...page.data.filter(owned));
+    if (!page.has_more) {
+      complete = true;
+      break;
+    }
+    const last = page.data.at(-1);
+    if (!last?.id || last.id === cursor || last.livemode !== pilot.live || idOf(last.customer) !== pilot.customer)
+      break;
+    cursor = last.id;
+  }
+  const credit = await creditLeftCents(db, pilot.accountId, Date.now());
+  if (!Number.isSafeInteger(credit)) return json({ state: "review" });
+  return json({
+    ...inventory,
+    prepaidAudMinor: credit,
+    invoices: visible.slice(0, 12).map((item) => ({
+      id: item.id,
+      reference: item.number,
+      status: item.status,
+      issuedAt: (item.status_transitions?.finalized_at ?? item.created) * 1e3,
+      currency: item.currency.toUpperCase(),
+      totalMinor: item.total,
+      paidMinor: item.amount_paid,
+      hosted: Boolean(
+        item.hosted_invoice_url && ["paid", "open"].includes(item.status ?? "")
+      )
+    })),
+    nextCursor: visible.length > 12 ? visible[11].id : null,
+    historyIncomplete: !complete && visible.length <= 12
+  });
+}
+__name(statement, "statement");
 
 // worker/routes/billing.ts
 var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
@@ -32686,6 +32782,8 @@ function legacyReader(env, live) {
     timeout: 1e4
   });
   return {
+    invoices: /* @__PURE__ */ __name((customer, after) => stripe.invoices.list({ customer, starting_after: after, limit: 50 }), "invoices"),
+    invoice: /* @__PURE__ */ __name((id2) => stripe.invoices.retrieve(id2), "invoice"),
     session: /* @__PURE__ */ __name((id2) => stripe.checkout.sessions.retrieve(id2), "session"),
     subscription: /* @__PURE__ */ __name((id2) => stripe.subscriptions.retrieve(id2, { expand: ["latest_invoice"] }), "subscription")
   };
@@ -32693,7 +32791,7 @@ function legacyReader(env, live) {
 __name(legacyReader, "legacyReader");
 function shadowRoute(reader = legacyReader) {
   return async (request, ctx) => {
-    const match = /^\/api\/accounts\/([^/]+)\/billing\/reconciliation$/.exec(
+    const match = /^\/api\/accounts\/([^/]+)\/billing\/(reconciliation|statement(?:\/(in_[a-zA-Z0-9_]+))?)$/.exec(
       ctx.url.pathname
     );
     if (!match) return null;
@@ -32709,6 +32807,16 @@ function shadowRoute(reader = legacyReader) {
     try {
       const source = reader(env, pilot.live);
       if (!ctx.data || !source) return unavailable2();
+      if (match[2] !== "reconciliation") {
+        if (!("invoices" in source)) return unavailable2();
+        return await statement(
+          await ctx.data.forAccount(pilot.accountId),
+          pilot,
+          source,
+          ctx.url,
+          match[3]
+        );
+      }
       return json(
         await reconcile(
           await ctx.data.forAccount(pilot.accountId),
@@ -34341,8 +34449,8 @@ function checked(id2) {
   return id2;
 }
 __name(checked, "checked");
-async function changed(statement) {
-  if ((await statement.run()).meta.changes !== 1) throw new Error("refused");
+async function changed(statement2) {
+  if ((await statement2.run()).meta.changes !== 1) throw new Error("refused");
 }
 __name(changed, "changed");
 function diagnostics(db, auth, clock = Date.now) {
