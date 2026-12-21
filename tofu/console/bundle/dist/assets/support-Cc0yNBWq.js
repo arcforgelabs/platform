@@ -1,1 +1,0 @@
-import{t as e}from"./support-B7Q58Dru.js";var t=e;export{t as component};

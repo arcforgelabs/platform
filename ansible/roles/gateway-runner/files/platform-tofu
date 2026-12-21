@@ -2669,9 +2669,21 @@ import sys
 
 expected = {arg.removeprefix("-target=") for arg in sys.argv[1:]}
 plan = json.load(sys.stdin)
-if (plan.get("errored") or plan.get("resource_drift") or plan.get("deferred_changes")
-        or any(out["actions"] != ["no-op"] for out in plan.get("output_changes", {}).values())):
-    sys.exit("unexpected drift, output change or incomplete Staff plan")
+# Never print plan data, addresses, output keys or provider values.
+if plan.get("errored"):
+    sys.exit("Staff plan errored")
+if plan.get("deferred_changes"):
+    sys.exit("Staff plan has deferred changes")
+if plan.get("resource_drift"):
+    labels = {
+        "keycloak_openid_client.runner_canary_approval[0]": "client",
+        "keycloak_openid_client_default_scopes.runner_canary_approval[0]": "default scopes",
+        "keycloak_openid_client_optional_scopes.runner_canary_approval[0]": "optional scopes",
+    }
+    kinds = {labels.get(row.get("address"), "dependency") for row in plan["resource_drift"]}
+    sys.exit("Staff drift: " + ", ".join(sorted(kinds)))
+if any(out["actions"] != ["no-op"] for out in plan.get("output_changes", {}).values()):
+    sys.exit("Staff output changed")
 seen = set()
 actions = set()
 for row in plan["resource_changes"]:

@@ -106,6 +106,22 @@ workspace=''
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("tofu apply", result.stdout)
         self.assertNotIn("floor ", result.stdout)
+        # A human-readable no-change result can still fail the saved-plan check.
+        for extra, reason in (
+            (dict(errored=True), "Staff plan errored"),
+            (dict(deferred_changes=[{"reason": "private-fixture"}]), "Staff plan has deferred changes"),
+            (dict(output_changes={"private-fixture": {"actions": ["update"]}}), "Staff output changed"),
+            (dict(resource_drift=[{"address": "private-fixture"}]), "Staff drift: dependency"),
+            (dict(resource_drift=[dict(existing[2], extra="private-fixture")]), "Staff drift: optional scopes"),
+            (dict(resource_drift=[existing[0], existing[1]]), "Staff drift: client, default scopes"),
+        ):
+            with self.subTest(reason=reason):
+                result = self.run_apply(dict(data, resource_changes=existing, **extra), *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("private-fixture", result.stderr + result.stdout)
+                self.assertNotIn("tofu apply", result.stdout)
+                self.assertNotIn("floor ", result.stdout)
         support = [dict(r, address=r["address"].replace("runner_canary", "support_ssh")) for r in rows]
         for bad in (rows + support, rows[:2], rows + rows[:1], existing[:1] + rows[1:],
                     rows[:2] + [item("_optional_scopes", optional_scopes=["email"])],

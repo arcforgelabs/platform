@@ -206,7 +206,7 @@ def approve_and_admit(
 
 def validated_record(dispatch, proof, receipt, settings, bundle):
     """Use only operator-qualified, revocable credentials for this create."""
-    from github_writer import DB_USER, LINODE_INPUT, TAILSCALE_INPUT, PROVIDER_ENV, inputs
+    from github_writer import LINODE_INPUT, TAILSCALE_INPUT, PROVIDER_ENV, database_identity, inputs
 
     run = str(dispatch.run)
     terms = dispatch.inputs
@@ -242,8 +242,7 @@ def validated_record(dispatch, proof, receipt, settings, bundle):
         db = bundle[key]
         require(
             set(db) == {"user", "password", "host"}
-            and db["user"] == user
-            and DB_USER.fullmatch(user)
+            and database_identity(db["user"]) == (user, settings.get("jobs_branch"))
             and re.fullmatch(r"[a-z0-9.-]+\.psdb\.cloud", db["host"])
             and re.fullmatch(r"[!-~]{1,1024}", db["password"])
             and db["host"] == settings["jobs_host"],
