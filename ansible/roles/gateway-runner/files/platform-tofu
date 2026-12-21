@@ -2591,9 +2591,9 @@ check_clawrouter_staging_plan() {
   python3 -I -c '
 import json, sys
 p = json.load(sys.stdin)
-def require(ok):
+def require(rule, ok):
     if not ok:
-        sys.exit("platform-tofu: unexpected ClawRouter staging plan; nothing applied")
+        sys.exit(f"platform-tofu: unexpected ClawRouter staging plan ({rule}); nothing applied")
 
 name = "clawrouter-staging"
 expected = {
@@ -2608,54 +2608,54 @@ base = set(expected)
 domain = "cloudflare_workers_custom_domain.stage[0]"
 expected[domain] = {"hostname": name + ".arcforge.au", "service": name}
 seen, creates, resources = set(), set(), {}
-require(not p.get("resource_drift") and not p.get("deferred_changes"))
+require("refresh", not p.get("resource_drift") and not p.get("deferred_changes"))
 for row in p["resource_changes"]:
     address, change = row["address"], row["change"]
     if row["mode"] == "data":
-        require(address == "data.cloudflare_zone.site[0]" and change["actions"] in (["read"], ["no-op"]))
+        require("zone", address == "data.cloudflare_zone.site[0]" and change["actions"] in (["read"], ["no-op"]))
         continue
-    require(row["mode"] == "managed" and address in expected and address not in seen)
-    require(not row.get("previous_address") and not change.get("importing"))
+    require("resource", row["mode"] == "managed" and address in expected and address not in seen)
+    require("move", not row.get("previous_address") and not change.get("importing"))
     seen.add(address)
-    require(change["actions"] in (["create"], ["no-op"]))
+    require("action", change["actions"] in (["create"], ["no-op"]))
     if change["actions"] == ["create"]:
-        require(change.get("before") is None)
+        require("prior-state", change.get("before") is None)
         creates.add(address)
     after = change["after"]
     resources[address] = change
-    require(after["account_id"] == "fdc03af65091401927c0557d895df743")
-    require(all(after[k] == v for k, v in expected[address].items()))
+    require("account", after["account_id"] == "fdc03af65091401927c0557d895df743")
+    require("attributes", all(after[k] == v for k, v in expected[address].items()))
     if address == "cloudflare_workers_script.stage":
-        require(after["observability"]["enabled"] is False and after["logpush"] is False)
+        require("logging", after["observability"]["enabled"] is False and after["logpush"] is False)
 consumer = resources["cloudflare_queue_consumer.stage"]
 usage = resources["cloudflare_queue.usage"]["after"].get("queue_id")
 kv = resources["cloudflare_workers_kv_namespace.policy"]["after"].get("id")
 initial = creates == base
-require(initial or (usage and kv))
-require(consumer["after"].get("queue_id") == usage)
-require(usage or consumer["after_unknown"]["queue_id"] is True)
+require("resource-ids", initial or (usage and kv))
+require("consumer-queue", consumer["after"].get("queue_id") == usage)
+require("unknown-queue", usage or consumer["after_unknown"]["queue_id"] is True)
 worker = resources["cloudflare_workers_script.stage"]
 bindings = worker["after"].get("bindings")
 if bindings is None:
-    require(initial and worker["after_unknown"]["bindings"] is True)
+    require("unknown-bindings", initial and worker["after_unknown"]["bindings"] is True)
 else:
     allowed = {"ACCESS_CONTROL", "USAGE_LEDGER", "BUDGET_LEDGER", "GRANT_CREDENTIALS", "CONTENT_CLEANUP"}
     plain = {"STAFF_KEY", "STAGE_RELEASE", "LARGE_HTTP_ENABLED", "LARGE_HTTP_INGRESS_ENABLED",
              "CLAWROUTER_DEPLOY_ENV", "CLAWROUTER_CONTENT_RETENTION_DEFAULT"}
     names = {b["name"] for b in bindings}
-    require(len(bindings) == len(names) and names == allowed | plain | {"POLICY_KV", "USAGE_QUEUE"})
+    require("binding-set", len(bindings) == len(names) and names == allowed | plain | {"POLICY_KV", "USAGE_QUEUE"})
     for i, b in enumerate(bindings):
         key = b["name"]
         if key in allowed:
-            require(b["type"] == "durable_object_namespace" and not b.get("script_name"))
+            require("durable-object", b["type"] == "durable_object_namespace" and not b.get("script_name"))
         elif key in plain:
-            require(b["type"] == "plain_text")
+            require("plain-text", b["type"] == "plain_text")
         elif key == "POLICY_KV":
-            require(b["type"] == "kv_namespace" and b.get("namespace_id") == kv)
-            require(kv or worker["after_unknown"]["bindings"][i]["namespace_id"] is True)
+            require("namespace", b["type"] == "kv_namespace" and b.get("namespace_id") == kv)
+            require("unknown-namespace", kv or worker["after_unknown"]["bindings"][i]["namespace_id"] is True)
         else:
-            require(b["type"] == "queue" and b["queue_name"] == name + "-usage")
-require((seen == base and creates == base) or (seen == set(expected) and creates == {domain})
+            require("usage-queue", b["type"] == "queue" and b["queue_name"] == name + "-usage")
+require("resource-set", (seen == base and creates == base) or (seen == set(expected) and creates == {domain})
         or (not creates and seen in (base, set(expected))))
 '
 }
