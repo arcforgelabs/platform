@@ -59,6 +59,7 @@ const ID = /^[0-9a-zA-Z-]{1,64}$/
 const ALIAS = /^[a-z0-9-]{1,32}$/
 
 type Flow = {
+  uid: string
   state: string
   verifier: string
   silent: boolean
@@ -99,6 +100,7 @@ async function start(
 ): Promise<Response> {
   const { issuer } = ctx.meAccount!
   const flow: Flow = {
+    uid: ctx.identity.uid,
     state: b64url(crypto.getRandomValues(new Uint8Array(24))),
     verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
     silent: opts.silent,
@@ -119,7 +121,18 @@ async function start(
   // The sign-in page opens on the person the console has, not a blank form.
   if (ctx.identity.email) q.set('login_hint', ctx.identity.email)
   if (opts.silent) q.set('prompt', 'none')
-  if (opts.action) q.set('kc_action', opts.action)
+  if (opts.action) {
+    q.set('kc_action', opts.action)
+    q.set('max_age', '0')
+    // Provider enforcement of this essential claim must be verified on the
+    // target realm before rollout. Callback checks alone cannot undo an action.
+    q.set(
+      'claims',
+      JSON.stringify({
+        id_token: { sub: { essential: true, value: ctx.identity.uid } },
+      })
+    )
+  }
   return new Response(null, {
     status: 302,
     headers: {
@@ -161,7 +174,8 @@ async function done(
   const clearFlow = setCookie(FLOW_COOKIE, '', 0)
   const status = p.get('kc_action_status')
   const shown = status ? (STATUS.has(status) ? status : 'error') : null
-  if (!flow || p.get('state') !== flow.state) return back('error', [clearFlow])
+  if (!flow || flow.uid !== ctx.identity.uid || p.get('state') !== flow.state)
+    return back('error', [clearFlow])
   if (flow.end) return endKeycloak(ctx, flow, p.get('code'), clearFlow)
   const page = flow.page ?? PAGE
 
@@ -437,11 +451,46 @@ export const handleMeAccount: Route = async (request, ctx) => {
     const given = [add, remove, link].filter((v) => v !== null)
     let action: string | undefined
     if (given.length === 1) {
-      if (add) action = ADD[add]
+      if (add && Object.hasOwn(ADD, add)) action = ADD[add]
       else if (remove && ID.test(remove)) action = `delete_credential:${remove}`
       else if (link && ALIAS.test(link)) action = `idp_link:${link}`
     }
     if (!action) throw new HttpError(400, 'unknown action')
+    if (remove || link) {
+      try {
+        const token = await held(request, ctx, key, now)
+        const { methods, linked } = await overview(ctx, token)
+        if (
+          remove &&
+          (!methods.some(
+            (m) =>
+              m.id === remove &&
+              [
+                'webauthn',
+                'webauthn-passwordless',
+                'otp',
+                'recovery-authn-codes',
+              ].includes(m.type)
+          ) ||
+            !methods.some(
+              (m) =>
+                m.id !== remove &&
+                ['password', 'webauthn-passwordless'].includes(m.type)
+            ))
+        )
+          return json(
+            {
+              error: 'Keep a password or passkey before removing this method.',
+            },
+            403
+          )
+        if (link && !linked.some((l) => l.alias === link && !l.connected))
+          return json({ error: 'not found' }, 404)
+      } catch (e) {
+        if (e instanceof NeedSignIn) return back('sign-in', [], PAGE)
+        throw e
+      }
+    }
     // A name change starts on General and comes back there.
     return start(ctx, key, now, {
       silent: true,
@@ -460,6 +509,9 @@ export const handleMeAccount: Route = async (request, ctx) => {
       }
       if (typeof id !== 'string' || !ID.test(id))
         throw new HttpError(400, 'which device?')
+      const { sessions } = await overview(ctx, token)
+      if (!sessions.some((s) => s.id === id && !s.current))
+        return json({ error: 'not found' }, 404)
       await account(ctx, token, 'DELETE', `/sessions/${id}`)
       return json({ ok: true })
     }
@@ -469,6 +521,18 @@ export const handleMeAccount: Route = async (request, ctx) => {
       }
       if (typeof alias !== 'string' || !ALIAS.test(alias))
         throw new HttpError(400, 'which provider?')
+      const { methods, linked } = await overview(ctx, token)
+      if (!linked.some((l) => l.alias === alias && l.connected))
+        return json({ error: 'not found' }, 404)
+      if (
+        !methods.some(
+          (m) => m.type === 'password' || m.type === 'webauthn-passwordless'
+        )
+      )
+        return json(
+          { error: 'Keep a password or passkey before unlinking.' },
+          403
+        )
       await account(ctx, token, 'DELETE', `/linked-accounts/${alias}`)
       return json({ ok: true })
     }
