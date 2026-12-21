@@ -65,18 +65,11 @@ beforeAll(async () => {
         .map((s) => db.prepare(s))
     )
   }
-  const schema = readFileSync('worker/account/0049.sql', 'utf8')
+  const schema = readFileSync('worker/migrations/0049_account.sql', 'utf8')
   const pg = db as unknown as {
     alterTestSchema?: (sql: string) => Promise<void>
   }
-  if (pg.alterTestSchema)
-    await pg.alterTestSchema(
-      'BEGIN; SET LOCAL ROLE console_owner; SET LOCAL search_path=console;' +
-        schema +
-        readFileSync('worker/account/25-policy.sql', 'utf8') +
-        'COMMIT;'
-    )
-  else
+  if (!pg.alterTestSchema)
     await db.batch(
       schema
         .replace(/--.*$/gm, '')

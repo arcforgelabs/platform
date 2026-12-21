@@ -47,7 +47,20 @@ billing and support remain under [existing checks](../authz.ts).
 ## Migration allocations
 
 D1 0044 and Postgres 20 implement the append-only member grant history.
-The remaining five pairs are reserved in integration order.
+0045–0047 and Postgres 21–23 register Gateways, Signals and Customize.
+0048/24 registers Billing. 0049/25 registers Account. Account checks the
+recipient before using the account-scoped preference policy. The delivery
+ledger requires a system connection.
+
+The Gateways, Signals and Customize stores have forced RLS and no direct app grants. Use
+[operations.ts](operations.ts) only from trusted services. Gateway jobs run
+in a serializable transaction. Propagate conflicts and reconcile uncertain
+outcomes before retrying. Customize binds the upstream ID alongside the
+stable agent ID. Its caller must verify the payload, live actor, inventory,
+health, grant and evidence before each transition. Signals owns receipt
+filtering by recipient and target before paging. Billing verifies financial
+authority before accessing records. Billing records and heads are private.
+Only usage aggregation columns have account-scoped read privileges. Event keys are unique across accounts.
 
 | D1   | Postgres | Owner           | Intended change                                |
 | ---- | -------- | --------------- | ---------------------------------------------- |
@@ -57,6 +70,7 @@ The remaining five pairs are reserved in integration order.
 | 0047 | 23       | Customize #2398 | Versioned operations                           |
 | 0048 | 24       | Billing #2380   | Orders and fulfilment deduplication            |
 | 0049 | 25       | Account #2396   | Recipient preferences and delivery receipts    |
+| 0050 | 26       | Access #2391    | Member activity index and scoped reads         |
 
 Supply table definitions and denial cases to Access before integration.
 Access reconciles new main migrations and changes this list if order changes.
@@ -92,6 +106,11 @@ delivery needs reconciliation. Do not repeat the edit.
 Verify the native mapping and whole-host permissions with identity and security
 owners. Review every difference, especially expansions. Wire revision changes,
 stream and lease revocation, and checked queries for the remaining surfaces.
+[backupActivity](member-activity.ts) requires telemetry, binds one current
+computer and checks the grant again after counting. Supply the uncached app
+pool for Postgres. The additional member policies apply only inside that
+transaction. D1 binds the same account and computer in SQL.
+
 Current account RLS alone does not hide restricted computers on all tables.
 The [cutover plan](../../../docs/plans/planetscale-postgres.md) still requires
 separate operator evidence for an R2 restore, write pause, reconciliation,

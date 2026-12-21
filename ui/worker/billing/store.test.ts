@@ -35,16 +35,9 @@ it('serializes competing quotes and merges measured costs behind the account bou
         /^--.*$/gm,
         ''
       )
-    if (raw.alterTestSchema)
-      await raw.alterTestSchema(
-        'BEGIN; SET LOCAL ROLE console_owner; SET LOCAL search_path=console;' +
-          sql('0048.sql') +
-          sql('24-policy.sql') +
-          'COMMIT;'
-      )
-    else
+    if (!raw.alterTestSchema)
       await raw.batch(
-        sql('0048.sql')
+        sql('../migrations/0048_billing.sql')
           .split(';')
           .filter((s) => s.trim())
           .map((s) => raw.prepare(s))
