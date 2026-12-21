@@ -192,3 +192,50 @@ it('binds the request and releases one verified order across late, concurrent an
     clock.mockRestore()
   }
 })
+
+it('requires a fresh entitlement on every zero-due shared gateway lookup', async () => {
+  const request = {
+    version: 1,
+    accountId: 'c00001',
+    actorId: 'owner',
+    requestId: 'reuse',
+    placement: {
+      kind: 'existing',
+      host: { computerId: 'b1', gatewayId: 'g1', generation: 1 },
+    },
+    source: { kind: 'template', id: 't', revision: 'r1' },
+  } as const
+  let entitled = false
+  let recurringMinor = 500
+  const billing = sandboxBilling(request.accountId, 'test:c00001:cus_a', {
+    transaction: ledger(),
+    authorized: async () => true,
+    webhookSecret: crypto.randomUUID(),
+    price: async () => ({
+      priceId: 'shared',
+      currency: 'AUD',
+      amountMinor: 0,
+      recurringMinor,
+      validUntil: Date.now() + 60000,
+      usageTerms: 'metered',
+    }),
+    settledInvoice: async () => null,
+    entitled: async () => entitled,
+  })
+  await expect(billing.quote(request)).rejects.toThrow('invalid')
+  recurringMinor = 0
+  const { orderId, actorId, quoteRevision } = await billing.quote(request)
+  await billing.accept(orderId, actorId, quoteRevision)
+  expect(await billing.verified(orderId)).toBeNull()
+  entitled = true
+  const first = await billing.verified(orderId)
+  expect(first).toMatchObject({
+    orderId,
+    quoteRevision,
+    paymentState: 'verified',
+    amountMinor: 0,
+  })
+  expect(await billing.verified(orderId)).toEqual(first)
+  entitled = false
+  expect(await billing.verified(orderId)).toBeNull()
+})
