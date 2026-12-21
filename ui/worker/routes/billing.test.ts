@@ -1,10 +1,17 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import type { LegacyReader } from '../billing/reconcile'
 import { consoleData } from '../data'
 import type { AccountsDirectory, Role } from '../keycloak'
-import { billingRoute, portalFrom, type PortalPort } from './billing'
+import {
+  billingRoute,
+  portalFrom,
+  shadowRoute,
+  type PortalPort,
+} from './billing'
 import type { RouteContext } from './context'
+import { handleSpend } from './spend'
 
 // The portal route against a real D1 and a fake Stripe port. Only an Owner
 // opens the portal, and only for a paid box of their own account.
@@ -34,6 +41,7 @@ beforeAll(async () => {
     '0001_checkout.sql',
     '0002_order_account.sql',
     '0003_account_audit.sql',
+    '0006_credit_usage.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -46,6 +54,9 @@ beforeAll(async () => {
         .map((s) => db.prepare(s))
     )
   }
+  await db
+    .prepare('ALTER TABLE checkout_orders ADD COLUMN request_livemode INTEGER')
+    .run()
 }, 60000)
 afterAll(async () => {
   await mf?.dispose()
@@ -181,5 +192,127 @@ describe('billing portal', () => {
         CHECKOUT_ORIGIN: ORIGIN,
       })
     ).not.toBeNull()
+  })
+})
+it('shows only the owner a complete paid-line inventory and recorded usage for the selected organisation', async () => {
+  await order('o-a', 'cs_a')
+  await order('o-b', 'cs_b', 'c9zzzz')
+  const pilot = 'test:c7k2mq:cus_a'
+  const ctx = {
+    url: new URL(
+      ORIGIN + '/api/accounts/' + ACCOUNT + '/billing/reconciliation'
+    ),
+    identity: { uid: 'u-1' },
+    dir: { roleOf: async () => 'owner' },
+    data: consoleData({ CHECKOUT_DB: db }),
+    checkout: { BILLING_SHADOW: pilot },
+  } as unknown as RouteContext
+  const line = {
+    quantity: 1,
+    livemode: false,
+    currency: 'aud',
+    pricing: { price_details: { price: 'price_x' } },
+    parent: {
+      subscription_item_details: {
+        subscription: 'sub_a',
+        subscription_item: 'si_a',
+        proration: false,
+      },
+    },
+    period: { start: 1700000000, end: 1702592000 },
+  }
+  const invoice = {
+    id: 'in_a',
+    customer: 'cus_a',
+    livemode: false,
+    status: 'paid',
+    currency: 'aud',
+    amount_paid: 500,
+    amount_due: 500,
+    total: 600,
+    starting_balance: -200,
+    ending_balance: -100,
+    amount_remaining: 0,
+    post_payment_credit_notes_amount: 0,
+    parent: { subscription_details: { subscription: 'sub_a' } },
+    lines: { has_more: false, data: [line] },
+  }
+  const reader = {
+    session: async (id: string) => ({
+      id,
+      subscription: 'sub_a',
+      customer: customers[id],
+      livemode: false,
+      mode: 'subscription',
+      status: 'complete',
+      metadata: { order_id: 'o-a' },
+    }),
+    subscription: async () => ({
+      id: 'sub_a',
+      customer: 'cus_a',
+      livemode: false,
+      status: 'active',
+      metadata: { order_id: 'o-a' },
+      items: { data: [{ id: 'si_a', quantity: 1, price: { id: 'price_x' } }] },
+      latest_invoice: invoice,
+    }),
+  } as unknown as LegacyReader
+  const route = shadowRoute(() => reader)
+  const read = async () => (await route(new Request(ctx.url), ctx))!.json()
+  await expect(read()).resolves.toEqual({
+    accountId: ACCOUNT,
+    state: 'observed',
+    currency: 'AUD',
+    latestInvoicesPaidMinor: 500,
+    latestInvoicesCreditAppliedMinor: 100,
+    periods: [
+      {
+        orderId: 'o-a',
+        from: 1700000000000,
+        paidThrough: 1702592000000,
+        paidMinor: 500,
+        creditAppliedMinor: 100,
+      },
+    ],
+  })
+  invoice.amount_paid = 499
+  await expect(read()).resolves.toEqual({ state: 'review', reason: 'invoice' })
+  customers.cs_a = 'cus_b'
+  await expect(read()).resolves.toEqual({
+    state: 'review',
+    reason: 'ownership',
+  })
+  ctx.checkout = {}
+  await expect(read()).rejects.toMatchObject({ status: 404 })
+  ctx.checkout = { BILLING_SHADOW: pilot }
+  ctx.dir = { roleOf: async () => 'admin' } as unknown as AccountsDirectory
+  await expect(read()).rejects.toMatchObject({ status: 403 })
+  ctx.url = new URL(
+    ORIGIN + '/api/accounts/' + ACCOUNT + '/billing/usage?range=all'
+  )
+  const usage = () => handleSpend(new Request(ctx.url), ctx)
+  await expect(usage()).rejects.toMatchObject({ status: 403 })
+  ctx.dir = { roleOf: async () => 'owner' } as unknown as AccountsDirectory
+  await db
+    .prepare(
+      "INSERT INTO credit_usage(transaction_id,account_id,kind,cents,created_at) VALUES('tx-2026-11-12',?,'claw_day',500,1)"
+    )
+    .bind(ACCOUNT)
+    .run()
+  expect(await (await usage())!.json()).toMatchObject({
+    version: 1,
+    accountId: ACCOUNT,
+    timeZone: 'UTC',
+    currency: 'AUD',
+    nextCursor: null,
+    days: [
+      {
+        date: '2026-11-12',
+        computersMinor: 500,
+        tokensMinor: null,
+        backupsMinor: null,
+        pending: true,
+      },
+    ],
   })
 })

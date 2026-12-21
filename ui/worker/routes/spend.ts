@@ -1,4 +1,5 @@
 import { authorize, HttpError } from '../authz'
+import { pilotFor } from '../billing/reconcile'
 import type { ConsoleDb } from '../db'
 import { json, type Route } from './context'
 
@@ -53,12 +54,16 @@ export async function computerDays(
   }
 }
 export const handleSpend: Route = async (request, ctx) => {
-  const m = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/spend$/.exec(
-    ctx.url.pathname
-  )
+  const m =
+    /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/(spend|billing\/usage)$/.exec(
+      ctx.url.pathname
+    )
   if (!m) return null
   if (!ctx.dir) throw new HttpError(404, 'not found')
   await authorize(ctx.dir, ctx.identity, m[1], 'billing.manage')
+  const usage = m[2] === 'billing/usage'
+  if (usage && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
+    throw new HttpError(404, 'not found')
   if (request.method !== 'GET')
     return json({ error: 'method not allowed' }, 405)
   if (!ctx.data) return json({ error: 'Usage unavailable' }, 503)
@@ -79,7 +84,26 @@ export const handleSpend: Route = async (request, ctx) => {
       return json({ error: 'Invalid cursor' }, 400)
     now = cursor - 1
   }
-  return json(
-    await computerDays(await ctx.data.forAccount(m[1]), m[1], range, now)
+  const page = await computerDays(
+    await ctx.data.forAccount(m[1]),
+    m[1],
+    range,
+    now
   )
+  if (!usage) return json(page)
+  return json({
+    version: 1,
+    accountId: m[1],
+    currency: page.currency,
+    timeZone: 'UTC',
+    through: now,
+    nextCursor: page.more ? page.days[0].date : null,
+    days: page.days.map(({ date, computerCents, pending }) => ({
+      date,
+      computersMinor: computerCents,
+      tokensMinor: null,
+      backupsMinor: null,
+      pending,
+    })),
+  })
 }
