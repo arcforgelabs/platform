@@ -596,6 +596,24 @@ describe('the API and the pages', () => {
     })
   })
 
+  it('resumes a copied installer link after sign-in without redirecting ordinary API calls', async () => {
+    const path = '/api/desktop/windows/download'
+    const res = await worker.fetch(
+      new Request(ORIGIN + path + '?to=ignored', {
+        headers: { accept: 'text/html' },
+      }),
+      env
+    )
+    expect(res.status).toBe(302)
+    const login = new URL(res.headers.get('location')!, ORIGIN)
+    expect(login.pathname).toBe('/auth/sign-in')
+    const { res: callback } = await signedIn({}, login.searchParams.toString())
+    expect(callback.headers.get('location')).toBe(path)
+    expect((await worker.fetch(new Request(ORIGIN + path), env)).status).toBe(
+      401
+    )
+  })
+
   it('sends a page visit with no session to the sign-in, and serves public pages', async () => {
     const html = { accept: 'text/html' }
     const page = await worker.fetch(

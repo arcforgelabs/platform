@@ -33127,10 +33127,9 @@ async function resolvePublic(platform) {
   }
 }
 __name(resolvePublic, "resolvePublic");
+var desktopPath = /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/;
 var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, staffAccount, identity }) => {
-  const match = /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/.exec(
-    url.pathname
-  );
+  const match = desktopPath.exec(url.pathname);
   if (!match || request.method !== "GET") return null;
   const [, platform, action3] = match;
   let repo;
@@ -37408,6 +37407,7 @@ async function handleApi(request, env, deps = {}) {
       ...deps.signIn
     });
     if (!session.identity) {
+      if (isDesktopVisit(request, url)) return signInRedirect(url.pathname);
       const res = SIGN_OUT_TRIP.has(url.pathname) ? new Response(null, {
         status: 302,
         headers: {
@@ -37436,6 +37436,8 @@ async function handleApi(request, env, deps = {}) {
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
     );
+    if (check.idle && signIn && isDesktopVisit(request, url))
+      return signInRedirect(url.pathname);
     if (check.idle)
       return withCookie(json({ error: "idle" }, 401), signInCookie);
     sessionCookie = check.cookie;
@@ -37467,7 +37469,15 @@ async function pageGate(request, url, env) {
   if (await hasSession(request, env)) return null;
   if (url.pathname === SUPPORT_DESK_PAGE && request.headers.get("sec-fetch-dest") === "iframe" && configuredDeskOrigin(env))
     return deskSignInLink(request.method === "HEAD");
-  const q = new URLSearchParams({ to: url.pathname + url.search });
+  return signInRedirect(url.pathname + url.search);
+}
+__name(pageGate, "pageGate");
+function isDesktopVisit(request, url) {
+  return request.method === "GET" && desktopPath.test(url.pathname) && (request.headers.get("accept") ?? "").includes("text/html");
+}
+__name(isDesktopVisit, "isDesktopVisit");
+function signInRedirect(to2) {
+  const q = new URLSearchParams({ to: to2 });
   const headers2 = new Headers({
     location: `${SIGN_IN}?${q}`,
     "cache-control": "no-store"
@@ -37475,7 +37485,7 @@ async function pageGate(request, url, env) {
   headers2.append("set-cookie", clearSignIn());
   return new Response(null, { status: 302, headers: headers2 });
 }
-__name(pageGate, "pageGate");
+__name(signInRedirect, "signInRedirect");
 function withCookie(res, cookie) {
   if (!cookie) return res;
   const out = new Response(res.body, res);

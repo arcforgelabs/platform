@@ -12,6 +12,7 @@ export function desktopDownloads(staff: boolean) {
     windows: desktop('windows'),
     mac: desktop('mac'),
     ubuntu: desktop(staff ? 'chromium' : 'ubuntu'),
+    publicUbuntu: desktop('ubuntu'),
     staff,
   }
 }

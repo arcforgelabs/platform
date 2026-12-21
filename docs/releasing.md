@@ -127,6 +127,16 @@ Follow the desktop pilot and check the downloaded package against the build
 receipt and checksum. Keep the matching installer, receipt and checksum
 together in a published `desktop-v<version>` release in `arcforgelabs/openclaw`.
 Use the native Ubuntu installer for Linux. Keep Windows Companion separate.
+For tag `desktop-v<V>`, replace `<V>` with the full Arc Forge version.
+
+| Track | Installer | Receipt | Checksums |
+| --- | --- | --- | --- |
+| Windows | `arc-forge-openclaw-windows_<V>_x64.zip` | `build-windows.json` | `SHA256SUMS-windows` |
+| Ubuntu | `arc-forge-openclaw-linux-native_<V>_amd64.deb` | `build-linux-native.json` | `SHA256SUMS-linux-native` |
+
+Rename each workflow's `build.json` and the Linux `SHA256SUMS` at publication.
+Generate the Windows checksum with `sha256sum arc-forge-openclaw-windows_*_x64.zip > SHA256SUMS-windows`
+in a directory with only the verified installer ZIP. Verify both filenames and digests.
 
 After verification, put the matching line on its own in the approved GitHub
 release notes. Replace the placeholder with the 64 lowercase hexadecimal

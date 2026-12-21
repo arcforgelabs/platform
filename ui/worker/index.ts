@@ -69,7 +69,7 @@ import { boxesOn, handleBoxes } from './routes/boxes'
 import { handleConnectorSettings } from './routes/connector'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
-import { handleDesktopDownloads } from './routes/desktop-downloads'
+import { handleDesktopDownloads, desktopPath } from './routes/desktop-downloads'
 import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
@@ -303,6 +303,7 @@ export async function handleApi(
       ...deps.signIn,
     })
     if (!session.identity) {
+      if (isDesktopVisit(request, url)) return signInRedirect(url.pathname)
       // The sign-out trip is a page visit: go on to the signed-out step.
       const res = SIGN_OUT_TRIP.has(url.pathname)
         ? new Response(null, {
@@ -342,6 +343,8 @@ export async function handleApi(
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get('x-af-use') === '1'
     )
+    if (check.idle && signIn && isDesktopVisit(request, url))
+      return signInRedirect(url.pathname)
     if (check.idle)
       return withCookie(json({ error: 'idle' }, 401), signInCookie)
     sessionCookie = check.cookie
@@ -389,7 +392,19 @@ async function pageGate(
     configuredDeskOrigin(env)
   )
     return deskSignInLink(request.method === 'HEAD')
-  const q = new URLSearchParams({ to: url.pathname + url.search })
+  return signInRedirect(url.pathname + url.search)
+}
+
+function isDesktopVisit(request: Request, url: URL) {
+  return (
+    request.method === 'GET' &&
+    desktopPath.test(url.pathname) &&
+    (request.headers.get('accept') ?? '').includes('text/html')
+  )
+}
+
+function signInRedirect(to: string) {
+  const q = new URLSearchParams({ to })
   const headers = new Headers({
     location: `${SIGN_IN}?${q}`,
     'cache-control': 'no-store',

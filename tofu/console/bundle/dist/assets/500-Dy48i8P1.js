@@ -1,1 +1,0 @@
-import{_ as e}from"./index-C2xBBpe4.js";var t=e;export{t as component};

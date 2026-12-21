@@ -104,7 +104,14 @@ describe('Connect a computer', () => {
       }
       expect(prompt).toContain('Arc Chromium Desktop')
       expect(prompt).toContain('/chromium/guide')
-      expect(prompt).not.toContain('/ubuntu/download')
+      expect(prompt).toContain('/ubuntu/download')
+      expect(prompt).toContain('/ubuntu/guide')
+      await expect
+        .element(s.getByRole('link', { name: 'public Ubuntu installer' }))
+        .toHaveAttribute(
+          'href',
+          window.location.origin + '/api/desktop/ubuntu/download'
+        )
     } finally {
       copy.mockRestore()
     }

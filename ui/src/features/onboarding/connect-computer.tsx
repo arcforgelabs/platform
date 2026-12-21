@@ -276,7 +276,25 @@ export function BoxDevices({ box }: { box: Box }) {
                 <p className='text-muted-foreground'>
                   Ubuntu downloads Arc Chromium Desktop for staff. Sign in to
                   GitHub with Platform access. Install Google Chrome Stable
-                  first.
+                  first. Without Platform access, use the{' '}
+                  <a
+                    className='underline'
+                    href={desktop.publicUbuntu.href}
+                    target='_blank'
+                    rel='noreferrer'
+                  >
+                    public Ubuntu installer
+                  </a>{' '}
+                  and its{' '}
+                  <a
+                    className='underline'
+                    href={desktop.publicUbuntu.installGuide}
+                    target='_blank'
+                    rel='noreferrer'
+                  >
+                    public Ubuntu guide and checksums
+                  </a>
+                  .
                 </p>
               )}
               <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>

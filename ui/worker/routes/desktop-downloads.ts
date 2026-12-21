@@ -106,14 +106,14 @@ async function resolvePublic(platform: 'windows' | 'ubuntu' | 'mac') {
   }
 }
 
+export const desktopPath =
+  /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/
+
 export const handleDesktopDownloads: Route = async (
   request,
   { url, dir, staffAccount, identity }
 ) => {
-  const match =
-    /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/.exec(
-      url.pathname
-    )
+  const match = desktopPath.exec(url.pathname)
   if (!match || request.method !== 'GET') return null
   const [, platform, action] = match
   let repo: string
