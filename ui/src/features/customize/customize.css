@@ -1,0 +1,13 @@
+.customize-notes {
+  min-height: 12rem;
+}
+
+@media (min-width: 48rem) {
+  .customize-page {
+    padding: 2rem;
+  }
+
+  .customize-layout {
+    grid-template-columns: 13rem 1fr;
+  }
+}

@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { readCustomize } from '../../../worker/customize/inventory'
 import type { previewTemplate } from '../../../worker/customize/templates'
+import './customize.css'
 
 type Inventory = Extract<ReturnType<typeof readCustomize>, { ok: true }>
 type Plan = Extract<Awaited<ReturnType<typeof previewTemplate>>, { ok: true }>
@@ -100,7 +101,7 @@ function Workspace({
     }
   }
   return (
-    <main className='mx-auto w-full max-w-5xl space-y-6 p-4 md:p-8'>
+    <main className='customize-page mx-auto w-full max-w-5xl space-y-6 p-4'>
       <header className='flex items-center justify-between gap-4'>
         <div>
           <h1 className='text-2xl font-semibold'>Customize</h1>
@@ -110,7 +111,7 @@ function Workspace({
         </div>
         {picker}
       </header>
-      <div className='grid gap-6 md:grid-cols-[13rem_1fr]'>
+      <div className='customize-layout grid gap-6'>
         <nav
           aria-label='Customize'
           className='flex gap-1 overflow-auto md:flex-col'
@@ -193,7 +194,7 @@ function Workspace({
               </p>
               <textarea
                 aria-label='Skill draft'
-                className='min-h-48 w-full rounded-lg border p-3'
+                className='customize-notes w-full rounded-lg border p-3'
                 maxLength={8192}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
