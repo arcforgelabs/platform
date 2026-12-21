@@ -596,6 +596,29 @@ describe('the API and the pages', () => {
     })
   })
 
+  it('requires a fresh login for idle desktop visits and preserves the API idle response', async () => {
+    const path = '/api/desktop/ubuntu/guide'
+    const visit = (accept: string) =>
+      handleApi(new Request(ORIGIN + path, { headers: { accept } }), env, {
+        verify: async () => ({
+          uid: UID,
+          email: 'member@example.test',
+          name: 'Member',
+          orgs: [],
+          issuedAt: Date.now() / 1000 - 3700,
+        }),
+      })
+    const res = await visit('text/html')
+    expect(res.status).toBe(302)
+    const login = new URL(res.headers.get('location')!, ORIGIN)
+    expect(login.searchParams.get('to')).toBe(path)
+    const { to } = await start(login.searchParams.toString())
+    expect(to.searchParams.get('prompt')).toBe('login')
+    const api = await visit('application/json')
+    expect(api.status).toBe(401)
+    expect(await api.json()).toEqual({ error: 'idle' })
+  })
+
   it('resumes a copied installer link after sign-in without redirecting ordinary API calls', async () => {
     const path = '/api/desktop/windows/download'
     const res = await worker.fetch(

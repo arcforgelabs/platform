@@ -37469,6 +37469,8 @@ async function handleApi(request, env, deps = {}) {
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
     );
+    if (check.idle && signIn && isDesktopVisit(request, url))
+      return signInRedirect(url.pathname, true);
     if (check.idle)
       return withCookie(json({ error: "idle" }, 401), signInCookie);
     sessionCookie = check.cookie;
@@ -37507,8 +37509,9 @@ function isDesktopVisit(request, url) {
   return request.method === "GET" && desktopPath.test(url.pathname) && (request.headers.get("accept") ?? "").includes("text/html");
 }
 __name(isDesktopVisit, "isDesktopVisit");
-function signInRedirect(to2) {
+function signInRedirect(to2, fresh = false) {
   const q = new URLSearchParams({ to: to2 });
+  if (fresh) q.set("fresh", "1");
   const headers2 = new Headers({
     location: `${SIGN_IN}?${q}`,
     "cache-control": "no-store"

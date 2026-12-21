@@ -343,6 +343,10 @@ export async function handleApi(
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get('x-af-use') === '1'
     )
+    // A direct browser download has no Console client to handle an idle 401.
+    // Require a new login even if the identity provider still has a session.
+    if (check.idle && signIn && isDesktopVisit(request, url))
+      return signInRedirect(url.pathname, true)
     if (check.idle)
       return withCookie(json({ error: 'idle' }, 401), signInCookie)
     sessionCookie = check.cookie
@@ -401,8 +405,9 @@ function isDesktopVisit(request: Request, url: URL) {
   )
 }
 
-function signInRedirect(to: string) {
+function signInRedirect(to: string, fresh = false) {
   const q = new URLSearchParams({ to })
+  if (fresh) q.set('fresh', '1')
   const headers = new Headers({
     location: `${SIGN_IN}?${q}`,
     'cache-control': 'no-store',
