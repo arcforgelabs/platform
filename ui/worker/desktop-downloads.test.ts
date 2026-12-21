@@ -19,7 +19,13 @@ function release(version: string, platform: 'windows' | 'ubuntu' | 'mac') {
     prerelease: !mac,
     body: `<!-- arcforge-approved ${platform} ${digest} -->`,
     assets: [file, 'build-' + track + '.json', 'SHA256SUMS-' + track].map(
-      (name) => ({ name, state: 'uploaded', size: 100, digest })
+      (name) => ({
+        name,
+        id: windows ? 1 : 2,
+        state: 'uploaded',
+        size: 100,
+        digest,
+      })
     ),
   }
 }
@@ -38,7 +44,7 @@ const get = (path: string, staff = false) =>
         orgs: [],
       }),
       directory: {
-        accountsOf: async () => [
+        membershipsOf: async () => [
           { id: staff ? 'staff' : 'customer', role: 'owner', name: 'Account' },
         ],
       } as unknown as AccountsDirectory,
@@ -48,21 +54,27 @@ describe('approved desktop downloads', () => {
   afterEach(() => vi.unstubAllGlobals())
   it('resolves each platform independently and only from complete approved assets', async () => {
     const other = release('2026.12.20-arcforge.1', 'windows')
-    const api = vi.fn(async () =>
-      Response.json([
-        { ...other, draft: true },
-        { ...other, body: '' },
-        { ...other, assets: other.assets.slice(0, 2) },
-        {
-          ...other,
-          assets: other.assets.map((a) => ({
-            ...a,
-            digest: 'sha256:' + 'b'.repeat(64),
-          })),
-        },
-        win,
-        linux,
-      ])
+    const api = vi.fn(async (url: string) =>
+      url.includes('/assets/')
+        ? Response.redirect(
+            'https://release-assets.githubusercontent.com/' +
+              url.split('/').pop(),
+            302
+          )
+        : Response.json([
+            { ...other, draft: true },
+            { ...other, body: '' },
+            { ...other, assets: other.assets.slice(0, 2) },
+            {
+              ...other,
+              assets: other.assets.map((a) => ({
+                ...a,
+                digest: 'sha256:' + 'b'.repeat(64),
+              })),
+            },
+            win,
+            linux,
+          ])
     )
     vi.stubGlobal('fetch', api)
     for (const [name, r] of [
@@ -73,11 +85,26 @@ describe('approved desktop downloads', () => {
       const response = await get(name + '/download')
       expect(response.status).toBe(302)
       expect(response.headers.get('Location')).toBe(
-        base + 'download/' + r.tag_name + '/' + r.assets[0].name
+        'https://release-assets.githubusercontent.com/' + r.assets[0].id
       )
       expect((await get(name + '/guide')).headers.get('Location')).toBe(
         base + 'tag/' + r.tag_name
       )
+    }
+  })
+  it('never falls back to a reused filename for a removed or redirected asset', async () => {
+    for (const result of [
+      new Response(null, { status: 404 }),
+      Response.redirect('https://example.com/', 302),
+    ]) {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValueOnce(Response.json([win]))
+          .mockResolvedValueOnce(result)
+      )
+      expect((await get('windows/download')).status).toBe(503)
     }
   })
   it('downloads the universal DMG from the latest stable upstream release', async () => {

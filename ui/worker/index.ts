@@ -343,8 +343,6 @@ export async function handleApi(
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get('x-af-use') === '1'
     )
-    if (check.idle && signIn && isDesktopVisit(request, url))
-      return signInRedirect(url.pathname)
     if (check.idle)
       return withCookie(json({ error: 'idle' }, 401), signInCookie)
     sessionCookie = check.cookie

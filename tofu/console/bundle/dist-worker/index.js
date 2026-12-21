@@ -33091,7 +33091,11 @@ function selectDesktop(releases, platform) {
         (a) => a.name === name && a.state === "uploaded" && a.size > 0
       )
     )) {
-      return { tag: release.tag_name, file };
+      return {
+        tag: release.tag_name,
+        file,
+        id: release.assets.find((a) => a.name === file)?.id
+      };
     }
   }
 }
@@ -33127,6 +33131,27 @@ async function resolvePublic(platform) {
   }
 }
 __name(resolvePublic, "resolvePublic");
+async function assetLocation(id2) {
+  if (!id2 || !Number.isSafeInteger(id2) || id2 < 1) return;
+  const response = await fetch(
+    "https://api.github.com/repos/" + fork + "/releases/assets/" + id2,
+    {
+      headers: {
+        "User-Agent": "ArcForge-Console",
+        Accept: "application/octet-stream"
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(6e3)
+    }
+  );
+  await response.body?.cancel();
+  const location = response.headers.get("Location");
+  if (response.status !== 302 || !location) return;
+  const url = new URL(location);
+  if (url.origin === "https://release-assets.githubusercontent.com" && !url.username && !url.password)
+    return url.href;
+}
+__name(assetLocation, "assetLocation");
 var desktopPath = /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/;
 var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, staffAccount, identity }) => {
   const match = desktopPath.exec(url.pathname);
@@ -33135,7 +33160,9 @@ var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, 
   let repo;
   let build2;
   if (platform === "chromium") {
-    if (!staffAccount || !dir || !identity.uid || !(await dir.accountsOf(identity.uid)).some((a) => a.id === staffAccount))
+    if (!staffAccount || !dir || !identity.uid || !(await dir.membershipsOf(identity.uid)).some(
+      (a) => a.id === staffAccount
+    ))
       return json({ error: "not found" }, 404);
     repo = "arcforgelabs/platform";
     build2 = { tag: "arc-cef-linux-approved", file: "arc-cef-desktop_amd64.deb" };
@@ -33145,7 +33172,9 @@ var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, 
     repo = platform === "mac" ? upstream : fork;
     build2 = await resolvePublic(platform).catch(() => void 0);
   }
-  if (!build2)
+  const exact2 = action3 === "download" && repo === fork;
+  const signed = exact2 && build2 && "id" in build2 ? await assetLocation(build2.id).catch(() => void 0) : void 0;
+  if (!build2 || exact2 && !signed)
     return json(
       { error: "The approved download is unavailable. Try again later." },
       503
@@ -33154,7 +33183,7 @@ var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, 
   return new Response(null, {
     status: 302,
     headers: {
-      Location: `https://github.com/${repo}/releases/${path}`,
+      Location: signed ?? `https://github.com/${repo}/releases/${path}`,
       "Cache-Control": "private, no-store",
       "Referrer-Policy": "no-referrer"
     }
@@ -37436,8 +37465,6 @@ async function handleApi(request, env, deps = {}) {
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
     );
-    if (check.idle && signIn && isDesktopVisit(request, url))
-      return signInRedirect(url.pathname);
     if (check.idle)
       return withCookie(json({ error: "idle" }, 401), signInCookie);
     sessionCookie = check.cookie;

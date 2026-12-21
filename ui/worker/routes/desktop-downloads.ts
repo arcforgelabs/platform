@@ -7,6 +7,7 @@ type Release = {
   prerelease: boolean
   body?: string | null
   assets: {
+    id: number
     digest?: string | null
     name: string
     state: string
@@ -69,7 +70,11 @@ export function selectDesktop(
         )
       )
     ) {
-      return { tag: release.tag_name, file }
+      return {
+        tag: release.tag_name,
+        file,
+        id: release.assets.find((a) => a.name === file)?.id,
+      }
     }
   }
 }
@@ -106,6 +111,33 @@ async function resolvePublic(platform: 'windows' | 'ubuntu' | 'mac') {
   }
 }
 
+// A replacement under the same tag and filename gets a different asset ID.
+// Ask GitHub for the signed URL of the exact approved file, never its bytes.
+async function assetLocation(id?: number) {
+  if (!id || !Number.isSafeInteger(id) || id < 1) return
+  const response = await fetch(
+    'https://api.github.com/repos/' + fork + '/releases/assets/' + id,
+    {
+      headers: {
+        'User-Agent': 'ArcForge-Console',
+        Accept: 'application/octet-stream',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(6000),
+    }
+  )
+  await response.body?.cancel()
+  const location = response.headers.get('Location')
+  if (response.status !== 302 || !location) return
+  const url = new URL(location)
+  if (
+    url.origin === 'https://release-assets.githubusercontent.com' &&
+    !url.username &&
+    !url.password
+  )
+    return url.href
+}
+
 export const desktopPath =
   /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/
 
@@ -123,7 +155,9 @@ export const handleDesktopDownloads: Route = async (
       !staffAccount ||
       !dir ||
       !identity.uid ||
-      !(await dir.accountsOf(identity.uid)).some((a) => a.id === staffAccount)
+      !(await dir.membershipsOf(identity.uid)).some(
+        (a) => a.id === staffAccount
+      )
     )
       return json({ error: 'not found' }, 404)
     // GitHub independently checks access. Never proxy a staff token or asset.
@@ -135,7 +169,12 @@ export const handleDesktopDownloads: Route = async (
     repo = platform === 'mac' ? upstream : fork
     build = await resolvePublic(platform).catch(() => undefined)
   }
-  if (!build)
+  const exact = action === 'download' && repo === fork
+  const signed =
+    exact && build && 'id' in build
+      ? await assetLocation(build.id).catch(() => undefined)
+      : undefined
+  if (!build || (exact && !signed))
     return json(
       { error: 'The approved download is unavailable. Try again later.' },
       503
@@ -147,7 +186,7 @@ export const handleDesktopDownloads: Route = async (
   return new Response(null, {
     status: 302,
     headers: {
-      Location: `https://github.com/${repo}/releases/${path}`,
+      Location: signed ?? `https://github.com/${repo}/releases/${path}`,
       'Cache-Control': 'private, no-store',
       'Referrer-Policy': 'no-referrer',
     },
