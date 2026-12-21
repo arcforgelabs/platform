@@ -37,7 +37,9 @@ export const handleAccountName: Route = async (request, ctx) => {
       ? Object.keys(value)
       : []
   const name =
-    keys.length === 1 && keys[0] === 'name'
+    keys.includes('name') &&
+    (keys.length === 1 ||
+      (!staff && keys.length === 2 && keys.includes('expectedName')))
       ? accountName((value as { name: unknown }).name)
       : null
   // A name that ends like " (c7k2mq)" would look like a second account ID.
@@ -46,6 +48,17 @@ export const handleAccountName: Route = async (request, ctx) => {
       400,
       'Give a name of 1 to 60 letters, digits, spaces or plain punctuation.'
     )
+  if (!staff && keys.includes('expectedName')) {
+    const live = (await ctx.dir.accountsOf(ctx.identity.uid)).find(
+      (a) => a.id === account
+    )
+    if (!live) return json({ error: 'not found' }, 404)
+    if (live.name !== (value as { expectedName: unknown }).expectedName)
+      return json(
+        { error: 'Organisation changed. Refresh before renaming.' },
+        409
+      )
+  }
   await ctx.dir.renameAccount(account, name)
   await audit(
     ctx,

@@ -93,6 +93,13 @@ const setup = (initialStaffRole: Role | null = null, support = false) => {
 }
 
 describe('PUT /api/accounts/:id/name', () => {
+  it('rejects a stale name before writing', async () => {
+    const { put, renameAccount } = setup()
+    expect(
+      (await put(OWNER, { name: 'New', expectedName: 'Old' })).status
+    ).toBe(409)
+    expect(renameAccount).not.toHaveBeenCalled()
+  })
   it('lets the Owner or an Admin rename the organisation', async () => {
     const { put, renameAccount } = setup()
     const res = await put(OWNER, { name: '  Embark   Earthworks ' })

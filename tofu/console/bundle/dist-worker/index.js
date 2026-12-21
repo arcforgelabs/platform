@@ -1933,6 +1933,11 @@ async function listTickets(db, filter, limit = 200) {
     where.push("state = ?");
     args.push(filter.state);
   }
+  if (filter.after) {
+    where.push("(updated_at < ? OR (updated_at = ? AND id > ?))");
+    const time3 = Date.parse(filter.after.updated);
+    args.push(time3, time3, filter.after.id);
+  }
   const rows2 = await db.prepare(
     `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
   ).bind(...args, limit).all();
@@ -2031,6 +2036,26 @@ async function reply(db, ticket, input2, now = Date.now()) {
   ]);
 }
 __name(reply, "reply");
+async function updateCustomerState(db, ticket, state, sync = false) {
+  const previous2 = Date.parse(ticket.updated);
+  const now = Math.max(Date.now(), previous2 + 1);
+  const write2 = sync ? db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ?, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
+  ).bind(
+    state,
+    now,
+    crypto.randomUUID(),
+    now,
+    ticket.id,
+    ticket.account,
+    previous2,
+    ticket.state
+  ) : db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
+  ).bind(state, now, ticket.id, ticket.account, previous2, ticket.state);
+  return (await write2.run()).meta.changes === 1;
+}
+__name(updateCustomerState, "updateCustomerState");
 async function setState(db, id2, state, now = Date.now(), syncStatusInChatwoot = false) {
   await ticketStateWrite(db, id2, state, now, syncStatusInChatwoot).run();
 }
@@ -28366,8 +28391,8 @@ async function saveReport(db, boxId, report2, now) {
     now
   ];
   for (let attempt = 0; attempt < 3; attempt++) {
-    const previous = await readReportRow(db, boxId);
-    if (!previous) {
+    const previous2 = await readReportRow(db, boxId);
+    if (!previous2) {
       const result2 = await db.prepare(
         `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
@@ -28375,23 +28400,23 @@ async function saveReport(db, boxId, report2, now) {
       if (result2.meta.changes) return status2;
       continue;
     }
-    const last = JSON.parse(previous.status);
-    const sampledAt = last.sample_received_at ?? previous.reported_at;
+    const last = JSON.parse(previous2.status);
+    const sampledAt = last.sample_received_at ?? previous2.reported_at;
     const previousObservation = last.observed_at ?? sampledAt;
-    const sameVersion = previous.applied_version === report2.applied_version;
-    const old = previous.applied_version > report2.applied_version || sameVersion && (observed !== void 0 ? previousObservation > sampledAt && observed > now ? observed <= previousObservation : Math.min(observed, now) <= Math.min(previousObservation, sampledAt) : report2.applied_version !== ((await readWanted(db, boxId))?.version ?? 0));
+    const sameVersion = previous2.applied_version === report2.applied_version;
+    const old = previous2.applied_version > report2.applied_version || sameVersion && (observed !== void 0 ? previousObservation > sampledAt && observed > now ? observed <= previousObservation : Math.min(observed, now) <= Math.min(previousObservation, sampledAt) : report2.applied_version !== ((await readWanted(db, boxId))?.version ?? 0));
     if (old) {
-      if (now <= previous.reported_at) return null;
+      if (now <= previous2.reported_at) return null;
       const result2 = await db.prepare(
         `UPDATE box_reported_state SET reported_at = ?, status = ?
            WHERE box_id = ? AND reported_at = ? AND status = ? AND applied_version = ?`
       ).bind(
         now,
-        last.sample_received_at === void 0 ? JSON.stringify({ ...last, sample_received_at: sampledAt }) : previous.status,
+        last.sample_received_at === void 0 ? JSON.stringify({ ...last, sample_received_at: sampledAt }) : previous2.status,
         boxId,
-        previous.reported_at,
-        previous.status,
-        previous.applied_version
+        previous2.reported_at,
+        previous2.status,
+        previous2.applied_version
       ).run();
       if (result2.meta.changes) return null;
       continue;
@@ -28405,13 +28430,13 @@ async function saveReport(db, boxId, report2, now) {
     ).bind(
       ...values2,
       boxId,
-      previous.applied_version,
-      previous.fields,
-      previous.results,
-      previous.status,
-      previous.reported_at,
+      previous2.applied_version,
+      previous2.fields,
+      previous2.results,
+      previous2.status,
+      previous2.reported_at,
       Number(
-        observed !== void 0 || previous.applied_version < report2.applied_version
+        observed !== void 0 || previous2.applied_version < report2.applied_version
       ),
       boxId,
       report2.applied_version
@@ -30127,151 +30152,6 @@ CREATE POLICY account_rows ON member_grants TO console_app
 GRANT SELECT, INSERT ON member_grants TO console_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON member_grants TO console_system;
 `
-  },
-  {
-    version: 21,
-    d1: ["0045"],
-    sql: `
-CREATE TABLE gateway_hosts (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
- inventory_revision TEXT NOT NULL, observed_at BIGINT NOT NULL,
- PRIMARY KEY (account_id, computer_id, gateway_id, generation),
- UNIQUE (account_id, gateway_id, generation)
-);
-CREATE TABLE gateway_agents (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
- agent_id TEXT NOT NULL, upstream_agent_id TEXT NOT NULL,
- PRIMARY KEY (account_id, agent_id),
- UNIQUE (account_id, gateway_id, generation, upstream_agent_id),
- FOREIGN KEY (account_id,computer_id,gateway_id,generation)
- REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
-);
-CREATE TABLE gateway_machines (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
- machine_id TEXT NOT NULL, node_id TEXT,
- PRIMARY KEY (account_id,computer_id,gateway_id,generation,machine_id),
- UNIQUE (account_id,computer_id,gateway_id,generation,node_id),
- FOREIGN KEY (account_id,computer_id,gateway_id,generation)
- REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
-);
-CREATE UNIQUE INDEX gateway_one_desktop ON gateway_machines
- (account_id,computer_id,gateway_id,generation) WHERE node_id IS NULL;
--- Server only. Keys encoded by provisioning.ts bind the request or order
--- within the account. Store the full record, including provider operation ID.
-CREATE TABLE gateway_operations (
- account_id TEXT NOT NULL, operation_key TEXT NOT NULL, payload TEXT NOT NULL,
- PRIMARY KEY (account_id,operation_key)
-);
-ALTER TABLE gateway_hosts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_hosts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_hosts TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_hosts TO console_system;
-ALTER TABLE gateway_agents ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_agents FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_agents TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_agents TO console_system;
-ALTER TABLE gateway_machines ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_machines FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_machines TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_machines TO console_system;
-ALTER TABLE gateway_operations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_operations FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_operations TO console_system;
-`
-  },
-  {
-    version: 22,
-    d1: ["0046"],
-    sql: `
-CREATE TABLE signal_streams (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation BIGINT NOT NULL CHECK (generation > 0),
-  resource TEXT NOT NULL,
-  source TEXT NOT NULL,
-  sequence BIGINT NOT NULL,
-  observed_ms BIGINT NOT NULL,
-  expires_ms BIGINT NOT NULL,
-  revision TEXT NOT NULL,
-  state TEXT NOT NULL,
-  occurrence TEXT UNIQUE,
-  opened_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, gateway_id, generation, resource, source)
-);
-CREATE TABLE signal_receipts (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  occurrence TEXT NOT NULL,
-  recipient TEXT NOT NULL,
-  read_ms BIGINT NOT NULL,
-  dismissed_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, occurrence, recipient)
-);
-ALTER TABLE signal_streams ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signal_streams FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON signal_streams TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON signal_streams TO console_system;
-ALTER TABLE signal_receipts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signal_receipts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON signal_receipts TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON signal_receipts TO console_system;
-`
-  },
-  {
-    version: 23,
-    d1: ["0047"],
-    sql: `
-CREATE TABLE customize_operations (
-  account_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  operation_id TEXT NOT NULL,
-  computer_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  agent_id TEXT NOT NULL,
-  upstream_agent_id TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  stage TEXT NOT NULL CHECK (stage IN ('queued','claimed','dispatched','applied','cancelled','superseded')),
-  receipt TEXT,
-  PRIMARY KEY (account_id, actor_id, operation_id),
-  CHECK ((stage = 'applied') = (receipt IS NOT NULL))
-);
-CREATE UNIQUE INDEX customize_pending_target ON customize_operations
-  (account_id, computer_id, gateway_id, generation, agent_id)
-  WHERE stage IN ('queued','claimed','dispatched');
-
-CREATE TABLE customize_versions (
-  account_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  computer_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  agent_id TEXT NOT NULL,
-  upstream_agent_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('template','workshop')),
-  document_id TEXT NOT NULL,
-  version INTEGER NOT NULL CHECK (version > 0),
-  profile_revision TEXT NOT NULL,
-  digest TEXT NOT NULL,
-  content TEXT NOT NULL,
-  created_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, version),
-  UNIQUE (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, profile_revision, digest)
-);
-ALTER TABLE customize_operations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE customize_operations FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON customize_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON customize_operations TO console_system;
-ALTER TABLE customize_versions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE customize_versions FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON customize_versions TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT ON customize_versions TO console_system;
-`
   }
 ];
 
@@ -31376,12 +31256,23 @@ var handleAccountName = /* @__PURE__ */ __name(async (request, ctx) => {
     value = null;
   }
   const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
-  const name = keys.length === 1 && keys[0] === "name" ? accountName2(value.name) : null;
+  const name = keys.includes("name") && (keys.length === 1 || !staff && keys.length === 2 && keys.includes("expectedName")) ? accountName2(value.name) : null;
   if (!name || / \(c[0-9a-z]{5}\)$/i.test(name))
     throw new HttpError(
       400,
       "Give a name of 1 to 60 letters, digits, spaces or plain punctuation."
     );
+  if (!staff && keys.includes("expectedName")) {
+    const live = (await ctx.dir.accountsOf(ctx.identity.uid)).find(
+      (a) => a.id === account2
+    );
+    if (!live) return json({ error: "not found" }, 404);
+    if (live.name !== value.expectedName)
+      return json(
+        { error: "Organisation changed. Refresh before renaming." },
+        409
+      );
+  }
   await ctx.dir.renameAccount(account2, name);
   await audit(
     ctx,
@@ -33352,6 +33243,142 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
   ctx
 ), "handleCredits");
 
+// worker/routes/desktop-downloads.ts
+var fork = "arcforgelabs/openclaw";
+var upstream = "openclaw/openclaw";
+var desktopTag = /^desktop-v(\d{4}\.\d{1,2}\.\d{1,2}-arcforge\.\d+)$/;
+var macTag = /^v(\d{4}\.\d{1,2}\.\d{1,2})$/;
+var previousVersion = {
+  windows: "2026.12.16-arcforge.2",
+  ubuntu: "2026.12.4-arcforge.5"
+};
+var previous = {
+  windows: "sha256:8315f5bdee28c267a331b2c97d605f11601644ea5109a1013fea4ff143006c76",
+  ubuntu: "sha256:06a8cd0efca04d7541bc8bf57d0998b49ddbd3f0c63731d4d04ee40338414ce7"
+};
+function selectDesktop(releases, platform) {
+  const mac = platform === "mac";
+  const windows = platform === "windows";
+  const tag2 = mac ? macTag : desktopTag;
+  for (const release of releases.filter((r) => r.published_at && !r.draft).sort(
+    (a, b2) => Date.parse(b2.published_at) - Date.parse(a.published_at)
+  )) {
+    const version = tag2.exec(release.tag_name)?.[1];
+    if (!version || mac && release.prerelease) continue;
+    const file = mac ? `OpenClaw-${version}.dmg` : windows ? `arc-forge-openclaw-windows_${version}_x64.zip` : `arc-forge-openclaw-linux-native_${version}_amd64.deb`;
+    if (platform !== "mac") {
+      const digest2 = release.assets.find((a) => a.name === file)?.digest;
+      if (!digest2 || !/^sha256:[a-f0-9]{64}$/.test(digest2)) continue;
+      const approval = `<!-- arcforge-approved ${platform} ${digest2} -->`;
+      if ((version !== previousVersion[platform] || digest2 !== previous[platform]) && !release.body?.split(/\r?\n/).includes(approval))
+        continue;
+    }
+    const track = windows ? "windows" : "linux-native";
+    const required = mac ? [file] : [file, `SHA256SUMS-${track}`, `build-${track}.json`];
+    if (required.every(
+      (name) => release.assets.some(
+        (a) => a.name === name && a.state === "uploaded" && a.size > 0
+      )
+    )) {
+      return {
+        tag: release.tag_name,
+        file,
+        id: release.assets.find((a) => a.name === file)?.id
+      };
+    }
+  }
+}
+__name(selectDesktop, "selectDesktop");
+async function github(path) {
+  const response = await fetch("https://api.github.com/repos/" + path, {
+    headers: {
+      "User-Agent": "ArcForge-Console",
+      Accept: "application/vnd.github+json"
+    },
+    redirect: "error",
+    signal: AbortSignal.timeout(6e3),
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { "200": 300, "400-599": -1 }
+    }
+  });
+  if (!response.ok) throw new Error("Release list unavailable");
+  return response.json();
+}
+__name(github, "github");
+async function resolvePublic(platform) {
+  if (platform === "mac") {
+    const latest3 = await github(upstream + "/releases/latest");
+    if (!Array.isArray(latest3)) return selectDesktop([latest3], platform);
+    return;
+  }
+  for (let page = 1; page <= 5; page++) {
+    const releases = await github(`${fork}/releases?per_page=100&page=${page}`);
+    if (!Array.isArray(releases)) return;
+    const build2 = selectDesktop(releases, platform);
+    if (build2 || releases.length < 100) return build2;
+  }
+}
+__name(resolvePublic, "resolvePublic");
+async function assetLocation(id2) {
+  if (!id2 || !Number.isSafeInteger(id2) || id2 < 1) return;
+  const response = await fetch(
+    "https://api.github.com/repos/" + fork + "/releases/assets/" + id2,
+    {
+      headers: {
+        "User-Agent": "ArcForge-Console",
+        Accept: "application/octet-stream"
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(6e3)
+    }
+  );
+  await response.body?.cancel();
+  const location = response.headers.get("Location");
+  if (response.status !== 302 || !location) return;
+  const url = new URL(location);
+  if (url.origin === "https://release-assets.githubusercontent.com" && !url.username && !url.password)
+    return url.href;
+}
+__name(assetLocation, "assetLocation");
+var desktopPath = /^\/api\/desktop\/(windows|ubuntu|mac|chromium)\/(download|guide)$/;
+var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, staffAccount, identity }) => {
+  const match = desktopPath.exec(url.pathname);
+  if (!match || request.method !== "GET") return null;
+  const [, platform, action3] = match;
+  let repo;
+  let build2;
+  if (platform === "chromium") {
+    if (!staffAccount || !dir || !identity.uid || !(await dir.membershipsOf(identity.uid)).some(
+      (a) => a.id === staffAccount
+    ))
+      return json({ error: "not found" }, 404);
+    repo = "arcforgelabs/platform";
+    build2 = { tag: "arc-cef-linux-approved", file: "arc-cef-desktop_amd64.deb" };
+  } else {
+    if (platform !== "windows" && platform !== "ubuntu" && platform !== "mac")
+      return null;
+    repo = platform === "mac" ? upstream : fork;
+    build2 = await resolvePublic(platform).catch(() => void 0);
+  }
+  const exact2 = action3 === "download" && repo === fork;
+  const signed = exact2 && build2 && "id" in build2 ? await assetLocation(build2.id).catch(() => void 0) : void 0;
+  if (!build2 || exact2 && !signed)
+    return json(
+      { error: "The approved download is unavailable. Try again later." },
+      503
+    );
+  const path = action3 === "guide" ? "tag/" + build2.tag : `download/${build2.tag}/${build2.file}`;
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: signed ?? `https://github.com/${repo}/releases/${path}`,
+      "Cache-Control": "private, no-store",
+      "Referrer-Policy": "no-referrer"
+    }
+  });
+}, "handleDesktopDownloads");
+
 // worker/routes/devices.ts
 var ACCOUNT5 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
@@ -33919,12 +33946,12 @@ function privateRequest(request, publicHostname, clientIp) {
   });
 }
 __name(privateRequest, "privateRequest");
-function leasedSocket(upstream, waitUntil, leaseMs = SOCKET_LEASE_MS) {
+function leasedSocket(upstream2, waitUntil, leaseMs = SOCKET_LEASE_MS) {
   const [client, edge] = Object.values(new WebSocketPair());
   edge.binaryType = "arraybuffer";
-  upstream.binaryType = "arraybuffer";
+  upstream2.binaryType = "arraybuffer";
   edge.accept();
-  upstream.accept();
+  upstream2.accept();
   const deadline = Date.now() + leaseMs;
   const expiry = new Promise((done2) => {
     let closed = false;
@@ -33933,7 +33960,7 @@ function leasedSocket(upstream, waitUntil, leaseMs = SOCKET_LEASE_MS) {
       if (closed) return;
       closed = true;
       clearTimeout(timer2);
-      for (const socket of [edge, upstream]) {
+      for (const socket of [edge, upstream2]) {
         try {
           socket.close(1001, "Reconnect through Platform");
         } catch {
@@ -33943,8 +33970,8 @@ function leasedSocket(upstream, waitUntil, leaseMs = SOCKET_LEASE_MS) {
     }
     __name(close, "close");
     for (const [source, destination] of [
-      [edge, upstream],
-      [upstream, edge]
+      [edge, upstream2],
+      [upstream2, edge]
     ]) {
       source.addEventListener("message", ({ data }) => {
         if (closed || Date.now() >= deadline) return close();
@@ -33987,15 +34014,15 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
   if (upgrade && (!ctx || request.method !== "GET")) return denied(503);
   const clientIp = request.headers.get("cf-connecting-ip");
   if (!clientIp || !/^[a-f0-9:.]{3,45}$/i.test(clientIp)) return denied(403);
-  let upstream;
+  let upstream2;
   try {
-    upstream = await pilot.origin.fetch(
+    upstream2 = await pilot.origin.fetch(
       privateRequest(request, pilot.hostname, clientIp)
     );
   } catch {
     return denied(502);
   }
-  const headers2 = new Headers(upstream.headers);
+  const headers2 = new Headers(upstream2.headers);
   for (const name of [...headers2.keys()]) {
     if (name.startsWith("access-control-")) headers2.delete(name);
   }
@@ -34007,23 +34034,23 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
   headers2.set("referrer-policy", "no-referrer");
   if (upgrade) {
     const remaining = SOCKET_LEASE_MS - (Date.now() - began);
-    if (upstream.status !== 101 || !upstream.webSocket || !ctx || remaining <= 0) {
-      if (upstream.webSocket) {
-        upstream.webSocket.accept();
-        upstream.webSocket.close(1001, "Reconnect through Platform");
+    if (upstream2.status !== 101 || !upstream2.webSocket || !ctx || remaining <= 0) {
+      if (upstream2.webSocket) {
+        upstream2.webSocket.accept();
+        upstream2.webSocket.close(1001, "Reconnect through Platform");
       }
-      void upstream.body?.cancel().catch(() => void 0);
+      void upstream2.body?.cancel().catch(() => void 0);
       return denied(502);
     }
     headers2.delete("sec-websocket-accept");
     const webSocket = leasedSocket(
-      upstream.webSocket,
+      upstream2.webSocket,
       ctx.waitUntil.bind(ctx),
       remaining
     );
     return new Response(null, { status: 101, webSocket, headers: headers2 });
   }
-  return new Response(upstream.body, { status: upstream.status, headers: headers2 });
+  return new Response(upstream2.body, { status: upstream2.status, headers: headers2 });
 }
 __name(openSelfHostedBrowser, "openSelfHostedBrowser");
 
@@ -34206,6 +34233,7 @@ __name(issuerUrl, "issuerUrl");
 async function start(ctx, key, now, opts) {
   const { issuer } = ctx.meAccount;
   const flow = {
+    uid: ctx.identity.uid,
     state: b64url(crypto.getRandomValues(new Uint8Array(24))),
     verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
     silent: opts.silent,
@@ -34225,7 +34253,16 @@ async function start(ctx, key, now, opts) {
   });
   if (ctx.identity.email) q.set("login_hint", ctx.identity.email);
   if (opts.silent) q.set("prompt", "none");
-  if (opts.action) q.set("kc_action", opts.action);
+  if (opts.action) {
+    q.set("kc_action", opts.action);
+    q.set("max_age", "0");
+    q.set(
+      "claims",
+      JSON.stringify({
+        id_token: { sub: { essential: true, value: ctx.identity.uid } }
+      })
+    );
+  }
   return new Response(null, {
     status: 302,
     headers: {
@@ -34260,7 +34297,8 @@ async function done(request, ctx, key, now) {
   const clearFlow = setCookie(FLOW_COOKIE, "", 0);
   const status2 = p.get("kc_action_status");
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
-  if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  if (!flow || flow.uid !== ctx.identity.uid || p.get("state") !== flow.state)
+    return back("error", [clearFlow]);
   if (flow.end) return endKeycloak(ctx, flow, p.get("code"), clearFlow);
   const page = flow.page ?? PAGE;
   if (p.get("error") === "login_required" && flow.silent)
@@ -34461,11 +34499,38 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     const given = [add, remove, link].filter((v) => v !== null);
     let action3;
     if (given.length === 1) {
-      if (add) action3 = ADD[add];
+      if (add && Object.hasOwn(ADD, add)) action3 = ADD[add];
       else if (remove && ID.test(remove)) action3 = `delete_credential:${remove}`;
       else if (link && ALIAS.test(link)) action3 = `idp_link:${link}`;
     }
     if (!action3) throw new HttpError(400, "unknown action");
+    if (remove || link) {
+      try {
+        const token = await held(request, ctx, key, now);
+        const { methods, linked } = await overview(ctx, token);
+        if (remove && (!methods.some(
+          (m) => m.id === remove && [
+            "webauthn",
+            "webauthn-passwordless",
+            "otp",
+            "recovery-authn-codes"
+          ].includes(m.type)
+        ) || !methods.some(
+          (m) => m.id !== remove && ["password", "webauthn-passwordless"].includes(m.type)
+        )))
+          return json(
+            {
+              error: "Keep a password or passkey before removing this method."
+            },
+            403
+          );
+        if (link && !linked.some((l) => l.alias === link && !l.connected))
+          return json({ error: "not found" }, 404);
+      } catch (e) {
+        if (e instanceof NeedSignIn) return back("sign-in", [], PAGE);
+        throw e;
+      }
+    }
     return start(ctx, key, now, {
       silent: true,
       action: action3,
@@ -34480,6 +34545,9 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       const { id: id2 } = await request.json().catch(() => ({}));
       if (typeof id2 !== "string" || !ID.test(id2))
         throw new HttpError(400, "which device?");
+      const { sessions } = await overview(ctx, token);
+      if (!sessions.some((s) => s.id === id2 && !s.current))
+        return json({ error: "not found" }, 404);
       await account(ctx, token, "DELETE", `/sessions/${id2}`);
       return json({ ok: true });
     }
@@ -34487,6 +34555,16 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       const { alias } = await request.json().catch(() => ({}));
       if (typeof alias !== "string" || !ALIAS.test(alias))
         throw new HttpError(400, "which provider?");
+      const { methods, linked } = await overview(ctx, token);
+      if (!linked.some((l) => l.alias === alias && l.connected))
+        return json({ error: "not found" }, 404);
+      if (!methods.some(
+        (m) => m.type === "password" || m.type === "webauthn-passwordless"
+      ))
+        return json(
+          { error: "Keep a password or passkey before unlinking." },
+          403
+        );
       await account(ctx, token, "DELETE", `/linked-accounts/${alias}`);
       return json({ ok: true });
     }
@@ -34519,14 +34597,14 @@ async function changed(statement) {
 __name(changed, "changed");
 function diagnostics(db, auth, clock = Date.now) {
   return {
-    async open(scope2, until, previous) {
+    async open(scope2, until, previous2) {
       requireScope(scope2);
       const actor = checked(await auth.customer(scope2));
       const now = clock();
       if (!Number.isSafeInteger(until) || until <= now || until - now > 6048e5)
         throw new Error("invalid end");
       const id2 = crypto.randomUUID();
-      if (previous === null) {
+      if (previous2 === null) {
         await changed(
           db.prepare(
             "INSERT INTO rpc_grants (account_id, box_id, id, action, approved_by, starts_ms, ends_ms) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
@@ -34544,7 +34622,7 @@ function diagnostics(db, auth, clock = Date.now) {
             scope2.account,
             box3,
             action2,
-            checked(previous)
+            checked(previous2)
           )
         );
       }
@@ -34683,6 +34761,44 @@ async function record2(db, job, outcome, now = Date.now()) {
   );
 }
 __name(record2, "record");
+
+// worker/account/support-title.ts
+var vocabulary = new Set(
+  "agent backup billing cannot charged code connect connection disconnected down error failed fails frozen invoice login lost messages missing offline open payment replies reply responding sign slow stopped timeout unable update working".split(
+    " "
+  )
+);
+async function supportTitle(body8, model) {
+  const fallback = "Support request";
+  if (!model) return fallback;
+  const words = body8.slice(0, 240).toLowerCase().split(/\s+/).map((w) => w.replace(/[.,!?]$/, "")).filter((w) => vocabulary.has(w)).slice(0, 12);
+  if (words.length < 2) return fallback;
+  const controller = new AbortController();
+  let timer2;
+  try {
+    const result = await Promise.race([
+      model({
+        symptoms: words.join(" "),
+        tools: [],
+        signal: controller.signal
+      }),
+      new Promise((resolve) => {
+        timer2 = setTimeout(() => {
+          resolve("");
+          controller.abort();
+        }, 1200);
+      })
+    ]);
+    if (!result || result.length > 80 || !/^[A-Za-z]+(?: [A-Za-z]+){1,11}$/.test(result))
+      return fallback;
+    return result.toLowerCase().split(" ").every((word) => words.includes(word)) ? result : fallback;
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timer2);
+  }
+}
+__name(supportTitle, "supportTitle");
 
 // worker/chatwoot-recovery.ts
 async function listChatwootRecovery(db, desk, now = Date.now()) {
@@ -34957,29 +35073,62 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
   if (!ticketId) {
     if (request.method === "GET") {
-      const all = await listTickets(db, {
-        account: account2,
-        by: role === "member" ? uid2 : void 0
-      });
+      const cursor = ctx.url.searchParams.get("cursor");
+      let after;
+      if (cursor !== null) {
+        if (!/^[A-Za-z0-9+/=]{1,100}$/.test(cursor))
+          return json({ error: "invalid" }, 400);
+        let decoded;
+        try {
+          decoded = atob(cursor);
+        } catch {
+          return json({ error: "invalid" }, 400);
+        }
+        const previous2 = await getTicket(db, decoded.split("|")[0]);
+        if (!previous2 || !await mayRead(previous2) || decoded !== previous2.id + "|" + previous2.updated)
+          return json({ error: "conflict" }, 409);
+        after = previous2;
+      }
       const tickets = [];
-      for (const t of all) if (!await gone(t)) tickets.push(t);
-      return json({ tickets, role });
+      for (; ; ) {
+        const rows2 = await listTickets(
+          db,
+          { account: account2, by: role === "member" ? uid2 : void 0, after },
+          100
+        );
+        for (const t of rows2) {
+          if (await gone(t)) continue;
+          if (tickets.length === 200) {
+            const last = tickets[199];
+            return json({
+              tickets,
+              role,
+              nextCursor: btoa(last.id + "|" + last.updated)
+            });
+          }
+          tickets.push(t);
+        }
+        if (rows2.length < 100) return json({ tickets, role, nextCursor: null });
+        after = rows2[rows2.length - 1];
+      }
     }
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(
       request,
       ["title", "body", "box"],
-      "send {title, body, box?}"
+      "send {title?, body, box?}"
     );
     const box5 = await accountBox(ctx, account2, v2.box);
     if (await hidden3(box5)) throw new HttpError(400, PICK_BOX);
+    const body8 = text(v2.body, BODY_MAX, "the details");
+    const title = "title" in v2 ? text(v2.title, TITLE_MAX, "a title") : await supportTitle(body8, ctx.titleModel);
     const ticket2 = await createTicket(db, {
       account: account2,
       box: box5,
       originBox: null,
-      title: text(v2.title, TITLE_MAX, "a title"),
-      body: text(v2.body, BODY_MAX, "the details"),
+      title,
+      body: body8,
       by: uid2,
       name: ctx.identity.name || "Customer",
       kind: "customer",
@@ -35028,9 +35177,14 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  const v = await readBody(
+    request,
+    ["state", "box", "expectedUpdated"],
+    "send {state} or {box}"
+  );
   if ("box" in v) {
-    if (role === "member" || "state" in v) throw new HttpError(403, "forbidden");
+    if (role === "member" || "state" in v || "expectedUpdated" in v)
+      throw new HttpError(403, "forbidden");
     const box5 = await accountBox(ctx, account2, v.box);
     if (await hidden3(box5)) throw new HttpError(400, PICK_BOX);
     await setBox(db, ticket.id, box5);
@@ -35039,7 +35193,11 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   if (v.state !== "open" && v.state !== "closed")
     throw new HttpError(400, "A customer can close or open a ticket again.");
-  await setState(db, ticket.id, v.state, void 0, ctx.syncStatusInChatwoot);
+  if ("expectedUpdated" in v && v.expectedUpdated !== ticket.updated || !await updateCustomerState(db, ticket, v.state, ctx.syncStatusInChatwoot))
+    return json(
+      { error: "Refresh this request before changing its status." },
+      409
+    );
   await audit(ctx, account2, `support.${v.state}`, ticket.id);
   return json({ ok: true });
 }
@@ -37868,6 +38026,7 @@ var routes = [
   handleTickets,
   handleTicketAccess,
   handleBackups,
+  handleDesktopDownloads,
   handleDevices,
   handleConnectorSettings,
   handleMeAccount,
@@ -37938,6 +38097,8 @@ async function handleApi(request, env, deps = {}) {
       ...deps.signIn
     });
     if (!session.identity) {
+      if (isDesktopVisit(request, url))
+        return signInRedirect(url.pathname, true);
       const res = SIGN_OUT_TRIP.has(url.pathname) ? new Response(null, {
         status: 302,
         headers: {
@@ -37966,6 +38127,13 @@ async function handleApi(request, env, deps = {}) {
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
     );
+    if (check.idle && isDesktopVisit(request, url)) {
+      if (signIn) return signInRedirect(url.pathname, true);
+      return new Response(null, {
+        status: 302,
+        headers: { location: "/auth/sign-out", "cache-control": "no-store" }
+      });
+    }
     if (check.idle)
       return withCookie(json({ error: "idle" }, 401), signInCookie);
     sessionCookie = check.cookie;
@@ -37997,15 +38165,24 @@ async function pageGate(request, url, env) {
   if (await hasSession(request, env)) return null;
   if (url.pathname === SUPPORT_DESK_PAGE && request.headers.get("sec-fetch-dest") === "iframe" && configuredDeskOrigin(env))
     return deskSignInLink(request.method === "HEAD");
-  const q = new URLSearchParams({ to: url.pathname + url.search });
+  return signInRedirect(url.pathname + url.search);
+}
+__name(pageGate, "pageGate");
+function isDesktopVisit(request, url) {
+  return request.method === "GET" && desktopPath.test(url.pathname) && (request.headers.get("accept") ?? "").includes("text/html");
+}
+__name(isDesktopVisit, "isDesktopVisit");
+function signInRedirect(to2, fresh = false) {
+  const q = new URLSearchParams({ to: to2 });
+  if (fresh) q.set("fresh", "1");
   const headers2 = new Headers({
     location: `${SIGN_IN}?${q}`,
     "cache-control": "no-store"
   });
-  headers2.append("set-cookie", clearSignIn());
+  if (!fresh) headers2.append("set-cookie", clearSignIn());
   return new Response(null, { status: 302, headers: headers2 });
 }
-__name(pageGate, "pageGate");
+__name(signInRedirect, "signInRedirect");
 function withCookie(res, cookie) {
   if (!cookie) return res;
   const out = new Response(res.body, res);

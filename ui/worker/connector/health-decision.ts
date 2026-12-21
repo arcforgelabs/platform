@@ -206,3 +206,80 @@ export function decideConnectorHealth(input: Input) {
     allowedActions: allowed ? [edit] : [],
   }
 }
+
+// A queued operation needs a revision covering the complete decision.
+// A recovered maintenance lease must invalidate earlier work even when the
+// last accepted connector sample has not changed. Keep the constituent
+// revisions private and the digest independent of evidence arrival order.
+export async function editHealth(
+  input: Input & {
+    inventoryRevision: string
+    maintenanceRevision: string
+    maintenanceClear: boolean
+    verifiedUntil: number
+  }
+) {
+  const decision = decideConnectorHealth(input)
+  if (decision.state !== 'connected') return decision
+  const samples = latest(input)
+  const t = input.target
+  const blocked = (reason: string) => ({
+    ...decision,
+    reason,
+    state: 'unknown' as const,
+    expiresAt: input.now,
+    allowedActions: [] as Edit[],
+  })
+  if (
+    !input.inventoryRevision ||
+    !input.maintenanceRevision ||
+    !Number.isSafeInteger(input.verifiedUntil) ||
+    input.verifiedUntil <= input.now ||
+    input.maintenanceClear !== true
+  )
+    return blocked('verification_required')
+  if (
+    !samples.some(
+      (s) => s.source === 'probe' && s.target.scope === 'gateway'
+    ) ||
+    (t.scope === 'agent' &&
+      !samples.some(
+        (s) => s.source === 'runtime' && s.target.scope === 'agent'
+      ))
+  )
+    return blocked('evidence_missing')
+  const streams = samples
+    .map((s) =>
+      JSON.stringify([
+        s.target.scope,
+        s.source,
+        s.sequence,
+        s.observedAt,
+        s.healthRevision,
+      ])
+    )
+    .sort()
+  const data = JSON.stringify([
+    input.accountId,
+    t.computerId,
+    t.gatewayId,
+    t.generation,
+    t.scope,
+    t.scope === 'agent' ? [t.agentId, t.upstreamAgentId] : null,
+    input.inventoryRevision,
+    input.maintenanceRevision,
+    streams,
+  ])
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(data)
+  )
+  const healthRevision = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, '0')
+  ).join('')
+  return {
+    ...decision,
+    healthRevision,
+    expiresAt: Math.min(decision.expiresAt, input.verifiedUntil),
+  }
+}

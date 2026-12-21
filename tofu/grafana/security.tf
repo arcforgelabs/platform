@@ -251,11 +251,13 @@ locals {
     # Production voters share one backup stream; a standby's old timestamp
     # must not page after leadership moves. Other OpenBao hosts (unseal/drill)
     # keep independent backup domains, including pre-cluster host-only metrics.
+    # Keep one result for each required stream even if its last series vanishes.
+    # PromQL "or" prefers the measured 0 or 1. Never require a drill stream.
     "OpenBao snapshot old" = [
       local.prom,
-      "time() - max by (cluster) (label_replace(label_replace(openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}, \"cluster\", \"$1\", \"host\", \"(.*)\"), \"cluster\", \"$1\", \"host\", \"(prod-forge-openbao)(-[2-5])?\")) > bool 7200",
+      "(time() - max by (cluster) (label_replace(label_replace(openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}, \"cluster\", \"$1\", \"host\", \"(.*)\"), \"cluster\", \"$1\", \"host\", \"(prod-forge-openbao)(-[2-5])?\")) > bool 7200) or label_replace(vector(1), \"cluster\", \"prod-forge-openbao\", \"\", \"\") or label_replace(vector(1), \"cluster\", \"prod-forge-openbao-unseal\", \"\", \"\")",
       "high", "0s", "OK",
-      "{{ $labels.cluster }}: no OpenBao snapshot reached R2 in 2 hours",
+      "{{ $labels.cluster }}: OpenBao snapshot metric missing or last R2 upload over 2 hours ago",
       "gt",
     ]
     "Evidence archive stale" = [
