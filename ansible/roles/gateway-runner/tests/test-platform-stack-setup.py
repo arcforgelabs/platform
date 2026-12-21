@@ -192,10 +192,12 @@ class Inputs(unittest.TestCase):
         script = (FILES / "platform-tofu").read_text()
         start = script.index("check_clawrouter_staging_plan() {")
         guard = script[start:script.index("\napply() {", start)] + "check_clawrouter_staging_plan"
-        def check(ok, rule=None, **extra):
+        def check(ok, rule=None, verdict="normal", **extra):
             result = subprocess.run(["bash", "-c", guard], input=json.dumps({"resource_changes": rows, **extra}),
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
+            if ok:
+                self.assertEqual(result.stdout.strip(), verdict)
             if rule:
                 self.assertEqual(result.stderr.strip(),
                                  f"platform-tofu: unexpected ClawRouter staging plan ({rule}); nothing applied")
@@ -239,6 +241,94 @@ class Inputs(unittest.TestCase):
             row["change"].pop("after_unknown", None)
             row["change"]["before"] = dict(row["change"]["after"])
         check(True)  # Closed hostname, six existing resources.
+        from copy import deepcopy
+        original = rows
+        rows = deepcopy(rows)
+        for row in rows:
+            row["change"]["after_unknown"] = {}
+        queue, failed, consumer, worker = [rows[i]["change"]["after"] for i in (1, 2, 3, 5)]
+        settings = dict(batch_size=10, max_concurrency=None, max_retries=3,
+                        max_wait_time_ms=5000, retry_delay=None, visibility_timeout_ms=None)
+        consumer.update(type="worker", consumer_id="test-consumer",
+                        settings=dict(settings, email=None, pagerduty=None, webhooks=None))
+        reader = dict(consumer_id="test-consumer", type="worker", settings=settings,
+                      script_name=m.STAGE, dead_letter_queue=m.STAGE + "-failed")
+        queue.update(consumers=[reader],
+                     producers=[{"type": "worker", "script": m.STAGE}],
+                     consumers_total_count=1, producers_total_count=1)
+        failed.update(consumers=[], producers=[], consumers_total_count=0, producers_total_count=0)
+        worker["tail_consumers"] = []
+        for row in rows:
+            row["change"]["before"] = deepcopy(row["change"]["after"])
+        refresh = deepcopy([rows[i] for i in (1, 2, 5)])
+        for row in refresh:
+            row["change"]["actions"] = ["update"]
+        refresh[0]["change"]["before"].update(consumers=[], producers=[], consumers_total_count=0,
+                                               producers_total_count=0)
+        refresh[1]["change"]["before"].update(consumers=None, producers=None)
+        refresh[2]["change"]["before"]["tail_consumers"] = None
+        check(True, verdict="readback", resource_drift=refresh)
+        # Run the actual dispatch with a fake tofu show. Fallthrough is failure.
+        call = script.index('  if [ "$name" = clawrouter-staging ]; then\n    # Do not print')
+        dispatch = script[call:script.index('\n  if [ "$name" = customers ]; then', call)]
+        shell = (guard.removesuffix("check_clawrouter_staging_plan") +
+                 '\nset -eo pipefail\nname=clawrouter-staging\ndie() { exit 51; }\n'
+                 'tofu() { case "$1:$2" in plan:*) echo private; echo private >&2 ;; '
+                 'show:-json) if [ "$fail" = 1 ]; then echo private >&2; return 1; fi; cat ;; show:*) if [ "$fail" = 2 ]; then echo private; echo private >&2; return 1; fi; echo saved-plan ;; *) exit 53 ;; esac; }\nverify() {\n' +
+                 dispatch + '\n exit 52\n}\nverify\n')
+        for differences, code in ((refresh, 0), (refresh[:1], 51), ([], 52)):
+            result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True,
+                                    input=json.dumps({"resource_changes": rows, "resource_drift": differences}))
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertNotIn("private", result.stdout + result.stderr)
+            self.assertEqual("saved-plan" in result.stdout, code == 52)
+            self.assertEqual("Nothing applied" in result.stdout, code == 0)
+        for fail in (1, 2):
+            failure = subprocess.run(["bash", "-c", f"fail={fail}; " + shell], capture_output=True,
+                                     text=True, input=json.dumps({"resource_changes": rows}))
+            self.assertEqual(failure.returncode, 51)
+            self.assertNotIn("private", failure.stdout + failure.stderr)
+        for channel in ("logs", "traces"):
+            saved, bad = rows, deepcopy(refresh)
+            rows = deepcopy(rows)
+            for side in ("before", "after"):
+                for item in (rows[5], bad[2]):
+                    item["change"][side]["observability"][channel] = {"destinations": ["live"]}
+            check(False, resource_drift=bad)
+            rows = saved
+        check(False, resource_drift=refresh + refresh[:1])
+        check(False, resource_drift=refresh, output_changes={"private": {"actions": ["update"]}})
+        rows.append(domain)
+        check(False, resource_drift=refresh)
+        rows.pop()
+        for side in ("before", "after"):
+            rows[3]["change"][side]["settings"]["webhooks"] = ["unexpected"]
+        check(False, resource_drift=refresh)
+        for side in ("before", "after"):
+            rows[3]["change"][side]["settings"]["webhooks"] = None
+        for index, field, value in [
+                (0, "consumers", [dict(reader, settings=dict(settings, batch_size=11))]),
+                (0, "consumers", [dict(reader, consumer_id="other")]),
+                (0, "consumers", [dict(reader, script_name="live")]),
+                (0, "consumers", [dict(reader, dead_letter_queue=None)]),
+                (0, "consumers", [dict(reader, dead_letter_queue="live")]),
+                (0, "consumers", [{k: v for k, v in reader.items() if k != "dead_letter_queue"}]),
+                (0, "producers", [{"type": "worker", "script": "live"}]),
+                (0, "producers_total_count", 2),
+                (1, "consumers", [{"type": "http_pull"}]),
+                (2, "tail_consumers", [{"service": "live"}])]:
+            bad = deepcopy(refresh)
+            bad[index]["change"]["after"][field] = value
+            saved = rows
+            rows = deepcopy(rows)
+            current = rows[(1, 2, 5)[index]]["change"]
+            for side in ("before", "after"):
+                current[side][field] = value
+            check(False, resource_drift=bad)
+            rows = saved
+        rows[3]["change"]["after_unknown"] = {"consumer_id": True}
+        check(False, resource_drift=refresh)
+        rows = original
         check(False, "complete", errored=True)
         check(False, "deferred", deferred_changes=[{"reason": "private"}])
         drift = [{"address": "cloudflare_queue.usage", "change": {

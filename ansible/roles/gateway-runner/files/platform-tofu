@@ -2791,7 +2791,90 @@ expected[domain] = {"hostname": name + ".arcforge.au", "service": name}
 seen, creates, resources = set(), set(), {}
 require("complete", not p.get("errored"))
 require("deferred", not p.get("deferred_changes"))
-if p.get("resource_drift"):
+def closed_readback():
+    # Cloudflare 5.27.0 exposes the queue links on the next read. This
+    # exception can only verify six unchanged resources, never apply a plan.
+    usage = "cloudflare_queue.usage"
+    failed = "cloudflare_queue.failed"
+    worker = "cloudflare_workers_script.stage"
+    links = {"consumers", "producers"}
+    counts = {"consumers_total_count", "producers_total_count"}
+    allowed = {usage: links | counts, failed: links, worker: {"tail_consumers"}}
+    def collect(rows, actions, addresses):
+        result = {}
+        for row in rows:
+            address, change = row["address"], row["change"]
+            if (row.get("mode") != "managed" or address not in addresses or address in result
+                    or any(k in row for k in ("previous_address", "deposed"))
+                    or any(k in change for k in ("importing", "generated_config", "replace_paths"))
+                    or change.get("actions") != actions or change.get("after_unknown") != {}
+                    or not all(isinstance(change.get(k), dict) for k in ("before", "after"))):
+                return {}
+            result[address] = change
+        return result
+    current = collect(p["resource_changes"], ["no-op"], base)
+    drift = collect(p["resource_drift"], ["update"], allowed)
+    if (current.keys() != base or drift.keys() != allowed.keys() or p.get("output_changes")
+            or any(c["before"] != c["after"] for c in current.values())):
+        return False
+    for addr, change in drift.items():
+        old, new = change["before"], change["after"]
+        if (new != current[addr]["after"] or old.keys() != new.keys()
+                or {k for k in old if old[k] != new[k]} != allowed[addr]):
+            return False
+        for field in allowed[addr] - counts:
+            if old[field] not in (None, []) or (addr != usage and new[field] not in (None, [])):
+                return False
+    observation = drift[worker]["after"].get("observability")
+    if not isinstance(observation, dict):
+        return False
+    for channel in ("logs", "traces"):
+        config = observation.get(channel)
+        if config is not None and (not isinstance(config, dict)
+                                   or config.get("destinations") not in (None, [])):
+            return False
+    queue = drift[usage]["after"]
+    consumer = current["cloudflare_queue_consumer.stage"]["after"]
+    for key in counts:
+        if (type(queue[key]) is not int or queue[key] != 1
+                or type(drift[usage]["before"][key]) is not int or drift[usage]["before"][key] != 0
+                or type(drift[failed]["after"].get(key)) is not int or drift[failed]["after"][key] != 0):
+            return False
+    if any(not isinstance(queue[k], list) or len(queue[k]) != 1 or not isinstance(queue[k][0], dict)
+           for k in links):
+        return False
+    producer, reader = queue["producers"][0], queue["consumers"][0]
+    # The standalone dead-letter field can retain its configured value.
+    require("live-failed-queue", reader.get("dead_letter_queue") == name + "-failed")
+    require("live-worker", reader.get("script_name") == name)
+    # The standalone consumer has three extra notification fields in 5.27.0.
+    shared = {"batch_size", "max_concurrency", "max_retries", "max_wait_time_ms",
+              "retry_delay", "visibility_timeout_ms"}
+    settings = consumer.get("settings")
+    if (not isinstance(settings, dict)
+            or any(settings.get(k) != v for k, v in
+                   {"batch_size": 10, "max_retries": 3, "max_wait_time_ms": 5000}.items())
+            or any(settings[k] is not None for k in settings.keys() - shared)):
+        return False
+    nested = reader.get("settings")
+    if nested is not None and (not isinstance(nested, dict) or nested.keys() - shared
+                               or any(nested.get(k) != settings.get(k) for k in shared)):
+        return False
+    if (set(producer) - {"type", "script", "bucket_name"}
+            or set(reader) - {"type", "script_name", "queue_name", "consumer_id", "created_on",
+                              "dead_letter_queue", "settings"}
+            or not isinstance(consumer.get("consumer_id"), str)):
+        return False
+    if (producer.get("script") != name or producer.get("type") != "worker"
+            or producer.get("bucket_name") is not None or reader.get("type") != "worker"
+            or consumer.get("type") != "worker" or not consumer.get("consumer_id")
+            or reader.get("consumer_id") != consumer["consumer_id"]
+            or reader.get("queue_name") not in (None, name + "-usage")):
+        return False
+    return True
+
+readback = bool(p.get("resource_drift")) and closed_readback()
+if p.get("resource_drift") and not readback:
     # Report fixed labels only. Never echo provider data, paths or addresses.
     labels = {
         "cloudflare_workers_kv_namespace.policy": "kv",
@@ -2886,6 +2969,7 @@ else:
             require("usage-queue", b["type"] == "queue" and b["queue_name"] == name + "-usage")
 require("resource-set", (seen == base and creates == base) or (seen == set(expected) and creates == {domain})
         or (not creates and seen in (base, set(expected))))
+print("readback" if readback else "normal")
 '
 }
 
@@ -3105,9 +3189,23 @@ json.dump({"alloy_hosts": sorted(hosts)}, sys.stdout)
 PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
-  tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   if [ "$name" = clawrouter-staging ]; then
-    tofu show -json "$tmp/tfplan" | check_clawrouter_staging_plan || die "staging plan refused"
+    # Do not print live refresh IDs. Show the saved plan before any write prompt.
+    tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
+      die "staging plan failed before verification"
+    verified="$(tofu show -json "$tmp/tfplan" 2>/dev/null | check_clawrouter_staging_plan)" || die "staging plan refused"
+    case "$verified" in
+      readback)
+        echo "Verified staging usage queue producer and consumer, empty failed queue links and empty Worker tail consumers. Nothing applied."
+        return 0 ;;
+      normal)
+        verified="$(tofu show "$tmp/tfplan" 2>/dev/null)" || die "cannot display staging plan"
+        [ -n "$verified" ] || die "empty staging plan display"
+        printf "%s\n" "$verified" ;;
+      *) die "unknown staging plan verdict" ;;
+    esac
+  else
+    tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   fi
   if [ "$name" = customers ]; then
     archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
