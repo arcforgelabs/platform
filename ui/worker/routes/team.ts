@@ -19,6 +19,7 @@ import {
   type Role,
   type SigninRule,
 } from '../keycloak'
+import { memberGrants, type GrantPolicy } from '../pg/member-grants'
 import { queueUsers } from './boxes'
 import { json, type Route, type RouteContext } from './context'
 
@@ -28,6 +29,7 @@ const PATHS = {
   invites: new RegExp('^/api/accounts/([a-z0-9]{6})/invites$'),
   invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID})$`),
   resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID})/resend$`),
+  access: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID})/access$`),
   role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID})/role$`),
   member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID})$`),
   signin: new RegExp('^/api/accounts/([a-z0-9]{6})/signin-rule$'),
@@ -67,7 +69,43 @@ async function syncMembers(ctx: RouteContext, id: string) {
   )
 }
 
-async function team(ctx: RouteContext, id: string) {
+// Only the release integration may supply this verified server dependency.
+type TeamContext = RouteContext & { grantPolicy?: GrantPolicy }
+// Retire the previous assignment before a role transition. A
+// failed directory update can leave less access, never restore a past grant.
+async function retire(ctx: TeamContext, id: string, uid: string, next: Role) {
+  if (!ctx.grantPolicy || id === ctx.staffAccount) return
+  if (!ctx.data || !ctx.dir) throw new HttpError(404, 'not found')
+  const grants = memberGrants(ctx.data, ctx.dir, ctx.grantPolicy)
+  await grants.reconcileRole(ctx.identity, id, uid)
+  const current = await ctx.dir.roleOf(id, uid)
+  if (!current) throw new HttpError(404, 'not found')
+  // Owners have no editable computer assignment.
+  if (current === 'owner' || current === next) return
+  return grants.beginRoleChange(ctx.identity, id, uid)
+}
+
+// The directory change is already committed. One unavailable downstream
+// owner must not prevent the other owners from receiving the change.
+async function changed(ctx: TeamContext, id: string, uid: string, role?: Role) {
+  const action = role ? 'role.set' : 'member.remove'
+  const target = role ? uid + ' ' + role : uid
+  if (!ctx.grantPolicy) {
+    await audit(ctx, id, action, target)
+    await syncMembers(ctx, id)
+    return json({ ok: true })
+  }
+  const results = await Promise.allSettled([
+    audit(ctx, id, action, target),
+    syncMembers(ctx, id),
+    Promise.resolve().then(() => ctx.grantPolicy?.revoke(id, uid)),
+  ])
+  if (results.some((r) => r.status === 'rejected')) {
+    return json({ ok: true, reconciliationPending: true }, 202)
+  }
+  return json({ ok: true })
+}
+async function team(ctx: TeamContext, id: string) {
   const dir = ctx.dir!
   const role = await authorize(dir, ctx.identity, id, 'members.read')
   const members = await dir.members(id)
@@ -101,6 +139,8 @@ async function team(ctx: RouteContext, id: string) {
   }
   const invites = await dir.invitations(id)
   return json({
+    versionedGrants:
+      ctx.grantPolicy && ctx.data && id !== ctx.staffAccount ? true : undefined,
     staffRoster: ctx.staffAccount === id || undefined,
     role,
     signinRule,
@@ -134,7 +174,7 @@ function staffRoster(ctx: RouteContext, id: string) {
     throw new ConflictError('Staff join and leave by the staff roster')
 }
 
-export const handleTeam: Route = async (request, ctx) => {
+export const handleTeam: Route = async (request, ctx: TeamContext) => {
   const path = ctx.url.pathname
   if (!path.startsWith('/api/accounts/')) return null
   const match = Object.entries(PATHS)
@@ -151,6 +191,39 @@ export const handleTeam: Route = async (request, ctx) => {
   switch (key) {
     case 'GET team':
       return team(ctx, id)
+
+    case 'GET access':
+    case 'PUT access': {
+      if (!ctx.grantPolicy || !ctx.data || id === ctx.staffAccount)
+        throw new HttpError(404, 'not found')
+      const grants = memberGrants(ctx.data, dir, ctx.grantPolicy)
+      const uid = m![2]
+      if (request.method === 'GET') return json(await grants.get(me, id, uid))
+      const input = await body(request)
+      if (
+        typeof input.expectedRevision !== 'string' ||
+        !input.assignment ||
+        Object.keys(input).length !== 2
+      )
+        throw new HttpError(400, 'send an assignment and revision')
+      try {
+        const result = await grants.save(
+          me,
+          id,
+          uid,
+          input.expectedRevision,
+          input.assignment
+        )
+        return json(result, result.revocationPending ? 202 : 200)
+      } catch (error) {
+        if (error instanceof ConflictError)
+          return json(
+            { error: 'conflict', latest: await grants.get(me, id, uid) },
+            409
+          )
+        throw error
+      }
+    }
 
     case 'POST invites': {
       await authorize(dir, me, id, 'members.invite')
@@ -186,10 +259,37 @@ export const handleTeam: Route = async (request, ctx) => {
       const role = (await body(request)).role
       if (!ROLES.includes(role as Role))
         throw new HttpError(400, 'unknown role')
-      await dir.setRole(id, m![2], role as Role)
-      await audit(ctx, id, 'role.set', `${m![2]} ${role}`)
-      await syncMembers(ctx, id)
-      return json({ ok: true })
+      let finish: Awaited<ReturnType<typeof retire>>
+      if (ctx.grantPolicy) {
+        if (me.uid === m![2]) throw new HttpError(403, 'forbidden')
+        finish = await retire(ctx, id, m![2], role as Role)
+      }
+      const uid = m![2]
+      try {
+        if (ctx.grantPolicy) await authorize(dir, me, id, 'owners.manage')
+        await dir.setRole(id, uid, role as Role)
+      } catch (error) {
+        if (!finish) throw error
+        // A lost response can follow a committed directory update. Re-read
+        // without replaying it. Never reinstate the retired assignment.
+        const observed = await dir.roleOf(id, uid)
+        if (observed !== role) {
+          await Promise.allSettled([
+            ctx.grantPolicy!.revoke(id, uid),
+            syncMembers(ctx, id),
+            audit(ctx, id, 'role.unconfirmed', uid),
+          ])
+          await finish()
+          throw error
+        }
+      }
+      const response = await changed(ctx, id, uid, role as Role)
+      try {
+        await finish?.()
+      } catch {
+        return json({ ok: true, reconciliationPending: true }, 202)
+      }
+      return response
     }
 
     case 'DELETE member': {
@@ -198,10 +298,11 @@ export const handleTeam: Route = async (request, ctx) => {
       const target = await dir.roleOf(id, m![2])
       if (!target) throw new HttpError(404, 'not found')
       if (!mayRemove(caller, target)) throw new HttpError(403, 'forbidden')
+      // Keycloak's console role cannot remove membership (#821). Do not
+      // mutate grants on an attempt to invoke an unavailable operation.
+      if (ctx.grantPolicy) return json({ error: 'unavailable' }, 501)
       await dir.removeMember(id, m![2])
-      await audit(ctx, id, 'member.remove', m![2])
-      await syncMembers(ctx, id)
-      return json({ ok: true })
+      return changed(ctx, id, m![2])
     }
 
     case 'PUT signin': {

@@ -9,7 +9,8 @@ function directory(
   role = 'owner',
   status = 200,
   blocked = false,
-  staffRoster = false
+  staffRoster = false,
+  versionedGrants = false
 ) {
   const seen: string[] = []
   const account = { id: 'c7k2mq', name: 'Acme', role }
@@ -36,19 +37,60 @@ function directory(
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     if (init?.method) {
       seen.push([init.method, path, init.body].join(' '))
+      if (versionedGrants)
+        return Response.json(
+          { grantRevision: 'g2', revocationPending: false },
+          { status }
+        )
       return Response.json({ applied: false }, { status })
     }
     seen.push(path)
     if (path === '/api/me')
       return Response.json({ uid: 'me', accounts: [account] })
     if (path === base + '/team')
-      return Response.json({ role, members, boxes, staffRoster })
+      return Response.json({
+        role,
+        members,
+        boxes,
+        staffRoster,
+        versionedGrants,
+      })
+    if (versionedGrants && path === base + '/members/' + target + '/access')
+      return Response.json({
+        expectedRevision: 'g1',
+        assignment: { mode: 'all', defaultLevel: 'viewer' },
+        allowed: ['viewer'],
+        computers: [
+          { id: 'b7k2mq', label: 'Sales', agents: ['Main', 'Writer'] },
+        ],
+      })
     if (path === base + '/boxes') return Response.json({ boxes })
     return Response.json({}, { status: 404 })
   })
   return seen
 }
 describe('Computer access', () => {
+  it('saves a revision-bound empty assignment for both siblings without writing legacy grants', async () => {
+    const seen = directory('owner', 200, false, false, true)
+    const s = await renderRoute('/team', {})
+    await userEvent.click(s.getByRole('button', { name: 'Manage Lee' }))
+    await userEvent.click(s.getByRole('button', { name: 'Restricted' }))
+    await expect.element(s.getByText('Main · Writer')).toBeVisible()
+    const select = s.getByRole('combobox', { name: 'Sales access' })
+    await expect.element(select).toHaveValue('viewer')
+    await select.selectOptions('')
+    await userEvent.click(s.getByRole('button', { name: 'Save changes' }))
+    await expect
+      .poll(() => seen.filter((x) => x.startsWith('PUT')))
+      .toEqual([
+        'PUT ' +
+          base +
+          '/members/' +
+          target +
+          '/access {"assignment":{"mode":"restricted","byComputer":{}},"expectedRevision":"g1"}',
+      ])
+    expect(seen).not.toContain(base + '/boxes')
+  })
   it('keeps staff operator levels visible and leaves membership to the staff roster', async () => {
     directory('owner', 200, false, true)
     const s = await renderRoute('/team', {})

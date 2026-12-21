@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { d1Data, pgData } from '../db'
 import { ConflictError, type AccountsDirectory } from '../keycloak'
+import { handleTeam } from '../routes/team'
 import { accessShadow } from './access'
 import { migratedD1 } from './d1-migrated'
 import { grantRevocation } from './grant-revocation'
@@ -18,7 +19,7 @@ it('serializes membership edits, revokes earlier decisions and isolates account 
       email: 'owner@example.org',
       orgs: [],
     }
-    const member = { ...actor, uid: 'member' }
+    const member = { ...actor, uid: '22222222-2222-4222-8222-222222222222' }
     const dir = {
       roleOf: async (_: string, uid: string) =>
         uid === actor.uid ? 'owner' : 'member',
@@ -90,7 +91,44 @@ it('serializes membership edits, revokes earlier decisions and isolates account 
           byComputer: { b00002: 'viewer' },
         })
       ).rejects.toMatchObject({ status: 400 })
-      const first = await save(initial.expectedRevision, viewer)
+      const url = new URL(
+        'https://console.example/api/accounts/' +
+          account +
+          '/members/' +
+          member.uid +
+          '/access'
+      )
+      const ctx = {
+        url,
+        identity: actor,
+        data,
+        dir,
+        grantPolicy: policy,
+        claws: {} as KVNamespace,
+      }
+      const get = await handleTeam(new Request(url), ctx)
+      expect(get?.status).toBe(200)
+      expect(await get?.json()).toEqual(initial)
+      const put = () =>
+        handleTeam(
+          new Request(url, {
+            method: 'PUT',
+            body: JSON.stringify({
+              expectedRevision: initial.expectedRevision,
+              assignment: viewer,
+            }),
+          }),
+          ctx
+        )
+      const result = await put()
+      expect(result?.status).toBe(200)
+      const first = (await result!.json()) as { grantRevision: string }
+      const stale = await put()
+      expect(stale?.status).toBe(409)
+      expect(await stale?.json()).toEqual({
+        error: 'conflict',
+        latest: await read(),
+      })
       await expect(
         save(initial.expectedRevision, empty)
       ).rejects.toBeInstanceOf(ConflictError)
@@ -104,7 +142,10 @@ it('serializes membership edits, revokes earlier decisions and isolates account 
       expect(await lease?.current()).toBe(false)
       expect(await shadow.recheck(member, grant, 'discover')).toBe(false)
       expect(await shadow.visible(member, account)).toEqual([])
-      expect(invalidated).toEqual(['c00001/member', 'c00001/member'])
+      expect(invalidated).toEqual([
+        account + '/' + member.uid,
+        account + '/' + member.uid,
+      ])
       await save((await read()).expectedRevision, viewer)
       const old = await read()
       membershipId = 'two'
@@ -119,6 +160,87 @@ it('serializes membership edits, revokes earlier decisions and isolates account 
           .bind(account)
           .first('n')
       ).toBe(3)
+      await save((await read()).expectedRevision, viewer)
+      const beforeRoleChange = await read()
+      const memberUrl = new URL(url.href.replace('/access', ''))
+      const removal = await handleTeam(
+        new Request(memberUrl, { method: 'DELETE' }),
+        { ...ctx, url: memberUrl }
+      )
+      expect(removal?.status).toBe(501)
+      expect(await read()).toEqual(beforeRoleChange)
+      const roleUrl = new URL(url.href.replace('/access', '/role'))
+      const rejected = {
+        ...ctx,
+        url: roleUrl,
+        dir: {
+          ...dir,
+          setRole: async () => {
+            throw new Error('rejected')
+          },
+        },
+      }
+      await expect(
+        handleTeam(
+          new Request(roleUrl, {
+            method: 'PUT',
+            body: JSON.stringify({ role: 'admin' }),
+          }),
+          rejected
+        )
+      ).rejects.toThrow('rejected')
+      expect((await read()).assignment).toEqual(empty)
+      await save((await read()).expectedRevision, viewer)
+      const queued: unknown[] = []
+      const reply = await handleTeam(
+        new Request(roleUrl, {
+          method: 'PUT',
+          body: JSON.stringify({ role: 'admin' }),
+        }),
+        {
+          ...ctx,
+          url: roleUrl,
+          dir: {
+            ...dir,
+            setRole: async () => {
+              await expect(read()).rejects.toBeInstanceOf(ConflictError)
+              expect(await shadow.visible(member, account)).toEqual([])
+            },
+          },
+          claws: {
+            get: async () =>
+              JSON.stringify([
+                { name: 'b00001', account, hostname: 'box.example.org' },
+              ]),
+          } as unknown as KVNamespace,
+          queue: {
+            send: async (job: unknown) => {
+              queued.push(job)
+            },
+          } as unknown as Queue<unknown>,
+          grantPolicy: {
+            ...policy,
+            revoke: async () => {
+              throw new Error('unavailable')
+            },
+          },
+        } as typeof ctx
+      )
+      expect(reply?.status).toBe(202)
+      expect(queued).toHaveLength(1)
+      // Even with the original role visible again the old edit is invalid.
+      expect((await read()).assignment).toEqual(empty)
+      await expect(
+        save(beforeRoleChange.expectedRevision, viewer)
+      ).rejects.toBeInstanceOf(ConflictError)
+      expect(
+        await db
+          .prepare(
+            "SELECT action FROM account_audit WHERE account_id=? AND actor_uid=? AND action='role.set'"
+          )
+          .bind(account, actor.uid)
+          .first('action')
+      ).toBe('role.set')
     }
     const b = await pgData(pools, async () => []).forAccount('c00002')
     expect(

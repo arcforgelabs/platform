@@ -31,7 +31,13 @@ export type TeamMember = {
 
 export type Team = {
   // The account this list is for, and the viewer's live role in it.
-  account?: { id: string; name: string; role: Role; staffRoster?: boolean }
+  account?: {
+    id: string
+    name: string
+    role: Role
+    staffRoster?: boolean
+    versionedGrants?: boolean
+  }
   // The viewer's own person ID, so the page offers no block on themselves.
   me?: string
   // Every account the viewer is in, for the account picker.
@@ -45,6 +51,7 @@ export type Team = {
 
 // What GET /api/accounts/:id/team returns (ui/worker/routes/team.ts).
 type TeamWire = {
+  versionedGrants?: boolean
   staffRoster?: boolean
   role: Role
   members: {
@@ -71,7 +78,12 @@ async function liveTeam(pick?: string): Promise<Team> {
   if (!account) throw new ApiError(404)
   const wire = await getJson<TeamWire>(`/api/accounts/${account.id}/team`)
   return {
-    account: { ...account, role: wire.role, staffRoster: wire.staffRoster },
+    account: {
+      ...account,
+      role: wire.role,
+      staffRoster: wire.staffRoster,
+      versionedGrants: wire.versionedGrants,
+    },
     me: me.uid ?? undefined,
     accounts: accounts.map(({ id, name }) => ({ id, name })),
     claws: wire.boxes.map((b) => ({ name: b.id, label: b.label })),

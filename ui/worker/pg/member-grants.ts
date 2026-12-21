@@ -28,13 +28,54 @@ type Row = {
   revision: string
   organisation_role: Role
   membership_id: string
+  changed_at: number
   assignment: string | null
+}
+
+// A role transition owns the next append until the directory acknowledges it.
+const changingRole = 'role-change-pending'
+async function append(
+  db: ConsoleDb,
+  account: string,
+  member: string,
+  identity: Identity,
+  target: Role,
+  inv: Inventory,
+  revision: string,
+  serialized: string | null
+) {
+  // A revision has at most one successor. This one insert atomically
+  // records role, assignment, actor and audit time even on D1.
+  const next = crypto.randomUUID()
+  const saved = await db
+    .prepare(
+      `INSERT INTO member_grants
+        (account_id,member_id,revision,previous_revision,membership_id,actor_id,organisation_role,assignment,changed_at)
+        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,member_id,previous_revision) DO NOTHING
+        RETURNING revision`
+    )
+    .bind(
+      account,
+      member,
+      next,
+      revision,
+      inv.membershipId,
+      identity.uid,
+      target,
+      serialized,
+      Date.now()
+    )
+    .first<Row>()
+  if (!saved)
+    throw new ConflictError('Reload the current access before saving.')
+
+  return next
 }
 
 async function current(db: ConsoleDb, account: string, member: string) {
   return db
     .prepare(
-      `SELECT revision, organisation_role, membership_id, assignment
+      `SELECT revision, organisation_role, membership_id, assignment, changed_at
     FROM member_grants g WHERE account_id = ? AND member_id = ?
     AND NOT EXISTS (SELECT 1 FROM member_grants next
       WHERE next.account_id = g.account_id AND next.member_id = g.member_id
@@ -47,6 +88,7 @@ async function current(db: ConsoleDb, account: string, member: string) {
 function effective(row: Row | null, inventory: Inventory): Assignment {
   if (
     !row?.assignment ||
+    row.assignment === changingRole ||
     row.membership_id !== inventory.membershipId ||
     row.organisation_role !== inventory.organisationRole
   )
@@ -140,6 +182,8 @@ export function memberGrants(
       hidden()
     const db = await data.forAccount(account)
     const row = await current(db, account, member)
+    if (row?.assignment === changingRole)
+      throw new ConflictError('Role change in progress.')
     const revision = row?.revision ?? ''
     const assignment = effective(row, inv)
     if (assignment.mode === 'restricted') {
@@ -190,6 +234,58 @@ export function memberGrants(
     async get(identity: Identity, account: string, member: string) {
       return (await read(identity, account, member)).view
     },
+    // An interrupted request can strand the pending head. Only an owner
+    // retry can retire it, after the directory operation has settled. The
+    // original request must still match the pending revision to finish.
+    async reconcileRole(identity: Identity, account: string, member: string) {
+      await authorize(dir, identity, account, 'owners.manage')
+      const db = await data.forAccount(account)
+      const row = await current(db, account, member)
+      if (row?.assignment !== changingRole) return
+      if (
+        !Number.isSafeInteger(row.changed_at) ||
+        Date.now() - row.changed_at < 300000
+      )
+        throw new ConflictError(
+          'Role change in progress. Check again in five minutes.'
+        )
+      const inv = await inventory(account, member)
+      const role = await dir.roleOf(account, member)
+      if (!role || role !== inv.organisationRole) hidden()
+      await authorize(dir, identity, account, 'owners.manage')
+      await append(
+        db,
+        account,
+        member,
+        identity,
+        row.organisation_role,
+        inv,
+        row.revision,
+        null
+      )
+      await policy.revoke(account, member)
+    },
+    async beginRoleChange(identity: Identity, account: string, member: string) {
+      await authorize(dir, identity, account, 'owners.manage')
+      const { db, revision, target, inv } = await read(
+        identity,
+        account,
+        member
+      )
+      const pending = await append(
+        db,
+        account,
+        member,
+        identity,
+        target,
+        inv,
+        revision,
+        changingRole
+      )
+      // An uncertain directory outcome leaves the member locked until reconciled.
+      return async () =>
+        append(db, account, member, identity, target, inv, pending, null)
+    },
     async save(
       identity: Identity,
       account: string,
@@ -223,30 +319,16 @@ export function memberGrants(
         inv.expiresAt <= Date.now()
       )
         hidden()
-      // A revision has at most one successor. This one insert atomically
-      // records role, assignment, actor and audit time even on D1.
-      const next = crypto.randomUUID()
-      const saved = await db
-        .prepare(
-          `INSERT INTO member_grants
-        (account_id,member_id,revision,previous_revision,membership_id,actor_id,organisation_role,assignment,changed_at)
-        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,member_id,previous_revision) DO NOTHING
-        RETURNING revision`
-        )
-        .bind(
-          account,
-          member,
-          next,
-          revision,
-          inv.membershipId,
-          identity.uid,
-          target,
-          assignment === null ? null : JSON.stringify(assignment),
-          Date.now()
-        )
-        .first<Row>()
-      if (!saved)
-        throw new ConflictError('Reload the current access before saving.')
+      const next = await append(
+        db,
+        account,
+        member,
+        identity,
+        target,
+        inv,
+        revision,
+        assignment === null ? null : JSON.stringify(assignment)
+      )
       // The new head already denies stale work. Do not suggest blindly
       // replaying the committed edit if a stream owner failed to acknowledge.
       try {
