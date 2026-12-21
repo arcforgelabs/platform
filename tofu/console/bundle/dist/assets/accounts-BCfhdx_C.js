@@ -1,0 +1,1 @@
+import{t as e}from"./staff-DIqCR1sq.js";var t=e;export{t as component};

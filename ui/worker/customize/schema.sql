@@ -7,6 +7,7 @@ CREATE TABLE customize_operations (
   gateway_id TEXT NOT NULL,
   generation INTEGER NOT NULL CHECK (generation > 0),
   agent_id TEXT NOT NULL,
+  upstream_agent_id TEXT NOT NULL,
   payload TEXT NOT NULL,
   stage TEXT NOT NULL CHECK (stage IN ('queued','claimed','dispatched','applied','cancelled','superseded')),
   receipt TEXT,

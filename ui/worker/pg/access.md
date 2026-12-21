@@ -26,6 +26,11 @@ role, enabled switch or capability list from a client.
 - `recheck(identity, previous, capability)` refreshes authority. Repeat at
   claim and apply. Stop on false or error. Health, target and operation
   validation remain with the action owner.
+- `agent(identity, accountId, target, capability, inventory, expectedRevision)`
+  checks the exact stable and upstream agent IDs using Gateways discovery.
+  Pass a fresh trusted inventory reader and the saved revision at claim and
+  apply. The result is internal. Health, expiry, resource revisions and
+  native write permissions remain separate checks.
 - `labels(data, identity, accountId)` is the first scoped query. It binds
   account and visible computer IDs on both stores, then checks authority
   again before returning rows. Add specific reads here. Keep database

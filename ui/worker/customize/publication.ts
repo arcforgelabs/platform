@@ -1,4 +1,5 @@
 import { decideConnectorHealth } from '../connector/health-decision'
+import { checkWrite, type WriteFence } from '../signals/admission'
 import {
   draftAgentName,
   readCustomize,
@@ -57,6 +58,9 @@ function authorize(state: State, op: Operation) {
     ctx.access.grantRevision !== c.grantRevision
   )
     return 'denied'
+  // This is an early read/replay lock. Only checkWrite may compare the
+  // composite revision inside the transaction. A fresh read-back can have
+  // newer health evidence than the operation it confirms.
   const decision = decideConnectorHealth({
     version: 1,
     accountId: ctx.accountId,
@@ -68,11 +72,24 @@ function authorize(state: State, op: Operation) {
   })
   if (
     !decision.allowedActions.includes('agent.edit') ||
-    decision.healthRevision !== c.healthRevision ||
+    !c.healthRevision ||
     c.expiresAt > decision.expiresAt
   )
     return 'denied'
   return null
+}
+
+// The transaction owner must hold the same snapshot and locks through
+// commit, reject expired deadlines at commit and discard all writes on error.
+// An external connector must also fence the actual compare-and-set on box.
+export type RenameTransaction = {
+  run<T>(
+    execute: (scope: {
+      store: PublicationStore
+      fence: WriteFence
+      limit: (expiresAt: number) => void
+    }) => Promise<T>
+  ): Promise<T>
 }
 
 // Internal only. approved must come from the server's immutable, explicitly
@@ -82,43 +99,53 @@ export async function advanceRename(
   approved: Draft,
   op: Operation,
   stage: 'enqueue' | 'claim' | 'dispatch',
-  store: PublicationStore
+  transaction: RenameTransaction | null
 ) {
-  const error = authorize(state, op)
-  if (error) return { ok: false, code: error } as const
-  const { change: c, name } = op
-  const { ctx } = state
-  const t = approved.target
-  if (
-    !c.operationId ||
-    approved.version !== 1 ||
-    approved.accountId !== c.accountId ||
-    approved.actorId !== c.actorId ||
-    approved.expectedRevision !== c.expectedRevision ||
-    approved.grantRevision !== c.grantRevision ||
-    t.scope !== c.target.scope ||
-    t.computerId !== c.target.computerId ||
-    t.gatewayId !== c.target.gatewayId ||
-    t.generation !== c.target.generation ||
-    t.agentId !== c.target.agentId ||
-    t.upstreamAgentId !== c.target.upstreamAgentId ||
-    approved.patch['agent.name'] !== name
-  )
-    return { ok: false, code: 'conflict' } as const
-  const replay = await store.lookup(op)
-  if (replay === 'conflict') return { ok: false, code: 'conflict' } as const
-  if (replay) return { ok: true, status: 'applied', result: replay } as const
-  const draft = draftAgentName(ctx, { ...c, name })
-  if (!draft.ok) return draft
-  const result = await store.transition(op, stage)
-  if (result === 'conflict') return { ok: false, code: 'conflict' } as const
-  if (typeof result === 'object')
-    return { ok: true, status: 'applied', result } as const
-  return {
-    ok: true,
-    status:
-      result === 'accepted' && stage === 'dispatch' ? 'dispatch' : 'pending',
-  } as const
+  if (!transaction) return { ok: false, code: 'unavailable' } as const
+  return transaction.run(async ({ store, fence, limit }) => {
+    const error = authorize(state, op)
+    if (error) return { ok: false, code: error } as const
+    const { change: c, name } = op
+    const { ctx } = state
+    const t = approved.target
+    if (
+      !c.operationId ||
+      approved.version !== 1 ||
+      approved.accountId !== c.accountId ||
+      approved.actorId !== c.actorId ||
+      approved.expectedRevision !== c.expectedRevision ||
+      approved.grantRevision !== c.grantRevision ||
+      t.scope !== c.target.scope ||
+      t.computerId !== c.target.computerId ||
+      t.gatewayId !== c.target.gatewayId ||
+      t.generation !== c.target.generation ||
+      t.agentId !== c.target.agentId ||
+      t.upstreamAgentId !== c.target.upstreamAgentId ||
+      approved.patch['agent.name'] !== name
+    )
+      return { ok: false, code: 'conflict' } as const
+    const replay = await store.lookup(op)
+    if (replay === 'conflict') return { ok: false, code: 'conflict' } as const
+    if (replay) return { ok: true, status: 'applied', result: replay } as const
+    const draft = draftAgentName(ctx, { ...c, name })
+    if (!draft.ok) return draft
+    const admission = await checkWrite(
+      fence,
+      stage === 'dispatch' ? 'apply' : stage,
+      c
+    )
+    if (!admission.ok) return admission
+    limit(admission.expiresAt)
+    const result = await store.transition(op, stage)
+    if (result === 'conflict') return { ok: false, code: 'conflict' } as const
+    if (typeof result === 'object')
+      return { ok: true, status: 'applied', result } as const
+    return {
+      ok: true,
+      status:
+        result === 'accepted' && stage === 'dispatch' ? 'dispatch' : 'pending',
+    } as const
+  })
 }
 
 // A connector acknowledgement alone is never Applied. The receipt and a
