@@ -893,7 +893,7 @@ control = "Samuel's hardware-key device approval for this sitting; the approval 
 
 [job."order-setup.cloudflare-usage"]
 lane = "yubikey"
-why = "#2380 attended account analytics and Access seat totals only, no customer postings or provider changes"
+why = "#2380 direct operator reads account analytics and Access seat totals only, no customer postings or provider changes"
 
 [job."order-setup.minter-check"]
 lane = "yubikey"

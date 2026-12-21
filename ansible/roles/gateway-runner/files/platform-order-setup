@@ -1354,8 +1354,8 @@ def usage_totals(token, day):
             or not isinstance(operations, list) or len(operations) > 1):
         raise Refused("incomplete R2 groups")
     # Account-wide operations such as ListBuckets have no bucket name.
-    requests = operations[0]["sum"]["requests"] if operations else 0
-    if type(requests) is not int or requests < 0:
+    requests = operations[0]["sum"]["requests"] if operations else None
+    if operations and (type(requests) is not int or requests < 0):
         raise Refused("invalid R2 count")
     seen, amount = set(), 0
     for row in rows:
@@ -1372,7 +1372,7 @@ def usage_totals(token, day):
 
 def cloudflare_usage():
     if os.environ.get("SUDO_USER") != "samuel":
-        raise Refused("Cloudflare usage requires the attended Staff operator")
+        raise Refused("Cloudflare usage requires direct operator sudo")
     path = SECRETS / "billing/cloudflare-reader"
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -1426,7 +1426,7 @@ def main(argv):
     else:
         raise SystemExit(__doc__)
     if mode == "cloudflare-usage" and os.environ.get("SUDO_USER") != "samuel":
-        raise Refused("Cloudflare usage requires the attended Staff operator")
+        raise Refused("Cloudflare usage requires direct operator sudo")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")

@@ -944,20 +944,26 @@ WARP app change. Lane YubiKey.
 
 **Cloudflare billing read (#2380)**
 
-Use the attended Staff route only. Install the reviewed gateway tools and
-activate the source before the first read. The token belongs to the platform
+Use the direct Staff route only. Install the reviewed full gateway role,
+including the secret register, and verify the active source and tool shelf
+before the first read. A tools-only cut cannot install the register.
+The token belongs to the platform
 account. Select Account Analytics Read and Access: Users Read only. Restrict
 the client address to the verified gateway egress and set a 90-day expiry.
 Check the summary before creation. Record the activation and expiry in the
 secret register. Never use a deployment key or grant R2 object access.
 
 Feed the token once on private input to `place-key billing/cloudflare-reader`
-under the infrastructure approval. Use `--replace` only for rotation. Run
+under the OpenBao stack-write Staff approval. Use `--replace` only for rotation.
+The read requires direct sudo with `SUDO_USER=samuel` and installed source.
+The queue lane requires a listed sitting. The reader itself makes no separate
+Staff request and does not establish foreground terminal presence. Run
 `platform-order-setup cloudflare-usage SHA` with the installed main commit.
 It prints current seat counts and yesterday's UTC R2 bucket count, sum of
 individual peak payload sizes and observed requests. These are diagnostic
 totals. They cannot establish billable usage or identify a payer. A null
-payload total means no storage observations. Keep billing on hold and
+payload or request total means no observations for that dataset. Zero requests
+requires an explicit zero from the provider. Keep billing on hold and
 recheck coverage. An empty window alone does not call for key rotation.
 
 If initial setup fails, revoke the new token and verify its absence in
