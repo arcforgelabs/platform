@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import type { ConsoleDb } from '../db'
 import { loadCustomize } from './connector'
 import {
   draftAgentName,
@@ -9,9 +8,13 @@ import {
   type CustomizeContext,
 } from './inventory'
 import { advanceRename, confirmRename } from './publication'
-import { publicationStore, reconcileExpired } from './store'
+import {
+  publicationStore,
+  reconcileExpired,
+  type OperationStorage,
+} from './store'
 import { previewTemplate, exportTemplate, importTemplate } from './templates'
-import { saveVersion, restoreDraft } from './versions'
+import { saveVersion, restoreDraft, type VersionStorage } from './versions'
 
 // Only the relevant slice of the dd722eae examples. Reports are synthetic
 // because connector v1 has no inventory or exact-agent profile method.
@@ -241,23 +244,85 @@ describe('Customize', () => {
 function database() {
   const sqlite = new DatabaseSync(':memory:')
   sqlite.exec(readFileSync('worker/customize/schema.sql', 'utf8'))
-  const db = {
-    prepare(sql: string) {
-      const q = sqlite.prepare(sql)
-      return {
-        bind(...values: SQLInputValue[]) {
-          return {
-            async first() {
-              return q.get(...values) ?? null
-            },
-            async run() {
-              return { meta: q.run(...values) }
-            },
-          }
-        },
-      }
+  // Reference implementation against the proposed schema only. No
+  // production database binding until Access installs 0047/23 and RLS.
+  const filter =
+    'account_id = ? AND actor_id = ? AND computer_id = ? AND gateway_id = ? AND generation = ? AND agent_id = ? AND upstream_agent_id = ? AND kind = ? AND document_id = ?'
+  const db: OperationStorage & VersionStorage = {
+    async read(key) {
+      return (
+        (sqlite
+          .prepare(
+            'SELECT payload, receipt, stage FROM customize_operations WHERE account_id = ? AND actor_id = ? AND operation_id = ?'
+          )
+          .get(...key) as Awaited<ReturnType<OperationStorage['read']>>) ?? null
+      )
     },
-  } as unknown as ConsoleDb
+    async reserve(key, t, payload) {
+      return (
+        sqlite
+          .prepare(
+            "INSERT INTO customize_operations (account_id, actor_id, operation_id, computer_id, gateway_id, generation, agent_id, payload, stage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued') ON CONFLICT DO NOTHING"
+          )
+          .run(
+            ...key,
+            t.computerId,
+            t.gatewayId,
+            t.generation,
+            t.agentId,
+            payload
+          ).changes === 1
+      )
+    },
+    async compareAndSet(key, payload, prior, next, receipt) {
+      return (
+        sqlite
+          .prepare(
+            'UPDATE customize_operations SET stage = ?, receipt = ? WHERE account_id = ? AND actor_id = ? AND operation_id = ? AND payload = ? AND stage = ?'
+          )
+          .run(next, receipt ?? null, ...key, payload, prior).changes === 1
+      )
+    },
+    async append(key, previous, { base, digest, content, createdAt }) {
+      sqlite
+        .prepare(
+          'INSERT INTO customize_versions (account_id,actor_id,computer_id,gateway_id,generation,agent_id,upstream_agent_id,kind,document_id,version,profile_revision,digest,content,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT COALESCE(MAX(version),0) FROM customize_versions WHERE ' +
+            filter +
+            ') = ? ON CONFLICT DO NOTHING'
+        )
+        .run(
+          ...key,
+          previous + 1,
+          base,
+          digest,
+          content,
+          createdAt,
+          ...key,
+          previous
+        )
+      return (
+        (sqlite
+          .prepare(
+            'SELECT version FROM customize_versions WHERE ' +
+              filter +
+              ' AND profile_revision = ? AND digest = ?'
+          )
+          .get(...key, base, digest) as { version: number } | undefined) ?? null
+      )
+    },
+    async readVersion(key, version) {
+      return (
+        (sqlite
+          .prepare(
+            'SELECT digest,content FROM customize_versions WHERE ' +
+              filter +
+              ' AND version = ?'
+          )
+          .get(...key, version) as
+          { digest: string; content: string } | undefined) ?? null
+      )
+    },
+  }
   return { db, sqlite }
 }
 

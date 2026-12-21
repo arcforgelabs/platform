@@ -1,12 +1,32 @@
-import type { ConsoleDb } from '../db'
 import type { PublicationStore } from './publication'
 
 type Operation = Parameters<PublicationStore['lookup']>[0]
 
-function key({ change: c }: Operation) {
+function key({ change: c }: Operation): Key {
   return [c.accountId, c.actorId, c.operationId]
 }
 
+type Stage =
+  'queued' | 'claimed' | 'dispatched' | 'applied' | 'cancelled' | 'superseded'
+type Key = readonly [accountId: string, actorId: string, operationId: string]
+// Access provides atomic scoped operations once both schemas are installed.
+export type OperationStorage = {
+  read(
+    key: Key
+  ): Promise<{ payload: string; stage: string; receipt: string | null } | null>
+  reserve(
+    key: Key,
+    target: Operation['change']['target'],
+    payload: string
+  ): Promise<boolean>
+  compareAndSet(
+    key: Key,
+    payload: string,
+    prior: Stage,
+    next: Stage,
+    receipt?: string
+  ): Promise<boolean>
+}
 function canonical({ change: c, name }: Operation) {
   const t = c.target
   return JSON.stringify([
@@ -26,14 +46,9 @@ function canonical({ change: c, name }: Operation) {
 
 // Access integrates the paired schema and row policies before this is wired.
 // Only call with the current account-scoped database after authorization.
-export function publicationStore(db: ConsoleDb): PublicationStore {
+export function publicationStore(db: OperationStorage): PublicationStore {
   const lookup = async (op: Operation, missing: 'conflict' | null = null) => {
-    const row = await db
-      .prepare(
-        'SELECT payload, receipt, stage FROM customize_operations WHERE account_id = ? AND actor_id = ? AND operation_id = ?'
-      )
-      .bind(...key(op))
-      .first<{ payload: string; receipt: string | null; stage: string }>()
+    const row = await db.read(key(op))
     if (!row) return missing
     if (
       row.stage === 'cancelled' ||
@@ -51,43 +66,29 @@ export function publicationStore(db: ConsoleDb): PublicationStore {
   return {
     lookup,
     async transition(op, stage) {
-      const { computerId, gatewayId, generation, agentId } = op.change.target
-      const statement =
+      const changed =
         stage === 'enqueue'
-          ? db
-              .prepare(
-                "INSERT INTO customize_operations (account_id, actor_id, operation_id, computer_id, gateway_id, generation, agent_id, payload, stage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued') ON CONFLICT DO NOTHING"
-              )
-              .bind(
-                ...key(op),
-                computerId,
-                gatewayId,
-                generation,
-                agentId,
-                canonical(op)
-              )
-          : db
-              .prepare(
-                'UPDATE customize_operations SET stage = ? WHERE account_id = ? AND actor_id = ? AND operation_id = ? AND payload = ? AND stage = ?'
-              )
-              .bind(
-                stage === 'claim' ? 'claimed' : 'dispatched',
-                ...key(op),
-                canonical(op),
-                stage === 'claim' ? 'queued' : 'claimed'
-              )
-      const result = await statement.run()
-      if (result.meta.changes === 1) return 'accepted'
+          ? await db.reserve(key(op), op.change.target, canonical(op))
+          : await db.compareAndSet(
+              key(op),
+              canonical(op),
+              stage === 'claim' ? 'queued' : 'claimed',
+              stage === 'claim' ? 'claimed' : 'dispatched'
+            )
+      if (changed) return 'accepted'
       return (await lookup(op, 'conflict')) ?? 'pending'
     },
     async confirm(op, result) {
-      const updated = await db
-        .prepare(
-          "UPDATE customize_operations SET stage = 'applied', receipt = ? WHERE account_id = ? AND actor_id = ? AND operation_id = ? AND payload = ? AND stage = 'dispatched'"
+      if (
+        await db.compareAndSet(
+          key(op),
+          canonical(op),
+          'dispatched',
+          'applied',
+          JSON.stringify(result)
         )
-        .bind(JSON.stringify(result), ...key(op), canonical(op))
-        .run()
-      if (updated.meta.changes === 1) return result
+      )
+        return result
       const existing = await lookup(op)
       if (!existing || existing === 'conflict')
         throw new Error('Unconfirmed Customize operation')
@@ -101,7 +102,7 @@ export function publicationStore(db: ConsoleDb): PublicationStore {
 // profile before supplying evidence. Never free an uncertain dispatch on
 // timeout alone. This function cannot dispatch or return a customer receipt.
 export async function reconcileExpired(
-  db: ConsoleDb,
+  db: OperationStorage,
   op: Operation,
   now: number,
   evidence?: {
@@ -123,13 +124,9 @@ export async function reconcileExpired(
     now < c.expiresAt
   )
     return false
-  const cancelled = await db
-    .prepare(
-      "UPDATE customize_operations SET stage = 'cancelled' WHERE account_id = ? AND actor_id = ? AND operation_id = ? AND payload = ? AND stage IN ('queued','claimed')"
-    )
-    .bind(...key(op), canonical(op))
-    .run()
-  if (cancelled.meta.changes === 1) return true
+  for (const stage of ['queued', 'claimed'] as const)
+    if (await db.compareAndSet(key(op), canonical(op), stage, 'cancelled'))
+      return true
   if (!evidence) return false
   const { target: t, observedAt, completedAt, outcome } = evidence
   if (
@@ -159,13 +156,12 @@ export async function reconcileExpired(
     outcome.revision !== evidence.revision &&
     observedAt > completedAt
   if (outcome.status === 'not_applied' || superseded) {
-    const released = await db
-      .prepare(
-        "UPDATE customize_operations SET stage = ? WHERE account_id = ? AND actor_id = ? AND operation_id = ? AND payload = ? AND stage = 'dispatched'"
-      )
-      .bind(superseded ? 'superseded' : 'cancelled', ...key(op), canonical(op))
-      .run()
-    return released.meta.changes === 1
+    return db.compareAndSet(
+      key(op),
+      canonical(op),
+      'dispatched',
+      superseded ? 'superseded' : 'cancelled'
+    )
   }
   if (
     outcome.status !== 'applied' ||
