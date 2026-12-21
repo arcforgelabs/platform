@@ -147,6 +147,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 import uuid
 import urllib.error
 import urllib.request
@@ -373,6 +374,150 @@ def ensure_grant(router: Router, account: str, provider: str, key_path: str, row
                {"provider": provider, "kind": "api_key", "credential": key_text(provider, key_path),
                 "label": label, "enabled": True})
     return f"{name} grant set"
+
+
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _baseten_receipt(row, account):
+    """Pinned v0.5.0 public projection only. Never treat this as proof of key identity."""
+    expected = {
+        "key": f"oauth/tenants/{account}/baseten", "scope": "tenants", "scopeId": account,
+        "tokenRef": "baseten", "provider": "baseten", "label": UPSTREAMS["baseten"][2],
+        "enabled": True, "usable": True, "kind": "api_key", "version": 1, "tokenType": "Bearer",
+        "hasCredential": True, "credentialFields": [], "credentialStatus": "active",
+        "credentialProvenance": "imported", "maintenance": {"keepWarm": False},
+        "priority": 100, "weight": 1, "scopes": [], "hasAccessToken": False,
+        "hasRefreshToken": False, "refreshConfigured": False, "refreshExpiryWarning": "unknown",
+        "quotaStatus": "unknown", "quotaWindows": [],
+    }
+    for field in ("minimaxImageBinding vertexAnthropicBinding minimaxAnthropicBinding nativeMediaBinding "
+                  "refreshTokenExpiresAt lastManualAuthorizationAt expiresAt accountId subscription revokedAt "
+                  "refreshDiagnosis refreshTokenUrl clientIdConfig clientSecretConfig quotaObservedAt "
+                  "cooldownUntil quotaSource lastProviderSignal account extraUsage").split():
+        expected[field] = None
+    if not isinstance(row, dict):
+        raise Refused("missing Baseten receipt")
+    fields = dict(row)
+    count = fields.pop("selectedCount", None)
+    last = fields.pop("lastSelectedAt", False)
+    created = fields.pop("createdAt", None)
+    updated = fields.pop("updatedAt", None)
+
+    def stamp(value):
+        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", value, re.ASCII):
+            try:
+                return datetime.fromisoformat(value[:-1] + "+00:00")
+            except ValueError:
+                pass
+        raise Refused("invalid Baseten UTC timestamp")
+
+    if last is not None:
+        stamp(last)
+    created, updated = stamp(created), stamp(updated)
+    if (type(count) is not int or count < 0 or updated < created or _canonical(fields) != _canonical(expected)):
+        raise Refused("unexpected Baseten grant shape, settings or runtime state")
+    return created, updated
+
+
+def baseten_inventory(router: Router, template: dict):
+    """Return policy and other-grant fingerprint plus sorted target revisions."""
+    def rows(name, endpoint):
+        reply = router.get("/v1/admin/" + endpoint)
+        if not isinstance(reply, dict) or set(reply) != {name} or not isinstance(reply[name], list):
+            raise Refused("unconfirmed Baseten inventory format or pagination")
+        return reply[name]
+
+    policies, others, managed, accounts = {}, {}, {}, set()
+    for policy in rows("policies", "policies"):
+        pid = policy.get("policyId") if isinstance(policy, dict) else None
+        if not isinstance(pid, str) or not pid or pid in policies:
+            raise Refused("invalid policy inventory")
+        policies[pid] = policy
+        providers = policy.get("providers")
+        routing = policy.get("grantRouting")
+        if not isinstance(providers, list) or not isinstance(routing, dict):
+            raise Refused("unconfirmed policy projection")
+        if not pid.startswith(POLICY_PREFIX):
+            if (not providers or "baseten" in providers or "baseten" in _canonical(routing).lower()
+                    or "baseten/" in _canonical(policy.get("models")).lower()):
+                raise Refused("review non-box Baseten consumer")
+            continue
+        box = pid[len(POLICY_PREFIX):]
+        account = policy.get("tenantId")
+        budget = policy.get("monthlyBudgetMicros")
+        if (not BOX_ID.fullmatch(box) or not isinstance(account, str) or not ACCOUNT_ID.fullmatch(account)
+                or type(budget) is not int or budget <= 0 or "baseten" not in providers):
+            raise Refused("review ambiguous box before migration")
+        expected = box_policy(template, box, account, budget)
+        expected.update(policyId=pid, poolStatus="hidden", tokenRole="service", dailyBudgetMicros=None,
+                        weeklyBudgetMicros=None, serviceTiers=None, requestCostMicros=None,
+                        requestCostsMicros=None, grantRouting={
+                            "strategy": "most_remaining", "stickiness": "none", "failover": True,
+                            "environmentFallback": False, "includedQuotaReservePercent": 0,
+                            "staleState": "allow", "staleAfterSeconds": 300, "switchAtUsedPercent": 90,
+                            "hysteresisPercent": 10, "eligibleGrants": {}})
+        expected["providers"] = sorted(expected["providers"])
+        expected["models"] = sorted(expected["models"])
+        if _canonical(policy) != _canonical(expected):
+            raise Refused("review disabled or custom box policy")
+        accounts.add(account)
+
+    for grant in rows("grants", "upstream-grants"):
+        key = grant.get("key") if isinstance(grant, dict) else None
+        if not isinstance(key, str) or not key or key in others:
+            raise Refused("invalid grant inventory")
+        scope, account, ref = grant.get("scope"), grant.get("scopeId"), grant.get("tokenRef")
+        provider = grant.get("provider")
+        if (scope not in ("tenants", "policies")
+                or not all(isinstance(s, str) and s.strip() == s and re.fullmatch(r"[^/\x00-\x1f\x7f]{1,256}", s)
+                           for s in (account, ref, provider))):
+            raise Refused("incomplete grant classification")
+        prefix = "oauth/tenants" if scope == "tenants" else "oauth"
+        if key != f"{prefix}/{account}/{ref}":
+            raise Refused("inconsistent grant scope")
+        if ("baseten" not in key.lower().split("/") and provider.lower() != "baseten"
+                and grant.get("label") != UPSTREAMS["baseten"][2]):
+            others[key] = {k: v for k, v in grant.items() if k not in ("selectedCount", "lastSelectedAt")}
+            continue
+        if account not in accounts or account in managed:
+            raise Refused("review unmatched or duplicate Baseten grant")
+        managed[account] = _baseten_receipt(grant, account)
+    if not accounts or accounts != set(managed):
+        raise Refused("Baseten grants and box accounts must match")
+    fingerprint = hashlib.sha256(_canonical([policies, others]).encode()).hexdigest()
+    return fingerprint, tuple(sorted(managed.items()))
+
+
+def migrate_baseten(router: Router, template: dict, approved: tuple) -> str:
+    """Internal only. Requires trusted template, approval, placement and exclusive lock externally."""
+    before = baseten_inventory(router, template)
+    if before != approved:
+        raise Refused("Baseten inventory changed")
+    fingerprint, targets = before
+    _, path, label, _ = UPSTREAMS["baseten"]
+    value = key_text("baseten", path)
+    confirmed = []
+    for account, (_, previous) in targets:
+        try:
+            reply = router.put(f"/v1/admin/upstream-grants/tenants/{account}/baseten?mode=replace",
+                               {"provider": "baseten", "kind": "api_key", "credential": value,
+                                "label": label, "enabled": True})
+            revision = _baseten_receipt(reply, account)
+            if revision[0] != revision[1] or revision[1] <= previous:
+                raise Refused("unconfirmed replacement revision")
+            confirmed.append((account, revision))
+        except Exception:
+            raise Refused(f"{len(confirmed)} of {len(targets)} acknowledged, next result unknown. "
+                          "Reconcile before retry") from None
+    try:
+        after = baseten_inventory(router, template)
+    except Exception:
+        raise Refused("unconfirmed inventory after writes. Reconcile before retirement") from None
+    if after != (fingerprint, tuple(confirmed)):
+        raise Refused("inventory mismatch after writes. Reconcile before retirement")
+    return f"{len(confirmed)} Baseten receipts matched. Verify provider identity before retirement"
 
 
 def reset_grants(router: Router, provider: str = "openai", key_path: str | None = None) -> str:

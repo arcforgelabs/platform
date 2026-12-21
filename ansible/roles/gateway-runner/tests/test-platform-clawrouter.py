@@ -200,6 +200,216 @@ class EnsureBox(unittest.TestCase):
             c.budget_micros("team-server", {"team-server": {"router_budget_aud_month": 1}})
 
 
+class BasetenMigration(unittest.TestCase):
+    # Projection captured from the reviewed project Worker using only synthetic input.
+    def setUp(self):
+        self.template = c.box_template(c.load_catalogue(str(REPO)))
+        policy = {'budgetMode': 'soft',
+         'budgetScope': 'policy',
+         'dailyBudgetMicros': None,
+         'enabled': True,
+         'grantRouting': {'eligibleGrants': {},
+                          'environmentFallback': False,
+                          'failover': True,
+                          'hysteresisPercent': 10,
+                          'includedQuotaReservePercent': 0,
+                          'staleAfterSeconds': 300,
+                          'staleState': 'allow',
+                          'stickiness': 'none',
+                          'strategy': 'most_remaining',
+                          'switchAtUsedPercent': 90},
+         'limitHint': "Box c235hc: the plan's monthly model allowance is used. It resets on the 1st "
+                      '(UTC).',
+         'models': ['baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017',
+                    'baseten/moonshotai/Kimi-K3.1-Pro',
+                    'openai/gpt-4o-transcribe',
+                    'openai/gpt-6-luna',
+                    'openai/gpt-6.2-sol',
+                    'openai/text-embedding-3-large'],
+         'monthlyBudgetMicros': 1000000,
+         'policyId': 'box_c235hc',
+         'poolStatus': 'hidden',
+         'providers': ['baseten', 'openai'],
+         'requestCostMicros': None,
+         'requestCostsMicros': None,
+         'retainRequestContent': False,
+         'serviceTiers': None,
+         'tenantId': 'c235hc',
+         'tokenRole': 'service',
+         'weeklyBudgetMicros': None}
+        grant = {'account': None,
+         'accountId': None,
+         'clientIdConfig': None,
+         'clientSecretConfig': None,
+         'cooldownUntil': None,
+         'createdAt': '2026-12-20T00:00:00.000Z',
+         'credentialFields': [],
+         'credentialProvenance': 'imported',
+         'credentialStatus': 'active',
+         'enabled': True,
+         'expiresAt': None,
+         'extraUsage': None,
+         'hasAccessToken': False,
+         'hasCredential': True,
+         'hasRefreshToken': False,
+         'key': 'oauth/tenants/c235hc/baseten',
+         'kind': 'api_key',
+         'label': 'Arc Forge boxes (Baseten)',
+         'lastManualAuthorizationAt': None,
+         'lastProviderSignal': None,
+         'lastSelectedAt': None,
+         'maintenance': {'keepWarm': False},
+         'minimaxAnthropicBinding': None,
+         'minimaxImageBinding': None,
+         'nativeMediaBinding': None,
+         'priority': 100,
+         'provider': 'baseten',
+         'quotaObservedAt': None,
+         'quotaSource': None,
+         'quotaStatus': 'unknown',
+         'quotaWindows': [],
+         'refreshConfigured': False,
+         'refreshDiagnosis': None,
+         'refreshExpiryWarning': 'unknown',
+         'refreshTokenExpiresAt': None,
+         'refreshTokenUrl': None,
+         'revokedAt': None,
+         'scope': 'tenants',
+         'scopeId': 'c235hc',
+         'scopes': [],
+         'selectedCount': 0,
+         'subscription': None,
+         'tokenRef': 'baseten',
+         'tokenType': 'Bearer',
+         'updatedAt': '2026-12-20T00:00:00.000Z',
+         'usable': True,
+         'version': 1,
+         'vertexAnthropicBinding': None,
+         'weight': 1}
+        self.policies = [policy, dict(policy, policyId="box_c7k2mq", tenantId="c7k2mq",
+                                     limitHint=policy["limitHint"].replace("c235hc", "c7k2mq"))]
+        self.grants = [grant, dict(grant, key="oauth/tenants/c7k2mq/baseten", scopeId="c7k2mq")]
+        self.fake = FakeRouter(self.policies, grants=self.grants)
+        self.router = c.Router(CREDS, self.fake)
+        self.approved = c.baseten_inventory(self.router, self.template)
+        patch = mock.patch.object(c, "key_text", return_value=BASETEN)
+        self.read = patch.start()
+        self.addCleanup(patch.stop)
+        self.put = mock.Mock(side_effect=self.replace)
+        self.router.put = self.put
+
+    def replace(self, path, body):
+        account = path.split("/")[5]
+        self.assertEqual(path, f"/v1/admin/upstream-grants/tenants/{account}/baseten?mode=replace")
+        self.assertEqual(body, {"provider": "baseten", "kind": "api_key", "credential": BASETEN,
+                                "label": "Arc Forge boxes (Baseten)", "enabled": True})
+        row = next(g for g in self.grants if g["scopeId"] == account)
+        row["createdAt"] = row["updatedAt"] = "2026-12-22T00:00:00.000Z"
+        return dict(row)
+
+    def run_job(self):
+        return c.migrate_baseten(self.router, self.template, self.approved)
+
+    def test_shared_account_once(self):
+        self.policies.append(dict(self.policies[0], policyId="box_bx4k9t",
+                                  limitHint=self.policies[0]["limitHint"].replace("c235hc", "bx4k9t")))
+        self.approved = c.baseten_inventory(self.router, self.template)
+        self.grants[0]["selectedCount"] += 1
+        self.assertIn("2 Baseten receipts matched", self.run_job())
+        self.assertEqual(self.put.call_count, 2)
+        self.read.assert_called_once_with("baseten", c.UPSTREAMS["baseten"][1])
+
+    def test_inventory_denied(self):
+        p, g = self.policies, self.grants
+        for policies, grants in [
+                ([], []), (p[:1], g), (p, g[:1]), (p * 2, g), (p, g * 2), ([None], g), (p, [None]),
+                ([dict(p[0], enabled=False)], g[:1]), ([dict(p[0], tenantId="../")], g[:1]),
+                ([dict(p[0], models=None)], g[:1]), ([dict(p[0], grantRouting={})], g[:1]),
+                (p + [dict(p[0], policyId="staff")], g)]:
+            with self.assertRaises(c.Refused):
+                c.baseten_inventory(c.Router(CREDS, FakeRouter(policies, grants=grants)), self.template)
+        for field in g[0]:
+            self.fake.grants = [g[1], {k: v for k, v in g[0].items() if k != field}]
+            with self.assertRaises(c.Refused, msg=field):
+                c.baseten_inventory(self.router, self.template)
+        for change in (dict(label="custom"), dict(enabled=False), dict(usable=False),
+                       dict(kind="oauth"), dict(provider="openai"), dict(key="oauth/custom/baseten"),
+                       dict(priority=90), dict(weight=True), dict(scopes=["custom"]), dict(expiresAt="later"),
+                       dict(maintenance={"keepWarm": True}), dict(refreshConfigured=True),
+                       dict(tokenType="custom"), dict(credentialStatus="revoked"), dict(hasAccessToken=True),
+                       dict(hasRefreshToken=True), dict(scope="policies"), dict(newField="unknown")):
+            self.fake.grants = [g[1], dict(g[0], **change)]
+            with self.assertRaises(c.Refused):
+                c.baseten_inventory(self.router, self.template)
+        with mock.patch.object(self.router, "get", return_value={"policies": p, "next": "more"}):
+            with self.assertRaises(c.Refused):
+                self.run_job()
+        self.read.assert_not_called()
+        self.put.assert_not_called()
+
+    def test_classify_every_grant_before_approval(self):
+        other = dict(key="oauth/tenants/c44444/custom", scope="tenants", scopeId="c44444",
+                     tokenRef="custom", provider="openai", label="Other")
+        self.fake.grants = self.grants + [other]
+        c.baseten_inventory(self.router, self.template)
+        for bad in ({"key": other["key"]}, dict(other, scopeId="c235hc"), dict(other, scope="policies"),
+                    dict(other, tokenRef="other"), dict(other, provider=None), dict(other, provider="Baseten"),
+                    dict(other, provider="baseten"), dict(other, provider=" ")):
+            with self.subTest(row=bad), self.assertRaises(c.Refused):
+                self.fake.grants = self.grants + [bad]
+                self.approved = c.baseten_inventory(self.router, self.template)
+                self.run_job()
+        self.read.assert_not_called()
+        self.put.assert_not_called()
+
+    def test_impossible_matching_receipt_and_readback(self):
+        def invalid(path, body):
+            self.replace(path, body)
+            row = next(g for g in self.grants if g["scopeId"] == path.split("/")[5])
+            row["createdAt"] = row["updatedAt"] = "9999-99-99T99:99:99.999Z"
+            return dict(row)
+        self.put.side_effect = invalid
+        with self.assertRaisesRegex(c.Refused, "0 of 2"):
+            self.run_job()
+        self.put.assert_called_once()
+
+    def test_calendar_validation(self):
+        for field in ("createdAt", "updatedAt", "lastSelectedAt"):
+            for bad in ("2026-02-29T00:00:00.000Z", "2026-12-20T00:00:60.000Z"):
+                with self.subTest(field=field, bad=bad), self.assertRaises(c.Refused):
+                    c._baseten_receipt(dict(self.grants[0], **{field: bad}), "c235hc")
+        c._baseten_receipt(dict(self.grants[0], createdAt="2024-02-29T00:00:00.000Z"), "c235hc")
+
+    def test_same_accounts_different_snapshot(self):
+        self.policies[0]["monthlyBudgetMicros"] += 1
+        with self.assertRaises(c.Refused):
+            self.run_job()
+        self.read.assert_not_called()
+        self.put.assert_not_called()
+
+    def test_missing_stale_or_wrong_receipt(self):
+        for reply in ({}, self.grants[0], self.grants[1], None):
+            self.put.side_effect = [reply]
+            with self.assertRaisesRegex(c.Refused, "0 of 2"):
+                self.run_job()
+
+    def test_partial_failure_redacted(self):
+        def partial(path, body):
+            if self.put.call_count == 2:
+                raise TimeoutError(BASETEN)
+            return self.replace(path, body)
+        self.put.side_effect = partial
+        with self.assertRaisesRegex(c.Refused, "1 of 2 acknowledged") as err:
+            self.run_job()
+        self.assertNotIn(BASETEN, str(err.exception))
+        self.assertEqual(self.put.call_count, 2)
+
+    def test_stale_readback(self):
+        with mock.patch.object(c, "baseten_inventory", return_value=self.approved):
+            with self.assertRaisesRegex(c.Refused, "after writes"):
+                self.run_job()
+
+
 class ResetGrants(unittest.TestCase):
     def run_reset(self, fake, openai=OPENAI, provider="openai", baseten=None):
         with tempfile.TemporaryDirectory() as d:
