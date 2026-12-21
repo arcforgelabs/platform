@@ -285,6 +285,31 @@ describe('Support page', () => {
     await expect.element(s.getByText(request.title)).not.toBeInTheDocument()
   })
 
+  it('keeps the description and the same key after a missing receipt', async () => {
+    const ids: string[] = []
+    vi.stubGlobal('fetch', async (_path: string, init?: RequestInit) => {
+      if (!init?.method)
+        return Response.json({ tickets: [], creationKeys: true })
+      ids.push(JSON.parse(String(init.body)).requestId)
+      return Response.json(ids.length === 1 ? {} : { ticket: ticket({}) })
+    })
+    const s = await renderRoute('/support', { me, claws: [] })
+    await userEvent.click(
+      s.getByRole('button', { name: 'New request', exact: true })
+    )
+    const details = s.getByLabelText('What went wrong?')
+    await userEvent.fill(details, 'A question')
+    const send = s.getByRole('button', { name: 'Send request' })
+    await userEvent.click(send)
+    await expect
+      .element(s.getByText('Could not confirm your request.'))
+      .toBeVisible()
+    await expect.element(details).toHaveValue('A question')
+    await userEvent.click(send)
+    await expect.poll(() => ids.length).toBe(2)
+    expect(ids[0]).toBeTruthy()
+    expect(ids[1]).toBe(ids[0])
+  })
   it('sends a new request for the account', async () => {
     const writes: { path: string; body: unknown }[] = []
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {

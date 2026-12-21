@@ -190,6 +190,43 @@ function insertMessage(
     .bind(ticketId, by, name, kind, body, now)
 }
 
+// Bind the original request, independent of the generated title and later
+// staff box changes. Never return a ticket without a fresh access check.
+export async function creationReceipt(
+  db: ConsoleDb,
+  account: string,
+  uid: string,
+  key: string,
+  body: string,
+  box: string | null,
+  suppliedTitle: string | null
+) {
+  const bytes = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(
+      JSON.stringify([account, uid, key, body, box, suppliedTitle])
+    )
+  )
+  const digest = btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  return {
+    receipt: { key, digest },
+    async lookup() {
+      const row = await db
+        .prepare(findReceipt)
+        .bind(account, uid, key)
+        .first<{ id: string; creation_digest: string }>()
+      if (!row) return null
+      if (row.creation_digest !== digest) return 'conflict' as const
+      const ticket = await getTicket(db, row.id)
+      if (!ticket) throw new HttpError(404, 'not found')
+      return ticket
+    },
+  }
+}
+
+const findReceipt =
+  'SELECT id, creation_digest FROM support_tickets WHERE account_id = ? AND opened_by = ? AND creation_key = ?'
+
 export async function createTicket(
   db: ConsoleDb,
   input: {
@@ -203,6 +240,7 @@ export async function createTicket(
     name: string
     kind: 'customer' | 'agent'
     originSession?: TicketSessionOrigin
+    receipt?: { key: string; digest: string }
     provisionInChatwoot?: boolean
   },
   now = Date.now()
@@ -223,7 +261,9 @@ export async function createTicket(
   await db.batch([
     db
       .prepare(
-        `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+        input.receipt
+          ? `INSERT INTO support_tickets (${INSERT_COLUMNS}, creation_key, creation_digest) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`
+          : `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
       )
       .bind(
         id,
@@ -235,7 +275,8 @@ export async function createTicket(
         input.name,
         source,
         now,
-        now
+        now,
+        ...(input.receipt ? [input.receipt.key, input.receipt.digest] : [])
       ),
     insertMessage(db, id, input, now),
     ...(input.provisionInChatwoot

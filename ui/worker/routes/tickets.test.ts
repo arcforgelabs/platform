@@ -227,6 +227,26 @@ describe('support tickets, customer side', () => {
     ).toBeTruthy()
     expect(await q.enqueue({ ...d, eventId: 'later' })).toBeNull()
   })
+  it('creates one request on concurrent sends and checks the original payload on retry', async () => {
+    const data = {
+      body: 'Something stopped',
+      requestId: 'create-request-original',
+    }
+    const post = () => call(USER, 'POST', base, data)
+    const [a, b] = await Promise.all([post(), post()])
+    expect([a.status, b.status].sort()).toEqual([200, 201])
+    expect(a.data.ticket.id).toBe(b.data.ticket.id)
+    expect((await post()).data.ticket.title).toBe('Support request')
+    expect(
+      (await call(USER, 'POST', base, { ...data, title: 'Changed' })).status
+    ).toBe(409)
+    const list = await call(USER, 'GET', base)
+    expect(list.data.creationKeys).toBe(true)
+    expect(list.data.tickets).toHaveLength(1)
+    expect((await call(USER2, 'POST', base, data)).data.ticket.id).not.toBe(
+      a.data.ticket.id
+    )
+  })
   it('persists a safe fallback when a customer supplies only a description', async () => {
     const made = await call(USER, 'POST', base, {
       body: 'Private text stays out of the title',

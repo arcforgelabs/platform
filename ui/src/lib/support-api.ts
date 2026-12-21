@@ -79,8 +79,16 @@ export function useTickets(selectedAccount?: string) {
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) =>
       demo
-        ? Promise.resolve({ tickets: [] as Ticket[], nextCursor: null })
-        : getJson<{ tickets: Ticket[]; nextCursor?: string | null }>(
+        ? Promise.resolve({
+            tickets: [] as Ticket[],
+            creationKeys: false,
+            nextCursor: null as string | null,
+          })
+        : getJson<{
+            tickets: Ticket[]
+            creationKeys: boolean
+            nextCursor: string | null
+          }>(
             '/api/accounts/' +
               account +
               '/tickets' +
@@ -133,6 +141,7 @@ export function useTicket(
 }
 
 export function useCreateTicket() {
+  const pending = useRef<{ payload: string; requestId?: string } | null>(null)
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (input: {
@@ -144,11 +153,33 @@ export function useCreateTicket() {
     }) => {
       if (demo) throw new Error(demoNote)
       const { account, ...body } = input
-      return sendJson<{ ticket: Ticket }>(
+      const id = account ?? (await accountId(client))
+      const payload = JSON.stringify([id, body.box, body.body, body.title])
+      if (pending.current?.payload !== payload) {
+        const list = client.getQueryData<{
+          pages?: { creationKeys?: boolean }[]
+        }>(['tickets', id])
+        const me = client.getQueryData<
+          Me & { accountFeatures?: Record<string, { creationKeys?: boolean }> }
+        >(['me'])
+        const enabled =
+          list?.pages?.[0]?.creationKeys === true ||
+          me?.accountFeatures?.[id]?.creationKeys === true
+        pending.current = {
+          payload,
+          requestId: enabled ? crypto.randomUUID() : undefined,
+        }
+      }
+      const attempt = pending.current
+      const result = await sendJson<{ ticket: Ticket }>(
         'POST',
-        `/api/accounts/${account ?? (await accountId(client))}/tickets`,
-        body
+        `/api/accounts/${id}/tickets`,
+        { ...body, requestId: attempt.requestId }
       )
+      if (!result?.ticket?.id || result.ticket.account !== id)
+        throw new Error('Could not confirm your request.')
+      if (pending.current === attempt) pending.current = null
+      return result
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ['tickets'] }),
   })

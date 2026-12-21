@@ -38,6 +38,7 @@ import { authorizeStaff } from '../staff'
 import {
   BODY_MAX,
   createTicket,
+  creationReceipt,
   customerReply,
   acceptsReplyKeys,
   getTicket,
@@ -301,6 +302,7 @@ async function customerRoute(
 
   if (!ticketId) {
     if (request.method === 'GET') {
+      const creationKeys = await acceptsReplyKeys(db)
       const cursor = ctx.url.searchParams.get('cursor')
       let after: Ticket | undefined
       if (cursor !== null) {
@@ -335,12 +337,14 @@ async function customerRoute(
             return json({
               tickets,
               role,
+              creationKeys,
               nextCursor: btoa(last.id + '|' + last.updated),
             })
           }
           tickets.push(t)
         }
-        if (rows.length < 100) return json({ tickets, role, nextCursor: null })
+        if (rows.length < 100)
+          return json({ tickets, role, creationKeys, nextCursor: null })
         after = rows[rows.length - 1]
       }
     }
@@ -348,27 +352,61 @@ async function customerRoute(
       return json({ error: 'method not allowed' }, 405)
     const v = await readBody(
       request,
-      ['title', 'body', 'box'],
-      'send {title?, body, box?}'
+      ['title', 'body', 'box', 'requestId'],
+      'send {title?, body, box?, requestId?}'
     )
     const box = await accountBox(ctx, account, v.box)
     if (await hidden(box)) throw new HttpError(400, PICK_BOX)
     const body = text(v.body, BODY_MAX, 'the details')
-    const title =
-      'title' in v
-        ? text(v.title, TITLE_MAX, 'a title')
-        : await supportTitle(body, ctx.titleModel)
-    const ticket = await createTicket(db, {
-      account,
-      box,
-      originBox: null,
-      title,
-      body,
-      by: uid,
-      name: ctx.identity.name || 'Customer',
-      kind: 'customer',
-      provisionInChatwoot: ctx.provisionInChatwoot,
-    })
+    const supplied = 'title' in v ? text(v.title, TITLE_MAX, 'a title') : null
+    let attempt: Awaited<ReturnType<typeof creationReceipt>> | undefined
+    if ('requestId' in v) {
+      if (
+        typeof v.requestId !== 'string' ||
+        !/^[a-zA-Z0-9_-]{16,80}$/.test(v.requestId)
+      )
+        throw new HttpError(400, 'Invalid request ID')
+      if (!(await acceptsReplyKeys(db)))
+        return json({ error: 'Retry later' }, 503)
+      attempt = await creationReceipt(
+        db,
+        account,
+        uid,
+        v.requestId,
+        body,
+        box,
+        supplied
+      )
+    }
+    const replay = async () => {
+      const ticket = await attempt?.lookup()
+      if (!ticket) return null
+      if (ticket === 'conflict') return json({ error: 'Request changed' }, 409)
+      if (!(await mayRead(ticket))) throw new HttpError(404, 'not found')
+      return json({ ticket })
+    }
+    const accepted = await replay()
+    if (accepted) return accepted
+    const title = supplied ?? (await supportTitle(body, ctx.titleModel))
+    let ticket: Ticket
+    try {
+      ticket = await createTicket(db, {
+        receipt: attempt?.receipt,
+        account,
+        box,
+        originBox: null,
+        title,
+        body,
+        by: uid,
+        name: ctx.identity.name || 'Customer',
+        kind: 'customer',
+        provisionInChatwoot: ctx.provisionInChatwoot,
+      })
+    } catch (error) {
+      const concurrent = await replay()
+      if (concurrent) return concurrent
+      throw error
+    }
     await audit(ctx, account, 'support.ticket', ticket.id)
     return json({ ticket }, 201)
   }
