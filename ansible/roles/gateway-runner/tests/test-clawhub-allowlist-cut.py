@@ -39,10 +39,11 @@ def plan():
 
 
 class TargetedCuts(unittest.TestCase):
-    def run_apply(self, data, *args, answer="yes\n", replanned=None):
+    def run_apply(self, data, *args, answer="yes\n", replanned=None, hosts=None):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / args[0]).mkdir(parents=True)
+            (root / "hosts.json").write_text(json.dumps({"old": "private"} if hosts is None else hosts))
             (root / "plan.json").write_text(json.dumps(data))
             (root / "replanned.json").write_text(json.dumps(replanned))
             return subprocess.run([
@@ -62,7 +63,13 @@ load_env() {
 box_state() { :; }
 applied_commit() { echo "floor $*"; }
 tofu() {
-  if [ "$1" = show ]; then
+  if [ "$*" = "output -json alloy_env" ]; then
+    cat "$tmp/hosts.json"
+  elif [ "$1" = plan ] && [[ "$*" = *grafana_cloud_access_policy_token* ]]; then
+    [[ "$*" = *"-var-file=$tmp/hosts.tfvars.json"* ]] || return 1
+    [[ "$(cat "$tmp/hosts.tfvars.json")" = '{"alloy_hosts": ["old"]}' ]] || return 1
+    echo "tofu $*"
+  elif [ "$1" = show ]; then
     if [ -f "$tmp/reissued" ]; then cat "$tmp/replanned.json"; else cat "$tmp/plan.json"; fi
   elif [ "$*" = 'output -json sure_finance_activation' ] || [ "$*" = 'output -json sure_personal_activation' ]; then
     printf '%s\n' '{"owner_email":"owner@example.invalid","client_secret":"synthetic","owner_subject":"subject"}'
@@ -157,6 +164,17 @@ workspace=''
         self.assertEqual(result.stdout.count("tofu apply -input=false"), 1)
         self.assertNotIn("floor ", result.stdout)
         self.assertNotIn("private", result.stdout + result.stderr)
+        for hosts in ({}, [], {host: "private"}, {"bad/host": "private"}):
+            result = self.run_apply(plan, *args, hosts=hosts)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu plan", result.stdout)
+            self.assertNotIn("private", result.stdout + result.stderr)
+        for after, reason in (({}, "host set"), ({"old": "different"}, "value would change")):
+            result = self.run_apply(dict(plan, output_changes=dict(alloy_env=dict(env, after=after))), *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason, result.stderr)
+            self.assertNotIn("tofu apply", result.stdout)
+            self.assertNotIn("private", result.stdout + result.stderr)
         for bad in (
             dict(plan, resource_drift=[token]), dict(plan, deferred_changes=[token]),
             dict(plan, resource_changes=[token]), dict(plan, resource_changes=[policy, token, token]),
