@@ -18,6 +18,8 @@ type Incident = {
   title: string
   at: number
   read: boolean
+  gatewayId: string
+  generation: number
   computerId: string
   agentId: string | null
 }

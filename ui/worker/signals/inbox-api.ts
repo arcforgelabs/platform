@@ -1,3 +1,4 @@
+import { HttpError } from '../authz'
 import type { ConsoleDb } from '../db'
 import { inbox, receipt, type Audience } from './store'
 
@@ -86,7 +87,8 @@ export async function handleInbox(request: Request, ctx: Context) {
       (a, b) => b.at - a.at || a.occurrence.localeCompare(b.occurrence)
     )
     return reply({ items, count: items.length })
-  } catch {
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return hidden()
     return reply({ code: 'unavailable' }, 503)
   }
 }
