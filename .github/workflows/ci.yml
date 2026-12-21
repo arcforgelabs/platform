@@ -1050,6 +1050,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-warp-profile.py
         python3 -I scripts/gateway/test-operator-client.py
+        python3 -I scripts/gateway/test-mobile-approval.py
         python3 -I scripts/gateway/test-workstation-independent.py
         python3 -I scripts/gateway/test-operator-jobs.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-batch.py
