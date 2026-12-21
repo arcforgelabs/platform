@@ -1851,5 +1851,101 @@ class C0testRebuild(unittest.TestCase):
                 oc.route(text)
 
 
+class Console2399(unittest.TestCase):
+    def setUp(self):
+        self.direct = load("console_direct", FILES / "platform-role-direct")
+        self.provider = load("console_provider", FILES / "platform-ordinary-provider")
+        self.account = ra.WARP_ACCOUNT
+        self.sha = self.direct.CONSOLE_CUT
+        self.hash = "9c0608e8a693ed58784925da224555d8275f26e75979d9efd1ae9ae6f3d5f85b"
+        self.old = [{"name": name, "account": "c235hc"} for name in ("b2ka0z", "c235hc", "b12345")]
+        def listing(rows):
+            return dict(account_id=self.account, namespace_id="kv", id="id", key_name="claws",
+                        value=json.dumps(rows, separators=(",", ":")))
+        worker = dict(account_id=self.account, script_name="arcforge-console", content_sha256="d5f1eaf2ad38840bb4e4d5f81c7a3683c0190f12efb1c5357700b227a3a96765",
+                      content_file="bundle/dist-worker/index.js",
+                      assets=dict(directory="bundle/dist", asset_manifest_sha256="f6d8e183813f35ff40678e228a8e92458ad8ca677920cd85b6caa50099132d75"),
+                      bindings=[dict(name="CLAWS", namespace_id="kv", type="kv_namespace"),
+                                dict(name="CHECKOUT_DB", id="orders", type="d1")] + [
+                                    dict(type="secret_text", name=name, text="fixture")
+                                    for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "METRONOME_API_KEY")])
+        db = dict(id="orders", account_id=self.account, name="arcforge-console-orders")
+        def resource(address, old, new):
+            return dict(address=address, type=address.split(".")[0], mode="managed",
+                        change=dict(before=old, after=copy.deepcopy(new),
+                                    actions=["update" if old != new else "no-op"]))
+        self.kv = resource(ra.CONSOLE_LISTING_KV, listing(self.old), listing(self.old[::2]))
+        self.worker = resource('cloudflare_workers_script.console["console"]', worker,
+                               dict(worker, content_sha256=self.hash))
+        self.db = resource("cloudflare_d1_database.orders[0]", db, db)
+        self.manifest = "04e6b84ba82d4ef3517614205af5d5b64b2ca7190675b15f72f920e5e50f2882"
+        self.worker["change"]["after"]["assets"]["asset_manifest_sha256"] = self.manifest
+        self.plan = plan(self.kv, self.worker, self.db)
+
+    def test_private_comparison(self):
+        ra.console_2399_plan(self.plan)
+        for mutate in (
+            lambda a: a[1]["change"]["before"].update(content_sha256="a"*64),
+            lambda a: a[1]["change"]["before"]["assets"].update(asset_manifest_sha256="b"*64),
+            lambda a: a[1]["change"]["before"].pop("content_sha256"),
+            lambda a: a[1]["change"]["before"].update(content_sha256=None),
+            lambda a: a[1]["change"]["before"]["assets"].pop("asset_manifest_sha256"),
+            lambda a: a[1]["change"]["before"]["assets"].update(asset_manifest_sha256=None),
+            lambda a: a[1]["change"]["before"]["assets"].update(asset_manifest_sha256="bad"),
+            lambda a: a[1]["change"]["after"]["assets"].pop("asset_manifest_sha256"),
+            lambda a: a[1]["change"]["after"]["assets"].update(asset_manifest_sha256="wrong"),
+            lambda a: a[1]["change"]["before"]["assets"].update(asset_manifest_sha256=self.manifest),
+            lambda a: a[1]["change"].update(after_unknown={"assets": {"asset_manifest_sha256": True}}),
+            lambda a: a[1]["change"]["before"].update(content_sha256=self.hash),
+            lambda a: a[1]["change"]["after"]["bindings"].pop(),
+            lambda a: a[1]["change"]["after"]["bindings"][2].update(text="different"),
+            lambda a: a[1]["change"].update(after_unknown={"bindings": True}),
+            lambda a: a[1]["change"]["after"].update(content_sha256="other"),
+            lambda a: a[0]["change"]["after"].update(value=json.dumps(self.old[::2])),
+            lambda a: a[0]["change"]["after"].update(value=json.dumps(self.old[2:])),
+            lambda a: a[2]["change"]["after"].update(id="other"),
+            lambda a: a.append(row("unrelated", ["update"])),
+            lambda a: a[1].update(previous_address="other"),
+        ):
+            bad = copy.deepcopy(self.plan)
+            mutate(bad["resource_changes"])
+            with self.assertRaises(ra.Refused):
+                ra.console_2399_plan(bad)
+        for side in ("before", "after"):
+            self.worker["change"][side]["bindings"].append(dict(name="BILLING_SHADOW"))
+        with self.assertRaises(ra.Refused):
+            ra.console_2399_plan(self.plan)
+
+    def test_native_scope_and_journal(self):
+        argv = ["apply", "tofu/console", self.sha]
+        self.assertTrue(self.provider.console_release(argv))
+        for bad in (argv + ["extra"], argv[:2] + [SHA], ["apply", "tofu/github", self.sha]):
+            self.assertFalse(self.provider.console_release(bad))
+        base = dict(journal=self.direct.CONSOLE_ORDER, source=self.sha, target="tofu/console")
+        job = dict(base, job="console-2399-plan", caller="samuel", command="platform-tofu plan tofu/console")
+        entries = []
+        journals = types.SimpleNamespace(journal_file=lambda _: None, journal_entries=lambda *a, **kw: entries,
+                                         journal_append=lambda _, value, durable: entries.append(value))
+        def call(action, digest="a"*64, status="0"):
+            self.direct.console_2399_receipt(journals, action, digest, status)
+        with patch.object(self.direct, "private_journal"):
+            with self.assertRaises(ValueError):
+                call("start")
+            entries.extend([dict(base, event="open", order="https://github.com/arcforgelabs/platform/issues/2399"),
+                            dict(job, event="start"), dict(job, event="end", exit=0, provider_exit=0,
+                            tail=["add=0 change=2 destroy=0",
+                                  "resources=cloudflare_workers_kv.claws,cloudflare_workers_script.console"])])
+            call("review")
+            call("start")
+            with self.assertRaises(ValueError):
+                call("start")
+            with self.assertRaises(ValueError):
+                call("end", "b"*64)
+            call("end", status="1")
+            self.assertEqual(entries[-1]["exit"], 1)
+            with self.assertRaises(ValueError):
+                call("review")
+
+
 if __name__ == "__main__":
     unittest.main()

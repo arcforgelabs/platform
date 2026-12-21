@@ -3085,6 +3085,28 @@ print(actions.pop())
 PY
 }
 
+# Only the retained #2399 cut, under the existing role and stack locks.
+console_2399_receipt() {
+  python3 -I - "$TOOLS" "$@" <<'PYTHON'
+import runpy, sys, types
+root, action, digest, status = sys.argv[1:]
+owner = runpy.run_path(root + "/sbin/platform-role-direct")
+journals = runpy.run_path(root + "/libexec/platform-runner/platform-operator-command")
+owner["console_2399_receipt"](types.SimpleNamespace(**journals), action, digest, status)
+PYTHON
+}
+
+console_2399_compare() {
+  python3 -I -c '
+import runpy, sys
+try:
+    rules = runpy.run_path(sys.argv[1])
+    rules["console_2399_plan"](rules["console_listing_json"](sys.stdin.read()))
+except Exception:
+    sys.exit("private Console comparison refused; reconcile before apply")
+' "$TOOLS/sbin/platform-reviewed-apply"
+}
+
 apply() {
   local target=() check= preflight= archive_only=0 peer_state= verified=
   if [ $# -ne 2 ]; then
@@ -3187,6 +3209,7 @@ json.dump({"alloy_hosts": sorted(hosts)}, sys.stdout)
 PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
+  local console_digest= console_exit=0
   if [ "$name" = clawrouter-staging ]; then
     # Do not print live refresh IDs. Show the saved plan before any write prompt.
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
@@ -3202,6 +3225,19 @@ PY
         printf "%s\n" "$verified" ;;
       *) die "unknown staging plan verdict" ;;
     esac
+  elif [ "$stack" = tofu/console ] && [ "$sha" = 5bd54359cc7f91a388ab1ab621cfaca091810731 ]; then
+    [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
+      die "attended Console operator required"
+    trusted "$TOOLS/sbin/platform-role-direct"
+    trusted "$TOOLS/sbin/platform-reviewed-apply"
+    trusted "$LIBEXEC/platform-operator-command"
+    tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Console saved plan unavailable"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | console_2399_compare || die "Console comparison failed"
+    console_digest="$(sha256sum <"$tmp/tfplan")"
+    console_digest="${console_digest%% *}"
+    console_2399_receipt review "$console_digest" 0 || die "Console order is not ready"
+    echo "Console #2399: 0 add, 2 update, 0 destroy. Worker artifact and original Ultra removal only."
+    echo "Bindings unchanged, pilots off, orders target and rehearsal preserved. SHA256 $console_digest"
   else
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   fi
@@ -3272,6 +3308,18 @@ for row in json.load(sys.stdin)["resource_changes"]:
     # The order runner uses the last full Grafana apply as its code floor.
     # A targeted Grafana creation must leave that marker alone.
     tofu apply -input=false "$tmp/tfplan"
+    return
+  fi
+  if [ -n "$console_digest" ]; then
+    [ "$(sha256sum <"$tmp/tfplan")" = "$console_digest  -" ] || die "Console plan changed"
+    console_2399_receipt start "$console_digest" 0 || die "Console start refused"
+    set +e
+    ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
+    console_exit=$?
+    set -e
+    console_2399_receipt end "$console_digest" "$console_exit" || die "Console end missing; reconcile"
+    [ "$console_exit" = 0 ] || die "Console apply failed; reconcile the receipt"
+    echo "Console saved plan applied. Verify the live release."
     return
   fi
   apply_saved_plan "$sha" "$state_receipt"
