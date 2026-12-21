@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed set-up jobs of the first team server order (handover #1166). Root only.
 
-    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|sure-state-bucket|runner-canary-state-bucket|clawrouter-staging-state-bucket|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
+    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|sure-state-bucket|writer-restore-state-bucket|runner-canary-state-bucket|clawrouter-staging-state-bucket|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
     platform-order-setup minter-check <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
@@ -168,7 +168,7 @@ VULTR_IDENTITIES = {
     "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host"),
     "vultr-keys-sure-host": ("sure-host-read", "sure-host"),
 }
-MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
+MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "writer-restore-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
@@ -259,6 +259,7 @@ STATE_BUCKETS = ("chatwoot-host", "ci-runner", "clawrouter-access", "clawrouter-
 SITE_BUCKETS = {"cloudflare_r2_bucket.website": "arcforge-website"}
 EXCLUDE = 'cloudflare_r2_bucket.state["gateway-widgets"]'
 EXACT_BUCKETS = {"sure-state-bucket": "sure-host", "runner-canary-state-bucket": "runner-canary",
+                 "writer-restore-state-bucket": "writer-restore",
                  "clawrouter-staging-state-bucket": "clawrouter-staging"}
 PLAN = "order-setup.tfplan"
 RS = None
@@ -674,7 +675,7 @@ def saved_plan(dest, *, profile=""):
             print("Verified staging bucket location case refresh only (oc to OC), no writes", file=sys.stderr)
         elif plan.get("resource_drift"):
             raise Refused("the single-bucket plan contains another resource effect or drift")
-        if bucket in ("runner-canary", "clawrouter-staging") and not names:
+        if bucket in ("writer-restore", "runner-canary", "clawrouter-staging") and not names:
             # An empty change list alone cannot distinguish an existing bucket
             # from a reviewed revision that does not declare the target.
             address = f'cloudflare_r2_bucket.state["{bucket}"]'
@@ -748,6 +749,8 @@ def state_buckets(dest, name=None, *, profile="", delivery=None):
     custody()
     marker = JOB / "state-buckets.pending"
     path = JOB / "bootstrap.env"
+    if profile == "writer-restore-state-bucket" and os.path.lexists(marker):
+        raise Refused("reconcile the pending bootstrap job separately before writer restore setup")
     if os.path.lexists(marker) and not whole_marker(marker):
         # A run that was killed while it wrote the marker. The mint starts
         # only after the marker is whole and synced, so no token was asked for.
@@ -793,7 +796,11 @@ def state_buckets(dest, name=None, *, profile="", delivery=None):
             # mint-token stopped after it asked for the token and wrote no
             # file: the token can exist. The marker stays, so the next run
             # ends it. Nobody holds its value.
-            print("platform-order-setup: the 1 hour token may exist with no key file; the next run ends it", file=sys.stderr, flush=True)
+            if profile == "writer-restore-state-bucket":
+                print("platform-order-setup: token uncertain, stop and reconcile before removal",
+                      file=sys.stderr, flush=True)
+            else:
+                print("platform-order-setup: the 1 hour token may exist with no key file; the next run ends it", file=sys.stderr, flush=True)
         else:
             # mint-token stopped before it asked for a token, or deleted it.
             marker.unlink()
@@ -1350,12 +1357,12 @@ def main(argv):
         repo = json.load(stream)["repo"]
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if mode in ("runner-canary-state-bucket", "clawrouter-staging-state-bucket"):
+    if mode in ("writer-restore-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket"):
         sha = RS.resolve(tt.github, repo, token, commit, trains=False)
     else:
         sha = RS.resolve(tt.github, repo, token, commit)
     delivery = None
-    if mode in ("runner-canary-state-bucket", "clawrouter-staging-state-bucket") and os.environ.get("SUDO_USER") != "samuel":
+    if mode in ("writer-restore-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket") and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("the selected state bucket requires the attended Staff operator")
     if mode in EXACT_BUCKETS and os.environ.get("SUDO_USER") == "samuel":
         pickup = RS.load("sure_pickup", RS.LIBEXEC + "/platform-device-pickup")
