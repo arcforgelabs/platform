@@ -10,6 +10,7 @@ type Agent = Host & { agentId: string; upstreamAgentId: string }
 type Target = Agent & { scope: 'agent' }
 type Context = { version: 1; accountId: string }
 type Inventory = Context & {
+  pairedNodeIds?: readonly string[]
   inventoryRevision: string
   computer: Host
   agents: readonly Agent[]
@@ -71,7 +72,7 @@ function uniqueBy<T>(rows: readonly T[], key: (row: T) => string) {
   return index
 }
 
-function resolvedAgents(row: Inventory) {
+export function resolvedAgents(row: Inventory) {
   const { computerId, gatewayId, generation } = row.computer
   const agents: Agent[] = []
   const claims = row.agents.filter((agent) => sameHost(agent, row.computer))
@@ -90,8 +91,11 @@ function resolvedAgents(row: Inventory) {
   return agents
 }
 
-function visibleHosts(read: Read) {
-  const hosts = new Map<string, { grant: Access; agents: Agent[] }>()
+export function visibleHosts(read: Read) {
+  const hosts = new Map<
+    string,
+    { grant: Access; agents: Agent[]; nodes: string[] }
+  >()
   if (
     read.enabled !== true ||
     !id(read.accountId) ||
@@ -127,7 +131,13 @@ function visibleHosts(read: Read) {
       !grant.capabilities.includes('discover')
     )
       continue
-    hosts.set(grant.computerId, { grant, agents: resolvedAgents(row) })
+    hosts.set(grant.computerId, {
+      grant,
+      agents: resolvedAgents(row),
+      nodes: Array.from(
+        uniqueBy(row.pairedNodeIds ?? [], (n) => n).values()
+      ).filter(id),
+    })
   }
   return hosts
 }

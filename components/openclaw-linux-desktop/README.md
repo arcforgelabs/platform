@@ -31,9 +31,8 @@ Keep a previous release available for recovery.
    patch in the notes. Use an explicit source tag in the fork and include the
    reviewed patch with the release. Publish only after the pilot passes.
    Download the public asset and verify its SHA-256 against the CI receipt.
-4. Platform's **Connect a computer** dialog links to the release page. Deploy
-   that Platform change through the normal Platform route. The Windows
-   Companion and upstream downloads keep their existing links.
+4. [Approve the verified Ubuntu installer](../../docs/releasing.md#approve-desktop-downloads).
+   The Console follows that channel independently of the staff Chromium build.
 
 ## Install and update
 
