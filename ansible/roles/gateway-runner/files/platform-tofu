@@ -630,8 +630,6 @@ order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed comm
       [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["sure-host"] -out=order-setup.tfplan' ]] && return 0 ;;
     clawrouter-staging-state-bucket)
       [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["clawrouter-staging"] -out=order-setup.tfplan' ]] && return 0 ;;
-    writer-restore-state-bucket)
-      [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["writer-restore"] -out=order-setup.tfplan' ]] && return 0 ;;
     runner-canary-state-bucket)
       [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["runner-canary"] -out=order-setup.tfplan' ]] && return 0 ;;
     *) return 1 ;;

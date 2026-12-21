@@ -159,7 +159,6 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         digest = bool(argv and re.fullmatch(r"[0-9a-f]{40}", argv[-1]))
         direct_tools = {("sure-state-bucket",): "platform-order-setup",
                         ("clawrouter-staging-state-bucket",): "platform-order-setup",
-                        ("writer-restore-state-bucket",): "platform-order-setup",
                         ("runner-canary-state-bucket",): "platform-order-setup",
                         ("keys", "clawrouter-staging"): "platform-stack-setup",
                         ("revoke-staging", "clawrouter-staging"): "platform-stack-setup",
