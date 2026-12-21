@@ -30,6 +30,10 @@ export interface CheckoutEnv extends DataEnv {
   PORTAL_CONFIGURATION?: string
   // Single verified read-only pilot, <test|live>:<account>:<customer>.
   BILLING_SHADOW?: string
+  // Test-only rated usage after paired 0048/24 installation.
+  BILLING_RATED_USAGE?: string
+  // A separate, payment-method-only Stripe configuration in test mode.
+  BILLING_SANDBOX_PORTAL?: string
   // "automatic" (tofu/console stripe_tax): Stripe Tax decides GST from the
   // buyer's billing address, in place of the fixed GST_TAX_RATES.
   STRIPE_TAX?: string

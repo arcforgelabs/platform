@@ -50,7 +50,8 @@ export type LegacyReader = {
 export async function reconcile(
   db: ConsoleDb,
   pilot: Pilot,
-  reader: LegacyReader
+  reader: LegacyReader,
+  subscriptions?: Map<string, string>
 ) {
   const { accountId, customer, live } = pilot
   const { results } = await db
@@ -146,6 +147,7 @@ export async function reconcile(
       !Number.isSafeInteger(line.period.end * 1000)
     )
       return hold('coverage')
+    subscriptions?.set(subId, order.id)
     invoices.add(invoice.id)
     currency = invoice.currency
     paidMinor += invoice.amount_paid

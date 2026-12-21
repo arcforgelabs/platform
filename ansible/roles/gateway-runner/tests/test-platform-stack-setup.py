@@ -192,8 +192,8 @@ class Inputs(unittest.TestCase):
         script = (FILES / "platform-tofu").read_text()
         start = script.index("check_clawrouter_staging_plan() {")
         guard = script[start:script.index("\napply() {", start)] + "check_clawrouter_staging_plan"
-        def check(ok, rule=None):
-            result = subprocess.run(["bash", "-c", guard], input=json.dumps({"resource_changes": rows}),
+        def check(ok, rule=None, **extra):
+            result = subprocess.run(["bash", "-c", guard], input=json.dumps({"resource_changes": rows, **extra}),
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
             if rule:
@@ -239,6 +239,23 @@ class Inputs(unittest.TestCase):
             row["change"].pop("after_unknown", None)
             row["change"]["before"] = dict(row["change"]["after"])
         check(True)  # Closed hostname, six existing resources.
+        check(False, "complete", errored=True)
+        check(False, "deferred", deferred_changes=[{"reason": "private"}])
+        drift = [{"address": "cloudflare_queue.usage", "change": {
+            "actions": ["update"], "before": {"consumers": [], "producers": None},
+            "after": {"consumers": [{"script_name": "private"}], "producers": [], "private": 3}}},
+            {"address": "cloudflare_workers_script.stage", "change": {
+                "actions": ["update"], "before": {"bindings": []}, "after": {"bindings": ["private"]}}}]
+        check(False, "drift usage:consumers,other,producers worker:bindings", resource_drift=drift)
+        drift[0]["change"]["after"] = {
+            "consumers": [{"type": "worker", "script_name": m.STAGE, "dead_letter_queue": m.STAGE + "-failed"}],
+            "producers": [{"type": "worker", "script": m.STAGE}]}
+        check(False, "drift usage:consumers,producers,single-stage-consumer,single-stage-producer",
+              resource_drift=drift[:1])
+        drift[0]["address"] = "private"
+        drift[1]["change"]["actions"] = ["delete"]
+        check(False, "drift other:unexpected worker:unexpected", resource_drift=drift)
+        check(False, "deferred", deferred_changes=[{}], resource_drift=drift)
         bindings[0]["script_name"] = "untrusted-value"
         check(False, "durable-object")
         del bindings[0]["script_name"]

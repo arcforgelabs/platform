@@ -36,7 +36,7 @@ type Job = {
   target: Agent | null
   operationId: string | null
 }
-type Order = Job | { quote: Quote }
+type Order = Job | { quote: Quote; accepted: boolean }
 type Transaction = {
   get<T>(key: string): Promise<T | undefined>
   put<T>(key: string, value: T): Promise<void>
@@ -158,14 +158,53 @@ export function provisioning(enabled: boolean, services: Services) {
       )
     )
     if (!prior || binding(prior) !== binding(q)) throw new Error('conflict')
-    const accepted = await billing.accept(q.orderId, q.actorId, q.quoteRevision)
-    if (binding(accepted) !== binding(q)) throw new Error('conflict')
+    // Record the intent BEFORE Billing. A lost response can then recover
+    // by the same order ID. An intent alone can never authorise a build.
+    const key = JSON.stringify(['job', q.accountId, q.orderId])
     await transaction(async (tx) => {
-      const key = JSON.stringify(['job', q.accountId, q.orderId])
       const old = await tx.get<Order>(key)
       if (old && binding(old.quote) !== binding(q)) throw new Error('conflict')
-      if (!old) await tx.put(key, { quote: accepted })
+      if (!old) await tx.put(key, { quote: prior, accepted: false })
     })
+    const accepted = await billing.accept(q.orderId, q.actorId, q.quoteRevision)
+    if (binding(accepted) !== binding(prior)) throw new Error('conflict')
+    await transaction(async (tx) => {
+      const old = await tx.get<Order>(key)
+      if (!old || binding(old.quote) !== binding(prior))
+        throw new Error('conflict')
+      if (!('jobId' in old))
+        await tx.put(key, { quote: accepted, accepted: true })
+    })
+  }
+
+  // Status is a read. Never retry acceptance here. Billing must reconcile
+  // an unknown outcome before allowing another charge for the same draft.
+  async function status(
+    accountId: string,
+    actorId: string,
+    orderId: string,
+    revision: string
+  ) {
+    if (enabled !== true) throw new Error('unavailable')
+    const saved = await transaction((tx) =>
+      tx.get<Order>(JSON.stringify(['job', accountId, orderId]))
+    )
+    if (
+      !saved ||
+      saved.quote.accountId !== accountId ||
+      saved.quote.orderId !== orderId ||
+      saved.quote.actorId !== actorId
+    )
+      throw new Error('not_found')
+    const job = 'jobId' in saved ? saved : undefined
+    await check(saved.quote, job?.host ?? placement(saved.quote), job)
+    if (saved.quote.quoteRevision !== revision) throw new Error('conflict')
+    if ('jobId' in saved)
+      return { state: 'accepted' as const, job: progress(saved) }
+    return {
+      state: saved.accepted ? ('accepted' as const) : ('unknown' as const),
+      job: null,
+    }
   }
   // Internal order consumer. Every tick revalidates the accepted terms
   // and entitlement, including recovery after a lost notification.
@@ -274,5 +313,5 @@ export function provisioning(enabled: boolean, services: Services) {
       })
     )
   }
-  return { quote, accept, advance }
+  return { quote, accept, advance, status }
 }
