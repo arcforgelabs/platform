@@ -105,6 +105,8 @@ it('writes only during the write freeze', async () => {
   ).rejects.toBeInstanceOf(CopyRefused)
 })
 
+// This round trip scans every migrated table repeatedly in Miniflare and
+// PGlite. Keep a bounded integration timeout separate from the unit default.
 it('counts without writing, then copies, matches and moves the ids on', async () => {
   const dry = await copy(pools.admin, d1, { write: false, ...frozen })
   expect(dry.written).toBe(false)
@@ -170,7 +172,7 @@ it('counts without writing, then copies, matches and moves the ids on', async ()
   expect((await copy(pools.admin, d1, { write: true, ...frozen })).match).toBe(
     true
   )
-})
+}, 30000)
 
 it('refuses a D1 table that Postgres does not have', async () => {
   await d1.prepare('CREATE TABLE extra_rows (x TEXT)').run()
