@@ -2513,10 +2513,10 @@ function createChatwootReader(config, fetchImpl = fetch) {
     },
     async provisionedReference(ref) {
       const row = await request(conversationPath(ref));
-      const reference = object(
+      const reference2 = object(
         row.additional_attributes ?? {}
       ).arcforge_ticket_ref;
-      if (typeof reference !== "string" || !PLATFORM_TICKET.test(reference))
+      if (typeof reference2 !== "string" || !PLATFORM_TICKET.test(reference2))
         return;
       const contact = object(object(row.meta).sender);
       if (!positiveId(contact.id) || typeof contact.identifier !== "string")
@@ -2525,7 +2525,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
         inboxId: ref.inboxId,
         contactId: contact.id,
         identifier: contact.identifier,
-        reference
+        reference: reference2
       };
       verifyConversationRequest(input2);
       const verified = verifyProvisionedConversation(row, input2);
@@ -2534,7 +2534,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
           409,
           "Chatwoot conversation reference changed"
         );
-      return { ...verified, reference, identifier: contact.identifier };
+      return { ...verified, reference: reference2, identifier: contact.identifier };
     },
     async setPlatformStatus(link, state, beforeSend) {
       const current4 = await reader.conversation(link);
@@ -2738,18 +2738,18 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
   );
   if (!await crypto.subtle.verify("HMAC", key, supplied, signed))
     throw new ChatwootWebhookError(401, "invalid webhook signature");
-  let reference;
+  let reference2;
   try {
     const text6 = new TextDecoder("utf-8", {
       fatal: true,
       ignoreBOM: false
     }).decode(body8);
-    reference = syncHint(JSON.parse(text6), config);
+    reference2 = syncHint(JSON.parse(text6), config);
   } catch {
     throw new ChatwootWebhookError(400, "invalid webhook body");
   }
-  if (!reference) return null;
-  const result = { ...reference, receipt: signature };
+  if (!reference2) return null;
+  const result = { ...reference2, receipt: signature };
   const delivery = request.headers.get("X-Chatwoot-Delivery") ?? "";
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery))
     return result;
@@ -2935,15 +2935,15 @@ async function handleChatwootInbound(request, env, db, now = Date.now()) {
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   try {
-    const reference = await receiveChatwootWebhook(
+    const reference2 = await receiveChatwootWebhook(
       request,
       { secret, ...scope2 },
       Math.floor(now / 1e3)
     );
-    if (reference) {
+    if (reference2) {
       const queue = db();
       if (!queue) return json({ error: "webhook temporarily unavailable" }, 503);
-      await queueWebhook(queue, reference, now);
+      await queueWebhook(queue, reference2, now);
     }
     return new Response(null, { status: 204 });
   } catch (error) {
@@ -25602,9 +25602,9 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     console.error("Postgres.js : Unknown Auth:", type);
   }
   __name(UnknownAuth, "UnknownAuth");
-  function Bind(parameters, types2, statement = "", portal = "") {
+  function Bind(parameters, types2, statement2 = "", portal = "") {
     let prev, type;
-    bytes_default().B().str(portal + bytes_default.N).str(statement + bytes_default.N).i16(0).i16(parameters.length);
+    bytes_default().B().str(portal + bytes_default.N).str(statement2 + bytes_default.N).i16(0).i16(parameters.length);
     parameters.forEach((x, i) => {
       if (x === null)
         return bytes_default.i32(4294967295);
@@ -26731,9 +26731,9 @@ async function meterOrder(env, orderId, month, now = Date.now()) {
       owner2.account_id,
       now
     );
-    const amount2 = allowanceDue(env, c.mc, owner2.sku);
-    if (month && amount2)
-      await addAllowance(c.metronome, c.mc, ids2, month, amount2);
+    const amount3 = allowanceDue(env, c.mc, owner2.sku);
+    if (month && amount3)
+      await addAllowance(c.metronome, c.mc, ids2, month, amount3);
     return "made";
   } catch {
     if (month && owner2?.account_id && allowanceDue(env, c.mc, owner2.sku))
@@ -26746,7 +26746,7 @@ function allowanceDue(env, mc, sku) {
   return mc.ai_product_id && mc.allowance_product_id ? planAllowance(env, sku) : null;
 }
 __name(allowanceDue, "allowanceDue");
-async function addAllowance(metronome, mc, ids2, month, amount2) {
+async function addAllowance(metronome, mc, ids2, month, amount3) {
   const start2 = hour(month.start);
   const end = hour(month.end);
   if (end <= start2) reject(502, "The paid month has no period");
@@ -26764,7 +26764,7 @@ async function addAllowance(metronome, mc, ids2, month, amount2) {
           credit_type_id: mc.credit_type_id,
           schedule_items: [
             {
-              amount: amount2,
+              amount: amount3,
               starting_at: start2.toISOString(),
               ending_before: end.toISOString()
             }
@@ -30152,262 +30152,6 @@ CREATE POLICY account_rows ON member_grants TO console_app
 GRANT SELECT, INSERT ON member_grants TO console_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON member_grants TO console_system;
 `
-  },
-  {
-    version: 21,
-    d1: ["0045"],
-    sql: `
-CREATE TABLE gateway_hosts (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
- inventory_revision TEXT NOT NULL, observed_at BIGINT NOT NULL,
- PRIMARY KEY (account_id, computer_id, gateway_id, generation),
- UNIQUE (account_id, gateway_id, generation)
-);
-CREATE TABLE gateway_agents (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
- agent_id TEXT NOT NULL, upstream_agent_id TEXT NOT NULL,
- PRIMARY KEY (account_id, agent_id),
- UNIQUE (account_id, gateway_id, generation, upstream_agent_id),
- FOREIGN KEY (account_id,computer_id,gateway_id,generation)
- REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
-);
-CREATE TABLE gateway_machines (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
- machine_id TEXT NOT NULL, node_id TEXT,
- PRIMARY KEY (account_id,computer_id,gateway_id,generation,machine_id),
- UNIQUE (account_id,computer_id,gateway_id,generation,node_id),
- FOREIGN KEY (account_id,computer_id,gateway_id,generation)
- REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
-);
-CREATE UNIQUE INDEX gateway_one_desktop ON gateway_machines
- (account_id,computer_id,gateway_id,generation) WHERE node_id IS NULL;
--- Server only. Keys encoded by provisioning.ts bind the request or order
--- within the account. Store the full record, including provider operation ID.
-CREATE TABLE gateway_operations (
- account_id TEXT NOT NULL, operation_key TEXT NOT NULL, payload TEXT NOT NULL,
- PRIMARY KEY (account_id,operation_key)
-);
-ALTER TABLE gateway_hosts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_hosts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_hosts TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_hosts TO console_system;
-ALTER TABLE gateway_agents ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_agents FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_agents TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_agents TO console_system;
-ALTER TABLE gateway_machines ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_machines FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_machines TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_machines TO console_system;
-ALTER TABLE gateway_operations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_operations FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_operations TO console_system;
-`
-  },
-  {
-    version: 22,
-    d1: ["0046"],
-    sql: `
-CREATE TABLE signal_streams (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation BIGINT NOT NULL CHECK (generation > 0),
-  resource TEXT NOT NULL,
-  source TEXT NOT NULL,
-  sequence BIGINT NOT NULL,
-  observed_ms BIGINT NOT NULL,
-  expires_ms BIGINT NOT NULL,
-  revision TEXT NOT NULL,
-  state TEXT NOT NULL,
-  occurrence TEXT UNIQUE,
-  opened_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, gateway_id, generation, resource, source)
-);
-CREATE TABLE signal_receipts (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  occurrence TEXT NOT NULL,
-  recipient TEXT NOT NULL,
-  read_ms BIGINT NOT NULL,
-  dismissed_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, occurrence, recipient)
-);
-ALTER TABLE signal_streams ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signal_streams FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON signal_streams TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON signal_streams TO console_system;
-ALTER TABLE signal_receipts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signal_receipts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON signal_receipts TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON signal_receipts TO console_system;
-`
-  },
-  {
-    version: 23,
-    d1: ["0047"],
-    sql: `
-CREATE TABLE customize_operations (
-  account_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  operation_id TEXT NOT NULL,
-  computer_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  agent_id TEXT NOT NULL,
-  upstream_agent_id TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  stage TEXT NOT NULL CHECK (stage IN ('queued','claimed','dispatched','applied','cancelled','superseded')),
-  receipt TEXT,
-  PRIMARY KEY (account_id, actor_id, operation_id),
-  CHECK ((stage = 'applied') = (receipt IS NOT NULL))
-);
-CREATE UNIQUE INDEX customize_pending_target ON customize_operations
-  (account_id, computer_id, gateway_id, generation, agent_id)
-  WHERE stage IN ('queued','claimed','dispatched');
-
-CREATE TABLE customize_versions (
-  account_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  computer_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  agent_id TEXT NOT NULL,
-  upstream_agent_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('template','workshop')),
-  document_id TEXT NOT NULL,
-  version INTEGER NOT NULL CHECK (version > 0),
-  profile_revision TEXT NOT NULL,
-  digest TEXT NOT NULL,
-  content TEXT NOT NULL,
-  created_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, version),
-  UNIQUE (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, profile_revision, digest)
-);
-ALTER TABLE customize_operations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE customize_operations FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON customize_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON customize_operations TO console_system;
-ALTER TABLE customize_versions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE customize_versions FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON customize_versions TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT ON customize_versions TO console_system;
-`
-  },
-  {
-    version: 24,
-    d1: ["0048"],
-    sql: `
--- Access registers this definition with the matched PG 24 policy.
--- A revision fences an entire serializable billing operation per account.
-CREATE TABLE billing_heads (
-  account_id TEXT PRIMARY KEY NOT NULL,
-  revision TEXT NOT NULL
-);
-CREATE TABLE billing_records (
-  account_id TEXT NOT NULL REFERENCES billing_heads(account_id),
-  record_key TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  PRIMARY KEY(account_id, record_key),
-  UNIQUE(record_key)
-);
--- A provider event is global in a mode, even across organisations.
--- Only rated amounts, never raw prompts or card details.
-CREATE TABLE billing_usage (
-  account_id TEXT NOT NULL,
-  event_id TEXT PRIMARY KEY NOT NULL,
-  service_day TEXT NOT NULL,
-  service TEXT NOT NULL CHECK(service IN ('tokens','backups')),
-  amount_minor BIGINT NOT NULL,
-  units BIGINT NOT NULL,
-  pending INTEGER NOT NULL CHECK(pending IN (0,1))
-);
-CREATE INDEX billing_service_day ON billing_usage(account_id,service_day);
--- Applied under console_owner after the common 0048 definition.
--- Billing service only. A console account session alone has no financial authority.
-ALTER TABLE billing_heads ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_heads FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_heads TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_heads TO console_system;
-ALTER TABLE billing_records ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_records FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_records TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_records TO console_system;
-ALTER TABLE billing_usage ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_usage FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_usage TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_usage TO console_system;
-`
-  },
-  {
-    version: 25,
-    d1: ["0049"],
-    sql: `
--- Register with PG 25 after earlier slots.
-ALTER TABLE support_tickets ADD COLUMN creation_key TEXT;
-ALTER TABLE support_tickets ADD COLUMN creation_digest TEXT;
-CREATE UNIQUE INDEX support_ticket_create_retry ON support_tickets (account_id, opened_by, creation_key);
-ALTER TABLE support_messages ADD COLUMN notice_published_at BIGINT;
-ALTER TABLE support_messages ADD COLUMN request_id TEXT;
-CREATE UNIQUE INDEX support_messages_retry ON support_messages (ticket_id, author_uid, request_id);
-CREATE TABLE notice_preferences (
-  account_id TEXT NOT NULL,
-  recipient_id TEXT NOT NULL,
-  category TEXT NOT NULL CHECK (category IN ('agent.ready','backup.failed','billing','support.reply','incident')),
-  channel TEXT NOT NULL CHECK (channel IN ('email','inbox')),
-  enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
-  revision TEXT NOT NULL,
-  PRIMARY KEY (account_id,recipient_id,category,channel)
-);
-CREATE TABLE notice_delivery (
-  account_id TEXT NOT NULL,
-  delivery_key TEXT NOT NULL,
-  category TEXT NOT NULL,
-  revision TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('queued','sending','sent','dead','suppressed','uncertain')),
-  entry_json TEXT NOT NULL,
-  updated_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id,delivery_key)
-);
-CREATE INDEX notice_delivery_queue ON notice_delivery (state,updated_at,delivery_key);
--- The route binds the verified recipient. PG independently enforces the account.
-ALTER TABLE notice_preferences ENABLE ROW LEVEL SECURITY;
-ALTER TABLE notice_preferences FORCE ROW LEVEL SECURITY;
-CREATE POLICY account_rows ON notice_preferences TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account());
-GRANT SELECT, INSERT, UPDATE ON notice_preferences TO console_app;
-CREATE POLICY system_all ON notice_preferences TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON notice_preferences TO console_system;
-ALTER TABLE notice_delivery ENABLE ROW LEVEL SECURITY;
-ALTER TABLE notice_delivery FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON notice_delivery TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON notice_delivery TO console_system;
-`
-  },
-  {
-    version: 26,
-    d1: ["0050"],
-    sql: `
-CREATE INDEX backup_requests_member_activity ON backup_requests (account_id, box_id, requested_at DESC, id DESC);
-
--- Additional restrictions on the member reader only. Existing account
--- and system queries retain their policies during shadow comparison.
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['backup_requests','agent_appearance','ticket_agent_access','box_wanted_state','box_removals','box_resizes','box_archives'] LOOP
-    EXECUTE format(
-      'CREATE POLICY member_visibility ON %I AS RESTRICTIVE FOR SELECT TO console_app USING (current_setting(''app.member_scope'',true) IS DISTINCT FROM ''on'' OR box_id = ANY (app_boxes()))', t);
-  END LOOP;
-END $$;
-CREATE POLICY member_visibility ON support_tickets AS RESTRICTIVE FOR SELECT TO console_app
-  USING (current_setting('app.member_scope',true) IS DISTINCT FROM 'on' OR
-    ((box_id IS NULL OR box_id = ANY (app_boxes()))
-      AND (origin_box IS NULL OR origin_box = ANY (app_boxes()))));
-`
   }
 ];
 
@@ -32855,7 +32599,7 @@ function singlePrice(invoice, price) {
   return line;
 }
 __name(singlePrice, "singlePrice");
-async function reconcile(db, pilot, reader) {
+async function reconcile(db, pilot, reader, subscriptions) {
   const { accountId, customer, live } = pilot;
   const { results } = await db.prepare(
     "SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? ORDER BY id LIMIT 21"
@@ -32886,6 +32630,7 @@ async function reconcile(db, pilot, reader) {
     const details = line?.parent?.subscription_item_details;
     if (!line || !details || details.proration || details.subscription !== subId || details.subscription_item !== item.id || line.period.start >= line.period.end || !Number.isSafeInteger(line.period.start * 1e3) || !Number.isSafeInteger(line.period.end * 1e3))
       return hold("coverage");
+    subscriptions?.set(subId, order.id);
     invoices.add(invoice.id);
     currency = invoice.currency;
     paidMinor += invoice.amount_paid;
@@ -32911,6 +32656,160 @@ async function reconcile(db, pilot, reader) {
   };
 }
 __name(reconcile, "reconcile");
+
+// worker/billing/profile.ts
+function profileReader(stripe, env) {
+  const configuration = env.BILLING_SANDBOX_PORTAL;
+  const origin = env.CHECKOUT_ORIGIN;
+  async function allowed2(pilot) {
+    if (pilot.live || !configuration || !/^bpc_[A-Za-z0-9]{1,64}$/.test(configuration) || !origin || !origin.startsWith("https://") || new URL(origin).origin !== origin)
+      return false;
+    const config = await stripe.billingPortal.configurations.retrieve(configuration);
+    const f = config.features;
+    return config.id === configuration && config.active === true && config.livemode === false && f.payment_method_update.enabled === true && f.subscription_cancel.enabled === false && (f.subscription_pause === void 0 || f.subscription_pause.enabled === false) && f.subscription_update.enabled === false && f.invoice_history.enabled === false && f.customer_update.enabled === false;
+  }
+  __name(allowed2, "allowed");
+  return {
+    async profile(pilot) {
+      const customer = await stripe.customers.retrieve(pilot.customer, {
+        expand: ["invoice_settings.default_payment_method"]
+      });
+      if (customer.deleted || customer.id !== pilot.customer || customer.livemode !== pilot.live)
+        throw new Error("unavailable");
+      const method = customer.invoice_settings.default_payment_method;
+      let card = null;
+      if (method && typeof method !== "string" && method.type === "card" && method.card) {
+        if (idOf(method.customer) !== customer.id || method.livemode !== pilot.live || !/^\d{4}$/.test(method.card.last4))
+          throw new Error("conflict");
+        card = { brand: method.card.brand, last4: method.card.last4 };
+      }
+      return {
+        card,
+        email: customer.email,
+        name: customer.name ?? null,
+        country: customer.address?.country ?? null,
+        canUpdate: await allowed2(pilot).catch(() => false)
+      };
+    },
+    async openMethod(pilot) {
+      if (!await allowed2(pilot)) throw new Error("denied");
+      const portal = await stripe.billingPortal.sessions.create({
+        customer: pilot.customer,
+        configuration,
+        return_url: origin + "/billing",
+        flow_data: {
+          type: "payment_method_update",
+          after_completion: {
+            type: "redirect",
+            redirect: { return_url: origin + "/billing" }
+          }
+        }
+      });
+      const url = new URL(portal.url);
+      if (portal.livemode !== false || portal.customer !== pilot.customer || idOf(portal.configuration) !== configuration || url.origin !== "https://billing.stripe.com" || url.username || url.password)
+        throw new Error("conflict");
+      return url.href;
+    }
+  };
+}
+__name(profileReader, "profileReader");
+
+// worker/claw-day.ts
+var TWO_YEARS_MS = 2 * 365.25 * 24 * 3600 * 1e3;
+async function creditLeftCents(db, accountId, now) {
+  const bought = await db.prepare(
+    "SELECT COALESCE(SUM(commit_cents), 0) AS c FROM credit_topups WHERE account_id = ? AND commit_id IS NOT NULL AND paid_at > ?"
+  ).bind(accountId, now - TWO_YEARS_MS + 24 * 3600 * 1e3).first("c");
+  const used = await db.prepare(
+    "SELECT COALESCE(SUM(cents), 0) AS c FROM credit_usage WHERE account_id = ?"
+  ).bind(accountId).first("c");
+  return (bought ?? 0) - (used ?? 0);
+}
+__name(creditLeftCents, "creditLeftCents");
+
+// worker/billing/statement.ts
+var reference = /^in_[a-zA-Z0-9_]{1,100}$/;
+async function statement(db, pilot, reader, url, action3) {
+  const missing = /* @__PURE__ */ __name(() => json({ error: "not found" }, 404), "missing");
+  const after = url.searchParams.get("after") ?? void 0;
+  if (after !== void 0 && !reference.test(after)) return missing();
+  const subscriptions = /* @__PURE__ */ new Map();
+  const inventory = await reconcile(db, pilot, reader, subscriptions);
+  if (inventory.state !== "observed") return json({ state: "review" });
+  function owned(invoice) {
+    const parent = invoice.parent?.subscription_details;
+    const subscription = idOf(parent?.subscription);
+    return invoice.id && reference.test(invoice.id) && invoice.livemode === pilot.live && idOf(invoice.customer) === pilot.customer && subscription && subscriptions.has(subscription) && parent?.metadata?.order_id === subscriptions.get(subscription) && ["paid", "open", "void", "uncollectible"].includes(
+      invoice.status ?? ""
+    ) && /^[a-z]{3}$/.test(invoice.currency) && Number.isSafeInteger(invoice.total) && Number.isSafeInteger(invoice.amount_paid) && Number.isSafeInteger(invoice.created * 1e3);
+  }
+  __name(owned, "owned");
+  const lookup = /* @__PURE__ */ __name(async (id2) => {
+    if (!reference.test(id2)) return null;
+    const item = await reader.invoice(id2).catch((error) => {
+      if (error instanceof Error && "code" in error && error.code === "resource_missing")
+        return null;
+      throw error;
+    });
+    if (!item) return null;
+    return item.id === id2 && owned(item) ? item : null;
+  }, "lookup");
+  if (action3) {
+    const item = await lookup(action3);
+    if (!item?.hosted_invoice_url || !["paid", "open"].includes(item.status ?? ""))
+      return missing();
+    const target = new URL(item.hosted_invoice_url);
+    if (target.origin !== "https://invoice.stripe.com" || target.username || target.password)
+      return missing();
+    return new Response(null, {
+      status: 303,
+      headers: {
+        location: target.href,
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer"
+      }
+    });
+  }
+  if (after && !await lookup(after)) return missing();
+  const visible = [];
+  let cursor = after;
+  let complete = false;
+  for (let i = 0; i < 5 && visible.length <= 12; i++) {
+    const page = await reader.invoices(pilot.customer, cursor);
+    visible.push(...page.data.filter(owned));
+    if (!page.has_more) {
+      complete = true;
+      break;
+    }
+    const last = page.data.at(-1);
+    if (!last?.id || last.id === cursor || last.livemode !== pilot.live || idOf(last.customer) !== pilot.customer)
+      break;
+    cursor = last.id;
+  }
+  const credit = await creditLeftCents(db, pilot.accountId, Date.now());
+  if (!Number.isSafeInteger(credit)) return json({ state: "review" });
+  const profile = await reader.profile(pilot).catch(() => null);
+  return json({
+    ...inventory,
+    profile,
+    prepaidAudMinor: credit,
+    invoices: visible.slice(0, 12).map((item) => ({
+      id: item.id,
+      reference: item.number,
+      status: item.status,
+      issuedAt: (item.status_transitions?.finalized_at ?? item.created) * 1e3,
+      currency: item.currency.toUpperCase(),
+      totalMinor: item.total,
+      paidMinor: item.amount_paid,
+      hosted: Boolean(
+        item.hosted_invoice_url && ["paid", "open"].includes(item.status ?? "")
+      )
+    })),
+    nextCursor: visible.length > 12 ? visible[11].id : null,
+    historyIncomplete: !complete && visible.length <= 12
+  });
+}
+__name(statement, "statement");
 
 // worker/routes/billing.ts
 var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
@@ -33005,6 +32904,9 @@ function legacyReader(env, live) {
     timeout: 1e4
   });
   return {
+    ...profileReader(stripe, env),
+    invoices: /* @__PURE__ */ __name((customer, after) => stripe.invoices.list({ customer, starting_after: after, limit: 50 }), "invoices"),
+    invoice: /* @__PURE__ */ __name((id2) => stripe.invoices.retrieve(id2), "invoice"),
     session: /* @__PURE__ */ __name((id2) => stripe.checkout.sessions.retrieve(id2), "session"),
     subscription: /* @__PURE__ */ __name((id2) => stripe.subscriptions.retrieve(id2, { expand: ["latest_invoice"] }), "subscription")
   };
@@ -33012,22 +32914,57 @@ function legacyReader(env, live) {
 __name(legacyReader, "legacyReader");
 function shadowRoute(reader = legacyReader) {
   return async (request, ctx) => {
-    const match = /^\/api\/accounts\/([^/]+)\/billing\/reconciliation$/.exec(
+    const match = /^\/api\/accounts\/([^/]+)\/billing\/(portal|reconciliation|statement(?:\/(in_[a-zA-Z0-9_]+))?)$/.exec(
       ctx.url.pathname
     );
     if (!match) return null;
+    const portal = match[2] === "portal";
+    if (portal && (!ctx.checkout?.BILLING_SANDBOX_PORTAL || !pilotFor(match[1], ctx.checkout.BILLING_SHADOW)))
+      return null;
     if (!ctx.dir || !ACCOUNT_ID5.test(match[1]))
       throw new HttpError(404, "not found");
     await authorize(ctx.dir, ctx.identity, match[1], "billing.manage");
     const env = ctx.checkout;
     const pilot = pilotFor(match[1], env?.BILLING_SHADOW);
     if (!env || !pilot) throw new HttpError(404, "not found");
-    if (request.method !== "GET")
+    if (request.method !== (portal ? "POST" : "GET"))
       return json({ error: "method not allowed" }, 405);
     const unavailable2 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
     try {
       const source = reader(env, pilot.live);
       if (!ctx.data || !source) return unavailable2();
+      if (portal) {
+        if (pilot.live || !("openMethod" in source)) return unavailable2();
+        const text6 = await request.text();
+        const body8 = text6.trim() ? JSON.parse(text6) : {};
+        if (ctx.url.search || !body8 || typeof body8 !== "object" || Array.isArray(body8) || Object.keys(body8).length)
+          return json({ error: "No selectors allowed" }, 400);
+        const inventory = await reconcile(
+          await ctx.data.forAccount(pilot.accountId),
+          pilot,
+          source
+        );
+        if (inventory.state !== "observed") return unavailable2();
+        await authorize(
+          ctx.dir,
+          ctx.identity,
+          pilot.accountId,
+          "billing.manage"
+        );
+        const url = await source.openMethod(pilot);
+        await audit(ctx, pilot.accountId, "billing.portal", pilot.accountId);
+        return json({ url });
+      }
+      if (match[2] !== "reconciliation") {
+        if (!("invoices" in source)) return unavailable2();
+        return await statement(
+          await ctx.data.forAccount(pilot.accountId),
+          pilot,
+          source,
+          ctx.url,
+          match[3]
+        );
+      }
       return json(
         await reconcile(
           await ctx.data.forAccount(pilot.accountId),
@@ -34847,8 +34784,8 @@ function checked(id2) {
   return id2;
 }
 __name(checked, "checked");
-async function changed(statement) {
-  if ((await statement.run()).meta.changes !== 1) throw new Error("refused");
+async function changed(statement2) {
+  if ((await statement2.run()).meta.changes !== 1) throw new Error("refused");
 }
 __name(changed, "changed");
 function diagnostics(db, auth, clock = Date.now) {
@@ -36083,6 +36020,61 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   );
 }, "handleResizes");
 
+// worker/billing/usage.ts
+var aggregate = `SELECT service_day,
+SUM(CASE WHEN service='tokens' THEN amount_minor END) AS tokens,
+SUM(CASE WHEN service='backups' THEN amount_minor END) AS backups,
+SUM(CASE WHEN service='tokens' THEN units END) AS token_units,
+SUM(CASE WHEN service='backups' THEN units END) AS backup_units,
+MAX(pending) AS pending FROM billing_usage
+WHERE account_id=? AND service_day BETWEEN ? AND ?
+GROUP BY service_day ORDER BY service_day DESC LIMIT 366`;
+function amount2(v) {
+  if (v !== null && !Number.isSafeInteger(v)) throw new Error("invalid");
+  return v;
+}
+__name(amount2, "amount");
+async function usagePage(accountId, now, range2, computers, db) {
+  const days = /* @__PURE__ */ new Map();
+  for (const day of computers.days)
+    days.set(day.date, {
+      date: day.date,
+      computersMinor: day.computerCents,
+      pending: day.pending,
+      tokensMinor: null,
+      backupsMinor: null,
+      tokenUnits: null,
+      backupUnits: null
+    });
+  const start2 = range2 === "all" ? "0001-01-01" : new Date(now - (Number(range2) - 1) * 864e5).toISOString().slice(0, 10);
+  if (db) {
+    const rows2 = await db.prepare(aggregate).bind(accountId, start2, computers.through).all();
+    for (const row of rows2.results) {
+      const prior = days.get(row.service_day);
+      days.set(row.service_day, {
+        date: row.service_day,
+        computersMinor: prior?.computersMinor ?? null,
+        tokensMinor: amount2(row.tokens),
+        backupsMinor: amount2(row.backups),
+        tokenUnits: amount2(row.token_units),
+        backupUnits: amount2(row.backup_units),
+        pending: Boolean(prior?.pending || row.pending)
+      });
+    }
+  }
+  const visible = Array.from(days.values()).sort((a, b2) => a.date.localeCompare(b2.date)).slice(-365);
+  return {
+    version: 1,
+    accountId,
+    currency: computers.currency,
+    timeZone: "UTC",
+    through: now,
+    nextCursor: computers.more || days.size > 365 ? visible[0].date : null,
+    days: visible
+  };
+}
+__name(usagePage, "usagePage");
+
 // worker/routes/spend.ts
 async function computerDays(db, account2, range2, now) {
   const end = new Date(now).toISOString().slice(0, 10);
@@ -36132,28 +36124,13 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
       return json({ error: "Invalid cursor" }, 400);
     now = cursor - 1;
   }
-  const page = await computerDays(
-    await ctx.data.forAccount(m[1]),
-    m[1],
-    range2,
-    now
-  );
+  const account2 = await ctx.data.forAccount(m[1]);
+  const page = await computerDays(account2, m[1], range2, now);
   if (!usage) return json(page);
-  return json({
-    version: 1,
-    accountId: m[1],
-    currency: page.currency,
-    timeZone: "UTC",
-    through: now,
-    nextCursor: page.more ? page.days[0].date : null,
-    days: page.days.map(({ date, computerCents, pending }) => ({
-      date,
-      computersMinor: computerCents,
-      tokensMinor: null,
-      backupsMinor: null,
-      pending
-    }))
-  });
+  const rated = ctx.checkout?.BILLING_RATED_USAGE === "enabled" && pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false;
+  return json(
+    await usagePage(m[1], now, range2, page, rated ? account2 : void 0)
+  );
 }, "handleSpend");
 
 // worker/routes/staff-accounts.ts

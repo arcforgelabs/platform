@@ -1,5 +1,6 @@
 import { authorize, HttpError } from '../authz'
 import { pilotFor } from '../billing/reconcile'
+import { usagePage } from '../billing/usage'
 import type { ConsoleDb } from '../db'
 import { json, type Route } from './context'
 
@@ -84,26 +85,13 @@ export const handleSpend: Route = async (request, ctx) => {
       return json({ error: 'Invalid cursor' }, 400)
     now = cursor - 1
   }
-  const page = await computerDays(
-    await ctx.data.forAccount(m[1]),
-    m[1],
-    range,
-    now
-  )
+  const account = await ctx.data.forAccount(m[1])
+  const page = await computerDays(account, m[1], range, now)
   if (!usage) return json(page)
-  return json({
-    version: 1,
-    accountId: m[1],
-    currency: page.currency,
-    timeZone: 'UTC',
-    through: now,
-    nextCursor: page.more ? page.days[0].date : null,
-    days: page.days.map(({ date, computerCents, pending }) => ({
-      date,
-      computersMinor: computerCents,
-      tokensMinor: null,
-      backupsMinor: null,
-      pending,
-    })),
-  })
+  const rated =
+    ctx.checkout?.BILLING_RATED_USAGE === 'enabled' &&
+    pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false
+  return json(
+    await usagePage(m[1], now, range, page, rated ? account : undefined)
+  )
 }
