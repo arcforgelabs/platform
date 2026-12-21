@@ -267,6 +267,11 @@ it('serializes competing quotes and merges measured costs behind the account bou
       eventId: 't2',
       serviceDay: '2026-12-01',
     })
+    if (raw.alterTestSchema) {
+      const other = await data.forAccount('c00002')
+      const rows = await other.prepare('SELECT amount_minor FROM billing_usage').all()
+      expect(rows.results).toEqual([])
+    }
     const usage = await usagePage(
       accountId,
       Date.UTC(2026, 11, 1),
@@ -277,7 +282,7 @@ it('serializes competing quotes and merges measured costs behind the account bou
         more: false,
         days: [{ date: serviceDay, computerCents: 400, pending: false }],
       },
-      db
+      await data.forAccount(accountId)
     )
     expect(usage.days).toMatchObject([
       {

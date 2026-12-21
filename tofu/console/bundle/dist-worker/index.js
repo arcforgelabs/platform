@@ -35961,22 +35961,12 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
       return json({ error: "Invalid cursor" }, 400);
     now = cursor - 1;
   }
-  const page = await computerDays(
-    await ctx.data.forAccount(m[1]),
-    m[1],
-    range2,
-    now
-  );
+  const account2 = await ctx.data.forAccount(m[1]);
+  const page = await computerDays(account2, m[1], range2, now);
   if (!usage) return json(page);
   const rated = ctx.checkout?.BILLING_RATED_USAGE === "enabled" && pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false;
   return json(
-    await usagePage(
-      m[1],
-      now,
-      range2,
-      page,
-      rated ? ctx.data.system() : void 0
-    )
+    await usagePage(m[1], now, range2, page, rated ? account2 : void 0)
   );
 }, "handleSpend");
 

@@ -85,12 +85,8 @@ export const handleSpend: Route = async (request, ctx) => {
       return json({ error: 'Invalid cursor' }, 400)
     now = cursor - 1
   }
-  const page = await computerDays(
-    await ctx.data.forAccount(m[1]),
-    m[1],
-    range,
-    now
-  )
+  const account = await ctx.data.forAccount(m[1])
+  const page = await computerDays(account, m[1], range, now)
   if (!usage) return json(page)
   const rated =
     ctx.checkout?.BILLING_RATED_USAGE === 'enabled' &&
@@ -101,7 +97,7 @@ export const handleSpend: Route = async (request, ctx) => {
       now,
       range,
       page,
-      rated ? ctx.data.system() : undefined
+      rated ? account : undefined
     )
   )
 }
