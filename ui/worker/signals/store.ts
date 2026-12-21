@@ -168,6 +168,8 @@ export async function inbox(db: ConsoleDb, grant: Audience, now: number) {
     at: r.opened_ms,
     read: r.read_ms !== null,
     computerId: grant.computerId,
+    gatewayId: grant.gatewayId,
+    generation: grant.generation,
     agentId:
       r.resource === 'gateway' ? null : (JSON.parse(r.resource)[0] as string),
   }))

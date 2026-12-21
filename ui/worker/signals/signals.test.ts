@@ -3,11 +3,14 @@ import { it, expect } from 'vitest'
 import { editHealth } from '../connector/health-decision'
 import { pgDatabase } from '../db'
 import { testPools } from '../pg/test-pool'
+import type { RouteContext } from '../routes/context'
 import { checkWrite, type WriteFence } from './admission'
 import { correlate } from './alloy'
 import { inboxAudience } from './audience'
 import { handleInbox } from './inbox-api'
+import { notificationsRoute } from './route'
 import { availability, investigate, shadowScheduler } from './service'
+import { compareShadow } from './shadow'
 import {
   recordSignal,
   inbox,
@@ -185,6 +188,60 @@ it('keeps one gateway incident and scopes its receipts to the recipient and occu
       }),
     }
     const base = 'https://console.example/api/accounts/c00001/notifications'
+    const identity = {
+      uid: grant.recipient,
+      email: 'user@example.test',
+      name: 'User',
+      orgs: [accountId],
+    }
+    let member = true
+    const dir = {
+      membershipsOf: async () => (member ? [{ id: accountId }] : []),
+      members: async () => [{ ...identity, role: 'owner' }],
+      boxUsers: async () => [{ uid: identity.uid, level: 'administer' }],
+      memberGroupPaths: async () => new Set(),
+    }
+    const route = notificationsRoute({
+      enabled: true,
+      db,
+      load: async (accountId, actorId) => ({
+        accountId,
+        actorId,
+        grantRevision: 'g1',
+        expiresAt: grant.expiresAt,
+        assignment: { mode: 'all', defaultLevel: 'admin' },
+        computers: [
+          {
+            ...target,
+            accountId,
+            verifiedLevels: ['admin'],
+            runtime: ['discover'],
+            policy: ['discover'],
+          },
+        ],
+      }),
+      inventory: async () => [
+        {
+          version: 1,
+          accountId,
+          computer: target,
+          inventoryRevision: 'i1',
+          agents: [],
+        },
+      ],
+    })
+    const get = async () =>
+      route(new Request(base), {
+        identity,
+        dir,
+        url: new URL(base),
+      } as unknown as RouteContext)
+    expect(await (await get())?.json()).toMatchObject({
+      count: 1,
+      items: [{ gatewayId: 'g', generation: 2, occurrence: first.occurrence }],
+    })
+    member = false
+    expect((await get())?.status).toBe(404)
     let requests = 0
     const revoked = await handleInbox(new Request(base), {
       ...ctx,
@@ -334,4 +391,14 @@ it('joins Inbox access to unique inventory in the granted generation', async () 
   expect((await read()).grants[0].agents).toMatchObject([{ agentId: 'agent' }])
   row.computer = { ...target, generation: 1 }
   expect((await read()).grants).toEqual([])
+})
+
+it('compares shadow recovery without treating gaps as success', () => {
+  const row = { host: inventory, reference: 'offline' as const }
+  expect(compareShadow([row], [], now).unknown).toBe(1)
+  expect(compareShadow([row, row], [], now).ambiguous).toBe(2)
+  expect(
+    compareShadow([row], [series('up', '1'), series('probe_success', '1')], now)
+      .falseRecovery
+  ).toBe(1)
 })
