@@ -7,6 +7,7 @@ import {
   readPreference,
   savePreference,
 } from '../account/notice-store'
+import { supportNotices } from '../account/support-notices'
 import { d1Data } from '../db'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
@@ -48,7 +49,11 @@ beforeAll(async () => {
     'CHECKOUT_DB',
     'tickets-d1'
   )) as unknown as D1Database
-  for (const file of ['0003_account_audit.sql', '0020_support_tickets.sql']) {
+  for (const file of [
+    '0003_account_audit.sql',
+    '0020_support_tickets.sql',
+    '0031_chatwoot_ticket_links.sql',
+  ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /--.*$/gm,
       ''
@@ -186,15 +191,16 @@ it('checks account and staff grants before looking up external support claims', 
 describe('support tickets, customer side', () => {
   it('saves one preference revision and claims one public reply across consumers', async () => {
     const system = d1Data(db).system()
-    const pref = await readPreference(system, {
+    const scoped = await d1Data(db).forAccount(ACC)
+    const pref = await readPreference(scoped, {
       accountId: ACC,
       recipientId: USER,
       channel: 'email',
       category: 'support.reply',
     })
-    const first = await savePreference(system, { ...pref, enabled: true })
+    const first = await savePreference(scoped, { ...pref, enabled: true })
     expect(first).toBeTruthy()
-    expect(await savePreference(system, pref)).toBeNull()
+    expect(await savePreference(scoped, pref)).toBeNull()
     const calls: string[] = []
     const q = notifications({
       enabled: true,
@@ -226,6 +232,52 @@ describe('support tickets, customer side', () => {
       await savePreference(system, { ...first!, enabled: false })
     ).toBeTruthy()
     expect(await q.enqueue({ ...d, eventId: 'later' })).toBeNull()
+  })
+  it('delivers a public staff reply once and rechecks the box when sending', async () => {
+    const system = d1Data(db).system()
+    const pref = await readPreference(system, {
+      accountId: ACC,
+      recipientId: USER2,
+      channel: 'inbox',
+      category: 'support.reply',
+    })
+    await savePreference(system, { ...pref, enabled: true })
+    const calls: unknown[] = []
+    const lane = supportNotices({
+      enabled: true,
+      since: Date.now() - 1000,
+      directory: dir,
+      db: system,
+      account: ACC,
+      destination: async () => null,
+      send: async (n) => {
+        calls.push(n)
+        return 'sent'
+      },
+    })
+    const made = await call(USER2, 'POST', base, { body: 'Help' })
+    const path = '/api/staff/tickets/' + made.data.ticket.id
+    const post = async (body: string) =>
+      expect(
+        (await call(STAFF, 'POST', path + '/messages', { body })).status
+      ).toBeLessThan(300)
+    await post('Private details excluded')
+    await Promise.all([lane.publish(), lane.publish()])
+    await Promise.all([lane.drain(), lane.drain()])
+    expect(calls).toHaveLength(1)
+    expect(JSON.stringify(calls)).not.toContain('Private details')
+    await post(
+      'Helper asks to check channel connections on cw42km for 15 minutes to find missed replies. No messages or SSH access. Chat #111'
+    )
+    await lane.publish()
+    expect(await lane.drain()).toBe(0)
+    await post('Another reply')
+    await lane.publish()
+    expect(
+      (await call(STAFF, 'PUT', path, { box: 'bqrs01' })).status
+    ).toBeLessThan(300)
+    expect(await lane.drain()).toBe(1)
+    expect(calls).toHaveLength(1)
   })
   it('creates one request on concurrent sends and checks the original payload on retry', async () => {
     const data = {

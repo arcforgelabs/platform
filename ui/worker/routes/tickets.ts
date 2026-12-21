@@ -41,6 +41,7 @@ import {
   creationReceipt,
   customerReply,
   acceptsReplyKeys,
+  acceptsCreationKeys,
   getTicket,
   listTickets,
   readBody,
@@ -302,7 +303,7 @@ async function customerRoute(
 
   if (!ticketId) {
     if (request.method === 'GET') {
-      const creationKeys = await acceptsReplyKeys(db)
+      const creationKeys = await acceptsCreationKeys(db)
       const cursor = ctx.url.searchParams.get('cursor')
       let after: Ticket | undefined
       if (cursor !== null) {
@@ -366,7 +367,7 @@ async function customerRoute(
         !/^[a-zA-Z0-9_-]{16,80}$/.test(v.requestId)
       )
         throw new HttpError(400, 'Invalid request ID')
-      if (!(await acceptsReplyKeys(db)))
+      if (!(await acceptsCreationKeys(db)))
         return json({ error: 'Retry later' }, 503)
       attempt = await creationReceipt(
         db,

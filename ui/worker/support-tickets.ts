@@ -479,6 +479,23 @@ export async function ticketMessageSession(
 
 // Old installations still serve the existing ticket contract until 0049.
 const keyProbe = 'SELECT request_id FROM support_messages LIMIT 0'
+const creationProbe =
+  'SELECT creation_key, creation_digest FROM support_tickets LIMIT 0'
+export async function acceptsCreationKeys(db: ConsoleDb) {
+  try {
+    await db.prepare(creationProbe).all()
+    return true
+  } catch (e) {
+    if (
+      e instanceof Error &&
+      /no such column: creation_(?:key|digest)|column "creation_(?:key|digest)" does not exist/i.test(
+        e.message
+      )
+    )
+      return false
+    throw e
+  }
+}
 export async function acceptsReplyKeys(db: ConsoleDb) {
   try {
     await db.prepare(keyProbe).all()

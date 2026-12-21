@@ -38,7 +38,7 @@ export function noticeStore(db: ConsoleDb, account: string): Store {
               .run()
           : await db
               .prepare(insertDelivery)
-              .bind(...params)
+              .bind(...params, next.delivery.category)
               .run()
         if (result.meta.changes === 1) return next
       }
@@ -104,7 +104,7 @@ const replaceDelivery =
   'UPDATE notice_delivery SET revision = ?, state = ?, entry_json = ?, updated_at = ? WHERE account_id = ? AND delivery_key = ? AND revision = ?'
 
 const insertDelivery =
-  'INSERT INTO notice_delivery (revision,state,entry_json,updated_at,account_id,delivery_key) VALUES (?,?,?,?,?,?) ON CONFLICT (account_id,delivery_key) DO NOTHING'
+  'INSERT INTO notice_delivery (revision,state,entry_json,updated_at,account_id,delivery_key,category) VALUES (?,?,?,?,?,?,?) ON CONFLICT (account_id,delivery_key) DO NOTHING'
 
 const selectPreference =
   'SELECT enabled,revision FROM notice_preferences WHERE account_id = ? AND recipient_id = ? AND category = ? AND channel = ?'

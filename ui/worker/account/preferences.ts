@@ -29,7 +29,7 @@ export function preferences(enabled: boolean): Route {
       'account.read'
     )
     const recipientId = ctx.identity.uid
-    const db = ctx.data.system()
+    const db = await ctx.data.forAccount(accountId)
     const supported = categories.filter(
       (c) => c !== 'billing' || allowed(role, 'billing.manage')
     )

@@ -2,6 +2,7 @@
 ALTER TABLE support_tickets ADD COLUMN creation_key TEXT;
 ALTER TABLE support_tickets ADD COLUMN creation_digest TEXT;
 CREATE UNIQUE INDEX support_ticket_create_retry ON support_tickets (account_id, opened_by, creation_key);
+ALTER TABLE support_messages ADD COLUMN notice_published_at BIGINT;
 ALTER TABLE support_messages ADD COLUMN request_id TEXT;
 CREATE UNIQUE INDEX support_messages_retry ON support_messages (ticket_id, author_uid, request_id);
 CREATE TABLE notice_preferences (
@@ -16,6 +17,7 @@ CREATE TABLE notice_preferences (
 CREATE TABLE notice_delivery (
   account_id TEXT NOT NULL,
   delivery_key TEXT NOT NULL,
+  category TEXT NOT NULL,
   revision TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('queued','sending','sent','dead','suppressed','uncertain')),
   entry_json TEXT NOT NULL,
