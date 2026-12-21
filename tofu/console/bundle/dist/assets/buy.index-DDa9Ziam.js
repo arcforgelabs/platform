@@ -1,0 +1,1 @@
+import{n as e}from"./checkout-CoZl_P5Y.js";var t=e;export{t as component};
