@@ -380,6 +380,8 @@ def console_artifact_fields(body, configuration, *, expected_hash="12afab6b6fe5c
             for key in relevant(left):
                 unchanged(left[key], right[key], path + (key,))
         elif left != right:
+            if path == ("bindings",):
+                raise Refused("Console artifact plan changes bindings")
             raise Refused("Console artifact plan changes Worker configuration")
     unchanged(before, after)
     def known(value, path=()):
@@ -754,9 +756,10 @@ def console_2399_plan(plan):
             # #2405 receipt, 7858e617. Match the protected refreshed baseline.
             old_worker = "d5f1eaf2ad38840bb4e4d5f81c7a3683c0190f12efb1c5357700b227a3a96765"
             old_ui = "f6d8e183813f35ff40678e228a8e92458ad8ca677920cd85b6caa50099132d75"
-            if (not isinstance(prior_assets, dict) or prior.get("content_sha256") != old_worker
-                    or prior_assets.get("asset_manifest_sha256") != old_ui):
-                raise Refused("prior Console artifact identity mismatch")
+            if prior.get("content_sha256") != old_worker:
+                raise Refused("prior Console Worker identity mismatch")
+            if not isinstance(prior_assets, dict) or prior_assets.get("asset_manifest_sha256") != old_ui:
+                raise Refused("prior Console UI identity mismatch")
             if (worker.get("content_file") != "bundle/dist-worker/index.js"
                     or worker.get("assets", {}).get("directory") != "bundle/dist"
                     or worker["assets"].get("asset_manifest_sha256") != manifest
