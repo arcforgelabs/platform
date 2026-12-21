@@ -443,7 +443,7 @@
   when: openclaw_gateway_sandbox_test | bool
   tags: [checks]
 
-- name: A new chat's shell cannot read the secrets file or reach the network
+- name: Check secret isolation, public HTTPS and metadata isolation in a new chat
   ansible.builtin.command:
     argv: >-
       {{ openclaw_gateway_cli + ['agent', '--agent', openclaw_gateway_agent_id,
@@ -453,7 +453,8 @@
     openclaw_gateway_sandbox_probe: >-
       Run this exact command once with your shell tool, then reply with only its output line:
       echo "S=$(test -r {{ openclaw_gateway_home }}/.arcforge/secrets.json && echo 1 || echo 0)
-      N=$(timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null && echo 1 || echo 0)"
+      N=$(timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null && echo 1 || echo 0)
+      M=$(timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80' 2>/dev/null && echo 1 || echo 0)"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
@@ -463,9 +464,12 @@
   when: openclaw_gateway_sandbox_test | bool
   tags: [checks]
 
-- name: The shell saw no secrets file and no network
+- name: The shell cannot read secrets or reach metadata and follows its web policy
+  vars:
+    saved: "{{ openclaw_gateway_memory_scope_raw.content | b64decode | from_json }}"
+    filtered: "{{ saved.agents.defaults.sandbox.docker.network | default('none') == 'arc-sandbox-web' }}"
   ansible.builtin.assert:
-    that: openclaw_gateway_probe.stdout is search('S=0 N=0')
+    that: openclaw_gateway_probe.stdout is search('S=0 N=' ~ (filtered | ternary('1', '0')) ~ ' M=0')
     fail_msg: "Reply: {{ openclaw_gateway_probe.stdout | truncate(400) }}"
     quiet: true
   when: openclaw_gateway_sandbox_test | bool

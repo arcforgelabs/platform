@@ -2,6 +2,7 @@
 # Arc is the existing-box pilot for the isolated browser (Platform #2283).
 # Once a browser config is present, it belongs to the box administrator.
 openclaw_gateway_seed_existing_sandbox_browser: true
+openclaw_gateway_seed_existing_sandbox_tools: true
 
 # Use the deployed SSH policy's protected sign-in. Without it, close the host gate.
 openclaw_gateway_support_ssh_email: >-

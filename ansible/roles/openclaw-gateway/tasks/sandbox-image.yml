@@ -1,0 +1,19 @@
+---
+- name: Look for the sandbox image
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ shell_image }}"]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  register: openclaw_gateway_sandbox_found
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Build the non-root sandbox with the managed toolchain
+  ansible.builtin.command:
+    argv: [docker, build, -t, "{{ shell_image }}", "-"]
+    stdin: "{{ lookup('ansible.builtin.file', 'sandbox-stock.Dockerfile' if shell_image == 'openclaw-sandbox:bookworm-slim' else 'sandbox.Dockerfile') }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  when: openclaw_gateway_sandbox_found.rc != 0
+  changed_when: true

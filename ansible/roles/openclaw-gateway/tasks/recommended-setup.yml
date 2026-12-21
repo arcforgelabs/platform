@@ -78,6 +78,21 @@
     openclaw_gateway_box_settings: >-
       {%- set now = openclaw_gateway_config_raw.content | b64decode | from_json -%}
       {%- set rec = openclaw_gateway_recommended_setup -%}
+      {# Preserve the old baseline outside the pilot, including on repeat runs. #}
+      {%- set docker = now.agents.defaults.sandbox.docker | default({}) -%}
+      {%- set pilot = openclaw_gateway_seed_existing_sandbox_tools | default(false) | bool -%}
+      {%- if not openclaw_gateway_first_setup and not pilot -%}
+      {%- if docker.image | default('openclaw-sandbox:bookworm-slim') == 'openclaw-sandbox:bookworm-slim' -%}
+      {%- set rec = rec | combine({'agents': {'defaults': {'sandbox': {'docker': {'image': 'openclaw-sandbox:bookworm-slim'}}}}}, recursive=true) -%}
+      {%- endif -%}
+      {%- if not openclaw_gateway_limited_access -%}
+      {%- set rec = rec | combine({'agents': {'defaults': {'sandbox': {'docker': {'network': 'none'}}}}}, recursive=true) -%}
+      {%- endif -%}
+      {%- set rec = rec | combine({'tools': rec.tools | dict2items | rejectattr('key', 'equalto', 'profile') | items2dict}) -%}
+      {%- set rec = rec | combine({'plugins': {'entries': {'skill-workshop': {'config': {'autonomous': {'mode': 'off'}}}}}}, recursive=true) -%}
+      {%- elif pilot and docker.network | default('') == 'none' and docker.image | default('') == 'openclaw-sandbox:bookworm-slim' and now.agents.defaults.sandbox.backend | default('docker') == 'docker' -%}
+      {%- set now = now | combine({'agents': {'defaults': {'sandbox': {'docker': {'network': 'arc-sandbox-web'}}}}}, recursive=true) -%}
+      {%- endif -%}
       {%- set moved = (((now.plugins | default({}, true)).entries | default({}, true))['skill-workshop'] | default({}, true)).config | default({}, true) -%}
       {%- if moved.autonomous is defined and (rec.skills | default({})).workshop is defined -%}
       {%- set skills = rec.skills | dict2items | rejectattr('key', 'equalto', 'workshop') | items2dict -%}
@@ -306,6 +321,16 @@
 
 # Upstream: a config write can restart the Gateway, so the whole change is
 # one write with the Gateway stopped.
+- name: Prepare the selected shell image even on config-only runs
+  ansible.builtin.import_tasks: sandbox-image.yml
+  vars:
+    shell_image: "{{ openclaw_gateway_config_want.agents.defaults.sandbox.docker.image }}"
+  when: shell_image in [openclaw_gateway_sandbox_image, 'openclaw-sandbox:bookworm-slim']
+
+- name: Prepare filtered shell networking before publishing its settings
+  ansible.builtin.import_tasks: sandbox-web.yml
+  when: openclaw_gateway_config_want.agents.defaults.sandbox.docker.network | default('') == 'arc-sandbox-web'
+
 - name: Prepare the isolated browser image before publishing its settings
   ansible.builtin.import_tasks: sandbox-browser.yml
   vars:

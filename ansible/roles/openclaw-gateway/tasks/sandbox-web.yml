@@ -1,0 +1,98 @@
+---
+- name: Install the sandbox packet filter
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Validate the web policy before installation
+  ansible.builtin.copy:
+    src: sandbox-web.nft
+    dest: /etc/arc-sandbox-web.nft
+    mode: '0644'
+    validate: /usr/sbin/nft --check --file %s
+
+- name: Prepare the Docker service override directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    mode: '0755'
+
+- name: Require the sandbox filter before Docker restores containers at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker.service.d/arc-sandbox-web.conf
+    mode: '0644'
+    content: |
+      [Unit]
+      After=nftables.service
+      [Service]
+      ExecStartPre=/usr/sbin/nft -f /etc/arc-sandbox-web.nft
+  register: arc_web_unit
+
+- name: Reload the Docker startup rule without restarting Docker
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: arc_web_unit.changed
+
+- name: Load only the sandbox table before creating the network
+  ansible.builtin.command:
+    argv: [/usr/sbin/nft, -f, /etc/arc-sandbox-web.nft]
+  changed_when: false
+
+- name: Locate the dedicated network
+  ansible.builtin.command:
+    argv: [docker, network, ls, --filter, 'name=^arc-sandbox-web$', --quiet]
+  register: arc_web_net
+  changed_when: false
+
+- name: Create the filtered bridge without peer traffic
+  ansible.builtin.command:
+    argv:
+      - docker
+      - network
+      - create
+      - --opt
+      - com.docker.network.bridge.name=arc-sbx-web
+      - --opt
+      - com.docker.network.bridge.enable_icc=false
+      - arc-sandbox-web
+  when: not arc_web_net.stdout
+  changed_when: true
+
+- name: Read the actual bridge settings
+  ansible.builtin.command:
+    argv: [docker, network, inspect, arc-sandbox-web]
+  register: arc_web_inspect
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Refuse an unexpected bridge
+  vars:
+    net: "{{ arc_web_inspect.stdout | from_json | first }}"
+  ansible.builtin.assert:
+    that:
+      - net.Driver == 'bridge'
+      - net.Options['com.docker.network.bridge.name'] == 'arc-sbx-web'
+      - net.Options['com.docker.network.bridge.enable_icc'] == 'false'
+      - not net.EnableIPv6
+  when: not ansible_check_mode
+
+- name: Verify web access and the tools as the isolated user before saving
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --read-only
+      - --tmpfs=/tmp
+      - --cap-drop=ALL
+      - --network=arc-sandbox-web
+      - "{{ openclaw_gateway_config_want.agents.defaults.sandbox.docker.image }}"
+      - bash
+      - -ec
+      - |
+        test "$(id -u)" != 0
+        python3 -c 'import pandas,openpyxl,PIL,websockets'
+        for tool in npm node git jq sqlite3 pdftotext tesseract libreoffice; do command -v "$tool"; done
+        curl --fail --silent --show-error --max-time 20 https://pypi.org/simple/requests/ -o /dev/null
+        curl --fail --silent --show-error --max-time 20 https://registry.npmjs.org/-/ping -o /dev/null
+  changed_when: false

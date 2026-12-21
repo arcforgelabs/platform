@@ -1,0 +1,21 @@
+# Own only this table. Replace it atomically on each load.
+table inet arc_sandbox {}
+delete table inet arc_sandbox
+table inet arc_sandbox {
+  chain input {
+    type filter hook input priority -20; policy accept;
+    iifname "arc-sbx-web" drop
+  }
+  chain forward {
+    type filter hook forward priority -20; policy accept;
+    iifname "arc-sbx-web" jump web
+  }
+  chain web {
+    meta nfproto != ipv4 drop
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } drop
+    ct status dnat drop
+    oifname { "tailscale0", "docker0", "lo" } drop
+    tcp dport { 80, 443 } accept
+    drop
+  }
+}
