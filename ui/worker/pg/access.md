@@ -47,14 +47,15 @@ D1 0044 and Postgres 20 implement the append-only member grant history.
 recipient before using the account-scoped preference policy. The delivery
 ledger requires a system connection.
 
-The Gateways, Signals, Customize and Billing stores have forced RLS and no direct app grants. Use
+The Gateways, Signals and Customize stores have forced RLS and no direct app grants. Use
 [operations.ts](operations.ts) only from trusted services. Gateway jobs run
 in a serializable transaction. Propagate conflicts and reconcile uncertain
 outcomes before retrying. Customize binds the upstream ID alongside the
 stable agent ID. Its caller must verify the payload, live actor, inventory,
 health, grant and evidence before each transition. Signals owns receipt
 filtering by recipient and target before paging. Billing verifies financial
-authority before accessing records. Event keys are unique across accounts.
+authority before accessing records. Billing records and heads are private.
+Only usage aggregation columns have account-scoped read privileges. Event keys are unique across accounts.
 
 | D1   | Postgres | Owner           | Intended change                                |
 | ---- | -------- | --------------- | ---------------------------------------------- |

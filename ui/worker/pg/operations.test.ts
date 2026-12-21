@@ -45,6 +45,26 @@ it('isolates the private operation stores and rolls back a mixed-account reserva
     await expect(event.bind('c00002', 'one-event', '{}').run()).rejects.toThrow(
       /unique/
     )
+    await system
+      .prepare(
+        `INSERT INTO billing_usage VALUES
+    ('c00001','e1','2026-12-01','tokens',10,1,0),
+    ('c00002','e2','2026-12-01','tokens',20,1,0)`
+      )
+      .run()
+    expect(
+      (
+        await app
+          .prepare('SELECT SUM(amount_minor) AS amount FROM billing_usage')
+          .all()
+      ).results
+    ).toEqual([{ amount: 10 }])
+    await expect(
+      app.prepare('SELECT event_id FROM billing_usage').all()
+    ).rejects.toThrow(/permission denied/)
+    await expect(
+      app.prepare('UPDATE billing_usage SET amount_minor=0').run()
+    ).rejects.toThrow(/permission denied/)
     const preference =
       "INSERT INTO notice_preferences VALUES (?,?, 'billing','email',1,'r1')"
     await system.prepare(preference).bind('c00002', actorId).run()
