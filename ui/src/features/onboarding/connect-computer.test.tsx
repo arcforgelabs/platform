@@ -101,6 +101,16 @@ describe('Connect a computer', () => {
           .element(s.getByRole('link', { name, exact: true }))
           .toHaveAttribute('href', href)
         expect(prompt).toContain(href)
+        const guide = href.replace('/download', '/guide')
+        await expect
+          .element(
+            s.getByRole('link', {
+              name: name + ' guide and checksums',
+              exact: true,
+            })
+          )
+          .toHaveAttribute('href', guide)
+        expect(prompt).toContain(guide)
       }
       expect(prompt).toContain('Arc Chromium Desktop')
       expect(prompt).toContain('/chromium/guide')

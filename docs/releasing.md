@@ -150,7 +150,7 @@ asset digest. Approve each platform separately.
 
 The newest published complete release approved for that platform wins.
 Prereleases are eligible because desktop pilots use them. The two installers
-approved before this convention are recognized by digest. An unrelated
+approved before this convention are recognized by tag and digest. An unrelated
 release, a draft or replacement bytes without matching approval cannot win.
 For rollback remove the affected approval line or withdraw the affected
 installer. Keep an older approved release available. Allow five minutes

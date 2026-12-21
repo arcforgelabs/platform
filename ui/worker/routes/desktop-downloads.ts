@@ -21,6 +21,10 @@ const desktopTag = /^desktop-v(\d{4}\.\d{1,2}\.\d{1,2}-arcforge\.\d+)$/
 const macTag = /^v(\d{4}\.\d{1,2}\.\d{1,2})$/
 
 // The two installers approved before the release-note convention.
+const previousVersion = {
+  windows: '2026.12.16-arcforge.2',
+  ubuntu: '2026.12.4-arcforge.5',
+}
 const previous = {
   windows:
     'sha256:8315f5bdee28c267a331b2c97d605f11601644ea5109a1013fea4ff143006c76',
@@ -54,7 +58,8 @@ export function selectDesktop(
       if (!digest || !/^sha256:[a-f0-9]{64}$/.test(digest)) continue
       const approval = `<!-- arcforge-approved ${platform} ${digest} -->`
       if (
-        digest !== previous[platform] &&
+        (version !== previousVersion[platform] ||
+          digest !== previous[platform]) &&
         !release.body?.split(/\r?\n/).includes(approval)
       )
         continue

@@ -33063,6 +33063,10 @@ var fork = "arcforgelabs/openclaw";
 var upstream = "openclaw/openclaw";
 var desktopTag = /^desktop-v(\d{4}\.\d{1,2}\.\d{1,2}-arcforge\.\d+)$/;
 var macTag = /^v(\d{4}\.\d{1,2}\.\d{1,2})$/;
+var previousVersion = {
+  windows: "2026.12.16-arcforge.2",
+  ubuntu: "2026.12.4-arcforge.5"
+};
 var previous = {
   windows: "sha256:8315f5bdee28c267a331b2c97d605f11601644ea5109a1013fea4ff143006c76",
   ubuntu: "sha256:06a8cd0efca04d7541bc8bf57d0998b49ddbd3f0c63731d4d04ee40338414ce7"
@@ -33081,7 +33085,7 @@ function selectDesktop(releases, platform) {
       const digest2 = release.assets.find((a) => a.name === file)?.digest;
       if (!digest2 || !/^sha256:[a-f0-9]{64}$/.test(digest2)) continue;
       const approval = `<!-- arcforge-approved ${platform} ${digest2} -->`;
-      if (digest2 !== previous[platform] && !release.body?.split(/\r?\n/).includes(approval))
+      if ((version !== previousVersion[platform] || digest2 !== previous[platform]) && !release.body?.split(/\r?\n/).includes(approval))
         continue;
     }
     const track = windows ? "windows" : "linux-native";

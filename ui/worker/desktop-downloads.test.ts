@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleApi, type Env } from './index'
 import type { AccountsDirectory } from './keycloak'
+import { selectDesktop } from './routes/desktop-downloads'
 
 const digest = 'sha256:' + 'a'.repeat(64)
 function release(version: string, platform: 'windows' | 'ubuntu' | 'mac') {
@@ -52,6 +53,17 @@ const get = (path: string, staff = false) =>
   )
 describe('approved desktop downloads', () => {
   afterEach(() => vi.unstubAllGlobals())
+  it('keeps historical approval on the original tag', () => {
+    const original = release('2026.12.16-arcforge.2', 'windows')
+    for (const item of [original, structuredClone(win)]) {
+      item.body = ''
+      item.assets[0].digest =
+        'sha256:8315f5bdee28c267a331b2c97d605f11601644ea5109a1013fea4ff143006c76'
+      expect(selectDesktop([item], 'windows')?.tag).toBe(
+        item === original ? original.tag_name : undefined
+      )
+    }
+  })
   it('resolves each platform independently and only from complete approved assets', async () => {
     const other = release('2026.12.20-arcforge.1', 'windows')
     const api = vi.fn(async (url: string) =>

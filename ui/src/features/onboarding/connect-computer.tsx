@@ -333,6 +333,14 @@ export function BoxDevices({ box }: { box: Box }) {
                 </a>
                 <a
                   className='underline underline-offset-2'
+                  href={desktop.mac.installGuide}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  macOS guide and checksums
+                </a>
+                <a
+                  className='underline underline-offset-2'
                   href={DOWNLOADS.linux.href}
                   target='_blank'
                   rel='noreferrer'
