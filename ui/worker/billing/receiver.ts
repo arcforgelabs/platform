@@ -3,13 +3,7 @@ import type { stripeSandbox } from './provider'
 type Adapter = ReturnType<typeof stripeSandbox>
 type Verified = NonNullable<Awaited<ReturnType<Adapter['verified']>>>
 
-// Dedicated test route only. ensureJob must atomically ensure one durable
-// Gateways reservation per (accountId, orderId), including after a lost ACK.
-export async function receiveSandbox(
-  request: Request,
-  billing: Pick<Adapter, 'receive' | 'verified'>,
-  ensureJob: (payment: Verified) => Promise<void>
-): Promise<Response> {
+export async function signedBody(request: Request) {
   const reply = (status: number) =>
     new Response(null, { status, headers: { 'cache-control': 'no-store' } })
   if (request.method !== 'POST') return reply(405)
@@ -35,6 +29,21 @@ export async function receiveSandbox(
   } catch {
     return reply(400)
   }
+  return { payload, signature }
+}
+
+// Dedicated test route only. ensureJob must atomically ensure one durable
+// Gateways reservation per (accountId, orderId), including after a lost ACK.
+export async function receiveSandbox(
+  request: Request,
+  billing: Pick<Adapter, 'receive' | 'verified'>,
+  ensureJob: (payment: Verified) => Promise<void>
+): Promise<Response> {
+  const reply = (status: number) =>
+    new Response(null, { status, headers: { 'cache-control': 'no-store' } })
+  const body = await signedBody(request)
+  if (body instanceof Response) return body
+  const { payload, signature } = body
   let first
   try {
     first = await billing.receive(payload, signature)
