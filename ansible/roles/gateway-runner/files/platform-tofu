@@ -2505,11 +2505,17 @@ if any(v["actions"] != ["no-op"] for k, v in outputs.items() if k != "alloy_env"
     sys.exit("unexpected output change")
 env = outputs.get("alloy_env", {})
 before = env.get("before")
-if (env.get("actions") != ["update"] or not isinstance(before, dict)
-        or host in before or env.get("after") != before
-        or env.get("after_unknown") != {host: True}
-        or env.get("before_sensitive") is not True or env.get("after_sensitive") is not True):
-    sys.exit("expected only one new sensitive rehearsal entry")
+if env.get("actions") != ["update"] or not isinstance(before, dict) or host in before:
+    sys.exit("expected an existing output with no rehearsal entry")
+if env.get("before_sensitive") is not True or env.get("after_sensitive") is not True:
+    sys.exit("expected a sensitive output before and after")
+if env.get("after_unknown") != {host: True}:
+    sys.exit("only the new rehearsal entry may be unknown")
+after = env.get("after")
+if not isinstance(after, dict) or before.keys() != after.keys():
+    sys.exit("the existing credential host set would change")
+if after != before:
+    sys.exit("an existing credential value would change")
 print("Verified one new Alloy push token for the rehearsal. No other changes.")
 PY
 }
@@ -2788,6 +2794,23 @@ apply() {
     archive_plan_gate approve "$archive" "$sha" "$nonce" || exit $?
     printf '%s\n' "Platform accepted approval and will check the backup again."
     return
+  fi
+  if [ "$check" = check_rehearsal_token_plan ]; then
+    # A targeted plan still recomputes the shared output. Keep its previous
+    # hosts in this plan only. The new host must come from enabled inventory.
+    # No values leave the pipe. The saved-plan check compares every old value.
+    tofu output -json alloy_env | python3 -I /dev/fd/3 >"$tmp/hosts.tfvars.json" 3<<'PY' || die "cannot preserve existing credential hosts"
+import json
+import re
+import sys
+
+hosts = json.load(sys.stdin)
+if (not isinstance(hosts, dict) or not hosts or "prod-gw-b2ka0z-01" in hosts
+        or any(not re.fullmatch("[a-z0-9][a-z0-9-]{0,62}", key) for key in hosts)):
+    sys.exit("expected existing hosts without the rehearsal")
+json.dump({"alloy_hosts": sorted(hosts)}, sys.stdout)
+PY
+    target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
   tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   if [ "$name" = clawrouter-staging ]; then
