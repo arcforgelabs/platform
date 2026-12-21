@@ -1,0 +1,31 @@
+[Unit]
+Description=Check Console backup and temporary restore through the inspection socket
+
+[Service]
+Type=oneshot
+User=arcforge-console-shadow
+Group=arcforge-console-shadow
+StateDirectory=arcforge-console-shadow
+StateDirectoryMode=0750
+UMask=0027
+ExecStart=/usr/bin/python3 -IB /opt/arcforge-console-shadow/current/check.py
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/etc/arcforge -/etc/alloy
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
