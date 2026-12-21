@@ -1,6 +1,7 @@
 import Stripe from 'stripe'
 import {
   createTopUp,
+  faceValueSku,
   creditEvent,
   metronomeClient,
   type CreditsEnv,
@@ -12,7 +13,7 @@ import { signedBody } from './receiver'
 // an opaque API token. Require access to this sandbox-only card before writes.
 const card = 'cdf72c4a-ffd1-436c-8450-280717703301'
 const aud = '876f700e-bb2a-48d4-85e6-aa30f23fa150'
-const sku = 'credits-50'
+const sku = faceValueSku
 type Bindings = {
   storage: DataEnv
   origin: string
@@ -85,10 +86,10 @@ export function creditSandbox(b: Bindings) {
       CREDIT_PACKS: JSON.stringify([
         {
           sku,
-          label: 'A$50',
+          label: 'A$50 credits plus applicable tax',
           price_id: b.priceId,
           price_cents: 5000,
-          commit_cents: 4545,
+          commit_cents: 5000,
         },
       ]),
     }
@@ -100,7 +101,7 @@ export function creditSandbox(b: Bindings) {
     async start() {
       const { env, metronome, stripe, db } = await checked()
       const price = await stripe.prices.retrieve(b.priceId)
-      if (price.tax_behavior !== 'inclusive' || price.livemode !== false)
+      if (price.tax_behavior !== 'exclusive' || price.livemode !== false)
         unavailable()
       const found = await metronome(
         'GET',
