@@ -1,0 +1,17 @@
+import { useMe, type Me } from '@/lib/api'
+
+// Optional server projections. The release owner should advertise each
+// only after its route and verified producer are available. They control
+// display only. The Worker always checks authority independently.
+type Features = {
+  preferences?: boolean
+  activity?: { agents: { id: string; name: string }[] }
+  plan?: string
+}
+export function useAccountFeatures(account?: string) {
+  const query = useMe()
+  if (!account || query.error || !query.data?.uid) return
+  const me = query.data as Me & { accountFeatures?: Record<string, Features> }
+  if (!me.accounts?.some((a) => a.id === account)) return
+  return me.accountFeatures?.[account]
+}

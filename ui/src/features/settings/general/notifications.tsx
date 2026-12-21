@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, getJson, sendJson } from '@/lib/api'
 import { Switch } from '@/components/ui/switch'
 import { Part, Row } from '../components/account'
+import { useAccountFeatures } from '../components/account-features'
 
 const labels = {
   'agent.ready': 'Agent ready',
@@ -28,11 +29,13 @@ export function NotificationSettings({
   recipient: string
   name: string
 }) {
+  const enabled = useAccountFeatures(account)?.preferences === true
   const client = useQueryClient()
   const path = '/api/accounts/' + account + '/preferences'
   const queryKey = ['notice-preferences', path, recipient]
   const q = useQuery({
     queryKey,
+    enabled,
     queryFn: () => getJson<{ preferences: Preference[] }>(path),
     retry: false,
     gcTime: 0,
@@ -47,6 +50,7 @@ export function NotificationSettings({
       sendJson('PUT', path, { category, channel, enabled, preferenceRevision }),
     onSettled: () => client.invalidateQueries({ queryKey }),
   })
+  if (!enabled) return null
   if (q.error instanceof ApiError && [403, 404].includes(q.error.status))
     return null
   if (q.error)

@@ -21,8 +21,10 @@ import {
 import { Input } from '@/components/ui/input'
 import { NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
+import { useAccountFeatures } from '../settings/components/account-features'
 import { Invite, InviteActions } from './invite'
 import { ManageAccess } from './manage-access'
+import { SessionActivity } from './session-activity'
 
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 const route = getRouteApi('/_authenticated/team')
@@ -33,6 +35,7 @@ export function Team() {
   const navigate = route.useNavigate()
   const query = useTeam(account)
   const team = query.error ? undefined : query.data
+  const activity = useAccountFeatures(team?.account?.id)?.activity
   return (
     <Page
       title='Members'
@@ -69,7 +72,21 @@ export function Team() {
         <p role='alert'>This organisation is unavailable.</p>
       ) : (
         <QueryView query={query} what='The team list'>
-          {(data) => <People key={data.account?.id} team={data} />}
+          {(data) => (
+            <>
+              <People key={data.account?.id} team={data} />
+              {data.account && data.me && activity && (
+                <SessionActivity
+                  account={data.account.id}
+                  viewer={data.me}
+                  agents={activity.agents}
+                  members={data.members.flatMap((m) =>
+                    m.uid && !m.invited ? [{ id: m.uid, name: m.name }] : []
+                  )}
+                />
+              )}
+            </>
+          )}
         </QueryView>
       )}
     </Page>
