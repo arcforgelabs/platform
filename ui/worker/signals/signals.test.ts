@@ -1,0 +1,209 @@
+import { readFileSync } from 'node:fs'
+import { it, expect } from 'vitest'
+import { pgDatabase } from '../db'
+import { testPools } from '../pg/test-pool'
+import { checkWrite, type WriteFence } from './admission'
+import { correlate } from './alloy'
+import { handleInbox } from './inbox-api'
+import { recordSignal, inbox, receipt, expireSignals } from './store'
+
+const now = Date.now()
+const target = {
+  scope: 'gateway',
+  computerId: 'b00001',
+  gatewayId: 'g',
+  generation: 2,
+} as const
+const accountId = 'c00001'
+const grant = {
+  ...target,
+  accountId,
+  recipient: 'first',
+  expiresAt: now + 60000,
+}
+const inventory = {
+  accountId,
+  target,
+  validFrom: now - 180000,
+  verifiedUntil: now + 60000,
+  configurationAt: now - 1000,
+  reports: [now - 10000, now - 1000],
+}
+const series = (name: string, value: string) => ({
+  metric: { __name__: name, box: 'b00001', host: 'prod-gw-b00001-01' },
+  values: [
+    [(now - 61000) / 1000, value],
+    [(now - 1000) / 1000, value],
+  ] as [number, string][],
+})
+const down = correlate(
+  inventory,
+  [series('up', '1'), series('probe_success', '0')],
+  now
+)!
+
+it('requires fresh paired probes, signed reports and configuration for recovery', () => {
+  expect(down.state).toBe('offline')
+  expect(correlate(inventory, [], now)).toBeNull()
+  const good = [series('up', '1'), series('probe_success', '1')]
+  expect(correlate({ ...inventory, reports: [now] }, good, now)?.state).toBe(
+    'unknown'
+  )
+  expect(correlate(inventory, good, now)?.state).toBe('connected')
+})
+
+it('keeps one gateway incident and scopes its receipts to the recipient and occurrence', async () => {
+  const pools = await testPools()
+  try {
+    const sql = (file: string) =>
+      readFileSync(import.meta.dirname + '/' + file, 'utf8')
+    await pools.pg.exec(
+      'BEGIN; SET LOCAL ROLE console_owner; SET LOCAL search_path=console;' +
+        sql('0046.sql') +
+        sql('22-policy.sql') +
+        'COMMIT;'
+    )
+    const db = pgDatabase(pools.system, { role: 'system' })
+    const app = pgDatabase(pools.app, {
+      role: 'app',
+      account: accountId,
+      boxes: [target.computerId],
+    })
+    expect(await recordSignal(db, down, now)).toBe(true)
+    expect(await recordSignal(db, down, now)).toBe(false)
+    await recordSignal(
+      db,
+      {
+        ...down,
+        source: 'runtime',
+        target: {
+          ...target,
+          scope: 'agent',
+          agentId: 'agent1',
+          upstreamAgentId: 'main',
+        },
+      },
+      now
+    )
+    expect(await inbox(db, grant, now)).toHaveLength(1)
+    const [first] = await inbox(db, grant, now)
+    expect(first.title).toContain('offline')
+    expect(
+      await receipt(
+        db,
+        { ...grant, accountId: 'c00002' },
+        first.occurrence,
+        'dismiss',
+        now
+      )
+    ).toBe(false)
+    expect(
+      await receipt(
+        db,
+        { ...grant, generation: 3 },
+        first.occurrence,
+        'dismiss',
+        now
+      )
+    ).toBe(false)
+    await expect(inbox(app, grant, now)).rejects.toThrow(/permission denied/)
+    const ctx = {
+      db,
+      enabled: true,
+      authorize: async () => ({
+        accountId,
+        recipient: grant.recipient,
+        grants: [grant],
+      }),
+    }
+    const base = 'https://console.example/api/accounts/c00001/notifications'
+    const mark = () =>
+      handleInbox(
+        new Request(base + '/' + first.occurrence + '/receipt', {
+          method: 'PUT',
+          body: JSON.stringify({ action: 'dismiss' }),
+        }),
+        ctx
+      )
+    expect((await mark()).status).toBe(200)
+    expect((await mark()).status).toBe(200)
+    expect(await (await handleInbox(new Request(base), ctx)).json()).toEqual({
+      count: 0,
+      items: [],
+    })
+    expect(await inbox(db, { ...grant, recipient: 'other' }, now)).toEqual([
+      first,
+    ])
+    await recordSignal(
+      db,
+      {
+        ...down,
+        observedAt: now - 500,
+        sequence: now - 500,
+        state: 'connected',
+      },
+      now
+    )
+    await recordSignal(db, { ...down, observedAt: now, sequence: now }, now)
+    const [next] = await inbox(db, grant, now)
+    expect(next.occurrence).not.toBe(first.occurrence)
+    await expireSignals(db, now + 60000)
+    expect(
+      (await inbox(db, { ...grant, expiresAt: now + 90000 }, now + 60000))[0]
+        .title
+    ).toContain('fresh check')
+  } finally {
+    await pools.pg.close()
+  }
+}, 60000)
+
+it('rechecks the authoritative snapshot on claim and apply', async () => {
+  const change = {
+    version: 1 as const,
+    accountId,
+    target,
+    operationId: 'op',
+    actorId: 'u',
+    grantRevision: 'g1',
+    healthRevision: 'h1',
+    expectedRevision: 'r1',
+    expiresAt: now + 10000,
+  }
+  const access = {
+    ...change,
+    ...target,
+    capabilities: ['discover', 'gateway.edit'],
+  }
+  const report = {
+    ...down,
+    source: 'connector' as const,
+    state: 'connected' as const,
+    allowedActions: ['gateway.edit'],
+    healthRevision: 'h1',
+  }
+  const snapshot = {
+    ...change,
+    enabled: true,
+    now,
+    access,
+    revision: 'r1',
+    evidence: [report, { ...down, state: 'connected' as const }],
+    verifiedUntil: now + 20000,
+    maintenanceClear: true,
+  }
+  const fence: WriteFence = {
+    transaction: async (_stage, _change, check) => check(snapshot),
+  }
+  expect((await checkWrite(fence, 'enqueue', change)).ok).toBe(true)
+  access.grantRevision = 'g2'
+  expect(await checkWrite(fence, 'claim', change)).toEqual({
+    ok: false,
+    code: 'conflict',
+  })
+  access.grantRevision = 'g1'
+  snapshot.now = change.expiresAt
+  expect(await checkWrite(fence, 'apply', change)).toEqual({
+    ok: false,
+    code: 'expired',
+  })
+})
