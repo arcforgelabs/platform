@@ -400,6 +400,15 @@ the existing Staff and database settings, bind runtime_sha, deploy,
 plan_sha256, quote and cap in US cents and jobs_host to the approved
 private record. Refresh only the deadline after dispatch.
 
+For PlanetScale branch-qualified logins, pin the verified 12-character
+branch suffix as `jobs_branch` alongside `jobs_host` in the private settings.
+Use the full provider login (`pscale_api_<role>.<branch>`) in each custody
+connection and the admitter's private libpq files. Use the PostgreSQL
+`session_user` without the routing suffix for the reviewed runner roles,
+`db_writer` and grants. Verify each login over TLS against the pilot database
+and check the role and permissions before admission. Never infer the branch
+from the host or reuse a different branch's credential.
+
 An independently authorized OpenBao owner uses the existing JWT mount
 and github_plan_role.configurations for the exact run, SHA, github and
 create. Install its read policy and writer-create-RUN role. Give the

@@ -49,11 +49,12 @@ class Check(unittest.TestCase):
             "backend_sha256": "b" * 64,
             "configuration_sha256": "c" * 64,
             "creates": ['module.gateway["bgav8q"].fixture'],
-            "runners": {"a": {"uid": 101, "db_user": "a"}, "b": {"uid": 102, "db_user": "b"}},
+            "runners": {"a": {"uid": 101, "db_user": "pscale_api_runnera"}, "b": {"uid": 102, "db_user": "pscale_api_runnerb"}},
         }
         settings = dict(
             jobs_host="pilot.psdb.cloud",
-            db_writer="writer",
+            db_writer="pscale_api_writer",
+            jobs_branch="branch123456",
             staff_entity_id=terms.grant,
             openbao_address=BAO,
             deploy=1,
@@ -150,8 +151,8 @@ class Check(unittest.TestCase):
             }
             dbinfo = dict(host=settings["jobs_host"], password="fixture")
             bundle = dict(
-                runner_db=dict(dbinfo, user="a"),
-                writer_db=dict(dbinfo, user="writer"),
+                runner_db=dict(dbinfo, user="pscale_api_runnera.branch123456"),
+                writer_db=dict(dbinfo, user="pscale_api_writer.branch123456"),
                 plan_env={
                     "TF_VAR_state_passphrase": "fixture",
                     "TF_VAR_runner_canary_access": json.dumps(
@@ -164,7 +165,11 @@ class Check(unittest.TestCase):
                 expires_at=1300,
             )
             if fault == "bundle":
-                bundle["runner_db"]["user"] = "wrong"
+                bundle["runner_db"]["user"] = "pscale_api_runnerb.branch123456"
+            if fault == "branch":
+                bundle["writer_db"]["user"] = "pscale_api_writer.branch654321"
+            if fault == "pin":
+                settings["jobs_branch"] = "branch000000"
             self.enterContext(patch("time.time", return_value=1000))
 
             with (
@@ -222,7 +227,7 @@ class Check(unittest.TestCase):
                     self.assertEqual(api.call_args.args[3]["options"], {"cas": 0})
 
     def test_workstation(self):
-        for fault in (None, "proof", "cancel", "file", "sql", "verifier", "bundle", "ttl", "shared", "acl", "late"):
+        for fault in (None, "proof", "cancel", "file", "sql", "verifier", "bundle", "branch", "pin", "ttl", "shared", "acl", "late"):
             with self.subTest(fault=fault):
                 self.exercise(fault)
 

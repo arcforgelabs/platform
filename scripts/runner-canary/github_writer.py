@@ -87,9 +87,23 @@ def authorization(record, operation, run, sha, grant, digest, now):
     return scope, approval
 
 
+def database_identity(login):
+    """Keep PlanetScale routing out of PostgreSQL session_user comparisons."""
+    if not isinstance(login, str):
+        return None
+    role, dot, branch = login.partition(".")
+    if not DB_USER.fullmatch(role):
+        return None
+    if not dot:
+        return role, None
+    if re.fullmatch(r"pscale_api_[a-z0-9]+", role) and re.fullmatch(r"[a-z0-9]{12}", branch):
+        return role, branch
+    return None
+
+
 def pg_environment(connection, directory, name):
     user, host, password = (connection[k] for k in ("user", "host", "password"))
-    if (set(connection) != {"user", "host", "password"} or not DB_USER.fullmatch(user)
+    if (set(connection) != {"user", "host", "password"} or database_identity(user) is None
             or not re.fullmatch(r"[a-z0-9.-]+\.psdb\.cloud", host)
             or not re.fullmatch(r"[\x21-\x7e]{1,1024}", password)):
         raise Refused("unexpected hosted Postgres connection")
@@ -177,7 +191,11 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
     workspace = unpack_workspace(checkout, directory, scope["source"], sha)
 
     runner = runner_bindings(scope["runners"])[0 if operation == "create" else 1][1]
-    if record["runner_db"]["user"] != runner or record["writer_db"]["user"] in {
+    runner_login = database_identity(record["runner_db"]["user"])
+    writer_login = database_identity(record["writer_db"]["user"])
+    if not runner_login or not writer_login or runner_login[1] != writer_login[1]:
+        raise Refused("unexpected hosted database routing")
+    if runner_login[0] != runner or writer_login[0] in {
         config["db_user"] for config in scope["runners"].values()
     } or record["writer_db"]["host"] != env["RUNNER_CANARY_JOBS_HOST"] or (
         record["runner_db"]["host"] != env["RUNNER_CANARY_JOBS_HOST"]
