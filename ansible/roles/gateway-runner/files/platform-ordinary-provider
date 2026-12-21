@@ -175,8 +175,8 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         digest = r"[0-9a-f]{40}"
         journal = r"[a-z0-9][a-z0-9-]{2,63}"
         expected_forms = ((digest + "|status|archive-migrate-status|console-d1-004[123]-status", journal),
-                          ("console-plan-2399(?:-status)?", "bbc1fb757f70bb126e8973df32adceff6336f656",
-                           "console-2399-release-bbc1fb75"),
+                          ("console-plan-2399(?:-status)?", "5bd54359cc7f91a388ab1ab621cfaca091810731",
+                           "console-2399-release-5bd54359"),
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-004[123](?:-reconcile)?", digest, journal),
                           ("reef-support-apply|reef-support-approval-check", digest, journal, r"[0-9a-f]{64}"),
                           ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),

@@ -19,8 +19,8 @@ import time
 
 TARGET = "prod-forge-gateway"
 ACCOUNT = "samuel-direct"
-CONSOLE_CUT = "bbc1fb757f70bb126e8973df32adceff6336f656"
-CONSOLE_ORDER = "console-2399-release-bbc1fb75"
+CONSOLE_CUT = "5bd54359cc7f91a388ab1ab621cfaca091810731"
+CONSOLE_ORDER = "console-2399-release-5bd54359"
 CONSOLE_PLAN = ("console-plan-2399", "console-plan-2399-status")
 CONSOLE_PLAN_ROOT = "/run"
 ARCHIVE_TARGET = "arcforge-console-orders"

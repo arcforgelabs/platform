@@ -84,8 +84,8 @@ class RehearsalPolicy(unittest.TestCase):
         return hardware
 
     def test_console_plan_admission_pins_order_and_source(self):
-        sha = "bbc1fb757f70bb126e8973df32adceff6336f656"
-        order = "console-2399-release-bbc1fb75"
+        sha = "5bd54359cc7f91a388ab1ab621cfaca091810731"
+        order = "console-2399-release-5bd54359"
         with mock.patch.object(owner, "load"), mock.patch.object(
                 owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
             for command in ("console-plan-2399", "console-plan-2399-status"):
@@ -188,7 +188,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_mint_scripts=[], inventory_hostname=host,
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
-                self.assertEqual(route + " ^console-plan-2399(-status)? bbc1fb757f70bb126e8973df32adceff6336f656 console-2399-release-bbc1fb75$" in sudo, offered)
+                self.assertEqual(route + " ^console-plan-2399(-status)? 5bd54359cc7f91a388ab1ab621cfaca091810731 console-2399-release-5bd54359$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
