@@ -1,0 +1,1 @@
+import{n as e}from"./checkout-BECr_-uh.js";var t=e;export{t as component};

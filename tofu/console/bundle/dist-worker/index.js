@@ -1850,6 +1850,9 @@ async function acceptsSessionOrigin(db) {
 __name(acceptsSessionOrigin, "acceptsSessionOrigin");
 function insertMessage(db, ticketId, input2, now) {
   const { by, name, kind, body: body8, originSession } = input2;
+  if (kind === "customer" && input2.requestId) {
+    return db.prepare(insertKeyedMessage).bind(ticketId, by, name, kind, body8, now, input2.requestId);
+  }
   if (kind === "agent" && originSession) {
     return db.prepare(
       "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at, origin_session_key, origin_session_id, origin_session_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -2015,6 +2018,37 @@ async function ticketMessageSession(db, ticket, messageId) {
     };
 }
 __name(ticketMessageSession, "ticketMessageSession");
+var keyProbe = "SELECT request_id FROM support_messages LIMIT 0";
+async function acceptsReplyKeys(db) {
+  try {
+    await db.prepare(keyProbe).all();
+    return true;
+  } catch (e) {
+    if (e instanceof Error && /no such column: request_id|column "request_id" does not exist/i.test(
+      e.message
+    ))
+      return false;
+    throw e;
+  }
+}
+__name(acceptsReplyKeys, "acceptsReplyKeys");
+async function customerReply(db, ticket, input2) {
+  const receipt = /* @__PURE__ */ __name(() => db.prepare(readKeyedMessage).bind(ticket.id, input2.by, input2.requestId).first(), "receipt");
+  let row = await receipt();
+  if (!row) {
+    try {
+      await reply(db, ticket, { ...input2, kind: "customer", state: "open" });
+    } catch (error) {
+      row = await receipt();
+      if (!row) throw error;
+    }
+    row ??= await receipt();
+  }
+  if (!row || !Number.isSafeInteger(row.id))
+    throw new Error("Unconfirmed support reply");
+  return row.body === input2.body ? row.id : null;
+}
+__name(customerReply, "customerReply");
 async function reply(db, ticket, input2, now = Date.now()) {
   const count = await db.prepare(
     "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
@@ -2078,6 +2112,8 @@ async function setBox(db, id2, box5, now = Date.now()) {
   ).bind(box5, now, id2).run();
 }
 __name(setBox, "setBox");
+var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id) VALUES (?,?,?,?,?,?,?)";
+var readKeyedMessage = "SELECT id,body FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'";
 
 // worker/chatwoot-api.ts
 function emailAddresses(value) {
@@ -34638,6 +34674,22 @@ async function supportTitle(body8, model) {
 __name(supportTitle, "supportTitle");
 
 // worker/chatwoot-recovery.ts
+async function provisionStatus(db, account2, id2) {
+  const row = await db.prepare(
+    `
+    SELECT t.state, p.ticket_id AS queued, p.attempted_at, l.ticket_id AS linked,
+           l.destination_blocked
+      FROM support_tickets t
+      LEFT JOIN support_chatwoot_provision p ON p.ticket_id=t.id
+      LEFT JOIN support_chatwoot_links l ON l.ticket_id=t.id
+     WHERE t.account_id=? AND t.id=? AND t.source='console'
+  `
+  ).bind(account2, id2).first();
+  if (!row) throw new HttpError(404, "not found");
+  const status2 = row.linked ? row.destination_blocked ? "blocked" : "linked" : !row.queued ? "no_record" : row.attempted_at === null ? "queued" : "check_receipt";
+  return { status: status2, state: row.state };
+}
+__name(provisionStatus, "provisionStatus");
 async function listChatwootRecovery(db, desk, now = Date.now()) {
   const inboxes = [...desk.inboxIds];
   const due = now - CHATWOOT_REVIEW_DELAY;
@@ -34781,6 +34833,17 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTickets");
 async function recoveryRoute(request, ctx) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
+  const query2 = ctx.url.searchParams;
+  if (request.method === "GET" && (query2.has("ticket") || query2.has("account"))) {
+    const ticket = query2.get("ticket") ?? "";
+    const account2 = query2.get("account") ?? "";
+    if (!ctx.data || !/^s[0-9a-hjkmnp-tv-z]{9}$/.test(ticket) || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(account2))
+      throw new HttpError(404, "not found");
+    return json({
+      provisionConfigured: ctx.provisionInChatwoot === true,
+      ...await provisionStatus(ctx.data.system(), account2, ticket)
+    });
+  }
   const desk = ctx.chatwootClaims?.();
   if (!ctx.data || !desk)
     throw new HttpError(404, "Support inbox is not connected.");
@@ -34989,7 +35052,25 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody(request, ["body"], "send {body}");
+    const v2 = await readBody(
+      request,
+      ["body", "requestId"],
+      "send {body, requestId?}"
+    );
+    if ("requestId" in v2) {
+      if (typeof v2.requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(v2.requestId))
+        throw new HttpError(400, "Invalid request ID.");
+      if (!await acceptsReplyKeys(db))
+        return json({ error: "Reply tracking unavailable" }, 503);
+      const messageId = await customerReply(db, ticket, {
+        by: uid2,
+        name: ctx.identity.name || "Customer",
+        body: text(v2.body, BODY_MAX, "a reply"),
+        requestId: v2.requestId,
+        syncStatusInChatwoot: ctx.syncStatusInChatwoot
+      });
+      return messageId === null ? json({ error: "conflict" }, 409) : json({ ok: true, messageId }, 201);
+    }
     await reply(db, ticket, {
       by: uid2,
       name: ctx.identity.name || "Customer",
@@ -35004,6 +35085,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   if (request.method === "GET")
     return json({
       ticket,
+      ...await acceptsReplyKeys(db) ? { replyKeys: true } : {},
       ...await ticketMessagePage(
         db,
         ticket.id,
