@@ -1,3 +1,4 @@
+import { registerInventory, type HostAdmission } from "./inventory-registration.js";
 import { Type } from "typebox";
 import { defineToolPlugin } from "openclaw/plugin-sdk/tool-plugin";
 import { tryResolveDefaultAgentId } from "openclaw/plugin-sdk/agent-scope-runtime";
@@ -12,6 +13,7 @@ const level = Type.Union([Type.Literal("none"), Type.Literal("read"), Type.Liter
 
 const configSchema = Type.Object(
   {
+    profileCursor: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
     consoleUrl: Type.Optional(Type.String({ pattern: "^https://", description: "The Arc Forge console. Default https://platform.arcforge.au." })),
     accessClientId: Type.Optional(Type.String({ minLength: 1, description: "This box's connector Access service token client ID." })),
     accessClientSecret: Type.Optional(Type.Union([Type.String({ minLength: 1 }), secretRef], { description: "This box's connector Access service token secret. Store it as a SecretRef." })),
@@ -190,5 +192,13 @@ entry.register = (api) => {
     },
   });
 };
+
+// A verified release host can select this entry. Default installs stay off.
+export function withInventory(host: HostAdmission): typeof entry {
+  return { ...entry, register(api) {
+    entry.register(api);
+    registerInventory(api, host);
+  } };
+}
 
 export default entry;
