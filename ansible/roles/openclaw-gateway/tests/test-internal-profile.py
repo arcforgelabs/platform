@@ -120,7 +120,7 @@ class InternalProfile(unittest.TestCase):
                 'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'recommended-setup'}}]}]))
             result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
-                env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
+                env=dict(os.environ, ANSIBLE_SKIP_TAGS='sandbox-host', ANSIBLE_ROLES_PATH=str(ROLE.parent)))
             self.assertEqual(result.returncode, 0, result.stdout)
             written = json.loads(config.read_text())
             self.assertEqual(written['memory']['search'], {'sources': ['memory'], 'rememberAcrossConversations': False})
@@ -168,7 +168,7 @@ class InternalProfile(unittest.TestCase):
                 'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'recommended-setup'}}]}]))
             result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
-                env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
+                env=dict(os.environ, ANSIBLE_SKIP_TAGS='sandbox-host', ANSIBLE_ROLES_PATH=str(ROLE.parent)))
             self.assertEqual(result.returncode, 0, result.stdout)
             written = json.loads(config.read_text())
             self.assertEqual(written['memory']['search'], {
