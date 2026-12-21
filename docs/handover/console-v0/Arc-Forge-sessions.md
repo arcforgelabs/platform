@@ -253,7 +253,7 @@ Read contract revision 1 at https://github.com/arcforgelabs/platform/blob/dd722e
 https://github.com/arcforgelabs/platform/blob/dd722eae6f7155448a59f5cab7f19588fc92f4b8/docs/handover/console-v0/contracts.ts
 https://github.com/arcforgelabs/platform/blob/dd722eae6f7155448a59f5cab7f19588fc92f4b8/docs/handover/console-v0/examples.ts
 
-Own Preference, Delivery. File boundary — Activity only within People, Settings, ticket routes, support grants and notification delivery. Access owns membership and Signals owns Inbox receipts.
+Own Preference, Delivery. File boundary — Activity only within People, Settings, customer ticket behaviour, consent UI and notification delivery. Access owns membership and Signals owns Inbox receipts.
 
 First PR — Separate the audit feed from scoped activity. Resolve authorised recipients and enforce delivery deduplication. Keep #2056 with its current owner.
 
@@ -263,7 +263,7 @@ Own customer settings, Activity, Support and notification delivery.
 
 List supported identity and ticket operations. Keep unavailable actions hidden. Separate audit records from session history.
 
-Build scoped session reads, secure account actions, expiring support grants, ticket handling and the delivery queue.
+Build scoped session reads, secure account actions, existing support consent controls, ticket handling and the delivery queue.
 
 Use Access for grants, Signals for incident IDs, Billing for plan details and Gateways for the exact agent target.
 
@@ -279,24 +279,34 @@ https://github.com/arcforgelabs/platform/issues/2396
 
 https://github.com/arcforgelabs/platform/issues/2397
 
-https://github.com/arcforgelabs/platform/issues/1534
+https://github.com/arcforgelabs/platform/issues/2431
 
 Activity — Read scoped OpenClaw session events with stable cursors. — Redact private content. Apply person, date and agent filters before totals, charts and presence.
 
-Support — Connect the request list and replies to the ticket API. Keep Chatwoot behind the Worker. — Deduplicate inbound and outgoing messages. Quarantine uploads until scanned and recheck access before download.
+Support — Connect the request list and replies to the ticket API. Keep Chatwoot behind the Worker. — Reuse stable message IDs and prevent duplicate sends. Quarantine uploads until scanned and recheck access before download.
 
 General and Account — Read the verified profile, organisation ID and plan. Gate billing links by financial authority. — Reject stale organisation renames. Refresh navigation after save. Keep theme and sidebar preferences local.
 
-Security — Read Keycloak capabilities and current sessions. Send sensitive actions through fresh verification. — Bind callbacks to the user. Protect the last login method. Confirm sign-out, record support grants and revoke access on expiry.
+Security — Read Keycloak capabilities and current sessions. Send sensitive actions through fresh verification. — Bind callbacks to the user. Protect the last login method. Confirm sign-out, display live grant status and use existing revocation controls.
 
 Preferences — Persist preferences by account, recipient, category and channel with a revision. — Queue one delivery per recipient and event. Recheck grants and destination before sending. Suppress bounces and isolate mandatory notices.
 
-#1534 · Support — Scope SSH access to the approved computer. Start and end it within one job run. Prove that the host refuses an expired certificate even without the runner. Record grants and session start and end.
+Reef owns #2278 Chatwoot sync, diagnostic and SSH enforcement, and live Reef verification. Staff keep stock Chatwoot. Consume #1534 controls only. No parallel bridge or grant implementation.
 
 Contract summary — accountId, recipientId, eventId, category, channel, preferenceRevision. Suppress duplicates and recheck access before delivery.
 https://github.com/arcforgelabs/platform/issues/2399
 
 Use local adapters against the shared examples until producers land. Never ship fixture data. The release lead coordinates shared routing, generated bundles and deployment. Access allocates schema migrations. Record the PR, contract revision, evidence and remaining gaps on your issue. No live changes.
+
+Keep the /support design from 917c11eb. Place Support above Usage. Preserve the collapsible sidecar with hover and pin, search, All/Open/Resolved, conversation and composer. Use current main including #2414. Move the working consent controls from ticket.tsx into the thread. Use real data.
+
+Own customer ticket API behaviour (#2397) and optional agent selection. Remove Short title for customers (#2431). Use the Platform utility model on minimal redacted first-message text. Save once with a safe fallback on timeout or failure. Preserve supplied API titles. Never let title generation trigger a reply, consent or access.
+
+Before editing ui/worker/routes/tickets.ts, ui/worker/support-tickets.ts or ui/src/lib/support-api.ts, confirm the shared contract with Reef. Until then, work on customer components using existing APIs. Keep one Console ticket ID and numeric message IDs. Keep provider mapping behind the Worker.
+
+Proposed handoff for Reef review — bind each retry key to the actor, ticket and payload. Reuse the accepted message ID on replay. Use opaque cursors with stable time and ID sorting. Map open and waiting to Open and closed to Resolved. Reject conflicting state revisions and refresh. Emit one durable public-reply event per accepted public message. Exclude private notes, consent and sync echoes.
+
+https://github.com/arcforgelabs/platform/issues/2431
 
 ## Release lead
 
