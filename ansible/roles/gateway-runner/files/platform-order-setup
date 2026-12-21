@@ -4,6 +4,7 @@
     platform-order-setup vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|sure-state-bucket|runner-canary-state-bucket|clawrouter-staging-state-bucket|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
     platform-order-setup minter-check <full main SHA>
+    platform-order-setup cloudflare-usage <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
             platform-order-setup remove-key vultr-owner
 
@@ -129,6 +130,8 @@ caller stack, file, path, credential, shell or option is admitted, and "main"
 is not a commit: the caller names the reviewed SHA. A journal remains
 an operational prerequisite.
 """
+import datetime
+import http.client
 import importlib.machinery
 import importlib.util
 import ipaddress
@@ -169,7 +172,8 @@ VULTR_IDENTITIES = {
     "vultr-keys-sure-host": ("sure-host-read", "sure-host"),
 }
 MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
-         "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check")
+         "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check",
+         "cloudflare-usage")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
 # bootstrap-apply-revoke: the apply key file of tofu/bootstrap and its token name (tofu/bootstrap README).
@@ -1287,6 +1291,100 @@ def key_slot(verb, slot, stdin=None):
     print("platform-order-setup: " + (said[-1] if said else "place-key ended") + " (slot " + slot + ")", flush=True)
 
 
+def usage_request(token, path, body=None):
+    # No redirects, proxy, shell, URL overrides, or raw diagnostic bodies.
+    conn = http.client.HTTPSConnection("api.cloudflare.com", timeout=15)
+    try:
+        conn.request("GET" if body is None else "POST", "/client/v4" + path,
+                     None if body is None else json.dumps(body),
+                     {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        response = conn.getresponse()
+        raw = response.read(2_000_001)
+        if response.status != 200 or len(raw) > 2_000_000:
+            raise Refused("Cloudflare usage read failed or exceeded limit")
+        result = json.loads(raw)
+        if not isinstance(result, dict) or result.get("errors"):
+            raise Refused("Cloudflare usage response incomplete")
+        return result
+    finally:
+        conn.close()
+
+
+def usage_totals(token, day):
+    """Connectivity and inventory proof only. Never infer charges from snapshots."""
+    users, total, occupied = set(), None, 0
+    for page in range(1, 101):
+        data = usage_request(token, f"/accounts/{ACCOUNT}/access/users?page={page}&per_page=100")
+        info, rows = data["result_info"], data["result"]
+        count = info["total_count"]
+        if (data.get("success") is not True or info["page"] != page or info["count"] != len(rows)
+                or type(count) is not int or count < 0 or (total is not None and count != total)):
+            raise Refused("inconsistent Cloudflare seat pages")
+        total = count
+        for row in rows:
+            uid = row["id"]
+            if (not isinstance(uid, str) or not uid or uid in users or type(row["access_seat"]) is not bool
+                    or type(row["gateway_seat"]) is not bool):
+                raise Refused("invalid Cloudflare seat")
+            users.add(uid)
+            occupied += int(row["access_seat"] or row["gateway_seat"])
+        if len(users) == total:
+            break
+        if not rows or len(users) > total:
+            raise Refused("incomplete Cloudflare seats")
+    else:
+        raise Refused("Cloudflare seat limit reached")
+
+    query = """query Usage($accountTag:string!, $start:Time, $end:Time) {
+      viewer { accounts(filter:{accountTag:$accountTag}) {
+        storage:r2StorageAdaptiveGroups(limit:10000,filter:{datetime_geq:$start,datetime_lt:$end}) {
+          dimensions { bucketName } max { payloadSize }
+        }
+        operations:r2OperationsAdaptiveGroups(limit:2,filter:{datetime_geq:$start,datetime_lt:$end}) {
+          sum { requests }
+        }
+      } }
+    }"""
+    tomorrow = day + datetime.timedelta(days=1)
+    body = {"query": query, "variables": {"accountTag": ACCOUNT, "start": f"{day}T00:00:00Z",
+                                         "end": f"{tomorrow}T00:00:00Z"}}
+    account, = usage_request(token, "/graphql", body)["data"]["viewer"]["accounts"]
+    rows, operations = account["storage"], account["operations"]
+    if (not isinstance(rows, list) or len(rows) >= 10000
+            or not isinstance(operations, list) or len(operations) > 1):
+        raise Refused("incomplete R2 groups")
+    # Account-wide operations such as ListBuckets have no bucket name.
+    requests = operations[0]["sum"]["requests"] if operations else None
+    if operations and (type(requests) is not int or requests < 0):
+        raise Refused("invalid R2 count")
+    seen, amount = set(), 0
+    for row in rows:
+        bucket, value = row["dimensions"]["bucketName"], row["max"]["payloadSize"]
+        if (not isinstance(bucket, str) or not bucket or bucket in seen or type(value) is not int
+                or value < 0):
+            raise Refused("invalid R2 group")
+        seen.add(bucket)
+        amount += value
+    return {"day_utc": day.isoformat(), "occupied_now": occupied, "users_now": total,
+            "storage_buckets": len(seen), "sum_bucket_peak_payload_bytes": amount if seen else None,
+            "observed_requests": requests}
+
+
+def cloudflare_usage():
+    if os.environ.get("SUDO_USER") != "samuel":
+        raise Refused("Cloudflare usage requires direct operator sudo")
+    path = SECRETS / "billing/cloudflare-reader"
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise Refused("unsafe Cloudflare reader file")
+        raw = stream.read(258)
+    if not re.fullmatch(rb"[A-Za-z0-9_-]{40,256}\n", raw):
+        raise Refused("invalid Cloudflare reader file")
+    day = datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=1)
+    print("Cloudflare read only:", json.dumps(usage_totals(raw[:-1].decode("ascii"), day), sort_keys=True))
+
+
 def run(mode, box, dest, *, delivery=None):
     if mode in VULTR_IDENTITIES:
         vultr_keys(dest, mode)
@@ -1309,6 +1407,8 @@ def run(mode, box, dest, *, delivery=None):
         bootstrap_apply_revoke()
     elif mode == "minter-check":
         standing("minter-check", "--allow-ip", GATEWAY_IP, show=True)
+    elif mode == "cloudflare-usage":
+        cloudflare_usage()
     else:
         backup_key(dest, box, replacement=mode == "archive-backup-key")
 
@@ -1325,6 +1425,8 @@ def main(argv):
         mode, box, commit = argv
     else:
         raise SystemExit(__doc__)
+    if mode == "cloudflare-usage" and os.environ.get("SUDO_USER") != "samuel":
+        raise Refused("Cloudflare usage requires direct operator sudo")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")

@@ -23,6 +23,17 @@ PEM = "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n"
 
 
 class PlaceKeyTests(unittest.TestCase):
+    def test_cloudflare_reader_requires_infrastructure_approval(self):
+        target = "billing/cloudflare-reader"
+        self.assertTrue(pk.infrastructure_slot(target))
+        key = "test-" * 9
+        code, out, err = self.run_main([target], key)
+        self.assertEqual(code, 0)
+        self.assertNotIn(key, out + err)
+        self.assertEqual(self.read(os.path.join(self.dir, target)), key + "\n")
+        self.assertNotEqual(self.run_main([target], key)[0], 0)
+        self.assertNotEqual(self.run_main([target, "--replace"], key + "\n" + key)[0], 0)
+
     def setUp(self) -> None:
         self.dir = tempfile.mkdtemp()
         os.chmod(self.dir, 0o700)
