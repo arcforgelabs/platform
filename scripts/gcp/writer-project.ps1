@@ -1,6 +1,6 @@
 # #2059. From reviewed main on the identity workstation. No key downloads.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$GoogleCli, [switch]$Create)
+param([Parameter(Mandatory)][string]$GoogleCli, [switch]$Create, [switch]$ResumeSydney)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $project = 'arcforge-runner-2059'
@@ -59,32 +59,62 @@ function Assert-BillingOwner {
 }
 Assert-BillingOwner
 Write-Host "Staff billing account ending in $($id.Substring($id.Length - 4))"
-if (@(Invoke-CloudCommand projects list "--filter=projectId=$project").Count) {
-    throw 'Project exists. Stop and reconcile. Never adopt an existing project.'
+if ($Create -and $ResumeSydney) { throw 'Choose exactly one operation' }
+if ($ResumeSydney) {
+    Write-Host 'Continue only for arcforge-runner-2059. Five Sydney keys on Staff billing, about US$0.30 monthly plus usage and tax.'
+    if ((Read-Host 'Type the existing project name to continue') -cne $project) { throw 'Stopped before billing' }
 }
-Write-Host "$project under arcforge.au. Link one billing account. Five Sydney software signing keys and five dedicated identities."
-Write-Host 'No runtime, network, recovery access, organization role changes or private key downloads.'
-if (!$Create) { return }
-if ((Read-Host 'Type the project name to create this exact set') -cne $project) { throw 'Stopped before creation' }
-Write-Host 'Creating empty project'
-$null = Invoke-CloudCommand projects create $project --no-enable-cloud-apis "--organization=$org" '--name=Arc Forge Writer' '--labels=env=prod,role=writer,owner=platform'
+if (!$ResumeSydney) {
+    if (@(Invoke-CloudCommand projects list "--filter=projectId=$project").Count) {
+        throw 'Project exists. Stop and reconcile. Never adopt an existing project.'
+    }
+    Write-Host "$project under arcforge.au. Link one billing account. Five Sydney software signing keys and five dedicated identities."
+    Write-Host 'No runtime, network, recovery access, organization role changes or private key downloads.'
+    if (!$Create) { return }
+    if ((Read-Host 'Type the project name to create this exact set') -cne $project) { throw 'Stopped before creation' }
+    Write-Host 'Creating empty project'
+    $null = Invoke-CloudCommand projects create $project --no-enable-cloud-apis "--organization=$org" '--name=Arc Forge Writer' '--labels=env=prod,role=writer,owner=platform'
+}
 $record = Invoke-CloudCommand projects describe $project
 if ($record.projectId -cne $project -or $record.parent.type -cne 'organization' -or
     $record.parent.id -ne $org -or $record.lifecycleState -cne 'ACTIVE') { throw 'Unexpected project' }
-Write-Host 'Setting project protections'
-foreach ($rule in 'iam.disableServiceAccountKeyCreation','iam.disableServiceAccountKeyUpload','compute.skipDefaultNetworkCreation') {
-    $null = Invoke-CloudCommand resource-manager org-policies enable-enforce $rule "--project=$project"
+if ($ResumeSydney) {
+    # Only the project created in the recorded #2059 window before billing.
+    $created = [datetimeoffset]$record.createTime
+    if ($created -lt [datetimeoffset]'2026-12-21T05:16:11Z' -or $created -gt [datetimeoffset]'2026-12-21T05:17:55Z' -or
+        $record.name -cne 'Arc Forge Writer' -or $record.labels.env -cne 'prod' -or
+        $record.labels.owner -cne 'platform' -or $record.labels.role -cne 'writer') { throw 'Unexpected project origin' }
+    Write-Host 'Resuming original project. No project creation or policy changes.'
+} else {
+    Write-Host 'Setting project protections'
+    foreach ($rule in 'iam.disableServiceAccountKeyCreation','iam.disableServiceAccountKeyUpload','compute.skipDefaultNetworkCreation') {
+        $null = Invoke-CloudCommand resource-manager org-policies enable-enforce $rule "--project=$project"
+    }
+    $null = Invoke-CloudCommand resource-manager org-policies allow gcp.resourceLocations in:australia-southeast1-locations "--project=$project"
 }
-$null = Invoke-CloudCommand resource-manager org-policies allow gcp.resourceLocations in:australia-southeast1-locations "--project=$project"
 foreach ($rule in 'iam.disableServiceAccountKeyCreation','iam.disableServiceAccountKeyUpload','compute.skipDefaultNetworkCreation') {
     $effective = Invoke-CloudCommand resource-manager org-policies describe $rule "--project=$project" --effective
     if ($effective.booleanPolicy.enforced -isnot [bool] -or !$effective.booleanPolicy.enforced) { throw 'Protection absent' }
 }
+# The effective policy can expand the configured Sydney group to its region and zones.
+$group = 'in:australia-southeast1-locations'
+$policy = (Invoke-CloudCommand resource-manager org-policies describe gcp.resourceLocations "--project=$project").listPolicy
+if (@($policy.allowedValues).Count -ne 1 -or $policy.allowedValues[0] -cne $group) { throw 'Unexpected configured location' }
 $locations = (Invoke-CloudCommand resource-manager org-policies describe gcp.resourceLocations "--project=$project" --effective).listPolicy
-if (@($locations.allowedValues).Count -ne 1 -or $locations.allowedValues[0] -cne 'in:australia-southeast1-locations') {
-    throw 'Unexpected location policy'
+$values = @($locations.allowedValues)
+$expanded = @($region, "$region-a", "$region-b", "$region-c")
+if (!($values.Count -eq 1 -and $values[0] -ceq $group) -and
+    !($values.Count -eq 4 -and !(Compare-Object -CaseSensitive $expanded $values))) {
+    throw 'Unexpected effective location policy'
 }
 Assert-BillingOwner
+if ($ResumeSydney) {
+    $prior = Invoke-CloudCommand billing projects describe $project
+    if ($prior.projectId -cne $project -or $prior.billingEnabled -isnot [bool] -or $prior.billingEnabled -or
+        ($prior.PSObject.Properties.Name -contains 'billingAccountName' -and $prior.billingAccountName)) {
+        throw 'Expected original unbilled project'
+    }
+}
 Write-Host 'Linking billing and enabling IAM and KMS'
 $null = Invoke-CloudCommand billing projects link $project "--billing-account=$id"
 $link = Invoke-CloudCommand billing projects describe $project
