@@ -874,6 +874,8 @@ class RoleSelfTests(unittest.TestCase):
             self.assertEqual(direct.parse_request([cmd, sha, journal]), (sha, journal, None))
             with self.assertRaises(ValueError):
                 direct.parse_request([cmd, "8688a5f91c2d9e4fa717e34a518fe9aee4b437bc", "console-2399-release-8688a5f9"])
+            with self.assertRaises(ValueError):
+                direct.parse_request([cmd, "bbc1fb757f70bb126e8973df32adceff6336f656", "console-2399-release-bbc1fb75"])
             for args in ([cmd, SHA, journal], [cmd, sha, "another"], [cmd, sha, journal, "apply"]):
                 with self.assertRaises(ValueError):
                     direct.parse_request(args)

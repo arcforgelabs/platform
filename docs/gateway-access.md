@@ -79,10 +79,13 @@ verification, use Samuel's existing hardware session on prod-forge-gateway.
 Check the queue record and confirmed Console bundle first. The only plan is
 
 ```
-sudo -n /usr/local/sbin/platform-role-direct console-plan-2399 bbc1fb757f70bb126e8973df32adceff6336f656 console-2399-release-bbc1fb75
+sudo -n /usr/local/sbin/platform-role-direct console-plan-2399 5bd54359cc7f91a388ab1ab621cfaca091810731 console-2399-release-5bd54359
 ```
 
-Use the same arguments with `console-plan-2399-status` for readback. It reads
+Use the same arguments with `console-plan-2399-status` for readback. Verify
+the earlier order was never opened before changing the pin. Require the
+retained 5bd54359 installation receipt. Never move the gateway floor back
+or restore a withdrawn setup permission. This command reads
 only this order in the private samuel-direct-console-release journal. The
 plan opens the order once, records its start, runs the installed read-only
 sandbox on the retained reviewed snapshot and records exit and a filtered
