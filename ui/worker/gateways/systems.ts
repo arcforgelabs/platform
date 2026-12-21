@@ -114,8 +114,13 @@ export function agentLink(
   const result = resolveAgentOpen(reconciled(read), selector)
   if ('code' in result) return result
   const origin = verifiedOrigin(result.target)
-  if (!origin || !URL.canParse(origin)) return { code: 'unavailable' } as const
-  const url = new URL(origin)
+  if (!origin) return { code: 'unavailable' } as const
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return { code: 'unavailable' } as const
+  }
   if (url.protocol !== 'https:' || url.origin !== origin)
     return { code: 'unavailable' } as const
   url.pathname = '/new'
