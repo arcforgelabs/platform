@@ -137,7 +137,9 @@ function InboxPanel({
           >
             <Inbox />
             <span>Inbox</span>
-            {count > 0 && <strong className='ml-auto'>{count}</strong>}
+            {count > 0 && (
+              <strong style={{ marginInlineStart: 'auto' }}>{count}</strong>
+            )}
           </SidebarMenuButton>
         </PopoverTrigger>
         <PopoverContent
@@ -163,10 +165,9 @@ function InboxPanel({
               <button
                 key={t}
                 className={
-                  tab === t
-                    ? 'border-b-2 pb-2 font-medium'
-                    : 'pb-2 text-muted-foreground'
+                  tab === t ? 'pb-2 font-medium' : 'pb-2 text-muted-foreground'
                 }
+                style={{ borderBottomWidth: tab === t ? 2 : 0 }}
                 aria-pressed={tab === t}
                 onClick={() => setTab(t)}
               >
@@ -206,7 +207,8 @@ function InboxPanel({
                   className='flex items-center gap-2 border-b p-3'
                 >
                   <button
-                    className='flex min-w-0 flex-1 items-center gap-3 text-left'
+                    className='flex min-w-0 flex-1 items-center gap-3'
+                    style={{ textAlign: 'start' }}
                     onClick={() => {
                       if (Date.now() >= expiresAt) return
                       mark.mutate({ items: [item], action: 'read' })
@@ -215,7 +217,10 @@ function InboxPanel({
                       openDetails(item)
                     }}
                   >
-                    <TriangleAlert className='size-4 shrink-0 text-amber-500' />
+                    <TriangleAlert
+                      className='size-4 shrink-0'
+                      style={{ color: 'oklch(76.9% 0.188 70.08)' }}
+                    />
                     <span className='min-w-0 flex-1'>
                       <span
                         className={item.read ? 'block' : 'block font-semibold'}
@@ -253,7 +258,7 @@ function InboxPanel({
             </p>
           )}
           {count > 0 && (
-            <footer className='p-3 text-right'>
+            <footer className='p-3' style={{ textAlign: 'end' }}>
               <button
                 disabled={mark.isPending}
                 onClick={() =>
