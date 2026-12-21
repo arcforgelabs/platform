@@ -21,6 +21,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { FutureAction } from '@/components/future-action'
 import { QueryView } from '@/components/page'
 import { ReefRpc } from '@/components/reef-rpc'
 
@@ -318,6 +319,7 @@ function ReplyForm({
         value={body}
         onChange={(e) => setBody(e.target.value)}
       />
+      <FutureAction>Attach a file</FutureAction>
       {error && <p className='text-sm text-destructive'>{error}</p>}
       <div className='flex flex-wrap gap-2'>
         <Button type='submit' disabled={!body.trim() || act.isPending}>

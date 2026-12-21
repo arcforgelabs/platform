@@ -3585,10 +3585,10 @@ function visible(scope4, account2, uid2, target, now) {
     case "node":
       return !!target.nodeId && inventory.pairedNodeIds.includes(target.nodeId);
     case "agent": {
-      const matches = inventory.agents.filter(
+      const matches2 = inventory.agents.filter(
         (a) => a.agentId === target.agentId || a.upstreamAgentId === target.upstreamAgentId
       );
-      return !!target.agentId && !!target.upstreamAgentId && matches.length === 1 && sameHost(matches[0], target) && matches[0].agentId === target.agentId && matches[0].upstreamAgentId === target.upstreamAgentId;
+      return !!target.agentId && !!target.upstreamAgentId && matches2.length === 1 && sameHost(matches2[0], target) && matches2[0].agentId === target.agentId && matches2[0].upstreamAgentId === target.upstreamAgentId;
     }
     default:
       return false;
@@ -28186,13 +28186,13 @@ async function createAccountOrder(env, input2) {
   const scope4 = input2.accountId || "first";
   const selectionFor = /* @__PURE__ */ __name((name) => JSON.stringify([scope4, input2.sku, name, input2.accountName ?? null]), "selectionFor");
   const selection = selectionFor(input2.agentName);
-  const matches = /* @__PURE__ */ __name((saved2) => saved2.selection === selection || input2.previousDefaultAgentName !== void 0 && saved2.selection === selectionFor(input2.previousDefaultAgentName), "matches");
+  const matches2 = /* @__PURE__ */ __name((saved2) => saved2.selection === selection || input2.previousDefaultAgentName !== void 0 && saved2.selection === selectionFor(input2.previousDefaultAgentName), "matches");
   const find = /* @__PURE__ */ __name(() => db.prepare(
     "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
   ).bind(input2.uid, input2.requestId).first(), "find");
   const existing = await find();
   if (existing) {
-    if (!matches(existing))
+    if (!matches2(existing))
       reject2(409, "Purchase request already used for another selection");
     return { order_id: existing.id };
   }
@@ -28240,7 +28240,7 @@ async function createAccountOrder(env, input2) {
     Number(live)
   ).run();
   const saved = await find();
-  if (!matches(saved))
+  if (!matches2(saved))
     reject2(409, "Purchase request already used for another selection");
   return { order_id: saved.id };
 }
@@ -29511,15 +29511,15 @@ function readCustomize(ctx, selected) {
   if (!inventory) return failure("unavailable");
   if (inventory.version !== 1 || inventory.accountId !== ctx.accountId || !sameHost3(inventory.computer, selected) || !Number.isSafeInteger(selected.generation) || selected.generation <= 0 || !selected.computerId || !selected.gatewayId || !selected.agentId || !selected.upstreamAgentId)
     return failure("not_found");
-  const matches = inventory.agents.filter(
+  const matches2 = inventory.agents.filter(
     (a) => sameHost3(a, selected) && (a.agentId === selected.agentId || a.upstreamAgentId === selected.upstreamAgentId)
   );
-  if (matches.length !== 1 || !sameAgent(matches[0], selected))
+  if (matches2.length !== 1 || !sameAgent(matches2[0], selected))
     return failure("not_found");
   const { computerId, gatewayId, generation } = inventory.computer;
   const host = { computerId, gatewayId, generation };
   const gateway = { ...host, scope: "gateway" };
-  const { agentId, upstreamAgentId } = matches[0];
+  const { agentId, upstreamAgentId } = matches2[0];
   const agent2 = {
     ...host,
     scope: "agent",
@@ -30259,6 +30259,209 @@ function customizeRoute(services) {
   };
 }
 __name(customizeRoute, "customizeRoute");
+
+// worker/gateways/systems.ts
+function matches(a, b2) {
+  return a.computerId === b2.computerId && a.gatewayId === b2.gatewayId && a.generation === b2.generation;
+}
+__name(matches, "matches");
+function measured(n) {
+  return n !== null && Number.isFinite(n) && n >= 0 ? n : null;
+}
+__name(measured, "measured");
+function systems(read2, samples, backups, permits2, search = "") {
+  const result = [];
+  for (const { grant: grant2, agents, nodes } of visibleHosts(
+    reconciled(read2)
+  ).values()) {
+    const { computerId, gatewayId, generation } = grant2;
+    if (!permits2({ computerId, gatewayId, generation, nodeId: null }, "discover"))
+      continue;
+    for (const nodeId of [null, ...nodes]) {
+      const target = { computerId, gatewayId, generation, nodeId };
+      if (!permits2(target, "discover")) continue;
+      const name = nodeId ?? computerId;
+      if (!name.toLowerCase().includes(search.toLowerCase())) continue;
+      const can = /* @__PURE__ */ __name((action3) => grant2.capabilities.includes(action3) && permits2(target, action3), "can");
+      const evidence = can("telemetry") ? samples.filter(
+        (s) => s.accountId === read2.accountId && matches(s, target) && s.nodeId === nodeId && Number.isSafeInteger(s.observedAt) && s.observedAt <= read2.now && read2.now - s.observedAt < 18e4
+      ) : [];
+      const sample = evidence.length === 1 ? evidence[0] : null;
+      const jobs = nodeId === null && permits2(target, "backups.read") ? backups.filter(
+        (b2) => b2.accountId === read2.accountId && matches(b2, target) && b2.verified
+      ) : [];
+      const backup = jobs.length === 1 ? jobs[0] : null;
+      const view4 = can("desktop.view");
+      result.push({
+        target,
+        agents: nodeId === null ? agents : [],
+        metrics: sample ? {
+          cpuPercent: sample.cpuPercent !== null && sample.cpuPercent <= 100 ? measured(sample.cpuPercent) : null,
+          memoryBytes: measured(sample.memoryBytes),
+          storageBytes: measured(sample.storageBytes),
+          observedAt: sample.observedAt
+        } : null,
+        backup: backup ? {
+          retentionDays: measured(backup.retentionDays),
+          lastSuccess: measured(backup.lastSuccess)
+        } : null,
+        desktop: view4 ? { control: can("desktop.control"), audio: can("desktop.audio") } : null
+      });
+    }
+  }
+  return result;
+}
+__name(systems, "systems");
+function agentLink(read2, selector, verifiedOrigin) {
+  const result = resolveAgentOpen(reconciled(read2), selector);
+  if ("code" in result) return result;
+  const origin = verifiedOrigin(result.target);
+  if (!origin) return { code: "unavailable" };
+  let url;
+  try {
+    url = new URL(origin);
+  } catch {
+    return { code: "unavailable" };
+  }
+  if (url.protocol !== "https:" || url.origin !== origin)
+    return { code: "unavailable" };
+  url.pathname = "/new";
+  url.searchParams.set("agent", result.target.upstreamAgentId);
+  return { href: url.href };
+}
+__name(agentLink, "agentLink");
+function discover(snapshot2, runtime) {
+  if (runtime.accountId !== snapshot2.accountId || !matches(runtime, snapshot2.computer))
+    return null;
+  const counts = /* @__PURE__ */ new Map();
+  for (const id3 of runtime.ids) counts.set(id3, (counts.get(id3) ?? 0) + 1);
+  const agents = resolvedAgents(snapshot2).filter(
+    (a) => matches(a, runtime) && counts.get(a.upstreamAgentId) === 1
+  );
+  return { ...snapshot2, agents };
+}
+__name(discover, "discover");
+function reconciled(read2) {
+  const inventory = read2.inventory.map((row) => {
+    const reports = read2.runtime.filter(
+      (r) => r.accountId === row.accountId && matches(r, row.computer) && Number.isSafeInteger(r.observedAt) && r.observedAt <= read2.now && read2.now - r.observedAt < 18e4
+    );
+    const evidence = reports.length === 1 ? discover(row, reports[0]) : null;
+    return evidence ?? { ...row, agents: [] };
+  });
+  return { ...read2, inventory };
+}
+__name(reconciled, "reconciled");
+
+// worker/gateways/console.ts
+function gatewayConsole({ enabled, access, load: load2 }) {
+  async function read2(identity3, accountId, selector) {
+    if (enabled !== true) throw new Error("unavailable");
+    const actorId = identity3.uid;
+    const grants = await access.visible(identity3, accountId);
+    const gathered = await Promise.all(
+      grants.map(async (grant2) => {
+        const { computerId, gatewayId, generation } = grant2;
+        const target = { accountId, actorId, computerId, gatewayId, generation };
+        if (grants.filter((g) => g.computerId === computerId).length !== 1 || !permits(grant2, target, "discover") || selector && (selector.computerId !== computerId || selector.gatewayId !== gatewayId))
+          return null;
+        const evidence = await load2(grant2);
+        if (!evidence) return null;
+        const { inventory, runtime } = evidence;
+        const same = /* @__PURE__ */ __name((h) => h.computerId === computerId && h.gatewayId === gatewayId && h.generation === generation, "same");
+        if (inventory.accountId !== accountId || !same(inventory.computer) || runtime && (runtime.accountId !== accountId || !same(runtime)))
+          return null;
+        return { grant: grant2, evidence };
+      })
+    );
+    const refreshed = await access.visible(identity3, accountId);
+    const valid = gathered.flatMap((entry) => {
+      if (!entry) return [];
+      const { grant: prior, evidence } = entry;
+      const matches2 = refreshed.filter((g) => g.computerId === prior.computerId);
+      if (matches2.length !== 1) return [];
+      const current5 = matches2[0];
+      if (current5.grantRevision !== prior.grantRevision || current5.organisationRole !== prior.organisationRole || !permits(current5, prior, "discover") || !permits(prior, current5, "discover"))
+        return [];
+      const grant2 = {
+        ...current5,
+        expiresAt: Math.min(current5.expiresAt, prior.expiresAt),
+        capabilities: current5.capabilities.filter(
+          (c) => prior.capabilities.includes(c)
+        )
+      };
+      const canOpen = !!evidence.origin && permits(grant2, prior, "agent.open");
+      return [{ grant: grant2, evidence, canOpen }];
+    });
+    const read3 = {
+      enabled,
+      actorId,
+      accountId,
+      grants: valid.map((e) => e.grant),
+      inventory: valid.map((e) => e.evidence.inventory),
+      runtime: valid.flatMap(
+        (e) => e.evidence.runtime ? [e.evidence.runtime] : []
+      ),
+      now: Date.now()
+    };
+    return { read: read3, valid };
+  }
+  __name(read2, "read");
+  return {
+    async list(identity3, accountId, search = "") {
+      const { read: scope4, valid } = await read2(identity3, accountId);
+      const machines = valid.flatMap(
+        ({ grant: grant2, evidence }) => systems(
+          {
+            ...scope4,
+            grants: [grant2],
+            inventory: [evidence.inventory],
+            runtime: evidence.runtime ? [evidence.runtime] : []
+          },
+          evidence.samples,
+          evidence.backups,
+          evidence.permits,
+          search
+        )
+      );
+      const listed = new Set(machines.map((row) => row.target.computerId));
+      const agents = machines.flatMap(
+        (row) => row.agents.map((agent2) => ({
+          ...agent2,
+          label: agent2.upstreamAgentId,
+          canOpen: valid.some(
+            (e) => e.grant.computerId === agent2.computerId && e.canOpen
+          )
+        }))
+      );
+      return {
+        accountId,
+        actorId: identity3.uid,
+        grantRevision: JSON.stringify(
+          valid.filter((e) => listed.has(e.grant.computerId)).map((e) => e.grant.grantRevision)
+        ),
+        agents,
+        machines
+      };
+    },
+    async resolve(identity3, accountId, selector) {
+      if (selector?.scope !== "agent") return { code: "invalid" };
+      const { read: scope4, valid } = await read2(identity3, accountId, selector);
+      if (valid.length !== 1) return { code: "not_found" };
+      const { evidence, canOpen } = valid[0];
+      const { computerId, gatewayId, generation } = evidence.inventory.computer;
+      const host = { computerId, gatewayId, generation, nodeId: null };
+      if (!evidence.permits(host, "discover"))
+        return { code: "not_found" };
+      return agentLink(
+        scope4,
+        selector,
+        () => canOpen ? evidence.origin : null
+      );
+    }
+  };
+}
+__name(gatewayConsole, "gatewayConsole");
 
 // worker/keycloak.ts
 var SIGNIN_RULES = [
@@ -31256,10 +31459,10 @@ function memberGrants(data, dir, policy) {
 __name(memberGrants, "memberGrants");
 
 // worker/signals/audience.ts
-function inboxAudience(access, identity3, accountId, discover) {
+function inboxAudience(access, identity3, accountId, discover2) {
   return async () => {
     const grants = await access.visible(identity3, accountId);
-    const inventory = grants.length ? await discover() : [];
+    const inventory = grants.length ? await discover2() : [];
     const now = Date.now();
     const agents = visibleAgents({
       enabled: true,
@@ -31465,7 +31668,6 @@ async function consoleRoute(request, ctx, pilot) {
   if (!path2 || !pilot) return null;
   const [, accountId, action3] = path2;
   const hidden4 = /* @__PURE__ */ __name(() => json({ code: "not_found" }, 404), "hidden");
-  const unavailable2 = /* @__PURE__ */ __name(() => json({ code: "unavailable" }, 503), "unavailable");
   const { dir, identity: identity3 } = ctx;
   const actorId = identity3.uid;
   if (!dir || !actorId || !ACCOUNT_ID.test(accountId) || !pilot.enabled(accountId))
@@ -31487,49 +31689,47 @@ async function consoleRoute(request, ctx, pilot) {
   if (request.method !== (opening ? "POST" : "GET")) return hidden4();
   const body8 = opening ? await request.json().catch(() => null) : null;
   if (opening && (!body8?.target || body8.actorId !== actorId)) return hidden4();
-  const snapshot2 = await pilot.snapshot(identity3, accountId);
-  const now = Date.now();
-  if (!snapshot2 || !snapshot2.grantRevision || !Number.isSafeInteger(snapshot2.expiresAt) || snapshot2.expiresAt <= now)
-    return unavailable2();
-  const { grantRevision, grants, inventory } = snapshot2;
-  if (grants.some(
-    (g) => g.grantRevision !== grantRevision || g.expiresAt < snapshot2.expiresAt
-  ))
-    return unavailable2();
-  const read2 = { enabled: true, accountId, actorId, now, grants, inventory };
-  if (body8) {
-    if (body8.grantRevision !== grantRevision) return hidden4();
-    const resolved = resolveAgentOpen(read2, body8.target);
-    if (!("target" in resolved)) return hidden4();
-    const origin = snapshot2.origin(resolved.target);
-    if (!origin) return unavailable2();
-    let url;
-    try {
-      url = new URL(origin);
-    } catch {
-      return unavailable2();
+  const { access, load: load2 } = pilot.gateways;
+  let grantRevision;
+  let expiresAt = Number.MAX_SAFE_INTEGER;
+  const api = gatewayConsole({
+    enabled: true,
+    load: load2,
+    access: {
+      async visible(user, id3) {
+        const grants = await access.visible(user, id3);
+        if (!grants.length) return [];
+        grantRevision ??= grants[0].grantRevision;
+        if (!grantRevision || grants.some(
+          (g) => g.accountId !== accountId || g.actorId !== actorId || g.grantRevision !== grantRevision || !Number.isSafeInteger(g.expiresAt)
+        ))
+          return [];
+        for (const grant2 of grants)
+          expiresAt = Math.min(expiresAt, grant2.expiresAt);
+        if (expiresAt <= Date.now() || body8 && body8.grantRevision !== grantRevision)
+          return [];
+        return grants;
+      }
     }
-    if (url.protocol !== "https:" || url.origin !== origin) return unavailable2();
-    url.pathname = "/new";
-    url.searchParams.set("agent", resolved.target.upstreamAgentId);
-    return json({ href: url.href });
+  });
+  if (body8) {
+    const result = await api.resolve(identity3, accountId, body8.target);
+    if (!("href" in result) || expiresAt <= Date.now()) return hidden4();
+    return json({ href: result.href });
   }
-  const hosts = Array.from(visibleHosts(read2).values());
-  const agents = hosts.flatMap(
-    ({ grant: grant2, agents: agents2 }) => agents2.map((agent2) => ({
-      ...agent2,
-      label: agent2.agentId,
-      canOpen: grant2.capabilities.includes("agent.open")
-    }))
-  );
+  const { agents, machines } = await api.list(identity3, accountId);
+  if (!grantRevision || expiresAt <= Date.now()) return hidden4();
   return json({
     accountId,
     actorId,
     grantRevision,
-    expiresAt: snapshot2.expiresAt,
+    expiresAt,
     agents,
-    targets: ctx.grantPolicy && ctx.data && pilot.signals?.enabled ? hosts.flatMap(({ grant: grant2, agents: agents2 }) => {
-      const { computerId, gatewayId, generation } = grant2;
+    // No desktop control until the bridge can close revoked sessions.
+    machines: machines.map((row) => ({ ...row, desktop: null })),
+    targets: ctx.grantPolicy && ctx.data && pilot.signals?.enabled ? machines.flatMap(({ target, agents: agents2 }) => {
+      if (target.nodeId !== null) return [];
+      const { computerId, gatewayId, generation } = target;
       const host = { accountId, computerId, gatewayId, generation };
       return [
         { ...host, label: computerId, agentId: null },

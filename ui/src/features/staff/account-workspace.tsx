@@ -144,7 +144,7 @@ export function AccountWorkspace({
               </ul>
             ) : (
               <p className='border-t px-3 py-2.5 text-sm text-muted-foreground'>
-                Coming soon
+                No computers to show.
               </p>
             )}
           </section>
@@ -178,7 +178,7 @@ export function AccountWorkspace({
               </ul>
             ) : (
               <p className='border-t px-3 py-2.5 text-sm text-muted-foreground'>
-                Coming soon
+                No people to show.
               </p>
             )}
           </section>

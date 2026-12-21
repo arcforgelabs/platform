@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, getJson, sendJson } from '@/lib/api'
 import { Switch } from '@/components/ui/switch'
+import { FutureAction } from '@/components/future-action'
 import { Part, Row } from '../components/account'
 import { useAccountFeatures } from '../components/account-features'
 
@@ -23,9 +24,11 @@ type Preference = {
 export function NotificationSettings({
   account,
   recipient,
+  owner,
   name,
 }: {
   account: string
+  owner?: boolean
   recipient: string
   name: string
 }) {
@@ -50,7 +53,27 @@ export function NotificationSettings({
       sendJson('PUT', path, { category, channel, enabled, preferenceRevision }),
     onSettled: () => client.invalidateQueries({ queryKey }),
   })
-  if (!enabled) return null
+  if (!enabled)
+    return (
+      <Part
+        title={'Notifications · ' + name}
+        desc='Security notices always stay on.'
+      >
+        {Object.entries(labels)
+          .filter(([key]) => key !== 'billing' || owner)
+          .map(([key, label]) => (
+            <Row key={key} title={label}>
+              <div className='flex flex-wrap gap-2'>
+                {['Email', 'Inbox'].map((channel) => (
+                  <FutureAction key={channel}>
+                    {channel + ' · ' + label}
+                  </FutureAction>
+                ))}
+              </div>
+            </Row>
+          ))}
+      </Part>
+    )
   if (q.error instanceof ApiError && [403, 404].includes(q.error.status))
     return null
   if (q.error)

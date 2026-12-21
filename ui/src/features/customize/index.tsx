@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { FutureAction } from '@/components/future-action'
 import type { readCustomize } from '../../../worker/customize/inventory'
 import type { previewTemplate } from '../../../worker/customize/templates'
 import './customize.css'
@@ -148,6 +149,9 @@ function Workspace({
                     {list.stale ? 'Out of date · ' : ''}Last sync{' '}
                     {new Date(list.observedAt).toLocaleString()}
                   </p>
+                  {view.canDraftName && !list.stale && section === 'Skills' && (
+                    <FutureAction>Manage skills</FutureAction>
+                  )}
                   {list.data.length === 0 ? (
                     <p>
                       {list.stale
@@ -217,7 +221,7 @@ function Workspace({
                   </Button>
                 ))}
               </div>
-              <Button disabled>Publish skill</Button>
+              {view.canDraftName && <FutureAction>Publish skill</FutureAction>}
             </>
           )}
           {section === 'Templates' && (
@@ -267,7 +271,9 @@ function Workspace({
                       Unavailable skills · {plan.unavailableSkills.join(', ')}
                     </p>
                   )}
-                  <Button disabled>Apply template</Button>
+                  {view.canDraftName && (
+                    <FutureAction>Apply template</FutureAction>
+                  )}
                 </>
               )}
             </>
@@ -291,7 +297,9 @@ function Workspace({
                     Unsaved draft · {profile.data.name} → {name}
                   </p>
                 )}
-                <Button disabled>Publish changes</Button>
+                {view.canDraftName && (
+                  <FutureAction>Publish changes</FutureAction>
+                )}
                 <h3>Inherited defaults</h3>
                 <pre className='overflow-auto'>
                   {JSON.stringify(profile.data.defaults, null, 2) ??

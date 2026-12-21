@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import type { Systems } from './systems'
 
 type Agent = {
   computerId: string
@@ -14,6 +15,10 @@ export type Picker = {
   actorId: string
   grantRevision: string
   agents: readonly Agent[]
+  machines?: Parameters<typeof Systems>[0]['rows']
+  denied?: boolean
+  unavailable?: boolean
+  inboxPlanned?: boolean
   customize?: boolean
   create: (() => void) | null
   // Server re-resolves the exact target and a verified origin at click time.

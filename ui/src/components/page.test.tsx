@@ -6,15 +6,13 @@ import { QueryView } from './page'
 const base = { data: undefined, isPending: false, error: null }
 
 describe('QueryView', () => {
-  it('says a page is not connected yet on 404', async () => {
-    const { getByText } = await render(
+  it('does not infer a future capability from a hidden or missing resource', async () => {
+    const { getByRole } = await render(
       <QueryView query={{ ...base, error: new ApiError(404) }} what='Usage'>
         {() => 'never'}
       </QueryView>
     )
-    await expect
-      .element(getByText('Usage is on the way.', { exact: false }))
-      .toBeInTheDocument()
+    await expect.element(getByRole('alert')).toHaveTextContent('did not load')
   })
 
   it('shows an alert on other errors', async () => {

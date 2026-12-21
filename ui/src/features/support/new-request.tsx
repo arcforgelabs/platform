@@ -13,6 +13,7 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { FutureAction } from '@/components/future-action'
 
 export function NewRequest({ account }: { account?: string }) {
   const [open, setOpen] = useState(false)
@@ -161,6 +162,7 @@ function RequestForm({
           </select>
         </div>
       )}
+      <FutureAction>Attach a file</FutureAction>
       {create.error && (
         <p role='alert' className='text-sm text-destructive'>
           {create.error.message}

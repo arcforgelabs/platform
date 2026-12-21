@@ -1,1 +1,0 @@
-import{a as e,n as t}from"./jsx-runtime-Wy9s6hX0.js";var n=e(t(),1),r=(0,n.createContext)({soon:!1,set:()=>{}}),i=()=>(0,n.useContext)(r).soon,a=e=>e?{inert:!0,"aria-disabled":!0,className:`pointer-events-none opacity-40 select-none`}:{className:``};export{a as n,i as r,r as t};

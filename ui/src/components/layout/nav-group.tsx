@@ -38,7 +38,8 @@ import {
 export function NavGroup({ title, items, place }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
   const href = useLocation({ select: (location) => location.href })
-  const staff = useMe().data?.staff === true
+  const me = useMe().data
+  const staff = me?.staff === true
   return (
     // No visible headings, as the Blacksmith console; the bottom group sits
     // at the foot of the sidebar.
@@ -51,7 +52,7 @@ export function NavGroup({ title, items, place }: NavGroupProps) {
             const key = `${item.title}-${item.url}`
 
             if (item.menu === 'notifications')
-              return <NotificationsButton key={key} />
+              return me?.pilotAccount ? null : <NotificationsButton key={key} />
 
             if (!item.items)
               return <SidebarMenuLink key={key} item={item} href={href} />

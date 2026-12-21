@@ -48,6 +48,7 @@ export function SettingsGeneral() {
                   key={me.uid + '/' + org.id}
                   account={org.id}
                   recipient={me.uid!}
+                  owner={org.role === 'owner'}
                   name={org.name}
                 />
               ))}

@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/tooltip'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { EmptyState } from '@/components/empty-state'
+import { FutureAction } from '@/components/future-action'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
@@ -175,15 +176,25 @@ export function Claws() {
       )}
       <QueryView query={query} what='The agent list'>
         {(claws) => (
-          <Agents
-            claws={claws}
-            selfHosted={selfHosted.gateways}
-            pending={selfHosted.pending}
-            search={search}
-            view={view}
-            filter={filter}
-            onFilter={setFilter}
-          />
+          <>
+            <Agents
+              claws={claws}
+              selfHosted={selfHosted.gateways}
+              pending={selfHosted.pending}
+              search={search}
+              view={view}
+              filter={filter}
+              onFilter={setFilter}
+            />
+            {claws.some(
+              (c) => c.account && accounts?.some((a) => a.id === c.account)
+            ) && (
+              <div className='mt-6 flex flex-wrap gap-3'>
+                <FutureAction>Systems</FutureAction>
+                <FutureAction>Customize an agent</FutureAction>
+              </div>
+            )}
+          </>
         )}
       </QueryView>
     </Page>

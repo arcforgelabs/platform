@@ -13,6 +13,7 @@ import {
   DialogFooter,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import { FutureAction } from '@/components/future-action'
 import { ComputerGrants, type Edit } from './computer-grants'
 
 type Level = 'operate' | 'administer'
@@ -214,6 +215,9 @@ export function ManageAccess({
             ) : (
               <fieldset disabled={save.isPending || change?.kind === 'role'}>
                 <legend className='text-sm font-medium'>Computer access</legend>
+                {!account.staffRoster && account.role === 'owner' && (
+                  <FutureAction>Set access for future computers</FutureAction>
+                )}
                 <p className='my-2 text-xs text-muted-foreground'>
                   {account.staffRoster
                     ? 'Staff need an explicit computer assignment.'

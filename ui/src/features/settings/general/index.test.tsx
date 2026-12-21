@@ -15,6 +15,25 @@ const me = (role: 'owner' | 'admin' | 'member') => ({
 })
 
 describe('General settings', () => {
+  it('keeps working controls and hides billing options for a member', async () => {
+    const screen = await renderRoute('/settings/general', {
+      me: { ...me('member'), uid: 'viewer' },
+      'me-account': account,
+    })
+    await expect
+      .element(screen.getByRole('button', { name: 'Email · Agent ready' }))
+      .toBeDisabled()
+    await expect
+      .element(screen.getByRole('button', { name: 'Email · Agent ready' }))
+      .toHaveAccessibleDescription('Coming soon')
+    await expect
+      .element(screen.getByRole('button', { name: 'Email · Billing' }))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('combobox', { name: 'Theme' }))
+      .toBeEnabled()
+  })
+
   afterEach(() => vi.unstubAllGlobals())
 
   it('shows the organisation apart from the person, and an Owner renames it', async () => {
