@@ -33,7 +33,11 @@ const db:ConsoleDb=raw
 consume(raw)
 raw.prepare('x')
 const {['prepare']:query}=raw
-;(raw as ConsoleDb).prepare('x')`
+;(raw as ConsoleDb).prepare('x')
+declare function route(ctx:{data:{db:ConsoleDb}}):void
+route(raw)
+const ctx={data:{db:raw}}
+route(ctx)`
       : read(name)
   const program = ts.createProgram([...files, probe], options, host)
   const checker = program.getTypeChecker()
@@ -52,6 +56,40 @@ const {['prepare']:query}=raw
       d.parent.name.text === 'ConsoleDb'
     )
   }
+  function unchecked(
+    expected: ts.Type,
+    actual: ts.Type,
+    seen = new Set<ts.Type>()
+  ): boolean {
+    if (
+      expected === actual ||
+      actual.flags & ts.TypeFlags.Never ||
+      seen.has(expected)
+    )
+      return false
+    if (expected.getProperty('prepare')?.declarations?.some(checkedMethod)) {
+      const supplied = actual.getProperty('prepare')?.declarations
+      return !supplied?.length || supplied.some((d) => !checkedMethod(d))
+    }
+    if (!(expected.flags & ts.TypeFlags.Object)) return false
+    seen.add(expected)
+    const unsafe = expected.getProperties().some((field) => {
+      const d = field.valueDeclaration
+      if (!d || d.getSourceFile().isDeclarationFile) return false
+      const given = actual.getProperty(field.name)
+      if (!given && !(actual.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)))
+        return false
+      return unchecked(
+        checker.getTypeOfSymbolAtLocation(field, d).getNonNullableType(),
+        given
+          ? checker.getTypeOfSymbolAtLocation(given, d).getNonNullableType()
+          : actual,
+        seen
+      )
+    })
+    seen.delete(expected)
+    return unsafe
+  }
   const failures: string[] = []
   let checked = 0
   for (const name of [probe, ...files]) {
@@ -66,20 +104,13 @@ const {['prepare']:query}=raw
           ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)
             ? checker.getTypeAtLocation(node)
             : checker.getContextualType(node)
-        if (
-          expected
-            ?.getNonNullableType()
-            .getProperty('prepare')
-            ?.declarations?.some(checkedMethod)
-        ) {
+        if (expected) {
           const value =
             ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)
               ? node.expression
               : node
           const actual = checker.getTypeAtLocation(value).getNonNullableType()
-          if (actual.flags & ts.TypeFlags.Never) return
-          const supplied = actual.getProperty('prepare')?.declarations
-          if (!supplied?.length || supplied.some((d) => !checkedMethod(d)))
+          if (unchecked(expected.getNonNullableType(), actual))
             failures.push(
               relative +
                 ': unchecked input at line ' +
@@ -142,6 +173,8 @@ const {['prepare']:query}=raw
         'query-guard-probe.ts:6',
         'query-guard-probe.ts: unbound prepare at line 7',
         'query-guard-probe.ts: unchecked input at line 8',
+        'query-guard-probe.ts: unchecked input at line 10',
+        'query-guard-probe.ts: unchecked input at line 12',
       ])
       failures.length = 0
       checked = 0
