@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { it, expect } from 'vitest'
 import { pgDatabase } from '../db'
 import { testPools } from '../pg/test-pool'
@@ -6,14 +5,6 @@ import { testPools } from '../pg/test-pool'
 it('keeps the proposed 0047/23 tables private and version history immutable', async () => {
   const pools = await testPools()
   try {
-    const sql = (name: string) =>
-      readFileSync(import.meta.dirname + '/' + name, 'utf8')
-    await pools.pg.exec(
-      'BEGIN; SET LOCAL ROLE console_owner; SET LOCAL search_path=console;' +
-        sql('schema.sql') +
-        sql('23-policy.sql') +
-        'COMMIT;'
-    )
     const system = pgDatabase(pools.system, { role: 'system' })
     const app = pgDatabase(pools.app, {
       role: 'app',

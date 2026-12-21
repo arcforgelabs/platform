@@ -560,7 +560,7 @@ CREATE TABLE customize_versions (
 ALTER TABLE customize_operations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customize_operations FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON customize_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON customize_operations TO console_system;
+GRANT SELECT, INSERT, UPDATE (stage, receipt) ON customize_operations TO console_system;
 ALTER TABLE customize_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customize_versions FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON customize_versions TO console_system USING (app_system()) WITH CHECK (app_system());

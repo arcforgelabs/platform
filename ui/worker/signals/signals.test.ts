@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { it, expect } from 'vitest'
 import { editHealth } from '../connector/health-decision'
 import { pgDatabase } from '../db'
@@ -66,14 +65,6 @@ it('requires fresh paired probes, signed reports and configuration for recovery'
 it('keeps one gateway incident and scopes its receipts to the recipient and occurrence', async () => {
   const pools = await testPools()
   try {
-    const sql = (file: string) =>
-      readFileSync(import.meta.dirname + '/' + file, 'utf8')
-    await pools.pg.exec(
-      'BEGIN; SET LOCAL ROLE console_owner; SET LOCAL search_path=console;' +
-        sql('0046.sql') +
-        sql('22-policy.sql') +
-        'COMMIT;'
-    )
     const db = pgDatabase(pools.system, { role: 'system' })
     const app = pgDatabase(pools.app, {
       role: 'app',
