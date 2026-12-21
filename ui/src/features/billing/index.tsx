@@ -19,6 +19,7 @@ import { day, money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/empty-state'
+import { FutureAction } from '@/components/future-action'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 import { OrganisationStatement } from '@/features/usage/statement'
@@ -78,6 +79,9 @@ function AccountBilling() {
       ) : (
         <p>{active.name}</p>
       )}
+      <div className='flex flex-wrap gap-3'>
+        <FutureAction>Set automatic top-ups</FutureAction>
+      </div>
       <OrganisationStatement
         key={active.id}
         accountId={active.id}

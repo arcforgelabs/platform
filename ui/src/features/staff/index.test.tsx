@@ -161,7 +161,13 @@ describe('Staff page', () => {
     for (const name of ['Computers', 'People']) {
       await expect
         .element(
-          overview.getByRole('region', { name }).getByText('Coming soon')
+          overview
+            .getByRole('region', { name })
+            .getByText(
+              name === 'Computers'
+                ? 'No computers to show.'
+                : 'No people to show.'
+            )
         )
         .toBeVisible()
     }

@@ -26,7 +26,7 @@ export function Systems({
   open,
 }: {
   rows: Row[]
-  open: (target: Target) => void
+  open: ((target: Target) => void) | null
 }) {
   const [search, setSearch] = useState('')
   const filtered = rows.filter((r) =>
@@ -57,7 +57,7 @@ export function Systems({
             <h3 className='font-medium'>
               {target.nodeId ?? target.computerId}
             </h3>
-            {desktop && (
+            {desktop && open && (
               <Button variant='outline' onClick={() => open(target)}>
                 View desktop
               </Button>

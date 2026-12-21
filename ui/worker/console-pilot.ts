@@ -2,30 +2,19 @@ import { ACCOUNT_ID } from './access'
 import { preferences } from './account/preferences'
 import { sessionActivity } from './account/session-activity'
 import { customizeRoute } from './customize/route'
-import { resolveAgentOpen, visibleHosts } from './gateways/inventory'
+import { gatewayConsole } from './gateways/console'
 import { memberGrants } from './pg/member-grants'
 import { json, type RouteContext } from './routes/context'
 import { notificationsRoute } from './signals/route'
 
-type Read = Parameters<typeof visibleHosts>[0]
-type Target = Parameters<typeof resolveAgentOpen>[1]
+type GatewayServices = Parameters<typeof gatewayConsole>[0]
+type Target = Parameters<ReturnType<typeof gatewayConsole>['resolve']>[2]
 
 // Installed only by the trusted Worker composition root. A shadow comparison
 // cannot supply these decisions. No request or environment JSON is a service.
 export type ConsolePilot = {
   enabled(accountId: string): boolean
-  snapshot(
-    identity: RouteContext['identity'],
-    accountId: string
-  ): Promise<
-    | (Pick<Read, 'inventory' | 'grants'> & {
-        grantRevision: string
-        expiresAt: number
-        // Verified origin for this exact generation, never a browser URL.
-        origin(target: Target): string | null
-      })
-    | null
-  >
+  gateways: Omit<GatewayServices, 'enabled'>
   customize?: Parameters<typeof customizeRoute>[0]
   grantPolicy?: RouteContext['grantPolicy']
   signals?: Omit<Parameters<typeof notificationsRoute>[0], 'load'>
@@ -62,7 +51,6 @@ export async function consoleRoute(
   if (!path || !pilot) return null
   const [, accountId, action] = path
   const hidden = () => json({ code: 'not_found' }, 404)
-  const unavailable = () => json({ code: 'unavailable' }, 503)
   const { dir, identity } = ctx
   const actorId = identity.uid
   if (
@@ -99,59 +87,63 @@ export async function consoleRoute(
         .catch(() => null)
     : null
   if (opening && (!body?.target || body.actorId !== actorId)) return hidden()
-  const snapshot = await pilot.snapshot(identity, accountId)
-  const now = Date.now()
-  if (
-    !snapshot ||
-    !snapshot.grantRevision ||
-    !Number.isSafeInteger(snapshot.expiresAt) ||
-    snapshot.expiresAt <= now
-  )
-    return unavailable()
-  const { grantRevision, grants, inventory } = snapshot
-  if (
-    grants.some(
-      (g) =>
-        g.grantRevision !== grantRevision || g.expiresAt < snapshot.expiresAt
-    )
-  )
-    return unavailable()
-  const read = { enabled: true, accountId, actorId, now, grants, inventory }
+
+  // A single assignment revision covers the actor's computers. Read it again
+  // after discovery. Never expose the gateway adapter's aggregated revision
+  // as an individual grant revision to Customize or Signals.
+  const { access, load } = pilot.gateways
+  let grantRevision: string | undefined
+  let expiresAt = Number.MAX_SAFE_INTEGER
+  const api = gatewayConsole({
+    enabled: true,
+    load,
+    access: {
+      async visible(user, id) {
+        const grants = await access.visible(user, id)
+        if (!grants.length) return []
+        grantRevision ??= grants[0].grantRevision
+        if (
+          !grantRevision ||
+          grants.some(
+            (g) =>
+              g.accountId !== accountId ||
+              g.actorId !== actorId ||
+              g.grantRevision !== grantRevision ||
+              !Number.isSafeInteger(g.expiresAt)
+          )
+        )
+          return []
+        for (const grant of grants)
+          expiresAt = Math.min(expiresAt, grant.expiresAt)
+        if (
+          expiresAt <= Date.now() ||
+          (body && body.grantRevision !== grantRevision)
+        )
+          return []
+        return grants
+      },
+    },
+  })
   if (body) {
-    if (body.grantRevision !== grantRevision) return hidden()
-    const resolved = resolveAgentOpen(read, body.target)
-    if (!('target' in resolved)) return hidden()
-    const origin = snapshot.origin(resolved.target)
-    if (!origin) return unavailable()
-    let url: URL
-    try {
-      url = new URL(origin)
-    } catch {
-      return unavailable()
-    }
-    if (url.protocol !== 'https:' || url.origin !== origin) return unavailable()
-    url.pathname = '/new'
-    url.searchParams.set('agent', resolved.target.upstreamAgentId)
-    return json({ href: url.href })
+    const result = await api.resolve(identity, accountId, body.target)
+    if (!('href' in result) || expiresAt <= Date.now()) return hidden()
+    return json({ href: result.href })
   }
-  const hosts = Array.from(visibleHosts(read).values())
-  const agents = hosts.flatMap(({ grant, agents }) =>
-    agents.map((agent) => ({
-      ...agent,
-      label: agent.agentId,
-      canOpen: grant.capabilities.includes('agent.open'),
-    }))
-  )
+  const { agents, machines } = await api.list(identity, accountId)
+  if (!grantRevision || expiresAt <= Date.now()) return hidden()
   return json({
     accountId,
     actorId,
     grantRevision,
-    expiresAt: snapshot.expiresAt,
+    expiresAt,
     agents,
+    // No desktop control until the bridge can close revoked sessions.
+    machines: machines.map((row) => ({ ...row, desktop: null })),
     targets:
       ctx.grantPolicy && ctx.data && pilot.signals?.enabled
-        ? hosts.flatMap(({ grant, agents }) => {
-            const { computerId, gatewayId, generation } = grant
+        ? machines.flatMap(({ target, agents }) => {
+            if (target.nodeId !== null) return []
+            const { computerId, gatewayId, generation } = target
             const host = { accountId, computerId, gatewayId, generation }
             return [
               { ...host, label: computerId, agentId: null },

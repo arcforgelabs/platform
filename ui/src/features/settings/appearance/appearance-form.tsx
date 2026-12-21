@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils'
 import { useTheme } from '@/context/theme-provider'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AsciiArt } from '@/components/ascii-art'
+import { SoonLabel } from '@/components/future-action'
 import { MascotPreview } from '@/components/mascot-preview'
 import { MASCOTS } from '@/components/mascots'
 import { SettingRow, SettingsCard } from '../components/content-section'
@@ -199,13 +200,9 @@ export function AgentPictures() {
                   <span className='flex h-20 items-center justify-center overflow-hidden rounded-md bg-primary/5'>
                     <PicturePreview picture={p} />
                   </span>
-                  <span className='flex items-center justify-between gap-2 px-1'>
+                  <span className='flex flex-wrap items-center justify-between gap-2 px-1'>
                     {pictureNames[p]}
-                    {soon && (
-                      <span className='rounded-md border px-1.5 text-[10px] text-muted-foreground'>
-                        Soon
-                      </span>
-                    )}
+                    {soon && <SoonLabel />}
                     {on && <Check className='size-4 text-primary' />}
                   </span>
                 </button>

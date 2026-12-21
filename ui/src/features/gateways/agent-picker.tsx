@@ -161,7 +161,15 @@ function Selection({ storage, data }: { storage: string; data: Picker }) {
           </div>
         </>
       ) : (
-        <p className='text-muted-foreground'>No agents are available to you.</p>
+        <p role='status' className='text-muted-foreground'>
+          {data.denied
+            ? 'No agents are available to you.'
+            : data.unavailable
+              ? 'Agent list unavailable. Retrying…'
+              : !data.grantRevision
+                ? 'Loading agents…'
+                : 'No agents are available to you.'}
+        </p>
       )}
       {notice && <p role='status'>{notice}</p>}
       {create && (

@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { useMe } from '@/lib/api'
+import { FutureAction } from '@/components/future-action'
 import { InboxContext, type Targets } from '@/components/layout/pilot-context'
 import { Page, QueryView } from '@/components/page'
 import { Claws } from '@/features/claws'
@@ -7,6 +8,7 @@ import { CustomizePage } from '@/features/customize'
 import { fetchCustomize } from '@/features/customize/client'
 import { AgentPicker } from './agent-picker'
 import { GatewayContext, type Picker } from './context'
+import { Systems } from './systems'
 
 type Snapshot = Omit<Picker, 'create' | 'resolve'> & {
   expiresAt: number
@@ -55,6 +57,8 @@ function Session({
   actorId: string
   children: ReactNode
 }) {
+  const [denied, deny] = useState(false)
+  const [failed, fail] = useState(false)
   const [snapshot, set] = useState<Snapshot | null>(null)
   const path = '/api/accounts/' + encodeURIComponent(accountId) + '/agents'
   useEffect(() => {
@@ -66,6 +70,14 @@ function Session({
         ...options,
         signal: controller.signal,
       })
+      if (controller.signal.aborted) return
+      if ([401, 403, 404].includes(response.status)) {
+        window.clearTimeout(expiry)
+        set(null)
+        fail(false)
+        deny(true)
+        return
+      }
       if (!response.ok) {
         if (response.status < 500 && response.status !== 429) set(null)
         throw Error()
@@ -84,6 +96,7 @@ function Session({
         throw Error()
       }
       window.clearTimeout(expiry)
+      fail(false)
       set(next)
       expiry = window.setTimeout(
         () => set(null),
@@ -97,6 +110,7 @@ function Session({
     function load() {
       void refresh().catch(() => {
         if (controller.signal.aborted) return
+        fail(true)
         timer = window.setTimeout(load, 15000)
       })
     }
@@ -115,6 +129,10 @@ function Session({
     grantRevision: live?.grantRevision ?? '',
     create: null,
     customize: live?.customize,
+    machines: live?.machines,
+    denied,
+    unavailable: failed,
+    inboxPlanned: !!live && !live.targets,
     async resolve(target, signal) {
       if (!live || live.expiresAt <= Date.now()) throw Error()
       const result = await fetch(path + '/resolve', {
@@ -162,7 +180,10 @@ export function AgentsPage() {
   return (
     <Page title='Agents'>
       <AgentPicker data={data} />
-      {data.customize && (
+      {data.agents.some((a) => a.canOpen) && !data.customize && (
+        <FutureAction>Customize an agent</FutureAction>
+      )}
+      {data.agents.some((a) => a.canOpen) && data.customize && (
         <Customize
           key={JSON.stringify([
             data.accountId,
@@ -172,6 +193,11 @@ export function AgentsPage() {
           ])}
           data={data}
         />
+      )}
+      {data.machines && (
+        <div className='mt-6'>
+          <Systems rows={data.machines} open={null} />
+        </div>
       )}
     </Page>
   )
@@ -211,6 +237,7 @@ function Details({
   data: Picker
   agent: Picker['agents'][number]
 }) {
+  const [unavailable, fail] = useState(false)
   const [page, set] = useState<Awaited<ReturnType<typeof fetchCustomize>>>(null)
   const { actorId, accountId, grantRevision } = data
   const { computerId, gatewayId, generation, agentId, upstreamAgentId } = agent
@@ -238,18 +265,23 @@ function Details({
           controller.signal.aborted ||
           !result ||
           result.expiresAt <= Date.now()
-        )
+        ) {
+          if (!controller.signal.aborted) fail(true)
           return
+        }
         set(result)
         timer = window.setTimeout(
           () => {
             controller.abort()
             set(null)
+            fail(true)
           },
           Math.min(result.expiresAt - Date.now(), 2147483647)
         )
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!controller.signal.aborted) fail(true)
+      })
     return () => {
       controller.abort()
       window.clearTimeout(timer)
@@ -264,6 +296,12 @@ function Details({
     agentId,
     upstreamAgentId,
   ])
+  if (unavailable)
+    return (
+      <p role='alert'>
+        Agent settings are unavailable. Choose the agent again to retry.
+      </p>
+    )
   return page ? (
     <CustomizePage
       {...page}

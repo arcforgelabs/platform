@@ -6,7 +6,7 @@ import {
   useStaffTickets,
 } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
-import { ComingSoon } from '@/components/coming-soon'
+import { FutureAction } from '@/components/future-action'
 import { Page, QueryView } from '@/components/page'
 import { TicketTable } from '@/features/support'
 import { TicketSheet } from '@/features/support/ticket'
@@ -23,9 +23,13 @@ const filters: { value: TicketState | 'all'; label: string }[] = [
 export function StaffTicketTools() {
   const me = useMe()
   const desk = me.data?.supportDesk
+  const allowed =
+    !me.isError &&
+    me.data?.staff &&
+    (me.data.staffRole === 'admin' || me.data.staffRole === 'support')
   return (
     <Page title='Tickets'>
-      {me.data?.staff && me.data.supportClaims && desk ? (
+      {allowed && me.data?.supportClaims && desk ? (
         <div className='space-y-8'>
           <section className='max-w-xl space-y-4'>
             <h2 className='text-lg font-semibold'>
@@ -39,9 +43,11 @@ export function StaffTicketTools() {
           </section>
           <ChatwootRecovery desk={desk} />
         </div>
-      ) : (
-        <ComingSoon what='The Staff ticket inbox' />
-      )}
+      ) : me.isError ? (
+        <p role='alert'>Ticket tools did not load.</p>
+      ) : allowed ? (
+        <FutureAction>Open the Staff ticket inbox</FutureAction>
+      ) : null}
     </Page>
   )
 }
