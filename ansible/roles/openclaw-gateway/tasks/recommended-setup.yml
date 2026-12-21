@@ -85,7 +85,7 @@
       {%- if docker.image | default('openclaw-sandbox:bookworm-slim') == 'openclaw-sandbox:bookworm-slim' -%}
       {%- set rec = rec | combine({'agents': {'defaults': {'sandbox': {'docker': {'image': 'openclaw-sandbox:bookworm-slim'}}}}}, recursive=true) -%}
       {%- endif -%}
-      {%- if not openclaw_gateway_limited_access -%}
+      {%- if not openclaw_gateway_limited_access | default(false) | bool -%}
       {%- set rec = rec | combine({'agents': {'defaults': {'sandbox': {'docker': {'network': 'none'}}}}}, recursive=true) -%}
       {%- endif -%}
       {%- set rec = rec | combine({'tools': rec.tools | dict2items | rejectattr('key', 'equalto', 'profile') | items2dict}) -%}
