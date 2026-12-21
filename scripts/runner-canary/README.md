@@ -454,6 +454,47 @@ independent recovery. Even on success revoke vendor credentials, retire
 the exact role and policies, destroy both private KV versions and check
 the cleanup receipt at job end. Record no credentials in the diary.
 
+### Held owner adapter
+
+`pilot_owner.py` cannot obtain owner access or run from a production command.
+Never replay the first grant. Keep the writer off until live qualification.
+
+1. Verify the installed source, private Deploy, approved digest, five voters,
+   active node, exclusive lock, backup and independent audit. Use a durable
+   private journal for the pilot. Never replace reservations. Separately
+   attest prior issuance, including batch grants, both pilot policy assignments,
+   inherited access, other operators and the inventory digest. A digest alone
+   cannot authenticate the evidence.
+2. Require clean Staff readback. Under a separate approval, `bind_staff`
+   creates the dedicated mount, entity, alias, internal group and role for
+   one subject. Keep the client secret private. Bind the returned entity in
+   the approval settings. Require a KV v2 store enforcing CAS and ten-minute
+   deletion. Only the approved `new_store` branch creates a missing store.
+   Never change existing defaults. Precreating metadata turns the first
+   create into an update. Stop and inspect partial setup, including any
+   live role. Keep the existing two ACLs.
+3. For this one protected dispatch, `issue` requires a fresh approved owner
+   window of at most five minutes. Check the private plan, source, issuer
+   qualification, exact Deploy and waiting job. In addition to the three
+   job policies it sets up a metadata reader and a retirement rule. Stage
+   nonrenewable requester, inspector, verifier and publisher tokens through
+   separate private channels. Hold recipients for owner revocation and
+   independent readback. Quarantine partial delivery. Never repeat issuance.
+4. Run `supervise` in an independent process with only the eight-minute
+   cleanup token. Require its acknowledgement before setup continues.
+   The timer must survive issuer loss. Check for a stranded cleanup policy
+   or credential on any handoff failure. Supply only a bounded local read
+   of independently verified evidence. Reconcile the audit, job, database
+   and provider revocation before attesting both metadata digests and the
+   store UUID. Missing evidence preserves data. The two deletes are separate
+   operations. Stop on uncertainty and inspect both. Verify all removals,
+   wait for session expiry and confirm denial separately. The timer cannot
+   revoke provider credentials. No live transport or new recovery is supplied.
+
+Run `python3 -I -B scripts/runner-canary/test-pilot-owner.py /path/to/verified/bao`
+with only loopback networking and verified stock OpenBao 2.7.4. Discovery,
+GitHub, custody and expiry time are simulated. Live qualification is separate.
+
 ## First installation and release
 
 The one-time owner adapter for first_install.py must be independently admitted.

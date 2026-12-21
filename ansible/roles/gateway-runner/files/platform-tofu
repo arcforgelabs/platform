@@ -2608,7 +2608,55 @@ base = set(expected)
 domain = "cloudflare_workers_custom_domain.stage[0]"
 expected[domain] = {"hostname": name + ".arcforge.au", "service": name}
 seen, creates, resources = set(), set(), {}
-require("refresh", not p.get("resource_drift") and not p.get("deferred_changes"))
+require("complete", not p.get("errored"))
+require("deferred", not p.get("deferred_changes"))
+if p.get("resource_drift"):
+    # Report fixed labels only. Never echo provider data, paths or addresses.
+    labels = {
+        "cloudflare_workers_kv_namespace.policy": "kv",
+        "cloudflare_queue.usage": "usage",
+        "cloudflare_queue.failed": "failed",
+        "cloudflare_workers_script.stage": "worker",
+        "cloudflare_queue_consumer.stage": "consumer",
+        "cloudflare_workers_script_subdomain.stage": "subdomain",
+        domain: "hostname",
+    }
+    fields = set("""account_id annotations assets bindings body_part cache_options cert_id
+        compatibility_date compatibility_flags consumer_id consumers consumers_total_count
+        content content_file content_sha256 content_type created_on dead_letter_queue enabled
+        environment etag exports files force handlers has_assets has_modules hostname id
+        jurisdiction keep_assets keep_bindings last_deployed_from limits logpush main_module
+        migration_tag migrations modified_on named_handlers observability package_dependencies
+        placement placement_mode placement_status previews_enabled producers producers_total_count
+        queue_id queue_name script_name service settings startup_time_ms supports_url_encoding
+        tail_consumers title type usage_model zone_id zone_name""".split())
+    def describe(row):
+        label = labels.get(row.get("address"), "other")
+        change = row["change"]
+        before, after = change.get("before"), change.get("after")
+        if label == "other" or change.get("actions") != ["update"]:
+            return label + ":unexpected"
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            return label + ":incomplete"
+        changed = {k for k in before.keys() | after.keys()
+                   if k not in before or k not in after or before[k] != after[k]}
+        tags = fields & changed
+        if changed - fields:
+            tags.add("other")
+        if label == "usage" and changed & {"consumers", "producers"}:
+            # Identify expected links for investigation only. Still reject every drift.
+            producers, consumers = after.get("producers"), after.get("consumers")
+            if (isinstance(producers, list) and len(producers) == 1
+                    and isinstance(producers[0], dict) and producers[0].get("type") == "worker"
+                    and producers[0].get("script") == name):
+                tags.add("single-stage-producer")
+            if (isinstance(consumers, list) and len(consumers) == 1
+                    and isinstance(consumers[0], dict) and consumers[0].get("type") == "worker"
+                    and consumers[0].get("script_name") == name
+                    and consumers[0].get("dead_letter_queue") == name + "-failed"):
+                tags.add("single-stage-consumer")
+        return label + ":" + (",".join(sorted(tags)) or "unclassified")
+    require("drift " + " ".join(sorted({describe(row) for row in p["resource_drift"]})), False)
 for row in p["resource_changes"]:
     address, change = row["address"], row["change"]
     if row["mode"] == "data":
