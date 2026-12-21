@@ -88,14 +88,19 @@ function Selection({ storage, data }: { storage: string; data: Picker }) {
       if (copy) {
         if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write)
           await navigator.clipboard.writeText(await link())
-        else
-          await navigator.clipboard.write([
-            new ClipboardItem({
-              'text/plain': link().then(
-                (href) => new Blob([href], { type: 'text/plain' })
-              ),
-            }),
-          ])
+        else {
+          const content = link().then(
+            (href) => new Blob([href], { type: 'text/plain' })
+          )
+          // Permission denial can prevent the browser from ever consuming
+          // the ClipboardItem. Observe both promises from the same gesture.
+          const write = Promise.resolve().then(() =>
+            navigator.clipboard.write([
+              new ClipboardItem({ 'text/plain': content }),
+            ])
+          )
+          await Promise.all([content, write])
+        }
         setNotice('Link copied')
       } else window.location.assign(await link())
       if (!controller.signal.aborted) remember(storage, identity(agent))
