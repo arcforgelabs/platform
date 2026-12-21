@@ -82,7 +82,7 @@ class LimitedAccess(unittest.TestCase):
                                                                   'staff': {'emails': ['a@example.com']}}):
             config = render(customer)
             self.assertEqual(config['agents']['defaults']['sandbox']['mode'], 'all')
-            self.assertEqual(config['agents']['defaults']['sandbox']['docker']['network'], 'none')
+            self.assertEqual(config['agents']['defaults']['sandbox']['docker']['network'], 'arc-sandbox-web')
             for role in config['gateway']['roles']['definitions'].values():
                 self.assertNotIn('sandbox', role)
 

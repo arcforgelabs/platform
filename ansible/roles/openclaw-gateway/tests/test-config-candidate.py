@@ -78,7 +78,7 @@ class ConfigCandidate(unittest.TestCase):
             'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'recommended-setup'}}]}]))
         result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
-            env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent),
+            env=dict(os.environ, ANSIBLE_SKIP_TAGS='sandbox-host', ANSIBLE_ROLES_PATH=str(ROLE.parent),
                      PATH=str(cli.parent) + os.pathsep + os.environ['PATH']))
         calls = (cli.parent / 'calls.log').read_text().splitlines() if (cli.parent / 'calls.log').exists() else []
         leftovers = [p for p in Path(tempfile.gettempdir()).glob('openclaw-config-candidate-*') if p.stat().st_uid == os.getuid()]
@@ -88,14 +88,14 @@ class ConfigCandidate(unittest.TestCase):
         result, written, calls, _ = self.run_setup('accept')
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn('skills', written)
-        self.assertEqual(written['plugins']['entries']['skill-workshop'], {'config': {'autonomous': {'mode': 'off'}}})
+        self.assertEqual(written['plugins']['entries']['skill-workshop'], {'config': {'autonomous': {'mode': 'propose'}}})
         self.assertTrue(any(c.startswith('gateway stop') for c in calls))
 
     def test_a_release_without_the_plugin_gets_skills_workshop(self):
         # 2026.11.5 and 2026.11.7 ignore the plugin key with a warning (26 Nov 2026).
         result, written, calls, leftovers = self.run_setup('no-plugin')
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(written['skills']['workshop'], {'autonomous': {'mode': 'off'}})
+        self.assertEqual(written['skills']['workshop'], {'autonomous': {'mode': 'propose'}})
         self.assertNotIn('skill-workshop', written['plugins']['entries'])
         self.assertTrue(written['plugins']['entries']['unrelated-test-plugin']['enabled'])
         validations = [c for c in calls if c.startswith('config validate')]
@@ -247,7 +247,7 @@ class ConfigRepair(unittest.TestCase):
             'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'config-repair'}}]}]))
         result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
-            env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
+            env=dict(os.environ, ANSIBLE_SKIP_TAGS='sandbox-host', ANSIBLE_ROLES_PATH=str(ROLE.parent)))
         calls = (cli.parent / 'calls.log').read_text().splitlines()
         return result, json.loads(config.read_text()), calls
 

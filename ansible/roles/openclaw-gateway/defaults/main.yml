@@ -75,9 +75,8 @@ openclaw_gateway_gh_key_fprs: # gitleaks:allow (public key fingerprints)
 openclaw_gateway_zone: arcforge.space
 openclaw_gateway_r2_account_id: fdc03af65091401927c0557d895df743
 
-# The upstream default sandbox image, from the inline Dockerfile in
-# docs.openclaw.ai/gateway/sandboxing/images-and-setup (read 2026-10-18).
-openclaw_gateway_sandbox_image: openclaw-sandbox:bookworm-slim
+# Bump the tag when changing sandbox.Dockerfile. Existing boxes retain the stock image.
+openclaw_gateway_sandbox_image: arc-sandbox:bookworm-tools-v1
 # The stock browser sidecar is built from the reviewed upstream source in
 # tasks/sandbox-browser.yml. Its image is separate from the shell sandbox.
 openclaw_gateway_sandbox_browser_image: openclaw-sandbox-browser:platform-2026.12.1

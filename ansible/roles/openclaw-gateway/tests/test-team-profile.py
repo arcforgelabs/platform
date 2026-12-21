@@ -42,7 +42,7 @@ class TeamProfile(unittest.TestCase):
         self.assertEqual(config['gateway']['roles']['definitions']['member']['agents'], ['roboforge'])
         self.assertNotIn('assignments', config['gateway']['roles'])
         self.assertEqual(config['agents']['defaults']['sandbox']['docker'], {
-            'network': 'none', 'image': values['openclaw_gateway_sandbox_image'],
+            'network': 'arc-sandbox-web', 'image': values['openclaw_gateway_sandbox_image'],
         })
 
     def test_image_check_uses_configured_image_and_refuses_missing_image(self):

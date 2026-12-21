@@ -55,14 +55,14 @@
     'mode': 'all', 'backend': 'docker', 'scope': 'session',
     'workspaceAccess': 'rw',
     'sessionToolsVisibility': 'all',
-    'docker': {'network': 'none', 'image': openclaw_gateway_sandbox_image},
+    'docker': {'network': 'arc-sandbox-web', 'image': openclaw_gateway_sandbox_image},
     'browser': {
       'enabled': true, 'image': openclaw_gateway_sandbox_browser_image,
-      'allowHostControl': false, 'headless': true, 'noVncEnabled': false, 'binds': [],
+      'allowHostControl': false, 'headless': false, 'noVncEnabled': true, 'binds': [],
     },
   }}},
   'tools': {
-    'elevated': {'enabled': false},
+    'profile': 'full', 'elevated': {'enabled': false},
     'sessions': {'visibility': 'agent'},
     'web': {'search': {'provider': 'parallel-free'}},
     'sandbox': {'tools': {'alsoAllow': [
@@ -78,7 +78,7 @@
       'knowledge': {'enabled': true, 'config': {'maintenance': {'timezone': openclaw_gateway_dreaming_timezone}}},
       'memory-core': {'enabled': false},
       'parallel': {'enabled': true},
-      'skill-workshop': {'config': {'autonomous': {'mode': 'off'}}},
+      'skill-workshop': {'config': {'autonomous': {'mode': 'propose'}}},
     },
   },
   'memory': {'search': {'sources': ['memory'], 'rememberAcrossConversations': false}},
@@ -124,7 +124,7 @@
 {%- endif -%}
 {%- endif -%}
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
-    shell and file tools in its own container with no network, so no chat can
+    shell and file tools in its own container with filtered web access, so no chat can
     read ~/.arcforge/secrets.json. 'rw' mounts the agent folder, because memory
     notes need a writable folder. Gateway-side session tools follow
     tools.sessions.visibility ('agent').
@@ -135,7 +135,7 @@
     which changes and restarts the Gateway itself. skill_workshop works only in a signed-in
     person's turn; background learning never runs in a sandbox.
     A public bot gets its own agent with its own folder (follow-up). -#}
-{#- Skill Workshop: 'off' leaves skill changes to a person. Its setting
+{#- Skill Workshop: 'propose' keeps review with a person. Its setting
     lives in the skill-workshop plugin's config: OpenClaw 2026.11.10 rejects
     the legacy skills.workshop key. 2026.11.5 and 2026.11.7 ignore the plugin
     key with a warning and read skills.workshop (checked 26 Nov 2026), so

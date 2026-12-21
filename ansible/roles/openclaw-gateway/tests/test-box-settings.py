@@ -85,7 +85,7 @@ class BoxSettings(unittest.TestCase):
         self.assertEqual(result['tools']['allow'], ['web_search'])
         self.assertNotIn('alsoAllow', result['tools'])
 
-    def merge(self, saved, profile='customer', customer=None, limited=False, box_stats=True, existing_browser=False):
+    def merge(self, saved, profile='customer', customer=None, limited=False, box_stats=True, existing_browser=False, existing_tools=False):
         tasks = yaml.safe_load((ROLE / 'tasks/recommended-setup.yml').read_text())
         names = [t.get('name') for t in tasks]
         self.assertIn(LAST, names)
@@ -111,6 +111,7 @@ class BoxSettings(unittest.TestCase):
                 'openclaw_gateway_home': str(work), 'openclaw_gateway_profile': profile,
                 'openclaw_gateway_customer': customer, 'openclaw_gateway_limited_access': limited,
                 'openclaw_gateway_seed_existing_sandbox_browser': existing_browser,
+                'openclaw_gateway_seed_existing_sandbox_tools': existing_tools,
                 'openclaw_gateway_hubspot': bool(customer.get('hubspot')),
                 'openclaw_gateway_twilio_account_sid': 'AC00000000000000000000000000000000',
                 'openclaw_gateway_update_channel': 'beta', 'openclaw_gateway_meeting_capture': True,
@@ -149,11 +150,27 @@ class BoxSettings(unittest.TestCase):
         self.assertIn('browser', get(out['want'], 'tools.sandbox.tools.alsoAllow'))
         self.assertEqual(get(out['want'], 'agents.defaults.sandbox.browser'), {
             'enabled': True, 'image': SYNTHETIC['openclaw_gateway_sandbox_browser_image'],
-            'allowHostControl': False, 'headless': True, 'noVncEnabled': False, 'binds': [],
+            'allowHostControl': False, 'headless': False, 'noVncEnabled': True, 'binds': [],
         })
-        self.assertEqual(get(out['want'], 'agents.defaults.sandbox.docker.network'), 'none')
+        self.assertEqual(get(out['want'], 'agents.defaults.sandbox.docker.network'), 'arc-sandbox-web')
+        self.assertEqual(get(out['want'], 'tools.profile'), 'full')
+        self.assertEqual(get(out['want'], 'plugins.entries.skill-workshop.config.autonomous.mode'), 'propose')
         self.assertEqual(out['want'], out['recommended'])
         self.assertEqual(out['reset'], [])
+
+    def test_shell_pilot_does_not_migrate_other_boxes(self):
+        stock = {'image': 'openclaw-sandbox:bookworm-slim', 'network': 'none'}
+        saved = {'gateway': {'auth': {'mode': 'trusted-proxy'}},
+                 'agents': {'defaults': {'sandbox': {'backend': 'docker', 'docker': stock}}}}
+        other = self.merge(saved, existing_browser=True)['want']
+        self.assertEqual(get(other, 'agents.defaults.sandbox.docker'), stock)
+        self.assertIsNone(get(other, 'tools.profile'))
+        pilot = self.merge(saved, existing_browser=True, existing_tools=True)['want']
+        self.assertEqual(get(pilot, 'agents.defaults.sandbox.docker.network'), 'arc-sandbox-web')
+        self.assertEqual(get(pilot, 'agents.defaults.sandbox.docker.image'), SYNTHETIC['openclaw_gateway_sandbox_image'])
+        self.assertEqual(get(pilot, 'tools.profile'), 'full')
+        self.assertFalse(get(pilot, 'tools.elevated.enabled'))
+        self.assertTrue(get(pilot, 'agents.defaults.sandbox.browser.noVncEnabled'))
 
     def test_a_box_can_disable_search_and_the_browser(self):
         saved = {
