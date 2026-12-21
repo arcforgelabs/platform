@@ -38,7 +38,10 @@ describe('General settings', () => {
       '/api/accounts/c7k2mq/name',
       expect.objectContaining({
         method: 'PUT',
-        body: JSON.stringify({ name: 'Acme Builders' }),
+        body: JSON.stringify({
+          name: 'Acme Builders',
+          expectedName: 'Eli Lee',
+        }),
       })
     )
   })

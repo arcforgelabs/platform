@@ -507,7 +507,7 @@ describe('Agents page', () => {
     await expect.element(sheet).toBeVisible()
     await expect
       .element(sheet.getByLabelText('Short title'))
-      .toHaveValue('Help with Acme assistant')
+      .not.toBeInTheDocument()
     await expect.element(sheet.getByText('About this agent')).toBeVisible()
     vi.stubGlobal('fetch', post)
     await sheet.getByLabelText('What went wrong?').fill('It does not answer.')
@@ -518,7 +518,6 @@ describe('Agents page', () => {
     ] as unknown as [string, RequestInit]
     expect(url).toBe('/api/accounts/c7k2mq/tickets')
     expect(JSON.parse(String(init.body))).toEqual({
-      title: 'Help with Acme assistant',
       body: 'It does not answer.',
       box: 'acme',
     })
