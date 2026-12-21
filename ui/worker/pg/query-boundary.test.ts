@@ -14,13 +14,28 @@ const exceptions = new Set([
 
 it('uses only checked ConsoleDb prepare references outside database setup', () => {
   const files = ts.sys.readDirectory(root, ['.ts'], ['**/*.test.ts'])
-  const program = ts.createProgram(files, {
+  const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2022,
     strict: true,
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     types: ['@cloudflare/workers-types'],
-  })
+  }
+  const probe = path.join(root, 'query-guard-probe.ts').replaceAll('\\', '/')
+  const host = ts.createCompilerHost(options)
+  const read = host.readFile
+  host.readFile = (name) =>
+    name === probe
+      ? `import type {ConsoleDb} from './db'
+declare const raw:any
+declare function consume(db:ConsoleDb):void
+const db:ConsoleDb=raw
+consume(raw)
+raw.prepare('x')
+const {['prepare']:query}=raw
+;(raw as ConsoleDb).prepare('x')`
+      : read(name)
+  const program = ts.createProgram([...files, probe], options, host)
   const checker = program.getTypeChecker()
   function checkedMethod(d: ts.Declaration) {
     const source = path.relative(root, d.getSourceFile().fileName)
@@ -39,48 +54,38 @@ it('uses only checked ConsoleDb prepare references outside database setup', () =
   }
   const failures: string[] = []
   let checked = 0
-  for (const name of files) {
+  for (const name of [probe, ...files]) {
     const relative = path.relative(root, name).split(path.sep).join('/')
     if (exceptions.has(relative)) continue
     const file = program.getSourceFile(name)!
     function visit(node: ts.Node) {
-      // Structural typing also accepts any or a raw handle passed to a
-      // helper that expects ConsoleDb (or the narrower Reef interface).
-      if (ts.isCallExpression(node)) {
-        const params = checker.getResolvedSignature(node)?.getParameters()
-        let index = 0
-        for (const arg of node.arguments) {
-          const input = checker.getTypeAtLocation(
-            ts.isSpreadElement(arg) ? arg.expression : arg
-          )
-          const argumentsAtCall =
-            ts.isSpreadElement(arg) && checker.isTupleType(input)
-              ? checker.getTypeArguments(input as ts.TypeReference)
-              : [input]
-          argumentsAtCall.forEach((type) => {
-            const i = index++
-            const param = params?.[i]
-            if (!param) return
-            const expected = checker
-              .getTypeOfSymbolAtLocation(param, node)
-              .getNonNullableType()
-            if (
-              !expected
-                .getProperty('prepare')
-                ?.declarations?.some(checkedMethod)
+      // Check assignments, helper arguments and casts before their declared
+      // type can mask an untyped binding.
+      if (ts.isExpression(node) && !ts.isSpreadElement(node)) {
+        const expected =
+          ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)
+            ? checker.getTypeAtLocation(node)
+            : checker.getContextualType(node)
+        if (
+          expected
+            ?.getNonNullableType()
+            .getProperty('prepare')
+            ?.declarations?.some(checkedMethod)
+        ) {
+          const value =
+            ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)
+              ? node.expression
+              : node
+          const actual = checker.getTypeAtLocation(value).getNonNullableType()
+          if (actual.flags & ts.TypeFlags.Never) return
+          const supplied = actual.getProperty('prepare')?.declarations
+          if (!supplied?.length || supplied.some((d) => !checkedMethod(d)))
+            failures.push(
+              relative +
+                ': unchecked input at line ' +
+                (file.getLineAndCharacterOfPosition(value.getStart(file)).line +
+                  1)
             )
-              return
-            const supplied = type
-              .getNonNullableType()
-              .getProperty('prepare')?.declarations
-            if (!supplied?.length || supplied.some((d) => !checkedMethod(d)))
-              failures.push(
-                relative +
-                  ': unchecked argument at line ' +
-                  (file.getLineAndCharacterOfPosition(arg.getStart(file)).line +
-                    1)
-              )
-          })
         }
       }
       function literal(expression: ts.Expression) {
@@ -130,6 +135,17 @@ it('uses only checked ConsoleDb prepare references outside database setup', () =
       ts.forEachChild(node, visit)
     }
     visit(file)
+    if (name === probe) {
+      expect([...new Set(failures)]).toEqual([
+        'query-guard-probe.ts: unchecked input at line 4',
+        'query-guard-probe.ts: unchecked input at line 5',
+        'query-guard-probe.ts:6',
+        'query-guard-probe.ts: unbound prepare at line 7',
+        'query-guard-probe.ts: unchecked input at line 8',
+      ])
+      failures.length = 0
+      checked = 0
+    }
   }
   expect(checked).toBeGreaterThan(0)
   expect(failures).toEqual([])
