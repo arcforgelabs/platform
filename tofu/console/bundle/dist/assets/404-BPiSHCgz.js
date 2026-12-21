@@ -1,1 +1,0 @@
-import{g as e}from"./index-Ba51VB6E.js";var t=e;export{t as component};

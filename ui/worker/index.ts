@@ -37,6 +37,7 @@ import {
 } from './checkout'
 import { clawsFor, parseClaws } from './claws'
 import { handleConnector, type ConnectorEnv } from './connector-api'
+import { consoleRoute, pilotAccount, type ConsolePilot } from './console-pilot'
 import type { CreditsEnv } from './credits'
 import { consoleData, pgBackupData } from './data'
 import { WritesPaused } from './db'
@@ -253,6 +254,7 @@ export async function handleApi(
   request: Request,
   env: Env,
   deps: {
+    pilot?: ConsolePilot
     verify?: typeof verifyAccess
     directory?: AccountsDirectory | null
     fetcher?: typeof fetch
@@ -437,7 +439,7 @@ async function routeApi(
   env: Env,
   url: URL,
   identity: Identity,
-  deps: { directory?: AccountsDirectory | null }
+  deps: { directory?: AccountsDirectory | null; pilot?: ConsolePilot }
 ): Promise<Response> {
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
   const data = consoleData(env)
@@ -469,12 +471,19 @@ async function routeApi(
         : undefined,
   }
   try {
+    const account = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\//.exec(
+      url.pathname
+    )?.[1]
+    if (account && account !== ctx.staffAccount && deps.pilot?.enabled(account))
+      ctx.grantPolicy = deps.pilot.grantPolicy
+    const response = await consoleRoute(request, ctx, deps.pilot)
+    if (response) return response
     for (const route of routes) {
       const res = await route(request, ctx)
       if (res) return res
     }
     if (request.method !== 'GET') return json({ error: 'not found' }, 404)
-    return await builtIn(url, env, ctx)
+    return await builtIn(url, env, ctx, deps.pilot)
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status)
     if (e instanceof WritesPaused) return paused()
@@ -499,7 +508,12 @@ async function looks(...args: Parameters<typeof withAppearances>) {
   }
 }
 
-async function builtIn(url: URL, env: Env, ctx: RouteContext) {
+async function builtIn(
+  url: URL,
+  env: Env,
+  ctx: RouteContext,
+  pilot?: ConsolePilot
+) {
   const { identity, dir } = ctx
   switch (url.pathname) {
     case '/api/me': {
@@ -537,6 +551,11 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         dir?.nameOf && identity.uid
           ? await dir.nameOf(identity.uid).catch(() => null)
           : null
+      const pilotId = pilotAccount(pilot, accounts)
+      const choices =
+        pilotId && pilot?.sessions?.enabled
+          ? await pilot.sessions.choices(identity, pilotId).catch(() => null)
+          : null
       const full = kc ? `${kc.first} ${kc.last}`.trim() : ''
       return json({
         email: identity.email,
@@ -551,6 +570,16 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
         staffRole,
+        pilotAccount: pilotId,
+        accountFeatures:
+          pilotId && (pilot?.preferences || choices)
+            ? {
+                [pilotId]: {
+                  preferences: pilot?.preferences === true,
+                  activity: choices ? { agents: choices } : undefined,
+                },
+              }
+            : undefined,
         accounts,
         // The support desk's address (staff open tickets there), and the
         // chat widget's settings for a customer (support-desk.ts). Staff

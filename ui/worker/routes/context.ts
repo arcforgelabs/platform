@@ -5,11 +5,13 @@ import type { chatwootClaimsConfig } from '../chatwoot-claims'
 import type { CheckoutEnv } from '../checkout'
 import type { ConsoleData } from '../db'
 import type { AccountsDirectory } from '../keycloak'
+import type { GrantPolicy } from '../pg/member-grants'
 import type { Pilot } from '../self-hosted'
 
 export type RouteContext = {
   url: URL
   identity: Identity
+  grantPolicy?: GrantPolicy
   // Null until the Keycloak bindings exist: routes then answer 404.
   dir: AccountsDirectory | null
   // The console database (data.ts). Ask it for forAccount(id) once the

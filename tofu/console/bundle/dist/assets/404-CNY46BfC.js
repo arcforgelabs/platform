@@ -1,0 +1,1 @@
+import{g as e}from"./index-DNNSSB7e.js";var t=e;export{t as component};

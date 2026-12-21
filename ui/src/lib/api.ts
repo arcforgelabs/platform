@@ -8,6 +8,7 @@ export type Me = {
   firstName?: string | null
   // The person's Keycloak ID; absent in the demo.
   uid?: string
+  pilotAccount?: string
   accountsUrl: string | null
   // This sign-in used a second step. Null or absent: not known.
   secondStep?: boolean | null

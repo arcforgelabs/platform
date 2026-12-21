@@ -7,7 +7,7 @@ import * as Sentry from '@sentry/react'
 import { demo } from './api'
 
 // Must match PLACEHOLDER_DSN in worker/errors.ts.
-const PLACEHOLDER_DSN = 'https://console@platform.arcforge.au/1'
+const PLACEHOLDER_DSN = 'https://console@console.invalid/1'
 
 // Default integrations kept: the ones that catch errors and add the page
 // path. Console capture, sessions and the rest stay off.

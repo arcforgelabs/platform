@@ -14,6 +14,7 @@ export type Picker = {
   actorId: string
   grantRevision: string
   agents: readonly Agent[]
+  customize?: boolean
   create: (() => void) | null
   // Server re-resolves the exact target and a verified origin at click time.
   resolve: (
