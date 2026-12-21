@@ -305,6 +305,7 @@ export function signedInventory(port: ConnectorPort, key: KeyObject) {
         if (
           applied ||
           !permitted(authority, now) ||
+          !permitted(port.current(), now) ||
           state.writable !== true ||
           state.healthRevision !== c.healthRevision ||
           approved.version !== 1 ||
