@@ -37440,7 +37440,8 @@ async function handleApi(request, env, deps = {}) {
       ...deps.signIn
     });
     if (!session.identity) {
-      if (isDesktopVisit(request, url)) return signInRedirect(url.pathname);
+      if (isDesktopVisit(request, url))
+        return signInRedirect(url.pathname, true);
       const res = SIGN_OUT_TRIP.has(url.pathname) ? new Response(null, {
         status: 302,
         headers: {
@@ -37469,8 +37470,13 @@ async function handleApi(request, env, deps = {}) {
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
     );
-    if (check.idle && signIn && isDesktopVisit(request, url))
-      return signInRedirect(url.pathname, true);
+    if (check.idle && isDesktopVisit(request, url)) {
+      if (signIn) return signInRedirect(url.pathname, true);
+      return new Response(null, {
+        status: 302,
+        headers: { location: "/auth/sign-out", "cache-control": "no-store" }
+      });
+    }
     if (check.idle)
       return withCookie(json({ error: "idle" }, 401), signInCookie);
     sessionCookie = check.cookie;

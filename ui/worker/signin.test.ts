@@ -598,8 +598,8 @@ describe('the API and the pages', () => {
 
   it('requires a fresh login for idle desktop visits and preserves the API idle response', async () => {
     const path = '/api/desktop/ubuntu/guide'
-    const visit = (accept: string) =>
-      handleApi(new Request(ORIGIN + path, { headers: { accept } }), env, {
+    const visit = (accept: string, target = env) =>
+      handleApi(new Request(ORIGIN + path, { headers: { accept } }), target, {
         verify: async () => ({
           uid: UID,
           email: 'member@example.test',
@@ -615,6 +615,8 @@ describe('the API and the pages', () => {
     expect(login.searchParams.get('to')).toBe(path)
     const { to } = await start(login.searchParams.toString())
     expect(to.searchParams.get('prompt')).toBe('login')
+    const access = await visit('text/html', archiveAccessEnv)
+    expect(access.headers.get('location')).toBe('/auth/sign-out')
     const api = await visit('application/json')
     expect(api.status).toBe(401)
     expect(await api.json()).toEqual({ error: 'idle' })
@@ -631,7 +633,11 @@ describe('the API and the pages', () => {
     expect(res.status).toBe(302)
     const login = new URL(res.headers.get('location')!, ORIGIN)
     expect(login.pathname).toBe('/auth/sign-in')
-    const { res: callback } = await signedIn({}, login.searchParams.toString())
+    expect(login.searchParams.get('fresh')).toBe('1')
+    const { res: callback } = await signedIn(
+      { auth_time: T0 / 1000 },
+      login.searchParams.toString()
+    )
     expect(callback.headers.get('location')).toBe(path)
     expect((await worker.fetch(new Request(ORIGIN + path), env)).status).toBe(
       401

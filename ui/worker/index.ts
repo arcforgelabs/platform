@@ -303,7 +303,10 @@ export async function handleApi(
       ...deps.signIn,
     })
     if (!session.identity) {
-      if (isDesktopVisit(request, url)) return signInRedirect(url.pathname)
+      // A failed refresh can also leave us without an identity. Do not
+      // silently reuse an older SSO session in that case.
+      if (isDesktopVisit(request, url))
+        return signInRedirect(url.pathname, true)
       // The sign-out trip is a page visit: go on to the signed-out step.
       const res = SIGN_OUT_TRIP.has(url.pathname)
         ? new Response(null, {
@@ -345,8 +348,13 @@ export async function handleApi(
     )
     // A direct browser download has no Console client to handle an idle 401.
     // Require a new login even if the identity provider still has a session.
-    if (check.idle && signIn && isDesktopVisit(request, url))
-      return signInRedirect(url.pathname, true)
+    if (check.idle && isDesktopVisit(request, url)) {
+      if (signIn) return signInRedirect(url.pathname, true)
+      return new Response(null, {
+        status: 302,
+        headers: { location: '/auth/sign-out', 'cache-control': 'no-store' },
+      })
+    }
     if (check.idle)
       return withCookie(json({ error: 'idle' }, 401), signInCookie)
     sessionCookie = check.cookie
