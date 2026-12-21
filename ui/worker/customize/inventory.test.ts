@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { editHealth } from '../connector/health-decision'
 import { loadCustomize } from './connector'
 import {
@@ -628,8 +628,103 @@ it('dispatches once and requires matching read-back under fresh Signals and Acce
         source
       )
     ).toMatchObject({ ok: false })
+    const command = { ...change, action: 'agent.name' as const }
+    const profile = {
+      entries: { main: { name: 'First' }, writer: { name: 'Original' } },
+      revision: 'r4',
+    }
+    const authority = { ...access, online: true, agents: [main, writer] }
+    let writable = false,
+      committed = false
+    // The isolated UI build contains no extension sources. Exercise the
+    // actual producer at test time against the consumer's wire contract.
+    const { signedInventory } = await vi.importActual<{
+      signedInventory(
+        port: {
+          current(): typeof authority
+          now(): number
+          snapshot(
+            method: string,
+            params: { agentId?: string }
+          ): Promise<{
+            observedAt: number
+            revision: string
+            value: typeof profile
+          }>
+          commit(
+            id: string,
+            apply: (locked: {
+              authority: typeof authority
+              healthRevision: string
+              writable: boolean
+              approved: typeof command
+              profile: typeof profile
+              nextRevision: string
+            }) => number | null
+          ): Promise<{ revision: string; completedAt: number } | null>
+        },
+        key: typeof pair.privateKey
+      ): {
+        execute(
+          input: Omit<typeof command, 'target'> & {
+            target: typeof main | typeof writer
+          }
+        ): Promise<typeof receipt | null>
+        read: SignedSource['read']
+      }
+    }>('../../../extensions/connector/src/signed-inventory')
+    const connector = signedInventory(
+      {
+        current: () => authority,
+        now: () => now,
+        snapshot: async (method, params) => {
+          expect(method).toBe('profile.read')
+          expect(params).toEqual({ agentId: 'writer' })
+          return { observedAt: now, revision: profile.revision, value: profile }
+        },
+        commit: async (_, apply) => {
+          if (committed) return null
+          if (
+            !apply({
+              authority,
+              healthRevision: change.healthRevision,
+              writable,
+              approved: command,
+              profile,
+              nextRevision: 'r5',
+            })
+          )
+            return null
+          committed = true
+          profile.revision = 'r5'
+          return { revision: 'r5', completedAt: now }
+        },
+      },
+      pair.privateKey
+    )
+    expect(await connector.execute(command)).toBeNull()
+    writable = true
+    authority.online = false
+    expect(await connector.execute(command)).toBeNull()
+    authority.online = true
+    expect(await connector.execute({ ...command, target: main })).toBeNull()
     expect(
-      await confirmRename(resolve, op, receipt, store, source)
+      await connector.execute({ ...command, name: 'Unapproved' })
+    ).toBeNull()
+    expect(
+      await connector.execute({ ...command, grantRevision: 'old' })
+    ).toBeNull()
+    expect(profile.entries.writer.name).toBe('Original')
+    const actual = await connector.execute(command)
+    expect(actual).toEqual(receipt)
+    expect(profile.entries.main.name).toBe('First')
+    expect(await connector.execute(command)).toBeNull()
+    if (!actual) throw Error()
+    expect(
+      await confirmRename(resolve, op, actual, store, {
+        ...source,
+        read: connector.read,
+      })
     ).toMatchObject({
       status: 'applied',
       result: { appliedRevision: 'r5', target: writer },

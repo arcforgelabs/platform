@@ -10,7 +10,9 @@ type Request<K extends keyof CustomizeReader> = Parameters<
 type AgentRequest = Request<'profile'>
 type Query = Request<'plugins'> | AgentRequest
 type Read =
-  | ({ kind: 'plugins.list' } & Request<'plugins'>)
+  | ({
+      kind: 'plugins.list' | 'agents.list' | 'node.list'
+    } & Request<'plugins'>)
   | ({ kind: 'skills.status' | 'profile.read' } & AgentRequest)
 
 type Reply = {
@@ -40,7 +42,7 @@ export function identity({ accountId, target: t }: Query) {
   ]
 }
 
-async function verify(source: SignedSource, query: Read) {
+export async function verifyInventory(source: SignedSource, query: Read) {
   const key = await source.key(query)
   if (!key) return
   const challenge = crypto.randomUUID()
@@ -95,11 +97,13 @@ function profile(input: unknown): AgentProfile | undefined {
     !input ||
     typeof input !== 'object' ||
     !('name' in input) ||
-    typeof input.name !== 'string' ||
-    !FIELDS['agent.name'].check(input.name, 'console')
+    (input.name !== null &&
+      (typeof input.name !== 'string' ||
+        !FIELDS['agent.name'].check(input.name, 'console')))
   )
     return
-  const result: AgentProfile = { name: input.name }
+  // An existing unnamed entry has a revision and can receive its first name.
+  const result: AgentProfile = { name: input.name ?? '' }
   for (const field of ['defaults', 'overrides'] as const) {
     if (!Object.hasOwn(input, field)) continue
     const values = (input as Record<string, unknown>)[field]
@@ -129,21 +133,21 @@ function profile(input: unknown): AgentProfile | undefined {
 export function signedReader(source: SignedSource): CustomizeReader {
   return connectorReader({
     async listPlugins(request) {
-      const snapshot = await verify(source, {
+      const snapshot = await verifyInventory(source, {
         ...request,
         kind: 'plugins.list',
       })
       return snapshot && { ...request, ...snapshot }
     },
     async skillStatus(request) {
-      const snapshot = await verify(source, {
+      const snapshot = await verifyInventory(source, {
         ...request,
         kind: 'skills.status',
       })
       return snapshot && { ...request, ...snapshot }
     },
     async profile(request) {
-      const snapshot = await verify(source, {
+      const snapshot = await verifyInventory(source, {
         ...request,
         kind: 'profile.read',
       })

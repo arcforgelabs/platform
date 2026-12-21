@@ -29862,7 +29862,7 @@ function identity2({ accountId, target: t }) {
   ];
 }
 __name(identity2, "identity");
-async function verify(source, query2) {
+async function verifyInventory(source, query2) {
   const key = await source.key(query2);
   if (!key) return;
   const challenge = crypto.randomUUID();
@@ -29893,11 +29893,11 @@ async function verify(source, query2) {
     return;
   }
 }
-__name(verify, "verify");
+__name(verifyInventory, "verifyInventory");
 function profile(input2) {
-  if (!input2 || typeof input2 !== "object" || !("name" in input2) || typeof input2.name !== "string" || !FIELDS["agent.name"].check(input2.name, "console"))
+  if (!input2 || typeof input2 !== "object" || !("name" in input2) || input2.name !== null && (typeof input2.name !== "string" || !FIELDS["agent.name"].check(input2.name, "console")))
     return;
-  const result = { name: input2.name };
+  const result = { name: input2.name ?? "" };
   for (const field of ["defaults", "overrides"]) {
     if (!Object.hasOwn(input2, field)) continue;
     const values2 = input2[field];
@@ -29922,21 +29922,21 @@ __name(profile, "profile");
 function signedReader(source) {
   return connectorReader({
     async listPlugins(request) {
-      const snapshot2 = await verify(source, {
+      const snapshot2 = await verifyInventory(source, {
         ...request,
         kind: "plugins.list"
       });
       return snapshot2 && { ...request, ...snapshot2 };
     },
     async skillStatus(request) {
-      const snapshot2 = await verify(source, {
+      const snapshot2 = await verifyInventory(source, {
         ...request,
         kind: "skills.status"
       });
       return snapshot2 && { ...request, ...snapshot2 };
     },
     async profile(request) {
-      const snapshot2 = await verify(source, {
+      const snapshot2 = await verifyInventory(source, {
         ...request,
         kind: "profile.read"
       });
@@ -33372,7 +33372,7 @@ async function open(bytes, key, objectKey2) {
   return dumped;
 }
 __name(open, "open");
-async function verify2(dumped) {
+async function verify(dumped) {
   const out = [];
   for (const t of dumped.tables)
     out.push({
@@ -33382,7 +33382,7 @@ async function verify2(dumped) {
     });
   return out;
 }
-__name(verify2, "verify");
+__name(verify, "verify");
 function objectKey(at2) {
   const iso = new Date(at2).toISOString();
   const [d, t] = iso.split("T");
@@ -33412,7 +33412,7 @@ async function nightly(b2, now = Date.now()) {
     b2.key,
     name
   );
-  const report2 = await verify2(back2);
+  const report2 = await verify(back2);
   const match = report2.length === dumped.tables.length && report2.every(
     (r, i) => r.match && r.table === dumped.tables[i].name && back2.tables[i].checksum === dumped.tables[i].checksum
   );
@@ -36691,11 +36691,11 @@ async function readReport(request) {
   return null;
 }
 __name(readReport, "readReport");
-async function reportSelfHosted(request, env, data, verify3 = verifyService) {
+async function reportSelfHosted(request, env, data, verify2 = verifyService) {
   const pilot = selfHostedPilot(env);
   if (!pilot || !data || request.method !== "POST") return denied();
   try {
-    await verify3(request, {
+    await verify2(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
       audience: pilot.reportAudience,
       clientId: pilot.reportClientId
@@ -36812,13 +36812,13 @@ function leasedSocket(upstream2, waitUntil, leaseMs = SOCKET_LEASE_MS) {
   return client;
 }
 __name(leasedSocket, "leasedSocket");
-async function openSelfHostedBrowser(request, env, data, dir, ctx, verify3 = verifyAccess) {
+async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = verifyAccess) {
   const began = Date.now();
   const pilot = selfHostedPilot(env);
   const url = new URL(request.url);
   if (!pilot || !data || !dir || url.hostname !== pilot.hostname || url.protocol !== "https:")
     return denied();
-  const access = await verify3(request, {
+  const access = await verify2(request, {
     teamDomain: env.ACCESS_TEAM_DOMAIN,
     audience: pilot.audience
   }).catch((error) => {
