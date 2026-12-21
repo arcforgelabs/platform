@@ -158,6 +158,15 @@ it('checks account and staff grants before looking up external support claims', 
 })
 
 describe('support tickets, customer side', () => {
+  it('persists a safe fallback when a customer supplies only a description', async () => {
+    const made = await call(USER, 'POST', base, {
+      body: 'Private text stays out of the title',
+    })
+    expect(made.status).toBe(201)
+    const saved = await call(USER, 'GET', base + '/' + made.data.ticket.id)
+    expect(saved.data.ticket.title).toBe('Support request')
+    expect(saved.data.messages).toHaveLength(1)
+  })
   it('opens, lists, reads, answers and closes a ticket', async () => {
     const made = await call(USER, 'POST', base, {
       title: 'Agent stopped answering',
@@ -209,6 +218,14 @@ describe('support tickets, customer side', () => {
     ).toBe(400)
     read = await call(USER, 'GET', `${base}/${id}`)
     expect(read.data.ticket.state).toBe('closed')
+    expect(
+      (
+        await call(USER, 'PUT', base + '/' + id, {
+          state: 'open',
+          expectedUpdated: 'stale',
+        })
+      ).status
+    ).toBe(409)
 
     const audit = await db
       .prepare('SELECT action FROM account_audit ORDER BY id')

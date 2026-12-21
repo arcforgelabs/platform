@@ -71,17 +71,26 @@ async function accountId(client: ReturnType<typeof useQueryClient>) {
 export function useTickets(selectedAccount?: string) {
   const me = useMe()
   const account = selectedAccount ?? me.data?.accounts?.[0]?.id
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['tickets', account],
     enabled: demo || !!account,
-    queryFn: async () =>
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
       demo
-        ? []
-        : (
-            await getJson<{ tickets: Ticket[] }>(
-              `/api/accounts/${account}/tickets`
-            )
-          ).tickets,
+        ? Promise.resolve({ tickets: [] as Ticket[], nextCursor: null })
+        : getJson<{ tickets: Ticket[]; nextCursor?: string | null }>(
+            '/api/accounts/' +
+              account +
+              '/tickets' +
+              (pageParam ? '?cursor=' + encodeURIComponent(pageParam) : '')
+          ),
+    getNextPageParam: (page) => page.nextCursor,
+    select: ({ pages }) =>
+      Array.from(
+        new Map(
+          pages.flatMap((p) => p.tickets.map((t) => [t.id, t] as const))
+        ).values()
+      ),
   })
 }
 
@@ -121,7 +130,7 @@ export function useCreateTicket() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (input: {
-      title: string
+      title?: string
       body: string
       box: string | null
       // The box's own account (a card's Contact support); else the page's.
@@ -219,7 +228,7 @@ export function useRetryChatwootSend() {
 
 // A reply, or a state change. A staff reply may also set the state.
 export function useTicketAction(
-  ticket: Pick<Ticket, 'id' | 'account'>,
+  ticket: Pick<Ticket, 'id' | 'account'> & Partial<Pick<Ticket, 'updated'>>,
   staff = false
 ) {
   const client = useQueryClient()
@@ -231,7 +240,17 @@ export function useTicketAction(
       const path = threadPath(ticket, staff)
       return 'body' in input
         ? sendJson('POST', `${path}/messages`, input)
-        : sendJson('PUT', path, input)
+        : sendJson(
+            'PUT',
+            path,
+            staff ? input : { ...input, expectedUpdated: ticket.updated }
+          )
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        void client.invalidateQueries({ queryKey: ['ticket', ticket.id] })
+        void client.invalidateQueries({ queryKey: ['tickets'] })
+      }
     },
     onSuccess: () =>
       Promise.all([

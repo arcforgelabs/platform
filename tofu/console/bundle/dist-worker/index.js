@@ -1933,6 +1933,11 @@ async function listTickets(db, filter, limit = 200) {
     where.push("state = ?");
     args.push(filter.state);
   }
+  if (filter.after) {
+    where.push("(updated_at < ? OR (updated_at = ? AND id > ?))");
+    const time3 = Date.parse(filter.after.updated);
+    args.push(time3, time3, filter.after.id);
+  }
   const rows2 = await db.prepare(
     `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
   ).bind(...args, limit).all();
@@ -2031,6 +2036,26 @@ async function reply(db, ticket, input2, now = Date.now()) {
   ]);
 }
 __name(reply, "reply");
+async function updateCustomerState(db, ticket, state, sync = false) {
+  const previous = Date.parse(ticket.updated);
+  const now = Math.max(Date.now(), previous + 1);
+  const write2 = sync ? db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ?, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
+  ).bind(
+    state,
+    now,
+    crypto.randomUUID(),
+    now,
+    ticket.id,
+    ticket.account,
+    previous,
+    ticket.state
+  ) : db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
+  ).bind(state, now, ticket.id, ticket.account, previous, ticket.state);
+  return (await write2.run()).meta.changes === 1;
+}
+__name(updateCustomerState, "updateCustomerState");
 async function setState(db, id2, state, now = Date.now(), syncStatusInChatwoot = false) {
   await ticketStateWrite(db, id2, state, now, syncStatusInChatwoot).run();
 }
@@ -31204,12 +31229,23 @@ var handleAccountName = /* @__PURE__ */ __name(async (request, ctx) => {
     value = null;
   }
   const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
-  const name = keys.length === 1 && keys[0] === "name" ? accountName2(value.name) : null;
+  const name = keys.includes("name") && (keys.length === 1 || !staff && keys.length === 2 && keys.includes("expectedName")) ? accountName2(value.name) : null;
   if (!name || / \(c[0-9a-z]{5}\)$/i.test(name))
     throw new HttpError(
       400,
       "Give a name of 1 to 60 letters, digits, spaces or plain punctuation."
     );
+  if (!staff && keys.includes("expectedName")) {
+    const live = (await ctx.dir.accountsOf(ctx.identity.uid)).find(
+      (a) => a.id === account2
+    );
+    if (!live) return json({ error: "not found" }, 404);
+    if (live.name !== value.expectedName)
+      return json(
+        { error: "Organisation changed. Refresh before renaming." },
+        409
+      );
+  }
   await ctx.dir.renameAccount(account2, name);
   await audit(
     ctx,
@@ -34034,6 +34070,7 @@ __name(issuerUrl, "issuerUrl");
 async function start(ctx, key, now, opts) {
   const { issuer } = ctx.meAccount;
   const flow = {
+    uid: ctx.identity.uid,
     state: b64url(crypto.getRandomValues(new Uint8Array(24))),
     verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
     silent: opts.silent,
@@ -34053,7 +34090,16 @@ async function start(ctx, key, now, opts) {
   });
   if (ctx.identity.email) q.set("login_hint", ctx.identity.email);
   if (opts.silent) q.set("prompt", "none");
-  if (opts.action) q.set("kc_action", opts.action);
+  if (opts.action) {
+    q.set("kc_action", opts.action);
+    q.set("max_age", "0");
+    q.set(
+      "claims",
+      JSON.stringify({
+        id_token: { sub: { essential: true, value: ctx.identity.uid } }
+      })
+    );
+  }
   return new Response(null, {
     status: 302,
     headers: {
@@ -34088,7 +34134,8 @@ async function done(request, ctx, key, now) {
   const clearFlow = setCookie(FLOW_COOKIE, "", 0);
   const status2 = p.get("kc_action_status");
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
-  if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  if (!flow || flow.uid !== ctx.identity.uid || p.get("state") !== flow.state)
+    return back("error", [clearFlow]);
   if (flow.end) return endKeycloak(ctx, flow, p.get("code"), clearFlow);
   const page = flow.page ?? PAGE;
   if (p.get("error") === "login_required" && flow.silent)
@@ -34289,11 +34336,38 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     const given = [add, remove, link].filter((v) => v !== null);
     let action3;
     if (given.length === 1) {
-      if (add) action3 = ADD[add];
+      if (add && Object.hasOwn(ADD, add)) action3 = ADD[add];
       else if (remove && ID.test(remove)) action3 = `delete_credential:${remove}`;
       else if (link && ALIAS.test(link)) action3 = `idp_link:${link}`;
     }
     if (!action3) throw new HttpError(400, "unknown action");
+    if (remove || link) {
+      try {
+        const token = await held(request, ctx, key, now);
+        const { methods, linked } = await overview(ctx, token);
+        if (remove && (!methods.some(
+          (m) => m.id === remove && [
+            "webauthn",
+            "webauthn-passwordless",
+            "otp",
+            "recovery-authn-codes"
+          ].includes(m.type)
+        ) || !methods.some(
+          (m) => m.id !== remove && ["password", "webauthn-passwordless"].includes(m.type)
+        )))
+          return json(
+            {
+              error: "Keep a password or passkey before removing this method."
+            },
+            403
+          );
+        if (link && !linked.some((l) => l.alias === link && !l.connected))
+          return json({ error: "not found" }, 404);
+      } catch (e) {
+        if (e instanceof NeedSignIn) return back("sign-in", [], PAGE);
+        throw e;
+      }
+    }
     return start(ctx, key, now, {
       silent: true,
       action: action3,
@@ -34308,6 +34382,9 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       const { id: id2 } = await request.json().catch(() => ({}));
       if (typeof id2 !== "string" || !ID.test(id2))
         throw new HttpError(400, "which device?");
+      const { sessions } = await overview(ctx, token);
+      if (!sessions.some((s) => s.id === id2 && !s.current))
+        return json({ error: "not found" }, 404);
       await account(ctx, token, "DELETE", `/sessions/${id2}`);
       return json({ ok: true });
     }
@@ -34315,6 +34392,16 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       const { alias } = await request.json().catch(() => ({}));
       if (typeof alias !== "string" || !ALIAS.test(alias))
         throw new HttpError(400, "which provider?");
+      const { methods, linked } = await overview(ctx, token);
+      if (!linked.some((l) => l.alias === alias && l.connected))
+        return json({ error: "not found" }, 404);
+      if (!methods.some(
+        (m) => m.type === "password" || m.type === "webauthn-passwordless"
+      ))
+        return json(
+          { error: "Keep a password or passkey before unlinking." },
+          403
+        );
       await account(ctx, token, "DELETE", `/linked-accounts/${alias}`);
       return json({ ok: true });
     }
@@ -34511,6 +34598,44 @@ async function record2(db, job, outcome, now = Date.now()) {
   );
 }
 __name(record2, "record");
+
+// worker/account/support-title.ts
+var vocabulary = new Set(
+  "agent backup billing cannot charged code connect connection disconnected down error failed fails frozen invoice login lost messages missing offline open payment replies reply responding sign slow stopped timeout unable update working".split(
+    " "
+  )
+);
+async function supportTitle(body8, model) {
+  const fallback = "Support request";
+  if (!model) return fallback;
+  const words = body8.slice(0, 240).toLowerCase().split(/\s+/).map((w) => w.replace(/[.,!?]$/, "")).filter((w) => vocabulary.has(w)).slice(0, 12);
+  if (words.length < 2) return fallback;
+  const controller = new AbortController();
+  let timer2;
+  try {
+    const result = await Promise.race([
+      model({
+        symptoms: words.join(" "),
+        tools: [],
+        signal: controller.signal
+      }),
+      new Promise((resolve) => {
+        timer2 = setTimeout(() => {
+          resolve("");
+          controller.abort();
+        }, 1200);
+      })
+    ]);
+    if (!result || result.length > 80 || !/^[A-Za-z]+(?: [A-Za-z]+){1,11}$/.test(result))
+      return fallback;
+    return result.toLowerCase().split(" ").every((word) => words.includes(word)) ? result : fallback;
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timer2);
+  }
+}
+__name(supportTitle, "supportTitle");
 
 // worker/chatwoot-recovery.ts
 async function listChatwootRecovery(db, desk, now = Date.now()) {
@@ -34785,29 +34910,62 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
   if (!ticketId) {
     if (request.method === "GET") {
-      const all = await listTickets(db, {
-        account: account2,
-        by: role === "member" ? uid2 : void 0
-      });
+      const cursor = ctx.url.searchParams.get("cursor");
+      let after;
+      if (cursor !== null) {
+        if (!/^[A-Za-z0-9+/=]{1,100}$/.test(cursor))
+          return json({ error: "invalid" }, 400);
+        let decoded;
+        try {
+          decoded = atob(cursor);
+        } catch {
+          return json({ error: "invalid" }, 400);
+        }
+        const previous = await getTicket(db, decoded.split("|")[0]);
+        if (!previous || !await mayRead(previous) || decoded !== previous.id + "|" + previous.updated)
+          return json({ error: "conflict" }, 409);
+        after = previous;
+      }
       const tickets = [];
-      for (const t of all) if (!await gone(t)) tickets.push(t);
-      return json({ tickets, role });
+      for (; ; ) {
+        const rows2 = await listTickets(
+          db,
+          { account: account2, by: role === "member" ? uid2 : void 0, after },
+          100
+        );
+        for (const t of rows2) {
+          if (await gone(t)) continue;
+          if (tickets.length === 200) {
+            const last = tickets[199];
+            return json({
+              tickets,
+              role,
+              nextCursor: btoa(last.id + "|" + last.updated)
+            });
+          }
+          tickets.push(t);
+        }
+        if (rows2.length < 100) return json({ tickets, role, nextCursor: null });
+        after = rows2[rows2.length - 1];
+      }
     }
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(
       request,
       ["title", "body", "box"],
-      "send {title, body, box?}"
+      "send {title?, body, box?}"
     );
     const box5 = await accountBox(ctx, account2, v2.box);
     if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
+    const body8 = text(v2.body, BODY_MAX, "the details");
+    const title = "title" in v2 ? text(v2.title, TITLE_MAX, "a title") : await supportTitle(body8, ctx.titleModel);
     const ticket2 = await createTicket(db, {
       account: account2,
       box: box5,
       originBox: null,
-      title: text(v2.title, TITLE_MAX, "a title"),
-      body: text(v2.body, BODY_MAX, "the details"),
+      title,
+      body: body8,
       by: uid2,
       name: ctx.identity.name || "Customer",
       kind: "customer",
@@ -34856,9 +35014,14 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  const v = await readBody(
+    request,
+    ["state", "box", "expectedUpdated"],
+    "send {state} or {box}"
+  );
   if ("box" in v) {
-    if (role === "member" || "state" in v) throw new HttpError(403, "forbidden");
+    if (role === "member" || "state" in v || "expectedUpdated" in v)
+      throw new HttpError(403, "forbidden");
     const box5 = await accountBox(ctx, account2, v.box);
     if (await hidden2(box5)) throw new HttpError(400, PICK_BOX);
     await setBox(db, ticket.id, box5);
@@ -34867,7 +35030,11 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   if (v.state !== "open" && v.state !== "closed")
     throw new HttpError(400, "A customer can close or open a ticket again.");
-  await setState(db, ticket.id, v.state, void 0, ctx.syncStatusInChatwoot);
+  if ("expectedUpdated" in v && v.expectedUpdated !== ticket.updated || !await updateCustomerState(db, ticket, v.state, ctx.syncStatusInChatwoot))
+    return json(
+      { error: "Refresh this request before changing its status." },
+      409
+    );
   await audit(ctx, account2, `support.${v.state}`, ticket.id);
   return json({ ok: true });
 }

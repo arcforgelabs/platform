@@ -41,9 +41,15 @@ function Methods({
           title={m.label || added}
           detail={m.created ? `Added ${when(m.created)}` : undefined}
         >
-          <Go href={actionUrl({ remove: m.id })} variant='destructive'>
-            Remove
-          </Go>
+          {list.some(
+            (other) =>
+              other.id !== m.id &&
+              ['password', 'webauthn-passwordless'].includes(other.type)
+          ) && (
+            <Go href={actionUrl({ remove: m.id })} variant='destructive'>
+              Remove
+            </Go>
+          )}
         </Row>
       ))}
       {(mine.length === 0 || type.startsWith('webauthn')) && (
@@ -138,11 +144,17 @@ function Account({ a }: { a: MeAccount }) {
               : 'Codes you keep safe, for when your other steps are lost.'
           }
         >
-          {recovery && (
-            <Go href={actionUrl({ remove: recovery.id })} variant='destructive'>
-              Remove
-            </Go>
-          )}
+          {recovery &&
+            a.methods.some(
+              (m) => m.type === 'password' || m.type === 'webauthn-passwordless'
+            ) && (
+              <Go
+                href={actionUrl({ remove: recovery.id })}
+                variant='destructive'
+              >
+                Remove
+              </Go>
+            )}
           <Go href={actionUrl({ add: 'recovery-codes' })}>
             {recovery ? 'New codes' : 'Set up'}
           </Go>
@@ -174,6 +186,9 @@ function Account({ a }: { a: MeAccount }) {
                   variant='outline'
                   disabled={signOut.isPending}
                   onClick={() =>
+                    window.confirm(
+                      'Sign out ' + (s.device || 'this device') + '?'
+                    ) &&
                     signOut.mutate(s.id, {
                       onSuccess: () => toast.success('Signed out.'),
                       onError: () => toast.error(shown.error),
@@ -204,20 +219,26 @@ function Account({ a }: { a: MeAccount }) {
               detail={l.connected ? l.username || 'Linked' : 'Not linked'}
             >
               {l.connected ? (
-                <Button
-                  size='sm'
-                  variant='outline'
-                  disabled={unlink.isPending}
-                  onClick={() =>
-                    unlink.mutate(l.alias, {
-                      onSuccess: () => toast.success(`${l.name} unlinked.`),
-                      onError: () => toast.error(shown.error),
-                    })
-                  }
-                >
-                  <Unlink />
-                  Unlink
-                </Button>
+                a.methods.some(
+                  (m) =>
+                    m.type === 'password' || m.type === 'webauthn-passwordless'
+                ) && (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={unlink.isPending}
+                    onClick={() =>
+                      window.confirm('Unlink ' + l.name + '?') &&
+                      unlink.mutate(l.alias, {
+                        onSuccess: () => toast.success(`${l.name} unlinked.`),
+                        onError: () => toast.error(shown.error),
+                      })
+                    }
+                  >
+                    <Unlink />
+                    Unlink
+                  </Button>
+                )
               ) : (
                 <Go href={actionUrl({ link: l.alias })}>Link</Go>
               )}
