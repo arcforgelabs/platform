@@ -261,7 +261,12 @@ export async function createTicket(
 // opened (a User sees their own tickets only).
 export async function listTickets(
   db: ConsoleDb,
-  filter: { account?: string; by?: string; state?: TicketState },
+  filter: {
+    account?: string
+    by?: string
+    state?: TicketState
+    after?: Ticket
+  },
   limit = 200
 ): Promise<Ticket[]> {
   const where: string[] = []
@@ -277,6 +282,11 @@ export async function listTickets(
   if (filter.state) {
     where.push('state = ?')
     args.push(filter.state)
+  }
+  if (filter.after) {
+    where.push('(updated_at < ? OR (updated_at = ? AND id > ?))')
+    const time = Date.parse(filter.after.updated)
+    args.push(time, time, filter.after.id)
   }
   // Read the row as-is so tickets still work before the channel migration.
   const rows = await db
@@ -456,6 +466,39 @@ export async function reply(
       input.syncStatusInChatwoot
     ),
   ])
+}
+
+// A customer must act on the revision they read. Compare in the same
+// statement that hands a status change to the Chatwoot sync worker.
+export async function updateCustomerState(
+  db: ConsoleDb,
+  ticket: Ticket,
+  state: TicketState,
+  sync = false
+) {
+  const previous = Date.parse(ticket.updated)
+  const now = Math.max(Date.now(), previous + 1)
+  const write = sync
+    ? db
+        .prepare(
+          'UPDATE support_tickets SET state = ?, updated_at = ?, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?'
+        )
+        .bind(
+          state,
+          now,
+          crypto.randomUUID(),
+          now,
+          ticket.id,
+          ticket.account,
+          previous,
+          ticket.state
+        )
+    : db
+        .prepare(
+          'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?'
+        )
+        .bind(state, now, ticket.id, ticket.account, previous, ticket.state)
+  return (await write.run()).meta.changes === 1
 }
 
 export async function setState(

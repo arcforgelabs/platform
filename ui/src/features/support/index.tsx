@@ -158,6 +158,18 @@ export function Support() {
                 )
               }}
             </QueryView>
+            {query.hasNextPage && (
+              <button
+                type='button'
+                className='w-full rounded-lg border p-2 text-sm'
+                disabled={query.isFetchingNextPage}
+                onClick={() => void query.fetchNextPage()}
+              >
+                {query.isFetchingNextPage
+                  ? 'Loading requests...'
+                  : 'Show earlier requests'}
+              </button>
+            )}
           </div>
         </aside>
         <div

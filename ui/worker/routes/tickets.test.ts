@@ -218,6 +218,14 @@ describe('support tickets, customer side', () => {
     ).toBe(400)
     read = await call(USER, 'GET', `${base}/${id}`)
     expect(read.data.ticket.state).toBe('closed')
+    expect(
+      (
+        await call(USER, 'PUT', base + '/' + id, {
+          state: 'open',
+          expectedUpdated: 'stale',
+        })
+      ).status
+    ).toBe(409)
 
     const audit = await db
       .prepare('SELECT action FROM account_audit ORDER BY id')
