@@ -1927,8 +1927,8 @@ class Console2399(unittest.TestCase):
         receipt = shell[shell.index("console_2399_receipt() {"):shell.index("console_2399_compare() {")]
         branch = shell[shell.index('  elif [ "$stack" = tofu/console ] && [ "$sha" = ' + self.sha):]
         check = branch[:branch.index("    tofu plan")]
-        self.assertIn('trusted "' + fixed + '"', check)
-        self.assertIn('runpy.run_path("' + fixed + '")', receipt)
+        for name in ("platform-role-direct", "platform-role-self"):
+            self.assertIn('trusted "$TOOLS/sbin/' + name + '"', check)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             shelf = root / "opt/platform-tools/releases" / ("f" * 40)
@@ -1936,12 +1936,21 @@ class Console2399(unittest.TestCase):
             selector = root / fixed.lstrip("/")
             selector.parent.mkdir(parents=True)
             selector.write_bytes((FILES / "platform-operator-command").read_bytes())
-            # Check loader dispatch without opening any real journal.
-            (shelf / "sbin/platform-role-direct").write_text(
-                'def console_2399_receipt(journals, action, digest, status):\n'
-                '    assert callable(journals.journal_entries) and callable(journals.journal_append)\n'
-                '    print(action, digest, status)\n')
-            script = receipt.replace(fixed, str(selector)) + 'console_2399_receipt review fixture 0\n'
+            (shelf / "sbin/platform-role-self").write_bytes((FILES / "platform-role-self").read_bytes())
+            # Retain the real journal loader. Stand in for root custody and the live ledger only.
+            direct = (FILES / "platform-role-direct").read_text()
+            self.assertIn(fixed, direct)
+            (shelf / "sbin/platform-role-direct").write_text(direct + """
+def trusted_file(path):
+    assert path == %r
+    return Path(%r)
+def private_journal(path, trusted):
+    assert path.parent.name == "samuel-direct-console-release"
+def console_2399_receipt(journals, action, digest, status):
+    assert callable(journals.journal_entries) and callable(journals.journal_append)
+    print(action, digest, status)
+""" % (fixed, str(selector)))
+            script = receipt + 'console_2399_receipt review fixture 0\n'
             def invoke():
                 return subprocess.run(["bash", "-ec", script], capture_output=True, text=True,
                                       env={"TOOLS": str(shelf), "PATH": os.environ["PATH"]})
