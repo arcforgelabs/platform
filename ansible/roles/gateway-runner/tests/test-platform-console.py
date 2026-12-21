@@ -27,6 +27,76 @@ def historical_manifest(path, filename):
     path.write_bytes(b"".join(lines[:last + 1]))
 
 
+class History(unittest.TestCase):
+    def test_only_a_verified_prefix_is_reported(self):
+        _, names = m.history_manifest(ROOT)
+        self.assertEqual((len(names), names[41][:4], names[-1][:4]), (49, "0043", "0050"))
+        target = "11111111-2222-4333-8444-555555555555"
+        outputs = types.SimpleNamespace(stdout=f'order_database_id = "{target}"\n')
+        with (patch.object(m.subprocess, "run", return_value=outputs) as run,
+              patch.object(m, "read_d1_history") as reader,
+              patch.object(m, "run_migrations") as write):
+            for count in (42, 45, 49):
+                reader.return_value = names[:count]
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(m.dispatch(types.SimpleNamespace(PATH="/fixed"),
+                                                ["d1-history", "a"*40], ROOT, [], None, "a"*40), 0)
+                self.assertEqual(json.loads(out.getvalue()), dict(verified=count, through=names[count-1][:4],
+                                 complete=count == len(names), pending=[n[:4] for n in names[count:]]))
+                self.assertEqual(reader.call_args.args[1], target)
+                self.assertEqual(run.call_args.args[0], [m.PLATFORM_TOFU, "list-outputs", "tofu/console"])
+            for invalid in ([], names[1:], names + ["private"], names[:42] + [names[41]]):
+                reader.return_value = invalid
+                with self.assertRaises(m.Refused):
+                    m.d1_history(ROOT, {})
+            write.assert_not_called()
+            reader.reset_mock()
+            outputs.stdout = ""
+            with self.assertRaises(m.Refused):
+                m.d1_history(ROOT, {})
+            reader.assert_not_called()
+
+    def test_no_floating_source_or_caller_sql(self):
+        with self.assertRaises(m.Refused):
+            m.main(["d1-history", "main"])
+        with self.assertRaises(SystemExit):
+            m.main(["d1-history", "a"*40, "SELECT 1"])
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder in ("scripts/console", "ui/worker/migrations"):
+                shutil.copytree(ROOT / folder, Path(tmp) / folder)
+            (Path(tmp) / "ui/worker/migrations/0050_member_activity.sql").write_text("SELECT 1")
+            with patch.object(m.subprocess, "run") as run, self.assertRaises(m.Refused):
+                m.d1_history(tmp, {})
+            run.assert_not_called()
+
+    def test_one_fixed_read_and_no_redirect(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(m, "D1_PLAN", str(Path(tmp, "plan"))),
+              patch.object(m.http.client, "HTTPSConnection") as connection):
+            Path(m.D1_PLAN).write_text("CLOUDFLARE_API_TOKEN=" + "x"*32 + "\n")
+            Path(m.D1_PLAN).chmod(0o600)
+            client = connection.return_value
+            response = client.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"success": True, "result": [
+                {"success": True, "results": [{"name": "first"}]}]}).encode()
+            info = types.SimpleNamespace(st_mode=0o100600, st_uid=0)
+            with patch.object(m.os, "fstat", return_value=info):
+                self.assertEqual(m.read_d1_history("acct", "db"), ["first"])
+                connection.assert_called_once_with("api.cloudflare.com", timeout=30)
+                method, path, body, _ = client.request.call_args.args
+                self.assertEqual((method, path), ("POST", "/client/v4/accounts/acct/d1/database/db/query"))
+                self.assertEqual(json.loads(body), {"sql": "SELECT name FROM d1_migrations ORDER BY id LIMIT 50"})
+                client.reset_mock()
+                response.status = 307
+                with self.assertRaises(m.Refused):
+                    m.read_d1_history("acct", "db")
+                self.assertEqual(client.request.call_count, 1)
+                info.st_mode = 0o100644
+                with self.assertRaises(m.Refused):
+                    m.read_d1_history("acct", "db")
+                self.assertEqual(client.request.call_count, 1)
+
+
 class Job(unittest.TestCase):
     def test_pilot_handoff_checks_the_pairing_and_only_writes_ciphertext(self):
         pairing = "11111111-2222-4333-8444-555555555555"

@@ -72,6 +72,24 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
+### Console D1 history through 0050
+
+After the gateway owner installs the reviewed tool and verifies the active
+source and receipt, an admitted ordinary operator can use
+`sudo -n /usr/local/sbin/platform-console d1-history <active-reviewed-main-SHA>`
+in the pinned hardware SSH session. Use a full commit ID. The job uses
+the existing Console plan slot with D1 Read and the database ID from
+the Console stack. It accepts no SQL or database argument. It checks the
+pinned manifest and files and reads only the ordered migration names.
+Do not substitute an apply token if the read is unavailable.
+
+For the seven-file V0 update, require 42 verified entries through 0043 and
+pending numbers 0044 through 0050. After a separately approved update,
+expect 49 entries through 0050 and an empty pending list. Any other result
+requires reconciliation. The observation neither verifies table contents
+nor approves a write. Keep the existing migration, backup and restore
+holds. This reader does not add a certificate command or change sudo rules.
+
 ### Direct approval for Console D1 through 0041
 
 Install the reviewed gateway role first. This route adds an exact sudo rule,
