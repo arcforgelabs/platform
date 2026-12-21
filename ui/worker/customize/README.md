@@ -1,6 +1,6 @@
 # Customize inventory and drafts
 
-This Worker adapter implements the first read-only slice of [console V0 revision 1](https://github.com/arcforgelabs/platform/blob/dd722eae/docs/handover/console-v0/CONTRACTS.md) for #2385 and #2398. No route enables it. Only the server may set `enabled` after checking the account rollout flag.
+These adapters implement the Customize boundary of [console V0 revision 1](https://github.com/arcforgelabs/platform/blob/dd722eae/docs/handover/console-v0/CONTRACTS.md) for #2385 and #2398. No route is registered. Only the server may set `enabled` after checking the account rollout flag.
 
 ## Connector support
 
@@ -24,10 +24,28 @@ A name draft records its actor, account, grant revision, exact target and base p
 
 ## Connector and release handoff
 
-The integration owner supplies the methods in [CustomizeReader](connector.ts) after checking the signed computer identity, agent mapping and negotiated capabilities. Bound each list, strip private paths and diagnostics, and reject duplicate IDs before accepting a report. The Worker resolves access again after the reads. A denied or failed method cannot supply inventory. Mount [CustomizePage](../../src/features/customize/index.tsx) only for a current authorized selection. Remove it on account, visibility or grant loss. Keep the shell picker and routes with the release lead.
+The integration owner supplies the methods in [CustomizeReader](connector.ts) after checking the signed computer identity, agent mapping and negotiated capabilities. Bound each list, strip private paths and diagnostics, and reject duplicate IDs before accepting a report. The Worker resolves access again after the reads using the Gateways resolver and Access checks. A denied or failed method cannot supply inventory. Mount [CustomizePage](../../src/features/customize/index.tsx) only for a current authorized selection. Remove it on account, visibility or grant loss. Keep the shell picker and routes with the release lead.
 
 For an exact-agent rename, require a separately negotiated compare-and-set method that takes the full Change envelope and approved name. Never map it to the default agent. Persist approval against that immutable request before enqueue. Refresh the server context, Signals evidence and runtime capability for each advance. Dispatch only on the first successful claimed-to-dispatched transition. The connector must recheck authority and expected revision at apply. Verify signed receipts against the authenticated account, actor, target, generation and operation before confirmation. Reconcile uncertain or expired operations through a fresh read before releasing the lock. No automatic retries or repair.
 
 [Proposed tables](schema.sql) are input to Access for 0047/23. Install only with paired migrations, grants and forced row policies. Limit version reads and inserts to the current account, actor and authorized computer. Deny version updates and deletions. Restrict operation transitions to the checked service. Prove foreign account, sibling, revoked actor, changed generation and omitted-filter denial before activation. Run the same checks against Postgres. Only the isolated SQLite test adapter uses these tables. Access must bind OperationStorage and VersionStorage to the checked data layer once both schemas exist. No production SQL references the proposed tables.
 
 Template v1 accepts JSON up to 16 KiB with optional name, model, avatar, voice, tools, skills and plugin references. The preview is informational. Only allowlisted public catalogue references can leave via export. Workshop versions are inert text. No provider call, package installation, arbitrary file import or template execution is offered. The local workshop keeps up to twenty versions in memory while the selected page stays mounted. Durable history requires the scoped database and an authorized route.
+
+## Account route
+
+The release lead can mount [customizeRoute](route.ts) after authentication and same-origin checks. It requires the account rollout switch, verified current grants and filtered inventory. The Access shadow comparison is insufficient. [fetchCustomize](../../src/features/customize/client.ts) supplies the page view and file preview. Pass a fresh abort signal for each selection. Abort, unmount and discard the response at expiry, on grant loss or on selection change.
+
+All requests use the account path and the five target selectors (computer, gateway, generation, agent and upstream agent). An import or version request also supplies grantRevision and expectedRevision. Never put content in query strings.
+
+| Method and suffix under the account | Result                                                                                                                                                         |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET /customize                      | Scoped report with grant revision and expiry.                                                                                                                  |
+| POST /customize/preview             | Bounded JSON profile diff. No deployment.                                                                                                                      |
+| GET /customize/export               | Portable public catalogue references only.                                                                                                                     |
+| POST /customize/versions            | Append a template manifest or JSON string of inert workshop notes with kind, documentId and prior version. Requires a storage binding and same-origin request. |
+| GET /customize/versions             | Restore a private draft by kind, documentId and version. Templates return a fresh preview.                                                                     |
+
+The [native reader](native.ts) projects the pinned [plugin list](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/src/gateway/server-methods/plugins.ts) and [skill status](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/src/skills/discovery/status.types.ts) shapes. The connector owner must authenticate each report and bind its revision and observation time. Never use plugin registry generation as computer generation. The skill reply must echo the requested upstream ID. Unverified restart requirements remain unknown.
+
+Access should register [23-policy.sql](23-policy.sql) with the paired schema. Actor identity is absent from the current Postgres app role, so direct app access stays denied. The checked service must restrict every transaction by actor, account, grant and full target. Bind the Signals fence and operation store in one transaction and enforce the earliest expiry at commit. If those guarantees are unavailable leave publication disabled. There is no HTTP publication endpoint.

@@ -17,7 +17,7 @@ export type CustomizeReader = {
 
 type Scope = Omit<CustomizeContext, 'reports'>
 
-export async function loadCustomize(
+export async function loadCustomizeContext(
   resolve: () => Promise<Scope>,
   selected: Target,
   reader: CustomizeReader
@@ -48,15 +48,20 @@ export async function loadCustomize(
     current.access?.grantRevision !== initial.access?.grantRevision
   )
     return { ok: false, code: 'not_found' } as const
-  return readCustomize(
-    {
-      ...current,
-      reports: {
-        plugins: plugins.status === 'fulfilled' ? plugins.value : undefined,
-        skills: skills.status === 'fulfilled' ? skills.value : undefined,
-        profile: profile.status === 'fulfilled' ? profile.value : undefined,
-      },
+  const context: CustomizeContext = {
+    ...current,
+    reports: {
+      plugins: plugins.status === 'fulfilled' ? plugins.value : undefined,
+      skills: skills.status === 'fulfilled' ? skills.value : undefined,
+      profile: profile.status === 'fulfilled' ? profile.value : undefined,
     },
-    view.target
-  )
+  }
+  const checked = readCustomize(context, view.target)
+  return checked.ok ? ({ ok: true, context, view: checked } as const) : checked
+}
+export async function loadCustomize(
+  ...args: Parameters<typeof loadCustomizeContext>
+) {
+  const loaded = await loadCustomizeContext(...args)
+  return loaded.ok ? loaded.view : loaded
 }

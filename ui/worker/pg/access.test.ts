@@ -131,6 +131,67 @@ it('compares effective grants without promoting unsupported operations or levels
   expect(await shadow.visible(person, accountId)).toEqual([])
 })
 
+it('binds both agent IDs and rejects ambiguous inventory, hidden hosts and mid-discovery revocation', async () => {
+  const { shadow, snapshot } = setup()
+  const writer = {
+    ...host,
+    scope: 'agent' as const,
+    agentId: 'second',
+    upstreamAgentId: 'writer',
+  }
+  const main = { ...writer, agentId: 'first', upstreamAgentId: 'main' }
+  const row = {
+    version: 1 as const,
+    accountId,
+    computer: host,
+    agents: [main, writer],
+    inventoryRevision: 'i1',
+  }
+  let rows = [row],
+    reads = 0
+  const read = (target = writer, revision = 'g1') =>
+    shadow.agent(
+      person,
+      accountId,
+      target,
+      'agent.open',
+      async () => {
+        reads++
+        return rows
+      },
+      revision
+    )
+  const hidden = { status: 404 }
+  await expect(read({ ...writer, computerId: 'b00003' })).rejects.toMatchObject(
+    hidden
+  )
+  await expect(read({ ...writer, generation: 3 })).rejects.toMatchObject(hidden)
+  await expect(read(writer, 'old')).rejects.toMatchObject(hidden)
+  expect(reads).toBe(0)
+  for (const target of [main, writer])
+    expect((await read(target)).target.agentId).toBe(target.agentId)
+  await expect(
+    read({ ...writer, upstreamAgentId: 'main' })
+  ).rejects.toMatchObject(hidden)
+  rows = [row, row]
+  await expect(read()).rejects.toMatchObject(hidden)
+  rows = [{ ...row, agents: [main, writer, { ...writer, agentId: 'third' }] }]
+  await expect(read()).rejects.toMatchObject(hidden)
+  await expect(
+    shadow.agent(
+      person,
+      accountId,
+      writer,
+      'agent.edit',
+      async () => {
+        snapshot.grantRevision = 'g2'
+        return [row]
+      },
+      'g1'
+    )
+  ).rejects.toMatchObject(hidden)
+})
+
 it('rechecks the actor, membership, block, expiry and revision for queued work', async () => {
   const { state, snapshot, shadow } = setup()
   const [grant] = await shadow.visible(person, accountId)
