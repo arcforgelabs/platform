@@ -395,4 +395,31 @@ GRANT SELECT, INSERT, UPDATE ON rpc_events TO console_system;
 ALTER TABLE rpc_jobs ADD COLUMN reason TEXT CHECK(reason IS NULL OR (result IS NOT NULL AND result = 'unknown' AND reason IN ('none_enabled','mixed','unreported','invalid_reply','call_failed','call_timeout','setup_failed')));
 `,
   },
+  {
+    version: 20,
+    d1: ['0044'],
+    sql: `
+CREATE TABLE member_grants (
+  account_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  revision TEXT NOT NULL CHECK (revision <> ''),
+  previous_revision TEXT NOT NULL,
+  membership_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  organisation_role TEXT NOT NULL CHECK (organisation_role IN ('admin','member')),
+  assignment TEXT,
+  changed_at BIGINT NOT NULL,
+  PRIMARY KEY (account_id, member_id, revision),
+  UNIQUE (account_id, member_id, previous_revision),
+  CHECK (actor_id <> member_id AND revision <> previous_revision)
+);
+ALTER TABLE member_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE member_grants FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON member_grants TO console_system USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_rows ON member_grants TO console_app
+  USING (account_id = app_account()) WITH CHECK (account_id = app_account());
+GRANT SELECT, INSERT ON member_grants TO console_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON member_grants TO console_system;
+`,
+  },
 ]
