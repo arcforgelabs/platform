@@ -10,13 +10,22 @@ ISSUER_QUALIFICATION = None
 # Only pin a digest after independent qualification of the one-time installation.
 DELEGATION_SHA256 = None
 RELEASES = ()
+VERIFY_LOGINS = ()
 PILOT = "a12170db-2a1a-414b-8b88-96a48d72b2c1"
 
 
-def check(grant, digest, operation, compute, now):
+def check(grant, digest, operation, compute, now, *, probe="", probe_end=""):
     if (grant != PILOT or not re.fullmatch("[0-9a-f]{64}", digest)
-            or operation not in ("create", "reconcile") or compute not in ("github", "blacksmith")):
+            or operation not in ("create", "reconcile", "verify") or compute not in ("github", "blacksmith")):
         raise ValueError("Unexpected pilot request")
+    if operation != "verify" and (probe != "" or probe_end != "" or VERIFY_LOGINS):
+        raise ValueError("An access check cannot authorize a box action")
+    if any(r[2] == "verify" for r in RELEASES):
+        if (operation != "verify" or compute != "github" or len(RELEASES) != 1
+                or len(VERIFY_LOGINS) != 2 or len(set(VERIFY_LOGINS)) != 2 or probe not in VERIFY_LOGINS
+                or any(not re.fullmatch("[0-9a-f]{64}", value) for value in VERIFY_LOGINS)
+                or not isinstance(DELEGATION_SHA256, str) or not re.fullmatch("[0-9a-f]{64}", DELEGATION_SHA256)):
+            raise ValueError("Verification needs a dedicated release and pinned delegation")
     matches = [r for r in RELEASES if r[:4] == (grant, digest, operation, compute)]
     if len(matches) != 1:
         raise ValueError("Missing unique reviewed issuer release for this plan and runner")
@@ -25,6 +34,9 @@ def check(grant, digest, operation, compute, now):
             or type(start) is not int or type(end) is not int
             or not start <= now < end <= start + 3600):
         raise ValueError("Invalid or expired issuer release")
+    if operation == "verify" and (not re.fullmatch(r"[1-9][0-9]{0,9}", probe_end)
+                                  or not now < int(probe_end) <= end):
+        raise ValueError("Verification job deadline missing or expired")
     if receipt != ISSUER_QUALIFICATION:
         raise ValueError("No matching independently verified issuer")
     return receipt
@@ -33,7 +45,8 @@ def check(grant, digest, operation, compute, now):
 if __name__ == "__main__":
     try:
         receipt = check(os.environ["GRANT"], os.environ["PLAN_SHA256"], os.environ["OPERATION"],
-              os.environ["COMPUTE"], time.time())
+              os.environ["COMPUTE"], time.time(), probe=os.environ.get("PROBE_SHA256", ""),
+              probe_end=os.environ.get("PROBE_END", ""))
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
             print("issuer=" + receipt, file=output)
     except ValueError as error:

@@ -12,10 +12,18 @@ on:
         required: true
         type: string
       operation:
-        description: Create as Runner A or reconcile as Runner B
+        description: Verify access, create as Runner A or reconcile as Runner B
         required: true
         type: choice
-        options: [create, reconcile]
+        options: [verify, create, reconcile]
+      probe_end:
+        description: Approved UTC end in epoch seconds for one access check
+        required: false
+        type: string
+      probe_sha256:
+        description: Reviewed database login digest for an access check only
+        required: false
+        type: string
       compute:
         description: Compute for this writer run
         required: true
@@ -49,6 +57,8 @@ jobs:
           PLAN_SHA256: ${{ inputs.plan_sha256 }}
           OPERATION: ${{ inputs.operation }}
           COMPUTE: ${{ inputs.compute }}
+          PROBE_SHA256: ${{ inputs.probe_sha256 }}
+          PROBE_END: ${{ inputs.probe_end }}
         run: python3 -I -B scripts/runner-canary/writer_release.py
   writer:
     needs: release
@@ -78,6 +88,8 @@ jobs:
           PLAN_SHA256: ${{ inputs.plan_sha256 }}
           OPERATION: ${{ inputs.operation }}
           COMPUTE: ${{ inputs.compute }}
+          PROBE_SHA256: ${{ inputs.probe_sha256 }}
+          PROBE_END: ${{ inputs.probe_end }}
         run: python3 -I -B scripts/runner-canary/writer_release.py
       - name: Check the protected writer configuration
         env:
@@ -92,7 +104,19 @@ jobs:
           oauth-client-id: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID }}
           audience: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE }}
           tags: tag:runner-canary-plan
+      - name: Verify isolated access without a box claim
+        if: inputs.operation == 'verify'
+        env:
+          GRANT: ${{ inputs.grant }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          OPERATION: ${{ inputs.operation }}
+          COMPUTE: ${{ inputs.compute }}
+          PROBE_SHA256: ${{ inputs.probe_sha256 }}
+          RUNNER_CANARY_JOBS_HOST: ${{ vars.RUNNER_CANARY_JOBS_HOST }}
+          PROBE_END: ${{ inputs.probe_end }}
+        run: python3 -B scripts/runner-canary/verify_job.py
       - name: Execute the approved step
+        if: inputs.operation == 'create' || inputs.operation == 'reconcile'
         env:
           GRANT: ${{ inputs.grant }}
           PLAN_SHA256: ${{ inputs.plan_sha256 }}

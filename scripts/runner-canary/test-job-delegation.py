@@ -99,8 +99,8 @@ def test_jobs(api, private, keys, proof, approval, journal, plan, accessors):
     fx = fixtures["fixtures"]
     github_token = None
     previous = None
-    for index, scenario in enumerate(("normal", "second", "changed", "interrupted", "failed-delete", "lost", "late-uncertainty", "too-long", "too-late", "expiry")):
-        run, source = str(58103 + index), "bcdef12345"[index] * 40
+    for index, scenario in enumerate(("normal", "second", "verify-first", "verify-second", "changed", "interrupted", "failed-delete", "lost", "late-uncertainty", "too-long", "too-late", "expiry")):
+        run, source = str(58103 + index), "bcddef123456"[index] * 40
         pages = fx["Fixture"]()
         pages.pages["commits/main"] = {"sha": source}
         path = "actions/runs/" + run
@@ -108,13 +108,17 @@ def test_jobs(api, private, keys, proof, approval, journal, plan, accessors):
         pages.pages[path] = pages.pages.pop(original) | {"id": int(run), "head_sha": source}
         pages.pages[path + "/pending_deployments"] = pages.pages.pop(original + "/pending_deployments")
         response = json.loads(json.dumps(pages.response).replace("58103", run))
-        terms = fixtures["WriterInputs"](jobs.PILOT, "a" * 64, "create", "github")
+        operation = "verify" if scenario.startswith("verify-") else "create"
+        now = int(time.time())
+        probes = ("1"*64, "2"*64)
+        terms = fixtures["WriterInputs"](jobs.PILOT, "a" * 64, operation, "github",
+                                         probes[index-2] if operation == "verify" else "",
+                                         str(now+295) if operation == "verify" else "")
         job = fixtures["bind_dispatch"](terms.dispatch_body(), response, expected=terms, source=source,
                                       environment=fixtures["protected_environment"](pages.get))
-        now = int(time.time())
         window = {k: plan[k] for k in ("inventory", "deploy", "cluster", "subject", "entity")}
         window.update(start=now-1, end=now+295)
-        released = (terms.grant, terms.plan_sha256, "create", "github", 2059, "e"*64, now-5, now+300)
+        released = (terms.grant, terms.plan_sha256, operation, "github", 2059, "e"*64, now-5, now+300)
         installed = {k: plan[k] for k in ("store", "cluster", "entity", "subject")}
         installed.update(qualification=released[5], proof=proof, accessors=accessors, keys=keys, approval=approval)
         approved = jobs.digest([jobs.proposal_for(job, pages.get, installed), window, installed])
@@ -127,7 +131,7 @@ def test_jobs(api, private, keys, proof, approval, journal, plan, accessors):
         watch = {}
 
         def exchange(lane, claims, receipt):
-            assert claims["approval"] == approved and lane not in calls
+            assert claims["approval"] == approved and claims["purpose"] == operation and lane not in calls
             calls[lane] = login(lane, run, source, signed=claims)
             if lane == "inspector":
                 observed = jobs.inspect(calls[lane], keys, jobs.PREFIX + approval, accessors)
@@ -147,7 +151,8 @@ def test_jobs(api, private, keys, proof, approval, journal, plan, accessors):
 
         refused(stage)
         assert not calls
-        with patch.object(writer_release, "DELEGATION_SHA256", jobs.digest(installed)), \
+        with patch.object(writer_release, "VERIFY_LOGINS", probes if operation == "verify" else ()), \
+                patch.object(writer_release, "DELEGATION_SHA256", jobs.digest(installed)), \
                 patch.object(writer_release, "ISSUER_QUALIFICATION", released[5]), \
                 patch.object(writer_release, "RELEASES", (released,)):
             old = window["end"]
@@ -157,6 +162,17 @@ def test_jobs(api, private, keys, proof, approval, journal, plan, accessors):
                     journal, arm, exchange))
             window["end"] = old
             assert not calls
+            if scenario == "verify-second":
+                for conflict in ("uncertain-", "reconcile-"):
+                    marker = journal / (conflict + str(int(run)-1))
+                    marker.write_text("{}")
+                    refused(stage)
+                    assert not calls and not (journal / ("probe-" + terms.probe_sha256)).exists()
+                    marker.unlink()
+            if scenario == "verify-first":
+                with patch.object(writer_release, "VERIFY_LOGINS", probes[::-1]):
+                    refused(stage)
+                assert not calls
             if scenario == "interrupted":
                 refused(stage)
                 assert (journal / ("uncertain-" + run)).exists() and "requester" not in calls
@@ -179,7 +195,7 @@ def test_jobs(api, private, keys, proof, approval, journal, plan, accessors):
         login("cleanup", run, source, signer="publisher", expect=400)
         calls["github"] = login("github", run, source)
         admission, custody = jobs.paths(run, source)
-        data = {"options": {"cas": 0}, "data": {"run": run, "source": source, "operation": "create"}}
+        data = {"options": {"cas": 0}, "data": {"run": run, "source": source, "operation": operation}}
         for lane, request in calls.items():
             for path in ("sys/policies/acl/default", jobs.mount(lane) + "/role/job", "auth/token/create"):
                 assert request("POST", path, {})[0] == 403
@@ -208,7 +224,9 @@ def test_jobs(api, private, keys, proof, approval, journal, plan, accessors):
             assert code == 200
             return body
 
-        assert jobs.custody(None, github_token, run, source, fetch) == data["data"]
+        assert jobs.custody(None, github_token, run, source, fetch, operation=operation, recheck=lambda: None) == data["data"]
+        if operation == "verify":
+            refused(lambda: jobs.custody(None, github_token, run, source, fetch))
         for lane, request in calls.items():
             if lane != "github":
                 assert request("GET", custody, None)[0] == 403

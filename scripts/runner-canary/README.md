@@ -571,6 +571,55 @@ Live signers, authenticated service transport, hardware approval, provider
 access and a separate installation rollback procedure still require
 qualification. A passing fixture does not authorize production.
 
+### Two protected access checks without a box
+
+Keep the writer disabled until the independent issuer, signing services,
+cleanup host, Staff proof and operator are qualified. The verify operation
+uses the protected writer job, its exact GitHub identity, existing approval
+gates and the same run-specific create **storage lane**. It never runs
+OpenTofu, claims a slot or calls an admission or provider write function.
+Do not treat the access check as evidence that a paid create succeeded.
+
+1. Prepare two different short-lived PlanetScale logins. Neither may have
+   schema access. Have an independent owner verify grants, branch, host,
+   expiry and revocation. Pin the SHA-256 of each full ASCII login including
+   the branch suffix, in order, in VERIFY_LOGINS. Keep logins private. Only
+   one verify release for GitHub, the approved pilot, saved plan digest,
+   Deploy and time window can be present. Never mix it with box releases.
+   Review the source, issuer and installed delegation digests first.
+2. The trusted operator dispatches verify with the approved probe_end in UTC epoch seconds, matching probe_sha256
+   and binds the response to that exact request. The private approval window must have that same end. Check the pending job.
+   Stage the same independent services. The service JWT operation identifies
+   the installed create lane. Require purpose verify and the approved digest
+   separately at every signer. Do not accept a create request for this job.
+   No new grant, installer or permission change between the two jobs.
+3. Require a fresh native Staff approval for the exact read-only check,
+   probe digest, plan, run and commit. A verifier must independently validate
+   it, then create the first admission version. The publisher checks the
+   matching receipt before writing one verification record with CAS zero.
+   Publish only the fields accepted by verify_job.py. Use a new private
+   random 32-byte challenge encoded as lowercase hex, the SHA-256 of the
+   exact Staff proof bytes, a presigned GET for the one saved plan and the
+   dedicated probe login. Never send write credentials. Privately record
+   the expected response digest. Require the normal GitHub approval.
+4. Verify the run URL, job identity and response against those independent
+   records. Check OpenBao, R2 and database audit for direct access, no
+   gateway and no other credential use. Revoke the login, wait for expiry
+   of the GET and prove denial. Check both version removals and session
+   expiry. Retain the private retirement receipt before allowing the second
+   probe. A single pilot journal reserves each probe at most once. On any
+   uncertainty reconcile without another dispatch. Do not use a new
+   journal to repeat a check.
+5. Confirm distinct consecutive runs, credentials, challenges and Staff
+   receipts with unchanged deployment, issuer, source, roles and key
+   holders. Check uninterrupted audit coverage and no intervening admin
+   action. Keep only run links and nonsecret outcomes outside the private
+   record. The GitHub result alone cannot prove this.
+
+The tests use local identities and simulated provider calls. The protected
+operator, private signers and independently verified proof delivery remain
+live qualification requirements. No release is included.
+
 ## First installation and release
 
 The one-time owner adapter for first_install.py must be independently admitted.

@@ -218,7 +218,7 @@ def claim(lane, receipt, now):
     name = PREFIX + lane
     key = paths(receipt["run"], receipt["source"])[0].split("/")[-1]
     return dict(iss=name, aud=name, sub=name, job=key, grant=PILOT, operation="create", compute="github",
-                approval=receipt["approval"], exp=now + 15, iat=now, nbf=now, jti=str(uuid4()))
+                purpose=receipt["operation"], approval=receipt["approval"], exp=now + 15, iat=now, nbf=now, jti=str(uuid4()))
 
 
 def session(lane, result):
@@ -233,11 +233,45 @@ def session(lane, result):
 
 def proposal_for(dispatch, get, installed):
     from writer_permissions import preview
-    base = preview(dispatch, get)
+    if dispatch.inputs.operation == "verify":
+        from github_writer_dispatch import verify_pending
+        require(dispatch.inputs.grant == PILOT and dispatch.inputs.compute == "github"
+                and get("commits/main")["sha"] == dispatch.source)
+        verify_pending(dispatch, get)
+        base = dict(run=str(dispatch.run), source=dispatch.source, plan_sha256=dispatch.inputs.plan_sha256)
+    else:
+        base = preview(dispatch, get)
     return dict(run=base["run"], source=base["source"], plan=base["plan_sha256"], grant=PILOT,
-                operation="create", compute="github", paths=paths(base["run"], base["source"]),
+                operation=dispatch.inputs.operation, compute="github", probe=dispatch.inputs.probe_sha256,
+                paths=paths(base["run"], base["source"]),
                 expiration_seconds=90, policies=rules(installed["accessors"]),
                 roles={mount(k) + "/role/job": role(k) for k in LANES})
+
+
+def verify_window(dispatch, get, installed, window, proposal):
+    from pilot_owner import approved_job
+    from writer_permissions import preview
+    import writer_release
+
+    if proposal["operation"] == "verify":
+        require(set(window) == {"start", "end", "inventory", "cluster", "entity", "subject", "deploy"}
+                and re.fullmatch("[a-f0-9]{64}", window["inventory"])
+                and int(dispatch.inputs.probe_end) == window["end"]
+                and type(window["deploy"]) is int and type(window["start"]) is type(window["end"]) is int)
+        ids = {window[k] for k in ("cluster", "entity", "subject")}
+        require(len(ids) == 3 and all(UUID(i).int and str(UUID(i)) == i for i in ids))
+        issuer = writer_release.check(PILOT, proposal["plan"], "verify", "github", time.time(),
+                                      probe=proposal["probe"], probe_end=dispatch.inputs.probe_end)
+        entry, = writer_release.RELEASES
+        require(entry[4:6] == (window["deploy"], issuer)
+                and entry[6] <= window["start"] < window["end"] <= entry[7])
+    else:
+        approved_job(dispatch, get, window, digest([preview(dispatch, get), window]))
+    require(digest(installed) == writer_release.DELEGATION_SHA256
+            and installed["qualification"] == writer_release.ISSUER_QUALIFICATION
+            and installed["cluster"] == window["cluster"] and installed["entity"] == window["entity"]
+            and installed["subject"] == window["subject"] and UUID(installed["store"]).int
+            and re.fullmatch("[a-f0-9]{64}", installed["proof"]))
 
 
 def stage(dispatch, get, window, installed, approved, journal, arm, exchange):
@@ -246,19 +280,28 @@ def stage(dispatch, get, window, installed, approved, journal, arm, exchange):
     Never pass a secret between services. Require a durable watchdog receipt
     first. On interruption, reconcile the reservation without reissuing.
     """
-    from pilot_owner import approved_job
-    from writer_permissions import preview
-    import writer_release
+    def previous_job(proposal):
+        import json
+        import writer_release
+        first, second = writer_release.VERIFY_LOGINS
+        if proposal["probe"] == second:
+            require("probe-" + first in {p.name for p in journal.iterdir()})
+            previous = json.loads((journal / ("probe-" + first)).read_bytes())
+            require(previous["run"] != proposal["run"] and RUN_ID.fullmatch(previous["run"])
+                    and previous["source"] == proposal["source"] and previous["operation"] == "verify"
+                    and all(previous[k] == installed[k] for k in ("proof", "store", "cluster"))
+                    and previous["window"]["deploy"] == window["deploy"])
+            for name in ("reserved-", "watching-", "staged-", "retired-"):
+                require(json.loads((journal / (name + previous["run"])).read_bytes()) == previous)
+            names = {p.name for p in journal.iterdir()}
+            require(all(flag + previous["run"] not in names for flag in ("reconcile-", "uncertain-")))
 
     def validate():
         proposal = proposal_for(dispatch, get, installed)
         require(digest([proposal, window, installed]) == approved)
-        approved_job(dispatch, get, window, digest([preview(dispatch, get), window]))
-        require(digest(installed) == writer_release.DELEGATION_SHA256
-                and installed["qualification"] == writer_release.ISSUER_QUALIFICATION
-                and installed["cluster"] == window["cluster"] and installed["entity"] == window["entity"]
-                and installed["subject"] == window["subject"] and UUID(installed["store"]).int
-                and re.fullmatch("[a-f0-9]{64}", installed["proof"]))
+        verify_window(dispatch, get, installed, window, proposal)
+        if proposal["operation"] == "verify":
+            previous_job(proposal)
         require(window["start"] <= time.time() < window["start"] + 45
                 and 290 <= window["end"] - window["start"] <= 300)
         return proposal
@@ -267,7 +310,10 @@ def stage(dispatch, get, window, installed, approved, journal, arm, exchange):
     run = proposal["run"]
     receipt = dict(run=run, source=dispatch.source, approval=approved, start=window["start"],
                    end=window["end"], cluster=window["cluster"], store=installed["store"],
-                   proof=installed["proof"], window=dict(window))
+                   proof=installed["proof"], window=dict(window), operation=proposal["operation"])
+    if proposal["operation"] == "verify":
+        # The independent, durable pilot journal is shared across both jobs.
+        record(journal, "probe-" + proposal["probe"], receipt)
     record(journal, "reserved-" + run, receipt)
     try:
         validate()
@@ -361,18 +407,14 @@ def supervise(receipt, journal, request, ready, evidence):
 
 def verify_admission(dispatch, get, installed, receipt, inspector, api, now):
     """Repeat before Staff, SQL and publication. The protected signer owns the private receipt."""
-    from writer_permissions import preview
-    from writer_release import check, DELEGATION_SHA256
-    from pilot_owner import approved_job
-    proposal = preview(dispatch, get)
+    proposal = proposal_for(dispatch, get, installed)
     window = receipt["window"]
-    require(digest(installed) == DELEGATION_SHA256
-            and digest([proposal_for(dispatch, get, installed), window, installed]) == receipt["approval"]
+    require(receipt["operation"] == proposal["operation"]
+            and digest([proposal, window, installed]) == receipt["approval"]
             and all(window[k] == receipt[k] for k in ("start", "end", "cluster"))
             and all(window[k] == installed[k] for k in ("subject", "entity")))
-    approved_job(dispatch, get, window, digest([proposal, window]))
-    require(installed["qualification"] == check(PILOT, proposal["plan_sha256"], "create", "github", now)
-            and receipt["run"] == proposal["run"] and receipt["source"] == proposal["source"]
+    verify_window(dispatch, get, installed, window, proposal)
+    require(receipt["run"] == proposal["run"] and receipt["source"] == proposal["source"]
             and receipt["cluster"] == installed["cluster"] and receipt["store"] == installed["store"]
             and receipt["proof"] == installed["proof"] and receipt["start"] <= now < receipt["start"] + 180
             and 290 <= receipt["end"] - receipt["start"] <= 300)
@@ -383,22 +425,25 @@ def verify_admission(dispatch, get, installed, receipt, inspector, api, now):
 
     require(inspect(limited, installed["keys"], PREFIX + installed["approval"],
                     installed["accessors"]) == receipt["proof"])
-    require(proposal == preview(dispatch, get) and time.time() < receipt["start"] + 180)
+    require(proposal == proposal_for(dispatch, get, installed) and time.time() < receipt["start"] + 180)
     return paths(receipt["run"], receipt["source"])
 
 
-def custody(opener, identity, run, source, fetch):
+def custody(opener, identity, run, source, fetch, *, operation="create", recheck=None):
     """The protected writer can only read the first version for this exact run."""
     import json
     from github_plan import BAO
+    require(operation in {"create", "verify"})
     path = paths(run, source)[1]
     result = fetch(opener, BAO + "/v1/" + mount("github") + "/login", "OpenBao job login",
                    headers={"Content-Type": "application/json"},
                    payload=json.dumps(dict(role="job", jwt=identity)).encode())
     token = session("github", result)
+    if operation == "verify":
+        recheck()
     reply = fetch(opener, BAO + "/v1/" + path, "OpenBao job custody", headers={"X-Vault-Token": token})
     data = reply["data"]
     require(data["metadata"]["version"] == 1 and not data["metadata"]["destroyed"]
             and data["data"]["run"] == run and data["data"]["source"] == source
-            and data["data"]["operation"] == "create")
+            and data["data"]["operation"] == operation)
     return data["data"]
