@@ -89,7 +89,8 @@ class FleetSnapshot(unittest.TestCase):
         drift["change"]["after"]["version"] = 2
         refresh = dict(resource_drift=[drift])
         self.owner["reconcile"](self.plan, refresh)
-        for extra in (dict(resource_changes=[self.row]), dict(resource_drift=[drift, drift]), dict(errored=True)):
+        for extra in (dict(resource_changes=[self.row]), dict(resource_drift=[drift, drift]),
+                      dict(errored=True), dict(complete=False), dict(applyable=False)):
             self.assertRaises(ValueError, self.owner["reconcile"], self.plan, dict(refresh, **extra))
         drift["change"]["after"]["version"] = 3
         self.assertRaises(ValueError, self.owner["reconcile"], self.plan, refresh)
