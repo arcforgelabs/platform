@@ -49,6 +49,7 @@ export function desktopBroker(machine: Machine, policy: Policy) {
         policy.resetInput(id)
       } catch {
         inputBlocked = true
+        if (sessions.delete(id)) s.close()
         throw new Error('unavailable')
       }
     }
