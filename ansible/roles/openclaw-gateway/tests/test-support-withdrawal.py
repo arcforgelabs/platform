@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
+import runpy
 import select
 import shutil
 import socket
@@ -47,7 +49,9 @@ class Withdrawal(unittest.TestCase):
         for key in ('host', 'ca', 'member', 'build'):
             subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', root/key],
                            check=True, timeout=10)
-        subprocess.run(['ssh-keygen', '-q', '-s', root/'ca', '-I', 'operator@arcforge.au',
+        helper = runpy.run_path(str(ROLE/'files/support-ssh-principal.py'))
+        self.identity = 'operator@' + helper['SUPPORT_DOMAIN']
+        subprocess.run(['ssh-keygen', '-q', '-s', root/'ca', '-I', self.identity,
                         '-z', '2128', '-n', 'operator', '-V', '-1m:+10m', root/'member.pub'],
                        check=True, timeout=10)
         (root/'pins').write_text('fixture ' + (root/'host.pub').read_text())
@@ -133,11 +137,11 @@ UsePAM no
             self.ping(build)
             self.ping(sibling)
             for trigger in ('expiry', 'end-now', 'removal'):
+                if trigger == 'expiry':
+                    until = datetime.now(timezone.utc) + timedelta(seconds=8)
+                    self.grant(until)
                 with self.subTest(trigger=trigger), self.connect('member') as (target, server):
                     self.ping(target)
-                    until = datetime.now(timezone.utc) + timedelta(seconds=6)
-                    if trigger == 'expiry':
-                        self.grant(until)
                     self.fresh('member', 0)
                     if trigger == 'expiry':
                         time.sleep(max(0, until.timestamp() - time.time() + .2))
@@ -150,7 +154,8 @@ UsePAM no
                         self.ping(client)
                     server.terminate()
                     _, log = server.communicate(timeout=8)
-                    self.assertRegex(log, rb'Accepted publickey.*operator@arcforge.au.*serial 2128')
+                    identity = re.escape(self.identity.encode())
+                    self.assertRegex(log, rb'Accepted publickey.*' + identity + rb' .*serial 2128\b')
                     self.assertEqual(target.wait(timeout=8), 255)
                     self.ping(sibling)
                     self.ping(build)
