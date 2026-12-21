@@ -313,6 +313,7 @@ SHA = {SHA!r}
                  ("platform-gateway-widgets", "apply", "gateway-widgets", "widgets.tfplan"),
                  ("platform-order-setup", "state-buckets", "bootstrap", "order-setup.tfplan"),
                  ("platform-order-setup", "sure-state-bucket", "bootstrap", "order-setup.tfplan"),
+                 ("platform-order-setup", "writer-restore-state-bucket", "bootstrap", "order-setup.tfplan"),
                  ("platform-order-setup", "clawrouter-staging-state-bucket", "bootstrap", "order-setup.tfplan"),
                  ("platform-order-setup", "runner-canary-state-bucket", "bootstrap", "order-setup.tfplan"))
         for name, mode, stack, plan in cases:
@@ -323,6 +324,7 @@ SHA = {SHA!r}
                 shutil.copyfile(FILES / name, wrapper)
                 selections = {"state-buckets": '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]',
                               "sure-state-bucket": '-target=cloudflare_r2_bucket.state["sure-host"]',
+                              "writer-restore-state-bucket": '-target=cloudflare_r2_bucket.state["writer-restore"]',
                               "clawrouter-staging-state-bucket": '-target=cloudflare_r2_bucket.state["clawrouter-staging"]',
                               "runner-canary-state-bucket": '-target=cloudflare_r2_bucket.state["runner-canary"]'}
                 flags = [selections[mode]] if mode in selections else []
@@ -346,7 +348,7 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
     for args in {commands!r}:
         if {name!r} == "platform-gateway-widgets":
             actual.tofu(TREE, "tofu/{stack}", *args)
-        elif {mode!r} in ("sure-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket"):
+        elif {mode!r} in ("sure-state-bucket", "runner-canary-state-bucket", "writer-restore-state-bucket", "clawrouter-staging-state-bucket"):
             actual.tofu(TREE, *args, profile={mode!r})
         else:
             actual.tofu(TREE, *args)
@@ -375,6 +377,7 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
             ("state-buckets", "runner-canary-state-bucket", canary),
             ("sure-state-bucket", "sure-state-bucket", canary),
             ("runner-canary-state-bucket", "runner-canary-state-bucket", target),
+            ("writer-restore-state-bucket", "writer-restore-state-bucket", canary),
         ):
             job.owner_args = [mode, SHA]
             args = ["tofu", "tofu/bootstrap", "plan", "-input=false", "-no-color", selection, "-out=order-setup.tfplan"]

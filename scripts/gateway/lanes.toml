@@ -867,6 +867,10 @@ why = "makes the stripe, clawrouter-access, clawrouter-router, ci-runner, websit
 lane = "yubikey"
 why = "creates only the Sure state bucket for #2250; Samuel approves the mint and revoke of the 1 hour R2 bootstrap token"
 
+[job."order-setup.writer-restore-state-bucket"]
+lane = "yubikey"
+why = "temporary #2059 setup to remove after verification, creates only the private writer restore state bucket; Samuel approves the temporary R2 bootstrap token mint and revoke"
+
 [job."order-setup.runner-canary-state-bucket"]
 lane = "yubikey"
 why = "creates only the private runner canary state bucket; Samuel approves the temporary R2 bootstrap token mint and revoke"
