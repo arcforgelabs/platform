@@ -1,6 +1,6 @@
 # Platform 7 connector bindings
 
-Source only. Keep the pinned release unchanged. No method, route, service or deployment is registered here.
+Source only. Keep the pinned release unchanged. The default entry leaves inventory methods off. No shared route or deployment is changed.
 
 ## Worker request
 
@@ -19,3 +19,17 @@ Stock profile reads use the exact configured entry after agents.list reconciliat
 ## Acceptance boundary
 
 The extension tests substitute the native dispatcher and transaction. The Worker tests use ephemeral keys and an in-process transport. These tests cover permission changes, stale or ambiguous evidence, exact siblings, unsupported writes and uncertain outcomes. They cannot certify a live enrollment, channel or atomic storage provider. Platform 7 owns shared registration and release acceptance.
+
+## Registration and storage
+
+The trusted host can select withInventory(host) from the connector entry. Only verifiedRequests enables arcforge.inventory.read. The host must derive the session from the authenticated client, bind a generation-specific signing key and clear current authority on disconnect. Keep the default entry until the release owner verifies this channel. No new inbound network endpoint is required.
+
+Use enrollmentStore(accountId, gatewayTransaction(pool, accountId)) in the private provisioning service. Pass enroll a separately approved key pin with an expiry, the prior revision (null only for first enrollment), an authenticated channel and a synchronous admission check. Keep the returned revision for rotation or revocation. A fresh signed roster proves possession. Revocation leaves a revision tombstone. Never grant enrollment based on a key provided by the roster itself.
+
+Supply connectorTransport with the store's keys lookup and a resolver for the existing authenticated reverse RPC channel. Its current function must check the active caller, grant revision, host and connection lifetime. Pass only keys and read to connectorBindings. Keep dispatch private to the committed publication worker and require confirmRename for the result. Do not retry a missing receipt.
+
+## Guarded writes
+
+Leave writesEnabled and verifiedAtomicRoot off unless the installed host provides exclusive, guarded single-root publication with a live synchronous authority fence and a non-replayable approved operation. The optional profileCursor is a provisioned random 32-byte lowercase hex value. Its presence alone grants nothing. Never restore or reuse a consumed cursor. Invalidate approvals before restoring a configuration. The cursor advances in the same config mutation as the selected name. Included configurations and ambiguous keys are unsupported. No approval, signing key or credential belongs in configuration.
+
+Only an independently verified host may supply dispatch(operationId). It must return the immutable, still unconsumed operation scoped to this actor, grant, generation, health and target. Its assertCurrent must throw if any of these decisions changes through publication. The write method accepts an operation ID and enrollment revision. Bind the approval to that same revision. The synchronous currentEnrollment lookup must fence revocation and rotation through the final config publication. A cached enrollment or a polling loop cannot provide that guarantee. Keep writes disabled without it. A failed check or missing receipt requires reconciliation before new work. The local tests exercise registration, enrollment and guards with substituted SDK storage and transport. Hardware and live acceptance remain outstanding.
