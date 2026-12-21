@@ -412,7 +412,8 @@ function signInRedirect(to: string, fresh = false) {
     location: `${SIGN_IN}?${q}`,
     'cache-control': 'no-store',
   })
-  headers.append('set-cookie', clearSignIn())
+  // An abandoned fresh login must still look idle on the next visit.
+  if (!fresh) headers.append('set-cookie', clearSignIn())
   return new Response(null, { status: 302, headers })
 }
 

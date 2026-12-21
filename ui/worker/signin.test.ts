@@ -610,6 +610,7 @@ describe('the API and the pages', () => {
       })
     const res = await visit('text/html')
     expect(res.status).toBe(302)
+    expect(res.headers.has('set-cookie')).toBe(false)
     const login = new URL(res.headers.get('location')!, ORIGIN)
     expect(login.searchParams.get('to')).toBe(path)
     const { to } = await start(login.searchParams.toString())

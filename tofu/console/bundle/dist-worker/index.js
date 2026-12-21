@@ -37516,7 +37516,7 @@ function signInRedirect(to2, fresh = false) {
     location: `${SIGN_IN}?${q}`,
     "cache-control": "no-store"
   });
-  headers2.append("set-cookie", clearSignIn());
+  if (!fresh) headers2.append("set-cookie", clearSignIn());
   return new Response(null, { status: 302, headers: headers2 });
 }
 __name(signInRedirect, "signInRedirect");
