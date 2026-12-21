@@ -1862,9 +1862,9 @@ class Console2399(unittest.TestCase):
         def listing(rows):
             return dict(account_id=self.account, namespace_id="kv", id="id", key_name="claws",
                         value=json.dumps(rows, separators=(",", ":")))
-        worker = dict(account_id=self.account, script_name="arcforge-console", content_sha256="a"*64,
+        worker = dict(account_id=self.account, script_name="arcforge-console", content_sha256="d5f1eaf2ad38840bb4e4d5f81c7a3683c0190f12efb1c5357700b227a3a96765",
                       content_file="bundle/dist-worker/index.js",
-                      assets=dict(directory="bundle/dist", asset_manifest_sha256="b"*64),
+                      assets=dict(directory="bundle/dist", asset_manifest_sha256="f6d8e183813f35ff40678e228a8e92458ad8ca677920cd85b6caa50099132d75"),
                       bindings=[dict(name="CLAWS", namespace_id="kv", type="kv_namespace"),
                                 dict(name="CHECKOUT_DB", id="orders", type="d1")] + [
                                     dict(type="secret_text", name=name, text="fixture")
@@ -1885,6 +1885,8 @@ class Console2399(unittest.TestCase):
     def test_private_comparison(self):
         ra.console_2399_plan(self.plan)
         for mutate in (
+            lambda a: a[1]["change"]["before"].update(content_sha256="a"*64),
+            lambda a: a[1]["change"]["before"]["assets"].update(asset_manifest_sha256="b"*64),
             lambda a: a[1]["change"]["before"].pop("content_sha256"),
             lambda a: a[1]["change"]["before"].update(content_sha256=None),
             lambda a: a[1]["change"]["before"]["assets"].pop("asset_manifest_sha256"),
