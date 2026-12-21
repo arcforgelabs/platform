@@ -27,6 +27,47 @@ export function storedBilling(
 ) {
   const pilot = pilotFor(accountId, setting)
   if (!pilot || pilot.live) throw new Error('unavailable')
+  const run = sandboxTransaction(db, accountId, setting)
+  return sandboxBilling(accountId, setting, {
+    ...services,
+    transaction: (fn) =>
+      run(async (tx) => {
+        await bindCustomer(tx, accountId, pilot.customer)
+        return fn(tx)
+      }),
+  })
+}
+
+type Transaction = Parameters<Parameters<Services['transaction']>[0]>[0]
+export async function bindCustomer(
+  tx: Transaction,
+  accountId: string,
+  customer: string
+) {
+  await bindIdentities(tx, [
+    ['customer', customer, accountId],
+    ['account', accountId, customer],
+  ])
+}
+export async function bindIdentities(
+  tx: Transaction,
+  claims: [string, string, string][]
+) {
+  for (const [kind, id, value] of claims) {
+    const key = JSON.stringify(['sandbox', kind, id])
+    const prior = await tx.get<string>(key)
+    if (prior === undefined) await tx.put(key, value)
+    else if (prior !== value) throw new Error('conflict')
+  }
+}
+
+export function sandboxTransaction(
+  db: ConsoleDb,
+  accountId: string,
+  setting: string | undefined
+) {
+  const pilot = pilotFor(accountId, setting)
+  if (!pilot || pilot.live) throw new Error('unavailable')
   const revision = () =>
     db.prepare(head).bind(accountId).first<string>('revision')
   const transaction: Services['transaction'] = async (fn) => {
@@ -63,5 +104,5 @@ export function storedBilling(
     }
     throw new Error('conflict')
   }
-  return sandboxBilling(accountId, setting, { ...services, transaction })
+  return transaction
 }

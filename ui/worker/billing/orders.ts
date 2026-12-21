@@ -378,5 +378,117 @@ export function sandboxBilling(
     await verifyInvoice(quote, priceId, entry.invoiceId)
     return entry.payment
   }
-  return { quote, accept, receive, verified }
+  // Internal output from Gateways.advance only. Preserve the historical
+  // settlement link even if a later refund blocks further provisioning.
+  // This receipt never authorizes a charge, refund or another dispatch.
+  async function recordFulfilment(job: {
+    version: 1
+    accountId: string
+    orderId: string
+    jobId: string
+    state:
+      | 'accepted'
+      | 'provisioning'
+      | 'configuring'
+      | 'verifying'
+      | 'ready'
+      | 'failed'
+    target: {
+      computerId: string
+      gatewayId: string
+      generation: number
+      agentId: string
+      upstreamAgentId: string
+    } | null
+  }) {
+    const { orderId, jobId, state, target } = structuredClone(job)
+    const states = [
+      'accepted',
+      'provisioning',
+      'configuring',
+      'verifying',
+      'ready',
+      'failed',
+    ]
+    if (
+      job.version !== 1 ||
+      job.accountId !== accountId ||
+      !orderId ||
+      !jobId ||
+      !states.includes(state) ||
+      (state === 'ready'
+        ? !target?.agentId ||
+          !target.upstreamAgentId ||
+          !target.computerId ||
+          !target.gatewayId ||
+          !Number.isSafeInteger(target.generation) ||
+          target.generation < 1
+        : target !== null)
+    )
+      throw new Error('invalid')
+    return services.transaction(async (tx) => {
+      const entry = await tx.get<{ payment: Payment }>(verifiedKey(orderId))
+      const payment = entry?.payment
+      if (
+        !payment ||
+        payment.accountId !== accountId ||
+        payment.orderId !== orderId ||
+        payment.paymentState !== 'verified'
+      )
+        throw new Error('conflict')
+      if (target && payment.placement.kind === 'existing') {
+        const h = payment.placement.host
+        if (
+          h.computerId !== target.computerId ||
+          h.gatewayId !== target.gatewayId ||
+          h.generation !== target.generation
+        )
+          throw new Error('conflict')
+      }
+      const receipt = {
+        accountId,
+        orderId,
+        jobId,
+        quoteRevision: payment.quoteRevision,
+        state,
+        target: target
+          ? [
+              target.computerId,
+              target.gatewayId,
+              target.generation,
+              target.agentId,
+              target.upstreamAgentId,
+            ]
+          : null,
+      }
+      const id = key('fulfilment', accountId, orderId)
+      const prior = await tx.get<typeof receipt>(id)
+      const jobKey = key('job', jobId)
+      const binding = key(accountId, orderId)
+      const owner = await tx.get<string>(jobKey)
+      if (owner && owner !== binding) throw new Error('conflict')
+      if (prior) {
+        if (
+          prior.jobId !== jobId ||
+          prior.quoteRevision !== payment.quoteRevision
+        )
+          throw new Error('conflict')
+        if (prior.state === state) {
+          if (JSON.stringify(prior.target) !== JSON.stringify(receipt.target))
+            throw new Error('conflict')
+          return prior
+        }
+        if (prior.state === 'ready' || prior.state === 'failed') {
+          if (state === 'ready' || state === 'failed')
+            throw new Error('conflict')
+          return prior
+        }
+        if (states.indexOf(state) < states.indexOf(prior.state)) return prior
+      }
+      if (!owner) await tx.put(jobKey, binding)
+      await tx.put(id, receipt)
+      return receipt
+    })
+  }
+  return { quote, accept, receive, verified, recordFulfilment }
 }

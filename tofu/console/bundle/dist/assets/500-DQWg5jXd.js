@@ -1,0 +1,1 @@
+import{_ as e}from"./index-3bMiu_Pw.js";var t=e;export{t as component};
