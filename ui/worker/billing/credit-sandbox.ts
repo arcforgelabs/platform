@@ -1,0 +1,186 @@
+import Stripe from 'stripe'
+import {
+  createTopUp,
+  creditEvent,
+  metronomeClient,
+  type CreditsEnv,
+} from '../credits'
+import { signedBody } from './receiver'
+
+// Verified in the Metronome sandbox. A mode label alone cannot identify
+// an opaque API token. Require access to this sandbox-only card before writes.
+const card = 'cdf72c4a-ffd1-436c-8450-280717703301'
+const aud = '876f700e-bb2a-48d4-85e6-aa30f23fa150'
+const sku = 'credits-50'
+type Bindings = {
+  db: D1Database
+  origin: string
+  accountId: string
+  stripeAccount: string
+  stripeKey: string
+  signingSecret: string
+  metronomeSandboxKey: string
+  priceId: string
+  creditProductId: string
+}
+
+function unavailable(): never {
+  throw new Error('Credit sandbox unavailable')
+}
+
+// Only fetch belongs on the public Worker. start is for an authenticated
+// operator job using the same dedicated bindings and single-use database.
+export function creditSandbox(b: Bindings) {
+  async function checked() {
+    if (
+      !b.db ||
+      !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(b.accountId) ||
+      !/^acct_[A-Za-z0-9]+$/.test(b.stripeAccount) ||
+      !/^(sk|rk)_test_[a-zA-Z0-9]+$/.test(b.stripeKey) ||
+      !/^whsec_[a-zA-Z0-9]+$/.test(b.signingSecret) ||
+      !b.metronomeSandboxKey?.trim() ||
+      !b.origin.startsWith('https://') ||
+      new URL(b.origin).origin !== b.origin ||
+      b.creditProductId !== 'b846d824-874b-4071-93c5-d276fc168314' ||
+      !/^price_[a-zA-Z0-9]+$/.test(b.priceId)
+    )
+      unavailable()
+    const stripe = new Stripe(b.stripeKey, {
+      httpClient: Stripe.createFetchHttpClient(),
+      maxNetworkRetries: 0,
+      timeout: 10000,
+    })
+    if ((await stripe.accounts.retrieveCurrent()).id !== b.stripeAccount)
+      unavailable()
+    const metronome = metronomeClient(b.metronomeSandboxKey)
+    const result = await metronome(
+      'POST',
+      '/v1/contract-pricing/rate-cards/get',
+      { id: card }
+    )
+    const data = result.data as {
+      data?: { id?: string; archived_at?: string }
+    } | null
+    if (
+      result.status !== 200 ||
+      data?.data?.id !== card ||
+      data.data.archived_at
+    )
+      unavailable()
+    const env: CreditsEnv = {
+      CHECKOUT_DB: b.db,
+      CHECKOUT_ORIGIN: b.origin,
+      CREDITS_MODE: 'sandbox',
+      STRIPE_TAX: 'automatic',
+      STRIPE_SECRET_KEY: b.stripeKey,
+      STRIPE_WEBHOOK_SECRET: b.signingSecret,
+      METRONOME_API_KEY: b.metronomeSandboxKey,
+      METRONOME_CONFIG: JSON.stringify({
+        rate_card_id: card,
+        credit_product_id: b.creditProductId,
+        credit_type_id: aud,
+      }),
+      CREDIT_PACKS: JSON.stringify([
+        {
+          sku,
+          label: 'A$50',
+          price_id: b.priceId,
+          price_cents: 5000,
+          commit_cents: 4545,
+        },
+      ]),
+    }
+    return { env, metronome, stripe }
+  }
+  return {
+    async start() {
+      const { env, metronome, stripe } = await checked()
+      const price = await stripe.prices.retrieve(b.priceId)
+      if (price.tax_behavior !== 'inclusive' || price.livemode !== false)
+        unavailable()
+      const found = await metronome(
+        'GET',
+        '/v1/customers?ingest_alias=' + b.accountId
+      )
+      const customers = (found.data as { data?: unknown } | null)?.data
+      if (found.status !== 200 || !Array.isArray(customers) || customers.length)
+        unavailable()
+      // One attempt per disposable database, even after a lost response.
+      await b.db
+        .prepare(
+          'INSERT INTO credit_sandbox_run (slot, account_id) VALUES (1, ?)'
+        )
+        .bind(b.accountId)
+        .run()
+      return createTopUp(env, {
+        accountId: b.accountId,
+        uid: 'credit-sandbox',
+        sku,
+      })
+    },
+    async fetch(request: Request) {
+      const reply = (status: number) =>
+        new Response(null, { status, headers: { 'cache-control': 'no-store' } })
+      if (
+        !b?.origin?.startsWith('https://') ||
+        request.url !== b.origin + '/stripe/credits/sandbox'
+      )
+        return reply(404)
+      const body = await signedBody(request)
+      if (body instanceof Response) return body
+      let event: Stripe.Event
+      try {
+        if (!b.signingSecret) return reply(503)
+        event = await Stripe.webhooks.constructEventAsync(
+          body.payload,
+          body.signature,
+          b.signingSecret,
+          300,
+          Stripe.createSubtleCryptoProvider()
+        )
+      } catch {
+        return reply(400)
+      }
+      const session = event?.data?.object as Stripe.Checkout.Session | undefined
+      if (
+        event?.object !== 'event' ||
+        event.livemode !== false ||
+        event.account ||
+        event.context ||
+        ![
+          'checkout.session.completed',
+          'checkout.session.async_payment_succeeded',
+          'checkout.session.async_payment_failed',
+        ].includes(event.type) ||
+        session?.object !== 'checkout.session' ||
+        session.mode !== 'payment' ||
+        session.livemode !== false ||
+        !session.id?.startsWith('cs_test_') ||
+        !session.metadata?.topup_id ||
+        session.client_reference_id !== session.metadata.topup_id ||
+        session.metadata.account_id !== b.accountId
+      )
+        return reply(400)
+      try {
+        const { env } = await checked()
+        const row = await b.db
+          .prepare(
+            'SELECT id FROM credit_topups WHERE account_id = (SELECT account_id FROM credit_sandbox_run WHERE slot = 1) AND id = ? AND session_id = ? AND account_id = ? AND sku = ? AND price_id = ? AND price_cents = 5000'
+          )
+          .bind(
+            session.metadata.topup_id,
+            session.id,
+            b.accountId,
+            sku,
+            b.priceId
+          )
+          .first()
+        if (!row) return reply(400)
+        await creditEvent(env, event)
+        return reply(204)
+      } catch {
+        return reply(503)
+      }
+    },
+  }
+}
