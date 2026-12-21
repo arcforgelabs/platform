@@ -97,6 +97,13 @@ servers:
     job: The admin hub. Built as prod-forge-gateway-next beside the old hub; the old hub was deleted on 27 Oct 2026 (record 292) and this one renamed (swap step 8).
     issue: 150
 
+  prod-writer-restore:
+    vendor: linode
+    state: code
+    stack: tofu/writer-restore
+    job: Independent hold before restoring the runner pilot policy.
+    issue: 2059
+
   prod-forge-openbao:
     vendor: linode
     state: code
