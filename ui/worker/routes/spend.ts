@@ -92,12 +92,6 @@ export const handleSpend: Route = async (request, ctx) => {
     ctx.checkout?.BILLING_RATED_USAGE === 'enabled' &&
     pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false
   return json(
-    await usagePage(
-      m[1],
-      now,
-      range,
-      page,
-      rated ? account : undefined
-    )
+    await usagePage(m[1], now, range, page, rated ? account : undefined)
   )
 }

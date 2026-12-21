@@ -269,7 +269,9 @@ it('serializes competing quotes and merges measured costs behind the account bou
     })
     if (raw.alterTestSchema) {
       const other = await data.forAccount('c00002')
-      const rows = await other.prepare('SELECT amount_minor FROM billing_usage').all()
+      const rows = await other
+        .prepare('SELECT amount_minor FROM billing_usage')
+        .all()
       expect(rows.results).toEqual([])
     }
     const usage = await usagePage(
