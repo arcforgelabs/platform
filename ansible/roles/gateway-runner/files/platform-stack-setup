@@ -74,6 +74,7 @@ PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 MINT = f"{TOOLS}/sbin/mint-token"
 RETIRE_MODES = ("retire-read-key", "retire-read-key-resend")
 STAGE = "clawrouter-staging"
+RESTORE = "writer-restore"  # Temporary #2059 state ciphertext only.
 MODES = ("state-key", "keys", "revoke-staging", *RETIRE_MODES)
 SHA = re.compile(r"[0-9a-f]{40}")
 SECRETS = Path("/etc/arcforge/secrets/platform")
@@ -466,8 +467,11 @@ def run(mode, stack, dest, *, delivery=None):
 
 def main(argv):
     global RS
+    restore = len(argv) == 3 and argv[:2] == ["state-key", RESTORE]
+    if restore and os.environ.get("SUDO_USER") != "samuel":
+        raise Refused("restore setup requires the designated operator")
     if (len(argv) != 3 or argv[0] not in MODES or not SHA.fullmatch(argv[2])
-            or (argv[1] != "retire" if argv[0] in RETIRE_MODES else argv[1] not in STACKS)):
+            or (argv[1] != "retire" if argv[0] in RETIRE_MODES else not restore and argv[1] not in STACKS)):
         raise SystemExit(__doc__)
     mode, stack, commit = argv
     if mode == "revoke-staging" and stack != STAGE:
@@ -490,11 +494,16 @@ def main(argv):
     RS.host_lock(RS.ROLE_LOCK, shared=True)
     with open(RS.CONFIG) as stream:
         repo = json.load(stream)["repo"]
-    if (mode in RETIRE_MODES or stack == STAGE) and repo != "arcforgelabs/platform":
+    if (restore or mode in RETIRE_MODES or stack == STAGE) and repo != "arcforgelabs/platform":
         raise Refused("unexpected retirement key source repository")
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    sha = RS.resolve(tt.github, repo, token, commit, trains=False) if mode in RETIRE_MODES or stack == STAGE else RS.resolve(tt.github, repo, token, commit)
+    sha = RS.resolve(tt.github, repo, token, commit, trains=False) if restore or mode in RETIRE_MODES or stack == STAGE else RS.resolve(tt.github, repo, token, commit)
+    if restore:
+        if sha != commit or RS.installed_source().selected() != sha:
+            raise Refused("restore setup requires the active reviewed source")
+        pickup = RS.load("restore_pickup", RS.LIBEXEC + "/platform-device-pickup")
+        pickup.sure_terminal(RS, argv)
     delivery = None
     if ((mode, stack, os.environ.get("SUDO_USER")) == ("keys", "sure-host", "samuel")
             or (stack == STAGE and mode in ("keys", "revoke-staging"))):
@@ -503,6 +512,10 @@ def main(argv):
     with tempfile.TemporaryDirectory(prefix="platform-stack-setup-", dir="/run") as dest:
         RS.installed_source().checkout(sha, dest)
         print(f"platform-stack-setup: {mode} of tofu/{stack} from main at {sha}", file=sys.stderr, flush=True)
+        if restore:
+            owner = Path(dest) / "ansible/roles/gateway-runner/files/platform-stack-setup"
+            if owner.read_bytes() != Path(__file__).resolve().read_bytes():
+                raise Refused("restore setup source mismatch")
         if mode in RETIRE_MODES or stack == STAGE:
             selected = Path(dest) / "ansible/roles/gateway-runner/files/platform-stack-setup"
             if selected.read_bytes() != Path(__file__).resolve().read_bytes():
