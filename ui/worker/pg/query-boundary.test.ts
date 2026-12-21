@@ -29,26 +29,34 @@ it('uses only checked ConsoleDb prepare references outside database setup', () =
     if (exceptions.has(relative)) continue
     const file = program.getSourceFile(name)!
     function visit(node: ts.Node) {
+      function literal(expression: ts.Expression) {
+        const type = checker.getTypeAtLocation(expression)
+        return type.isStringLiteral() && type.value === 'prepare'
+      }
       const key = ts.isBindingElement(node)
         ? (node.propertyName ?? node.name)
-        : undefined
-      const receiver =
-        ts.isBindingElement(node) &&
+        : ts.isPropertyAssignment(node) ||
+            ts.isShorthandPropertyAssignment(node)
+          ? node.name
+          : undefined
+      // Do not extract an unbound prepare or copy it onto another object.
+      if (
         key &&
-        (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
-        key.text === 'prepare'
-          ? node.parent
-          : (ts.isPropertyAccessExpression(node) &&
-                node.name.text === 'prepare') ||
-              (ts.isElementAccessExpression(node) &&
-                checker
-                  .getTypeAtLocation(node.argumentExpression)
-                  .isStringLiteral() &&
-                checker.typeToString(
-                  checker.getTypeAtLocation(node.argumentExpression)
-                ) === '"prepare"')
-            ? node.expression
-            : undefined
+        (ts.isComputedPropertyName(key)
+          ? literal(key.expression)
+          : (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
+            key.text === 'prepare')
+      )
+        failures.push(
+          relative +
+            ': unbound prepare at line ' +
+            (file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1)
+        )
+      const receiver =
+        (ts.isPropertyAccessExpression(node) && node.name.text === 'prepare') ||
+        (ts.isElementAccessExpression(node) && literal(node.argumentExpression))
+          ? node.expression
+          : undefined
       if (receiver) {
         checked++
         const declarations = checker
