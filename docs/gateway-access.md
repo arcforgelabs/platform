@@ -72,6 +72,28 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
+### One Console plan for order #2399
+
+After owner review, a full gateway install, native approval and receipt
+verification, use Samuel's existing hardware session on prod-forge-gateway.
+Check the queue record and confirmed Console bundle first. The only plan is
+
+```
+sudo -n /usr/local/sbin/platform-role-direct console-plan-2399 8688a5f91c2d9e4fa717e34a518fe9aee4b437bc console-2399-release-8688a5f9
+```
+
+Use the same arguments with `console-plan-2399-status` for readback. It reads
+only this order in the private samuel-direct-console-release journal. The
+plan opens the order once, records its start, runs the installed read-only
+sandbox on the retained reviewed snapshot and records exit and a filtered
+summary. It never accepts a checkout, path, option or unreviewed revision.
+
+Keep the order open. A missing end, unexpected change or missing counts needs
+reconciliation. No replay. The summary cannot prove the absence of hidden
+changes. Require independent plan review and binding evidence. This entry
+cannot apply, close the order, run migrations or grant additional access.
+Retire the command after the order through reviewed source.
+
 ### Console D1 history through 0050
 
 After the gateway owner installs the reviewed tool and verifies the active
