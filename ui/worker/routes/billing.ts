@@ -9,6 +9,7 @@ import Stripe from 'stripe'
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
 import { pilotFor, reconcile, type LegacyReader } from '../billing/reconcile'
+import { statement, type StatementReader } from '../billing/statement'
 import { keyMode, type CheckoutEnv } from '../checkout'
 import { json, type Route, type RouteContext } from './context'
 
@@ -132,7 +133,7 @@ export function billingRoute(portal: (ctx: RouteContext) => PortalPort | null) {
   return route
 }
 
-function legacyReader(env: CheckoutEnv, live: boolean): LegacyReader | null {
+function legacyReader(env: CheckoutEnv, live: boolean): StatementReader | null {
   if (keyMode(env.STRIPE_SECRET_KEY) !== live) return null
   const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
     httpClient: Stripe.createFetchHttpClient(),
@@ -140,17 +141,26 @@ function legacyReader(env: CheckoutEnv, live: boolean): LegacyReader | null {
     timeout: 10000,
   })
   return {
+    invoices: (customer, after) =>
+      stripe.invoices.list({ customer, starting_after: after, limit: 50 }),
+    invoice: (id) => stripe.invoices.retrieve(id),
     session: (id) => stripe.checkout.sessions.retrieve(id),
     subscription: (id) =>
       stripe.subscriptions.retrieve(id, { expand: ['latest_invoice'] }),
   }
 }
 
-export function shadowRoute(reader = legacyReader): Route {
+export function shadowRoute(
+  reader: (
+    env: CheckoutEnv,
+    live: boolean
+  ) => LegacyReader | StatementReader | null = legacyReader
+): Route {
   return async (request, ctx) => {
-    const match = /^\/api\/accounts\/([^/]+)\/billing\/reconciliation$/.exec(
-      ctx.url.pathname
-    )
+    const match =
+      /^\/api\/accounts\/([^/]+)\/billing\/(reconciliation|statement(?:\/(in_[a-zA-Z0-9_]+))?)$/.exec(
+        ctx.url.pathname
+      )
     if (!match) return null
     if (!ctx.dir || !ACCOUNT_ID.test(match[1]))
       throw new HttpError(404, 'not found')
@@ -164,6 +174,16 @@ export function shadowRoute(reader = legacyReader): Route {
     try {
       const source = reader(env, pilot.live)
       if (!ctx.data || !source) return unavailable()
+      if (match[2] !== 'reconciliation') {
+        if (!('invoices' in source)) return unavailable()
+        return await statement(
+          await ctx.data.forAccount(pilot.accountId),
+          pilot,
+          source,
+          ctx.url,
+          match[3]
+        )
+      }
       return json(
         await reconcile(
           await ctx.data.forAccount(pilot.accountId),

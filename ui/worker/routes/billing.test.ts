@@ -41,6 +41,7 @@ beforeAll(async () => {
     '0001_checkout.sql',
     '0002_order_account.sql',
     '0003_account_audit.sql',
+    '0004_credit_topups.sql',
     '0006_credit_usage.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
@@ -223,6 +224,9 @@ it('shows only the owner a complete paid-line inventory and recorded usage for t
   }
   const invoice = {
     id: 'in_a',
+    created: 1700000000,
+    number: 'INV1',
+    hosted_invoice_url: 'https://invoice.stripe.com/i/test',
     customer: 'cus_a',
     livemode: false,
     status: 'paid',
@@ -234,10 +238,24 @@ it('shows only the owner a complete paid-line inventory and recorded usage for t
     ending_balance: -100,
     amount_remaining: 0,
     post_payment_credit_notes_amount: 0,
-    parent: { subscription_details: { subscription: 'sub_a' } },
+    parent: {
+      subscription_details: {
+        subscription: 'sub_a',
+        metadata: { order_id: 'o-a' },
+      },
+    },
     lines: { has_more: false, data: [line] },
   }
   const reader = {
+    invoices: async (_customer: string, after?: string) =>
+      after === 'in_unrelated'
+        ? { data: [invoice], has_more: false }
+        : {
+            data: [{ ...invoice, id: 'in_unrelated', parent: null }],
+            has_more: true,
+          },
+    invoice: async (id: string) =>
+      id === 'in_a' ? invoice : { ...invoice, id, customer: 'cus_b' },
     session: async (id: string) => ({
       id,
       subscription: 'sub_a',
@@ -275,6 +293,26 @@ it('shows only the owner a complete paid-line inventory and recorded usage for t
       },
     ],
   })
+  const originalUrl = ctx.url
+  ctx.url = new URL(ORIGIN + '/api/accounts/' + ACCOUNT + '/billing/statement')
+  await expect(read()).resolves.toMatchObject({
+    state: 'observed',
+    prepaidAudMinor: 0,
+    invoices: [
+      { reference: 'INV1', totalMinor: 600, paidMinor: 500, hosted: true },
+    ],
+  })
+  const view = (id: string) => {
+    const url = new URL(
+      ORIGIN + '/api/accounts/' + ACCOUNT + '/billing/statement/' + id
+    )
+    return route(new Request(url), { ...ctx, url })
+  }
+  expect((await view('in_b'))?.status).toBe(404)
+  expect((await view('in_a'))?.headers.get('location')).toBe(
+    invoice.hosted_invoice_url
+  )
+  ctx.url = originalUrl
   invoice.amount_paid = 499
   await expect(read()).resolves.toEqual({ state: 'review', reason: 'invoice' })
   customers.cs_a = 'cus_b'
@@ -287,6 +325,7 @@ it('shows only the owner a complete paid-line inventory and recorded usage for t
   ctx.checkout = { BILLING_SHADOW: pilot }
   ctx.dir = { roleOf: async () => 'admin' } as unknown as AccountsDirectory
   await expect(read()).rejects.toMatchObject({ status: 403 })
+  await expect(view('in_a')).rejects.toMatchObject({ status: 403 })
   ctx.url = new URL(
     ORIGIN + '/api/accounts/' + ACCOUNT + '/billing/usage?range=all'
   )
