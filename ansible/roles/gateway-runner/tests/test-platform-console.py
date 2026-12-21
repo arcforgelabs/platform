@@ -97,6 +97,73 @@ class History(unittest.TestCase):
                 self.assertEqual(client.request.call_count, 1)
 
 
+class ReleaseStatus(unittest.TestCase):
+    def test_fixed_read_only_version_and_redaction(self):
+        version = "11111111-2222-4333-8444-555555555555"
+        other = "22222222-2222-4333-8444-555555555555"
+        deployment = {"id": version, "versions": [{"percentage": 75, "version_id": version},
+                                                  {"percentage": 25, "version_id": other}]}
+        previous = {"id": other, "versions": [{"percentage": 100, "version_id": other}]}
+        listing = {"deployments": [deployment, previous]}
+        details = {"id": version, "resources": {"bindings": [
+            {"name": "CHECKOUT_DB", "type": "d1", "id": "hidden-database"},
+            {"name": "BILLING_SHADOW", "type": "plain_text", "text": "hidden-customer"}]}}
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(m, "APPLIED_CONSOLE", str(Path(tmp, "console"))),
+              patch.object(m, "console_plan_token", return_value="hidden-token"),
+              patch.object(m, "history_manifest", return_value=("acct", [])),
+              patch.object(m.http.client, "HTTPSConnection") as connection,
+              patch.object(m, "run_migrations") as migrate):
+            Path(m.APPLIED_CONSOLE).write_bytes(b"a"*40 + b"\n")
+            client = connection.return_value
+            response = client.getresponse.return_value
+            response.status = 200
+            old = {"id": other, "resources": {"bindings": [
+                {"name": "CHECKOUT_DB", "type": "d1", "database_id": "hidden-database"}]}}
+            response.read.side_effect = [json.dumps(dict(success=True, result=row)).encode()
+                                         for row in (listing, details, old, listing)]
+            info = types.SimpleNamespace(st_mode=0o100600, st_uid=0)
+            with patch.object(m.os, "fstat", return_value=info), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(m.dispatch(None, ["release-status", "b"*40], ROOT, [], None, "b"*40), 0)
+                with (patch.object(m, "worker_get", side_effect=[
+                        listing, details, old, {"deployments": [previous]}]), self.assertRaises(m.Refused)):
+                    m.release_status(ROOT)
+                response.status = 302
+                with self.assertRaises(m.Refused):
+                    m.release_status(ROOT)
+            self.assertNotIn("hidden", out.getvalue())
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["apply_floor"], "a"*40)
+            self.assertEqual(result["active"]["percentages"], {version: 75, other: 25})
+            self.assertEqual(result["previous"]["percentages"], {other: 100})
+            self.assertEqual(result["versions"][version]["bindings"]["CHECKOUT_DB"],
+                             result["versions"][other]["bindings"]["CHECKOUT_DB"])
+            self.assertTrue(result["versions"][other]["billing_pilot_absent"])
+            self.assertFalse(result["versions"][version]["billing_pilot_absent"])
+            self.assertEqual([call.args for call in client.request.call_args_list], [
+                ("GET", "/client/v4/accounts/acct/workers/scripts/arcforge-console/" + path)
+                for path in ("deployments", "versions/" + version, "versions/" + other,
+                             "deployments", "deployments")])
+            migrate.assert_not_called()
+
+    def test_refuse_ambiguous_or_unpinned_input(self):
+        with self.assertRaises(m.Refused):
+            m.main(["release-status", "main"])
+        with self.assertRaises(SystemExit):
+            m.main(["release-status", "a"*40, "other"])
+        ident = "11111111-2222-4333-8444-555555555555"
+        for version, weight in ((ident, 99), ("../settings", 100), (ident, True)):
+            with self.assertRaises(m.Refused):
+                m.deployment_rows({"deployments": [{"id": ident, "versions": [
+                    {"percentage": weight, "version_id": version}]}]})
+        row = {"type": "plain_text", "name": "A"}
+        conflict = {"type": "d1", "name": "D", "database_id": "db", "id": "different"}
+        with self.assertRaises(m.Refused):
+            m.binding_summary(ident, {"id": ident, "resources": {"bindings": [conflict]}})
+        with self.assertRaises(m.Refused):
+            m.binding_summary(ident, {"id": ident, "resources": {"bindings": [row, row]}})
+
+
 class Job(unittest.TestCase):
     def test_pilot_handoff_checks_the_pairing_and_only_writes_ciphertext(self):
         pairing = "11111111-2222-4333-8444-555555555555"

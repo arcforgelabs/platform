@@ -90,6 +90,24 @@ requires reconciliation. The observation neither verifies table contents
 nor approves a write. Keep the existing migration, backup and restore
 holds. This reader does not add a certificate command or change sudo rules.
 
+### Console release evidence
+
+Use the same hardware session after verifying the installed receipt.
+Run `sudo -n /usr/local/sbin/platform-console release-status <active-reviewed-main-SHA>`.
+This reads the local apply floor and the active and previous
+[deployments](https://developers.cloudflare.com/api/workers/deployments/methods/list/)
+of arcforge-console. It uses the existing Console plan slot for
+[version metadata](https://developers.cloudflare.com/api/workers/versions/methods/get/).
+Keep the receipt private. Compare traffic weights and binding names, types
+and target hashes before and after a cut. No binding values are printed.
+
+Stop on missing scope, unexpected traffic, pilot bindings, drift or a missing
+rollback target. Do not substitute an apply credential. The previous deployment
+may itself be unsuitable. Record the healthy active version before a cut and
+verify rollback compatibility separately. The runner writes the floor before
+apply. Require a successful job journal, matching live evidence, reviewed
+plan and bundle before attributing a version to source or choosing rollback.
+
 ### Direct approval for Console D1 through 0041
 
 Install the reviewed gateway role first. This route adds an exact sudo rule,
