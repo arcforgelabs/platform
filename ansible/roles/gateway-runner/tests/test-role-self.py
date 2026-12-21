@@ -896,29 +896,32 @@ class RoleSelfTests(unittest.TestCase):
             entries.append(event)
         journals.journal_append.side_effect = append
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(direct.subprocess, "run") as run:
-            request.shelf = Path(temp)
+            direct.CONSOLE_PLAN_ROOT = temp
+            direct.SHELVES = Path(temp, "releases")
+            request.shelf = direct.SHELVES / "selected"
+            Path(temp, "current").symlink_to(request.shelf)
             request.trusted.side_effect = Path
             request.role.PATH = "/fixed"
             request.role.CONFIG = Path(temp, "config")
             request.role.CONFIG.write_text('{"repo":"arcforgelabs/platform"}')
             request.role.installed_source.return_value.snapshot.return_value = temp
             for name in ("platform-role-direct", "platform-tofu"):
-                for directory in ("sbin", "ansible/roles/gateway-runner/files"):
+                for directory in ("releases/selected/sbin", "ansible/roles/gateway-runner/files"):
                     path = Path(temp, directory, name)
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(name)
-            direct.CONSOLE_LAUNCHER = Path(temp, "sbin/platform-role-direct")
+            launcher = request.shelf / "sbin/platform-role-direct"
             run.side_effect = [mock.Mock(stdout=b""), mock.Mock(returncode=0, stdout=b"private")]
             with mock.patch("builtins.print"):
-                self.assertEqual(direct.console_plan(request, direct.CONSOLE_LAUNCHER), 1)
+                self.assertEqual(direct.console_plan(request, launcher), 1)
                 with self.assertRaisesRegex(ValueError, "already opened"):
-                    direct.console_plan(request, direct.CONSOLE_LAUNCHER)
+                    direct.console_plan(request, launcher)
             self.assertEqual([e["event"] for e in entries], ["open", "start", "end"])
             self.assertEqual(entries[-1]["exit"], 1)
             self.assertEqual(entries[-1]["provider_exit"], 0)
             self.assertNotIn("private", str(entries))
             self.assertEqual(run.call_count, 2)
-            self.assertEqual(run.call_args.args[0], [str(Path(temp, "sbin/platform-tofu")), "plan", "tofu/console"])
+            self.assertEqual(run.call_args.args[0], [str(request.shelf / "sbin/platform-tofu"), "plan", "tofu/console"])
 
     def test_direct_check_and_tools_requests_are_exact_and_keep_old_forms(self):
         direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

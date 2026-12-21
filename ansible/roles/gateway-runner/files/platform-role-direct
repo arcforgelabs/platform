@@ -22,7 +22,7 @@ ACCOUNT = "samuel-direct"
 CONSOLE_CUT = "8688a5f91c2d9e4fa717e34a518fe9aee4b437bc"
 CONSOLE_ORDER = "console-2399-release-8688a5f9"
 CONSOLE_PLAN = ("console-plan-2399", "console-plan-2399-status")
-CONSOLE_LAUNCHER = Path("/usr/local/sbin/platform-role-direct")
+CONSOLE_PLAN_ROOT = "/run"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
 SURE_ACCOUNT = "samuel-direct-sure"
@@ -592,7 +592,7 @@ def console_plan(approval, launcher):
     role.host_lock(role.TOOLS_LOCK)
     role.host_lock("console")
     role.host_lock(role.ROLE_LOCK, shared=True)
-    if CONSOLE_LAUNCHER.resolve(strict=True) != launcher:
+    if (SHELVES.parent / "current").resolve(strict=True) != shelf:
         raise ValueError("Console plan launcher changed")
     journals = approval.journal_owner()
     account = approval.account
@@ -619,7 +619,7 @@ def console_plan(approval, launcher):
     for path in (launcher, tofu):
         if path.read_bytes() != (current / "ansible/roles/gateway-runner/files" / path.name).read_bytes():
             raise ValueError("installed Console plan tools differ")
-    with tempfile.TemporaryDirectory(prefix="console-2399-", dir="/run") as dest:
+    with tempfile.TemporaryDirectory(prefix="console-2399-", dir=CONSOLE_PLAN_ROOT) as dest:
         installed.checkout(CONSOLE_CUT, dest)
         native = approval.load("console_plan_native", shelf / "sbin/platform-ordinary-provider")
         if approval.admitted_session(native) != approval.session:
