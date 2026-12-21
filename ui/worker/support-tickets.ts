@@ -155,10 +155,16 @@ function insertMessage(
     kind: AuthorKind
     body: string
     originSession?: TicketSessionOrigin
+    requestId?: string
   },
   now: number
 ) {
   const { by, name, kind, body, originSession } = input
+  if (kind === 'customer' && input.requestId) {
+    return db
+      .prepare(insertKeyedMessage)
+      .bind(ticketId, by, name, kind, body, now, input.requestId)
+  }
   if (kind === 'agent' && originSession) {
     return db
       .prepare(
@@ -430,6 +436,57 @@ export async function ticketMessageSession(
     }
 }
 
+// Old installations still serve the existing ticket contract until 0049.
+const keyProbe = 'SELECT request_id FROM support_messages LIMIT 0'
+export async function acceptsReplyKeys(db: ConsoleDb) {
+  try {
+    await db.prepare(keyProbe).all()
+    return true
+  } catch (e) {
+    if (
+      e instanceof Error &&
+      /no such column: request_id|column "request_id" does not exist/i.test(
+        e.message
+      )
+    )
+      return false
+    throw e
+  }
+}
+
+// A duplicate insert aborts the entire reply batch, including any status
+// change. Read back only this customer's accepted message on this ticket.
+export async function customerReply(
+  db: ConsoleDb,
+  ticket: Ticket,
+  input: {
+    by: string
+    name: string
+    body: string
+    requestId: string
+    syncStatusInChatwoot?: boolean
+  }
+) {
+  const receipt = () =>
+    db
+      .prepare(readKeyedMessage)
+      .bind(ticket.id, input.by, input.requestId)
+      .first<{ id: number; body: string }>()
+  let row = await receipt()
+  if (!row) {
+    try {
+      await reply(db, ticket, { ...input, kind: 'customer', state: 'open' })
+    } catch (error) {
+      row = await receipt()
+      if (!row) throw error
+    }
+    row ??= await receipt()
+  }
+  if (!row || !Number.isSafeInteger(row.id))
+    throw new Error('Unconfirmed support reply')
+  return row.body === input.body ? row.id : null
+}
+
 // Adds a reply and sets the ticket's new state in one batch.
 export async function reply(
   db: ConsoleDb,
@@ -440,6 +497,7 @@ export async function reply(
     kind: AuthorKind
     body: string
     originSession?: TicketSessionOrigin
+    requestId?: string
     state: TicketState
     syncStatusInChatwoot?: boolean
   },
@@ -549,3 +607,9 @@ export async function setBox(
     .bind(box, now, id)
     .run()
 }
+
+const insertKeyedMessage =
+  'INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id) VALUES (?,?,?,?,?,?,?)'
+
+const readKeyedMessage =
+  "SELECT id,body FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'"

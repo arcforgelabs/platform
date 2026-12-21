@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import {
   useInfiniteQuery,
   useMutation,
@@ -50,6 +51,7 @@ type TicketMessage = {
 }
 
 export type TicketThread = {
+  replyKeys?: boolean
   ticket: Ticket
   messages: TicketMessage[]
   before?: string
@@ -121,7 +123,11 @@ export function useTicket(
       for (const page of [...pages].reverse()) {
         for (const message of page.messages) messages.set(message.id, message)
       }
-      return { ticket: pages[0]!.ticket, messages: [...messages.values()] }
+      return {
+        replyKeys: pages[0]!.replyKeys === true,
+        ticket: pages[0]!.ticket,
+        messages: [...messages.values()],
+      }
     },
   })
 }
@@ -229,15 +235,43 @@ export function useRetryChatwootSend() {
 // A reply, or a state change. A staff reply may also set the state.
 export function useTicketAction(
   ticket: Pick<Ticket, 'id' | 'account'> & Partial<Pick<Ticket, 'updated'>>,
-  staff = false
+  staff = false,
+  replyKeys = false
 ) {
   const client = useQueryClient()
+  const pending = useRef<{
+    path: string
+    body: string
+    requestId: string
+  } | null>(null)
   return useMutation({
     mutationFn: async (
       input: { body: string; state?: TicketState } | { state: TicketState }
     ) => {
       if (demo) throw new Error(demoNote)
       const path = threadPath(ticket, staff)
+      if (!staff && 'body' in input && (replyKeys || pending.current)) {
+        if (
+          !pending.current ||
+          pending.current.path !== path ||
+          pending.current.body !== input.body
+        )
+          pending.current = {
+            path,
+            body: input.body,
+            requestId: crypto.randomUUID(),
+          }
+        const attempt = pending.current
+        const result = await sendJson<{ messageId: number }>(
+          'POST',
+          path + '/messages',
+          { body: input.body, requestId: attempt.requestId }
+        )
+        if (!Number.isSafeInteger(result.messageId) || result.messageId <= 0)
+          throw new Error('Could not confirm your reply.')
+        if (pending.current === attempt) pending.current = null
+        return result
+      }
       return 'body' in input
         ? sendJson('POST', `${path}/messages`, input)
         : sendJson(

@@ -1,6 +1,13 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { notifications } from '../account/delivery'
+import {
+  noticeStore,
+  readPreference,
+  savePreference,
+} from '../account/notice-store'
+import { d1Data } from '../db'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
 
@@ -53,6 +60,25 @@ beforeAll(async () => {
         .map((s) => db.prepare(s))
     )
   }
+  const schema = readFileSync('worker/account/0049.sql', 'utf8')
+  const pg = db as unknown as {
+    alterTestSchema?: (sql: string) => Promise<void>
+  }
+  if (pg.alterTestSchema)
+    await pg.alterTestSchema(
+      'BEGIN; SET LOCAL ROLE console_owner; SET LOCAL search_path=console;' +
+        schema +
+        readFileSync('worker/account/25-policy.sql', 'utf8') +
+        'COMMIT;'
+    )
+  else
+    await db.batch(
+      schema
+        .replace(/--.*$/gm, '')
+        .split(';')
+        .filter((q) => q.trim())
+        .map((q) => db.prepare(q))
+    )
 }, 60000)
 afterAll(async () => {
   await mf?.dispose()
@@ -158,6 +184,49 @@ it('checks account and staff grants before looking up external support claims', 
 })
 
 describe('support tickets, customer side', () => {
+  it('saves one preference revision and claims one public reply across consumers', async () => {
+    const system = d1Data(db).system()
+    const pref = await readPreference(system, {
+      accountId: ACC,
+      recipientId: USER,
+      channel: 'email',
+      category: 'support.reply',
+    })
+    const first = await savePreference(system, { ...pref, enabled: true })
+    expect(first).toBeTruthy()
+    expect(await savePreference(system, pref)).toBeNull()
+    const calls: string[] = []
+    const q = notifications({
+      enabled: true,
+      directory: dir,
+      store: noticeStore(system, ACC),
+      preference: (d) => readPreference(system, d),
+      audience: async () => ({ scope: null }),
+      destination: async () => ({
+        email: 'recipient@example.test',
+        verified: true,
+        bounced: false,
+      }),
+      send: async (n) => {
+        calls.push(n.key)
+        return 'sent'
+      },
+    })
+    const d = {
+      ...first!,
+      eventId: 'public-reply',
+      target: null,
+      incidentId: null,
+    }
+    const [a, b] = await Promise.all([q.enqueue(d), q.enqueue(d)])
+    expect(a).toBeTruthy()
+    await Promise.all([q.dispatch(a!), q.dispatch(b!)])
+    expect(calls).toEqual([a])
+    expect(
+      await savePreference(system, { ...first!, enabled: false })
+    ).toBeTruthy()
+    expect(await q.enqueue({ ...d, eventId: 'later' })).toBeNull()
+  })
   it('persists a safe fallback when a customer supplies only a description', async () => {
     const made = await call(USER, 'POST', base, {
       body: 'Private text stays out of the title',
@@ -166,6 +235,31 @@ describe('support tickets, customer side', () => {
     const saved = await call(USER, 'GET', base + '/' + made.data.ticket.id)
     expect(saved.data.ticket.title).toBe('Support request')
     expect(saved.data.messages).toHaveLength(1)
+  })
+  it('replays the accepted reply without reopening the ticket or allowing changed input', async () => {
+    const made = await call(USER, 'POST', base, { body: 'Hello' })
+    const path = base + '/' + made.data.ticket.id
+    const payload = { body: 'Follow up', requestId: 'same-message-key' }
+    const send = () => call(USER, 'POST', path + '/messages', payload)
+    const [first, second] = await Promise.all([send(), send()])
+    expect(first.data.messageId).toBeTypeOf('number')
+    expect(second.data.messageId).toBe(first.data.messageId)
+    await call(USER, 'PUT', path, { state: 'closed' })
+    expect((await send()).data.messageId).toBe(first.data.messageId)
+    expect(
+      (
+        await call(USER, 'POST', path + '/messages', {
+          ...payload,
+          body: 'Changed',
+        })
+      ).status
+    ).toBe(409)
+    expect(
+      (await call(USER2, 'POST', path + '/messages', payload)).status
+    ).toBe(404)
+    const read = await call(USER, 'GET', path)
+    expect(read.data.ticket.state).toBe('closed')
+    expect(read.data.messages).toHaveLength(2)
   })
   it('opens, lists, reads, answers and closes a ticket', async () => {
     const made = await call(USER, 'POST', base, {

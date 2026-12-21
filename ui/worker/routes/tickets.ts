@@ -34,6 +34,8 @@ import { authorizeStaff } from '../staff'
 import {
   BODY_MAX,
   createTicket,
+  customerReply,
+  acceptsReplyKeys,
   getTicket,
   listTickets,
   readBody,
@@ -364,7 +366,30 @@ async function customerRoute(
   if (messages) {
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
-    const v = await readBody(request, ['body'], 'send {body}')
+    const v = await readBody(
+      request,
+      ['body', 'requestId'],
+      'send {body, requestId?}'
+    )
+    if ('requestId' in v) {
+      if (
+        typeof v.requestId !== 'string' ||
+        !/^[a-zA-Z0-9_-]{16,80}$/.test(v.requestId)
+      )
+        throw new HttpError(400, 'Invalid request ID.')
+      if (!(await acceptsReplyKeys(db)))
+        return json({ error: 'Reply tracking unavailable' }, 503)
+      const messageId = await customerReply(db, ticket, {
+        by: uid,
+        name: ctx.identity.name || 'Customer',
+        body: text(v.body, BODY_MAX, 'a reply'),
+        requestId: v.requestId,
+        syncStatusInChatwoot: ctx.syncStatusInChatwoot,
+      })
+      return messageId === null
+        ? json({ error: 'conflict' }, 409)
+        : json({ ok: true, messageId }, 201)
+    }
     await reply(db, ticket, {
       by: uid,
       name: ctx.identity.name || 'Customer',
@@ -379,6 +404,7 @@ async function customerRoute(
   if (request.method === 'GET')
     return json({
       ticket,
+      ...((await acceptsReplyKeys(db)) ? { replyKeys: true } : {}),
       ...(await ticketMessagePage(
         db,
         ticket.id,
