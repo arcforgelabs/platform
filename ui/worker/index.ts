@@ -69,6 +69,7 @@ import { boxesOn, handleBoxes } from './routes/boxes'
 import { handleConnectorSettings } from './routes/connector'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
+import { handleDesktopDownloads, desktopPath } from './routes/desktop-downloads'
 import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
@@ -201,6 +202,7 @@ const routes: Route[] = [
   handleTickets,
   handleTicketAccess,
   handleBackups,
+  handleDesktopDownloads,
   handleDevices,
   handleConnectorSettings,
   handleMeAccount,
@@ -301,6 +303,10 @@ export async function handleApi(
       ...deps.signIn,
     })
     if (!session.identity) {
+      // A failed refresh can also leave us without an identity. Do not
+      // silently reuse an older SSO session in that case.
+      if (isDesktopVisit(request, url))
+        return signInRedirect(url.pathname, true)
       // The sign-out trip is a page visit: go on to the signed-out step.
       const res = SIGN_OUT_TRIP.has(url.pathname)
         ? new Response(null, {
@@ -340,6 +346,15 @@ export async function handleApi(
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get('x-af-use') === '1'
     )
+    // A direct browser download has no Console client to handle an idle 401.
+    // Require a new login even if the identity provider still has a session.
+    if (check.idle && isDesktopVisit(request, url)) {
+      if (signIn) return signInRedirect(url.pathname, true)
+      return new Response(null, {
+        status: 302,
+        headers: { location: '/auth/sign-out', 'cache-control': 'no-store' },
+      })
+    }
     if (check.idle)
       return withCookie(json({ error: 'idle' }, 401), signInCookie)
     sessionCookie = check.cookie
@@ -387,12 +402,26 @@ async function pageGate(
     configuredDeskOrigin(env)
   )
     return deskSignInLink(request.method === 'HEAD')
-  const q = new URLSearchParams({ to: url.pathname + url.search })
+  return signInRedirect(url.pathname + url.search)
+}
+
+function isDesktopVisit(request: Request, url: URL) {
+  return (
+    request.method === 'GET' &&
+    desktopPath.test(url.pathname) &&
+    (request.headers.get('accept') ?? '').includes('text/html')
+  )
+}
+
+function signInRedirect(to: string, fresh = false) {
+  const q = new URLSearchParams({ to })
+  if (fresh) q.set('fresh', '1')
   const headers = new Headers({
     location: `${SIGN_IN}?${q}`,
     'cache-control': 'no-store',
   })
-  headers.append('set-cookie', clearSignIn())
+  // An abandoned fresh login must still look idle on the next visit.
+  if (!fresh) headers.append('set-cookie', clearSignIn())
   return new Response(null, { status: 302, headers })
 }
 

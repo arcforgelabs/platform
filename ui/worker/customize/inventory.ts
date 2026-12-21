@@ -1,4 +1,5 @@
 import { FIELDS } from '../connector/contract'
+import type { AgentProfile } from './templates'
 
 // Local projections of console V0 revision 1 (dd722eae). The planning tree
 // isn't shipped. All inputs except the selector and edit come from services.
@@ -41,7 +42,7 @@ type Skill = {
 type Reports = {
   plugins?: Snapshot<GatewayTarget, readonly Plugin[]>
   skills?: Snapshot<AgentTarget, readonly Skill[]>
-  profile?: Snapshot<AgentTarget, { name: string }>
+  profile?: Snapshot<AgentTarget, AgentProfile>
 }
 
 export type CustomizeContext = Account & {
@@ -51,6 +52,18 @@ export type CustomizeContext = Account & {
   access: Access | null
   inventory: (Account & { computer: Host; agents: readonly Agent[] }) | null
   reports: Reports
+}
+
+function settings(input: AgentProfile['defaults']) {
+  if (!input) return undefined
+  const { avatar, model, voice, tools, skills } = input
+  return {
+    avatar,
+    model,
+    voice,
+    tools: tools?.slice(),
+    skills: skills?.slice(),
+  }
 }
 
 function sameHost(a: Host, b: Host) {
@@ -163,9 +176,16 @@ export function readCustomize(ctx: CustomizeContext, selected: AgentTarget) {
     agentId,
     upstreamAgentId,
   }
-  const profile = snapshot(ctx, agent, reports.profile, ({ name }) => ({
-    name,
-  }))
+  const profile = snapshot(
+    ctx,
+    agent,
+    reports.profile,
+    ({ name, defaults, overrides }) => ({
+      defaults: settings(defaults),
+      overrides: settings(overrides),
+      name,
+    })
+  )
   return {
     ok: true,
     target: agent,
