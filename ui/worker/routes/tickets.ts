@@ -26,7 +26,11 @@ import {
   platformContactIdentifier,
 } from '../chatwoot-api'
 import { claimChatwootTicket, issueChatwootClaim } from '../chatwoot-claims'
-import { listChatwootRecovery, retryChatwootSend } from '../chatwoot-recovery'
+import {
+  listChatwootRecovery,
+  retryChatwootSend,
+  provisionStatus,
+} from '../chatwoot-recovery'
 import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
 import { invitation } from '../reef-chat'
@@ -114,6 +118,24 @@ export const handleTickets: Route = async (request, ctx) => {
 
 async function recoveryRoute(request: Request, ctx: RouteContext) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
+  const query = ctx.url.searchParams
+  if (
+    request.method === 'GET' &&
+    (query.has('ticket') || query.has('account'))
+  ) {
+    const ticket = query.get('ticket') ?? ''
+    const account = query.get('account') ?? ''
+    if (
+      !ctx.data ||
+      !/^s[0-9a-hjkmnp-tv-z]{9}$/.test(ticket) ||
+      !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(account)
+    )
+      throw new HttpError(404, 'not found')
+    return json({
+      provisionConfigured: ctx.provisionInChatwoot === true,
+      ...(await provisionStatus(ctx.data.system(), account, ticket)),
+    })
+  }
   const desk = ctx.chatwootClaims?.()
   if (!ctx.data || !desk)
     throw new HttpError(404, 'Support inbox is not connected.')
