@@ -5,6 +5,7 @@ import { it, expect, vi } from 'vitest'
 import { consoleData } from '../data'
 import { provisioning } from '../gateways/provisioning'
 import { stripeSandbox } from './provider'
+import { receiveSandbox } from './receiver'
 import { rehearseMigration } from './rehearsal'
 import { rehearsalFixture } from './rehearsal.fixture'
 import { recordCharge, usagePage } from './usage'
@@ -88,12 +89,14 @@ it('serializes competing quotes and merges measured costs behind the account bou
       })
     ).toMatchObject({ state: 'review', reason: 'ledger' })
     expect(await run()).toEqual(first)
-    const secret = crypto.randomUUID()
-    const connect = () =>
+    const secret = 'whsec_' + crypto.randomUUID()
+    const connect = (legacy?: string) =>
       stripeSandbox(
         data.system(),
         {
-          STRIPE_WEBHOOK_SECRET: secret,
+          STRIPE_WEBHOOK_SECRET: legacy,
+          BILLING_SANDBOX_WEBHOOK_SECRET: secret,
+          BILLING_SANDBOX_ACCOUNT: 'acct_test',
           STRIPE_SECRET_KEY: 'rk_test_local',
           BILLING_SHADOW: setting,
         },
@@ -110,6 +113,7 @@ it('serializes competing quotes and merges measured costs behind the account bou
           }),
         }
       )
+    expect(() => connect(secret)).toThrow('unavailable')
     const request = {
       version: 1,
       accountId,
@@ -194,6 +198,8 @@ it('serializes competing quotes and merges measured costs behind the account bou
         typeof url === 'string' || url instanceof URL ? url : url.url
       ).pathname
       switch (path) {
+        case '/v1/account':
+          return Response.json({ id: 'acct_test' })
         case '/v1/invoices/in_a':
           return Response.json(invoice)
         case '/v1/invoice_payments':
@@ -259,6 +265,32 @@ it('serializes competing quotes and merges measured costs behind the account bou
         ...q,
         paymentState: 'verified',
       })
+      const payload = JSON.stringify({
+        id: 'evt_receiver',
+        type: 'invoice.paid',
+        livemode: false,
+        data: { object: invoice },
+      })
+      const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+        payload,
+        secret,
+      })
+      const deliver = (body: string, ack: boolean) =>
+        receiveSandbox(
+          new Request('https://example.test', {
+            method: 'POST',
+            body,
+            headers: { 'Stripe-Signature': signature },
+          }),
+          connect(),
+          async (payment) => {
+            await gateway.advance(payment.accountId, payment.orderId)
+            if (!ack) throw new Error('lost acknowledgement')
+          }
+        )
+      expect((await deliver(payload + ' ', true)).status).toBe(400)
+      expect((await deliver(payload, false)).status).toBe(503)
+      expect((await deliver(payload, true)).status).toBe(204)
       const job = await gateway.advance(accountId, q.orderId)
       await gateway.advance(accountId, q.orderId)
       await gateway.accept(offer)
