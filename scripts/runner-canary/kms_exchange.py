@@ -14,12 +14,37 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 import job_delegation as jobs
-from install_service import api, require
+from install_service import NODES, require
 from pilot_owner import active
 from supervised_install import canonical, digest
 
 PROJECT = "arcforge-runner-2059"
 RING = f"projects/{PROJECT}/locations/australia-southeast1/keyRings/writer-2059"
+
+
+def api(node, method, path, token, body=None):
+    """Only cloud signer health and login use this local Tailscale CONNECT listener.
+
+    HTTPSConnection performs TLS to the fixed OpenBao name after CONNECT.
+    No proxy environment, host overrides, redirects, direct retry or admin token.
+    """
+    require(type(node) is int and node in NODES and token is None)
+    require((method == "GET" and path == "sys/health" and body is None)
+            or (method == "POST" and path in {jobs.mount(x) + "/login" for x in jobs.SERVICES}
+                and type(body) is dict and set(body) == {"role", "jwt"} and body["role"] == "job"
+                and type(body["jwt"]) is str and body["jwt"]))
+    conn = HTTPSConnection("127.0.0.1", 1055, timeout=4)
+    try:
+        conn.set_tunnel(NODES[node], 8200)
+        conn.request(method, "/v1/" + path, canonical(body) if body is not None else None,
+                     {"Host": NODES[node] + ":8200", "Content-Type": "application/json"})
+        response = conn.getresponse()
+        require(response.status == 200)
+        raw = response.read(65537)
+        require(len(raw) <= 65536)
+        return response.status, json.loads(raw)
+    finally:
+        conn.close()
 
 
 def encoded(value):

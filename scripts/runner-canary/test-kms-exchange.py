@@ -111,6 +111,46 @@ def exchange_checks():
     print("Exchange and refusal checks passed.")
 
 
+def private_route_checks():
+    health = (1, "GET", "sys/health", None)
+    with patch.object(kms, "HTTPSConnection") as connect:
+        conn = connect.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b"{}"
+        assert kms.api(*health) == (200, {})
+        connect.assert_called_once_with("127.0.0.1", 1055, timeout=4)
+        conn.set_tunnel.assert_called_once_with(kms.NODES[1], 8200)
+        conn.close.assert_called_once()
+        for lane in kms.jobs.SERVICES:
+            path = kms.jobs.mount(lane) + "/login"
+            assert kms.api(1, "POST", path, None, {"role": "job", "jwt": "example"}) == (200, {})
+            assert conn.request.call_args.args[:2] == ("POST", "/v1/" + path)
+            assert conn.request.call_args.args[3]["Host"] == kms.NODES[1] + ":8200"
+        for args in ((True, *health[1:]), (0, *health[1:]), (1, "GET", "sys/health", "private"),
+                     (1, "GET", "sys/auth", None), (1, "POST", kms.jobs.mount("github") + "/login",
+                                                    None, {"role": "job", "jwt": "example"})):
+            connect.reset_mock()
+            try:
+                kms.api(*args)
+            except RuntimeError:
+                connect.assert_not_called()
+            else:
+                raise AssertionError("Unapproved request")
+        for status, payload in ((307, b"{}"), (200, b" " * 65537)):
+            connect.reset_mock()
+            response.status = status
+            response.read.return_value = payload
+            try:
+                kms.api(*health)
+            except RuntimeError:
+                connect.assert_called_once()
+                conn.close.assert_called_once()
+            else:
+                raise AssertionError("Invalid response")
+
+
 if __name__ == "__main__":
     check()
     exchange_checks()
+    private_route_checks()
