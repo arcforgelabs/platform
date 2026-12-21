@@ -3,7 +3,7 @@ import type { AccountsDirectory } from '../keycloak'
 import type { Delivery } from './contracts'
 import { notifications } from './delivery'
 import { type Scope } from './scope'
-import { sessionActivity } from './session-activity'
+import { sessionActivity, type Observation } from './session-activity'
 
 // Revision 1 shared examples (dd722eae), relative to the Worker clock.
 const now = Date.now()
@@ -66,11 +66,14 @@ describe('People sessions', () => {
       prompt: 'private content',
     } as const
     let active = scope
-    const sessions = [
+    const sessions: Observation[] = [
       ...Array.from({ length: 51 }, (_, i) => ({
         ...session,
         sessionId: 's' + String(i).padStart(2, '0'),
       })),
+      { ...session, sessionId: 's00' },
+      { ...session, sessionId: 'removed', sequence: 2, deleted: true as const },
+      { ...session, sessionId: 'removed', sequence: 1 },
       { ...session, accountId: 'c00002' },
       { ...session, target: { ...writer, generation: 1 } },
       { ...session, actor: { kind: 'member' as const, uid: 'hidden' } },
@@ -126,6 +129,22 @@ describe('People sessions', () => {
       total: 0,
       counts: {},
       present: [],
+    })
+    sessions.push({
+      ...session,
+      sessionId: 'machine',
+      sequence: 3,
+      actor: { kind: 'automation' as const },
+      status: 'completed' as const,
+    })
+    sessions.push({ ...session, sessionId: 'machine', sequence: 2 })
+    expect(await read('&actor=automation')).toMatchObject({
+      total: 1,
+      present: [],
+      sessions: [{ status: 'completed' }],
+    })
+    expect(await read('&actor=automation&current=1')).toMatchObject({
+      total: 0,
     })
     active = revoked
     expect(await read('&cursor=' + first.nextCursor)).toEqual({

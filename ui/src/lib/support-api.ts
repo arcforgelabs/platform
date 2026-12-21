@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import {
   useInfiniteQuery,
   useMutation,
@@ -50,6 +51,7 @@ type TicketMessage = {
 }
 
 export type TicketThread = {
+  replyKeys?: boolean
   ticket: Ticket
   messages: TicketMessage[]
   before?: string
@@ -77,8 +79,16 @@ export function useTickets(selectedAccount?: string) {
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) =>
       demo
-        ? Promise.resolve({ tickets: [] as Ticket[], nextCursor: null })
-        : getJson<{ tickets: Ticket[]; nextCursor?: string | null }>(
+        ? Promise.resolve({
+            tickets: [] as Ticket[],
+            creationKeys: false,
+            nextCursor: null as string | null,
+          })
+        : getJson<{
+            tickets: Ticket[]
+            creationKeys: boolean
+            nextCursor: string | null
+          }>(
             '/api/accounts/' +
               account +
               '/tickets' +
@@ -121,12 +131,17 @@ export function useTicket(
       for (const page of [...pages].reverse()) {
         for (const message of page.messages) messages.set(message.id, message)
       }
-      return { ticket: pages[0]!.ticket, messages: [...messages.values()] }
+      return {
+        replyKeys: pages[0]!.replyKeys === true,
+        ticket: pages[0]!.ticket,
+        messages: [...messages.values()],
+      }
     },
   })
 }
 
 export function useCreateTicket() {
+  const pending = useRef<{ payload: string; requestId?: string } | null>(null)
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (input: {
@@ -138,11 +153,33 @@ export function useCreateTicket() {
     }) => {
       if (demo) throw new Error(demoNote)
       const { account, ...body } = input
-      return sendJson<{ ticket: Ticket }>(
+      const id = account ?? (await accountId(client))
+      const payload = JSON.stringify([id, body.box, body.body, body.title])
+      if (pending.current?.payload !== payload) {
+        const list = client.getQueryData<{
+          pages?: { creationKeys?: boolean }[]
+        }>(['tickets', id])
+        const me = client.getQueryData<
+          Me & { accountFeatures?: Record<string, { creationKeys?: boolean }> }
+        >(['me'])
+        const enabled =
+          list?.pages?.[0]?.creationKeys === true ||
+          me?.accountFeatures?.[id]?.creationKeys === true
+        pending.current = {
+          payload,
+          requestId: enabled ? crypto.randomUUID() : undefined,
+        }
+      }
+      const attempt = pending.current
+      const result = await sendJson<{ ticket: Ticket }>(
         'POST',
-        `/api/accounts/${account ?? (await accountId(client))}/tickets`,
-        body
+        `/api/accounts/${id}/tickets`,
+        { ...body, requestId: attempt.requestId }
       )
+      if (!result?.ticket?.id || result.ticket.account !== id)
+        throw new Error('Could not confirm your request.')
+      if (pending.current === attempt) pending.current = null
+      return result
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ['tickets'] }),
   })
@@ -229,15 +266,43 @@ export function useRetryChatwootSend() {
 // A reply, or a state change. A staff reply may also set the state.
 export function useTicketAction(
   ticket: Pick<Ticket, 'id' | 'account'> & Partial<Pick<Ticket, 'updated'>>,
-  staff = false
+  staff = false,
+  replyKeys = false
 ) {
   const client = useQueryClient()
+  const pending = useRef<{
+    path: string
+    body: string
+    requestId: string
+  } | null>(null)
   return useMutation({
     mutationFn: async (
       input: { body: string; state?: TicketState } | { state: TicketState }
     ) => {
       if (demo) throw new Error(demoNote)
       const path = threadPath(ticket, staff)
+      if (!staff && 'body' in input && (replyKeys || pending.current)) {
+        if (
+          !pending.current ||
+          pending.current.path !== path ||
+          pending.current.body !== input.body
+        )
+          pending.current = {
+            path,
+            body: input.body,
+            requestId: crypto.randomUUID(),
+          }
+        const attempt = pending.current
+        const result = await sendJson<{ messageId: number }>(
+          'POST',
+          path + '/messages',
+          { body: input.body, requestId: attempt.requestId }
+        )
+        if (!Number.isSafeInteger(result.messageId) || result.messageId <= 0)
+          throw new Error('Could not confirm your reply.')
+        if (pending.current === attempt) pending.current = null
+        return result
+      }
       return 'body' in input
         ? sendJson('POST', `${path}/messages`, input)
         : sendJson(

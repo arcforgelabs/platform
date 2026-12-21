@@ -476,7 +476,7 @@ describe('Agents page', () => {
 
   it('gives a member only Support, about this agent', async () => {
     const post = vi.fn(async (_url: string, _init?: RequestInit) =>
-      Response.json({ ticket: { id: 's000000000' } })
+      Response.json({ ticket: { id: 's000000000', account: 'c7k2mq' } })
     )
     // The person is on two accounts; the ticket goes to the box's own one.
     const user = await renderRoute('/agents', {

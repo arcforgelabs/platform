@@ -1,3 +1,4 @@
+import { supportNotices } from './account/support-notices'
 import {
   ChatwootApiError,
   ChatwootDestinationChanged,
@@ -308,8 +309,27 @@ export async function processChatwootInbound(
 
 export async function flushChatwootInbound(
   env: ChatwootProvisionEnv,
-  db: ConsoleDb
+  db: ConsoleDb,
+  // Supplied only by the scheduled release adapter after migration,
+  // verified destinations and provider approval. Never taken from payloads.
+  notices?: Omit<Parameters<typeof supportNotices>[0], 'db'>
 ) {
+  // Run independently of the connector so native replies still work
+  // during a desk outage. Never retry ambiguous provider calls.
+  const outcomes = await Promise.allSettled([
+    flushBridge(env, db),
+    (async () => {
+      if (!notices?.enabled) return
+      const lane = supportNotices({ ...notices, db })
+      await lane.drain()
+      await lane.publish()
+    })(),
+  ])
+  for (const outcome of outcomes)
+    if (outcome.status === 'rejected') throw outcome.reason
+}
+
+async function flushBridge(env: ChatwootProvisionEnv, db: ConsoleDb) {
   const scope = chatwootBridgeScope(env)
   const origin = env.CHATWOOT_BRIDGE_URL
   const token = env.CHATWOOT_BRIDGE_API_TOKEN
