@@ -1,0 +1,1 @@
+import{_ as e}from"./index-DDrKAlIZ.js";var t=e;export{t as component};

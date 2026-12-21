@@ -1,1 +1,0 @@
-import{_ as e}from"./index-BwS7-rTn.js";var t=e;export{t as component};

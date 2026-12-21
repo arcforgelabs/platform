@@ -13,6 +13,7 @@ import {
   DialogFooter,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import { ComputerGrants, type Edit } from './computer-grants'
 
 type Level = 'operate' | 'administer'
 type Computer = {
@@ -25,6 +26,7 @@ type Computer = {
 type Change =
   | { kind: 'role'; role: 'admin' | 'member' }
   | { kind: 'remove' }
+  | { kind: 'assignment'; edit: Edit }
   | {
       kind: 'computer'
       id: string
@@ -49,7 +51,7 @@ export function ManageAccess({
   const boxes = useQuery({
     queryKey: ['team', 'computers', base],
     queryFn: () => getJson<{ boxes: Computer[] }>(base + '/boxes'),
-    enabled: open,
+    enabled: open && !account.versionedGrants,
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -57,6 +59,18 @@ export function ManageAccess({
   const save = useMutation({
     mutationFn: async (action: Change) => {
       const path = base + '/members/' + uid
+      if (action.kind === 'assignment') {
+        const saved = await sendJson<{
+          grantRevision: string
+          revocationPending: boolean
+        }>('PUT', path + '/access', action.edit)
+        if (
+          !saved.grantRevision ||
+          typeof saved.revocationPending !== 'boolean'
+        )
+          throw new Error('unconfirmed revocation')
+        return saved
+      }
       if (action.kind === 'remove') return sendJson('DELETE', path)
       if (action.kind === 'role')
         return sendJson('PUT', path + '/role', { role: action.role })
@@ -71,13 +85,26 @@ export function ManageAccess({
         ? sendJson('DELETE', user)
         : sendJson('PUT', user, { level: action.level })
     },
-    onSuccess: (_, action) => {
+    onSuccess: (response, action) => {
+      if (
+        response &&
+        typeof response === 'object' &&
+        (('reconciliationPending' in response &&
+          response.reconciliationPending) ||
+          ('revocationPending' in response && response.revocationPending))
+      ) {
+        toast.warning('Change saved. Access updates are still pending.')
+        setOpen(false)
+        return
+      }
       toast.success(
-        action.kind === 'computer'
-          ? 'Access saved. Gateway sync pending.'
-          : action.kind === 'remove'
-            ? 'Member removed. Gateway sync pending.'
-            : 'Role updated. Gateway sync pending.'
+        action.kind === 'assignment'
+          ? 'Computer access updated.'
+          : action.kind === 'computer'
+            ? 'Access saved. Gateway sync pending.'
+            : action.kind === 'remove'
+              ? 'Member removed. Gateway sync pending.'
+              : 'Role updated. Gateway sync pending.'
       )
       setOpen(false)
     },
@@ -130,7 +157,8 @@ export function ManageAccess({
               disabled={
                 save.isPending ||
                 account.role !== 'owner' ||
-                change?.kind === 'computer'
+                change?.kind === 'computer' ||
+                change?.kind === 'assignment'
               }
             >
               <legend className='mb-2 text-sm font-medium'>
@@ -171,82 +199,96 @@ export function ManageAccess({
                   : 'Only owners can change organisation roles.'}
               </p>
             </fieldset>
-            <fieldset disabled={save.isPending || change?.kind === 'role'}>
-              <legend className='text-sm font-medium'>Computer access</legend>
-              <p className='my-2 text-xs text-muted-foreground'>
-                {account.staffRoster
-                  ? 'Staff need an explicit computer assignment.'
-                  : 'Customer accounts default to Operator for members and Admin for admins.'}{' '}
-                Blocking hides the computer and removes its assignment.
-              </p>
-              {boxes.isFetching ? (
-                <p role='status'>Loading computers…</p>
-              ) : !ready ? (
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={() => void boxes.refetch()}
-                >
-                  Retry loading computers
-                </Button>
-              ) : boxes.data?.boxes.length === 0 ? (
-                <p className='text-sm'>No computers available.</p>
-              ) : (
-                boxes.data?.boxes.map((box) => {
-                  const blocked = box.blocked.includes(uid)
-                  const current = blocked
-                    ? 'blocked'
-                    : (box.users.find((u) => u.uid === uid)?.level ?? 'none')
-                  const editing =
-                    change?.kind === 'computer' && change.id === box.id
-                  return (
-                    <label
-                      key={box.id}
-                      className='flex items-center justify-between gap-3 py-2 text-sm'
-                    >
-                      <span className='min-w-0 truncate'>
-                        {box.label}
-                        <small className='block text-muted-foreground'>
-                          {box.id}
-                        </small>
-                      </span>
-                      <select
-                        aria-label={box.label + ' access'}
-                        className='rounded-md border bg-background px-2 py-1.5 disabled:opacity-50'
-                        disabled={!!change && !editing}
-                        value={editing ? change.level : current}
-                        onChange={(e) => {
-                          const level = e.target.value as Extract<
-                            Change,
-                            { kind: 'computer' }
-                          >['level']
-                          setChange(
-                            level === current
-                              ? undefined
-                              : { kind: 'computer', id: box.id, level }
-                          )
-                        }}
+            {account.versionedGrants ? (
+              <ComputerGrants
+                key={uid}
+                path={base + '/members/' + uid + '/access'}
+                change={change?.kind === 'assignment' ? change.edit : undefined}
+                disabled={
+                  save.isPending || change?.kind === 'role' || save.isError
+                }
+                onChange={(edit) =>
+                  setChange(edit ? { kind: 'assignment', edit } : undefined)
+                }
+              />
+            ) : (
+              <fieldset disabled={save.isPending || change?.kind === 'role'}>
+                <legend className='text-sm font-medium'>Computer access</legend>
+                <p className='my-2 text-xs text-muted-foreground'>
+                  {account.staffRoster
+                    ? 'Staff need an explicit computer assignment.'
+                    : 'Customer accounts default to Operator for members and Admin for admins.'}{' '}
+                  Blocking hides the computer and removes its assignment.
+                </p>
+                {boxes.isFetching ? (
+                  <p role='status'>Loading computers…</p>
+                ) : !ready ? (
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    onClick={() => void boxes.refetch()}
+                  >
+                    Retry loading computers
+                  </Button>
+                ) : boxes.data?.boxes.length === 0 ? (
+                  <p className='text-sm'>No computers available.</p>
+                ) : (
+                  boxes.data?.boxes.map((box) => {
+                    const blocked = box.blocked.includes(uid)
+                    const current = blocked
+                      ? 'blocked'
+                      : (box.users.find((u) => u.uid === uid)?.level ?? 'none')
+                    const editing =
+                      change?.kind === 'computer' && change.id === box.id
+                    return (
+                      <label
+                        key={box.id}
+                        className='flex items-center justify-between gap-3 py-2 text-sm'
                       >
-                        {!blocked && (
-                          <>
-                            <option value='none'>Use default</option>
-                            {(account.staffRoster ||
-                              member.role === 'member') && (
-                              <option value='operate'>Operator</option>
-                            )}
-                            <option value='administer'>Admin</option>
-                          </>
-                        )}
-                        <option value='blocked'>Blocked</option>
-                        {blocked && (
-                          <option value='unblock'>Restore default</option>
-                        )}
-                      </select>
-                    </label>
-                  )
-                })
-              )}
-            </fieldset>
+                        <span className='min-w-0 truncate'>
+                          {box.label}
+                          <small className='block text-muted-foreground'>
+                            {box.id}
+                          </small>
+                        </span>
+                        <select
+                          aria-label={box.label + ' access'}
+                          className='rounded-md border bg-background px-2 py-1.5 disabled:opacity-50'
+                          disabled={!!change && !editing}
+                          value={editing ? change.level : current}
+                          onChange={(e) => {
+                            const level = e.target.value as Extract<
+                              Change,
+                              { kind: 'computer' }
+                            >['level']
+                            setChange(
+                              level === current
+                                ? undefined
+                                : { kind: 'computer', id: box.id, level }
+                            )
+                          }}
+                        >
+                          {!blocked && (
+                            <>
+                              <option value='none'>Use default</option>
+                              {(account.staffRoster ||
+                                member.role === 'member') && (
+                                <option value='operate'>Operator</option>
+                              )}
+                              <option value='administer'>Admin</option>
+                            </>
+                          )}
+                          <option value='blocked'>Blocked</option>
+                          {blocked && (
+                            <option value='unblock'>Restore default</option>
+                          )}
+                        </select>
+                      </label>
+                    )
+                  })
+                )}
+              </fieldset>
+            )}
           </>
         )}
         {save.isError && (
@@ -256,7 +298,7 @@ export function ManageAccess({
           </p>
         )}
         <DialogFooter className='border-t pt-4'>
-          {!account.staffRoster && !change && (
+          {!account.staffRoster && !account.versionedGrants && !change && (
             <Button
               disabled={save.isPending}
               variant='ghost'
