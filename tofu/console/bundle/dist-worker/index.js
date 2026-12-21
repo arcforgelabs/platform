@@ -1908,7 +1908,8 @@ async function createTicket(db, input2, now = Date.now()) {
   const source = input2.kind === "agent" ? "agent" : "console";
   await db.batch([
     db.prepare(
-      input2.receipt ? `INSERT INTO support_tickets (${INSERT_COLUMNS}, creation_key, creation_digest) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)` : `INSERT INTO support_tickets (${INSERT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+      `INSERT INTO support_tickets (${INSERT_COLUMNS}${input2.receipt ? ", creation_key, creation_digest" : ""})
+         VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?${input2.receipt ? ", ?, ?" : ""})`
     ).bind(
       id2,
       input2.account,
