@@ -21,6 +21,7 @@ import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/empty-state'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
+import { OrganisationStatement } from '@/features/usage/statement'
 import { ModelSettings } from './model-settings'
 
 const soon = () =>
@@ -42,13 +43,53 @@ export function Billing() {
   return (
     <Page title='Billing'>
       {missing ? (
-        <BillingView billing={notConnected} />
+        <AccountBilling />
       ) : (
         <QueryView query={query} what='Billing'>
           {(billing) => <BillingView billing={billing} />}
         </QueryView>
       )}
     </Page>
+  )
+}
+
+function AccountBilling() {
+  const me = useMe()
+  const [selected, setSelected] = useState<string>()
+  const owners = me.data?.accounts?.filter((a) => a.role === 'owner') ?? []
+  const active = owners.find((a) => a.id === selected) ?? owners[0]
+  const legacy = <BillingView billing={notConnected} />
+  if (!active || demo) return legacy
+  return (
+    <div className='space-y-4'>
+      {owners.length > 1 ? (
+        <select
+          aria-label='Billing organisation'
+          className='rounded-lg border bg-background p-2'
+          value={active.id}
+          onChange={(e) => setSelected(e.target.value)}
+        >
+          {owners.map((a) => (
+            <option value={a.id} key={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <p>{active.name}</p>
+      )}
+      <OrganisationStatement
+        key={active.id}
+        accountId={active.id}
+        fallback={
+          active.id === me.data?.accounts?.[0]?.id ? (
+            legacy
+          ) : (
+            <p>Organisation billing is unavailable for this account.</p>
+          )
+        }
+      />
+    </div>
   )
 }
 

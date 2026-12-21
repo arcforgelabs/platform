@@ -11,7 +11,7 @@ from uuid import UUID
 from install_service import require
 
 
-def inspect(request, names, github, run):
+def inspect(request, names, github, run, *, pilot_staff=False):
     deadline = monotonic() + 35
     counts = {}
     names = set(names)
@@ -58,7 +58,8 @@ def inspect(request, names, github, run):
         kind = mount["type"]
         if route == "token/":
             continue
-        require(kind in ("cert", "jwt") and not mount.get("local"))
+        dedicated = pilot_staff and route == "oidc-runner-canary/" and kind == "oidc"
+        require((kind in ("cert", "jwt") or dedicated) and not mount.get("local"))
         path = "auth/" + route + ("certs" if kind == "cert" else "role")
         for key in keys(path, kind):
             check(read("GET", path + "/" + key), ("token_policies", "policies"))
