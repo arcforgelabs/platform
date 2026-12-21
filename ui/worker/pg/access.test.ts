@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest'
-import { d1Data, pgData, type ConsoleData } from '../db'
+import { d1Data, enter, pgData, type ConsoleData } from '../db'
 import type { BoxLevel } from '../keycloak'
 import { accessShadow, permits, type GrantSnapshot } from './access'
 import { migratedD1 } from './d1-migrated'
+import { backupActivity } from './member-activity'
 import { testPools } from './test-pool'
 
 // Revision 1 examples, local to this test. The planning branch is not a dependency.
@@ -185,6 +186,52 @@ it('returns the same scoped labels on migrated D1 and Postgres, including zero c
          ('c00001','b00003','p','Restricted'),('c00002','b00004','p','Mismatch')`
         )
         .run()
+      const storesource = db === stores[0] ? { d1: db } : { app: pools.app }
+      const activity = () =>
+        backupActivity(storesource, shadow, person, accountId, host, 1)
+      await expect(activity()).rejects.toMatchObject({ status: 404 })
+      snapshot.computers = snapshot.computers.map((c) => ({
+        ...c,
+        policy: [...c.policy, 'telemetry'],
+        runtime: [...c.runtime, 'telemetry'],
+      }))
+      await db
+        .system()
+        .prepare(
+          `INSERT INTO backup_requests (id,account_id,box_id,kind,requested_by,requested_at,updated_at) VALUES
+      ('one','c00001','b00001','on','a',1,1),
+      ('two','c00001','b00001','off','a',2,2),
+      ('three','c00001','b00001','support','a',3,3),
+      ('four','c00001','b00003','now','a',4,4),
+      ('five','c00002','b00001','now','a',5,5)`
+        )
+        .run()
+      expect(await activity()).toEqual({
+        total: 2,
+        items: [{ kind: 'off', state: 'queued', requestedAt: 2 }],
+      })
+      await expect(
+        backupActivity(storesource, shadow, person, accountId, {
+          ...host,
+          computerId: 'b00003',
+        })
+      ).rejects.toMatchObject({ status: 404 })
+      if ('app' in storesource) {
+        await pools.app.transaction(async (query) => {
+          await enter(query, {
+            role: 'app',
+            account: accountId,
+            boxes: ['b00001'],
+          })
+          await query("SELECT set_config('app.member_scope','on',true)", [])
+          expect(
+            (await query('SELECT box_id FROM agent_appearance', [])).rows
+          ).toEqual([{ box_id: 'b00001' }])
+          expect(
+            (await query('SELECT count(*) AS n FROM backup_requests', [])).rows
+          ).toEqual([{ n: 3 }])
+        })
+      }
       const read = () => shadow.labels(db, person, accountId)
       expect(await read()).toEqual([{ box_id: 'b00001', label: 'Visible' }])
       await expect(
@@ -204,6 +251,7 @@ it('returns the same scoped labels on migrated D1 and Postgres, including zero c
       ).rejects.toMatchObject({ status: 404 })
       snapshot.assignment = { mode: 'restricted', byComputer: {} }
       expect(await read()).toEqual([])
+      await expect(activity()).rejects.toMatchObject({ status: 404 })
       state.member = false
       await expect(read()).rejects.toMatchObject({ status: 404 })
     }
