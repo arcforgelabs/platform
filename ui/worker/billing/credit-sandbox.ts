@@ -5,6 +5,7 @@ import {
   metronomeClient,
   type CreditsEnv,
 } from '../credits'
+import { consoleData, type DataEnv } from '../data'
 import { signedBody } from './receiver'
 
 // Verified in the Metronome sandbox. A mode label alone cannot identify
@@ -13,7 +14,7 @@ const card = 'cdf72c4a-ffd1-436c-8450-280717703301'
 const aud = '876f700e-bb2a-48d4-85e6-aa30f23fa150'
 const sku = 'credits-50'
 type Bindings = {
-  db: D1Database
+  storage: DataEnv
   origin: string
   accountId: string
   stripeAccount: string
@@ -33,7 +34,8 @@ function unavailable(): never {
 export function creditSandbox(b: Bindings) {
   async function checked() {
     if (
-      !b.db ||
+      !b.storage ||
+      Object.keys(b.storage).length !== 1 ||
       !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(b.accountId) ||
       !/^acct_[A-Za-z0-9]+$/.test(b.stripeAccount) ||
       !/^(sk|rk)_test_[a-zA-Z0-9]+$/.test(b.stripeKey) ||
@@ -68,7 +70,7 @@ export function creditSandbox(b: Bindings) {
     )
       unavailable()
     const env: CreditsEnv = {
-      CHECKOUT_DB: b.db,
+      ...b.storage,
       CHECKOUT_ORIGIN: b.origin,
       CREDITS_MODE: 'sandbox',
       STRIPE_TAX: 'automatic',
@@ -90,11 +92,13 @@ export function creditSandbox(b: Bindings) {
         },
       ]),
     }
-    return { env, metronome, stripe }
+    const db = await consoleData(env)?.forAccount(b.accountId)
+    if (!db) unavailable()
+    return { env, metronome, stripe, db }
   }
   return {
     async start() {
-      const { env, metronome, stripe } = await checked()
+      const { env, metronome, stripe, db } = await checked()
       const price = await stripe.prices.retrieve(b.priceId)
       if (price.tax_behavior !== 'inclusive' || price.livemode !== false)
         unavailable()
@@ -105,13 +109,14 @@ export function creditSandbox(b: Bindings) {
       const customers = (found.data as { data?: unknown } | null)?.data
       if (found.status !== 200 || !Array.isArray(customers) || customers.length)
         unavailable()
-      // One attempt per disposable database, even after a lost response.
-      await b.db
-        .prepare(
-          'INSERT INTO credit_sandbox_run (slot, account_id) VALUES (1, ?)'
-        )
-        .bind(b.accountId)
-        .run()
+      // The disposable database also enforces this atomically at insert.
+      if (
+        await db
+          .prepare('SELECT id FROM credit_topups WHERE account_id = ? LIMIT 1')
+          .bind(b.accountId)
+          .first()
+      )
+        unavailable()
       return createTopUp(env, {
         accountId: b.accountId,
         uid: 'credit-sandbox',
@@ -162,10 +167,10 @@ export function creditSandbox(b: Bindings) {
       )
         return reply(400)
       try {
-        const { env } = await checked()
-        const row = await b.db
+        const { env, db } = await checked()
+        const row = await db
           .prepare(
-            'SELECT id FROM credit_topups WHERE account_id = (SELECT account_id FROM credit_sandbox_run WHERE slot = 1) AND id = ? AND session_id = ? AND account_id = ? AND sku = ? AND price_id = ? AND price_cents = 5000'
+            'SELECT id FROM credit_topups WHERE id = ? AND session_id = ? AND account_id = ? AND sku = ? AND price_id = ? AND price_cents = 5000'
           )
           .bind(
             session.metadata.topup_id,

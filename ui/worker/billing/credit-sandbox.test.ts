@@ -30,7 +30,10 @@ it('isolates one sandbox Checkout and credits its paid delivery exactly once', a
         ''
       )
     const run = schema('credit-sandbox.sql')
-    if (db.alterTestSchema) await db.alterTestSchema(run)
+    if (db.alterTestSchema)
+      await db.alterTestSchema(
+        run.replace('ON credit_topups', 'ON console.credit_topups')
+      )
     else
       await db.batch(
         (schema('../migrations/0004_credit_topups.sql') + run)
@@ -39,7 +42,7 @@ it('isolates one sandbox Checkout and credits its paid delivery exactly once', a
           .map((s) => db.prepare(s))
       )
     const b = {
-      db,
+      storage: { CHECKOUT_DB: db },
       origin: 'https://credits.example',
       stripeKey: 'sk_test_synthetic',
       signingSecret: 'whsec_synthetic',

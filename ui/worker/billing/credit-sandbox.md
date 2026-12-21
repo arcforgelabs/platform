@@ -6,7 +6,7 @@ services must stay disconnected. No live key, customer or migration is needed.
 
 1. Use an approved test account, isolated HTTPS Worker and fresh private D1.
    Apply only migrations/0004_credit_topups.sql and billing/credit-sandbox.sql
-   from the worker directory. Use one unused synthetic account alias. Never
+   from the worker directory. Pass only this D1 as storage.CHECKOUT_DB. Use a fresh synthetic alias. Never
    import data. Confirm no queues, provisioning access or production bindings.
 2. Bind only the public fetch method of creditSandbox to the Worker. Set origin
    to its exact HTTPS origin without a trailing slash. Set accountId to the
@@ -22,8 +22,8 @@ services must stay disconnected. No live key, customer or migration is needed.
    checkout.session.completed, checkout.session.async_payment_succeeded and
    checkout.session.async_payment_failed. Confirm the signing secret is bound.
    Invoke start once from a private operator job. Never expose it over HTTP.
-   On an uncertain result inspect the one run slot, top-up and Stripe session.
-   Keep the slot reserved. Never retry by clearing it.
+   On an uncertain result inspect the single top-up and Stripe session.
+   Keep the row and unique index. Never retry by clearing it.
 5. Use Australian test details and a test card. Match session, paid test
    invoice, event, top-up and commit. Expect A$50 including A$4.55 GST and
    one A$45.45 prepaid commit without a second invoice. Resend the same
