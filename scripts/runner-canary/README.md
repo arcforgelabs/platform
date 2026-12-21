@@ -862,3 +862,36 @@ failure. Check the exact affected names even when no receipt exists. An
 interrupted handoff can leave an unused cleanup ACL. An expired credential
 cannot remove an object. Preserve changed or uncertain objects and the
 journal for a separate reviewed repair. Do not delete the reservation.
+
+### Direct control of the pilot read permission (held)
+
+Use the dedicated Staff passkey client and approved subject. Only stop uses the workstation
+address. Confirm actual hardware sign-in independently. Stop deletes just
+the GitHub read policy. Restore can create only that literal policy at
+version zero. Each role has two uses and at most 60 seconds. No production
+command, credential, emergency action or general administration is included.
+
+Require a reviewed deployment and exclusive lock. Authenticate the entire
+installation, entity, workstation, accessors, store and source. Rule out
+existing grants on these names. Independently cover both new roles and
+both policies before calling install. A seven-role cutoff is insufficient.
+Separately require an operator able to identify and revoke the exact temporary
+admin even on loss of its first reply. Never replay a partial setup.
+
+Call attended with a private display, authenticated event digest and a
+durable journal reserved exclusively for that event under a global lock.
+The independent attest function must verify deployment, identity, action,
+installation, audit and current evidence each time. Reconcile uncertain
+results and missed sign-outs before continuing.
+
+Removing the policy cannot stop new sign-ins. Independently pause GitHub,
+issuance and signers. Before restore, require proof of continuous isolation
+for at least 490 seconds plus expiry of all assertions, sessions and provider
+credentials. Restoring early can revive existing access. OpenBao enforces
+the literal permissions. Require an independently held restore host with a separate fixed /32. Only that host can use restore tokens. It must refuse login and token use until isolation and expiry are independently verified. It must have no shell or proxy for the Staff operator. Never use the gateway for this. Test denial from the workstation and any other host before activation.
+Keep the writer disabled without independent isolation.
+
+Run test-writer-control.py like test-job-delegation.py in an isolated network.
+This test uses fake discovery and login responses, disposable service tokens
+and a simulated pause. It waits for an old GitHub token to expire. It does
+not prove hardware, live IP checks, independent rollback or key custody.
