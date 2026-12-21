@@ -5,11 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { parseCreditAmount, quoteCredits } from './credit-quote'
 import { creditSandbox } from './credit-sandbox'
 
-const tiers = [
-  { from: 500, feeBps: 3000, bonusBps: 0 },
-  { from: 5000, feeBps: 2500, bonusBps: 0 },
-  { from: 10000, feeBps: 2000, bonusBps: 200 },
-]
+const tiers = [{ from: 10000, bonusBps: 200 }]
 it('accepts exact AUD values and keeps fees monotonic across tier boundaries', () => {
   for (const invalid of ['4.99', '5.001', '-5', '1e2', '5x', ''])
     expect(parseCreditAmount(invalid)).toBeNull()
@@ -17,8 +13,17 @@ it('accepts exact AUD values and keeps fees monotonic across tier boundaries', (
   expect(parseCreditAmount('27.51')).toBe(2751)
   expect(() => quoteCredits(499, tiers)).toThrow()
   expect(() => quoteCredits(500.5, tiers)).toThrow()
-  expect(quoteCredits(500, tiers).fee).toBe(150)
-  expect(quoteCredits(5000, tiers).fee).toBe(1250)
+  expect(quoteCredits(500, tiers).fee).toBe(75)
+  expect(quoteCredits(5000, tiers).fee).toBe(750)
+  expect(quoteCredits(2751)).toEqual({
+    amount: 2751,
+    fee: 413,
+    subtotal: 3164,
+    credits: 2751,
+    bonus: 0,
+  })
+  expect(quoteCredits(10000).credits).toBe(10000)
+  expect(quoteCredits(10000, tiers).credits).toBe(10200)
   for (const n of [4999, 5000, 9999, 10000])
     expect(quoteCredits(n + 1, tiers).subtotal).toBeGreaterThan(
       quoteCredits(n, tiers).subtotal
@@ -28,7 +33,7 @@ it('accepts exact AUD values and keeps fees monotonic across tier boundaries', (
 it.each([
   [500, false],
   [0, false],
-  [1200, true],
+  [1150, true],
   [0, true],
 ] as const)(
   'credits face value once with %i cents tax and volume pricing %s',
@@ -80,7 +85,11 @@ it.each([
         stripeAccount: 'acct_test',
         priceId: 'price_test',
         volume: volume
-          ? { tiers, product: 'prod_credit', service: 'prod_service' }
+          ? {
+              tiers: tax ? undefined : tiers,
+              product: 'prod_credit',
+              service: 'prod_service',
+            }
           : undefined,
         creditProductId: 'b846d824-874b-4071-93c5-d276fc168314',
       }
@@ -104,8 +113,8 @@ it.each([
         payment_status: paid ? 'paid' : 'unpaid',
         status: 'complete',
         automatic_tax: { enabled: true, status: 'complete' },
-        amount_subtotal: volume ? 12000 : 5000,
-        amount_total: (volume ? 12000 : 5000) + tax + (wrongTotal ? 1 : 0),
+        amount_subtotal: volume ? 11500 : 5000,
+        amount_total: (volume ? 11500 : 5000) + tax + (wrongTotal ? 1 : 0),
         total_details: {
           amount_tax: tax,
           amount_discount: 0,
@@ -114,7 +123,7 @@ it.each([
         line_items: {
           has_more: false,
           data: volume
-            ? [10000, 2000].map((amount, i) => ({
+            ? [10000, 1500].map((amount, i) => ({
                 quantity: 1,
                 amount_subtotal: amount,
                 amount_total: amount + (tax ? amount / 10 : 0),
@@ -178,7 +187,7 @@ it.each([
                   '10000'
                 )
                 expect(form.get('line_items[1][price_data][unit_amount]')).toBe(
-                  '2000'
+                  '1500'
                 )
                 expect(form.get('automatic_tax[enabled]')).toBe('true')
               }
@@ -198,7 +207,7 @@ it.each([
               expect(edit.uniqueness_key).toBe('topup-' + topup)
               expect(
                 edit.add_commits[0].access_schedule.schedule_items[0].amount
-              ).toBe(volume ? 102 : 50)
+              ).toBe(volume ? (tax ? 100 : 102) : 50)
               expect(edit.add_commits[0].invoice_schedule).toBeUndefined()
               return Response.json({
                 data: { edit: { add_commits: [{ id: 'commit' }] } },
@@ -278,7 +287,10 @@ it.each([
         await db
           .prepare('SELECT commit_id, commit_cents FROM credit_topups')
           .first()
-      ).toEqual({ commit_id: 'commit', commit_cents: volume ? 10200 : 5000 })
+      ).toEqual({
+        commit_id: 'commit',
+        commit_cents: volume ? (tax ? 10000 : 10200) : 5000,
+      })
     } finally {
       vi.unstubAllGlobals()
       await mf.dispose()

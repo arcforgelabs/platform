@@ -4,13 +4,11 @@
 
 Apply billing/volume-sandbox.sql once after the isolation steps below.
 An isolated operator can supply `volume` with two distinct Stripe test product
-IDs (`product` for the credit price's product, `service` for the fee) and a
-reviewed array of `tiers`. No commercial rates ship by default. Each tier
-specifies `from` in AUD cents and `feeBps` and `bonusBps` in basis points.
-The first point is 500 cents. The fee in cents interpolates between points
-to avoid price drops. The final percentage applies beyond the last point.
-Bonuses use the whole base purchase at the matched tier. Set bonusBps to zero
-for no bonus. Review the cost of bonus grants before enabling them.
+IDs (product for the credit price's product, service for the fee).
+The service fee is 15% of the purchase, rounded to the nearest cent.
+Bonuses are off by default. A future promotion may supply an optional
+tiers array of increasing from thresholds in AUD cents and bonusBps
+in basis points. Only the last qualifying tier applies, on the base purchase.
 
 The private operator uses `quickCredits` or `parseCreditAmount`, previews
 `quoteCredits` with that same schedule and calls `start(amountCents)`.

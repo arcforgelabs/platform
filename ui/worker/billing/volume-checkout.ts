@@ -6,7 +6,7 @@ import { quoteCredits, type CreditTier } from './credit-quote'
 // Private operator configuration for a single-use sandbox. Never accept rates,
 // products, tax, fees or the size of the grant from Checkout or a browser.
 export type Volume = {
-  tiers: readonly CreditTier[]
+  tiers?: readonly CreditTier[]
   product: string
   service: string
 }

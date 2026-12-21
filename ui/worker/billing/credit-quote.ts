@@ -1,11 +1,5 @@
-// AUD cents throughout. The operator supplies the schedule, never the buyer.
-// Each point sets a fee at that amount. Join the fee amounts between points
-// so buying one cent more can never reduce the bill.
-export type CreditTier = {
-  from: number
-  feeBps: number
-  bonusBps: number
-}
+// AUD cents. Only the operator can configure promotional credits.
+export type CreditTier = { from: number; bonusBps: number }
 
 export const quickCredits = [2000, 5000, 10000] as const
 export const minimumCredits = 500
@@ -17,48 +11,35 @@ export function parseCreditAmount(input: string) {
   return cents >= minimumCredits ? cents : null
 }
 
-export function quoteCredits(amount: number, tiers: readonly CreditTier[]) {
+export function quoteCredits(
+  amount: number,
+  tiers: readonly CreditTier[] = []
+) {
   const limit = 99999999
-  const valid = (v: number, max: number) =>
-    Number.isSafeInteger(v) && v >= 0 && v <= max
   if (
-    !valid(amount, limit) ||
+    !Number.isSafeInteger(amount) ||
     amount < minimumCredits ||
-    tiers[0]?.from !== minimumCredits
+    amount > limit
   )
     throw Error('Invalid credit purchase')
-  const portion = (n: number, bps: number) => Math.round((n * bps) / 10000)
-  let index = 0
-  for (const [i, t] of tiers.entries()) {
-    const prev = tiers[i - 1]
+  const fee = Math.round((amount * 15) / 100)
+  let bonus = 0
+  let previous = minimumCredits - 1
+  for (const { from, bonusBps } of tiers) {
     if (
-      !valid(t.from, limit) ||
-      !valid(t.feeBps, 10000) ||
-      !t.feeBps ||
-      !valid(t.bonusBps, 10000) ||
-      (prev &&
-        (prev.from >= t.from ||
-          prev.feeBps < t.feeBps ||
-          prev.bonusBps > t.bonusBps ||
-          prev.from * prev.feeBps > t.from * t.feeBps))
+      !Number.isSafeInteger(from) ||
+      from <= previous ||
+      from > limit ||
+      !Number.isSafeInteger(bonusBps) ||
+      bonusBps < 0 ||
+      bonusBps > 10000
     )
-      throw Error('Invalid credit tiers')
-    if (t.from <= amount) index = i
+      throw Error('Invalid bonus tiers')
+    if (amount >= from) bonus = Math.round((amount * bonusBps) / 10000)
+    previous = from
   }
-  const tier = tiers[index]
-  const next = tiers[index + 1]
-  const base = portion(tier.from, tier.feeBps)
-  const fee = next
-    ? base +
-      Math.round(
-        ((portion(next.from, next.feeBps) - base) * (amount - tier.from)) /
-          (next.from - tier.from)
-      )
-    : portion(amount, tier.feeBps)
-  const bonus = portion(amount, tier.bonusBps)
   const subtotal = amount + fee
   const credits = amount + bonus
-  if (!fee || !valid(subtotal, limit) || !valid(credits, limit))
-    throw Error('Invalid credit totals')
+  if (subtotal > limit || credits > limit) throw Error('Invalid credit totals')
   return { amount, fee, bonus, subtotal, credits }
 }
