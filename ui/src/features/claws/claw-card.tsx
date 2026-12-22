@@ -333,10 +333,10 @@ export function ClawCard({
         className={
           row
             ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3 p-4'
-            : 'p-5'
+            : 'flex flex-1 flex-col p-5'
         }
       >
-        <div className={cn('min-w-0', row && 'flex-1')}>
+        <div className='min-w-0 flex-1'>
           <div className='flex min-w-0 items-center gap-3'>
             {editingName && !readOnly ? (
               <AgentNameInput
