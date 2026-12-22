@@ -7,7 +7,7 @@ A missing final receipt requires external reconciliation, even on process loss.
 import os
 import time
 
-import cloud_network
+import cloud_transport
 import cloud_signer
 import job_delegation as jobs
 from install_service import NODES, require
@@ -15,12 +15,10 @@ from supervised_install import digest
 
 
 def execute(lane, node, pin, installed, dispatch, get, receipt, authenticate, reserve,
-            consume, record, retired):
-    """Return the lane receipt only after logout and independent retirement.
+            consume, record, channel):
+    """Return a provisional result inside the single authenticated connection.
 
-    record commits a unique (lane,run,event) before returning True. retired checks
-    the specific node against the independent inventory. Neither is supplied by
-    the workflow. No retry on a missing receipt or an ambiguous result.
+    The dispatcher alone can verify retirement after this process signs out.
     """
     try:
         require(type(node) is int and node in NODES and lane in jobs.SERVICES)
@@ -38,6 +36,9 @@ def execute(lane, node, pin, installed, dispatch, get, receipt, authenticate, re
         run = expected["run"]
 
         def bound():
+            require(type(channel) is cloud_transport._Channel and channel.phase == "active"
+                    and channel.receipt == fingerprint and channel.peer == dict(lane=lane, identity=identity,
+                        execution=execution, device=channel.peer["device"], network=pin))
             require(os.environ["CLOUD_RUN_EXECUTION"] == execution
                     and digest(receipt) == fingerprint and digest(expected) == fingerprint)
 
@@ -76,17 +77,13 @@ def execute(lane, node, pin, installed, dispatch, get, receipt, authenticate, re
         current()
         mark("starting")
         current()
-        with cloud_network.connected(lane, pin) as device:
-            mark("joined", device)
-            current()
-            result = cloud_signer.exchange(lane, node, installed, dispatch, get, receipt,
-                                           check, claim, deliver)
-            require(result == (digest([expected, installed["proof"]]) if lane == "inspector" else fingerprint))
-            mark("consumed", device)
-        mark("signed-out", device)
-        bound()
-        require(retired(lane, run, execution, device, fingerprint) is True)
-        mark("retired", device)
+        device = channel.peer["device"]
+        mark("joined", device)
+        current()
+        result = cloud_signer.exchange(lane, node, installed, dispatch, get, receipt,
+                                       check, claim, deliver)
+        require(result == (digest([expected, installed["proof"]]) if lane == "inspector" else fingerprint))
+        mark("consumed", device)
         return result
     except Exception:
         pass

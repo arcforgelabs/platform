@@ -1,5 +1,4 @@
 """Offline orchestration checks. No production identities or provider calls."""
-from contextlib import contextmanager
 from unittest.mock import patch
 import unittest
 
@@ -9,7 +8,6 @@ import cloud_task as task
 class Lifecycle(unittest.TestCase):
     def setUp(self):
         self.events = []
-        self.retired = True
         self.allow = True
         self.fail = ""
         self.installed = dict(store="store", proof="proof")
@@ -19,26 +17,11 @@ class Lifecycle(unittest.TestCase):
             approval=task.digest([self.proposal,self.window,self.installed]))
         self.proof = task.digest(self.receipt)
 
-    @contextmanager
-    def network(self,lane,pin):
-        self.events.append("join")
-        try:
-            yield "device"
-        finally:
-            self.events.append("logout")
-            if self.fail == "logout":
-                raise RuntimeError("private detail")
-
     def record(self,lane,run,event,details):
         self.assertEqual((lane,run,details["receipt"]),("verifier","13",self.proof))
         self.assertEqual(details["device"], None if event == "starting" else "device")
         self.events.append(event)
         return event != self.fail
-
-    def verify(self,*args):
-        self.assertEqual(args,("verifier","13","execution","device",self.proof))
-        self.events.append("verify")
-        return self.retired
 
     def exchange(self,*args):
         check, claim, deliver = args[-3:]
@@ -63,17 +46,20 @@ class Lifecycle(unittest.TestCase):
                 patch.object(task.cloud_signer,"_identity",return_value="identity"), \
                 patch.object(task.jobs,"proposal_for",return_value=self.proposal), \
                 patch.object(task.jobs,"verify_window"), patch.object(task.time,"time",return_value=101), \
-                patch.object(task.cloud_network,"connected",self.network), \
                 patch.object(task.cloud_signer,"exchange",self.exchange):
+            peer = dict(lane="verifier", identity="identity", execution="execution", device="device", network="pin")
+            order = dict(receipt=self.proof)
+            channel = task.cloud_transport._Channel("cert", peer, task.digest(order))
+            channel.phase = "unbound"
+            channel.bind(order)
             return task.execute("verifier",1,"pin",self.installed,None,None,self.receipt,
-                                lambda *_:self.allow,self.reserve,self.consume,self.record,self.verify)
+                                lambda *_:self.allow,self.reserve,self.consume,self.record,channel)
 
     def test_order(self):
         self.assertEqual(self.invoke(),self.proof)
-        self.assertEqual(self.events,["starting","join","joined","delivery","consumed","logout",
-                                      "signed-out","verify","retired"])
+        self.assertEqual(self.events,["starting","joined","delivery","consumed"])
 
-    def test_before_join(self):
+    def test_before_exchange(self):
         self.allow = False
         with self.assertRaises(RuntimeError):
             self.invoke()
@@ -91,17 +77,13 @@ class Lifecycle(unittest.TestCase):
             self.assertNotIn("delivery",self.events)
 
     def test_incomplete(self):
-        for failure in ("starting","joined","consumed","logout","signed-out","retired","inventory"):
+        for failure in ("starting","joined","consumed"):
             with self.subTest(failure=failure):
                 self.fail = failure
-                self.retired = failure != "inventory"
                 self.events.clear()
                 with self.assertRaisesRegex(RuntimeError,"Signer task incomplete") as caught:
                     self.invoke()
                 self.assertIsNone(caught.exception.__context__)
-                self.assertEqual(self.events.count("logout"),int(failure != "starting"))
-                if failure != "retired":
-                    self.assertNotIn("retired",self.events)
 
 
 if __name__ == "__main__":

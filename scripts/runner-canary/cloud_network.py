@@ -45,7 +45,7 @@ def _cmd(sock, args, *, timeout=5, output=False):
 
 @contextmanager
 def connected(lane, pin):
-    """Only enter after authenticated dispatch. Record uncertain results independently."""
+    """Bootstrap network only. Verify signed dispatch before private inputs or work."""
     _identity(lane)
     cid = client(lane, pin)
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:

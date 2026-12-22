@@ -8,16 +8,14 @@ from dataclasses import asdict
 from hashlib import sha256
 import os
 import re
-import secrets
 import sys
 import time
 from uuid import UUID
 
-import cloud_signer
+import cloud_transport
 from github_writer_dispatch import Dispatch, SOURCE, positive_int
 from install_service import NODES, require
 from job_delegation import SERVICES
-from restore_service import authenticated
 import signer_publication
 import signer_requester
 import signer_runtime
@@ -25,7 +23,10 @@ from supervised_install import canonical, digest
 import writer_release
 
 # Installations must supply a trusted local adapter, never a job override.
+# CONNECT(lane, authenticated_inputs, call) returns a local context manager.
+# It must decode a fixed schema and provide lane-specific callbacks via call.
 CONNECT = None
+CERT_PIN = None
 DISPATCH_KEY = None
 NETWORK_PIN = None
 
@@ -72,16 +73,16 @@ def _order(service, lane, execution, identity):
 def _run(lane):
     require(lane in SERVICES and type(DISPATCH_KEY) is bytes and len(DISPATCH_KEY) == 32
             and re.fullmatch("[0-9a-f]{64}", NETWORK_PIN) and callable(CONNECT))
-    identity = cloud_signer._identity(lane)
-    execution = os.environ["CLOUD_RUN_EXECUTION"]
-    complete = False
-    with CONNECT(lane, execution, identity) as service:
+    require(len(writer_release.RELEASES) == 1 and re.fullmatch("[0-9a-f]{64}", writer_release.DELEGATION_SHA256))
+    grant, plan, operation, compute = writer_release.RELEASES[0][:4]
+    require(operation in ("create", "remove") and compute == "github")
+    writer_release.check(grant, plan, operation, compute, time.time())
+    submitted = False
+    with cloud_transport.connected(lane, NETWORK_PIN, CERT_PIN, DISPATCH_KEY) as channel, \
+            CONNECT(lane, channel.call("input", None), channel.call) as service:
+        execution, identity = channel.peer["execution"], channel.peer["identity"]
         order = _order(service, lane, execution, identity)
-        nonce = secrets.token_hex(32)
-        expected = canonical(dict(order, nonce=nonce))
-        # Fetch by the authenticated execution, never ask to sign caller data.
-        reply = service.challenge(nonce)
-        require(canonical(authenticated(DISPATCH_KEY, b"cloud-task", reply)) == expected)
+        channel.bind(order)
 
         def current(name, proof):
             require(name == lane and proof == order["receipt"] and
@@ -92,7 +93,7 @@ def _run(lane):
 
         current(lane, order["receipt"])
         args = (service.node, NETWORK_PIN, service.installed, service.dispatch, service.get,
-                service.receipt, current, service.reserve, service.record, service.retired)
+                service.receipt, current, service.reserve, service.record, channel)
         if lane == "requester":
             result = signer_requester.execute(*args, inputs=service.inputs,
                                               authorize=service.authorize, retain=service.retain)
@@ -113,9 +114,9 @@ def _run(lane):
                            if lane == "inspector" else order["receipt"])
         require(digest(service.key) == digest(order["key"])
                 and _payload(service, lane, service.dispatch.inputs.operation) == order["payload"])
-        require(result == expected_result and service.finish(digest(order), result) is True)
-        complete = True
-    require(complete)
+        require(result == expected_result and channel.call("pending", result) is True)
+        submitted = True
+    require(submitted)
 
 
 def main():

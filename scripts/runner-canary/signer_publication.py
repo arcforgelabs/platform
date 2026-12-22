@@ -40,7 +40,7 @@ def terms(dispatch, installed, receipt, record, approval, settings):
                 plan_sha256=dispatch.inputs.plan_sha256, staff_sha256=approval, bundle_sha256=digest(record))
 
 
-def execute(lane, node, pin, installed, dispatch, get, receipt, authenticate, reserve, record, retired,
+def execute(lane, node, pin, installed, dispatch, get, receipt, authenticate, reserve, record, channel,
             *, admission, confirm, bundle=None, settings=None):
     """confirm authenticates independent evidence for the two exact digests, never a workflow flag."""
     require(lane in ("verifier", "publisher") and type(node) is int and node in NODES)
@@ -105,4 +105,4 @@ def execute(lane, node, pin, installed, dispatch, get, receipt, authenticate, re
         return bound
 
     return cloud_task.execute(lane, node, pin, installed, dispatch, get, receipt, authenticate,
-                              reserve, consume, record, retired)
+                              reserve, consume, record, channel)
