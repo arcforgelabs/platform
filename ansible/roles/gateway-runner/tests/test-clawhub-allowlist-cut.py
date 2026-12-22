@@ -213,6 +213,86 @@ workspace=''
         self.assertIn("ordinary Grafana plan refused", result.stderr)
         self.assertNotIn("tofu apply", result.stdout)
 
+    def test_staff_clawrouter_only(self):
+        args = ("tofu/staff-keycloak", SHA, "--clawrouter-console-only")
+        callback = "https://arcforgelabs.cloudflareaccess.com/cdn-cgi/access/callback"
+
+        def row(address, action="create", **fields):
+            after = dict(realm_id="staff", **fields)
+            return dict(mode="managed", address=address,
+                        change=dict(actions=[action], before=after if action == "no-op" else None,
+                                    after=after, after_unknown={}))
+
+        rows = [
+            row("keycloak_saml_client.clawrouter_console[0]", enabled=True, client_id=callback,
+                assertion_consumer_post_url=callback, valid_redirect_uris=[callback], full_scope_allowed=False,
+                name_id_format="email", force_name_id_format=True, signature_algorithm="RSA_SHA256",
+                sign_documents=True, sign_assertions=True, force_post_binding=True, include_authn_statement=True,
+                authentication_flow_binding_overrides=[dict(browser_id="flow")]),
+            row("keycloak_saml_client_default_scopes.clawrouter_console[0]", default_scopes=[]),
+            row("keycloak_saml_user_property_protocol_mapper.clawrouter_staff[0]", user_property="username",
+                saml_attribute_name="staff_username", saml_attribute_name_format="Basic"),
+            row("keycloak_authentication_flow.staff_browser", "no-op", id="flow", alias="staff-browser"),
+            row("keycloak_authentication_execution.staff_passkey", "no-op", parent_flow_alias="staff-browser",
+                authenticator="webauthn-authenticator-passwordless", requirement="REQUIRED"),
+        ]
+        resources = []
+        for item in rows[1:3]:
+            item["change"]["after_unknown"]["client_id"] = True
+            expr = dict(client_id=dict(references=["keycloak_saml_client.clawrouter_console", "count.index"]))
+            resources.append(dict(address=item["address"][:-3], expressions=expr))
+        resources[0]["expressions"]["default_scopes"] = dict(constant_value=[])
+        data = dict(resource_changes=rows, configuration=dict(root_module=dict(resources=resources)))
+        result = self.run_apply(data, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("-target="), 3)
+        for item in rows[:3]:
+            self.assertIn("-target=" + item["address"], result.stdout)
+        self.assertEqual(result.stdout.count("tofu apply -input=false"), 1)
+        self.assertIn("floor " + SHA, result.stdout)
+        self.assertNotIn("tofu apply", self.run_apply(data, *args, answer="no\n").stdout)
+        self.assertNotEqual(self.run_apply(data, "tofu/keycloak", *args[1:]).returncode, 0)
+        self.assertNotEqual(self.run_apply(data, *args, "extra").returncode, 0)
+        done = copy.deepcopy(rows)
+        for i, item in enumerate(done[:3]):
+            change = item["change"]
+            change["after"]["client_id" if i else "id"] = "internal"
+            change.update(actions=["no-op"], before=change["after"], after_unknown={})
+        result = self.run_apply(dict(data, resource_changes=done), *args, answer="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("No apply required", result.stdout)
+        self.assertNotIn("tofu apply", result.stdout)
+        self.assertNotIn("floor ", result.stdout)
+
+        def refuse(plan):
+            result = self.run_apply(plan, *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
+            self.assertNotIn("floor ", result.stdout)
+
+        clients = ["client", "client_default_scopes", "client_optional_scopes"]
+        staging = clients + ["audience_protocol_mapper", "hardcoded_claim_protocol_mapper"]
+        extras = [row(f"keycloak_openid_{kind}.clawrouter_staging[0]") for kind in staging]
+        extras += [row(f"keycloak_openid_{kind}.support_ssh_approval[0]") for kind in clients]
+        for bad in [rows + extras, rows + rows[:1], rows[1:], done[:1] + rows[1:],
+                    [dict(rows[0], previous_address="other")] + rows[1:]]:
+            refuse(dict(data, resource_changes=bad))
+        for bad in [dict(errored=True), dict(resource_drift=[rows[0]]), dict(deferred_changes=[{}]),
+                    dict(output_changes=dict(other=dict(actions=["update"]))), dict(configuration={})]:
+            refuse(dict(data, **bad))
+        for i, fields in [(0, dict(sign_documents=False)), (0, dict(valid_redirect_uris=["*"])),
+                          (1, dict(default_scopes=["admin"])), (2, dict(user_property="email")),
+                          (3, dict(id="other")), (4, dict(requirement="OPTIONAL"))]:
+            altered = copy.deepcopy(rows)
+            altered[i]["change"]["after"].update(fields)
+            refuse(dict(data, resource_changes=altered))
+        for fields in [dict(actions=["delete", "create"]), dict(actions=["update"]), dict(importing={})]:
+            altered = copy.deepcopy(rows)
+            altered[0]["change"].update(fields)
+            refuse(dict(data, resource_changes=altered))
+        done[2]["change"]["after"]["client_id"] = "other"
+        refuse(dict(data, resource_changes=done))
+
     def test_staff_runner_isolated_from_other_client_rollouts(self):
         args = ("tofu/staff-keycloak", SHA, "--runner-approval-only")
         def item(suffix, **fields):
