@@ -65,10 +65,7 @@ class Channel(unittest.TestCase):
         self.change = {}
         self.enterContext(patch.object(wire, "_device", return_value="node-a"))
         self.issue_mock = self.enterContext(patch.object(wire, "_issue", side_effect=self.issue))
-        def keys(url):
-            self.assertEqual(url, "https://token.actions.githubusercontent.com/.well-known/jwks")
-            return {"keys": [self.public]}
-        self.enterContext(patch.object(wire, "_metadata", side_effect=keys))
+        self.enterContext(patch("dispatch_jwks.read", return_value=[self.public]))
 
     def test_private_addresses(self):
         sock = Mock(family=socket.AF_INET)
@@ -146,6 +143,7 @@ class Channel(unittest.TestCase):
         self.enterContext(patch.object(transport, "Control", type(control)))
         provider = Mock(address=self.host, side_effect=lambda handle: handlers.append(handle) or nullcontext())
         provider.current.return_value = True
+        provider.scope = local.scope
         provider.owns.return_value = True
         self.enterContext(patch.object(transport, "Provider", type(provider)))
         config = transport.ProofHost(self.host, self.server, provider, control, self.case.fetch)

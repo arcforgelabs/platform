@@ -38,8 +38,10 @@ def _listener(sock, address):
 class Provider:
     """Exclusive ownership of one already listening fd. Never reusable."""
 
-    def __init__(self, listener, address):
+    def __init__(self, listener, address, scope):
         _listener(listener, address)
+        require(re.fullmatch("[a-f0-9]{64}", scope) and int(scope, 16))
+        self.scope = scope
         self.address = address
         self._listener = listener
         self._stopped = Event()

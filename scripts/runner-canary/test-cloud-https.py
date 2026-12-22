@@ -7,7 +7,7 @@ import socket
 import ssl
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ed25519
@@ -16,14 +16,13 @@ from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat
 import cloud_jobs
 import cloud_https as front
 import cloud_transport as client
-from cloud_server import Stream
 
 
 class Boundary(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.server = "100.100.0.1"
-        self.conn = Mock(family=socket.AF_INET)
+        self.conn = MagicMock(family=socket.AF_INET)
         self.conn.getsockopt.return_value = socket.SOCK_STREAM
         self.conn.getpeername.return_value = ("100.100.0.2", 32000)
         self.conn.getsockname.return_value = (self.server, 9443)
@@ -34,6 +33,68 @@ class Boundary(TestCase):
             self.conn.getsockname.return_value = bad
             with self.assertRaises(RuntimeError):
                 front._addresses(self.conn, self.server)
+
+    def exchange(self, **changes):
+        common = dict(receipt="b"*64, dispatch="c"*64, delegation="d"*64, network="e"*64,
+                      key=dict(generation=1, fence="f"*64, scope="1"*64,
+                               pause_id="00000000-0000-0000-0000-000000000001"))
+        pins = {name: f"sha256:{i:064x}" for i, name in enumerate(cloud_jobs.LANES, 1)}
+        subjects = {name: str(10000000000+i) for i, name in enumerate(cloud_jobs.LANES)}
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.num_tickets = 0
+        args = dict(subjects=subjects, pins=pins, dispatch_key=b"d"*32, observer_key=b"o"*32)
+        hub = front.Exchange(self.root, self.server, changes.pop("context", ctx), **(args | changes), **common)
+        services = Mock()
+        services.current.return_value = True
+        def worker(i):
+            lane = cloud_jobs.LANES[i]
+            account = cloud_jobs.requests(pins)[lane][1]["template"]["template"]["serviceAccount"]
+            order = dict(common, lane=lane, voter=1, payload="9"*64, identity=account,
+                         execution="writer-" + lane + "-123")
+            return dict(lane=lane, order=order, address="100.100.0." + str(2+i),
+                        device="deviceid123" + str(i), uid="uid-" + str(i), services=services,
+                        next_step=Mock())
+        return hub, worker, subjects
+
+    def test_five_prebound_routes(self):
+        hub, worker, subjects = self.exchange()
+        with patch.object(front, "serve_one") as serve:
+            for i, lane in enumerate(cloud_jobs.LANES):
+                args = worker(i)
+                hub.bind(**args)
+                self.conn.getpeername.return_value = (args["address"], 32000)
+                hub.handle(self.conn)
+                conn, server, _, stream, step = serve.call_args.args
+                self.assertIs(conn, self.conn)
+                self.assertEqual(server, self.server)
+                self.assertIs(step, args["next_step"])
+                self.assertEqual(stream.subject, subjects[lane])
+                self.assertEqual(stream.peer["lane"], lane)
+                self.assertEqual(stream.uid, args["uid"])
+                self.assertEqual(stream.peer["device"], args["device"])
+            self.conn.getpeername.return_value = ("100.100.0.99", 32000)
+            with self.assertRaises(RuntimeError):
+                hub.handle(self.conn)
+            self.assertEqual(serve.call_count, 5)
+            with self.assertRaises(RuntimeError):
+                hub.finalize("requester")
+
+    def test_no_reassignment_or_wrong_order(self):
+        hub, worker, subjects = self.exchange()
+        for bad in ({}, dict.fromkeys(subjects, "10000000000")):
+            with self.assertRaises(RuntimeError):
+                self.exchange(subjects=bad)
+        first, second = worker(0), worker(1)
+        hub.bind(**first)
+        for field in ("address", "uid", "device", "lane"):
+            with self.assertRaises(RuntimeError):
+                hub.bind(**(second | {field: first[field]}))
+        for field in ("receipt", "dispatch", "network", "delegation", "identity", "key"):
+            order = second["order"] | {field: "8"*64}
+            with self.assertRaises(RuntimeError):
+                hub.bind(**(second | dict(order=order)))
+        hub.bind(**second)
 
     def test_exact_headers(self):
         raw = (b"POST /v1/pilot/input HTTP/1.1\r\nHost: " + client.HOST.encode() + b":9443\r\n"
@@ -66,26 +127,23 @@ class Boundary(TestCase):
         key.write_bytes(secret.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
         ctx = front.server_context(pem, key)
         trust = ssl.create_default_context(cafile=str(pem))
-        services = Mock()
-        services.current.return_value = True
-        services.sign.side_effect = secret.sign
-        pins = {lane: f"sha256:{i:064x}" for i, lane in enumerate(client.SERVICES, 1)}
-        template = cloud_jobs.requests(pins)["inspector"][1]["template"]["template"]
-        order = dict(lane="inspector", network="a"*64, payload="b"*64, receipt="c"*64,
-                     delegation="d"*64, identity=template["serviceAccount"],
-                     execution="writer-inspector-abc")
-        stream = Stream(self.root, order, "deviceid123", "123456789012345678901", "uid", pins,
-                        public, bytes(32), services)
+        hub, worker, _ = self.exchange(context=ctx, dispatch_key=public)
+        args = worker(cloud_jobs.LANES.index("inspector"))
+        args["services"].sign.side_effect = secret.sign
+        choose = args["next_step"]
+        choose.return_value = ("challenge", None, None)
+        hub.bind(**args)
+        stream = hub._workers["inspector"]
         def connect(conn):
             conn.sock = trust.wrap_socket(local, server_hostname=client.HOST)
             conn.sock.settimeout(4)
         cert_pin = sha256(cert.public_bytes(Encoding.DER)).hexdigest()
         with (patch.object(front, "_addresses"), patch.object(client.HTTPSConnection, "connect", connect),
+              patch.object(socket.socket, "getpeername", return_value=(args["address"], 32000)),
               patch.object(client.cloud_signer, "_metadata", return_value="a.b.c"),
               patch.object(stream, "_verify") as verify, ThreadPoolExecutor(1) as pool):
             local, remote = socket.socketpair()
-            choose = Mock(return_value=("challenge", None, None))
-            served = pool.submit(front.serve_one, remote, self.server, ctx, stream, choose)
+            served = pool.submit(hub.handle, remote)
             self.assertEqual(client._challenge(cert_pin, public, stream.peer), stream.pin)
             self.assertIsNone(served.result(timeout=5))
             choose.assert_called_once_with("challenge", 0)
@@ -93,8 +151,8 @@ class Boundary(TestCase):
             self.assertEqual(stream.phase, "input")
             local, remote = socket.socketpair()
             callback = Mock()
-            choose = Mock(return_value=("input", None, callback))
-            served = pool.submit(front.serve_one, remote, self.server, ctx, stream, choose)
+            choose.return_value = ("input", None, callback)
+            served = pool.submit(hub.handle, remote)
             with self.assertRaises(OSError):
                 client._post(cert_pin, "reserve", {})
             with self.assertRaises(RuntimeError):

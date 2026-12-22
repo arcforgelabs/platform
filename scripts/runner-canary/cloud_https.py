@@ -1,6 +1,6 @@
 """One accepted raw socket, one pre-bound Stream and one local next step.
 
-No bind, accept, registry, credentials or activation. A trusted dispatcher must
+No bind, accept, credentials or activation. A trusted dispatcher must
 pin the host address, select an already reserved stream from independent device
 inventory and supply the next transition. Never choose a stream, callback or
 input from request data. Only Stream.finalize may accept retirement.
@@ -9,11 +9,15 @@ from ipaddress import ip_address, ip_network
 import re
 import socket
 import ssl
+from threading import Lock
 import time
+from uuid import UUID
 
+from cloud_jobs import LANES, requests
 from cloud_server import Stream
-from cloud_transport import HOST, PORT
-from install_service import require
+from cloud_transport import HEX, HOST, PORT
+from install_service import NODES, require
+from supervised_install import digest
 
 
 def server_context(cert, key):
@@ -104,3 +108,70 @@ def serve_one(conn, address, ctx, stream, next_step):
             if stream.phase != "retired":
                 stream.phase = "held"
     raise RuntimeError("Private exchange held. Reconcile before continuing.")
+
+
+class Exchange:
+    """One private dispatch, with up to five separately reserved executions.
+
+    The installed owner supplies the public subject/image pins. Only its
+    independently verified Cloud Run and Tailscale inventory may call bind.
+    Never infer a lane from a header, hostname, request body or bearer token.
+    IP selects a candidate only. Stream rechecks Google credentials, execution
+    and actual device ownership on every request. No rebinding or restart.
+    """
+
+    def __init__(self, directory, address, context, subjects, pins, dispatch_key, observer_key,
+                 *, network, delegation, dispatch, receipt, key):
+        require(type(address) is str and ip_address(address) in ip_network("100.64.0.0/10")
+                and type(context) is ssl.SSLContext and context.protocol == ssl.PROTOCOL_TLS_SERVER
+                and context.minimum_version == ssl.TLSVersion.TLSv1_3 and context.num_tickets == 0)
+        require(type(subjects) is dict and set(subjects) == set(LANES)
+                and all(re.fullmatch("[1-9][0-9]{9,24}", s) for s in subjects.values())
+                and len(set(subjects.values())) == len(LANES))
+        requests(pins)
+        require(type(dispatch_key) is type(observer_key) is bytes and dispatch_key != observer_key
+                and all(len(k) == 32 and any(k) for k in (dispatch_key, observer_key)))
+        require(set(key) == {"scope", "fence", "generation", "pause_id"}
+                and type(key["generation"]) is int and key["generation"] > 0
+                and str(UUID(key["pause_id"])) == key["pause_id"] and UUID(key["pause_id"]).int
+                and all(HEX.fullmatch(v) for v in (network, delegation, dispatch, receipt,
+                                                  key["scope"], key["fence"])))
+        self._common = dict(network=network, delegation=delegation, dispatch=dispatch,
+                            receipt=receipt, key=dict(key))
+        self._directory, self._address, self._context = directory, address, context
+        self._subjects, self._pins = dict(subjects), dict(pins)
+        self._keys = dispatch_key, observer_key
+        self._lock = Lock()
+        self._routes, self._workers = {}, {}
+
+    def bind(self, lane, order, address, device, uid, services, next_step):
+        require(type(address) is str and ip_address(address) in ip_network("100.64.0.0/10")
+                and address != self._address and callable(next_step)
+                and type(uid) is str and re.fullmatch("[A-Za-z0-9_-]{1,128}", uid))
+        require(lane in LANES and order["lane"] == lane
+                and set(order) == self._common.keys() | {"lane", "identity", "execution", "voter", "payload"}
+                and type(order["voter"]) is int and order["voter"] in NODES
+                and digest({k: order[k] for k in self._common}) == digest(self._common))
+        with self._lock:
+            require(lane not in self._workers and address not in self._routes
+                    and all(device != old.peer["device"] and uid != old.uid for old in self._workers.values()))
+            stream = Stream(self._directory, order, device, self._subjects[lane], uid,
+                            self._pins, *self._keys, services)
+            self._workers[lane] = stream
+            self._routes[address] = stream, next_step
+
+    def handle(self, conn):
+        with conn:
+            _addresses(conn, self._address)
+            address, _ = conn.getpeername()
+            with self._lock:
+                require(address in self._routes)
+                stream, step = self._routes[address]
+            serve_one(conn, self._address, self._context, stream, step)
+
+    def finalize(self, lane):
+        """Local owner only. Preserve independent execution and retirement checks."""
+        with self._lock:
+            require(lane in self._workers)
+            stream = self._workers[lane]
+        return stream.finalize()

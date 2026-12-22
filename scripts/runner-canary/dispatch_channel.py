@@ -336,7 +336,9 @@ def _authenticate(sock, end, enrollment, source):
     require(0 < size <= 16384)
     proof = _get(sock, end, size)
     try:
-        keys = _bounded(lambda: _metadata(JWKS)["keys"], min(end, time.monotonic() + 3))
+        import dispatch_jwks
+        deadline = min(end, time.monotonic() + 3)
+        keys = _bounded(lambda: dispatch_jwks.read(deadline), deadline)
         return _claims(proof, audience, enrollment, source, keys)
     except Exception:
         pass
