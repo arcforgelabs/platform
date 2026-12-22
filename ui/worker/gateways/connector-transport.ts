@@ -3,6 +3,11 @@ import { verifyInventory, type SignedSource } from '../customize/signed'
 import { permits, type Access } from '../pg/access'
 import type { gatewayTransaction } from '../pg/operations'
 import type { connectorBindings } from './connector-bindings'
+import {
+  openClawSystems,
+  type SystemPolicy,
+  type StockChannel,
+} from './openclaw-systems'
 
 type Host = Pick<
   Access,
@@ -18,6 +23,7 @@ type Services = Parameters<typeof connectorBindings>[3]
 type Scope = Host & Pick<Access, 'actorId' | 'grantRevision'>
 export type ConnectorChannel = Scope & {
   // Supplied only by the authenticated reverse-channel owner.
+  stock?: StockChannel
   enrolledKey: string
   current(): boolean
   request(
@@ -195,6 +201,7 @@ type Connection = {
   channel(grant: Access, signal: AbortSignal): Promise<ConnectorChannel | null>
   enabled(): boolean
   writesEnabled?(): boolean
+  systemPolicy?: SystemPolicy
 }
 export function connectorTransport(service: Connection) {
   async function open(grant: Access, signal: AbortSignal, action: string) {
@@ -257,6 +264,7 @@ export function connectorTransport(service: Connection) {
     return reply && (await route.retained()) && route.current() ? reply : null
   }
   return {
+    ...openClawSystems(open, service.systemPolicy),
     keys: service.keys.bind(service),
     read,
     // Invoke once for a committed dispatch. Only confirmRename can mark Applied.
