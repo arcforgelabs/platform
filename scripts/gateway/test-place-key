@@ -23,6 +23,60 @@ PEM = "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n"
 
 
 class PlaceKeyTests(unittest.TestCase):
+    def test_isolated_metronome_production_slots(self):
+        events, out = [], io.StringIO()
+        patch = unittest.mock.patch
+        first, second = "m" * 48, "n" * 48
+        with (patch.object(pk, "require_local_owner_slot", side_effect=lambda: events.append("approved")),
+              patch.object(pk.getpass, "getpass", side_effect=lambda prompt: events.append(prompt) or token),
+              patch.object(sys.stdin, "isatty", return_value=True), redirect_stdout(out),
+              redirect_stderr(out), patch.object(out, "isatty", return_value=True)):
+            for slot, token in (("billing/metronome-reader", first), ("billing/metronome-ingest", second)):
+                args = [slot, "--private-terminal"]
+                self.assertTrue(pk.infrastructure_slot(slot))
+                for bad in ([slot], [slot, "--replace"], args + ["--replace"], args):
+                    with self.assertRaises(SystemExit):
+                        pk.main(bad, stdin=token, secrets=self.dir)
+                before = len(events)
+                if token == second:
+                    with self.assertRaises(SystemExit):
+                        pk.place_key_file(self.dir, slot, first, False)
+                for bad in ("sk-admin-" + first, first + "\n", first + " " + second):
+                    with self.assertRaises(SystemExit):
+                        pk.place_key_file(self.dir, slot, bad, False)
+                pk.main(args, secrets=self.dir)
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                self.assertEqual(events[before:], ["approved", pk.METRONOME_PROMPTS[slot], "approved"])
+                pk.check_file(os.path.join(self.dir, slot))
+                self.assertNotIn(token, out.getvalue())
+        self.assertEqual(out.getvalue().count("root 0600 verified"), 2)
+
+    def test_reporting_private_first_placement_only(self):
+        slot = "billing/openai-reporting"
+        args = [slot, "--private-terminal"]
+        secret = "sk-admin-" + "r" * 48
+        events, out = [], io.StringIO()
+        patch = unittest.mock.patch
+        with (patch.object(pk, "require_local_owner_slot", side_effect=lambda: events.append("approved")),
+              patch.object(pk.getpass, "getpass", side_effect=lambda prompt: events.append(prompt) or secret),
+              patch.object(sys.stdin, "isatty", return_value=True),
+              redirect_stdout(out), redirect_stderr(out), patch.object(out, "isatty", return_value=True)):
+            for bad in ([slot], [slot, "--replace"], args + ["--replace"], args[::-1]):
+                with self.assertRaises(SystemExit):
+                    pk.main(bad, secrets=self.dir)
+            with self.assertRaises(SystemExit):
+                pk.main(args, stdin=secret, secrets=self.dir)
+            self.assertEqual(events, [])
+            pk.main(args, secrets=self.dir)
+            with self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+        self.assertEqual(events, ["approved", "Staff approved. OpenAI usage read-only key (hidden): ", "approved"])
+        self.assertNotIn(secret, out.getvalue())
+        self.assertIn("root 0600 verified", out.getvalue())
+        pk.check_file(os.path.join(self.dir, slot))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "billing/openai-provisioner")))
+
     def test_private_sandbox_inputs_are_independent_and_never_replace(self):
         folder = os.path.join(self.dir, "apply")
         os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -57,31 +111,6 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(prompt.call_count, 8)
         with open(env_path) as stream:
             self.assertIn("TF_VAR_stripe_secret_key=preserved", stream.read())
-
-    def test_reporting_private_first_placement_only(self):
-        slot = "billing/openai-reporting"
-        args = [slot, "--private-terminal"]
-        secret = "sk-admin-" + "r" * 48
-        events, out = [], io.StringIO()
-        patch = unittest.mock.patch
-        with (patch.object(pk, "require_local_owner_slot", side_effect=lambda: events.append("approved")),
-              patch.object(pk.getpass, "getpass", side_effect=lambda prompt: events.append(prompt) or secret),
-              patch.object(sys.stdin, "isatty", return_value=True),
-              redirect_stdout(out), redirect_stderr(out), patch.object(out, "isatty", return_value=True)):
-            for bad in ([slot], [slot, "--replace"], args + ["--replace"], args[::-1]):
-                with self.assertRaises(SystemExit):
-                    pk.main(bad, secrets=self.dir)
-            with self.assertRaises(SystemExit):
-                pk.main(args, stdin=secret, secrets=self.dir)
-            self.assertEqual(events, [])
-            pk.main(args, secrets=self.dir)
-            with self.assertRaises(SystemExit):
-                pk.main(args, secrets=self.dir)
-        self.assertEqual(events, ["approved", "Staff approved. OpenAI usage read-only key (hidden): ", "approved"])
-        self.assertNotIn(secret, out.getvalue())
-        self.assertIn("root 0600 verified", out.getvalue())
-        pk.check_file(os.path.join(self.dir, slot))
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "billing/openai-provisioner")))
 
     def test_private_openai_terminal(self):
         args = ["billing/openai-provisioner", "--private-terminal"]

@@ -260,9 +260,11 @@ def verify_window(dispatch, get, installed, window, proposal):
                 and type(window["deploy"]) is int and type(window["start"]) is type(window["end"]) is int)
         ids = {window[k] for k in ("cluster", "entity", "subject")}
         require(len(ids) == 3 and all(UUID(i).int and str(UUID(i)) == i for i in ids))
-        issuer = writer_release.check(PILOT, proposal["plan"], proposal["operation"], "github", time.time(),
-                                      probe=proposal["probe"], probe_end=dispatch.inputs.probe_end)
-        entry, = writer_release.RELEASES
+        from writer_release import current
+        release = current(dispatch.source, dispatch=dispatch)
+        issuer = release.check(PILOT, proposal["plan"], proposal["operation"], "github", time.time(),
+                               probe=proposal["probe"], probe_end=dispatch.inputs.probe_end)
+        entry, = release.RELEASES
         require(entry[4:6] == (window["deploy"], issuer)
                 and entry[6] <= window["start"] < window["end"] <= entry[7])
     else:
@@ -307,7 +309,7 @@ def stage(dispatch, get, window, installed, approved, journal, arm, exchange, *,
             require(type(removal) is dict and set(removal) == {"created", "observed"}
                     and removal["observed"]["delegation"] == digest(installed)
                     and removal["observed"]["run"] != proposal["run"])
-            prior_job(removal["created"], removal["observed"], installed, journal)
+            prior_job(removal["created"], removal["observed"], installed, journal, source=dispatch.source)
         else:
             require(removal is None)
         require(window["start"] <= time.time() < window["start"] + 45

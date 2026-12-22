@@ -101,3 +101,15 @@ run "reject_other_console" {
   }
   expect_failures = [cloudflare_zero_trust_access_application.console]
 }
+
+run "empty_email" {
+  command = plan
+  variables { samuel_email = "" }
+  expect_failures = [cloudflare_zero_trust_access_policy.samuel]
+}
+
+run "trailing_space" {
+  command = plan
+  variables { samuel_email = join("@", ["samuel", "arcforge.au "]) }
+  expect_failures = [cloudflare_zero_trust_access_policy.samuel]
+}

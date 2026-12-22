@@ -22,9 +22,10 @@ from writer import PostgresPermit
 from writer_release import PILOT
 
 
-def prior_job(created, observed, installed, journal):
+def prior_job(created, observed, installed, journal, *, source=None):
     """Only the independent issuer can read the append-only job journal."""
-    require(digest(observed) == writer_release.REMOVAL_OBSERVATION_SHA256)
+    from writer_release import current as release_for
+    require(digest(observed) == release_for(source).REMOVAL_OBSERVATION_SHA256)
     run = observed["run"]
     require(re.fullmatch("[1-9][0-9]{0,19}", run) and observed["retired"] is True
             and observed["status"] == "completed" and observed["create_receipt"] == digest(created)
@@ -45,22 +46,26 @@ def prior_job(created, observed, installed, journal):
     return previous
 
 
-def current(plan, expires):
+def current(plan, expires, *, dispatch=None):
+    release = writer_release if dispatch is None else writer_release.current(dispatch.source, dispatch=dispatch)
+    require(release is writer_release or getattr(release, "worker", False) is True)
     now = time.time()
-    writer_release.check(PILOT, plan, "remove", "github", now)
-    require(type(expires) is int and now < expires <= min(now + 300, writer_release.RELEASES[0][7]))
+    release.check(PILOT, plan, "remove", "github", now)
+    require(type(expires) is int and now < expires <= min(now + 300, release.RELEASES[0][7]))
+    return release
 
 
 def dispatch_remove(api, source, *, created, observed, installed, journal, saved, state, inspect_saved):
     """Single attended dispatch only. An ambiguous response requires reconciliation."""
     require(SOURCE.fullmatch(source) and api.get("commits/main")["sha"] == source
             and installation_digest(installed) == observed["delegation"] == writer_release.DELEGATION_SHA256)
-    prior_job(created, observed, installed, journal)
+    prior_job(created, observed, installed, journal, source=source)
     terms = WriterInputs(PILOT, sha256(saved).hexdigest(), "remove", "github")
     require(terms.plan_sha256 != created["plan_sha256"])
     pilot_removal.footprint(created, observed, state, inspect_saved(saved))
     environment = protected_environment(api.get)
-    writer_release.check(PILOT, terms.plan_sha256, "remove", "github", time.time())
+    from writer_release import current as release_for
+    release_for(source, api=api).check(PILOT, terms.plan_sha256, "remove", "github", time.time())
     body = terms.dispatch_body()
     response = api.post(DISPATCH_PATH, body)
     return bind_dispatch(body, response, expected=terms, source=source, environment=environment)
@@ -75,8 +80,8 @@ def request(dispatch, get, *, created, observed, installed, journal, state, plan
     require(terms.operation == "remove" and terms.compute == "github" and terms.grant == PILOT
             and terms.plan_sha256 == sha256(saved).hexdigest() != created["plan_sha256"]
             and observed["delegation"] == delegation and re.fullmatch("[a-f0-9]{64}", delegation))
-    current(terms.plan_sha256, expires)
-    previous = prior_job(created, observed, installed, journal)
+    current(terms.plan_sha256, expires, dispatch=dispatch)
+    previous = prior_job(created, observed, installed, journal, source=dispatch.source)
     require(get("commits/main")["sha"] == dispatch.source)
     verify_pending(dispatch, get)
     first = get("actions/runs/" + observed["run"])
@@ -91,7 +96,7 @@ def request(dispatch, get, *, created, observed, installed, journal, state, plan
     footprint = pilot_removal.footprint(created, observed, state, plan)
     require(observed["staff_request"]["github_environment_id"] == dispatch.environment.id
             and observed["staff_request"]["github_environment_revision"] == dispatch.environment.updated_at)
-    current(terms.plan_sha256, expires)
+    current(terms.plan_sha256, expires, dispatch=dispatch)
     return dict(operation="remove", grant=PILOT, run=str(dispatch.run), source=dispatch.source,
                 environment=dispatch.environment.id, observed=digest(observed), delegation=delegation,
                 plan_sha256=terms.plan_sha256, footprint=footprint, expires=expires)
@@ -128,7 +133,7 @@ def admit_once(dispatch, get, *, approved, verify_staff, **inputs):
     return approval
 
 
-def checked_bundle(record, run, source, plan):
+def checked_bundle(record, run, source, plan, *, dispatch=None):
     """Reject a surplus credential or wrong recipient before issuing or consuming custody."""
     from github_plan import check_pointer
     from github_writer import LINODE_INPUT, TAILSCALE_INPUT, PROVIDER_ENV, PLAN_INPUTS, inputs, require_pilot_access
@@ -148,10 +153,12 @@ def checked_bundle(record, run, source, plan):
             and type(record["expires_at"]) is int and removal["expires"] <= record["expires_at"]
             and set(db) == {"host", "user", "password"} and re.fullmatch(r"[a-z0-9.-]+\.psdb\.cloud", db["host"])
             and re.fullmatch(r"[!-~]{1,1024}", db["password"]))
-    current(plan, removal["expires"])
-    require(record["expires_at"] <= writer_release.RELEASES[0][7])
+    if dispatch is not None:
+        require(str(dispatch.run) == run and dispatch.source == source and dispatch.inputs.plan_sha256 == plan)
+    release = current(plan, removal["expires"], dispatch=dispatch)
+    require(record["expires_at"] <= release.RELEASES[0][7])
     observed = record["observed"]
-    require(digest(observed) == writer_release.REMOVAL_OBSERVATION_SHA256
+    require(digest(observed) == release.REMOVAL_OBSERVATION_SHA256
             and observed["retired"] is True and observed["status"] == "completed"
             and observed["run"] != run and SOURCE.fullmatch(observed["staff_request"]["source"]))
     pointer = record["plan_pointer"]
@@ -167,13 +174,14 @@ def checked_bundle(record, run, source, plan):
                          record["created"]["account"], record["created"]["slot"], PILOT)
     identity = database_identity(db["user"])
     require(identity and identity[1] and identity[0] == record["observed"]["admission"]["writer"]
-            and digest([db["host"], identity[1], identity[0]]) == writer_release.REMOVAL_DATABASE_SHA256)
+            and digest([db["host"], identity[1], identity[0]]) == release.REMOVAL_DATABASE_SHA256)
     return removal
 
 
 def publication_terms(dispatch, installed, receipt, record, approval):
     """Bind the independent admission to the exact private bundle without exposing it."""
-    removal = checked_bundle(record, str(dispatch.run), dispatch.source, dispatch.inputs.plan_sha256)
+    removal = checked_bundle(record, str(dispatch.run), dispatch.source, dispatch.inputs.plan_sha256,
+                             dispatch=dispatch)
     require(dispatch.inputs.operation == "remove" and dispatch.inputs.grant == PILOT
             and digest(removal) == approval and dispatch.environment.id == removal["environment"]
             and installation_digest(installed) == removal["delegation"] and record["expires_at"] <= receipt["end"])

@@ -44,7 +44,7 @@ class Resource:
         _ids(self.provider, self.tenant, self.kind, self.resource_id)
         if (self.provider, self.kind) not in {
             ("openai", "api_key"), ("cloudflare", "r2_bucket"),
-            ("cloudflare", "access_seat"),
+            ("cloudflare", "access_seat"), ("vultr", "instance"),
         }:
             raise ValueError("unsupported resource")
 

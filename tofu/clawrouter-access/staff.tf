@@ -32,8 +32,20 @@ resource "cloudflare_zero_trust_access_policy" "samuel" {
   session_duration = "15m"
   lifecycle {
     precondition {
-      condition     = local.staff_provider_matches && local.staff_email_matches
-      error_message = "Require the verified private Staff provider and approved account."
+      condition     = local.staff_provider_matches
+      error_message = "Staff input check failed. The provider does not match the verified ID."
+    }
+    precondition {
+      condition     = var.samuel_email != null
+      error_message = "Staff input check failed. The protected email is missing."
+    }
+    precondition {
+      condition     = var.samuel_email == null || var.samuel_email != ""
+      error_message = "Staff input check failed. The protected email is empty."
+    }
+    precondition {
+      condition     = var.samuel_email == null || var.samuel_email == "" || local.staff_email_matches
+      error_message = "Staff input check failed. The protected email does not match the approved account."
     }
   }
   include = [{ email = { email = var.samuel_email } }]

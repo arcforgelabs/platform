@@ -30,7 +30,32 @@ class GrantProof:
     reflected_ids: tuple[str, ...]
 
 
-def verify_grant(mapping, inventory, binding, at, readers):
+@dataclass(frozen=True, repr=False)
+class ResourceProof:
+    account: str
+    customer: str
+    contract: str
+    grant_id: str
+    purchase: str
+    service: str
+    provider: str
+    tenant: str
+    resource: str
+    revision: int
+    at: int
+    expires: int
+    evidence: tuple[str, ...]
+    remaining_e8: int
+    observed_at: int
+    balance_evidence: str
+    reflected_ids: tuple[str, ...]
+
+
+RESOURCE_TYPES = {"compute": ("vultr", "instance"), "storage": ("cloudflare", "r2_bucket"),
+                  "access": ("cloudflare", "access_seat")}
+
+
+def verify_grant(mapping, inventory, binding, at, readers, *, service="ai", resource=None):
     """Call under the wallet writer lock, with UTC ms. Any exception denies admission.
 
     Readers pin issuer and production tenant, reject redirects and verify
@@ -45,23 +70,34 @@ def verify_grant(mapping, inventory, binding, at, readers):
         return type(value) is str and re.fullmatch(r"(?!sk-)[a-zA-Z0-9_-]{1,180}", value)
 
     need(type(at) is int and at > 0 and readers.authoritative_time(at) is True)
-    account, project, key = (binding[k] for k in ("account", "project", "keyRef"))
-    need(account != "c8g5zq" and binding["provider"] == "openai")
-    need(type(project) is str and re.fullmatch(r"proj_[a-zA-Z0-9_-]{1,175}", project))
-    need(readers.project_allowed(project) is True)
-    owner = mapping.resolve_reservation(account, project, key, at // 1000, inventory)
-    need(owner is not None and (owner.account,owner.project,owner.key_ref) == (account,project,key))
-    payer = owner.payer
+    account = binding["account"]
+    need(account != "c8g5zq")
+    common = {"account", "customer", "contract", "grantId", "purchase"}
+    need(all(identifier(binding[k]) for k in common))
+    need(type(binding["revision"]) is int and 0 < binding["revision"] <= 2**53 - 1)
+    if service == "ai":
+        project, key = binding["project"], binding["keyRef"]
+        need(binding["provider"] == "openai" and resource is None)
+        need(type(project) is str and re.fullmatch(r"proj_[a-zA-Z0-9_-]{1,175}", project))
+        need(identifier(key) and identifier(binding["serviceAccountId"]))
+        need(type(binding["version"]) is int and 0 < binding["version"] <= 2**53 - 1)
+        need(readers.project_allowed(project) is True)
+        owner = mapping.resolve_reservation(account, project, key, at // 1000, inventory)
+        need(owner is not None and (owner.account,owner.project,owner.key_ref) == (account,project,key))
+        payer = owner.payer
+        need(readers.active_version(dict(binding), at) is True)
+    else:
+        need(service in RESOURCE_TYPES and set(binding) == common | {"tenant", "revision"})
+        provider, kind = RESOURCE_TYPES[service]
+        target = mapping.Resource(provider, binding["tenant"], kind, resource)
+        second = at // 1000
+        need(inventory.coverage.end == second + 1)
+        payer = mapping.resolve(account, target, mapping.Period(second, second + 1), inventory)
+        need(payer is not None and readers.resource_active(dict(binding), target, at) is True)
     need((payer.customer, payer.contract, payer.grant_id) ==
          (binding["customer"], binding["contract"], binding["grantId"]))
-    need(all(identifier(binding[k]) for k in ("account","project","keyRef","customer","contract",
-                                              "grantId","serviceAccountId","purchase")))
-    need(all(type(binding[k]) is int and 0 < binding[k] <= 2**53 - 1 for k in ("version","revision")))
-    # Authenticate runtime owner, revision, identity and enforcement of the
-    # current non-frozen, exclusive grant under the same reservation lock.
-    need(readers.active_version(dict(binding), at) is True)
     payment = deepcopy(readers.purchase(account, binding["purchase"]))
-    grant = deepcopy(readers.metronome(payer.customer, payer.contract, payer.grant_id, at))
+    grant = deepcopy(readers.metronome(payer.customer, payer.contract, payer.grant_id, at, service=service))
     for row in (payment, grant):
         need(row["verified"] is True and row["mode"] == "production" and row["currency"] == "AUD")
         need(all(row[k] == binding[k] for k in ("account","customer","contract","grantId","purchase")))
@@ -74,7 +110,7 @@ def verify_grant(mapping, inventory, binding, at, readers):
     need(grant["type"] == "PREPAID" and grant["accessType"] == "SPEND"
          and grant["active"] is True and grant["voided"] is False and grant["archived"] is False)
     need(grant["exclusive"] is True and grant["alias"] == account)
-    need(grant["metric"] == "shared_aud_usage" and grant["service"] == "ai"
+    need(grant["metric"] == "shared_aud_usage" and grant["service"] == service
          and grant["aggregation"] == "SUM" and grant["property"] == "amount_aud_1e8"
          and grant["group"] == "service" and grant["rounding"] is None)
     need(grant["operation"] in ("divide","DIVIDE") and type(grant["divisor"]) is int
@@ -91,6 +127,12 @@ def verify_grant(mapping, inventory, binding, at, readers):
     need(readers.snapshot_verified(deepcopy(grant), dict(binding), at) is True)
     # The wallet checks remaining minus all other holds and unacknowledged
     # deductions at commit. No free balance is inferred from this proof.
+    if service != "ai":
+        return ResourceProof(account, payer.customer, payer.contract, payer.grant_id, binding["purchase"],
+                             service, provider, target.tenant, target.resource_id, binding["revision"], at,
+                             min(payment["expires"], grant["expires"]),
+                             (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]),
+                             grant["remaining"], grant["observedAt"], grant["evidence"], tuple(sorted(reflected)))
     return GrantProof(account, project, key, binding["serviceAccountId"], payer.customer, payer.contract, payer.grant_id,
                       binding["purchase"], binding["version"], binding["revision"], at,
                       min(payment["expires"], grant["expires"]),

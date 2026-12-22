@@ -68,29 +68,45 @@ class Wallet:
             WHERE grant_id=? AND reflected=0""", (grant,)).fetchone()[0]
         return proof.remaining_e8 - total
 
+    def _funding(self, job, revision, service, resource, at):
+        if service == "ai":
+            validate(job)
+        binding = dict(job, revision=revision)
+        proof = verify_grant(payer_mapping, self.readers.inventory(at), binding, at, self.readers,
+                             service=service, resource=resource)
+        if service == "ai":
+            require(self.db.execute("""SELECT 1 FROM owners WHERE account=? AND customer=?
+                AND contract=? AND grant_id=? AND purchase=? AND service=?""",
+                                     (proof.account, proof.customer, proof.contract, proof.grant_id,
+                                      proof.purchase, proof.service_account_id)).fetchone())
+        return binding, proof
+
+    def available_e8(self, job, revision, service, resource=None):
+        """Authenticated server callers only. A balance observation never authorizes a send."""
+        with self.runtime._write():
+            at = amount(self.readers.now_ms())
+            _, proof = self._funding(dict(job), revision, service, resource, at)
+            free = amount(self._checkpoint(proof))
+            require(at <= amount(self.readers.now_ms()) < proof.expires)
+            return free
+
     def reserve(self, job, revision, quote):
         """Return the new reservation ID once. Any exception forbids dispatch."""
         job, q = dict(job), dict(quote)
-        validate(job)
         with self.runtime._write():
-            at = q["reservedAt"]
-            binding = dict(job, revision=revision)
-            proof = verify_grant(payer_mapping, self.readers.inventory(at), binding, at, self.readers)
-            service = q["service"]
-            require(service in ("ai", "compute", "storage", "access"))
+            at, service = q["reservedAt"], q["service"]
+            binding, proof = self._funding(job, revision, service, None if service == "ai" else q["resource"], at)
             require(set(q) == {"service", "requestId", "reservationId", "resource", "policy",
                                "maximumE8", "priceId", "reservedAt", "expires", "ceilingMicros", "model"})
-            require(all(identifier(q[k]) for k in ("requestId", "reservationId", "resource", "policy", "priceId")))
+            require(all(identifier(q[k]) for k in ("requestId", "reservationId", "policy", "priceId")))
+            # Infrastructure identifiers have already passed payer_mapping.Resource.
+            require(service != "ai" or identifier(q["resource"]))
             require(type(q["model"]) is str and amount(q["expires"]) > at)
             require(self.readers.quote_verified(dict(binding), dict(q), proof) is True)
             maximum, ceiling = amount(q["maximumE8"]), amount(q["ceilingMicros"])
             require(maximum > 0 and (ceiling > 0 if service == "ai" else ceiling == 0))
             require(not self.db.execute("SELECT 1 FROM holds WHERE request=? OR reservation=?",
                                         (q["requestId"], q["reservationId"])).fetchone())
-            require(self.db.execute("""SELECT 1 FROM owners WHERE account=? AND customer=?
-                AND contract=? AND grant_id=? AND purchase=? AND service=?""",
-                                     (proof.account, proof.customer, proof.contract, proof.grant_id,
-                                      proof.purchase, proof.service_account_id)).fetchone())
             free = self._checkpoint(proof)
             month = datetime.fromtimestamp(at // 1000, timezone.utc).strftime("%Y-%m")
             used = self.db.execute("""SELECT coalesce(sum(micros),0) FROM holds
