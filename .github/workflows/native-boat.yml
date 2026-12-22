@@ -1,0 +1,66 @@
+# Optional execution provider. The required workflow owns selection, validation
+# and fallback, so a refused runner cannot hold platform/ci-gate in the queue.
+name: Native Boat
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main, 'release/*']
+permissions:
+  contents: read
+concurrency:
+  group: native-boat-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  request:
+    if: github.event_name == 'push' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ci: ${{ steps.route.outputs.peer }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - id: route
+      env:
+        READ_ACTIONS: ${{ github.token }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        DISABLED: ${{ vars.PLATFORM_NATIVE_BOAT }}
+      run: python3 -I .github/scripts/c0test-route.py request
+  boat:
+    needs: request
+    if: needs.request.outputs.ci != ''
+    name: boat ${{ needs.request.outputs.ci }} ${{ github.sha }} ${{ matrix.copy }}
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b]
+    runs-on: boat-large
+    timeout-minutes: 7
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Check exact source
+      run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+    - name: Build and test offline with freshly verified inputs
+      run: python3 -I .github/scripts/c0test-native-ci.py --mode build --boat --work "$RUNNER_TEMP/native"
+    - name: Verify this package against source pins
+      run: python3 -B -I scripts/c0test-package/verify.py "$RUNNER_TEMP/native/build/platform-c0test-inspect-linux-amd64.tar.gz"
+    - name: Stage verified bytes for comparison
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: boat-${{ needs.request.outputs.ci }}-${{ matrix.copy }}
+        path: |
+          ${{ runner.temp }}/native/build/platform-c0test-inspect-linux-amd64.tar.gz
+          ${{ runner.temp }}/native/build/artifact/
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error

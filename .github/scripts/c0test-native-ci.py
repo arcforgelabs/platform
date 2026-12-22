@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Existing hosted CI only: online public preparation, then two seccomp builds.
+"""GitHub Actions only: online public preparation, then two seccomp builds.
 No credentials, providers, backends, deployment, publication or shared cache.
 """
 import argparse,hashlib,io,json,os,pathlib,re,subprocess,sys,tarfile,urllib.parse,urllib.request,zipfile
@@ -11,8 +11,10 @@ class Refused(RuntimeError):pass
 def require(ok,message):
  if not ok:raise Refused(message)
 def digest(data):return hashlib.sha256(data).hexdigest()
-def hosted(env):
- require(env.get('GITHUB_ACTIONS')=='true' and env.get('RUNNER_ENVIRONMENT')=='github-hosted' and env.get('RUNNER_OS')=='Linux' and env.get('RUNNER_ARCH')=='X64','requires existing ephemeral GitHub-hosted Linux/X64 runner')
+def hosted(env,boat=False):
+ require(env.get('GITHUB_ACTIONS')=='true' and env.get('RUNNER_ENVIRONMENT')==('self-hosted' if boat else 'github-hosted') and env.get('RUNNER_OS')=='Linux' and env.get('RUNNER_ARCH')=='X64','requires the selected Linux/X64 runner')
+ if boat:
+  require(env.get('GITHUB_JOB')=='boat' and env.get('GITHUB_REPOSITORY')=='arcforgelabs/platform' and env.get('GITHUB_WORKFLOW_REF','').startswith('arcforgelabs/platform/.github/workflows/native-boat.yml@') and len(os.sched_getaffinity(0))==8,'unexpected Boat worker')
  for key,value in env.items():
   if key.upper() in {'GH_TOKEN','GITHUB_TOKEN','ACTIONS_ID_TOKEN_REQUEST_TOKEN','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','GOOGLE_APPLICATION_CREDENTIALS'}:require(not value,'credentials forbidden')
 def url_allowed(url):
@@ -120,7 +122,8 @@ def main():
  parser=argparse.ArgumentParser(description=__doc__)
  parser.add_argument('--work',type=pathlib.Path,required=True)
  parser.add_argument('--mode',choices=['build','compare'],required=True)
- args=parser.parse_args();hosted(os.environ)
+ parser.add_argument('--boat',action='store_true')
+ args=parser.parse_args();require(not args.boat or args.mode=='build','comparison requires GitHub');hosted(os.environ,args.boat)
  if args.mode=='compare':
   verify_source(COMPONENT)
   work=args.work.resolve(strict=True)
@@ -133,6 +136,7 @@ def main():
  prep=work/'online-preparation';prep.mkdir();source=unpack_core(core,prep);go_root=unpack_go(tool,prep/'toolchain',lock['go_archive_prefix']);require(digest((go_root/'bin/go').read_bytes())==lock['go_binary_sha256'],'Go executable pin mismatch')
  for name,key in [('go.mod','go_mod_sha256'),('go.sum','go_sum_sha256')]:require(digest((source/name).read_bytes())==lock[key],'Core metadata pin mismatch')
  sums=(source/'go.sum').read_text();overlay(source);modules=work/'public-modules';modules.mkdir();env=clean_env(prep,go_root,modules,True)
+ env.update(GOMAXPROCS=str(min(8,len(os.sched_getaffinity(0)))),GOGC='100',GOMEMLIMIT='1500MiB')
  request=prep/'modules.json';request.write_text(json.dumps(public_module_request(sums)))
  # Explicit versions avoid executing module-selected toolchains and direct VCS.
  requests=json.loads(request.read_text())
@@ -143,7 +147,7 @@ def main():
  # Native build.py additionally Hash1-verifies ALL consumed module trees offline.
  build=work/'build';cache=work/'cache';cache.mkdir();base=clean_env(work/'driver',go_root,modules,False)
  try:
-  run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3',str(COMPONENT/'build.py'),'--core-archive',str(cp),'--go-archive',str(gp),'--module-cache',str(modules),'--build-cache',str(cache),'--work',str(build),'--test'],ROOT,base,work/'build.log')
+  run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3',str(ROOT/'.github/scripts/c0test-parallel.py'),'--core-archive',str(cp),'--go-archive',str(gp),'--module-cache',str(modules),'--build-cache',str(cache),'--work',str(build),'--test'],ROOT,base,work/'build.log')
  except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
   for name in ('focused-proof.log','check-enum-proof.log'):
    log=build/name
