@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Command } from 'cmdk'
 import { Laptop, Moon, Search, Sun } from 'lucide-react'
@@ -29,6 +29,10 @@ function Palette({ close }: { close: () => void }) {
   const { setMode } = useTheme()
   const staff = useMe().data?.staff === true
   const [query, setQuery] = useState('')
+  // Scrolling the selected result into view can move a different row under
+  // the cursor. Keep the keyboard in control until the pointer really moves.
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const keyboard = useRef(false)
   const words = query.trim().toLowerCase().split(/\s+/)
   const matches = (value: string) =>
     words.every((word) => value.toLowerCase().includes(word))
@@ -66,9 +70,31 @@ function Palette({ close }: { close: () => void }) {
     ] as const
   ).filter((item) => matches('Theme ' + item.title))
   const row =
-    'flex min-h-10 cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-normal outline-none data-[selected=true]:bg-sidebar-accent data-[selected=true]:text-strong [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground'
+    'flex min-h-10 cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-normal outline-none data-[selected=true]:bg-sidebar-accent data-[selected=true]:text-strong data-[selected=true]:[&_svg]:text-primary [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground'
   return (
-    <Command label='Search' shouldFilter={false} loop>
+    <Command
+      label='Search'
+      shouldFilter={false}
+      loop
+      onKeyDownCapture={(e) => {
+        if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key))
+          keyboard.current = true
+      }}
+      onPointerMoveCapture={(e) => {
+        const last = pointer.current
+        if (
+          keyboard.current &&
+          e.pointerType === 'mouse' &&
+          last &&
+          Math.hypot(e.clientX - last.x, e.clientY - last.y) < 5
+        ) {
+          e.stopPropagation()
+          return
+        }
+        keyboard.current = false
+        pointer.current = { x: e.clientX, y: e.clientY }
+      }}
+    >
       <div className='flex h-[min(492px,calc(100dvh-7rem))] flex-col overflow-hidden'>
         <div className='flex h-13 shrink-0 items-center gap-2.5 border-b px-4'>
           <Search

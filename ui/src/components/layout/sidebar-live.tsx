@@ -106,14 +106,16 @@ function RailLive({
         aria-label={open && !expanded ? 'Agent status' : undefined}
         aria-hidden={expanded || !open}
         className={cn(
-          'absolute inset-y-0 start-0 flex w-48 flex-col justify-center gap-1 rounded-lg bg-sidebar ps-10 pe-3 text-xs whitespace-nowrap text-muted-foreground ring-1 ring-sidebar-border motion-safe:transition-[clip-path] motion-safe:duration-200',
-          open && !expanded ? 'shadow-lg' : 'pointer-events-none'
+          'absolute inset-y-0 start-0 flex w-48 flex-col justify-center gap-1 rounded-lg bg-sidebar ps-10 pe-3 text-xs whitespace-nowrap text-muted-foreground motion-safe:transition-[clip-path] motion-safe:duration-200',
+          open && !expanded
+            ? 'inset-ring inset-ring-sidebar-border'
+            : 'pointer-events-none'
         )}
         style={{
           clipPath:
             expanded || open
-              ? 'inset(-1px round .5rem)'
-              : 'inset(-1px 100% -1px -1px round .5rem)',
+              ? 'inset(0 round .5rem)'
+              : 'inset(0 100% 0 0 round .5rem)',
         }}
       >
         <span className='flex h-4 items-center font-medium text-strong'>
