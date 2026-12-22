@@ -3086,6 +3086,63 @@ print(actions.pop())
 PY
 }
 
+# State is a candidate only. Check against fresh Staff metadata separately.
+clawrouter_public_candidate() {
+  {
+    tofu output -json saml_entity_id || exit 1
+    tofu output -json saml_sso_url || exit 1
+    tofu output -json saml_signing_certificates || exit 1
+  } 2>/dev/null | python3 -I /dev/fd/3 3<<'PY'
+import base64
+import hashlib
+import json
+import subprocess
+import sys
+
+
+def check(ok):
+    if not ok:
+        raise ValueError()
+
+
+def unique(pairs):
+    check(len(pairs) == len(dict(pairs)))
+    return dict(pairs)
+
+
+def candidate():
+    decoder = json.JSONDecoder(object_pairs_hook=unique)
+    raw = sys.stdin.read(262145)
+    check(len(raw) <= 262144)
+    issuer, end = decoder.raw_decode(raw.lstrip())
+    rest = raw.lstrip()[end:].lstrip()
+    sso, end = decoder.raw_decode(rest)
+    rows = decoder.decode(rest[end:])
+    check(issuer == "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff")
+    check(sso == issuer + "/protocol/saml")
+    check(isinstance(rows, dict) and 1 <= len(rows) <= 16)
+    public = {}
+    for row in rows.values():
+        check(set(row) == {"certificate", "priority", "status"})
+        check(row["status"] in ("ACTIVE", "PASSIVE"))
+        check(type(row["priority"]) is int and 0 <= row["priority"] <= 2147483647)
+        der = base64.b64decode("".join(row["certificate"].split()), validate=True)
+        cert = subprocess.run(["openssl", "x509", "-inform", "DER", "-outform", "DER"],
+                              input=der, capture_output=True, check=True).stdout
+        check(cert == der)
+        digest = hashlib.sha256(cert).hexdigest()
+        check(digest not in public)
+        public[digest] = dict(row, certificate=base64.b64encode(cert).decode("ascii"))
+    return dict(saml_entity_id=issuer, saml_sso_url=sso, saml_signing_certificates=public)
+
+
+try:
+    print(json.dumps(candidate(), separators=(",", ":")))
+except Exception:
+    sys.exit(1)
+PY
+}
+
 # #1173. Check the saved plan without logging provider values.
 check_clawrouter_console_plan() {
   python3 -I /dev/fd/3 "$@" 3<<'PY'
@@ -3098,12 +3155,41 @@ def require(ok, reason):
         sys.exit("ClawRouter Staff plan refused: " + reason)
 
 
+def verify_empty_refresh(drift, rows, client, scopes, mapper, action):
+    from uuid import UUID
+
+    # Only fixed labels may leave this check. Never print a plan value.
+    require(isinstance(drift, list) and len(drift) == 1, "multiple or invalid drift rows")
+    row = drift[0]
+    address = row["address"]
+    if address != scopes:
+        require(False, {client: "client drift", mapper: "mapper drift"}.get(address, "dependency drift"))
+    require(action == "no-op", "scope drift during creation")
+    require(row["mode"] == "managed" and row["type"] == "keycloak_saml_client_default_scopes"
+            and row["name"] == "clawrouter_console" and type(row["index"]) is int and row["index"] == 0
+            and row["provider_name"] == "registry.opentofu.org/keycloak/keycloak", "scope drift resource")
+    require("previous_address" not in row and "deposed" not in row, "scope drift ownership")
+    change = row["change"]
+    require(change["actions"] == ["update"] and change["after_unknown"] == {}
+            and not any(k in change for k in ("importing", "generated_config", "replace_paths")),
+            "scope drift action")
+    for target in (client, scopes, mapper):
+        require(rows[target].get("after_unknown") == {}, "unknown readback")
+    uid = rows[client]["after"]["id"]
+    require(isinstance(uid, str) and UUID(uid).int and str(UUID(uid)) == uid, "scope drift client")
+    refreshed = dict(realm_id="staff", client_id=uid, id="staff/" + uid, default_scopes=[])
+    require(change["before"] == dict(refreshed, default_scopes=None), "scope drift prior state")
+    require(change["after"] == refreshed == rows[scopes]["after"], "scope drift refreshed state")
+    print("Verified only empty default scopes refreshed from null to [] across three no-ops.", file=sys.stderr)
+
+
 def verify(plan):
     client = "keycloak_saml_client.clawrouter_console[0]"
     scopes = "keycloak_saml_client_default_scopes.clawrouter_console[0]"
     mapper = "keycloak_saml_user_property_protocol_mapper.clawrouter_staff[0]"
     require(sys.argv[1:] == ["-target=" + a for a in (client, scopes, mapper)], "target list")
-    require(not any(plan.get(k) for k in ("errored", "deferred_changes", "resource_drift")), "plan errors, deferred changes or drift")
+    require(not plan.get("errored"), "plan error")
+    require(not plan.get("deferred_changes"), "deferred changes")
     require(all(out["actions"] == ["no-op"] for out in plan.get("output_changes", {}).values()), "output changes")
     rows = {}
     actions = set()
@@ -3161,6 +3247,9 @@ def verify(plan):
     attr = rows[mapper]["after"]
     require(attr["user_property"] == "username" and attr["saml_attribute_name"] == "staff_username", "username mapping")
     require(attr["saml_attribute_name_format"] == "Basic", "attribute format")
+    drift = plan.get("resource_drift", [])
+    if drift != []:
+        verify_empty_refresh(drift, rows, client, scopes, mapper, action)
     return action
 
 
@@ -3398,7 +3487,15 @@ PY
   elif [ "$check" = check_clawrouter_console_plan ]; then
     verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "ClawRouter Staff plan refused"
     case "$verified" in
-      no-op) echo "ClawRouter Staff client, scopes and mapper verified. No apply required."; return ;;
+      no-op)
+        echo "ClawRouter Staff client, scopes and mapper verified. No apply required."
+        if verified="$(clawrouter_public_candidate)"; then
+          echo "Public Staff state candidate only. Verify independently against current Staff metadata."
+          printf '%s\n' "$verified"
+        else
+          echo "Public Staff metadata unavailable. Hold provider setup." >&2
+        fi
+        return 0 ;;
       create) echo "Verified only the ClawRouter Staff client, scopes and mapper." ;;
       *) die "unknown ClawRouter Staff plan" ;;
     esac
