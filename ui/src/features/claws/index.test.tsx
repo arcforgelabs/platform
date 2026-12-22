@@ -206,7 +206,11 @@ describe('Agents page', () => {
       ],
     })
     await expect
-      .element(s.getByRole('button', { name: 'Offline. Version 2026.12.3' }))
+      .element(
+        s.getByRole('button', {
+          name: /Open notification for .*Gateway offline/,
+        })
+      )
       .toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Loading backup status' }))
@@ -308,7 +312,31 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
-  it('expands Open only near its artwork button in Cards and List', async () => {
+  it('keeps the picture beside the name in narrow lists', async () => {
+    const { innerWidth, innerHeight } = window
+    const s = await renderRoute('/agents', { claws })
+    await s.getByRole('tab', { name: 'List' }).click()
+    try {
+      for (const width of [602, 375, 320]) {
+        await page.viewport(width, 900)
+        const open = s
+          .getByRole('link', { name: 'Open Acme assistant' })
+          .element()
+        const row = open.closest('li')!
+        const picture = row
+          .querySelector('.agent-artwork')!
+          .getBoundingClientRect()
+        const name = row.querySelector('h3')!.getBoundingClientRect()
+        expect(picture.right).toBeLessThan(name.left)
+        expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth)
+        if (width === 602)
+          expect(row.getBoundingClientRect().height).toBeLessThan(135)
+      }
+    } finally {
+      await page.viewport(innerWidth, innerHeight)
+    }
+  })
+  it('expands Open near its icon in both layouts and keeps it under the name in List', async () => {
     const agents: Claw[] = [
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
@@ -320,6 +348,16 @@ describe('Agents page', () => {
       for (const agent of agents) {
         const open = s.getByRole('link', { name: `Open ${agent.label}` })
         const label = open.getByText('Open', { exact: true })
+        if (view === 'List') {
+          const name = s
+            .getByRole('heading', { name: agent.label })
+            .element()
+            .getBoundingClientRect()
+          const button = open.element().getBoundingClientRect()
+          expect(button.top).toBeGreaterThan(name.bottom)
+          expect(button.left).toBeCloseTo(name.left, 0)
+          expect(open.element().closest('.agent-artwork')).toBeNull()
+        }
         const other = agents.find((candidate) => candidate !== agent)!
         const otherLabel = s
           .getByRole('link', { name: `Open ${other.label}` })
@@ -343,8 +381,10 @@ describe('Agents page', () => {
           })
         )
         await expect.element(label).toHaveStyle({ opacity: '1' })
-        const artwork = open.element().closest('.agent-artwork')!
-        const controls = artwork.querySelectorAll('.artwork-control')
+        const artwork = card.querySelector('.agent-artwork')!
+        const controls = card.querySelectorAll(
+          '.agent-artwork .artwork-control, .row-open'
+        )
         expect(controls).toHaveLength(view === 'Cards' ? 2 : 1)
         for (const control of controls) {
           expect(getComputedStyle(control).backgroundColor).toBe(
@@ -379,13 +419,16 @@ describe('Agents page', () => {
       },
       backups: [],
     })
+    await s
+      .getByRole('button', {
+        name: 'Open notification for Acme assistant: Connection lost',
+      })
+      .click()
+    const notice = s.getByRole('dialog', { name: 'Connection lost' })
     await expect
-      .element(s.getByText('Connection lost · Settings read-only'))
-      .not.toBeInTheDocument()
-    await s.getByRole('button', { name: /^Connection lost\. Settings/ }).hover()
-    await expect
-      .element(s.getByRole('tooltip'))
-      .toHaveTextContent('Settings are read-only until the agent reconnects.')
+      .element(notice.getByText(/Settings are read-only/))
+      .toBeVisible()
+    await userEvent.keyboard('{Escape}')
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
     await expect
       .element(s.getByRole('menuitem', { name: 'Rename' }))
@@ -416,6 +459,12 @@ describe('Agents page', () => {
     await inbox.click()
     await expect
       .element(s.getByText('Connection lost', { exact: true }))
+      .toBeVisible()
+    await s
+      .getByRole('menuitem', { name: /Acme assistant.*Connection lost/ })
+      .click()
+    await expect
+      .element(notice.getByText(/Settings are read-only/))
       .toBeVisible()
   })
   it('reveals Open when the link receives keyboard focus', async () => {
@@ -669,7 +718,7 @@ describe('Agents page', () => {
       .toHaveAttribute('href', '/create-agent')
     await s.getByRole('link', { name: 'Create agent' }).click()
     await expect
-      .element(page.getByRole('dialog', { name: 'New agent' }))
+      .element(s.getByRole('heading', { name: 'Create an agent' }))
       .toBeVisible()
   })
 

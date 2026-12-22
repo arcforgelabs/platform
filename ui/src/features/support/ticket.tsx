@@ -141,14 +141,12 @@ export function TicketBody({
       }
     >
       <Header
-        className={
-          onClose ? 'relative space-y-1 border-b py-4 pe-16' : 'space-y-2 p-4'
-        }
+        className={onClose ? 'relative space-y-1 py-3 pe-16' : 'space-y-2 p-4'}
       >
         <Title
           className={cn(
             'font-semibold wrap-anywhere',
-            onClose && 'text-xl text-strong'
+            onClose && 'text-sm text-strong min-[901px]:sr-only'
           )}
         >
           {ticket?.title ?? 'Support request'}
@@ -166,7 +164,7 @@ export function TicketBody({
         )}
         {onClose && (
           <Button
-            className='absolute end-0 top-4'
+            className='absolute end-0 top-2'
             variant='ghost'
             size='sm'
             onClick={onClose}

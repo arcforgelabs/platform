@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { useNavigate } from '@tanstack/react-router'
 import { Upload, X } from 'lucide-react'
 import { illustrations } from '@/lib/agent-palette'
+import { consolePreview } from '@/lib/console-preview'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import './new-agent.css'
 
@@ -135,15 +136,17 @@ export function NewAgent({
           }}
         >
           <header>
-            <Dialog.Title>New agent</Dialog.Title>
-            <button
-              type='button'
-              className='template-link'
-              disabled={busy}
-              onClick={() => onBrowse(draft)}
-            >
-              <OpenClawMark outline /> Browse templates
-            </button>
+            <Dialog.Title className='me-auto'>New agent</Dialog.Title>
+            {consolePreview && (
+              <button
+                type='button'
+                className='template-link'
+                disabled={busy}
+                onClick={() => onBrowse(draft)}
+              >
+                <OpenClawMark outline /> Browse templates
+              </button>
+            )}
             <Dialog.Close aria-label='Close'>
               <X />
             </Dialog.Close>

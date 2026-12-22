@@ -47,7 +47,7 @@ if [[ ! -d "$app" ]]; then
   (
     cd "$tmp/ui"
     node "$pnpm" install --frozen-lockfile --ignore-scripts --prefer-offline --reporter=append-only --loglevel=warn
-    node "$pnpm" exec vite build --logLevel warn
+    node "$pnpm" exec vite build --mode console-preview --logLevel warn
   )
   mv "$tmp/ui" "$app"
 fi

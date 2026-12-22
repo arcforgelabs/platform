@@ -1,6 +1,8 @@
-import { Link } from '@tanstack/react-router'
+import { useState } from 'react'
 import { Inbox } from 'lucide-react'
+import { agentNotice } from '@/lib/agent-status'
 import { useClaws } from '@/lib/api'
+import { Dialog } from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,25 +15,19 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { AgentNoticeContent } from '@/components/agent-notice'
 
 export function NotificationsButton() {
   const { data, isPending, isError, refetch, isFetching } = useClaws()
-  const { isMobile, setOpenMobile } = useSidebar()
+  const { isMobile } = useSidebar()
+  const [selected, setSelected] = useState<string | null>(null)
   const issues = isError
     ? []
     : (data ?? []).flatMap((c) => {
-        const reason =
-          c.status === 'offline'
-            ? 'Gateway offline'
-            : c.connection === 'stale'
-              ? 'Connection lost'
-              : c.connection === 'unknown'
-                ? 'Awaiting report'
-                : c.nameUpdate?.state === 'failed'
-                  ? 'Rename failed'
-                  : null
+        const reason = agentNotice(c)
         return reason ? [{ agent: c, reason }] : []
       })
+  const current = issues.find(({ agent }) => agent.name === selected)
   const title = isError
     ? 'Status unavailable'
     : isPending
@@ -83,26 +79,32 @@ export function NotificationsButton() {
             </p>
           ) : (
             issues.map(({ agent, reason }) => (
-              <DropdownMenuItem key={agent.name} asChild>
-                <Link
-                  to='/agents'
-                  onClick={() => setOpenMobile(false)}
-                  className='flex gap-3 py-2'
-                >
-                  <i
-                    aria-hidden
-                    className='size-2 shrink-0 rounded-full bg-amber-500'
-                  />
-                  <div className='min-w-0'>
-                    <p className='truncate font-medium'>{agent.label}</p>
-                    <p className='text-xs text-muted-foreground'>{reason}</p>
-                  </div>
-                </Link>
+              <DropdownMenuItem
+                key={agent.name}
+                onSelect={() => setSelected(agent.name)}
+                className='flex gap-3 py-2'
+              >
+                <i
+                  aria-hidden
+                  className='size-2 shrink-0 rounded-full bg-amber-500'
+                />
+                <div className='min-w-0'>
+                  <p className='truncate font-medium'>{agent.label}</p>
+                  <p className='text-xs text-muted-foreground'>{reason}</p>
+                </div>
               </DropdownMenuItem>
             ))
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      <Dialog
+        open={Boolean(current)}
+        onOpenChange={(open) => {
+          if (!open) setSelected(null)
+        }}
+      >
+        {current && <AgentNoticeContent agent={current.agent} />}
+      </Dialog>
     </SidebarMenuItem>
   )
 }

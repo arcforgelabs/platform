@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { LogOut, PanelLeft, Plug, LayoutTemplate } from 'lucide-react'
 import { useMe } from '@/lib/api'
+import { consolePreview } from '@/lib/console-preview'
 import { usePhoneHeader } from '@/hooks/use-mobile'
 import { useSidebar } from '@/components/ui/sidebar'
 import { Requests } from '@/features/support'
@@ -248,15 +249,17 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
             Overview
           </Link>
 
-          <Link
-            to='/customize'
-            search={{ section: 'templates' }}
-            onClick={select}
-            className='flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted aria-current:bg-muted'
-          >
-            <LayoutTemplate size={16} />
-            Templates
-          </Link>
+          {consolePreview && (
+            <Link
+              to='/customize'
+              search={{ section: 'templates' }}
+              onClick={select}
+              className='flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted aria-current:bg-muted'
+            >
+              <LayoutTemplate size={16} />
+              Templates
+            </Link>
+          )}
         </>
       )}
       {support && active && (

@@ -19,7 +19,11 @@ export function NewRequest({ account }: { account?: string }) {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button>
+        <Button
+          variant='ghost'
+          size='sm'
+          className='text-muted-foreground hover:text-foreground'
+        >
           <SquarePen /> New request
         </Button>
       </SheetTrigger>

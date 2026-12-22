@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts'
 import { ApiError, getJson, useMe } from '@/lib/api'
+import { consolePreview } from '@/lib/console-preview'
 import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -134,7 +135,7 @@ export function RecordedSpend() {
   )
   return (
     <div className='grid min-w-0 grid-cols-1 gap-6'>
-      <Credits key={id} account={id} />
+      {consolePreview && <Credits key={id} account={id} />}
       <Card className='gap-5 rounded-2xl p-5'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
           <div>

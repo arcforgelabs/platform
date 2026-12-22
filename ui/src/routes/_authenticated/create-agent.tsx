@@ -2,6 +2,7 @@ import { useState, useContext } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Laptop, Cloud } from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
+import { consolePreview } from '@/lib/console-preview'
 import { Button } from '@/components/ui/button'
 import { Header } from '@/components/layout/header'
 import { useOrganisation } from '@/components/layout/use-organisation'
@@ -54,7 +55,8 @@ function Setup({ account, name }: { account?: string; name?: string }) {
   const [resume, setResume] = useState(returned?.identity)
   const [review, openReview] = useState(false)
   const fresh = account && !readPurchaseSelection(account)?.sku
-  if (fresh && !review)
+  const showFunding = fresh && consolePreview
+  if (showFunding && !review)
     return (
       <>
         <AgentsPage />
@@ -103,10 +105,10 @@ function Setup({ account, name }: { account?: string; name?: string }) {
           <h1 className='console-page-title text-2xl font-semibold tracking-tight'>
             Create an agent
           </h1>
-          {!fresh && mode === 'cloud' && local}
+          {!showFunding && mode === 'cloud' && local}
         </div>
         <div hidden={mode !== 'cloud'}>
-          {account && !readPurchaseSelection(account)?.sku ? (
+          {account && showFunding ? (
             <CloudAgent
               local={local}
               key={account}

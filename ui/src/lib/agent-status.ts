@@ -21,3 +21,11 @@ export const lineColor: Record<LineState, string> = {
   down: 'bg-destructive',
   off: 'bg-muted-foreground/40',
 }
+
+export function agentNotice(agent: Claw) {
+  if (agent.status === 'offline') return 'Gateway offline'
+  if (agent.connection === 'stale') return 'Connection lost'
+  if (agent.connection === 'unknown') return 'Awaiting report'
+  if (agent.nameUpdate?.state === 'failed') return 'Rename failed'
+  return null
+}

@@ -2,6 +2,7 @@ import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
+vi.mock('@/lib/console-preview', () => ({ consolePreview: true }))
 const me = {
   email: 'jordan@acme.example',
   name: 'jordan',
@@ -16,6 +17,68 @@ afterEach(() => {
 })
 
 describe('Create an agent', () => {
+  it('keeps the draft through template browsing and funding review, and clears it on account switch', async () => {
+    const entry = {
+      id: '@openclaw/web-evidence-researcher',
+      name: 'Web evidence researcher',
+      version: '0.1.5',
+      categories: ['research'],
+      publisher: 'OpenClaw',
+      summary: 'Check sources',
+    }
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.includes('clawhub-templates')
+        ? Response.json(
+            url.includes('?')
+              ? { template: { ...entry, usable: true } }
+              : { templates: [entry] }
+          )
+        : Response.json({}, { status: 404 })
+    )
+    const s = await renderRoute('/create-agent', {
+      claws: [],
+      me: {
+        ...me,
+        accounts: [
+          ...me.accounts,
+          { id: 'c235hc', name: 'Studio', role: 'owner' },
+        ],
+      },
+    })
+    const modal = page.getByRole('dialog')
+    const button = (name: string) =>
+      modal.getByRole('button', { name, exact: true })
+    await modal.getByLabelText('Display name').fill('Nova')
+    await button('blue').click()
+    await expect.element(button('blue')).toHaveAttribute('aria-pressed', 'true')
+    await button('Browse templates').click()
+    await s
+      .getByRole('searchbox', { name: 'Search templates' })
+      .fill('research')
+    await s.getByText('Web evidence researcher').click()
+    await expect
+      .element(s.getByRole('button', { name: 'Use template' }))
+      .toBeEnabled()
+    await s.getByRole('button', { name: 'Use template' }).click()
+    await button('Create').click()
+    await expect.element(s.getByRole('heading', { name: 'Nova' })).toBeVisible()
+    await s.getByRole('button', { name: 'Edit identity' }).click()
+    await expect
+      .element(modal.getByLabelText('Display name'))
+      .toHaveValue('Nova')
+    await button('Cancel').click()
+    await expect.element(s.getByRole('heading', { name: 'Nova' })).toBeVisible()
+    expect(
+      page.getByRole('combobox', { name: 'Account' }).elements()
+    ).toHaveLength(0)
+    await s.getByRole('button', { name: 'Open navigation' }).click()
+    await s.getByRole('button', { name: 'Acme', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Studio' }).click()
+    await expect.element(modal.getByLabelText('Display name')).toHaveValue('')
+    await button('Cancel').click()
+    await expect.poll(() => s.router.state.location.pathname).toBe('/agents')
+  })
+
   it.each([true, false])(
     'recovers a named checkout after a lost response with the plan on sale = %s',
     async (onSale) => {

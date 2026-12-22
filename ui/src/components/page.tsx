@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
 import { HeaderActionsSlot } from '@/components/layout/header-actions'
 import { Main } from '@/components/layout/main'
+import { useSectionHeading } from '@/components/layout/section-panel'
 
 type PageProps = {
   title: string
@@ -31,6 +32,7 @@ export function Page({
   phoneAction,
   children,
 }: PageProps) {
+  const heading = useSectionHeading(title)
   const phone = usePhoneHeader()
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   return (
@@ -49,6 +51,13 @@ export function Page({
             <div
               className={cn(
                 'mb-4 flex flex-wrap justify-between gap-4',
+                heading === 'sr-only' &&
+                  !actions &&
+                  !toolbar &&
+                  !titleContext &&
+                  !description &&
+                  !demo &&
+                  'sr-only',
                 phone && phoneAction && 'sr-only',
                 toolbar ? 'items-center' : 'items-end'
               )}
@@ -58,7 +67,8 @@ export function Page({
                   {/* Phones show the title in the header; it stays for screen readers. */}
                   <h1
                     className={cn(
-                      'text-xl font-normal tracking-tight text-strong',
+                      heading ??
+                        'text-xl font-normal tracking-tight text-strong',
                       phone && 'sr-only'
                     )}
                   >

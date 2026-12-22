@@ -1,5 +1,6 @@
 import { useContext } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
+import { consolePreview } from '@/lib/console-preview'
 import { Page } from '@/components/page'
 import { TemplateBrowser } from '../customize/template-browser'
 import { GatewayContext } from './context'
@@ -8,7 +9,12 @@ import { Customize } from './pilot'
 export function CustomizeWorkspace() {
   const { section } = useSearch({ from: '/_authenticated/customize' })
   const data = useContext(GatewayContext)
-  if (section === 'templates' && !data?.denied && !data?.unavailable)
+  if (
+    consolePreview &&
+    section === 'templates' &&
+    !data?.denied &&
+    !data?.unavailable
+  )
     return <TemplateBrowser />
   return (
     <Page title='Customize'>
@@ -28,7 +34,7 @@ export function CustomizeWorkspace() {
         ) : (
           <p>No agents available to customize.</p>
         )
-      ) : (
+      ) : consolePreview ? (
         <Link
           to='/customize'
           search={{ section: 'templates' }}
@@ -39,6 +45,8 @@ export function CustomizeWorkspace() {
             Browse OpenClaw agent templates.
           </p>
         </Link>
+      ) : (
+        <p>Agent customization is unavailable for this account.</p>
       )}
     </Page>
   )

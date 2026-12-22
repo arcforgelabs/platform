@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/table'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
+import { useSectionHeading } from '@/components/layout/section-panel'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { QueryView } from '@/components/page'
 import { ClaimRequest } from './claim-request'
@@ -168,6 +169,13 @@ function SupportWorkspace({ account }: { account?: string }) {
   const phone = usePhoneHeader()
   const { isMobile } = useSidebar()
   const selected = useOrganisation().active
+  const thread = useTicket(account && ticket ? { account, id: ticket } : null)
+  const current = thread.isError ? undefined : thread.data?.ticket
+  const subject =
+    current && current.account === account && current.id === ticket
+      ? current.title
+      : undefined
+  const heading = useSectionHeading('Support')
   const newRequest = (
     <NewRequest key={selected?.id} account={account ?? selected?.id} />
   )
@@ -179,14 +187,22 @@ function SupportWorkspace({ account }: { account?: string }) {
         className={
           phone
             ? 'relative shrink-0'
-            : 'flex shrink-0 items-center justify-between border-b px-5 py-3'
+            : 'flex min-h-11 shrink-0 items-center justify-between gap-2 ps-4 pe-2'
         }
       >
         <Header title='Support'>{newRequest}</Header>
         {!phone && (
-          <h1 className='text-xl font-medium tracking-tight'>Support</h1>
+          <h1
+            className={
+              subject
+                ? 'truncate text-sm font-medium'
+                : (heading ?? 'text-sm font-medium')
+            }
+          >
+            {subject || 'Support'}
+          </h1>
         )}
-        <div className='flex items-center gap-3'>
+        <div className='ms-auto flex shrink-0 items-center gap-1'>
           {!phone && newRequest}
           {!isMobile && (
             <button
@@ -194,7 +210,7 @@ function SupportWorkspace({ account }: { account?: string }) {
               aria-label='Request details'
               aria-expanded={details}
               onClick={() => setDetails(!details)}
-              className='rounded-md p-2 text-muted-foreground hover:bg-muted'
+              className='hidden rounded-md p-2 text-muted-foreground hover:bg-muted @min-[600px]/content:block'
             >
               <PanelRight size={18} />
             </button>
@@ -226,7 +242,7 @@ function SupportWorkspace({ account }: { account?: string }) {
             )}
           </div>
           {!isMobile && details && selected && (
-            <Details account={selected.id} id={ticket} />
+            <Details account={selected.id} id={ticket} thread={thread} />
           )}
         </div>
       </Main>
@@ -234,15 +250,22 @@ function SupportWorkspace({ account }: { account?: string }) {
   )
 }
 
-function Details({ account, id }: { account: string; id?: string }) {
-  const thread = useTicket(id ? { account, id } : null)
+function Details({
+  account,
+  id,
+  thread,
+}: {
+  account: string
+  id?: string
+  thread: ReturnType<typeof useTicket>
+}) {
   const ticket = thread.isError ? undefined : thread.data?.ticket
   return (
     <aside
       aria-label='Request details'
-      className='w-60 shrink-0 overflow-auto border-s p-5 text-sm'
+      className='hidden w-60 shrink-0 overflow-auto border-s px-4 py-3 text-sm @min-[600px]/content:block'
     >
-      <h2 className='font-semibold'>Request details</h2>
+      <h2 className='font-medium'>Request details</h2>
       {ticket && ticket.account === account && ticket.id === id ? (
         <dl className='mt-5 space-y-4 wrap-anywhere'>
           {[
