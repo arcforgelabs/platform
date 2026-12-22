@@ -129,7 +129,7 @@ export function MetadataIcon({
         size='icon'
         aria-label={detail ? `${label}. ${detail}` : label}
         className={cn(
-          'size-8 cursor-help text-muted-foreground any-pointer-coarse:size-11',
+          'size-8 cursor-default text-muted-foreground any-pointer-coarse:size-11',
           className
         )}
       >

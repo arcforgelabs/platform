@@ -13,7 +13,6 @@ import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { OrganisationPicker } from '../team/organisation'
 import { OrganisationStatement } from './statement'
 
 type Day = {
@@ -39,13 +38,9 @@ type Spend = {
 }
 export function RecordedSpend() {
   const me = useMe()
-  const [selection, select] = useState<string>()
   const [range, setRange] = useState('30')
-  const allowed = me.data?.accounts?.filter((a) => a.role === 'owner') ?? []
-  const id =
-    selection === undefined
-      ? allowed[0]?.id
-      : allowed.find((a) => a.id === selection)?.id
+  const current = me.data?.accounts?.[0]
+  const id = !me.isError && current?.role === 'owner' ? current.id : undefined
   const q = useInfiniteQuery({
     queryKey: ['spend', id, range],
     enabled: Boolean(id),
@@ -139,11 +134,12 @@ export function RecordedSpend() {
     <div className='grid min-w-0 gap-6'>
       <Card className='gap-5 rounded-2xl p-5'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
-          <OrganisationPicker
-            accounts={allowed}
-            active={allowed.find((a) => a.id === id)}
-            onChange={select}
-          />
+          <div>
+            <h2 className='text-base font-medium'>Usage overview</h2>
+            <p className='text-xs text-muted-foreground'>
+              Prepaid usage · AUD excluding GST · UTC
+            </p>
+          </div>
           <Tabs
             className='w-full sm:w-auto'
             value={range}
@@ -160,12 +156,6 @@ export function RecordedSpend() {
               ))}
             </TabsList>
           </Tabs>
-        </div>
-        <div>
-          <h2 className='text-base font-medium'>Usage overview</h2>
-          <p className='text-xs text-muted-foreground'>
-            Prepaid usage · AUD excluding GST · UTC
-          </p>
         </div>
         {q.isPending ? (
           <p role='status'>Loading spend…</p>

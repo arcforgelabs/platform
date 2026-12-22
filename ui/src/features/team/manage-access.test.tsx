@@ -102,7 +102,7 @@ describe('Computer access', () => {
     const dialog = s.getByRole('dialog')
     await expect.element(dialog.getByRole('combobox')).toHaveValue('operate')
     await expect
-      .element(dialog.getByRole('button', { name: 'Remove' }))
+      .element(dialog.getByRole('button', { name: 'Remove from organisation' }))
       .not.toBeInTheDocument()
     await expect
       .element(s.getByRole('button', { name: 'Add member' }))
@@ -177,7 +177,7 @@ describe('Computer access', () => {
       s.getByRole('button', { name: 'Manage access for Lee' })
     )
     await userEvent.click(
-      s.getByRole('button', { name: 'Remove', exact: true })
+      s.getByRole('button', { name: 'Remove from organisation', exact: true })
     )
     expect(seen.some((x) => x.startsWith('DELETE'))).toBe(false)
     await userEvent.click(s.getByRole('button', { name: 'Confirm removal' }))

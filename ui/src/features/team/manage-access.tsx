@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { UserRoundMinus } from 'lucide-react'
 import { toast } from 'sonner'
 import { getJson, sendJson } from '@/lib/api'
 import type { Team, TeamMember } from '@/lib/console-api'
@@ -175,9 +176,7 @@ export function ManageAccess({
               </legend>
               <div className='grid grid-cols-2 gap-2'>
                 {(['member', 'admin'] as const).map((role) => {
-                  const active =
-                    (change?.kind === 'role' ? change.role : member.role) ===
-                    role
+                  const active = roleChoice === role
                   return (
                     <button
                       type='button'
@@ -225,10 +224,9 @@ export function ManageAccess({
                   Only owners can change organisation roles.
                 </p>
               )}
-              {change?.kind === 'role' && (
-                <p role='status' className='mt-2 text-sm'>
-                  Save the {roleChoice === 'admin' ? 'Admin' : 'Member'} role
-                  before editing computer access.
+              {account.versionedGrants && account.role === 'owner' && (
+                <p className='mt-2 text-xs text-muted-foreground'>
+                  Save role changes before editing computer access.
                 </p>
               )}
             </fieldset>
@@ -247,10 +245,25 @@ export function ManageAccess({
             ) : (
               <fieldset disabled={save.isPending || change?.kind === 'role'}>
                 <legend className='text-sm font-medium'>Computer access</legend>
-                <p className='my-2 text-sm text-muted-foreground'>
-                  {account.staffRoster
-                    ? 'Staff need an explicit assignment.'
-                    : 'Each computer inherits the organisation role unless you choose an override.'}
+                <p className='my-2 grid text-sm' role='status'>
+                  <span
+                    className={
+                      'col-start-1 row-start-1 text-muted-foreground' +
+                      (change?.kind === 'role' ? ' invisible' : '')
+                    }
+                  >
+                    {account.staffRoster
+                      ? 'Staff need an explicit assignment.'
+                      : 'Computers inherit the organisation role unless you override it.'}
+                  </span>
+                  <span
+                    className={
+                      'col-start-1 row-start-1' +
+                      (change?.kind === 'role' ? '' : ' invisible')
+                    }
+                  >
+                    Save the role change before editing computer access.
+                  </span>
                 </p>
                 {boxes.isFetching ? (
                   <p role='status'>Loading computers…</p>
@@ -349,14 +362,15 @@ export function ManageAccess({
           </p>
         )}
         <DialogFooter className='flex-row flex-wrap items-center justify-end border-t pt-4'>
-          {!account.staffRoster && !account.versionedGrants && !change && (
+          {!account.staffRoster && !account.versionedGrants && !removing && (
             <Button
-              disabled={save.isPending}
-              variant='ghost'
-              className='me-auto px-2 text-destructive'
+              disabled={save.isPending || !!change}
+              variant='outline'
+              className='me-auto w-full border-rose-600/35 text-rose-700 hover:bg-rose-50 hover:text-rose-800 focus-visible:ring-rose-500/40 sm:w-auto dark:border-rose-400/35 dark:bg-transparent dark:text-rose-300 dark:hover:bg-rose-400/10 dark:hover:text-rose-200'
               onClick={() => setChange({ kind: 'remove' })}
             >
-              Remove
+              <UserRoundMinus aria-hidden />
+              Remove from organisation
             </Button>
           )}
           <Button

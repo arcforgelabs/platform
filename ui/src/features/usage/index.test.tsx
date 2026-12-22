@@ -32,6 +32,29 @@ describe('Usage page before usage is connected', () => {
       .toBeVisible()
     expect(s.getByRole('meter').elements()).toHaveLength(0)
   })
+  it('never substitutes another owned organisation for the sidebar account', async () => {
+    const requests: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      requests.push(url)
+      return Response.json({}, { status: 404 })
+    })
+    const s = await renderRoute('/usage', {
+      claws: [],
+      me: {
+        email: 'member@example.test',
+        accounts: [
+          { id: 'c7k2mq', role: 'member', name: 'Acme' },
+          { id: 'c9zzzz', role: 'owner', name: 'Other Co' },
+        ],
+      },
+    })
+    await expect
+      .element(s.getByText('Organisation spend is available to owners.'))
+      .toBeVisible()
+    expect(requests.some((url) => url.includes('/accounts/c9zzzz/'))).toBe(
+      false
+    )
+  })
   it('reads recorded days for the selected period and account', async () => {
     const paths: string[] = []
     vi.stubGlobal('fetch', async (url: string) => {
@@ -48,12 +71,18 @@ describe('Usage page before usage is connected', () => {
       claws: [],
       me: {
         email: 'owner@example.test',
-        accounts: [{ id: 'c7k2mq', role: 'owner', name: 'Acme' }],
+        accounts: [
+          { id: 'c7k2mq', role: 'owner', name: 'Acme' },
+          { id: 'c9zzzz', role: 'owner', name: 'Other Co' },
+        ],
       },
     })
     await expect
       .element(s.getByText(/in recorded charges/))
       .toHaveTextContent('$10.50')
+    expect(
+      s.getByRole('combobox', { name: 'Organisation' }).elements()
+    ).toHaveLength(0)
     await s.getByRole('tab', { name: 'Last 7 days' }).click()
     await expect
       .poll(() => paths)
