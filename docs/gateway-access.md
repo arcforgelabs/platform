@@ -1201,6 +1201,29 @@ If a README or script tells you to run a root-only form or to send a sudo
 password, it is stale. Do not run it; follow the routes above and fix the
 README in your pull request.
 
+## OpenAI service account custody (#2380)
+
+Use the reviewed full gateway role to install the register and tools. Verify
+the active checkout, register, shelf and journal. The slot alone enables no
+provisioning, model calls or credit deductions.
+
+Confirm the organisation, immutable project ID and required permissions with
+the owner. An organisation admin key can have wider access than a project key.
+Review its effective grants before creation. If the intended permissions
+cannot be isolated, stop for owner review. Keep inference, reporting and
+provisioning credentials separate. No admin key belongs in a tenant grant,
+the shared boxes file, Console, a customer machine or a worker environment.
+
+Use the installed `platform_mint_scripts` operator route with private input to
+`place-key billing/openai-provisioner`. This slot is intentionally outside
+`platform-order-setup`. Require the existing OpenBao
+stack-write Staff approval before input. Confirm the fixed destination and
+root-only file mode without printing the value. Record the actual scope and
+dates in the register. Use --replace only for an approved rotation. If
+placement or verification fails, revoke the new key at OpenAI, verify
+revocation and keep provisioning disabled. Do not overwrite a working key
+unless its previous version is recoverable through approved custody.
+
 ## Internal activation inputs
 
 Use the existing `place-key` owner for non-secret deployment inputs.
