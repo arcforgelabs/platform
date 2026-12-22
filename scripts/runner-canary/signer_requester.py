@@ -14,7 +14,7 @@ from staff_approval import NATIVE
 from supervised_install import canonical, digest
 
 
-def execute(node, pin, installed, dispatch, get, receipt, authenticate, reserve, record, retired,
+def execute(node, pin, installed, dispatch, get, receipt, authenticate, reserve, record, channel,
             *, inputs, authorize, retain):
     """The independent Staff client handles its own login. It gets only terms and accessor."""
     require(type(node) is int and node in NODES)
@@ -113,4 +113,4 @@ def execute(node, pin, installed, dispatch, get, receipt, authenticate, reserve,
         return bound
 
     return cloud_task.execute("requester", node, pin, installed, dispatch, get, receipt, authenticate,
-                              reserve, consume, record, retired)
+                              reserve, consume, record, channel)

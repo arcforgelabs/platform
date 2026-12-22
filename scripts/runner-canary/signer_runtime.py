@@ -64,7 +64,7 @@ def _reader(lane, node, installed, receipt, token):
 
 
 def execute(lane, node, pin, installed, dispatch, get, receipt, authenticate, reserve,
-            record, retired, *, journal=None, ready=None, evidence=None):
+            record, channel, *, journal=None, ready=None, evidence=None):
     """Only the authenticated task may deliver the batch token locally."""
     require(lane in ("cleanup", "inspector"))
     if lane == "cleanup":
@@ -86,4 +86,4 @@ def execute(lane, node, pin, installed, dispatch, get, receipt, authenticate, re
         return digest([context, proof])
 
     return cloud_task.execute(lane, node, pin, installed, dispatch, get, receipt, authenticate,
-                              reserve, consume, record, retired)
+                              reserve, consume, record, channel)

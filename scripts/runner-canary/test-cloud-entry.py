@@ -1,6 +1,7 @@
 """Offline signer entrypoint checks. No API calls or provider credentials."""
 from contextlib import nullcontext
 import os
+from base64 import b64encode
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -20,16 +21,19 @@ class Signer(unittest.TestCase):
         self.installed = dict(qualification="a"*64, proof="b"*64)
         self.service = SimpleNamespace(node=1, installed=self.installed,
             current=Mock(return_value=True), finish=Mock(return_value=True),
-            challenge=self.challenge, get=Mock(), reserve=Mock(), record=Mock(), retired=Mock())
+            get=Mock(), reserve=Mock(), record=Mock())
         self.change = {}
-        self.enterContext(patch.multiple(entry, DISPATCH_KEY=public, NETWORK_PIN="c"*64,
+        self.enterContext(patch.multiple(entry, DISPATCH_KEY=public, CERT_PIN="a"*64, NETWORK_PIN="c"*64,
                                         CONNECT=lambda *args: nullcontext(self.service)))
         self.enterContext(patch.multiple(entry.writer_release, DELEGATION_SHA256=digest(self.installed),
                                         ISSUER_QUALIFICATION="a"*64, REMOVAL_DATABASE_SHA256="d"*64))
         self.enterContext(patch.object(entry.writer_release, "REMOVAL_OBSERVATION_SHA256", "c"*64, create=True))
         self.enterContext(patch.object(entry.time, "time", return_value=101))
         self.enterContext(patch.dict(os.environ))
-        self.enterContext(patch.object(entry.cloud_signer, "_identity", return_value="identity"))
+        self.enterContext(patch.object(entry.cloud_transport.cloud_signer, "_identity", return_value="identity"))
+        self.enterContext(patch.object(entry.cloud_transport.cloud_network, "connected",
+                                       side_effect=lambda *_: nullcontext("device")))
+        self.enterContext(patch.object(entry.cloud_transport, "_post", self.post))
         self.workers = [self.enterContext(patch.object(module, "execute", autospec=True))
                         for module in (entry.signer_requester, entry.signer_publication, entry.signer_runtime)]
         self.setup_job("create")
@@ -51,9 +55,17 @@ class Signer(unittest.TestCase):
         self.execution = os.environ["CLOUD_RUN_EXECUTION"] = "writer-" + lane + "-123"
         self.order = entry._order(self.service, lane, self.execution, "identity")
 
-    def challenge(self, nonce):
-        raw = canonical(dict(self.order, nonce=nonce) | self.change)
-        return raw, self.private.sign(b"writer-2059/cloud-task\0" + raw)
+    def post(self, cert, action, request):
+        if action == "challenge":
+            changed = self.order | {k:v for k,v in self.change.items() if k in self.order}
+            row = dict(request, order=digest(changed))
+            if "nonce" in self.change:
+                row["nonce"] = self.change["nonce"]
+            signature = self.private.sign(b"writer-2059/cloud-bootstrap\0" + canonical(row))
+            return dict(statement=row, signature=b64encode(signature).decode())
+        if action == "pending":
+            self.service.finish(request["order"], request["data"])
+        return dict(request=digest([action, request]), result=True)
 
     def test_fixed_lanes(self):
         for operation in ("create", "remove"):
@@ -99,8 +111,7 @@ class Signer(unittest.TestCase):
 
     def test_wrong_key_and_lost_fence(self):
         with patch.object(entry, "DISPATCH_KEY", bytes(32)):
-            from cryptography.exceptions import InvalidSignature
-            with self.assertRaises(InvalidSignature):
+            with self.assertRaises(RuntimeError):
                 entry._run("inspector")
         self.service.current.return_value = False
         with self.assertRaises(RuntimeError):
