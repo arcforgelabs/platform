@@ -30,7 +30,7 @@ export function Activity() {
   return (
     <Page
       title='Activity'
-      description={
+      titleContext={
         <OrganisationPicker
           accounts={choices}
           active={selected}

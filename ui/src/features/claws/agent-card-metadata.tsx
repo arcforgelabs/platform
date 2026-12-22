@@ -26,24 +26,40 @@ import {
 function CardTooltip({
   children,
   content,
+  summary,
   className,
   onAction,
 }: {
   children: ReactElement
+  summary: string
   content: ReactNode | ((touchPreview: boolean) => ReactNode)
   className?: string
   onAction?: () => void
 }) {
-  const [mode, setMode] = useState<'standard' | 'touch' | null>(null)
+  const [mode, setMode] = useState<'standard' | 'hover' | 'touch' | null>(null)
+  const hovering = useRef(false)
   const press = useRef<{ mode: typeof mode; touch: boolean } | null>(null)
   const open = mode !== null
   return (
     <Tooltip
+      delayDuration={650}
       open={open}
-      onOpenChange={(shown) => setMode(shown ? 'standard' : null)}
+      onOpenChange={(shown) =>
+        setMode(shown ? (hovering.current ? 'hover' : 'standard') : null)
+      }
     >
       <TooltipTrigger
         asChild
+        onPointerMove={(event) => {
+          hovering.current = event.pointerType === 'mouse'
+        }}
+        onPointerLeave={() => {
+          hovering.current = false
+        }}
+        onFocus={() => {
+          hovering.current = false
+          setMode((current) => (current === 'hover' ? 'standard' : current))
+        }}
         onPointerDown={(event) => {
           const touch = event.pointerType === 'touch'
           press.current = { mode, touch }
@@ -66,13 +82,19 @@ function CardTooltip({
             return
           }
           event.preventDefault()
-          setMode(priorMode === null ? 'standard' : null)
+          setMode(
+            priorMode === null || priorMode === 'hover' ? 'standard' : null
+          )
         }}
       >
         {children}
       </TooltipTrigger>
       <TooltipContent className={className}>
-        {typeof content === 'function' ? content(mode === 'touch') : content}
+        {mode === 'hover'
+          ? summary
+          : typeof content === 'function'
+            ? content(mode === 'touch')
+            : content}
       </TooltipContent>
     </Tooltip>
   )
@@ -91,6 +113,7 @@ export function MetadataIcon({
 }) {
   return (
     <CardTooltip
+      summary={label}
       content={
         <>
           {label}
@@ -192,6 +215,7 @@ export function CopyAgentUrl({ url, label }: { url: string; label: string }) {
   return (
     <>
       <CardTooltip
+        summary={message || 'Copy link'}
         onAction={copy}
         className='max-w-[min(24rem,calc(100vw-2rem))] text-start wrap-anywhere'
         content={(touchPreview) => (

@@ -12,12 +12,16 @@ export function OrganisationPicker({
 }) {
   if (!active && !accounts.length) return null
   if (accounts.length === 1 && active)
-    return <span className='block truncate text-sm'>{active.name}</span>
+    return (
+      <span className='max-w-48 truncate text-sm text-muted-foreground md:ms-2 md:border-s md:ps-4'>
+        {active.name}
+      </span>
+    )
   return (
-    <label className='relative inline-flex max-w-full items-center text-sm text-foreground'>
+    <label className='relative inline-flex max-w-48 min-w-0 items-center text-sm text-muted-foreground md:ms-2 md:border-s md:ps-2'>
       <select
         aria-label='Organisation'
-        className='h-9 max-w-full cursor-pointer appearance-none truncate rounded-lg border bg-card ps-3 pe-9 font-medium focus-visible:ring-2 focus-visible:ring-ring'
+        className='h-9 max-w-full cursor-pointer appearance-none truncate rounded-lg bg-transparent ps-2 pe-8 font-medium hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
         value={active?.id ?? ''}
         onChange={(e) => onChange(e.target.value)}
       >

@@ -97,7 +97,7 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
-  it('shows the complete URL and confirms a real clipboard result', async () => {
+  it('keeps link hover brief and confirms a real clipboard result', async () => {
     const url = 'https://acme.example.test/agent?view=chat'
     const write = vi
       .spyOn(navigator.clipboard, 'writeText')
@@ -109,7 +109,9 @@ describe('Agents page', () => {
       .element(s.getByText(url, { exact: true }))
       .not.toBeInTheDocument()
     await copy.hover()
-    await expect.element(s.getByRole('tooltip')).toHaveTextContent(url)
+    expect(s.getByRole('tooltip').elements()).toHaveLength(0)
+    await expect.element(s.getByRole('tooltip')).toHaveTextContent('Copy link')
+    await expect.element(s.getByRole('tooltip')).not.toHaveTextContent(url)
     await copy.click()
     expect(write).toHaveBeenLastCalledWith(url)
     await expect.element(s.getByRole('status')).toHaveTextContent('Link copied')

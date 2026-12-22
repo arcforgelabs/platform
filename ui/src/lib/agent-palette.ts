@@ -46,6 +46,7 @@ export function useIllustration(claw: Claw) {
         : 'crimson'
   return {
     id,
+    saved: !!stored && illustrations.includes(stored),
     shell: shellColors[id as keyof typeof shellColors],
     choose(next: string) {
       if (!illustrations.includes(next)) return false
@@ -57,5 +58,24 @@ export function useIllustration(claw: Claw) {
         return false
       }
     },
+  }
+}
+
+function recentKey(c: Claw) {
+  return JSON.stringify([c.account ?? null, c.name])
+}
+export function rememberAgent(c: Claw) {
+  try {
+    localStorage.setItem('last-opened-agent', recentKey(c))
+  } catch {
+    /* Optional device preference. */
+  }
+}
+export function recentAgent(claws: Claw[]) {
+  try {
+    const key = localStorage.getItem('last-opened-agent')
+    return claws.find((c) => recentKey(c) === key)
+  } catch {
+    return undefined
   }
 }

@@ -13,7 +13,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react'
-import { useIllustration } from '@/lib/agent-palette'
+import { useIllustration, rememberAgent } from '@/lib/agent-palette'
 import { type AgentPicture, useBlobMotion } from '@/lib/agent-picture'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { CHECKS_MAX, type Claw, demo, useMe } from '@/lib/api'
@@ -34,7 +34,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { AgentAvatar } from '@/components/agent-avatar'
 import { AsciiArt } from '@/components/ascii-art'
 import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
@@ -49,6 +48,7 @@ import {
 import { AgentNameInput } from './agent-name'
 import { ArchiveBox } from './archive-box'
 import { DeleteBox } from './delete-box'
+import { LobsterPortrait } from './lobster-portrait'
 import { MascotPicker } from './mascot-picker'
 import { ResizeBox } from './resize-box'
 import { useRename } from './use-agent-rename'
@@ -171,7 +171,7 @@ function CardPicture({
       )}
     >
       {lobster ? (
-        <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
+        <LobsterPortrait palette={illustration.id} small={row} />
       ) : picture === 'pixel' ? (
         <PixelRain
           mascot={mascotOf(claw)}
@@ -271,7 +271,11 @@ export function ClawCard({
         pointer={pointer}
       >
         {/* The more menu at the top right. */}
-        {!row && <div className='absolute inset-0'>{actions}</div>}
+        {!row && (
+          <div className='pointer-events-none absolute inset-0 [&>span]:pointer-events-auto'>
+            {actions}
+          </div>
+        )}
       </CardPicture>
       <StatusStrip claw={claw} row={row} />
       <div
@@ -289,10 +293,11 @@ export function ClawCard({
             {(!claw.archive || claw.archive === 'available') && (
               <a
                 href={claw.url}
+                onClick={() => rememberAgent(claw)}
                 target='_blank'
                 rel='noopener noreferrer'
                 aria-label={`Open ${claw.label}`}
-                className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none group-hover/card:border-primary/60 group-hover/card:bg-primary/15 group-hover/card:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
+                className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
               >
                 <OpenClawMark outline className='size-4 shrink-0' />
                 <span

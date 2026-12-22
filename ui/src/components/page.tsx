@@ -10,6 +10,7 @@ import { Main } from '@/components/layout/main'
 type PageProps = {
   title: string
   fluid?: boolean
+  titleContext?: React.ReactNode
   description?: React.ReactNode
   actions?: React.ReactNode
   children: React.ReactNode
@@ -18,6 +19,7 @@ type PageProps = {
 export function Page({
   title,
   fluid,
+  titleContext,
   description,
   actions,
   children,
@@ -40,6 +42,7 @@ export function Page({
                 <h1 className='text-xl font-normal tracking-tight text-strong max-md:sr-only'>
                   {title}
                 </h1>
+                {titleContext}
                 {demo && <Badge variant='outline'>Demo data</Badge>}
               </div>
               {description && (

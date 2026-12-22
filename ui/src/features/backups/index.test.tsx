@@ -59,7 +59,9 @@ describe('Agent tools', () => {
     await expect.element(s.getByText('2 h ago')).toBeVisible()
     await expect.element(s.getByText('Older backups (2)')).toBeVisible()
     await expect
-      .element(s.getByText('Deleted with the claw if the plan ends.').first())
+      .element(
+        s.getByText('Saved backups are deleted when the plan ends.').first()
+      )
       .toBeVisible()
     expect(document.body.textContent).not.toMatch(/passphrase|secret/i)
   })
@@ -104,7 +106,7 @@ describe('Agent tools', () => {
   it('offers no restore button: support restores in V0', async () => {
     const s = await renderRoute('/agents?backup=acme', { backups })
     await expect
-      .element(s.getByText(/To restore a backup, contact Arc Forge support/))
+      .element(s.getByText(/To restore a backup, send its date and time/))
       .toBeVisible()
     expect(document.querySelector('[aria-label^="Restore "]')).toBeNull()
   })

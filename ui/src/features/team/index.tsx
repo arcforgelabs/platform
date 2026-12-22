@@ -37,7 +37,7 @@ export function Team() {
   return (
     <Page
       title='Members'
-      description={
+      titleContext={
         team?.account && (
           <OrganisationPicker
             active={team.account}

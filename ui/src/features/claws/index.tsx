@@ -88,7 +88,7 @@ export function Claws() {
 
   if (backup || tool === 'import')
     return (
-      <Page title='Agents'>
+      <Page title={backup ? 'Backups' : 'Agents'}>
         {backup ? <AgentBackups agent={backup} /> : <AgentImport />}
       </Page>
     )

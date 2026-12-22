@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
+  ArrowLeft,
+  CalendarClock,
+  History,
   Copy,
   Download,
   EllipsisVertical,
@@ -35,13 +38,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
@@ -68,8 +69,15 @@ function BackToAgents() {
 export function AgentBackups({ agent }: { agent: string }) {
   const query = useBackups()
   return (
-    <div className='max-w-3xl'>
-      <BackToAgents />
+    <div className='space-y-5'>
+      <Link
+        to='/agents'
+        search={{}}
+        className='inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-primary'
+      >
+        <ArrowLeft className='size-4' />
+        Back to agents
+      </Link>
       <QueryView query={query} what='Backups'>
         {(items) => {
           const backups = items.find((b) => b.claw === agent)
@@ -205,131 +213,181 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
     />
   )
 
+  const enabled = b.state === 'on'
+  const schedule = /^\d/.test(b.every) ? 'Every ' + b.every : b.every
   return (
-    <Card>
-      <CardHeader className='flex flex-row flex-wrap items-start gap-3'>
-        <div className='min-w-0'>
-          <CardTitle>{b.label}</CardTitle>
-          <CardDescription>
-            {b.state === 'on'
-              ? `Every ${b.every} · kept ${b.keeps}`
-              : 'Turned off'}
-          </CardDescription>
+    <section className='space-y-5'>
+      <div className='flex flex-wrap items-center gap-3'>
+        <div className='grid size-11 place-items-center rounded-xl bg-primary/10 text-primary'>
+          <ShieldCheck className='size-6' />
         </div>
-        <Badge
-          variant={b.state === 'on' ? 'default' : 'outline'}
-          className='ms-auto'
-        >
-          {b.state === 'on' ? 'On' : 'Off'}
-        </Badge>
-      </CardHeader>
-      <CardContent className='grid gap-3'>
-        {b.state === 'off' ? (
-          <div>
-            <Button
-              disabled={set.isPending}
-              onClick={() =>
-                set.mutate(
-                  { claw: b.claw, on: true },
-                  done(`Backups are on for ${b.label}`)
-                )
-              }
-            >
-              <ShieldCheck /> Turn on backups
-            </Button>
+        <h2 className='min-w-0 text-xl font-semibold break-words'>{b.label}</h2>
+        <span className='inline-flex items-center gap-2 text-sm text-muted-foreground'>
+          <span
+            className={
+              enabled
+                ? 'size-2 rounded-full bg-ok'
+                : 'size-2 rounded-full bg-muted-foreground'
+            }
+          />
+          {enabled ? 'Backups on' : 'Turned off'}
+        </span>
+      </div>
+      <div className='grid items-start gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]'>
+        <div className='overflow-hidden rounded-2xl border bg-card'>
+          <div className='flex flex-wrap items-center justify-between gap-3 p-5'>
+            <h3 className='flex items-center gap-2 font-medium'>
+              <History className='size-4 text-muted-foreground' />
+              Backup history
+            </h3>
+            {enabled && (
+              <div className='flex flex-wrap gap-2'>
+                <Button
+                  variant='default'
+                  size='sm'
+                  disabled={now.isPending || !!b.job}
+                  onClick={() =>
+                    now.mutate(b.claw, done(`Backup of ${b.label} started`))
+                  }
+                >
+                  <Save /> Back up now
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant='ghost'
+                      size='icon'
+                      aria-label={`More for ${b.label}`}
+                    >
+                      <EllipsisVertical />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align='start'>
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        set.mutate(
+                          { claw: b.claw, on: false },
+                          done(`Backups are off for ${b.label}`)
+                        )
+                      }
+                    >
+                      <PowerOff /> Turn off backups
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      variant='destructive'
+                      onSelect={() => setAsk({})}
+                    >
+                      <Trash2 /> Delete all backups
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
           </div>
-        ) : (
-          <>
-            {b.job && b.job.kind !== 'restore' && b.job.kind !== 'import' && (
-              <p className='rounded-md border px-3 py-2 text-sm'>
-                {jobText[b.job.kind]}
-              </p>
-            )}
-            {b.restore && (
-              <p className='rounded-md border px-3 py-2 text-sm'>
-                {b.restore.state === 'running'
-                  ? 'Restore running. Your claw is back in a few minutes.'
-                  : b.restore.state === 'failed'
-                    ? 'Restore failed. Your claw runs as it was before.'
-                    : 'Restore done.'}
-              </p>
-            )}
-            {latest ? (
-              row(latest)
+          <div className='grid gap-3 border-t p-5'>
+            {b.state === 'off' ? (
+              <div>
+                <Button
+                  disabled={set.isPending}
+                  onClick={() =>
+                    set.mutate(
+                      { claw: b.claw, on: true },
+                      done(`Backups are on for ${b.label}`)
+                    )
+                  }
+                >
+                  <ShieldCheck /> Turn on backups
+                </Button>
+              </div>
             ) : (
-              <p className='text-sm text-muted-foreground'>
-                The first backup is running.
-              </p>
+              <>
+                {b.job &&
+                  b.job.kind !== 'restore' &&
+                  b.job.kind !== 'import' && (
+                    <p className='rounded-md border px-3 py-2 text-sm'>
+                      {jobText[b.job.kind]}
+                    </p>
+                  )}
+                {b.restore && (
+                  <p className='rounded-md border px-3 py-2 text-sm'>
+                    {b.restore.state === 'running'
+                      ? 'Restore running. Your claw is back in a few minutes.'
+                      : b.restore.state === 'failed'
+                        ? 'Restore failed. Your claw runs as it was before.'
+                        : 'Restore done.'}
+                  </p>
+                )}
+                {latest ? (
+                  row(latest)
+                ) : (
+                  <div className='py-5 text-center'>
+                    <p className='font-medium'>No saved backups yet</p>
+                    <p className='mt-1 text-sm text-muted-foreground'>
+                      Completed backups will appear here.
+                    </p>
+                  </div>
+                )}
+                {b.points.length > 1 && (
+                  <More label={`Older backups (${b.points.length - 1})`}>
+                    <div className='grid gap-2'>
+                      {b.points.slice(1).map(row)}
+                    </div>
+                  </More>
+                )}
+              </>
             )}
-            {b.points.length > 1 && (
-              <More label={`Older backups (${b.points.length - 1})`}>
-                <div className='grid gap-2'>{b.points.slice(1).map(row)}</div>
-              </More>
-            )}
-            <p className='text-sm text-muted-foreground'>
-              To restore a backup, contact Arc Forge support with its time.
-            </p>
-            <div className='flex flex-wrap gap-2'>
-              <Button
-                variant='outline'
-                size='sm'
-                disabled={now.isPending || !!b.job}
-                onClick={() =>
-                  now.mutate(b.claw, done(`Backup of ${b.label} started`))
-                }
+          </div>
+          {enabled && (
+            <div className='border-t px-5 py-4 text-sm text-muted-foreground'>
+              <span>To restore a backup, send its date and time to</span>{' '}
+              <Link
+                to='/support'
+                className='underline underline-offset-4 hover:text-primary'
               >
-                <Save /> Back up now
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant='ghost'
-                    size='icon'
-                    aria-label={`More for ${b.label}`}
-                  >
-                    <EllipsisVertical />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align='start'>
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      set.mutate(
-                        { claw: b.claw, on: false },
-                        done(`Backups are off for ${b.label}`)
-                      )
-                    }
-                  >
-                    <PowerOff /> Turn off backups
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    variant='destructive'
-                    onSelect={() => setAsk({})}
-                  >
-                    <Trash2 /> Delete all backups
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                Arc Forge support
+              </Link>
+              .
             </div>
-          </>
-        )}
-        <ExportRow
-          backups={b}
-          pending={exportClaw.isPending}
-          onExport={() =>
-            exportClaw.mutate(
-              b.claw,
-              done(
-                'Export started. The download link shows here when it is ready.'
+          )}
+        </div>
+        <div className='divide-y rounded-2xl border bg-card'>
+          {enabled && (
+            <div className='space-y-4 p-5'>
+              <h3 className='flex items-center gap-2 font-medium'>
+                <CalendarClock className='size-4 text-muted-foreground' />
+                Automatic backups
+              </h3>
+              <dl className='space-y-2 text-sm'>
+                <div className='flex justify-between gap-3'>
+                  <dt className='text-muted-foreground'>Schedule</dt>
+                  <dd>{schedule}</dd>
+                </div>
+                <div className='flex justify-between gap-3'>
+                  <dt className='text-muted-foreground'>Keep for</dt>
+                  <dd>{b.keeps}</dd>
+                </div>
+              </dl>
+              <p className='text-xs text-muted-foreground'>
+                Saved backups are deleted when the plan ends.
+              </p>
+            </div>
+          )}
+          <ExportRow
+            backups={b}
+            pending={exportClaw.isPending}
+            onExport={() =>
+              exportClaw.mutate(
+                b.claw,
+                done(
+                  'Export started. The download link shows here when it is ready.'
+                )
               )
-            )
-          }
-        />
-      </CardContent>
-      <CardFooter className='text-xs text-muted-foreground'>
-        Deleted with the claw if the plan ends.
-      </CardFooter>
+            }
+          />
+        </div>
+      </div>
       {ask && <DeleteDialog backups={b} point={ask.point} close={close} />}
-    </Card>
+    </section>
   )
 }
 
@@ -357,7 +415,8 @@ function ExportRow({
 }) {
   const e = b.export
   return (
-    <div className='flex flex-wrap items-center gap-2 border-t pt-3 text-sm'>
+    <div className='grid justify-items-start gap-3 p-5 text-sm'>
+      <h3 className='text-base font-medium'>Export agent</h3>
       <span className='text-muted-foreground'>
         {!e || e.state === 'expired'
           ? 'Export a copy you can keep or move to another host.'
@@ -368,7 +427,7 @@ function ExportRow({
               : 'Export running.'}
       </span>
       {e?.state === 'done' ? (
-        <Button asChild variant='outline' size='sm' className='ms-auto'>
+        <Button asChild variant='outline' size='sm'>
           <a href={exportLink(b.claw, e.id)} download>
             <Download /> Download
           </a>
@@ -377,7 +436,7 @@ function ExportRow({
         <Button
           variant='outline'
           size='sm'
-          className='ms-auto'
+
           disabled={pending || !!b.job}
           onClick={onExport}
         >
