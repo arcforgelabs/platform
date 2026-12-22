@@ -264,11 +264,37 @@ workspace=''
         self.assertNotIn("tofu apply", result.stdout)
         self.assertNotIn("floor ", result.stdout)
 
-        def refuse(plan):
+        def refuse(plan, reason=None):
             result = self.run_apply(plan, *args)
             self.assertNotEqual(result.returncode, 0)
+            if reason:
+                self.assertIn("ClawRouter Staff plan refused: " + reason, result.stderr)
+            self.assertNotIn("private-value", result.stdout + result.stderr)
             self.assertNotIn("tofu apply", result.stdout)
             self.assertNotIn("floor ", result.stdout)
+
+        # OpenTofu 1.13.1, real Keycloak 5.10.0 plugin with initial_login=false.
+        empty = copy.deepcopy(data)
+        empty["resource_changes"][1]["change"]["after"]["default_scopes"] = None
+        created = self.run_apply(empty, *args)
+        self.assertEqual(created.returncode, 0, created.stderr)
+        self.assertEqual(created.stdout.count("tofu apply -input=false"), 1)
+        for fixture in (empty, data):
+            for unknown in [True, [True], None, 0]:
+                bad = copy.deepcopy(fixture)
+                bad["resource_changes"][1]["change"]["after_unknown"]["default_scopes"] = unknown
+                refuse(bad, "unknown default scopes")
+            bad = copy.deepcopy(fixture)
+            del bad["resource_changes"][1]["change"]["after"]["default_scopes"]
+            refuse(bad, "missing default scopes")
+            for expr in [{}, {"constant_value": None}, {"constant_value": ["private-value"]}]:
+                bad = copy.deepcopy(fixture)
+                bad["configuration"]["root_module"]["resources"][0]["expressions"]["default_scopes"] = expr
+                refuse(bad, "literal empty scopes")
+        bad = copy.deepcopy(done)
+        bad[1]["change"]["after"]["default_scopes"] = None
+        refuse(dict(data, resource_changes=bad), "default scopes")
+        refuse(dict(empty, resource_drift=[rows[1]]), "plan errors, deferred changes or drift")
 
         clients = ["client", "client_default_scopes", "client_optional_scopes"]
         staging = clients + ["audience_protocol_mapper", "hardcoded_claim_protocol_mapper"]
