@@ -113,6 +113,21 @@
       - platform_order_cut == '' or platform_order_cut is match('^[0-9a-f]{40}$')
     fail_msg: platform_order_cut must be empty or one full 40-character main commit.
 
+- name: Check the optional test order and installed candidate
+  ansible.builtin.assert:
+    that:
+      - platform_order_candidate is mapping
+      - >-
+        platform_order_candidate == {} or
+        (platform_order_candidate.keys() | sort == ['account_id', 'commit', 'order_id']
+        and platform_order_candidate.order_id is string
+        and platform_order_candidate.order_id is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
+        and platform_order_candidate.account_id is string
+        and platform_order_candidate.account_id is match('^c[0-9a-hjkmnp-tv-z]{5}\Z')
+        and platform_order_candidate.commit is string
+        and platform_order_candidate.commit is match('^[0-9a-f]{40}\Z')
+        and platform_order_cut != '' and platform_order_candidate.commit != platform_order_cut)
+
 - name: Write the promoted cut for orders
   ansible.builtin.copy:
     content: "{{ platform_order_cut }}\n"
@@ -127,6 +142,21 @@
     path: /etc/arcforge/platform/order-cut
     state: absent
   when: platform_order_cut | length == 0
+
+- name: Bind one test order to a candidate without changing the promoted cut
+  ansible.builtin.copy:
+    content: "{{ platform_order_candidate.order_id }} {{ platform_order_candidate.account_id }} {{ platform_order_candidate.commit }}\n"
+    dest: /etc/arcforge/platform/order-candidate
+    owner: root
+    group: root
+    mode: "0600"
+  when: platform_order_candidate != {}
+
+- name: Remove the test order binding when disabled
+  ansible.builtin.file:
+    path: /etc/arcforge/platform/order-candidate
+    state: absent
+  when: platform_order_candidate == {}
 
 # The marker of the service (ConditionPathExists) and of the runner's own
 # preflight. It follows the same reviewed switch as the timers: operators have

@@ -2535,7 +2535,7 @@ class PromotedCut(unittest.TestCase):
     from its merge commit, and stage 5 at the live console code."""
     BOX = "bx4k9t"
 
-    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST):
+    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST, candidate=None):
         gh, api = FakeGitHub(), FakeAPI()
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
                           "rendered": valid_customer()}
@@ -2559,7 +2559,76 @@ class PromotedCut(unittest.TestCase):
                 "gateway": lambda mode, box, sha, data=None: self.ran.append((mode, sha, data)) or 0,
                 "main": lambda: main, "console_lock": contextlib.nullcontext,
                 "cut": lambda: cut, "console_applied": applied}
+        if candidate:
+            api.rows = [row()]
+            invoice = {"status": "paid", "livemode": False, "total": 4500, "amount_paid": 4500}
+            deps.update(Tick().deps(d, api, stripe=lambda path: subscription(livemode=False, latest_invoice=invoice), gh=gh))
+            deps["candidate"] = candidate
+            self.assertEqual(r.tick(deps, d, MAIN), 0)
+            self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
+            return r.load_state(deps, ORDER_A), gh
         return r.build_box(state, deps), gh
+
+    def test_one_non_live_order_uses_verified_candidate_through_restore(self):
+        with tempfile.TemporaryDirectory() as d:
+            checkout(d, files={"c7k2mq.yaml": r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_B}})})
+            Path(d, r.TEST_ACCOUNTS).write_text(json.dumps(["c7k2mq"]))
+            path = Path(d, "binding")
+            path.write_text(f"{ORDER_A} c7k2mq {LATER_CUT}\n")
+            path.chmod(0o600)
+            approved = mock.Mock()
+            approved.trusted.side_effect = os.lstat
+            with mock.patch.object(r, "ORDER_CANDIDATE", path):
+                def select(row):
+                    return r.test_order_cut(row, approved, lambda: d)
+
+                self.assertIsNone(select(order()))
+                self.assertIsNone(select(order(livemode=False, order_id=ORDER_B)))
+                approved.snapshot.assert_not_called()
+                tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                result, gh = self.run_build(d, tofu, candidate=select)
+                self.assertEqual(approved.snapshot.call_args_list, [mock.call(LATER_CUT)] * 2)
+                self.assertEqual(result["cut"], LATER_CUT)
+                self.assertIn((LATER_CUT, MERGE), self.checkouts)
+                self.assertEqual(self.ran, [("restore-test", LATER_CUT, MERGE)])
+                self.assertIn(9, result["done"])
+                self.assertTrue(any("Stage 9" in text and "test candidate" in text for text in gh.comments))
+
+    def test_missing_invalid_and_unapproved_test_order_binding(self):
+        approved = mock.Mock()
+        approved.trusted.side_effect = os.lstat
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(r, "load_catalogue") as catalogue:
+            path = Path(d, "binding")
+            with mock.patch.object(r, "ORDER_CANDIDATE", path):
+                def select():
+                    return r.test_order_cut(order(livemode=False), approved, lambda: d)
+
+                self.assertIsNone(select())
+                path.write_text(f"{ORDER_A} c7k2mq main\n")
+                path.chmod(0o600)
+                self.assertRaises(r.Wait, select)
+                path.write_text(f"{ORDER_A} c9zzzz {LATER_CUT}\n")
+                self.assertRaises(Refused, select)
+                path.write_text(f"{ORDER_A} c7k2mq {LATER_CUT}\n")
+                catalogue.return_value = ({}, set(), {})
+                self.assertRaises(Refused, select)
+                approved.snapshot.assert_not_called()
+                catalogue.return_value = ({}, {"c7k2mq"}, {})
+                approved.snapshot.side_effect = ValueError
+                self.assertRaises(r.Wait, select)
+                approved.trusted.side_effect = ValueError
+                self.assertRaises(r.Wait, select)
+
+    def test_test_pin_never_switches_on_retry_or_resume(self):
+        for stopped in (False, True):
+            state = {"order": order(livemode=False), "test_candidate": LATER_CUT, "cut": LATER_CUT, "stopped": stopped}
+            deps = {"candidate": lambda row: None, "cut": lambda: CUT}
+            with self.assertRaises(r.Wait):
+                r.repin(state, deps, lambda: None)
+            deps["candidate"] = lambda row: LATER_CUT
+            r.repin(state, deps, lambda: None)
+            self.assertEqual(state["cut"], LATER_CUT)
+            self.assertNotIn("stopped", state)
 
     def test_every_stage_runs_the_cut_with_the_data_of_the_merge_commit(self):
         with tempfile.TemporaryDirectory() as d:
