@@ -117,7 +117,16 @@ def verify_source(component):
  actual={p.relative_to(component).as_posix() for p in component.rglob('*') if p.is_file() and p.name!='source-files.sha256' and '__pycache__' not in p.parts}
  require(actual==set(listed),'source closure inventory mismatch')
 def main():
- parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--work',type=pathlib.Path,required=True);args=parser.parse_args();hosted(os.environ)
+ parser=argparse.ArgumentParser(description=__doc__)
+ parser.add_argument('--work',type=pathlib.Path,required=True)
+ parser.add_argument('--mode',choices=['build','compare'],required=True)
+ args=parser.parse_args();hosted(os.environ)
+ if args.mode=='compare':
+  verify_source(COMPONENT)
+  work=args.work.resolve(strict=True)
+  hashes=compare(work/'build-a',work/'build-b');(work/'proof.json').write_text(json.dumps({'native_source_closure':digest((COMPONENT/'source-files.sha256').read_bytes()),'artifacts':hashes,'status':'two independent source/toolchain/cache builds and all native tests pass; no installation/release authority'},indent=2)+'\n')
+  print(json.dumps(hashes,sort_keys=True))
+  return
  require(not args.work.exists(),'CI scratch must be new');args.work.mkdir(mode=0o700);work=args.work.resolve()
  verify_source(COMPONENT);lock=json.loads((COMPONENT/'source-lock.json').read_bytes());core=download_verified(lock['core_archive_url'],lock['core_archive_sha256']);tool=download_verified(lock['go_archive_url'],lock['go_archive_sha256'])
  cp=work/'core.tgz';gp=work/'go.zip';cp.write_bytes(core);gp.write_bytes(tool)
@@ -132,13 +141,16 @@ def main():
  run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3','-I',str(COMPONENT/'test-build-inputs.py')],ROOT,clean_env(work/'python-driver',go_root,modules,False),work/'archive-tests.log',120)
  verify_unit_proof(work/'archive-tests.log',4)
  # Native build.py additionally Hash1-verifies ALL consumed module trees offline.
- for label in ['a','b']:
-  build=work/('build-'+label);cache=work/('cache-'+label);cache.mkdir();base=clean_env(work/('driver-'+label),go_root,modules,False)
-  run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3',str(COMPONENT/'build.py'),'--core-archive',str(cp),'--go-archive',str(gp),'--module-cache',str(modules),'--build-cache',str(cache),'--work',str(build),'--test'],ROOT,base,work/('build-'+label+'.log'))
-  require('AF_INET and AF_INET6 socket denied (EPERM), inherited across exec' in (work/('build-'+label+'.log')).read_text(),'offline kernel guard receipt absent')
-  verify_proof(build)
-  run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3',str(COMPONENT/'test-artifact.py')],ROOT,base,work/('artifact-'+label+'.log'),120)
-  verify_unit_proof(work/('artifact-'+label+'.log'),10)
- hashes=compare(work/'build-a',work/'build-b');(work/'proof.json').write_text(json.dumps({'native_source_closure':digest((COMPONENT/'source-files.sha256').read_bytes()),'artifacts':hashes,'status':'two independent source/toolchain/cache builds and all native tests pass; no installation/release authority'},indent=2)+'\n')
- print(json.dumps(hashes,sort_keys=True))
+ build=work/'build';cache=work/'cache';cache.mkdir();base=clean_env(work/'driver',go_root,modules,False)
+ try:
+  run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3',str(COMPONENT/'build.py'),'--core-archive',str(cp),'--go-archive',str(gp),'--module-cache',str(modules),'--build-cache',str(cache),'--work',str(build),'--test'],ROOT,base,work/'build.log')
+ except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+  for name in ('focused-proof.log','check-enum-proof.log'):
+   log=build/name
+   if log.is_file():print(log.read_text(errors='replace')[-8192:],file=sys.stderr)
+  raise
+ require('AF_INET and AF_INET6 socket denied (EPERM), inherited across exec' in (work/'build.log').read_text(),'offline kernel guard receipt absent')
+ verify_proof(build)
+ run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3',str(COMPONENT/'test-artifact.py')],ROOT,base,work/'artifact.log',120)
+ verify_unit_proof(work/'artifact.log',10)
 if __name__=='__main__':main()
