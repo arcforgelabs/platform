@@ -1,5 +1,8 @@
 """First boot only. Install sealed-off recovery code before joining the tailnet."""
+import base64
+from datetime import datetime, timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -71,6 +74,32 @@ def check(account):
     return restore
 
 
+def download(ticket, expected, now):
+    if not re.fullmatch("[a-f0-9]{64}", expected) or set(ticket) != {"issued", "key_id", "signature"}:
+        raise ValueError("Invalid delivery")
+    issued = datetime.strptime(ticket["issued"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    key, signature = ticket["key_id"], ticket["signature"]
+    if not (0 <= now - issued.timestamp() < 900 and re.fullmatch("[a-f0-9]{32}", key)
+            and re.fullmatch("[a-f0-9]{64}", signature)):
+        raise ValueError("Invalid delivery")
+    host = "fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com"
+    path = (f"/arcforge-platform-tfstate-writer-restore/boot/{expected}.json"
+            f"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={key}%2F{issued:%Y%m%d}%2Fauto%2Fs3%2Faws4_request"
+            f"&X-Amz-Date={issued:%Y%m%dT%H%M%SZ}&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature={signature}")
+    client = http.client.HTTPSConnection(host, timeout=15)
+    try:
+        client.request("GET", path)
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError("Delivery unavailable")
+        body = response.read(1048577)
+        if len(body) > 1048576 or hashlib.sha256(body).hexdigest() != expected:
+            raise ValueError("Invalid delivery")
+        return body
+    finally:
+        client.close()
+
+
 def install(expected):
     os.umask(0o022)
     names = [name + ".service" for name in ROLES]
@@ -79,7 +108,12 @@ def install(expected):
     for name in names:
         if os.readlink(MASKS / name) != "/dev/null":
             raise PermissionError("Recovery unit is not masked")
-    unpack((STAGE / "recovery.json").read_bytes(), expected, CODE)
+    try:
+        ticket = json.loads(base64.b64decode((STAGE / "recovery.ticket").read_bytes().strip(), validate=True))
+        body = download(ticket, expected, datetime.now(timezone.utc).timestamp())
+    except Exception:
+        raise SystemExit("Recovery delivery refused") from None
+    unpack(body, expected, CODE)
     with (CODE / "check.py").open("xb") as out:
         out.write(Path(__file__).read_bytes())
     template = (STAGE / "recovery.service.in").read_text()

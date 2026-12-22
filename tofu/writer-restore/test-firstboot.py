@@ -1,6 +1,6 @@
 """Render the real template without a provider, backend, enrollment or service start."""
 import base64
-import gzip
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -20,31 +20,39 @@ spec.loader.exec_module(boot)
 
 
 def render(tmp):
-    config = (HERE / "bundle.tf").read_text().replace("tailscale_tailnet_key.join.key", '"offline-fixture"')
+    key = "tskey-auth-" + "a" * 501
+    config = (HERE / "bundle.tf").read_text().replace("tailscale_tailnet_key.join.key", json.dumps(key))
+    fixture = dict(digest="c"*64, issued="2026-01-01T00:00:00Z", key_id="a"*32, signature="b"*64)
+    config = config.replace("var.boot_ticket", json.dumps(fixture))
     (tmp / "bundle.tf").write_text(config.replace("${path.module}", str(HERE)))
     expression, = [line.split("=", 1)[1].strip() for line in (HERE / "main.tf").read_text().splitlines()
                    if line.strip().startswith("user_data =")]
     result = subprocess.run(["tofu", "console"], cwd=tmp, input=expression.replace("${path.module}", str(HERE)) + "\n",
                             capture_output=True, text=True, check=True)
-    return base64.b64decode(json.loads(result.stdout))
+    payload = subprocess.run(["tofu", "console"], cwd=tmp, input="base64encode(local.recovery_bundle)\n",
+                             capture_output=True, text=True, check=True)
+    encoded = json.loads(result.stdout)
+    if len(encoded) > 16000:
+        raise ValueError("Boot data too large")
+    return base64.b64decode(encoded), base64.b64decode(json.loads(payload.stdout))
 
 
 class Boot(unittest.TestCase):
     def test_offline_install(self):
-        import hashlib
         with tempfile.TemporaryDirectory() as work:
             tmp = Path(work)
             masks, state = tmp / "masks", tmp / "state"
             masks.mkdir()
             state.mkdir()
-            files = yaml.safe_load(gzip.decompress(render(tmp)))["write_files"]
+            cloud, body = render(tmp)
+            files = yaml.safe_load(cloud)["write_files"]
             for row in files:
                 (tmp / Path(row["path"]).name).write_text(row["content"])
-            expected = hashlib.sha256((tmp / "recovery.json").read_bytes()).hexdigest()
+            expected = hashlib.sha256(body).hexdigest()
             def account(name):
                 uid = 30000 + boot.ROLES.index(name)
                 return SimpleNamespace(pw_uid=uid, pw_gid=uid, pw_shell="/usr/sbin/nologin")
-            with patch.multiple(boot, MASKS=masks, STATE=state, CODE=tmp / "code",
+            with patch.multiple(boot, download=lambda *_: body, MASKS=masks, STATE=state, CODE=tmp / "code",
                                 STAGE=tmp, UNITS=tmp / "units"), patch.object(boot.os, "umask"), \
                     patch.object(boot.pwd, "getpwnam", side_effect=account), \
                     patch.object(boot.os, "chown") as chown, patch.object(boot.subprocess, "run") as run:
@@ -62,12 +70,114 @@ class Boot(unittest.TestCase):
                 with self.assertRaises(FileExistsError):
                     boot.install(expected)
 
+    def test_readback_and_guard(self):
+        # Real OpenTofu lifecycle with a disposable, local-only built-in resource.
+        # No configured providers, credentials, backend, plan dump or remote calls.
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as work:
+            tmp = Path(work)
+            config = (HERE / "bundle.tf").read_text().replace("tailscale_tailnet_key.join.key", '"tskey-auth-a"')
+            variable = (HERE / "variables.tf").read_text().split('variable "state_passphrase"')[0]
+            config += variable + """
+resource "terraform_data" "fixture" {
+  input = "offline"
+  lifecycle {
+    precondition {
+      condition = local.delivery_valid
+      error_message = "No delivery."
+    }
+    precondition {
+      condition = local.delivery_ready
+      error_message = "No delivery."
+    }
+  }
+}
+"""
+            (tmp / "main.tf").write_text(config.replace("${path.module}", str(HERE)))
+
+            def tofu(*args, code=0):
+                result = subprocess.run(["tofu", *args], cwd=tmp, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, code, result.stderr)
+                return result
+
+            def apply(expected):
+                tofu("plan", "-input=false", "-out=fixture.plan")
+                result = tofu("apply", "-input=false", "-no-color", "fixture.plan", code=expected)
+                if expected:
+                    self.assertIn("No delivery.", result.stderr)
+                    self.assertEqual(tofu("state", "list").stdout.strip(), "")
+
+            apply(1)
+            ticket = dict(issued="2026-01-01T00:00:00Z", key_id="a"*32, signature="b"*64, digest="c"*64)
+            path = tmp / "fixture.auto.tfvars.json"
+            def save():
+                path.write_text(json.dumps({"boot_ticket": ticket}))
+            with tempfile.TemporaryDirectory() as source:
+                digest = hashlib.sha256(render(Path(source))[1]).hexdigest()
+            ticket["digest"] = "invalid"
+            save()
+            self.assertIn("Malformed recovery delivery.", tofu("plan", "-input=false", code=1).stderr)
+            ticket["digest"] = digest
+            ticket["issued"] = "2001-01-01T00:00:00Z"
+            save()
+            apply(1)
+            ticket["issued"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            ticket["digest"] = "c"*64
+            save()
+            self.assertIn("No delivery.", tofu("plan", "-input=false", code=1).stderr)
+            ticket["digest"] = digest
+            save()
+            main = tmp / "main.tf"
+            regular = main.read_text()
+            main.write_text(regular.replace('range(512)', 'range(1024)'))
+            self.assertIn("No delivery.", tofu("plan", "-input=false", code=1).stderr)
+            main.write_text(regular)
+            apply(0)
+            path.unlink()
+            tofu("plan", "-input=false", "-detailed-exitcode")
+
+    def test_single_object(self):
+        body = b"test"
+        digest = hashlib.sha256(body).hexdigest()
+        ticket = dict(issued="2026-01-01T00:00:00Z", key_id="a"*32, signature="b"*64)
+        now = 1767225600
+        with patch.object(boot.http.client, "HTTPSConnection") as connect:
+            for bad in (dict(ticket, key_id="../state"), dict(ticket, url="untrusted")):
+                with self.assertRaises(ValueError):
+                    boot.download(bad, digest, now)
+            for when in (now - 1, now + 900):
+                with self.assertRaises(ValueError):
+                    boot.download(ticket, digest, when)
+            connect.assert_not_called()
+            client = connect.return_value
+            result = client.getresponse.return_value
+            result.status = 200
+            result.read.return_value = body
+            self.assertEqual(boot.download(ticket, digest, now), body)
+            method, path = client.request.call_args.args
+            self.assertEqual(method, "GET")
+            self.assertEqual(path.split("?")[0], "/arcforge-platform-tfstate-writer-restore/boot/" + digest + ".json")
+            self.assertIn("X-Amz-Expires=900&", path)
+            client.request.assert_called_once()
+            for status, value in ((302, body), (200, b"changed"), (404, b"")):
+                result.status = status
+                result.read.return_value = value
+                with self.assertRaises(ValueError):
+                    boot.download(ticket, digest, now)
+            self.assertEqual(client.request.call_count, 4)
+            self.assertEqual(client.close.call_count, 4)
+
     def test_render(self):
         with tempfile.TemporaryDirectory() as work:
             tmp = Path(work)
-            packed = render(tmp)
-            raw = gzip.decompress(packed)
-            print("cloud-config bytes", len(packed), "encoded bytes", len(base64.b64encode(packed)))
+            raw, data = render(tmp)
+            directory = tmp / "private"
+            directory.mkdir(mode=0o700)
+            written = subprocess.run([sys.executable, "-I", "-B", HERE / "prepare-bundle.py", directory],
+                                     capture_output=True, text=True, check=True)
+            self.assertEqual(written.stdout.strip(), hashlib.sha256(data).hexdigest())
+            self.assertEqual((directory / (written.stdout.strip() + ".json")).read_bytes(), data)
+            print("cloud-config bytes", len(raw), "encoded bytes", len(base64.b64encode(raw)))
             config = yaml.safe_load(raw)
             files = {row["path"]: row for row in config["write_files"]}
             shell = files["/run/tailscale-firstboot.sh"]["content"]
@@ -76,14 +186,13 @@ class Boot(unittest.TestCase):
             self.assertIn("--shields-up --ssh=false", shell)
             for name in ("recovery.service.in", "install-recovery.py"):
                 self.assertEqual(files["/run/" + name]["content"], (HERE / name).read_text())
-            bundle = files["/run/recovery.json"]
-            data = bundle["content"].encode()
+            self.assertNotIn("/run/recovery.json", files)
+            self.assertEqual(files["/run/recovery.ticket"]["permissions"], "0600")
             expected = shell.split("install-recovery.py ")[1].splitlines()[0]
             code = tmp / "code"
             with self.assertRaises(ValueError):
                 boot.unpack(data + b" ", expected, code)
             self.assertFalse(code.exists())
-            import hashlib
             incomplete = json.loads(data)
             del incomplete["dispatch_transport.py"]
             missing = json.dumps(incomplete).encode()

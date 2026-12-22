@@ -18,10 +18,10 @@ write_files:
     permissions: "0600"
     owner: root:root
     content: ${authkey}
-  - path: /run/recovery.json
+  - path: /run/recovery.ticket
     permissions: "0600"
     content: |-
-      ${bundle}
+      ${ticket}
   - path: /run/recovery.service.in
     permissions: "0600"
     content: |
@@ -38,7 +38,7 @@ write_files:
       # Stops at the first error. If the apt key is not Tailscale's, nothing
       # is installed and the host never joins the tailnet.
       set -euo pipefail
-      trap 'rm -f /run/tailscale-join.key' EXIT
+      trap 'rm -f /run/tailscale-join.key /run/recovery.ticket' EXIT
       systemctl mask --now ssh.socket ssh.service
       passwd -l root
       rm -f /root/.ssh/authorized_keys

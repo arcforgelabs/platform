@@ -43,13 +43,27 @@ locals {
   recovery_bundle = jsonencode({
     for name in local.recovery_files : name => file("${path.module}/../../scripts/runner-canary/${name}")
   })
-  recovery_inputs = {
-    authkey               = tailscale_tailnet_key.join.key
+  # A missing ticket is already expired. timestamp() resolves at apply,
+  # so read-only plans can compare existing resources without a bearer.
+  issued = var.boot_ticket == null ? "1970-01-01T00:00:00Z" : var.boot_ticket.issued
+  fresh = (
+    timecmp(timestamp(), local.issued) >= 0 &&
+    timecmp(timestamp(), timeadd(local.issued, "5m")) <= 0
+  )
+  # No live key in this preflight. Budget for the largest admitted key.
+  delivery_ready = local.fresh ? var.boot_ticket != null : false
+  delivery_valid = (
+    (var.boot_ticket == null ? true : var.boot_ticket.digest == sha256(local.recovery_bundle)) &&
+    length(base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", merge(local.boot_config, { authkey = join("", [for i in range(512) : "a"]) })))) <= 16000
+  )
+  boot_config = {
     tailscale_apt_key_fpr = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public fingerprint)
     tailscale_version     = "1.104.4"
-    bundle                = local.recovery_bundle
+    ticket                = var.boot_ticket == null ? "" : base64encode(jsonencode({ for k, v in var.boot_ticket : k => v if k != "digest" }))
     bundle_sha256         = sha256(local.recovery_bundle)
     installer             = file("${path.module}/install-recovery.py")
     unit                  = file("${path.module}/recovery.service.in")
   }
+  recovery_inputs = merge(local.boot_config, { authkey = tailscale_tailnet_key.join.key })
+  key_valid       = can(regex("^tskey-auth-[A-Za-z0-9_-]{1,501}$", local.recovery_inputs.authkey))
 }
