@@ -5,6 +5,7 @@ run_hosted_prepare_gates() {
   local pr="$1"
   local current_head="$2"
   local changelog_only="$3"
+  local reuse_prepared_run="${5:-false}"
   local recent_sha=""
   local remote_record="${4:-}" remote_head remote_is_cross_repository
   if [ -z "$remote_record" ]; then
@@ -48,6 +49,9 @@ run_hosted_prepare_gates() {
   fi
   if [ "$changelog_only" = "true" ]; then
     args+=(--changelog-only)
+  fi
+  if [ "$reuse_prepared_run" = "true" ]; then
+    args+=(--reuse-prepared-run)
   fi
   if printf '%s\n' "$remote_record" | run_quiet_logged "hosted CI/Testbox gates" ".local/gates-hosted-checks.log" \
     node --input-type=module -e '
