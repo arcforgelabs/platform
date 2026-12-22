@@ -10,6 +10,7 @@ import {
   useTicketAction,
 } from '@/lib/support-api'
 import { cn } from '@/lib/utils'
+import { useDrawerLayout, usePhoneHeader } from '@/hooks/use-mobile'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -26,9 +27,9 @@ import { ReefRpc } from '@/components/reef-rpc'
 
 // What each state means to the reader: a customer, or Arc Forge staff.
 const customerLabel: Record<TicketState, string> = {
-  open: 'With Arc Forge',
-  waiting: 'Your reply',
-  closed: 'Closed',
+  open: 'Awaiting support',
+  waiting: 'Reply needed',
+  closed: 'Resolved',
 }
 const staffLabel: Record<TicketState, string> = {
   open: 'Needs us',
@@ -39,12 +40,28 @@ const staffLabel: Record<TicketState, string> = {
 export function StateBadge({
   state,
   staff = false,
+  compact = false,
 }: {
   state: TicketState
+  compact?: boolean
   staff?: boolean
 }) {
   // The badge stands out when the reader acts next.
   const yours = staff ? state === 'open' : state === 'waiting'
+  if (compact)
+    return (
+      <span
+        className={cn(
+          'inline-flex items-center gap-1.5',
+          yours && 'font-medium text-foreground'
+        )}
+      >
+        {yours && (
+          <span aria-hidden className='size-1.5 rounded-full bg-primary' />
+        )}
+        {customerLabel[state]}
+      </span>
+    )
   return (
     <Badge
       className='shrink-0'
@@ -119,6 +136,8 @@ export function TicketBody({
   const messages = thread.data?.messages
   const latest = messages?.[messages.length - 1]?.id
   const inline = !!onClose
+  const drawer = useDrawerLayout()
+  const phone = usePhoneHeader()
   useLayoutEffect(() => {
     if (inline && log.current) log.current.scrollTop = log.current.scrollHeight
   }, [latest, inline])
@@ -141,12 +160,16 @@ export function TicketBody({
       }
     >
       <Header
-        className={onClose ? 'relative space-y-1 py-3 pe-16' : 'space-y-2 p-4'}
+        className={
+          onClose
+            ? cn('relative space-y-1 py-3', drawer && 'pe-36')
+            : 'space-y-2 p-4'
+        }
       >
         <Title
           className={cn(
             'font-semibold wrap-anywhere',
-            onClose && 'text-sm text-strong min-[901px]:sr-only'
+            onClose && (phone ? 'text-sm text-strong' : 'sr-only')
           )}
         >
           {ticket?.title ?? 'Support request'}
@@ -162,14 +185,14 @@ export function TicketBody({
             /> · {since(ticket.created)}
           </Description>
         )}
-        {onClose && (
+        {onClose && drawer && (
           <Button
             className='absolute end-0 top-2'
             variant='ghost'
             size='sm'
             onClick={onClose}
           >
-            Close
+            Back to requests
           </Button>
         )}
       </Header>
@@ -380,7 +403,7 @@ function ReplyForm({
           type='submit'
           disabled={!body.trim() || act.isPending}
         >
-          {staff ? 'Send to customer' : closed ? 'Send and open again' : 'Send'}
+          {staff ? 'Send to customer' : closed ? 'Send and reopen' : 'Send'}
         </Button>
         {staff && (
           <Button
@@ -398,7 +421,13 @@ function ReplyForm({
           disabled={act.isPending}
           onClick={() => run({ state: closed ? 'open' : 'closed' })}
         >
-          {closed ? 'Open again' : 'Close ticket'}
+          {staff
+            ? closed
+              ? 'Open again'
+              : 'Close ticket'
+            : closed
+              ? 'Reopen request'
+              : 'Mark resolved'}
         </Button>
       </div>
     </form>

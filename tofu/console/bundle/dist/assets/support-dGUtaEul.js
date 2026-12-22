@@ -1,0 +1,1 @@
+import{p as e}from"./page-CSzaeb2g.js";var t=e;export{t as component};

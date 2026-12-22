@@ -116,21 +116,27 @@ export function Requests({
                   <button
                     type='button'
                     aria-current={ticket === t.id ? 'true' : undefined}
-                    className='w-full space-y-2 rounded-lg p-3 text-start hover:bg-muted aria-current:bg-muted'
+                    className='w-full space-y-1.5 rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-muted aria-[current=true]:bg-foreground/[0.08] aria-[current=true]:inset-ring aria-[current=true]:inset-ring-foreground/10'
                     onClick={() => {
                       onSelect?.()
                       open(t)
                     }}
                   >
-                    <span className='line-clamp-2 block text-sm font-medium wrap-anywhere'>
-                      {t.title}
-                    </span>
-                    <span className='flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground'>
-                      <StateBadge state={t.state} />
-                      <span>
-                        {since(t.updated)}
-                        <RequestChannel channel={t.channel} source={t.source} />
+                    <span className='flex items-start justify-between gap-2'>
+                      <span className='line-clamp-2 text-sm font-medium wrap-anywhere'>
+                        {t.title}
                       </span>
+                      <time
+                        className='mt-0.5 shrink-0 text-xs text-muted-foreground'
+                        dateTime={t.updated}
+                        title={new Date(t.updated).toLocaleString()}
+                      >
+                        {since(t.updated)}
+                      </time>
+                    </span>
+                    <span className='flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'>
+                      <StateBadge state={t.state} compact />
+                      <RequestChannel channel={t.channel} source={t.source} />
                     </span>
                   </button>
                 </li>

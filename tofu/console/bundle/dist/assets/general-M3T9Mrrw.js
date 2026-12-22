@@ -1,1 +1,0 @@
-import{r as e}from"./general-DM4nYUg7.js";var t=e;export{t as component};
