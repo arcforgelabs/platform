@@ -21,7 +21,7 @@ def unpack(raw, expected, root):
         raise ValueError("Recovery bundle digest mismatch")
     files = json.loads(raw)
     if not isinstance(files, dict) or not {"restore_service.py", "restore_collector.py", "dispatch_fence.py",
-                                            "openbao/oidc-role.json"} <= files.keys():
+                                            "dispatch_transport.py", "pilot_engine.py", "openbao/oidc-role.json"} <= files.keys():
         raise ValueError("Incomplete recovery bundle")
     root.mkdir(mode=0o755)
     (root / "openbao").mkdir(mode=0o755)
@@ -57,7 +57,8 @@ def check(account):
     sys.path.insert(0, str(CODE))
     from fence_socket import Client, serve
     if account == "writer-dispatch":
-        return Client
+        from dispatch_transport import serve_one
+        return Client, serve_one
     if account == "writer-supervisor":
         from dispatch_fence import Authority
         return Authority.release, serve
