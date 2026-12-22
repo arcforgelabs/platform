@@ -70,7 +70,7 @@ ENV HOME=/tmp
 RUN tailscale version && tailscaled --version && \\
     tailscale up --help 2>&1 | grep -q -- --client-id && \\
     tailscale up --help 2>&1 | grep -q -- --audience && \\
-    tailscaled --help 2>&1 | grep -q -- --outbound-http-proxy-listen && \\
+    tailscaled --help 2>&1 | grep -q -- -outbound-http-proxy-listen && \\
     /usr/local/bin/python3 -I -B -c 'import runpy, ssl, sys, cryptography, cloud_network, first_install, install_service; assert len(first_install.policies()) == 2 and install_service.release_digest() == "{release_digest()}"; \\
 assert sys.version_info[:3] == (3,14,4) and cryptography.__version__ == "46.0.5"; \\
 assert ssl.create_default_context().get_ca_certs(); \\
