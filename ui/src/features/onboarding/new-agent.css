@@ -241,9 +241,6 @@
   }
 }
 @media (max-width: 400px) {
-  .template-link svg {
-    display: none;
-  }
   .new-agent header {
     padding-inline: 14px 8px;
     gap: 2px;

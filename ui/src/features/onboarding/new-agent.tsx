@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useNavigate } from '@tanstack/react-router'
-import { Hexagon, Upload, X } from 'lucide-react'
+import { Upload, X } from 'lucide-react'
 import { illustrations } from '@/lib/agent-palette'
+import { OpenClawMark } from '@/components/openclaw-mark'
 import './new-agent.css'
 
 export type Identity = { name: string; avatar: string; template?: string }
@@ -141,7 +142,7 @@ export function NewAgent({
               disabled={busy}
               onClick={() => onBrowse(draft)}
             >
-              <Hexagon /> Browse templates
+              <OpenClawMark outline /> Browse templates
             </button>
             <Dialog.Close aria-label='Close'>
               <X />
