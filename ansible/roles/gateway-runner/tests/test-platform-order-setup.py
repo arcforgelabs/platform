@@ -78,7 +78,7 @@ class OpenAIReport(unittest.TestCase):
             for call in connect.call_args_list:
                 self.assertEqual(call.args, ("api.openai.com",))
             calls = connect.return_value.request.call_args_list
-            query = "?start_time=0&end_time=604800&bucket_width=1d&limit=7&group_by=project_id&group_by=api_key_id"
+            query = "?start_time=0&end_time=604800&bucket_width=1d&limit=8&group_by=project_id&group_by=api_key_id"
             self.assertEqual([c.args for c in calls], [
                 ("GET", "/v1/organization/costs" + query),
                 ("GET", "/v1/organization/usage/completions" + query)])
@@ -90,6 +90,29 @@ class OpenAIReport(unittest.TestCase):
             with patch.object(m, "REPORT_OWNER", os.getuid()), self.assertRaises(m.Refused):
                 m.openai_report()
             self.assertEqual(connect.call_count, 2)
+
+    def test_optional_dimensions_and_signed_high_precision(self):
+        page = self.page("costs")
+        rows = page["data"][0]["results"]
+        adjustment = dict(object="organization.costs.result",
+                          amount=dict(currency="usd", value=m.Decimal("-1e-21")))
+        rows.append(adjustment)
+        result = m.openai_totals(page, "costs", 0)
+        self.assertEqual(result, dict(days=7, groups=2, keyed_groups=1, usd="0." + "9"*21))
+        rows.append(dict(adjustment, project_id=None, api_key_id=None))
+        with self.assertRaisesRegex(m.Refused, "duplicate group"):
+            m.openai_totals(page, "costs", 0)
+
+    def test_rejection_reasons_do_not_include_provider_fields(self):
+        page = self.page("costs")
+        row = page["data"][0]["results"][0]
+        for field, value, reason in (("value", m.Decimal("1e-65"), "amount range"),
+                                     ("value", "private", "amount type"),
+                                     ("currency", "private", "currency")):
+            row["amount"][field] = value
+            with self.assertRaises(m.Refused) as error:
+                m.openai_totals(page, "costs", 0)
+            self.assertEqual(str(error.exception), f"incomplete OpenAI costs report ({reason})")
 
     def test_missing_invalid_and_empty(self):
         page = self.page("costs")
