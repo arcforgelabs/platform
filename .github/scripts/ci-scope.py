@@ -408,7 +408,7 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None):
         merged = [p for p in pulls if p["merge_commit_sha"] == head and p["merged_at"]
                   and p["base"]["ref"] == "main" and p["base"]["repo"]["full_name"] == repo
                   and p["head"]["repo"]["full_name"] == repo]
-        if len(merged) != 1:
+        if len(pulls) >= 30 or len(merged) != 1:
             return {}, "no-unique-merge"
         pr = merged[0]
         head = pr["head"]["sha"]
@@ -439,8 +439,15 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None):
         # reverse association through the commit in that case, never a label alone.
         links = run["pull_requests"]
         if links == [] and os.environ["EVENT"] == "push":
-            links = get(f"commits/{head}/pulls")
-            if len(links) != 1 or links[0]["merge_commit_sha"] != (merge_sha or os.environ["HEAD"]):
+            reverse = get(f"commits/{head}/pulls")
+            # A stacked child can contain the parent's head. Keep every row
+            # claiming the same PR or merge. Reject a full API page (30).
+            links = [p for p in reverse if p["number"] == pr["number"]
+                     or p["merge_commit_sha"] == pr["merge_commit_sha"]]
+            if (len(reverse) >= 30 or len(links) != 1 or links[0]["number"] != pr["number"]
+                    or links[0]["merge_commit_sha"] != pr["merge_commit_sha"] or not links[0]["merged_at"]
+                    or links[0]["base"]["repo"]["full_name"] != repo
+                    or links[0]["head"]["repo"]["full_name"] != repo):
                 return {}, "unlinked-merge"
         if (len(links) != 1 or ref != f"refs/pull/{links[0]['number']}/merge"
                 or links[0]["head"]["sha"] != head or links[0]["base"]["ref"] != "main"):
