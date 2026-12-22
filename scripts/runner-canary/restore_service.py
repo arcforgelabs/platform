@@ -28,6 +28,8 @@ class Observer:
 
     def __init__(self, key, fetch, fence):
         self.identity = fence.identity
+        self.pause_id = fence.pause_id
+        require(type(self.pause_id) is str and self.pause_id)
         self.key, self.fetch, self.fence = key, fetch, fence
 
     def __call__(self, pin, nonce):
@@ -36,12 +38,13 @@ class Observer:
         require(set(row) == {"installation", "nonce", "fence", "pause_id", "since", "as_of",
                              "coverage", "policy_absent", "pending", "uncertain", "last_expiry"})
         require(row.pop("fence") == self.fence.identity == self.identity)
+        require(type(row["pause_id"]) is str and row["pause_id"] == self.pause_id)
         coverage = row.pop("coverage")
         # Each interval includes pending activity and any resumption, even between polls.
         interval = dict(since=row["since"], through=row["as_of"], paused=True, complete=True)
         require(canonical(coverage) == canonical({name: interval for name in CHANNELS}))
         require(self.fence.check() is True)
-        require(self.fence.identity == self.identity)
+        require(self.fence.identity == self.identity and self.fence.pause_id == self.pause_id)
         return dict(row, github_paused=True, issuer_paused=True, signers_paused=True, complete=True)
 
 
@@ -92,6 +95,6 @@ def restore(plan, pin, audit_key, approval_key, root, service):
         require(canonical(receipt) == canonical(expected))
         record(directory, "retirement", receipt)
         require(fence.check() is True)
-        require(fence.identity == audit.identity)
+        require(fence.identity == audit.identity and fence.pause_id == audit.pause_id)
         record(directory, "complete", dict(approval=approved))
         return approved
