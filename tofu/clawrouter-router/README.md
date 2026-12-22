@@ -50,8 +50,17 @@ write the patch with `git diff`, and take the new artifact. Remove a row from th
 
 ## Vars and secrets
 
-The admin token hash `CLAWROUTER_ADMIN_TOKEN_SHA256` and the vars (Access team
-domain, `CLAWROUTER_ACCESS_AUD`, admin emails, default tenant, content
+The Worker requires `CLAWROUTER_ACCESS_TEAM_DOMAIN` to equal
+`arcforgelabs.cloudflareaccess.com`. Update this binding and the live Worker
+together during an [Access team rename](../../docs/runbooks/access-team-rename.md).
+The lifecycle check rejects a missing, duplicate, mistyped or stale binding
+when OpenTofu refreshes the Worker. Existing bindings are preserved by name
+in the check and ignored as a list for updates. If the check fails, stop,
+reconcile the single live setting and run a fresh plan. Do not remove the
+check or replace the bindings list to clear a mismatch.
+
+The admin token hash `CLAWROUTER_ADMIN_TOKEN_SHA256` and the other vars
+(`CLAWROUTER_ACCESS_AUD`, admin emails, default tenant, content
 retention, deploy env) were set by hand. `keep_bindings` keeps them on each
 upload, as upstream's `keep_vars = true` does. The audience tag must stay the
 tag of the Access app in `tofu/clawrouter-access`. Moving the vars into this
