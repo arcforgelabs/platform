@@ -16,6 +16,7 @@ locals {
     "pilot_owner.py",
     "recovery.py",
     "restore_barrier.py",
+    "restore_collector.py",
     "restore_service.py",
     "supervised_install.py",
     "writer_control.py",

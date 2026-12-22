@@ -90,6 +90,7 @@ class Boot(unittest.TestCase):
 import sys
 sys.path.insert(0, sys.argv[1])
 from dispatch_fence import Authority
+from restore_collector import Collector
 from restore_service import Observer, restore
 from writer_control import role
 role("00000000-0000-4000-8000-000000000001", "100.64.0.10", "restore")
