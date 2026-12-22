@@ -11,17 +11,31 @@ it('moves the workspace once for a desktop preview without navigating', async ()
     const hide = screen.getByRole('button', { name: 'Hide Settings' })
     if (previous !== 'closed') await hide.click()
     const main = screen.getByRole('main')
+    const workspace = main.element().closest('[data-slot="sidebar-inset"]')!
+    const radius = () => getComputedStyle(workspace).borderStartStartRadius
+    const closedRadius = radius()
+    expect(closedRadius).not.toBe('0px')
     const start = main.element().getBoundingClientRect().left
     await screen.getByRole('link', { name: 'People', exact: true }).hover()
     await expect
       .element(screen.getByRole('button', { name: 'Pin People' }))
       .toBeVisible()
     expect(main.element().getBoundingClientRect().left - start).toBe(258)
+    const panel = document.getElementById('section-panel')!
+    expect(panel.getBoundingClientRect().right).toBe(
+      workspace.getBoundingClientRect().left
+    )
+    expect(getComputedStyle(panel).backgroundColor).not.toBe(
+      getComputedStyle(workspace).backgroundColor
+    )
+    expect(radius()).toBe('0px')
+    expect(getComputedStyle(workspace).borderEndStartRadius).toBe('0px')
     expect(screen.router.state.location.pathname).toBe('/settings/agents')
     await userEvent.keyboard('{Escape}')
     await expect
       .poll(() => main.element().getBoundingClientRect().left)
       .toBe(start)
+    expect(radius()).toBe(closedRadius)
   } finally {
     if (previous === null) localStorage.removeItem('section-panel')
     else localStorage.setItem('section-panel', previous)
