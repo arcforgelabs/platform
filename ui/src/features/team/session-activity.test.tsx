@@ -21,7 +21,10 @@ const me = {
 it('uses scoped session history and removes prior rows when permission ends', async () => {
   const paths: string[] = []
   vi.stubGlobal('fetch', async (path: string) => {
-    if (!path.includes('session-activity')) return Response.json({})
+    if (path === '/api/me') return Response.json(me)
+    if (path.endsWith('/team'))
+      return Response.json({ role: 'member', boxes: [], members: [] })
+    if (!path.includes('session-activity')) throw Error('Unexpected request')
     paths.push(path)
     if (path.includes('current=1'))
       return Response.json({ error: 'not found' }, { status: 404 })
@@ -43,9 +46,9 @@ it('uses scoped session history and removes prior rows when permission ends', as
       nextCursor: null,
     })
   })
-  const s = await renderRoute('/team', {
+  const s = await renderRoute('/activity', {
     me,
-    team: { account, me: 'm1', members: [], claws: [] },
+    claws: [],
   })
   await expect.element(s.getByText('completed', { exact: true })).toBeVisible()
   await userEvent.selectOptions(
@@ -55,6 +58,11 @@ it('uses scoped session history and removes prior rows when permission ends', as
   await expect
     .poll(() => paths.some((p) => p.includes('actor=automation')))
     .toBe(true)
+  await userEvent.selectOptions(
+    s.getByRole('combobox', { name: 'Agent' }),
+    'a2'
+  )
+  await expect.poll(() => paths.some((p) => p.includes('agent=a2'))).toBe(true)
   await s.getByRole('button', { name: 'Current work' }).click()
   await expect.poll(() => paths.some((p) => p.includes('current=1'))).toBe(true)
   await expect

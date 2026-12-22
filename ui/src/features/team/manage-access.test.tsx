@@ -73,7 +73,9 @@ describe('Computer access', () => {
   it('saves a revision-bound empty assignment for both siblings without writing legacy grants', async () => {
     const seen = directory('owner', 200, false, false, true)
     const s = await renderRoute('/team', {})
-    await userEvent.click(s.getByRole('button', { name: 'Manage Lee' }))
+    await userEvent.click(
+      s.getByRole('button', { name: 'Manage access for Lee' })
+    )
     await userEvent.click(s.getByRole('button', { name: 'Restricted' }))
     await expect.element(s.getByText('Main · Writer')).toBeVisible()
     const select = s.getByRole('combobox', { name: 'Sales access' })
@@ -94,7 +96,9 @@ describe('Computer access', () => {
   it('keeps staff operator levels visible and leaves membership to the staff roster', async () => {
     directory('owner', 200, false, true)
     const s = await renderRoute('/team', {})
-    await userEvent.click(s.getByRole('button', { name: 'Manage Jo' }))
+    await userEvent.click(
+      s.getByRole('button', { name: 'Manage access for Jo' })
+    )
     const dialog = s.getByRole('dialog')
     await expect.element(dialog.getByRole('combobox')).toHaveValue('operate')
     await expect
@@ -115,7 +119,9 @@ describe('Computer access', () => {
   it('allows an admin to assign one member to one computer without editing organisation roles', async () => {
     const seen = directory('admin')
     const s = await renderRoute('/team', {})
-    await userEvent.click(s.getByRole('button', { name: 'Manage Lee' }))
+    await userEvent.click(
+      s.getByRole('button', { name: 'Manage access for Lee' })
+    )
     await expect
       .element(s.getByRole('button', { name: 'Admin', exact: true }))
       .toBeDisabled()
@@ -133,7 +139,9 @@ describe('Computer access', () => {
   it('does not grant a role while unblocking and shows a failed save', async () => {
     const seen = directory('owner', 403, true)
     const s = await renderRoute('/team', {})
-    await userEvent.click(s.getByRole('button', { name: 'Manage Lee' }))
+    await userEvent.click(
+      s.getByRole('button', { name: 'Manage access for Lee' })
+    )
     await s
       .getByRole('combobox', { name: 'Sales access' })
       .selectOptions('unblock')
@@ -148,7 +156,9 @@ describe('Computer access', () => {
   it('allows an owner to change an organisation role without touching gateway grants', async () => {
     const seen = directory()
     const s = await renderRoute('/team', {})
-    await userEvent.click(s.getByRole('button', { name: 'Manage Lee' }))
+    await userEvent.click(
+      s.getByRole('button', { name: 'Manage access for Lee' })
+    )
     await userEvent.click(s.getByRole('button', { name: 'Admin', exact: true }))
     await expect
       .element(s.getByRole('combobox', { name: 'Sales access' }))
@@ -163,7 +173,9 @@ describe('Computer access', () => {
   it('requires explicit confirmation before removing a member', async () => {
     const seen = directory()
     const s = await renderRoute('/team', {})
-    await userEvent.click(s.getByRole('button', { name: 'Manage Lee' }))
+    await userEvent.click(
+      s.getByRole('button', { name: 'Manage access for Lee' })
+    )
     await userEvent.click(
       s.getByRole('button', { name: 'Remove', exact: true })
     )
@@ -177,11 +189,11 @@ describe('Computer access', () => {
     directory('admin')
     const s = await renderRoute('/team', {})
     await expect
-      .element(s.getByRole('button', { name: 'Manage Lee' }))
+      .element(s.getByRole('button', { name: 'Manage access for Lee' }))
       .toBeVisible()
     for (const name of ['Uma', 'Kim', 'Jo'])
       await expect
-        .element(s.getByRole('button', { name: 'Manage ' + name }))
+        .element(s.getByRole('button', { name: 'Manage access for ' + name }))
         .not.toBeInTheDocument()
   })
 })

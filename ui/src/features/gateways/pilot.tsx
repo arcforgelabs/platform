@@ -1,6 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { useMe } from '@/lib/api'
-import { FutureAction } from '@/components/future-action'
 import { InboxContext, type Targets } from '@/components/layout/pilot-context'
 import { Page, QueryView } from '@/components/page'
 import { Claws } from '@/features/claws'
@@ -180,9 +179,6 @@ export function AgentsPage() {
   return (
     <Page title='Agents'>
       <AgentPicker data={data} />
-      {data.agents.some((a) => a.canOpen) && !data.customize && (
-        <FutureAction>Customize an agent</FutureAction>
-      )}
       {data.agents.some((a) => a.canOpen) && data.customize && (
         <Customize
           key={JSON.stringify([

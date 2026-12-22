@@ -27,6 +27,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
+import { sectionOf } from './data/sidebar-data'
+import { useSectionPanel } from './section-panel'
 import { NotificationsButton } from './settings-menu'
 import {
   type NavCollapsible,
@@ -78,15 +80,58 @@ function NavBadge({ children }: { children: ReactNode }) {
 }
 
 function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
-  const { setOpenMobile } = useSidebar()
+  const { setOpenMobile, isMobile } = useSidebar()
+  const panel = useSectionPanel()
+  const active = checkIsActive(href, item)
+  const foldable =
+    !isMobile &&
+    active &&
+    !panel.open &&
+    !!panel.section &&
+    sectionOf(String(item.url)) === panel.section
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         asChild
-        isActive={checkIsActive(href, item)}
-        tooltip={item.title}
+        isActive={active}
+        tooltip={foldable ? undefined : item.title}
       >
-        <Link to={item.url} onClick={() => setOpenMobile(false)}>
+        <Link
+          to={item.url}
+          search={active && item.url === '/team' ? true : undefined}
+          aria-expanded={foldable ? panel.preview : undefined}
+          aria-controls={
+            foldable && panel.preview ? 'section-panel' : undefined
+          }
+          onPointerEnter={(e) => {
+            if (foldable && e.pointerType === 'mouse')
+              panel.peek(e.currentTarget)
+          }}
+          onPointerLeave={() => {
+            if (foldable) panel.leave()
+          }}
+          onKeyDown={(e) => {
+            if (foldable && e.key === 'ArrowRight') {
+              e.preventDefault()
+              panel.peek(e.currentTarget, true)
+            }
+          }}
+          onClick={(e) => {
+            if (
+              foldable &&
+              !e.ctrlKey &&
+              !e.metaKey &&
+              !e.shiftKey &&
+              !e.altKey
+            ) {
+              e.preventDefault()
+              panel.peek(e.currentTarget, e.detail === 0)
+            } else {
+              panel.close()
+              setOpenMobile(false)
+            }
+          }}
+        >
           {item.icon && <item.icon />}
           <span>{item.title}</span>
           {item.badge && <NavBadge>{item.badge}</NavBadge>}

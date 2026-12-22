@@ -154,10 +154,14 @@ export function RecordedSpend() {
               ))}
             </select>
           )}
-          <Tabs value={range} onValueChange={setRange}>
+          <Tabs
+            className='w-full sm:w-auto'
+            value={range}
+            onValueChange={setRange}
+          >
             <TabsList
               aria-label='Spend period'
-              className='flex h-auto flex-wrap'
+              className='grid h-auto w-full grid-cols-2 sm:flex sm:w-fit'
             >
               {['7', '30', '90', 'all'].map((r) => (
                 <TabsTrigger key={r} value={r}>

@@ -38,3 +38,30 @@ it('refuses a different organisation without fallback', async () => {
   await expect.element(s.getByText(/Activity is available/)).toBeVisible()
   expect(fetcher).not.toHaveBeenCalled()
 })
+
+it('retains the selected organisation between People pages and resets audit search', async () => {
+  const second = { id: 'c11111', name: 'West', role: 'admin' }
+  const paths: string[] = []
+  vi.stubGlobal('fetch', async (path: string) => {
+    paths.push(path)
+    return Response.json({ activity: [] })
+  })
+  const s = await renderRoute('/activity', {
+    me: { ...me, accounts: [...me.accounts, second] },
+    claws: [],
+  })
+  await s.getByRole('searchbox').fill('old filter')
+  await s
+    .getByRole('combobox', { name: 'Organisation' })
+    .selectOptions(second.id)
+  await expect
+    .poll(() => paths.includes('/api/accounts/c11111/activity'))
+    .toBe(true)
+  await expect.element(s.getByRole('searchbox')).toHaveValue('')
+  await expect
+    .poll(
+      () => document.querySelector('a[href="/team?account=c11111"]') !== null
+    )
+    .toBe(true)
+  expect(paths.some((path) => path.includes('session-activity'))).toBe(false)
+})

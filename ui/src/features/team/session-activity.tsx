@@ -77,7 +77,7 @@ function History({
     query.error instanceof ApiError &&
     [403, 404].includes(query.error.status)
   )
-    return null
+    return <p role='status'>Session history unavailable.</p>
   if (query.error)
     return (
       <Button onClick={() => refresh(Date.now() + 1)}>Reload activity</Button>
@@ -90,7 +90,7 @@ function History({
   return (
     <section className='space-y-5' aria-label='Activity'>
       <header className='flex flex-wrap items-center justify-between gap-2'>
-        <h2 className='text-xl font-semibold'>Activity</h2>
+        <h2 className='text-xl font-semibold'>Agent activity</h2>
         <Button variant='outline' onClick={() => refresh(Date.now() + 1)}>
           Refresh
         </Button>
@@ -107,7 +107,7 @@ function History({
           </Button>
         ))}
         <select
-          className='rounded-md border bg-background p-2'
+          className='max-w-full rounded-md border bg-background py-2 ps-3 pe-7 text-sm'
           aria-label='Person'
           value={person}
           onChange={(e) => choosePerson(e.target.value)}
@@ -122,7 +122,7 @@ function History({
           ))}
         </select>
         <select
-          className='rounded-md border bg-background p-2'
+          className='max-w-full rounded-md border bg-background py-2 ps-3 pe-7 text-sm'
           aria-label='Agent'
           value={agent}
           onChange={(e) => chooseAgent(e.target.value)}
@@ -135,7 +135,7 @@ function History({
           ))}
         </select>
         <select
-          className='rounded-md border bg-background p-2'
+          className='max-w-full rounded-md border bg-background py-2 ps-3 pe-7 text-sm'
           aria-label='Period'
           value={days}
           onChange={(e) => range(Number(e.target.value))}
@@ -152,24 +152,26 @@ function History({
           {first.total} {first.total === 1 ? 'session' : 'sessions'} by last
           activity · UTC
         </figcaption>
-        <div className='flex h-24 items-end gap-1'>
-          {Array.from({ length: days }, (_, i) => {
-            const date = new Date(start + i * day).toISOString().slice(0, 10)
-            const n = first.counts[date] ?? 0
-            return (
-              <span
-                key={date}
-                title={date + ' · ' + n}
-                className='max-w-10 flex-1 rounded-t bg-primary'
-                style={{ height: (100 * n) / max + '%' }}
-              >
-                <span className='sr-only'>
-                  {date} · {n}
+        {first.total > 0 && (
+          <div className='flex h-24 items-end gap-1'>
+            {Array.from({ length: days }, (_, i) => {
+              const date = new Date(start + i * day).toISOString().slice(0, 10)
+              const n = first.counts[date] ?? 0
+              return (
+                <span
+                  key={date}
+                  title={date + ' · ' + n}
+                  className='max-w-10 flex-1 rounded-t bg-primary'
+                  style={{ height: (100 * n) / max + '%' }}
+                >
+                  <span className='sr-only'>
+                    {date} · {n}
+                  </span>
                 </span>
-              </span>
-            )
-          })}
-        </div>
+              )
+            })}
+          </div>
+        )}
         <p className='text-sm text-muted-foreground'>
           Last sync {new Date(first.observedAt).toLocaleString()}
         </p>

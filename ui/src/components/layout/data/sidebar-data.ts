@@ -88,7 +88,7 @@ export const sidebarData: SidebarData = {
       title: 'Usage & Billing',
       paths: ['/usage', '/billing'],
       items: [
-        { title: 'Usage', url: '/usage', icon: BarChart3 },
+        { title: 'Overview', url: '/usage', icon: BarChart3 },
         { title: 'Billing', url: '/billing', icon: CreditCard },
       ],
     },

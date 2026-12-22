@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, getJson, sendJson } from '@/lib/api'
 import { Switch } from '@/components/ui/switch'
-import { FutureAction } from '@/components/future-action'
+import { FutureActions } from '@/components/future-action'
 import { Part, Row } from '../components/account'
 import { useAccountFeatures } from '../components/account-features'
 
@@ -63,13 +63,9 @@ export function NotificationSettings({
           .filter(([key]) => key !== 'billing' || owner)
           .map(([key, label]) => (
             <Row key={key} title={label}>
-              <div className='flex flex-wrap gap-2'>
-                {['Email', 'Inbox'].map((channel) => (
-                  <FutureAction key={channel}>
-                    {channel + ' · ' + label}
-                  </FutureAction>
-                ))}
-              </div>
+              <FutureActions
+                actions={['Email · ' + label, 'Inbox · ' + label]}
+              />
             </Row>
           ))}
       </Part>

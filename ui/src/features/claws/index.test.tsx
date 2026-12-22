@@ -855,3 +855,23 @@ describe('Agents page', () => {
     )
   })
 })
+
+it('groups planned actions under one accessible status for an authorised account', async () => {
+  vi.stubGlobal('fetch', async () => Response.json([]))
+  const s = await renderRoute('/agents', {
+    claws: [{ ...claws[0], account: 'c7k2mq' }],
+    me: {
+      email: 'owner@example.test',
+      accounts: [{ id: 'c7k2mq', name: 'Studio', role: 'owner' }],
+    },
+  })
+  for (const name of ['Systems', 'Customize an agent']) {
+    const action = s.getByRole('button', { name, exact: true })
+    await expect.element(action).toBeDisabled()
+    await expect.element(action).toHaveAccessibleDescription('Coming soon')
+  }
+  expect(s.getByRole('group', { name: 'Coming soon' }).elements()).toHaveLength(
+    1
+  )
+  vi.unstubAllGlobals()
+})

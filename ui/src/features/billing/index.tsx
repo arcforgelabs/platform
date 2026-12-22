@@ -42,7 +42,7 @@ export function Billing() {
   const query = useBilling()
   const missing = query.error instanceof ApiError && query.error.status === 404
   return (
-    <Page title='Billing'>
+    <Page fluid title='Billing'>
       {missing ? (
         <AccountBilling />
       ) : (

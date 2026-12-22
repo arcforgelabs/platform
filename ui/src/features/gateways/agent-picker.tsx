@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useLayoutEffect } from 'react'
 import { ArrowUpRight, Copy, Bot } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { FutureAction } from '@/components/future-action'
 import type { Picker } from './context'
 
 type Agent = Picker['agents'][number]
@@ -144,7 +145,7 @@ function Selection({ storage, data }: { storage: string; data: Picker }) {
               ))}
             </select>
           </label>
-          <div className='flex gap-2'>
+          <div className='flex flex-wrap items-center gap-3'>
             <Button
               disabled={!agent?.canOpen || busy}
               onClick={() => void resolveLink(false)}
@@ -158,6 +159,12 @@ function Selection({ storage, data }: { storage: string; data: Picker }) {
             >
               <Copy /> Copy link
             </Button>
+            {data.customize === false &&
+              !data.unavailable &&
+              !data.denied &&
+              agents.some((a) => a.canOpen) && (
+                <FutureAction>Customize an agent</FutureAction>
+              )}
           </div>
         </>
       ) : (

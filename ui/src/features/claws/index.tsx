@@ -32,7 +32,7 @@ import {
 } from '@/components/ui/tooltip'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { EmptyState } from '@/components/empty-state'
-import { FutureAction } from '@/components/future-action'
+import { FutureActions } from '@/components/future-action'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
@@ -178,6 +178,9 @@ export function Claws() {
         {(claws) => (
           <>
             <Agents
+              planned={claws.some(
+                (c) => !!c.account && accounts?.some((a) => a.id === c.account)
+              )}
               claws={claws}
               selfHosted={selfHosted.gateways}
               pending={selfHosted.pending}
@@ -186,14 +189,6 @@ export function Claws() {
               filter={filter}
               onFilter={setFilter}
             />
-            {claws.some(
-              (c) => c.account && accounts?.some((a) => a.id === c.account)
-            ) && (
-              <div className='mt-6 flex flex-wrap gap-3'>
-                <FutureAction>Systems</FutureAction>
-                <FutureAction>Customize an agent</FutureAction>
-              </div>
-            )}
           </>
         )}
       </QueryView>
@@ -230,6 +225,7 @@ function ViewTab({
 }
 
 function Agents({
+  planned,
   claws,
   selfHosted,
   pending,
@@ -238,6 +234,7 @@ function Agents({
   filter,
   onFilter,
 }: {
+  planned: boolean
   claws: Claw[]
   selfHosted: SelfHostedGateway[]
   pending: boolean
@@ -327,16 +324,21 @@ function Agents({
     )
   return (
     <>
-      <StatusChips
-        filter={filter}
-        onFilter={onFilter}
-        counts={{
-          all: found.length,
-          online: found.filter((c) => stateOf(c) === 'online').length,
-          offline: found.filter((c) => stateOf(c) === 'offline').length,
-          unknown: found.filter((c) => stateOf(c) === 'unknown').length,
-        }}
-      />
+      <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+        <StatusChips
+          filter={filter}
+          onFilter={onFilter}
+          counts={{
+            all: found.length,
+            online: found.filter((c) => stateOf(c) === 'online').length,
+            offline: found.filter((c) => stateOf(c) === 'offline').length,
+            unknown: found.filter((c) => stateOf(c) === 'unknown').length,
+          }}
+        />
+        {planned && (
+          <FutureActions actions={['Systems', 'Customize an agent']} />
+        )}
+      </div>
       {found.length === 0 ? (
         <NoMatch search={search} />
       ) : shown.length === 0 ? (
@@ -395,7 +397,7 @@ function StatusChips({
       : []),
   ]
   return (
-    <div className='mb-4 flex flex-wrap gap-2' role='group' aria-label='Status'>
+    <div className='flex flex-wrap gap-2' role='group' aria-label='Status'>
       {chips.map((c) => {
         const on = filter === c.key
         return (
