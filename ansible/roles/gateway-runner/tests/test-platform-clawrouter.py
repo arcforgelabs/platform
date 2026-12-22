@@ -1162,6 +1162,7 @@ class Snapshot(unittest.TestCase):
             data = json.loads(Path(path).read_text())
             self.assertEqual((len(data["policies"]), len(data["tenants"]), len(data["grants"])), (1, 1, 1))
             self.assertIn("1 grants", note)
+            self.assertNotIn(path, note)
         self.assertFalse([x for x in fake.calls if x[0] != "GET"])
 
     def test_a_grant_with_a_credential_field_is_not_written(self):

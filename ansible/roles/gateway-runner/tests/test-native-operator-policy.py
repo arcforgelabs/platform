@@ -33,6 +33,23 @@ def environment():
 
 
 class RehearsalPolicy(unittest.TestCase):
+    def test_exact_router_snapshot_only(self):
+        template = environment().get_template("sudoers-operators.j2")
+        for host, enabled, name, keys, offered in [
+            ("prod-forge-gateway", True, "samuel", True, True),
+            ("prod-forge-gateway", False, "samuel", True, False),
+            ("prod-forge-gateway", "false", "samuel", True, False),
+            ("prod-forge-gateway-next", True, "samuel", True, False),
+            ("prod-forge-gateway", True, "other", True, False),
+            ("prod-forge-gateway", True, "samuel", False, False),
+        ]:
+            op = dict(self.hardware_operator() if keys else {}, name=name)
+            output = template.render(ansible_managed="fixture", platform_operators=[op],
+                                     platform_mint_scripts=[], inventory_hostname=host,
+                                     platform_direct_role_enabled=enabled)
+            lines = [line for line in output.splitlines() if "platform-clawrouter" in line]
+            self.assertEqual(lines, ["samuel ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^snapshot$"] if offered else [])
+
     def test_sure_capacity_only_for_named_gateway_operator(self):
         template = environment().get_template("sudoers-operators.j2")
         for host, enabled, name, offered in [
