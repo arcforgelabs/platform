@@ -25,7 +25,7 @@ import {
 } from '@/lib/console-api'
 import { since } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
   DropdownMenu,
@@ -192,6 +192,9 @@ function CardPicture({
   )
 }
 
+const artworkControl =
+  'rounded-full hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:bg-primary/15 data-[state=open]:text-primary dark:hover:bg-primary/15 dark:focus-visible:bg-primary/15 dark:data-[state=open]:bg-primary/15 motion-reduce:transition-none'
+
 // The agent card: generated ASCII art from the agent's name on a faint accent
 // band (Samuel, 24 Nov 2026: one consistent style, the Lobsterdex art moves to
 // a small avatar beside the name), with a dashed live strip under the band,
@@ -299,7 +302,11 @@ export function ClawCard({
             target='_blank'
             rel='noopener noreferrer'
             aria-label={`Open ${claw.label}`}
-            className='group/open absolute start-4 bottom-4 z-[2] flex h-8 shrink-0 items-center rounded-full border bg-card px-[7px] text-muted-foreground transition-colors duration-200 outline-none hover:border-primary/60 hover:bg-[color-mix(in_srgb,var(--primary)_15%,var(--card))] hover:text-primary focus-visible:border-primary/60 focus-visible:bg-[color-mix(in_srgb,var(--primary)_15%,var(--card))] focus-visible:text-primary motion-reduce:transition-none'
+            className={cn(
+              buttonVariants({ variant: 'outline', size: 'icon' }),
+              artworkControl,
+              'group/open absolute start-4 bottom-4 z-[2] w-auto gap-0 px-[9px] opacity-80 duration-200 group-focus-within/card:opacity-100 group-hover/card:opacity-100 [@media(hover:none)]:opacity-100'
+            )}
           >
             <OpenClawMark outline className='size-4 shrink-0' />
             <span
@@ -572,7 +579,7 @@ function ClawActions({
               ref={menuButton}
               variant='outline'
               size='icon'
-              className='rounded-full hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:bg-primary/15 data-[state=open]:text-primary dark:hover:bg-primary/15'
+              className={artworkControl}
               aria-label={`More for ${claw.label}`}
             >
               <Ellipsis />
