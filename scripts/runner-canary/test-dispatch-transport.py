@@ -11,7 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import dispatch_fence as lock
 import dispatch_transport as transport
@@ -42,9 +42,11 @@ class Boundary(unittest.TestCase):
         control = Mock()
         control.ready.return_value = True
         self.enterContext(patch.object(transport, "Control", type(control)))
+        provider = Mock(address="100.64.0.1", side_effect=lambda handle: self.handlers.append(handle) or nullcontext())
+        provider.current.return_value = True
+        self.enterContext(patch.object(transport, "Provider", type(provider)))
         self.enterContext(patch.object(transport, "PROOF_HOST", transport.ProofHost(
-            "100.64.0.1", self.server, lambda handle: self.handlers.append(handle) or nullcontext(),
-            control, Mock())))
+            "100.64.0.1", self.server, provider, control, Mock())))
         self.server_cert = server
         self.identity = sha256(ssl.PEM_cert_to_DER_cert(self.clients[0][0].read_text())).hexdigest()
         self.installed = {"qualification": "e"*64}
@@ -122,10 +124,16 @@ class Boundary(unittest.TestCase):
     def test_create(self):
         self.allowed()
 
+    def test_listener_loss_holds_attempt(self):
+        self.exercise_lease(True)
+
     def test_only_retained_socket_and_exact_attempt(self):
+        self.exercise_lease(False)
+
+    def exercise_lease(self, lose_listener):
         uid = os.geteuid()
         accounts = {"writer-supervisor": uid, "writer-dispatch": uid, "writer-restore": uid+1}
-        bound = transport.BoundService(self.service, self.pin, self.scope)
+        bound = transport.BoundService(self.service, self.pin, self.scope, transport.PROOF_HOST)
         self.assertFalse(bound.current_attempt({}))
         with (patch.object(wire, "PATH", self.path), patch.object(wire, "account", accounts.__getitem__),
               wire.listener() as listener, ThreadPoolExecutor() as pool):
@@ -147,11 +155,23 @@ class Boundary(unittest.TestCase):
                 workers = [pool.submit(bound.current_attempt, key) for _ in range(10)]
                 self.assertTrue(view.check())
                 self.assertTrue(all(task.result(timeout=5) for task in workers))
-                server[0].shutdown(socket.SHUT_RDWR)
-                serving.result(timeout=5)
+                if lose_listener:
+                    post, exchange = bound.api.post, bound.exchange
+                    transport.PROOF_HOST.register.current.return_value = False
+                    self.assertFalse(view.check())
+                    transport.PROOF_HOST.register.current.return_value = True
+                    for action in (post, exchange, lambda: bound.finish(key, "f"*64)):
+                        with self.assertRaises(PermissionError):
+                            action()
+                    for action in (self.service.api.post, self.service.exchange, self.service.finish):
+                        action.assert_not_called()
+                else:
+                    server[0].shutdown(socket.SHUT_RDWR)
+                    serving.result(timeout=5)
                 self.assertFalse(bound.current_attempt(key))
                 self.assertFalse(view.check())
             self.assertFalse(bound.current_attempt(key))
+            serving.result(timeout=5)
         with self.authority.transaction() as (db, _):
             self.assertEqual(db.execute("SELECT target,scope,released FROM attempts").fetchall(),
                              [("pilot", self.scope, None)])
@@ -159,7 +179,7 @@ class Boundary(unittest.TestCase):
     def test_replaced_lease_is_sticky(self):
         lease = Mock(generation=1, pause_id="original", identity="a"*64)
         lease.check.return_value = True
-        bound = transport.BoundService(self.service, self.pin, self.scope)
+        bound = transport.BoundService(self.service, self.pin, self.scope, transport.PROOF_HOST)
         with patch.object(transport, "Client") as client:
             client.return_value.exclusive.return_value = nullcontext(lease)
             with bound.exclusive(self.pin, self.scope) as view:
@@ -172,6 +192,37 @@ class Boundary(unittest.TestCase):
             with self.assertRaises(PermissionError), bound.exclusive(self.pin, self.scope):
                 self.fail("reacquired")
             client.return_value.exclusive.assert_called_once()
+
+    def test_uncertain_post_or_failed_join_cannot_finish(self):
+        host = transport.PROOF_HOST
+        lease = Mock(generation=1, pause_id="original", identity="a"*64)
+        lease.check.return_value = True
+        key = dict(scope=self.scope, generation=1, pause_id="original", fence="a"*64)
+
+        def drop():
+            host.register.current.return_value = False
+            return "uncertain"
+
+        with patch.object(transport, "Client") as client:
+            client.return_value.exclusive.return_value = nullcontext(lease)
+            self.service.api.post.side_effect = drop
+            bound = transport.BoundService(self.service, self.pin, self.scope, host)
+            with bound.exclusive(self.pin, self.scope) as view:
+                with self.assertRaises(PermissionError):
+                    bound.api.post()
+                self.assertFalse(view.check())
+                with self.assertRaises(PermissionError):
+                    bound.finish(key, "f"*64)
+            host.register.seal.assert_not_called()
+            self.service.api.post.assert_called_once()
+            host.register.current.return_value = True
+            host.register.seal.return_value = False
+            bound = transport.BoundService(self.service, self.pin, self.scope, host)
+            with bound.exclusive(self.pin, self.scope) as view:
+                with self.assertRaises(PermissionError):
+                    bound.finish(key, "f"*64)
+                self.assertFalse(view.check())
+            self.service.finish.assert_not_called()
 
     def test_challenge_callback_only_inside_same_lease(self):
         lease = Mock(generation=1, pause_id="original", identity="a"*64)
@@ -250,7 +301,7 @@ class Boundary(unittest.TestCase):
         self.service.approved.assert_called_once_with(self.scope, "local-approval")
         self.service.reviewed_release.assert_called_with(self.scope)
         terms = engine.WriterInputs(engine.PILOT, self.plan, self.operation, "github")
-        reviewed.assert_called_once_with(self.service.api.get, self.source, self.installed, terms,
+        reviewed.assert_called_once_with(ANY, self.source, self.installed, terms,
                                          1, 2, 3, receipt.reviewed_sha256)
         self.service.api.post.assert_not_called()
         with self.authority.transaction() as (db, _):

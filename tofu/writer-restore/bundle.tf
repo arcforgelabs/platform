@@ -14,6 +14,7 @@ locals {
     "dispatch_control.py",
     "dispatch_evidence.py",
     "dispatch_fence.py",
+    "dispatch_socket.py",
     "dispatch_transport.py",
     "enroll.py",
     "fence_socket.py",

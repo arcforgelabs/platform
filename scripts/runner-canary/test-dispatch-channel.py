@@ -144,14 +144,17 @@ class Channel(unittest.TestCase):
 
         control.ready = lambda: True
         self.enterContext(patch.object(transport, "Control", type(control)))
-        config = transport.ProofHost(
-            self.host, self.server, lambda handle: handlers.append(handle) or nullcontext(),
-            control, self.case.fetch)
+        provider = Mock(address=self.host, side_effect=lambda handle: handlers.append(handle) or nullcontext())
+        provider.current.return_value = True
+        provider.owns.return_value = True
+        self.enterContext(patch.object(transport, "Provider", type(provider)))
+        config = transport.ProofHost(self.host, self.server, provider, control, self.case.fetch)
         node = dict(StableID="node-a", Addresses=[self.peer + "/32"], Tags=list(assigned.tags))
         with patch.object(transport, "PROOF_HOST", config), patch.object(transport.subprocess, "run") as who:
             who.return_value.stdout = json.dumps({"Node": node}).encode()
             with transport.proof_scope(local, "create", self.case.dispatch):
                 self.exchange(None, handler=handlers[0])
+                provider.admit.assert_called_once_with(self.enrollment)
                 self.assertEqual(who.call_args.args[0], ["/usr/bin/tailscale", "whois", "--json",
                                                          self.peer + ":30000"])
                 for changed in (replace(self.enrollment, job="release"), replace(self.enrollment, run="42"),
