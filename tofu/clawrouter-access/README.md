@@ -133,6 +133,12 @@ change box model authentication or give customers an admin role.
    apply/clawrouter-access.env. Use place-key under the operator runbook.
    Never copy a different stack's login without verifying the address. It must match the Staff username
    and organisation domain. Never publish the address in plan evidence.
+   Check both plans independently. A successful preview proves only
+   the plan input. The saved plan before approval checks the apply input.
+   A missing email means no effective value reached the stack. Empty and
+   mismatched values are separate refusals. Stop on any refusal. Do not
+   print or replace the protected value. Confirm the provider input is
+   active by checking for the Samuel policy, even on a no-change run.
    Review the plan for one allow policy and one in-place app change.
    Refuse service-token, path, audience, provider or other resource drift.
    Retain gateway access first. Use the existing journal and operator gates
