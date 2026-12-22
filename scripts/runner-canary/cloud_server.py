@@ -10,7 +10,7 @@ from base64 import b64encode
 from functools import wraps
 import json
 import re
-from threading import Lock
+from threading import RLock
 import time
 
 from cloud_jobs import requests
@@ -46,7 +46,7 @@ class Stream:
         self.services = services
         self.dispatch_key, self.observer_key = dispatch_key, observer_key
         self.root = directory
-        self.lock = Lock()
+        self.lock = RLock()
         self.prefix = lane + "-" + order["receipt"] + "-"
         self.seq, self.phase = 0, "challenge"
         record(directory, self.prefix + "bound", dict(peer=self.peer, uid=uid, subject=subject,

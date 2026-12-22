@@ -74,7 +74,7 @@ def check(account):
     return restore
 
 
-def download(ticket, expected, now):
+def delivery_path(ticket, expected, now):
     if not re.fullmatch("[a-f0-9]{64}", expected) or set(ticket) != {"issued", "key_id", "signature"}:
         raise ValueError("Invalid delivery")
     issued = datetime.strptime(ticket["issued"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
@@ -82,11 +82,16 @@ def download(ticket, expected, now):
     if not (0 <= now - issued.timestamp() < 900 and re.fullmatch("[a-f0-9]{32}", key)
             and re.fullmatch("[a-f0-9]{64}", signature)):
         raise ValueError("Invalid delivery")
-    host = "fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com"
+
     path = (f"/arcforge-platform-tfstate-writer-restore/boot/{expected}.json"
             f"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={key}%2F{issued:%Y%m%d}%2Fauto%2Fs3%2Faws4_request"
             f"&X-Amz-Date={issued:%Y%m%dT%H%M%SZ}&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature={signature}")
-    client = http.client.HTTPSConnection(host, timeout=15)
+    return path
+
+
+def download(ticket, expected, now):
+    path = delivery_path(ticket, expected, now)
+    client = http.client.HTTPSConnection("fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com", timeout=15)
     try:
         client.request("GET", path)
         response = client.getresponse()
