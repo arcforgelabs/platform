@@ -303,8 +303,11 @@ header [data-slot='sidebar-trigger'] {
 }
 /* Desktop sections share an edge with the workspace, including on hover.
    The drawer lives in a portal and never changes the workspace corners. */
-[data-slot='sidebar-wrapper'] > #section-panel {
+[data-slot='sidebar-wrapper'] > #section-panel,
+.section-surface {
   background: color-mix(in srgb, var(--bg) 70%, var(--bg-elevated) 30%);
+}
+[data-slot='sidebar-wrapper'] > #section-panel {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 4.5%, transparent);
 }
 #section-panel + [data-slot='sidebar-inset'] {
