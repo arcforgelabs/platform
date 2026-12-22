@@ -20,7 +20,7 @@ export function NewRequest({ account }: { account?: string }) {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button variant='ghost' className='w-full justify-start'>
+        <Button className='max-md:h-10 max-md:rounded-full'>
           <SquarePen /> New request
         </Button>
       </SheetTrigger>

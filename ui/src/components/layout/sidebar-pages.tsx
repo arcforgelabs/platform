@@ -12,6 +12,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { useSectionPanel } from './section-panel'
 import type { NavItem, NavLink } from './types'
 
 function readPins(key: string | undefined, defaults: string[]) {
@@ -45,6 +46,7 @@ export function SidebarPages({
   renderPage: (item: NavItem) => ReactNode
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
+  const panel = useSectionPanel()
   const links = items.filter((i): i is NavLink => !!i.url && !i.menu)
   const fixed = links.filter(
     (item) => item.url === '/' || item.url === '/agents'
@@ -135,7 +137,20 @@ export function SidebarPages({
                   >
                     <Link
                       to={item.url}
-                      onClick={() => {
+                      onClick={(event) => {
+                        if (
+                          !isMobile &&
+                          active(item) &&
+                          item.url === '/support' &&
+                          !panel.open &&
+                          !event.metaKey &&
+                          !event.ctrlKey &&
+                          !event.shiftKey &&
+                          !event.altKey
+                        ) {
+                          event.preventDefault()
+                          panel.setOpen(true)
+                        }
                         setOpen(false)
                         setEditing(false)
                         setOpenMobile(false)

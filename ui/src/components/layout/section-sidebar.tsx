@@ -104,7 +104,11 @@ export function SectionPanelProvider({
     cancel()
     setPeeked(section.title)
     if (focus)
-      requestAnimationFrame(() => panel.current?.querySelector('a')?.focus())
+      requestAnimationFrame(() =>
+        panel.current
+          ?.querySelector<HTMLElement>('a, [data-panel-focus]')
+          ?.focus()
+      )
   }
   useEffect(() => {
     if (!preview) return
@@ -164,7 +168,7 @@ export function SectionPanelProvider({
 export function SectionSidebar() {
   const { section, open, setOpen, preview, leave, cancel, close, panel } =
     useSectionPanel()
-  if (!section || (!open && !preview)) return null
+  if (!section?.items.length || (!open && !preview)) return null
   return (
     <div
       className={
@@ -220,7 +224,7 @@ export function SectionSidebar() {
 
 export function SectionTabs() {
   const section = useSection()
-  if (!section) return null
+  if (!section?.items.length) return null
   return (
     <nav
       aria-label={section.title}

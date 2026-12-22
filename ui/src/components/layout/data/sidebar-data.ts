@@ -71,6 +71,7 @@ export const sidebarData: SidebarData = {
     },
   ],
   sections: [
+    { title: 'Support', paths: ['/support'], items: [] },
     {
       title: 'Staff',
       paths: ['/staff'],
