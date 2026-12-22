@@ -10,6 +10,7 @@ import { Main } from '@/components/layout/main'
 type PageProps = {
   title: string
   fluid?: boolean
+  mobileTitle?: string
   titleContext?: React.ReactNode
   description?: React.ReactNode
   actions?: React.ReactNode
@@ -19,6 +20,7 @@ type PageProps = {
 export function Page({
   title,
   fluid,
+  mobileTitle,
   titleContext,
   description,
   actions,
@@ -28,7 +30,7 @@ export function Page({
   return (
     <>
       {/* The account menu and theme live in the sidebar, once. */}
-      <Header title={title} actionsRef={setSlot} />
+      <Header title={mobileTitle ?? title} actionsRef={setSlot} />
       <Main fluid={fluid}>
         {/* A content page: title and content in one centred column, as the
             Blacksmith console's Usage & Billing. A page that is not

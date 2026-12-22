@@ -859,7 +859,9 @@ describe('Agents page', () => {
 })
 
 it('keeps the Agents list free of duplicate planned navigation actions', async () => {
-  vi.stubGlobal('fetch', async () => Response.json([]))
+  vi.stubGlobal('fetch', async (path: string) =>
+    Response.json(path.endsWith('/removal') ? { removal: null } : [])
+  )
   const s = await renderRoute('/agents', {
     claws: [{ ...claws[0], account: 'c7k2mq' }],
     me: {

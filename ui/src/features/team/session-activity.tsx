@@ -150,9 +150,9 @@ function History({
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:flex-1'>
+        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:min-w-[110px] max-sm:flex-1'>
           <select
-            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full'
+            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full max-sm:ps-2 max-sm:pe-6 max-sm:text-xs'
             aria-label='Person'
             value={person}
             onChange={(e) => choosePerson(e.target.value)}
@@ -168,12 +168,12 @@ function History({
           </select>
           <ChevronDown
             aria-hidden
-            className='pointer-events-none absolute end-3 size-4 text-muted-foreground'
+            className='pointer-events-none absolute end-3 size-4 text-muted-foreground max-sm:end-1.5'
           />
         </span>
-        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:flex-1'>
+        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:min-w-[110px] max-sm:flex-1'>
           <select
-            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full'
+            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full max-sm:ps-2 max-sm:pe-6 max-sm:text-xs'
             aria-label='Agent'
             value={agent}
             onChange={(e) => {
@@ -191,12 +191,12 @@ function History({
           </select>
           <ChevronDown
             aria-hidden
-            className='pointer-events-none absolute end-3 size-4 text-muted-foreground'
+            className='pointer-events-none absolute end-3 size-4 text-muted-foreground max-sm:end-1.5'
           />
         </span>
-        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:flex-1'>
+        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:min-w-[110px] max-sm:flex-1'>
           <select
-            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full'
+            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full max-sm:ps-2 max-sm:pe-6 max-sm:text-xs'
             aria-label='Period'
             value={days}
             onChange={(e) => range(Number(e.target.value))}
@@ -209,7 +209,7 @@ function History({
           </select>
           <ChevronDown
             aria-hidden
-            className='pointer-events-none absolute end-3 size-4 text-muted-foreground'
+            className='pointer-events-none absolute end-3 size-4 text-muted-foreground max-sm:end-1.5'
           />
         </span>
       </div>

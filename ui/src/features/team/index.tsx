@@ -37,6 +37,7 @@ export function Team() {
   return (
     <Page
       title='Members'
+      mobileTitle='People'
       titleContext={
         team?.account && (
           <OrganisationPicker

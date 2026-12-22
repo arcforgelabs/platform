@@ -229,7 +229,11 @@ export function SectionTabs() {
   return (
     <nav
       aria-label={section.title}
-      className='mb-3 flex flex-wrap items-center gap-1 md:hidden'
+      className={
+        section.title === 'People'
+          ? 'mb-4 grid grid-cols-2 border-b md:hidden'
+          : 'mb-3 flex flex-wrap items-center gap-1 md:hidden'
+      }
     >
       {section.items.map((item) => (
         <Link
@@ -237,8 +241,15 @@ export function SectionTabs() {
           to={item.url}
           search={section.title === 'People' ? true : undefined}
           activeOptions={{ exact: true, includeSearch: false }}
-          className='rounded-full border px-3 py-1 text-sm whitespace-nowrap text-muted-foreground aria-[current=page]:border-strong/30 aria-[current=page]:text-strong'
+          className={
+            section.title === 'People'
+              ? 'flex h-11 items-center justify-center gap-2 border-b-2 border-transparent text-sm font-medium text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset aria-[current=page]:border-primary aria-[current=page]:text-strong'
+              : 'rounded-full border px-3 py-1 text-sm whitespace-nowrap text-muted-foreground aria-[current=page]:border-strong/30 aria-[current=page]:text-strong'
+          }
         >
+          {section.title === 'People' && item.icon && (
+            <item.icon aria-hidden className='size-4' />
+          )}
           {item.title}
         </Link>
       ))}

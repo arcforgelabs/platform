@@ -34,6 +34,7 @@ type Sent = { url: string; method: string; body: unknown }
 function worker(list: ClawBackups[] = backups) {
   const sent: Sent[] = []
   vi.spyOn(window, 'fetch').mockImplementation(async (input, init) => {
+    if (String(input) === '/api/me/claws') return Response.json({ claws: [] })
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     if (method !== 'GET') sent.push({ url: String(input), method, body })
@@ -140,6 +141,7 @@ describe('Agent tools', () => {
   it('imports a stock backup file in parts, with the steps for the agent', async () => {
     const sent: { url: string; method: string; type: string | null }[] = []
     vi.spyOn(window, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/me/claws') return Response.json({ claws: [] })
       const url = String(input)
       const method = init?.method ?? 'GET'
       const type = new Headers(init?.headers).get('content-type')
