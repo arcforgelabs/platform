@@ -1966,11 +1966,13 @@ async function listTickets(db, filter, limit = 200) {
     args.push(time3, time3, filter.after.id);
   }
   const page = `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`;
-  const rows2 = await db.prepare(
-    filter.account && filter.includeLatest ? `SELECT t.*, m.id AS latest_id, m.author_kind AS latest_kind, substr(m.body,1,160) AS latest_body
-    FROM (${page}) t LEFT JOIN support_messages m ON m.ticket_id = t.id AND m.id = (
+  const preview = filter.account && filter.includeLatest;
+  const columns = preview ? ", m.id AS latest_id, m.author_kind AS latest_kind, substr(m.body,1,160) AS latest_body" : "";
+  const join = preview ? `LEFT JOIN support_messages m ON m.ticket_id = t.id AND m.id = (
       SELECT z.id FROM support_messages z WHERE z.ticket_id = t.id ORDER BY z.at DESC, z.id DESC LIMIT 1
-    ) ORDER BY t.updated_at DESC, t.id` : page
+    )` : "";
+  const rows2 = await db.prepare(
+    `SELECT t.*${columns} FROM (${page}) t ${join} ORDER BY t.updated_at DESC, t.id`
   ).bind(...args, limit).all();
   return rows2.results.map((row) => {
     const ticket = toTicket(row);
