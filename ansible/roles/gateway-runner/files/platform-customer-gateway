@@ -2160,6 +2160,38 @@ def rehearsal_push(outputs, host):
     return push
 
 
+def box_monitoring_input(dest, env, client, account, text, built):
+    """Read through the registered owner, never through an Ansible pipe."""
+    import yaml
+    try:
+        profile = yaml.safe_load(text)
+        box = profile.get("boxes", {account: {}})[client]
+        if box is None:
+            box = {}
+        enabled = box.get("box_status", profile.get("box_status", True))
+        instance = box.get("instance", profile.get("instance", "01"))
+        if profile["id"] != account or type(enabled) is not bool:
+            raise ValueError
+    except (yaml.YAMLError, ValueError, AttributeError, KeyError, TypeError):
+        raise ValueError("invalid monitoring inventory") from None
+    if not enabled:
+        return None
+    host = f"prod-gw-{client}-{instance}"
+    if (not BOX_ID.fullmatch(client) or not re.fullmatch(r"[0-9]{2}", str(instance))
+            or (built.get("account"), built.get("host"), built.get("ssh_hostname")) != (
+                account, host, f"{client}-ssh.arcforge.space")):
+        raise ValueError("monitoring target differs from built host")
+    result = provider_run([PLATFORM_TOFU, "output", "tofu/grafana"], cwd=dest, env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, monitoring_host=host)
+    if result.returncode:
+        raise ValueError("could not read monitoring output")
+    try:
+        push = rehearsal_push(json.loads(result.stdout), host)
+    except (ValueError, AttributeError, TypeError):
+        raise ValueError("invalid or missing monitoring input for this host") from None
+    return {"security_agent_grafana_env": push, "gateway_monitoring_host": host}
+
+
 def run_monitoring(dest, env, mode):
     """Only the rehearsal's managed collector. No Gateway role or application secrets."""
     host = "prod-gw-b2ka0z-01"
@@ -2524,6 +2556,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             return 0
         internal_identity = None
         box_users = None
+        monitoring_input = None
         run_env = env
         ssh_ca = ""
         expiry = ""
@@ -2538,6 +2571,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
+            if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
+                monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
             if login == "arcforge" and mode not in ("support", "archive-cancel"):
                 box_users = keycloak_box_users(account, client)
             secrets = {}
@@ -2673,6 +2708,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             finally:
                 if os.path.exists(pending):
                     os.unlink(pending)
+        if monitoring_input is not None:
+            with tempfile.NamedTemporaryFile(dir="/run", suffix=".json") as private:
+                private.write(json.dumps(monitoring_input).encode())
+                private.flush()
+                cmd += ["--extra-vars", "@" + private.name]
+                return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
         status = subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
         if status == 0 and mode in ("archive-restore", "archive-cancel") and os.path.exists(archive_hold):
             os.unlink(archive_hold)

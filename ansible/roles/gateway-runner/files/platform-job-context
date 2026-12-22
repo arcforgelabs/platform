@@ -425,7 +425,7 @@ class Job:
             return "tofu/github"
         raise ValueError("reviewed parent has no exact source/state invocation")
 
-    def _policy(self, args, env):
+    def _policy(self, args, env, *, monitoring_host=None):
         """Installed owner identity selects policy; an env selector never does."""
         owner, mode = os.path.basename(self.owner), args[0]
         if owner == "platform-role-direct" or mode == "reef-support-apply":
@@ -623,6 +623,15 @@ class Job:
             if len(self.owner_args) < 3:
                 raise ValueError("customer owner has no exact target")
             box = self.owner_args[1]
+            # #2522. The installed parent selects one host before Ansible.
+            action, _, source, *tail = self.owner_args
+            if (args == ["output", "tofu/grafana"] and source == self.sha
+                    and re.fullmatch(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}", box)
+                    and re.fullmatch(rf"prod-gw-{box}-[0-9]{{2}}", monitoring_host or "")
+                    and action in ("check", "apply", "restore-test", "sandbox-test")
+                    and (not tail or (action in ("apply", "restore-test") and len(tail) == 2
+                                      and tail[0] == "--data" and SHA.fullmatch(tail[1])))):
+                return
             if (self.owner_args in (["monitoring-check", "b2ka0z", self.sha],
                                     ["monitoring-install", "b2ka0z", self.sha])
                     and args == ["output", "tofu/grafana"]):
@@ -941,7 +950,7 @@ class Job:
         env[CHANNEL] = self.path
         pending_plan = None
         if os.path.basename(tool) == "platform-tofu":
-            self._policy(argv[1:], env)
+            self._policy(argv[1:], env, monitoring_host=kwargs.pop("monitoring_host", None))
             self._allow_plan(argv[1:])
             self._verify_source()
             pending_plan = self._plan_start(argv[1:])

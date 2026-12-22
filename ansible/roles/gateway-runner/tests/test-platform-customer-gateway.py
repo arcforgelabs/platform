@@ -2015,7 +2015,7 @@ tofu() {
         with self.assertRaises(ValueError):
             pcg.box_file(dest, "b4x9tz")
 
-    def run_v2(self, mode, outputs=None, users=None, box="b4x9tz", account="cqrs00"):
+    def run_v2(self, mode, outputs=None, users=None, box="b4x9tz", account="cqrs00", registered=False):
         rs, work, secrets = self.fake()
         with open(os.path.join(secrets, box + "-backup.env"), "w") as f:
             f.write("r2_access_key_id=id-2\nr2_secret_access_key=sec-2\n")
@@ -2031,6 +2031,10 @@ tofu() {
         def run(cmd, **kw):
             if cmd[0] == pcg.PLATFORM_TOFU:
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs or self.V2_OUTPUTS).encode())
+            if registered:
+                path = Path(cmd[-1].removeprefix("@"))
+                seen.update(private=path, private_mode=path.stat().st_mode & 0o777,
+                            payload=json.loads(path.read_text()), env=kw["env"])
             seen["cmd"] = cmd
             if mode == "support":
                 controller = json.loads(cmd[3])["openclaw_gateway_controller_secrets"]
@@ -2050,7 +2054,15 @@ tofu() {
                 mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc, \
                 mock.patch.object(pcg, "keycloak_support_expiry", return_value="",
                                   side_effect=AssertionError("users read support grants") if mode == "users" else None):
-            code = pcg.main([mode, box, SHA])
+            if registered:
+                def start(rs, sha, dest, tool):
+                    return types.SimpleNamespace(source=dest, run=run, close=lambda: None)
+                make = tempfile.NamedTemporaryFile
+                with mock.patch.object(pcg, "start_provider_job", side_effect=start), mock.patch.object(
+                        pcg.tempfile, "NamedTemporaryFile", side_effect=lambda **kw: make(dir=work, suffix=kw["suffix"])):
+                    code = pcg.main([mode, box, SHA])
+            else:
+                code = pcg.main([mode, box, SHA])
         return code, seen, kc, rs
 
     def test_support_is_only_a_principals_job_and_never_initializes_box_secrets(self):
@@ -2078,6 +2090,59 @@ tofu() {
                 self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_support_ssh_enrolled"], True)
                 self.assertEqual(seen["controller"].get("support_ssh_lookup"), entry.get("b4x9tz"))
                 self.assertNotIn(lookup["token"], " ".join(seen["cmd"]))
+
+    def test_gateway_build_monitoring_policy(self):
+        context = load("build_context", os.path.join(FILES, "platform-job-context"))
+        job = types.SimpleNamespace(owner="platform-customer-gateway", sha=SHA, authority={})
+        for action, suffix, allowed in [
+            ("check", [], True), ("apply", [], True), ("sandbox-test", [], True),
+            ("restore-test", ["--data", "b" * 40], True), ("apply", ["--data", "bad"], False),
+            ("users", [], False), ("check", ["--data", SHA], False), ("support", [], False),
+        ]:
+            job.owner_args = [action, "b4x9tz", SHA, *suffix]
+            with self.assertRaises(ValueError):
+                context.Job._policy(job, ["output", "tofu/grafana"], {}, monitoring_host="prod-gw-b2ka0z-01")
+            if allowed:
+                context.Job._policy(job, ["output", "tofu/grafana"], {}, monitoring_host="prod-gw-b4x9tz-01")
+            job.owner_args[2] = "b" * 40 if allowed else SHA
+            with self.assertRaises(ValueError):
+                context.Job._policy(job, ["output", "tofu/grafana"], {}, monitoring_host="prod-gw-b4x9tz-01")
+
+    def test_build_monitoring_scopes_input(self):
+        host = "prod-gw-b4x9tz-01"
+        built = dict(account="cqrs00", host=host, ssh_hostname="b4x9tz-ssh.arcforge.space")
+        profile = "id: cqrs00\nboxes:\n  b4x9tz:\n"
+        push = ("GRAFANA_PROM_URL=https://example.invalid/write\nGRAFANA_PROM_USER=1\n"
+                "GRAFANA_LOKI_URL=https://example.invalid/logs\nGRAFANA_LOKI_USER=2\nGRAFANA_TOKEN=fake\n")
+        def read(text=profile, target=built):
+            return pcg.box_monitoring_input("/source", {}, "b4x9tz", "cqrs00", text, target)
+        with mock.patch.object(pcg, "provider_run") as run:
+            self.assertIsNone(read(profile + "    box_status: false\n"))
+            for key in built:
+                with self.assertRaises(ValueError):
+                    read(target={**built, key: "wrong"})
+            run.assert_not_called()
+            run.return_value.returncode = 0
+            run.return_value.stdout = json.dumps({"alloy_env": {"value": {host: push, "other": "private"}}})
+            self.assertEqual(read(), {"security_agent_grafana_env": push, "gateway_monitoring_host": host})
+            run.return_value.stdout = json.dumps({"alloy_env": {"value": {"other": "private"}}})
+            with self.assertRaisesRegex(ValueError, "missing monitoring input"):
+                read()
+
+    def test_registered_build_monitoring_private_file(self):
+        host = "prod-gw-b4x9tz-01"
+        push = ("GRAFANA_PROM_URL=https://example.invalid/write\nGRAFANA_PROM_USER=1\n"
+                "GRAFANA_LOKI_URL=https://example.invalid/logs\nGRAFANA_LOKI_USER=2\nGRAFANA_TOKEN=fake\n")
+        outputs = json.loads(json.dumps(self.V2_OUTPUTS))
+        outputs["gateways"]["value"]["b4x9tz"].update(host=host, ssh_hostname="b4x9tz-ssh.arcforge.space")
+        outputs["alloy_env"] = {"value": {host: push, "other": "never copy"}}
+        for mode in ("check", "apply", "restore-test", "sandbox-test"):
+            code, seen, _, _ = self.run_v2(mode, outputs, registered=True)
+            self.assertEqual(code, 0)
+            self.assertEqual(seen["private_mode"], 0o600)
+            self.assertEqual(seen["payload"], {"gateway_monitoring_host": host, "security_agent_grafana_env": push})
+            self.assertNotIn("GRAFANA_TOKEN", str((seen["cmd"], seen["env"])))
+            self.assertFalse(seen["private"].exists())
 
     def test_monitoring_bound_to_installed_rehearsal(self):
         push = ("GRAFANA_PROM_URL=https://example.invalid/write\nGRAFANA_PROM_USER=1\n"
