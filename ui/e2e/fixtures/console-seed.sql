@@ -15,6 +15,10 @@ INSERT INTO fixture.agent VALUES
 ('c7k2mq','bef456','Luna','blue',null,'{}','{"cpuPercent":24,"memoryBytes":4294967296,"storageBytes":25769803776}',7,now()-interval '2 hours');
 CREATE TABLE fixture.session(agent text references fixture.agent,uid text references fixture.person,at_ms bigint,status text);
 INSERT INTO fixture.session SELECT id,'owner',extract(epoch from now())*1000-3600000,'completed' FROM fixture.agent;
+INSERT INTO fixture.session
+SELECT id,'owner',extract(epoch from now())*1000-i::bigint*86400000-n*3600000,'completed'
+FROM fixture.agent CROSS JOIN generate_series(8,29) i CROSS JOIN LATERAL generate_series(1,1+(i*7)%5) n
+WHERE account='c7k2mq' AND id='bbc123' AND i%6<>0;
 CREATE TABLE fixture.preference(account text references fixture.org,uid text references fixture.person,category text,enabled boolean);
 INSERT INTO fixture.preference SELECT account,uid,category,true FROM fixture.membership CROSS JOIN unnest(array['agent.ready','backup.failed','support.reply','billing','incident']) category WHERE role='owner' or category<>'billing';
 CREATE TABLE fixture.integration(account text references fixture.org,name text,description text);

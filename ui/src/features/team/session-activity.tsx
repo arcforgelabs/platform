@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { Activity, Bot, ChevronDown, RefreshCw, Search } from 'lucide-react'
 import { ApiError, getJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { MemberFeed } from './member-activity'
 
 type Choice = { id: string; name: string }
-type Page = {
+export type SessionPage = {
   sessions: {
     sessionId: string
     lastActivity: number
@@ -24,28 +26,25 @@ const day = 86400000
 
 // The People owner passes only verified choices from the selected account.
 // Do not substitute box names for inventory agent IDs.
-export function SessionActivity(props: {
+type ActivityProps = {
   account: string
   viewer: string
   members: Choice[]
+  profile?: { id: string; name: string; role: string }
   agents: Choice[]
-}) {
-  return <History key={props.account + '/' + props.viewer} {...props} />
 }
-function History({
-  account,
-  viewer,
-  members,
-  agents,
-}: {
-  account: string
-  viewer: string
-  members: Choice[]
-  agents: Choice[]
-}) {
-  const [person, choosePerson] = useState('')
+export function SessionActivity(props: ActivityProps) {
+  return (
+    <History
+      key={JSON.stringify([props.account, props.viewer, props.profile?.id])}
+      {...props}
+    />
+  )
+}
+function History({ account, viewer, members, agents, profile }: ActivityProps) {
+  const [person, choosePerson] = useState(profile ? 'member:' + profile.id : '')
   const [agent, chooseAgent] = useState('')
-  const [days, range] = useState(7)
+  const [days, range] = useState(profile ? 30 : 7)
   const [search, setSearch] = useState('')
   const [current, showCurrent] = useState(false)
   const [until, refresh] = useState(() => Date.now() + 1)
@@ -68,7 +67,7 @@ function History({
     queryKey: ['people-sessions', viewer, path],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) =>
-      getJson<Page>(
+      getJson<SessionPage>(
         path + (pageParam ? '&cursor=' + encodeURIComponent(pageParam) : '')
       ),
     getNextPageParam: (p) => p.nextCursor,
@@ -87,6 +86,23 @@ function History({
   if (!query.data) return <p role='status'>Loading activity…</p>
   const first = query.data.pages[0]
   const rows = query.data.pages.flatMap((p) => p.sessions)
+  if (profile)
+    return (
+      <MemberFeed
+        profile={profile}
+        data={first}
+        rows={rows}
+        agents={agents}
+        days={days}
+        setDays={range}
+        search={search}
+        setSearch={setSearch}
+        start={start}
+        more={query.hasNextPage}
+        loading={query.isFetching}
+        next={() => void query.fetchNextPage()}
+      />
+    )
   const max = Math.max(0, ...Object.values(first.counts))
   const people = members.filter((m) => first.present.includes(m.id))
   const dateLabel = (at: number) =>
@@ -98,7 +114,7 @@ function History({
   const term = search.trim().toLowerCase()
   const grouped = new Map<
     string,
-    { row: Page['sessions'][number]; name: string; by: string }[]
+    { row: SessionPage['sessions'][number]; name: string; by: string }[]
   >()
   for (const row of rows) {
     const name = agents.find((a) => a.id === row.agentId)?.name ?? 'Agent'
@@ -347,7 +363,19 @@ function History({
                     {name}
                   </strong>
                   <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
-                    <span className='truncate'>{by}</span>·
+                    {row.memberId &&
+                    members.some((m) => m.id === row.memberId) ? (
+                      <Link
+                        className='truncate hover:underline'
+                        to='/activity'
+                        search={{ account, person: row.memberId }}
+                      >
+                        {by}
+                      </Link>
+                    ) : (
+                      <span className='truncate'>{by}</span>
+                    )}
+                    ·
                     <span
                       data-state={row.status}
                       className='capitalize data-[state=failed]:text-destructive data-[state=running]:text-ok'

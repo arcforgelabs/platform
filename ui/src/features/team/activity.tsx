@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link, useSearch } from '@tanstack/react-router'
 import { Activity as Pulse } from 'lucide-react'
 import { getJson, useMe } from '@/lib/api'
 import { useTeam } from '@/lib/console-api'
@@ -11,6 +12,7 @@ import { SessionActivity } from './session-activity'
 
 type Event = { by: string; target: string; action: string; at: number }
 export function Activity() {
+  const { person } = useSearch({ from: '/_authenticated/activity' })
   const me = useMe()
   const { requested: account } = useOrganisation()
   const accounts = me.error ? [] : (me.data?.accounts ?? [])
@@ -21,8 +23,35 @@ export function Activity() {
     account === undefined ? accounts[0] : accounts.find((a) => a.id === account)
   const sessions = accountFeatures(me.data, selected?.id)?.activity
   const audit = allowed.find((a) => a.id === selected?.id)
+  if (person)
+    return (
+      <Page narrow title='Activity' mobileTitle='People' hideHeading>
+        <Link
+          className='inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground'
+          to='/activity'
+          search={{ account }}
+        >
+          &lsaquo; Activity
+        </Link>
+        {selected && sessions && account === selected.id ? (
+          <Sessions
+            key={selected.id + person}
+            id={selected.id}
+            viewer={me.data?.uid}
+            agents={sessions.agents}
+            person={person}
+          />
+        ) : (
+          <p className='mt-6'>
+            {me.isPending
+              ? 'Loading activity...'
+              : 'Member activity unavailable.'}
+          </p>
+        )}
+      </Page>
+    )
   return (
-    <Page title='Activity' mobileTitle='People'>
+    <Page narrow title='Activity' mobileTitle='People'>
       <QueryView query={me} what='Organisations'>
         {() => (
           <div className='space-y-8'>
@@ -63,7 +92,9 @@ function Sessions({
   id,
   agents,
   viewer,
+  person,
 }: {
+  person?: string
   id: string
   agents: { id: string; name: string }[]
   viewer?: string
@@ -82,6 +113,20 @@ function Sessions({
         {team.isPending ? 'Loading sessions…' : 'Session history unavailable.'}
       </p>
     )
+  if (person) {
+    const member = data.members.find((m) => m.uid === person && !m.invited)
+    return member ? (
+      <SessionActivity
+        account={id}
+        viewer={viewer}
+        agents={agents}
+        members={[]}
+        profile={{ id: person, name: member.name, role: member.role }}
+      />
+    ) : (
+      <p className='mt-6'>Member activity unavailable.</p>
+    )
+  }
   return (
     <SessionActivity
       account={id}

@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { ArrowDownUp, Filter, Search } from 'lucide-react'
-import { ApiError } from '@/lib/api'
+import { ApiError, useMe } from '@/lib/api'
 import {
   type Team as TeamData,
   type TeamMember,
@@ -21,6 +22,7 @@ import { Input } from '@/components/ui/input'
 import { NoMatch } from '@/components/collection-toolbar'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
+import { accountFeatures } from '../settings/components/account-features'
 import { Invite, InviteActions } from './invite'
 import { ManageAccess } from './manage-access'
 
@@ -64,6 +66,7 @@ type RoleFilter = 'all' | Role
 function People({ team }: { team: TeamData }) {
   const { members, account, me } = team
   const accountId = account?.id
+  const activity = accountFeatures(useMe().data, accountId)?.activity
   const manager = account?.role === 'owner' || account?.role === 'admin'
   const [search, setSearch] = useState('')
   const [role, setRole] = useState<RoleFilter>('all')
@@ -180,7 +183,17 @@ function People({ team }: { team: TeamData }) {
                     </span>
                     <span className='min-w-0 flex-1'>
                       <span className='block truncate text-sm font-medium text-strong'>
-                        {m.name}
+                        {activity && accountId && m.uid && !m.invited ? (
+                          <Link
+                            className='hover:underline'
+                            to='/activity'
+                            search={{ account: accountId, person: m.uid }}
+                          >
+                            {m.name}
+                          </Link>
+                        ) : (
+                          m.name
+                        )}
                       </span>
                       {m.email && m.email !== m.name && (
                         <span className='block truncate text-xs text-muted-foreground'>

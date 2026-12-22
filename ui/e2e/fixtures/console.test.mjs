@@ -18,6 +18,19 @@ test('Local console follows Postgres records, account policies and Worker reads'
   assert.equal((await read(north + sessions)).total, 2)
   assert.equal((await read(north + sessions + '&person=member')).total, 0)
   assert.equal((await read(studio + sessions)).total, 0)
+  const profile =
+    'session-activity?person=owner&from=' +
+    (Date.now() - 30 * 86400000) +
+    '&until=' +
+    Date.now()
+  const monthActivity = await read(north + profile)
+  assert.ok(monthActivity.total > 2)
+  assert.ok(monthActivity.sessions.every((row) => row.memberId === 'owner'))
+  assert.equal(
+    Object.values(monthActivity.counts).reduce((a, b) => a + b, 0),
+    monthActivity.total
+  )
+  assert.equal((await read(studio + profile)).total, 0)
   for (const resource of [
     'team',
     'systems',

@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-KIybS_J5.js";var t=e;export{t as component};

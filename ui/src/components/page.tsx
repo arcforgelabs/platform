@@ -13,6 +13,8 @@ type PageProps = {
   title: string
   pageHeading?: boolean
   fluid?: boolean
+  narrow?: boolean
+  hideHeading?: boolean
   mobileTitle?: string
   titleContext?: React.ReactNode
   description?: React.ReactNode
@@ -26,6 +28,8 @@ export function Page({
   title,
   pageHeading,
   fluid,
+  narrow,
+  hideHeading,
   mobileTitle,
   titleContext,
   description,
@@ -43,16 +47,28 @@ export function Page({
       <Header title={mobileTitle ?? title} actionsRef={setSlot}>
         {phoneAction ? actions : null}
       </Header>
-      <Main fluid={fluid}>
+      <Main
+        fluid={fluid}
+        className={
+          hideHeading
+            ? 'bg-[radial-gradient(ellipse_90%_240px_at_18%_0%,rgba(86,187,214,0.29),transparent)]'
+            : undefined
+        }
+      >
         {/* A content page: title and content in one centred column, as the
             Blacksmith console's Usage & Billing. A page that is not
             connected yet: the title stays at the top left and the art sits
             in the middle (Samuel, 24 Nov 2026). */}
-        <div className={cn(!fluid && 'mx-auto w-full max-w-5xl')}>
+        <div
+          className={cn(
+            !fluid && 'mx-auto w-full max-w-5xl',
+            narrow && 'max-w-[840px]'
+          )}
+        >
           <HeaderActionsSlot value={slot}>
             <div
               className={cn(
-                'mb-4 flex flex-wrap justify-between gap-4',
+                'mb-6 flex flex-wrap justify-between gap-4',
                 pageHeading && 'mx-auto mb-7 w-full max-w-[1080px] px-3 pt-2',
                 !pageHeading &&
                   heading === 'sr-only' &&
@@ -62,7 +78,7 @@ export function Page({
                   !description &&
                   !demo &&
                   'sr-only',
-                phone && phoneAction && 'sr-only',
+                (hideHeading || (phone && phoneAction)) && 'sr-only',
                 toolbar ? 'items-center' : 'items-end'
               )}
             >
@@ -71,11 +87,9 @@ export function Page({
                   {/* Phones show the title in the header; it stays for screen readers. */}
                   <h1
                     className={cn(
-                      pageHeading
-                        ? 'text-2xl font-semibold tracking-tight'
-                        : (heading ??
-                            'text-xl font-normal tracking-tight text-strong'),
-                      phone && 'sr-only'
+                      'console-page-title text-strong',
+                      (phone || (!pageHeading && heading === 'sr-only')) &&
+                        'sr-only'
                     )}
                   >
                     {title}

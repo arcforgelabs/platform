@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-DLEGRuUj.js";var t=e;export{t as component};
