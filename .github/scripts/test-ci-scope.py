@@ -577,7 +577,7 @@ class RoleParts(unittest.TestCase):
         self.head = "a" * 40
         self.merge = "b" * 40
         self.ref = "refs/pull/7/merge"
-        self.parts = [*s.BASE_PARTS, "tool-shelf"]
+        self.parts = [*s.BASE_PARTS, *s.SHELF_PARTS]
         self.keys = {part: "1" * 40 for part in self.parts}
         self.pr = dict(number=7, merge_commit_sha=self.merge, merged_at="now",
                        head=dict(sha=self.head, repo=dict(full_name=self.repo)),
@@ -698,6 +698,16 @@ class RoleParts(unittest.TestCase):
         self.api.clear()
         self.assertEqual(self.pending(), self.parts)
 
+    def test_selector_edit_binds_all_parts_to_the_entire_tree(self):
+        scopes = s.split_workflow(RealWorkflow.text)[2]
+        keys = s.role_keys(scopes, [], whole_tree=True)
+        self.assertEqual(set(keys), set(s.BASE_PARTS + s.SHELF_PARTS + s.BAO_PARTS))
+        changed = s.role_keys(scopes, [("blob", "docs/unrelated.md")], whole_tree=True)
+        for part in keys:
+            self.assertNotEqual(changed[part], keys[part])
+        self.assertEqual(s.role_matrix(s.ROLE_LANES, False, keys),
+                         list(s.BASE_PARTS + s.SHELF_PARTS + s.BAO_PARTS))
+
     def test_actual_inputs_include_shared_dependencies_and_exclude_unrelated_docs(self):
         scopes = s.split_workflow(RealWorkflow.text)[2]
         empty = s.role_keys(scopes, [])
@@ -709,7 +719,8 @@ class RoleParts(unittest.TestCase):
         self.assertEqual(s.role_keys(scopes, [("blob", "docs/unrelated.md")]), empty)
         changed = s.role_keys(scopes, [("blob", "package.json")])
         self.assertNotEqual(changed["gateway"], empty["gateway"])
-        self.assertEqual(changed["tool-shelf"], empty["tool-shelf"])
+        for part in s.SHELF_PARTS:
+            self.assertEqual(changed[part], empty[part])
 
 
 if __name__ == "__main__":

@@ -503,15 +503,19 @@ def native_pass(key, commits):
     return None
 
 
+SHELF_PARTS = ("tool-shelf-1", "tool-shelf-2", "tool-shelf-3")
+BAO_PARTS = ("openbao-server", "openbao-agent", "openbao-runner")
 BASE_PARTS = ("gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts")
 
 
-def role_keys(scopes, files):
+def role_keys(scopes, files, *, whole_tree=False):
     # Always include the full workflow and selector. The source list is the
     # existing independently selected scope for each component, not the PR diff.
-    lanes = {**dict.fromkeys(BASE_PARTS, "checks-roles"), "tool-shelf": "roles-tool-shelf",
-             "openbao-server": "roles-openbao", "openbao-agent": "roles-openbao"}
-    # The two OpenBao jobs share setup and fixtures with base. Their
+    lanes = {**dict.fromkeys(BASE_PARTS, "checks-roles"), **dict.fromkeys(SHELF_PARTS, "roles-tool-shelf"),
+             **dict.fromkeys(BAO_PARTS, "roles-openbao")}
+    if whole_tree:
+        return dict.fromkeys(lanes, fingerprint(["**"], files))
+    # The OpenBao jobs share setup and fixtures with base. Their
     # scheduling filter alone is not an exhaustive dependency list.
     return {part: fingerprint(scopes[lane] + (scopes["checks-roles"] if lane == "roles-openbao" else []),
                               files) for part, lane in lanes.items()}
@@ -520,9 +524,9 @@ def role_keys(scopes, files):
 def role_matrix(selected, reuse, keys):
     parts = list(BASE_PARTS)
     if "roles-tool-shelf" in selected:
-        parts.append("tool-shelf")
+        parts.extend(SHELF_PARTS)
     if "roles-openbao" in selected:
-        parts += ["openbao-server", "openbao-agent"]
+        parts.extend(BAO_PARTS)
     runner = os.environ.get("ROLE_RUNNER")
     passed, reason = {}, "disabled-or-runner"
     if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604"):
@@ -597,8 +601,12 @@ def main():
             selected.remove(NATIVE)
             reused.append(NATIVE)
     if ROLE_LANES <= scopes.keys():
-        keys = role_keys(scopes, files or tracked())
-        pending = role_matrix(selected, reuse_on and not every, keys) if selected & ROLE_LANES else []
+        # Selector edits select every lane. Require the entire checkout to match
+        # before accepting authenticated sibling records in this case.
+        selector_edit = diff is not None and bool(SCRIPT_FILES.intersection(diff))
+        keys = role_keys(scopes, files or tracked(), whole_tree=selector_edit)
+        allow = reuse_on and (not every or selector_edit)
+        pending = role_matrix(selected, allow, keys) if selected & ROLE_LANES else []
         if pending:
             selected.add("checks-roles")
         else:
