@@ -146,6 +146,7 @@ export function parseArgs(argv: readonly string[]) {
     recentSha: "",
     output: "",
     changelogOnly: false,
+    reusePreparedRun: false,
   };
   parseFlagArgs(
     argv,
@@ -179,6 +180,7 @@ export function parseArgs(argv: readonly string[]) {
         },
       }),
       booleanFlag("--changelog-only", "changelogOnly"),
+      booleanFlag("--reuse-prepared-run", "reusePreparedRun"),
     ],
     {
       duplicateOptionMessage: (flag: string) => `${flag} was provided more than once.`,
@@ -959,6 +961,103 @@ function loadWorkflowRuns(repo: string, sha: string, recentSha: string, headBran
   return [...new Map(workflowRuns.map((run) => [run.id, run])).values()];
 }
 
+function readPreparedCiRunId({ output, repo, pr, sha }: ReturnType<typeof parseArgs>) {
+  let evidence: unknown;
+  try {
+    evidence = JSON.parse(readFileSync(output, "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (
+    !isRecord(evidence) ||
+    evidence.schemaVersion !== 2 ||
+    evidence.repo !== repo ||
+    evidence.pullRequestNumber !== pr ||
+    evidence.headSha !== sha ||
+    !isRecord(evidence.selection) ||
+    evidence.selection.mode !== "exact-head" ||
+    !Array.isArray(evidence.workflows)
+  ) {
+    return undefined;
+  }
+  const ci = evidence.workflows.filter(
+    (run) =>
+      isRecord(run) &&
+      run.name === "CI" &&
+      run.event === "pull_request" &&
+      run.headSha === sha &&
+      run.status === "completed" &&
+      run.conclusion === "success",
+  );
+  return ci.length === 1 && Number.isSafeInteger(ci[0].id) && ci[0].id > 0
+    ? Number(ci[0].id)
+    : undefined;
+}
+
+export function loadPreparedCiRuns(
+  { repo, sha, pr, runId, headBranch, headRepository }: {
+    repo: string;
+    sha: string;
+    pr: number;
+    runId: number;
+    headBranch: string;
+    headRepository: string;
+  },
+  read = (endpoint: string) =>
+    execGhRead(["api", endpoint, "--method", "GET", "-H", "Cache-Control: max-age=0"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  nowMs = Date.now(),
+) {
+  const endpoint =
+    `repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${encodeURIComponent(sha)}` +
+    `&per_page=${WORKFLOW_RUNS_PAGE_SIZE}&page=1`;
+  try {
+    const page = JSON.parse(stripAnsi(read(endpoint))) as unknown;
+    if (
+      !isRecord(page) ||
+      !Array.isArray(page.workflow_runs) ||
+      page.total_count !== page.workflow_runs.length ||
+      page.workflow_runs.length > WORKFLOW_RUNS_PAGE_SIZE ||
+      !page.workflow_runs.every(isRecord)
+    ) {
+      return undefined;
+    }
+    const runs = page.workflow_runs.map(toWorkflowRun);
+    const ids = new Set(runs.map((run) => run.id));
+    if (
+      ids.size !== runs.length ||
+      runs.some(
+        (run) =>
+          !Number.isSafeInteger(run.id) ||
+          !Number.isSafeInteger(run.run_number) ||
+          run.head_sha !== sha ||
+          (run.path?.split("@", 1)[0] ?? "") !== CI_WORKFLOW_PATH,
+      )
+    ) {
+      return undefined;
+    }
+    // The prepared ID is only a lookup hint. Inspect the current cohort so a
+    // later failure or pending attempt cannot be concealed by an older success.
+    const candidate = latestRun(matchingAuthoritativeRuns(runs, "CI", sha, true));
+    if (
+      candidate?.id !== runId ||
+      candidate.event !== "pull_request" ||
+      candidate.head_branch !== headBranch ||
+      candidate.head_repository?.full_name !== headRepository ||
+      !runBelongsToPullRequest(candidate, pr, new Set([sha]), headBranch, headRepository) ||
+      !isSuccessfulRecentRun(candidate, nowMs)
+    ) {
+      return undefined;
+    }
+    return runs;
+  } catch {
+    // The full verifier remains authoritative when the narrow query is unavailable.
+    return undefined;
+  }
+}
+
 function loadCiReuseCandidateRuns(repo: string, headBranch: string) {
   const raw = execGhRead(
     [
@@ -1101,6 +1200,7 @@ function loadCiGateJobs(
 }
 
 export function main(argv = process.argv.slice(2), observation?: unknown) {
+  const startedAt = performance.now();
   const args = parseArgs(argv);
   let headBranch: string | undefined;
   let headRepository: string | undefined;
@@ -1147,7 +1247,18 @@ export function main(argv = process.argv.slice(2), observation?: unknown) {
   }
   // Paths, membership and patch IDs share one snapshot; a newer API base may not exist locally.
   const changedPaths = loadPullRequestChangedPaths(args.mainSha, headSha);
-  const workflowRuns = loadWorkflowRuns(args.repo, args.sha, args.recentSha, headBranch);
+  const runId =
+    args.reusePreparedRun &&
+    !args.changelogOnly &&
+    SCHEDULED_HOSTED_WORKFLOWS.length === 0 &&
+    headRepository === args.repo
+      ? readPreparedCiRunId(args)
+      : undefined;
+  const preparedRuns = runId
+    ? loadPreparedCiRuns({ ...args, runId, headBranch, headRepository })
+    : undefined;
+  const workflowRuns =
+    preparedRuns ?? loadWorkflowRuns(args.repo, args.sha, args.recentSha, headBranch);
   const evidence = collectHostedGateEvidence({
     sha: args.sha,
     mainSha: args.mainSha,
@@ -1157,7 +1268,7 @@ export function main(argv = process.argv.slice(2), observation?: unknown) {
     pullRequestHeadBranch: headBranch,
     pullRequestHeadRepository: headRepository,
     workflowRuns,
-    ciGateJobs: loadCiGateJobs(args.repo, workflowRuns, args.sha),
+    ciGateJobs: preparedRuns ? [] : loadCiGateJobs(args.repo, workflowRuns, args.sha),
     loadExactHeadEvidence: () => {
       const discovered = loadHostedWorkflowRunsFromChecks(
         {
@@ -1229,6 +1340,9 @@ export function main(argv = process.argv.slice(2), observation?: unknown) {
       .join(", ")}${
       notApplicableWorkflows?.length ? `; not applicable: ${notApplicableWorkflows.join(", ")}` : ""
     }`,
+  );
+  console.log(
+    `Hosted CI verification ${preparedRuns ? `rechecked prepared run ${runId}` : "used full discovery"} in ${Math.round(performance.now() - startedAt)}ms.`,
   );
 }
 

@@ -494,14 +494,32 @@
 +    }
 --- upstream/scripts/pr-lib/gates.sh
 +++ platform/scripts/pr-lib/gates.sh
-@@ -99,0 +100,2 @@
+@@ -7,0 +8 @@
++  local reuse_prepared_run="${5:-false}"
+@@ -50,0 +52,3 @@
++  fi
++  if [ "$reuse_prepared_run" = "true" ]; then
++    args+=(--reuse-prepared-run)
+@@ -99,0 +104,2 @@
 +  echo "Platform has no upstream release-gate dispatch service; inspect the existing PR CI run." >&2
 +  return 2
-@@ -142,0 +145,4 @@
+@@ -142,0 +149,4 @@
 +  if [ -n "${OPENCLAW_PR_GATES_REMOTE:-}" ] && [ "$OPENCLAW_PR_GATES_REMOTE" != github ]; then
 +    echo "Platform supports GitHub evidence only; local OpenClaw builds and remote Testboxes are unavailable." >&2
 +    return 2
 +  fi
+@@ -260 +270 @@
+-    expected_repo="openclaw/openclaw"
++    expected_repo="arcforgelabs/platform"
+@@ -296 +306 @@
+-  membership=$(pr_gh_plain api "orgs/openclaw/memberships/$actor" -H 'Cache-Control: max-age=0') || return
++  membership=$(pr_gh_plain api "orgs/arcforgelabs/memberships/$actor" -H 'Cache-Control: max-age=0') || return
+@@ -365 +375 @@
+-          and ((.actionsRunUrl // "") | startswith("https://github.com/openclaw/openclaw/actions/runs/"))
++          and ((.actionsRunUrl // "") | startswith("https://github.com/arcforgelabs/platform/actions/runs/"))
+@@ -492 +502 @@
+-        [[ "$REMOTE_GATES_RUN_URL" == https://github.com/openclaw/openclaw/actions/runs/* ]] || return 1
++        [[ "$REMOTE_GATES_RUN_URL" == https://github.com/arcforgelabs/platform/actions/runs/* ]] || return 1
 --- upstream/scripts/pr-lib/github.mjs
 +++ platform/scripts/pr-lib/github.mjs
 @@ -92 +92 @@
@@ -680,6 +698,28 @@
 +    process.stdout.write(`${url}\n`);
 +    return;
 +  }
+--- upstream/scripts/pr-lib/merge.sh
++++ platform/scripts/pr-lib/merge.sh
+@@ -349 +349 @@
+-    run_hosted_prepare_gates "$pr" "$PREP_HEAD_SHA" "$PREPARE_GATE_CHANGELOG_ONLY" "$json" || return 1
++    run_hosted_prepare_gates "$pr" "$PREP_HEAD_SHA" "$PREPARE_GATE_CHANGELOG_ONLY" "$json" true || return 1
+@@ -395,2 +395,2 @@
+-    'any(.[]; .name == "openclaw/ci-gate")' >/dev/null; then
+-    echo "Deferred GitHub gates require the enforced openclaw/ci-gate context." >&2
++    'any(.[]; .name == "platform/ci-gate")' >/dev/null; then
++    echo "Deferred GitHub gates require the enforced platform/ci-gate context." >&2
+@@ -407 +407 @@
+-      select(($deferred and .name == "openclaw/ci-gate" and
++      select(($deferred and .name == "platform/ci-gate" and
+@@ -409 +409 @@
+-        any($checks[]; .name == "openclaw/ci-gate" and
++        any($checks[]; .name == "platform/ci-gate" and
+@@ -431 +431 @@
+-      (.name == "openclaw/ci-gate" and
++      (.name == "platform/ci-gate" and
+@@ -1465 +1465 @@
+-      '%s\n- Alternate gate: [openclaw/crabbox-gate](%s)\n- Hosted CI infrastructure failure: [openclaw/ci-gate](%s)\n- Landing parent audit: %s (expected `%s`, actual `%s`)' \
++      '%s\n- Alternate gate: [platform/crabbox-gate](%s)\n- Hosted CI infrastructure failure: [platform/ci-gate](%s)\n- Landing parent audit: %s (expected `%s`, actual `%s`)' \
 --- upstream/scripts/pr-lib/push.sh
 +++ platform/scripts/pr-lib/push.sh
 @@ -74,0 +75,7 @@
@@ -809,20 +849,30 @@
 -]);
 +// Platform's ci.yml owns all product lanes; upstream scheduled Testboxes do not exist here.
 +const SCHEDULED_HOSTED_WORKFLOW_PATHS = new Map<string, string>();
-@@ -292 +288,2 @@
+@@ -152,0 +149 @@
++    reusePreparedRun: false,
+@@ -185,0 +183 @@
++      booleanFlag("--reuse-prepared-run", "reusePreparedRun"),
+@@ -292 +290,2 @@
 -      return run?.name === workflowName;
 +      return run?.name === workflowName &&
 +        (workflowName !== "CI" || (run.path ?? "").split("@", 1)[0] === CI_WORKFLOW_PATH);
-@@ -708 +705,4 @@
+@@ -464 +463 @@
+-const CI_GATE_CHECK_NAME = "openclaw/ci-gate";
++const CI_GATE_CHECK_NAME = "platform/ci-gate";
+@@ -467 +466 @@
+- * True when this run's own openclaw/ci-gate job already succeeded on the
++ * True when this run's own platform/ci-gate job already succeeded on the
+@@ -708 +707,4 @@
 -  let workflowRuns = listedWorkflowRuns;
 +  if (!Array.isArray(listedWorkflowRuns)) throw new Error("workflowRuns must be an array.");
 +  const belongsToPr = (run: WorkflowRun) => run.event !== "pull_request" ||
 +    runBelongsToPullRequest(run, pr, new Set(pullRequestCommitShas), pullRequestHeadBranch, pullRequestHeadRepository);
 +  let workflowRuns = listedWorkflowRuns.filter(belongsToPr);
-@@ -802 +802 @@
+@@ -802 +804 @@
 -        for (const run of discovered.workflowRuns) {
 +        for (const run of discovered.workflowRuns.filter(belongsToPr)) {
-@@ -818,17 +818,2 @@
+@@ -818,17 +820,2 @@
 -        let candidateRuns: WorkflowRun[];
 -        try {
 -          candidateRuns = loadCiReuseCandidates();
@@ -842,11 +892,109 @@
 -        ciRun = ciReuse.run;
 +        // Platform requires CI for this head; patch identity cannot replace it.
 +        throw exactCiError;
-@@ -978,2 +963 @@
+@@ -976,0 +964,97 @@
++function readPreparedCiRunId({ output, repo, pr, sha }: ReturnType<typeof parseArgs>) {
++  let evidence: unknown;
++  try {
++    evidence = JSON.parse(readFileSync(output, "utf8"));
++  } catch {
++    return undefined;
++  }
++  if (
++    !isRecord(evidence) ||
++    evidence.schemaVersion !== 2 ||
++    evidence.repo !== repo ||
++    evidence.pullRequestNumber !== pr ||
++    evidence.headSha !== sha ||
++    !isRecord(evidence.selection) ||
++    evidence.selection.mode !== "exact-head" ||
++    !Array.isArray(evidence.workflows)
++  ) {
++    return undefined;
++  }
++  const ci = evidence.workflows.filter(
++    (run) =>
++      isRecord(run) &&
++      run.name === "CI" &&
++      run.event === "pull_request" &&
++      run.headSha === sha &&
++      run.status === "completed" &&
++      run.conclusion === "success",
++  );
++  return ci.length === 1 && Number.isSafeInteger(ci[0].id) && ci[0].id > 0
++    ? Number(ci[0].id)
++    : undefined;
++}
++
++export function loadPreparedCiRuns(
++  { repo, sha, pr, runId, headBranch, headRepository }: {
++    repo: string;
++    sha: string;
++    pr: number;
++    runId: number;
++    headBranch: string;
++    headRepository: string;
++  },
++  read = (endpoint: string) =>
++    execGhRead(["api", endpoint, "--method", "GET", "-H", "Cache-Control: max-age=0"], {
++      encoding: "utf8",
++      stdio: ["ignore", "pipe", "pipe"],
++    }),
++  nowMs = Date.now(),
++) {
++  const endpoint =
++    `repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${encodeURIComponent(sha)}` +
++    `&per_page=${WORKFLOW_RUNS_PAGE_SIZE}&page=1`;
++  try {
++    const page = JSON.parse(stripAnsi(read(endpoint))) as unknown;
++    if (
++      !isRecord(page) ||
++      !Array.isArray(page.workflow_runs) ||
++      page.total_count !== page.workflow_runs.length ||
++      page.workflow_runs.length > WORKFLOW_RUNS_PAGE_SIZE ||
++      !page.workflow_runs.every(isRecord)
++    ) {
++      return undefined;
++    }
++    const runs = page.workflow_runs.map(toWorkflowRun);
++    const ids = new Set(runs.map((run) => run.id));
++    if (
++      ids.size !== runs.length ||
++      runs.some(
++        (run) =>
++          !Number.isSafeInteger(run.id) ||
++          !Number.isSafeInteger(run.run_number) ||
++          run.head_sha !== sha ||
++          (run.path?.split("@", 1)[0] ?? "") !== CI_WORKFLOW_PATH,
++      )
++    ) {
++      return undefined;
++    }
++    // The prepared ID is only a lookup hint. Inspect the current cohort so a
++    // later failure or pending attempt cannot be concealed by an older success.
++    const candidate = latestRun(matchingAuthoritativeRuns(runs, "CI", sha, true));
++    if (
++      candidate?.id !== runId ||
++      candidate.event !== "pull_request" ||
++      candidate.head_branch !== headBranch ||
++      candidate.head_repository?.full_name !== headRepository ||
++      !runBelongsToPullRequest(candidate, pr, new Set([sha]), headBranch, headRepository) ||
++      !isSuccessfulRecentRun(candidate, nowMs)
++    ) {
++      return undefined;
++    }
++    return runs;
++  } catch {
++    // The full verifier remains authoritative when the narrow query is unavailable.
++    return undefined;
++  }
++}
++
+@@ -978,2 +1062 @@
 -  const raw = execFileSync(
 -    "gh",
 +  const raw = execGhRead(
-@@ -1040,4 +1024,3 @@
+@@ -1040,4 +1123,3 @@
 -function loadPullRequestChangedPaths(baseSha: string, headSha: string) {
 -  return runGit(["diff", "--name-only", `${baseSha}...${headSha}`])
 -    .trim()
@@ -854,6 +1002,29 @@
 +export function loadPullRequestChangedPaths(baseSha: string, headSha: string, execGit: ExecGit = runGit) {
 +  return execGit(["diff", "--name-only", "-z", `${baseSha}...${headSha}`])
 +    .split("\0")
+@@ -1120,0 +1203 @@
++  const startedAt = performance.now();
+@@ -1167 +1250,12 @@
+-  const workflowRuns = loadWorkflowRuns(args.repo, args.sha, args.recentSha, headBranch);
++  const runId =
++    args.reusePreparedRun &&
++    !args.changelogOnly &&
++    SCHEDULED_HOSTED_WORKFLOWS.length === 0 &&
++    headRepository === args.repo
++      ? readPreparedCiRunId(args)
++      : undefined;
++  const preparedRuns = runId
++    ? loadPreparedCiRuns({ ...args, runId, headBranch, headRepository })
++    : undefined;
++  const workflowRuns =
++    preparedRuns ?? loadWorkflowRuns(args.repo, args.sha, args.recentSha, headBranch);
+@@ -1177 +1271 @@
+-    ciGateJobs: loadCiGateJobs(args.repo, workflowRuns, args.sha),
++    ciGateJobs: preparedRuns ? [] : loadCiGateJobs(args.repo, workflowRuns, args.sha),
+@@ -1249,0 +1344,3 @@
++  console.log(
++    `Hosted CI verification ${preparedRuns ? `rechecked prepared run ${runId}` : "used full discovery"} in ${Math.round(performance.now() - startedAt)}ms.`,
++  );
 --- upstream/scripts/watch-pr-ci.mts
 +++ platform/scripts/watch-pr-ci.mts
 @@ -85 +85 @@

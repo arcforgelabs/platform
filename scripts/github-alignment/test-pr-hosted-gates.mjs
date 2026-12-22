@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collectHostedGateEvidence, SCHEDULED_HOSTED_WORKFLOWS, runBelongsToPullRequest } from '../verify-pr-hosted-gates.mts';
+import { collectHostedGateEvidence, loadPreparedCiRuns, SCHEDULED_HOSTED_WORKFLOWS, runBelongsToPullRequest } from '../verify-pr-hosted-gates.mts';
 
 const sha = 'b'.repeat(40);
 const nowMs = Date.parse('2026-12-04T06:00:00Z');
@@ -32,6 +32,43 @@ for (const [label, overrides] of [
 test('a later failed CI run cannot hide behind an older success', () => {
   assert.throws(() => collect([run(), run({ id: 43, run_number: 43, conclusion: 'failure',
     updated_at: '2026-12-04T05:59:00Z' })]));
+});
+
+const prepared = {
+  repo: 'arcforgelabs/platform', sha, pr: 7, runId: 42,
+  headBranch: 'fixture', headRepository: 'arcforgelabs/platform',
+};
+const readRunPage = (workflow_runs, total_count = workflow_runs.length) =>
+  JSON.stringify({ workflow_runs, total_count });
+
+test('merge rechecks the prepared ID in one exact-head CI query', () => {
+  const requests = [];
+  const runs = loadPreparedCiRuns(prepared, (endpoint) => {
+    requests.push(endpoint);
+    return readRunPage([run({ pull_requests: [] })]);
+  }, nowMs);
+  assert.deepEqual(requests, [
+    `repos/arcforgelabs/platform/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=30&page=1`,
+  ]);
+  assert.equal(collect(runs, {
+    pullRequestCommitShas: [sha],
+    pullRequestHeadBranch: prepared.headBranch,
+    pullRequestHeadRepository: prepared.headRepository,
+  }).workflows[0].id, 42);
+});
+
+test('merge returns to full discovery if the prepared run no longer proves the exact head', () => {
+  const cases = [
+    readRunPage([run(), run({ id: 43, run_number: 43, conclusion: 'failure' })]),
+    readRunPage([run({ run_attempt: 2, status: 'in_progress', conclusion: null })]),
+    readRunPage([run({ pull_requests: [{ number: 8 }] })]),
+    readRunPage([run({ head_sha: 'c'.repeat(40) })]),
+    readRunPage([run({ updated_at: '2026-12-01T05:55:00Z' })]),
+    readRunPage([run()], 2),
+  ];
+  for (const page of cases) {
+    assert.equal(loadPreparedCiRuns(prepared, () => page, nowMs), undefined, page);
+  }
 });
 
 test('a successful gate belongs to this workflow attempt, not an earlier rerun', () => {
