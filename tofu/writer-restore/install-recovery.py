@@ -22,14 +22,15 @@ UNITS = Path("/usr/local/lib/systemd/system")
 def unpack(raw, expected, root):
     if hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError("Recovery bundle digest mismatch")
+    data_files = {"openbao/" + f for f in ("oidc-role.json", "approver.hcl", "requester.hcl.tmpl")}
     files = json.loads(raw)
     if not isinstance(files, dict) or not {"restore_service.py", "restore_collector.py", "dispatch_fence.py",
-                                            "cloud_https.py", "cloud_peer.py", "dispatch_transport.py", "pilot_engine.py", "openbao/oidc-role.json"} <= files.keys():
+        "cloud_https.py", "cloud_peer.py", "dispatch_transport.py", "pilot_engine.py", *data_files} <= files.keys():
         raise ValueError("Incomplete recovery bundle")
     root.mkdir(mode=0o755)
     (root / "openbao").mkdir(mode=0o755)
     for name, source in files.items():
-        if name != "openbao/oidc-role.json" and not re.fullmatch("[a-z_]+[.]py", name):
+        if name not in data_files and not re.fullmatch("[a-z_]+[.]py", name):
             raise ValueError("Unexpected recovery file")
         with (root / name).open("x", encoding="utf-8") as out:
             out.write(source)

@@ -14,10 +14,11 @@ def payload():
     files = re.findall(r'^    "([a-z_./-]+)",$', (HERE / "bundle.tf").read_text(), re.M)
     if not files or len(set(files)) != len(files):
         raise ValueError("Invalid bundle list")
+    data_files = {"openbao/" + f for f in ("oidc-role.json", "approver.hcl", "requester.hcl.tmpl")}
     inputs = {}
     for name in files:
         path = source / name
-        if ((name != "openbao/oidc-role.json" and not re.fullmatch(r"[a-z_]+[.]py", name))
+        if ((name not in data_files and not re.fullmatch(r"[a-z_]+[.]py", name))
                 or path.resolve() != path):
             raise ValueError("Unexpected path")
         inputs[name] = path.read_bytes().decode("utf-8")

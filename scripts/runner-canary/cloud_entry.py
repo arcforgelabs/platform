@@ -12,6 +12,7 @@ import sys
 import time
 from uuid import UUID
 
+import cloud_connect
 import cloud_transport
 from github_writer_dispatch import Dispatch, SOURCE, positive_int
 from install_service import NODES, require
@@ -25,7 +26,7 @@ import writer_release
 # Installations must supply a trusted local adapter, never a job override.
 # CONNECT(lane, authenticated_inputs, call) returns a local context manager.
 # It must decode a fixed schema and provide lane-specific callbacks via call.
-CONNECT = None
+CONNECT = cloud_connect.connect
 CERT_PIN = None
 DISPATCH_KEY = None
 NETWORK_PIN = None
