@@ -121,6 +121,36 @@ serving freeze. Never release on timeout. The persisted final receipt is
 the only candidate for billing. A separate single writer must validate
 and deduplicate it before delivery. There is no sender or activation here.
 
+## Daily OpenAI settlement
+
+For a dedicated key, run daily_fx.pin before admission. The first successful
+USD/AUD reference on a UTC day wins. Keep the publication and observation
+times with that rate. Reject future or over-four-day-old observations.
+Sources are the [Frankfurter blended feed](https://frankfurter.dev/) and
+the authenticated organisation Costs report. Supplier settlement and customer
+usage use the same stored rate even if the bank charges a different amount.
+
+Use key_day.reserve_openai for daily settlement and Dispatch.send for the
+existing single-use claim. Only signed usage and an independently verified
+all-in upper bound may tighten a pending hold through update_pending. Include
+tools and other charges. Keep the original hold if the amount is unknown.
+Never settle the same operation through the individual cost path.
+
+After the UTC day closes, final_day_verified must confirm the final supplier
+amount, payment status, payer, exclusive contract and grant, original FX,
+approved meter and open billing window. Reject partial days, overlapping
+senders and missing usage. close replaces the holds with one pending debit
+and one durable event, with no fictional per-call prices. A correction
+requires investigation. Freeze disputed scope before any delivery.
+
+delivery_verified must independently check the same facts, compare the exact
+event against the supplier proof and exclude any earlier ingestion. Use the
+production Ingest only credential for [batch ingestion](https://docs.metronome.com/api-reference/usage/ingest-events).
+An uncertain response stays claimed until provider readback. The grant reader
+must include the daily transaction ID in reflectedIds only after the matching
+debit posts. The HTTP response alone cannot release a hold. The integration
+requires a durable single writer and authenticated readers before activation.
+
 ## Cancelling an AI hold
 
 Use router_dispatch.Dispatch.reserve then send for one operation. A delayed

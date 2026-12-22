@@ -53,7 +53,7 @@ def supplier(read, project, key, start):
     return seen
 
 
-def compare(db, mapping, inventory, runtime, trusted, project, key, start, now):
+def compare(db, mapping, inventory, runtime, trusted, project, key, start, now, *, before_record=None):
     require(type(start) is int and start >= 0 and start % DAY == 0
             and type(now) is int and start + DAY <= now)
     require(type(project) is str and re.fullmatch(r'proj_[a-zA-Z0-9_-]{1,175}', project))
@@ -92,6 +92,8 @@ def compare(db, mapping, inventory, runtime, trusted, project, key, start, now):
         return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     source = digest(["openai", project, key, start])
     proof = digest([sorted(calls, key=lambda r: r["requestId"]), sorted(evidence), lines])
+    if before_record is not None:
+        require(before_record(dict(calls[0]), source, amount, len(calls), min(r["at"] for r in calls)) is True)
     # An amended total, a second claimant or a reused request stops comparison.
     db.execute("BEGIN IMMEDIATE")
     try:
