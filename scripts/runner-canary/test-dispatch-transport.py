@@ -1,5 +1,6 @@
 """Real TLS and supervisor sockets. No external network, keys or provider."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import asdict
 from hashlib import sha256
 import os
@@ -57,14 +58,14 @@ class Boundary(unittest.TestCase):
         self.authority = lock.Authority(*args)
         self.path = str(root / "test.sock")
 
-    def invoke(self, pool, who, scope):
+    def invoke(self, pool, who, scope, **options):
         client = ssl.create_default_context(cafile=str(self.server_cert))
         client.load_cert_chain(*self.clients[who])
         client.set_alpn_protocols([transport.PROTOCOL])
         left, right = socket.socketpair()
         future = pool.submit(transport.serve_one, left, self.server, self.identity, self.service,
                              self.installed, self.source, self.operation, self.plan,
-                             self.inputs, "local-approval")
+                             self.inputs, "local-approval", **options)
         right.settimeout(5)
         with client.wrap_socket(right, server_hostname="dispatcher") as conn:
             conn.sendall((scope + "\n").encode())
@@ -99,6 +100,87 @@ class Boundary(unittest.TestCase):
 
     def test_create(self):
         self.allowed()
+
+    def test_only_retained_socket_and_exact_attempt(self):
+        uid = os.geteuid()
+        accounts = {"writer-supervisor": uid, "writer-dispatch": uid, "writer-restore": uid+1}
+        bound = transport.BoundService(self.service, self.pin, self.scope)
+        self.assertFalse(bound.current_attempt({}))
+        with (patch.object(wire, "PATH", self.path), patch.object(wire, "account", accounts.__getitem__),
+              wire.listener() as listener, ThreadPoolExecutor() as pool):
+            listener.settimeout(5)
+            server = []
+
+            def serve():
+                conn, _ = listener.accept()
+                server.append(conn)
+                wire.serve(conn, self.authority)
+
+            serving = pool.submit(serve)
+            with bound.exclusive(self.pin, self.scope) as view:
+                key = dict(scope=self.scope, generation=view.generation,
+                           pause_id=view.pause_id, fence=view.identity)
+                for change in (dict(scope="d"*64), dict(generation=True), dict(fence="e"*64),
+                               dict(pause_id="other"), dict(extra=True)):
+                    self.assertFalse(bound.current_attempt(key | change))
+                workers = [pool.submit(bound.current_attempt, key) for _ in range(10)]
+                self.assertTrue(view.check())
+                self.assertTrue(all(task.result(timeout=5) for task in workers))
+                server[0].shutdown(socket.SHUT_RDWR)
+                serving.result(timeout=5)
+                self.assertFalse(bound.current_attempt(key))
+                self.assertFalse(view.check())
+            self.assertFalse(bound.current_attempt(key))
+        with self.authority.transaction() as (db, _):
+            self.assertEqual(db.execute("SELECT target,scope,released FROM attempts").fetchall(),
+                             [("pilot", self.scope, None)])
+
+    def test_replaced_lease_is_sticky(self):
+        lease = Mock(generation=1, pause_id="original", identity="a"*64)
+        lease.check.return_value = True
+        bound = transport.BoundService(self.service, self.pin, self.scope)
+        with patch.object(transport, "Client") as client:
+            client.return_value.exclusive.return_value = nullcontext(lease)
+            with bound.exclusive(self.pin, self.scope) as view:
+                self.assertTrue(view.check())
+                lease.identity = "b"*64
+                self.assertFalse(view.check())
+                lease.identity = "a"*64
+                self.assertFalse(view.check())
+            self.assertFalse(view.check())
+            with self.assertRaises(PermissionError), bound.exclusive(self.pin, self.scope):
+                self.fail("reacquired")
+            client.return_value.exclusive.assert_called_once()
+
+    def test_challenge_callback_only_inside_same_lease(self):
+        lease = Mock(generation=1, pause_id="original", identity="a"*64)
+        lease.check.return_value = True
+        callbacks = []
+
+        def register(reply):
+            callbacks.append(reply)
+            return nullcontext()
+
+        def dispatch(bound, *args):
+            key = dict(scope=self.scope, generation=1, pause_id="original", fence="a"*64)
+            order = dict(source=self.source, delegation=self.pin,
+                         inputs=asdict(engine.WriterInputs(engine.PILOT, self.plan, "create", "github")))
+            for name, fields in [("release", dict(release="a"*64)), ("intent", dict(key=key)),
+                                 ("dispatch", dict(key=key, run="123", environment={}, review="b"*64))]:
+                engine.record(bound.journal, name + "-create", dict(order=order, **fields))
+            with self.assertRaises(RuntimeError):
+                callbacks[0]("c"*64)
+            with bound.exclusive(self.pin, self.scope):
+                callbacks[0]("c"*64)
+
+        with (ThreadPoolExecutor() as pool, patch.object(transport, "Client") as client,
+              patch.object(engine, "dispatch_reviewed", side_effect=dispatch)):
+            client.return_value.exclusive.return_value = nullcontext(lease)
+            self.invoke(pool, 0, self.scope, evidence_scope=register)
+            with self.assertRaises(RuntimeError):
+                callbacks[0]("d"*64)
+            self.service.sign_dispatch.assert_called_once()
+            client.return_value.exclusive.assert_called_once()
 
     def test_remove(self):
         self.operation = "remove"

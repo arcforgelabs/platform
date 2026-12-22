@@ -106,7 +106,7 @@ class Sequence(unittest.TestCase):
                 rs.current(source, api=object())
             rs.current(source).check(rs.PILOT, terms.plan_sha256, terms.operation, "github", time.time())
             api.post(gh.DISPATCH_PATH, terms.dispatch_body())
-            return SimpleNamespace(source=source, inputs=terms, run=100 + self.generation)
+            return gh.Dispatch(100 + self.generation, source, terms, gh.ProtectedEnvironment(1, "2026-01-01T00:00:00Z"))
 
         def stage(job, *args, **kwargs):
             self.assertIs(rs.current(job.source, dispatch=job).job, job)
@@ -152,6 +152,9 @@ class Sequence(unittest.TestCase):
                 run()
             self.assertEqual(self.exclusive.call_count, self.generation)
             self.assertEqual(self.api.post.call_count, self.generation)
+            dispatch = engine.read(self.journal, "dispatch-" + self.args[2].operation)
+            self.assertEqual(dispatch["environment"]["id"], 1)
+            self.assertEqual(dispatch["review"], digest(vars(self.reviewed_release(dispatch["key"]["scope"]))))
             self.assertEqual(engine.read(self.journal, "release-" + self.args[2].operation)["release"], self.args[-1])
 
     def test_engine_review_lost_after_consumption(self):

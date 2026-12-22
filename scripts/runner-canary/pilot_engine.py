@@ -116,7 +116,10 @@ def _execute(service, installed, order, terms, inputs, approval, release):
         current()
         run = str(job.run)
         require(sent and job.inputs == terms and job.source == source)
-        record(journal, "dispatch-" + operation, dict(key=key, run=run, order=order))
+        result = dict(key=key, run=run, order=order)
+        if release is not writer_release:
+            result.update(environment=asdict(job.environment), review=release.owner_review)
+        record(journal, "dispatch-" + operation, result)
         if operation == "remove":
             require(run != prior["run"])
         if release is not writer_release:

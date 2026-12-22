@@ -158,6 +158,7 @@ def owner(service, installed, source, terms, scope, inputs):
         require(digest(inputs["observed"]) == snapshot.observation)
 
     class Binding:
+        owner_review = digest(asdict(receipt))
         open = True
         api = job = None
         release = snapshot
