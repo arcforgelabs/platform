@@ -45,7 +45,11 @@ export function SidebarPages({
   renderPage: (item: NavItem) => ReactNode
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
-  const pages = items.filter((i): i is NavLink => !!i.url && !i.menu)
+  const links = items.filter((i): i is NavLink => !!i.url && !i.menu)
+  const fixed = links.filter(
+    (item) => item.url === '/' || item.url === '/agents'
+  )
+  const pages = links.filter((item) => !fixed.includes(item))
   const defaults = pages.map((p) => p.title)
   const storageKey = viewer ? 'sidebar-pages:' + viewer : undefined
   const [pins, setPins] = useState(() => readPins(storageKey, defaults))
@@ -71,6 +75,7 @@ export function SidebarPages({
     : [...pages].sort((a, b) => a.title.localeCompare(b.title))
   return (
     <>
+      {fixed.map(renderPage)}
       {pinned.map(renderPage)}
       {items.filter((i) => !i.url || i.menu).map(renderPage)}
       <SidebarMenuItem>
