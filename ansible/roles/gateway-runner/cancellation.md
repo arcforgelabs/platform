@@ -1,0 +1,19 @@
+# Cancellation and compute retirement boundary (#819 and #2059)
+
+## Existing subscription boxes
+
+Only an explicit Owner box confirmation through the fresh sign-in route can request a paid box removal. Removing an agent, including the last agent, conveys no VPS deletion authority. The legacy queue has no agent membership snapshot or immutable provider generation. Never project shared compute or a PAYG request into its ten-field subscription row.
+
+The order runner checks orders first. Its timer fires 60 seconds after inactivity with up to 30 seconds of jitter and a five-minute boot delay. A worker takes at most one completed removal per pass. Backup, Stripe, the customer-file PR and subsequent infrastructure work can extend that delay indefinitely. The queue message is a hint. The billing watch reports overdue boxes separately and cannot authorize customer deletion.
+
+A halted removal needs reconciliation. Preserve the original ID and the last completed stage. Verify the journal, current customer file, subscription, state and original provider identity before resumption. An empty plan proves only what the state currently manages. The legacy stage 8 record does not independently prove provider absence.
+
+## PAYG handoff, pending implementation and approval
+
+1. The account owner explicitly selects compute retirement. Resolve account, computer, immutable generation, provider ID, original creation receipt and allocation revision under one lock. Reject ambiguous ownership, shared hosts, active assignments outside the confirmed scope, replacements and concurrent rebuilds. Agent detachment alone leaves compute and billing unchanged.
+2. Record one server UTC acceptance time and cancellation ID per account and lifecycle in the same durable transaction that fences new reservations, assignments and rebuilds. Identical retries return the original receipt. Hold conflicting requests. The existing box_removals.requested_at is a subscription request time and lacks this lifecycle binding.
+3. Billing serializes final and scheduled settlement against the same revision. Intersect service time with [start, acceptedAt) once. Deduplicate by account, lifecycle, meter and original UTC interval. Link corrections to the posted event. Keep missing costs pending. Exclude provider teardown delays and unused minimums from the customer charge. Other meters and subscriptions retain their own rules.
+4. Reuse the admitted writer. The #2059 pilot requires retired creation, exact lineage and footprint, separately signed saved deletion, Staff approval, a unique SQL permit and atomic dispatch reservation. Never retry an uncertain dispatch. Reconcile the original operation by immutable provider ID. A timeout, denied read, empty state or missing label cannot confirm absence.
+5. Keep the rebuild fence through independent provider absence, state readback, audit and credential retirement. Retain backups under the approved retention policy. Escalate conflicting or unavailable evidence for manual reconciliation.
+
+Proposed targets for a future automated path are p95 durable acceptance within two seconds and p95 pickup within 90 seconds of acceptance. Measure provider-confirmed absence separately, targeting p95 within ten minutes of authorized dispatch and escalating unresolved dispatches after 15 minutes. Measure approval wait separately and report total acceptance-to-absence time as well. These are design targets with no live measurements.
