@@ -26,7 +26,14 @@ class Admission(unittest.TestCase):
         span = m.Period(0, 86401)
         resource = m.Resource("openai", self.job["project"], "api_key", "key1")
         ownership = m.Ownership(self.f.a, resource, span, "installed", True)
-        self.r.inventory.return_value = m.Inventory(span, (ownership,), self.b.inventory(86401).payers, True)
+        self.infra = {k: self.job[k] for k in ("account", "customer", "contract", "grantId", "purchase")}
+        self.infra["tenant"] = "tenant"
+        resources = tuple(m.Ownership(self.f.a, m.Resource(provider, "tenant", kind, "box1"),
+                                      span, kind, True) for provider, kind in (
+            ("vultr", "instance"), ("cloudflare", "r2_bucket"), ("cloudflare", "access_seat")))
+        self.r.inventory.return_value = m.Inventory(span, (ownership,) + resources, self.b.inventory(86401).payers, True)
+        self.r.resource_active.return_value = True
+        self.r.metronome.side_effect = lambda *args, service: dict(self.g, service=service)
         self.r.now_ms.return_value = AT
         self.r.claim_verified.return_value = self.r.quote_verified.return_value = self.r.final_verified.return_value = True
         self.r.authenticate.side_effect = lambda e: e
@@ -41,7 +48,24 @@ class Admission(unittest.TestCase):
                     model="model.1")
 
     def reserve(self, *args, **changes):
-        return self.w.reserve(self.job, 1, dict(self.quote(*args), **changes))
+        q = dict(self.quote(*args), **changes)
+        return self.w.reserve(self.job if q["service"] == "ai" else self.infra, 1, q)
+
+    def test_infrastructure_without_an_ai_identity(self):
+        inv = self.r.inventory.return_value
+        self.r.inventory.return_value = m.Inventory(inv.coverage, inv.ownership[1:], inv.payers, True)
+        self.r.active_version.return_value = False
+        self.reserve(1, "compute", 25)
+        self.assertEqual(self.w.available_e8(self.infra, 1, "storage", "box1"), 75)
+        self.assertRaises(Held, self.reserve, 2, "ai", 1)
+        self.assertRaises(Held, self.reserve, 2, "access", 1, resource="other")
+        self.assertRaises(Held, self.w.available_e8, dict(self.infra, tenant="other"), 1, "compute", "box1")
+        self.r.resource_active.return_value = False
+        self.assertRaises(Held, self.reserve, 2, "compute", 1)
+        self.r.resource_active.return_value = True
+        self.r.metronome.side_effect = None  # AI-only eligibility
+        self.assertRaises(Held, self.reserve, 2, "storage", 1)
+        self.assertRaises(Held, self.w.available_e8, self.infra, 1, "access", "box1")
 
     def test_exact_replay_after_restart_and_shared_pool(self):
         for i, service in enumerate(("ai", "access", "storage", "compute"), 1):
@@ -77,6 +101,7 @@ class Admission(unittest.TestCase):
 
     def test_evidence_and_exact_ack(self):
         self.reserve()
+        self.assertEqual(self.w.available_e8(self.infra, 1, "storage", "box1"), 0)
         self.assertRaises(Held, self.w.settle, self.cost)
         self.assertRaises(Held, self.f.runtime.record_usage, router.sign(self.f.event(self.job)))
         self.assertRaises(Held, self.f.runtime.usage_day, self.job["project"], "key1", AT)
@@ -85,6 +110,7 @@ class Admission(unittest.TestCase):
         self.assertRaises(Held, self.w.settle, dict(self.cost, sourceId="another"))
         self.assertRaises(Held, self.w.settle, dict(self.cost, amountE8=101))
         self.assertTrue(self.w.settle(self.cost))
+        self.assertEqual(self.w.available_e8(self.job, 1, "ai"), 40)
         self.assertFalse(self.w.settle(self.cost))
         self.assertRaises(Held, self.w.settle, dict(self.cost, amountE8=20))
         self.assertRaises(Insufficient, self.reserve, 2, "compute", 41)
@@ -93,6 +119,7 @@ class Admission(unittest.TestCase):
         self.g["reflectedIds"] = ["unknown"]
         self.assertRaises(Held, self.reserve, 2, "compute", 40)
         self.g["reflectedIds"] = ["hold1"]
+        self.assertEqual(self.w.available_e8(self.infra, 1, "compute", "box1"), 40)
         self.reserve(2, "compute", 40)
         self.g["reflectedIds"] = []
         self.assertRaises(Held, self.reserve, 3)
@@ -182,7 +209,7 @@ class Admission(unittest.TestCase):
         def run(i):
             rt = router.Runtime(self.f.path, self.f.edge, router.verify, None, None, None)
             try:
-                return Wallet(rt, self.r).reserve(self.job, 1, self.quote(i, "compute", 60))
+                return Wallet(rt, self.r).reserve(self.infra, 1, self.quote(i, "compute", 60))
             except Insufficient:
                 return None
             finally:

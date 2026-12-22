@@ -39,7 +39,7 @@ readers are server-only dependencies, never client assertions.
 ## Dispatch and accounting
 
 Use prepaid_wallet.Wallet.reserve(job, revision, quote) as the only admission
-path. The wallet calls verify_grant, which must call payer_mapping.resolve_reservation under its reservation
+path. For AI the wallet calls verify_grant, which calls payer_mapping.resolve_reservation under its reservation
 lock with the trusted account, project, key ID and reservedAt // 1000. Save
 the returned ownership evidence, customer, contract and grant ID atomically
 with the hold. Do not resolve historical holds against a later inventory.
@@ -65,8 +65,23 @@ A daily total does not prove each request's final price.
 ## Shared prepaid writer
 
 All four services must use this same durable database and exclusive grant.
-This first integration covers organisations with a dedicated OpenAI binding.
-The AI grant check alone does not establish eligibility for another service.
+Only AI uses the dedicated OpenAI binding. For compute, storage and Access
+the server supplies exactly account, customer, contract, grantId, purchase
+and tenant in job. The tenant is the supplier account. Pass the assignment
+revision separately. Bind the resource ID to a Vultr instance, R2 bucket
+or Access seat through the complete dated inventory. The trusted reader
+resource_active(binding, target, at) must confirm the assignment revision,
+account authority and eligibility at that time. The metronome reader takes
+service as a keyword and must prove eligibility for that service against
+the same grant and cumulative balance evidence across all services.
+
+Wallet.available_e8(job, revision, service, resource) returns only spendable
+funds after pending holds and unposted costs. Omit resource for AI. Require
+an authenticated account and server-derived binding. This updates the local
+checkpoint under the writer lock. Treat exceptions as unavailable, never
+zero. A balance read cannot authorize a dispatch. For interval settlement
+final_verified must also verify ownership across the whole billed interval.
+
 quote_verified must authenticate the service-specific contract and meter,
 the server-issued immutable request and reservation IDs, resource ownership,
 exact operation and payload binding, model, price version, interval and
