@@ -171,7 +171,10 @@ export async function openConsole(dataDir) {
       claws,
       data,
       chatwootClaims: desk.config,
-      checkout: { BILLING_SHADOW: account?.shadow },
+      checkout: {
+        BILLING_SHADOW: account?.shadow,
+        BILLING_RATED_USAGE: 'enabled',
+      },
     }
     if (account || path.startsWith('/api/claws/') || path === '/api/backups') {
       for (const route of routes) {

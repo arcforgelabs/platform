@@ -96,11 +96,19 @@ test('Local console follows Postgres records, account policies and Worker reads'
   assert.equal((await get(north + 'billing/usage', 'member')).status, 403)
   assert.equal((await get(north + 'billing/funding', 'member')).status, 404)
   assert.equal((await get(studio + 'billing/funding')).status, 404)
-  assert.equal((await read(north + 'billing/statement')).state, 'review')
+  const statement = await read(north + 'billing/statement')
+  assert.equal(statement.state, 'observed')
+  assert.equal(statement.invoices[0].reference, 'INV-1001')
+  assert.equal(statement.profile.card.last4, '4242')
+  assert.equal((await get(studio + 'billing/statement')).status, 404)
+  const month = await read(north + 'billing/usage?range=30')
+  assert.equal(month.days.length, 30)
+  assert.equal(month.days[0].computersMinor, null)
+  assert.equal(month.days[0].backupsMinor, 9)
   assert.equal((await read(north + 'billing/usage?range=7')).days.length, 7)
   assert.equal(
     (await read(north + 'billing/usage?range=7')).days.at(-1).tokensMinor,
-    null
+    25
   )
   assert.equal((await get(north + 'billing/usage?range=15')).status, 400)
   assert.equal((await read('/api/backups')).length, 2)

@@ -25,7 +25,8 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { More } from '@/components/more'
-import { Page, QueryView } from '@/components/page'
+import { QueryView } from '@/components/page'
+import { UsagePage } from '@/features/usage/usage-page'
 import { RecordedSpend } from './recorded-spend'
 
 export function Usage() {
@@ -34,10 +35,12 @@ export function Usage() {
   const missing = query.error instanceof ApiError && query.error.status === 404
   const d = multiple || blocked ? undefined : query.data
   return (
-    <Page
-      fluid
-      title='Overview'
-      description={d && `${day(d.periodStart)} – ${day(d.periodEnd)}`}
+    <UsagePage
+      description={
+        !d
+          ? 'Credits, tokens and spend across your organisation.'
+          : `${day(d.periodStart)} – ${day(d.periodEnd)}`
+      }
     >
       {multiple || blocked || missing ? (
         <RecordedSpend />
@@ -46,7 +49,7 @@ export function Usage() {
           {(usage) => <UsageView usage={usage} />}
         </QueryView>
       )}
-    </Page>
+    </UsagePage>
   )
 }
 

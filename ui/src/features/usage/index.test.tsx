@@ -84,12 +84,12 @@ describe('Usage page before usage is connected', () => {
       },
     })
     await expect
-      .element(s.getByText(/in recorded charges/))
+      .element(s.getByRole('definition').filter({ hasText: '$10.50' }))
       .toHaveTextContent('$10.50')
     expect(
       s.getByRole('combobox', { name: 'Organisation' }).elements()
     ).toHaveLength(0)
-    await s.getByRole('tab', { name: 'Last 7 days' }).click()
+    await s.getByRole('combobox', { name: 'Spend period' }).selectOptions('7')
     await expect
       .poll(() => paths)
       .toContain('/api/accounts/c7k2mq/spend?range=7')
@@ -155,18 +155,33 @@ describe('Usage page before usage is connected', () => {
         accounts: [{ id: accountId, role: 'owner', name: 'Acme' }],
       },
     })
-    await expect
-      .element(s.getByRole('link', { name: 'View invoice INV-1' }))
-      .toHaveAttribute('href', '/api/accounts/c7k2mq/billing/statement/in_1')
+
     await expect
       .element(s.getByRole('definition').filter({ hasText: 'Unavailable' }))
       .toBeVisible()
-    await expect.element(s.getByText('$0.00', { exact: true })).toBeVisible()
-    await expect.element(s.getByText(/Includes pending charges/)).toBeVisible()
     await expect
-      .element(s.getByRole('button', { name: 'Update payment method' }))
+      .element(s.getByRole('definition').filter({ hasText: '$0.00' }))
       .toBeVisible()
-    await expect.element(s.getByText('Visa •••• 4242')).toBeVisible()
+    await expect.element(s.getByText(/Includes pending charges/)).toBeVisible()
+    await s.getByRole('combobox', { name: 'Interval' }).selectOptions('Week')
+    await expect.element(s.getByText('Spend per week')).toBeVisible()
+    const billing = await renderRoute('/billing', {
+      claws: [],
+      me: {
+        email: 'owner@example.test',
+        accounts: [
+          { id: accountId, role: 'owner', name: 'Acme' },
+          { id: 'c9zzzz', role: 'owner', name: 'Beta' },
+        ],
+      },
+    })
+    await expect
+      .element(billing.getByRole('link', { name: 'View invoice INV-1' }))
+      .toHaveAttribute('href', '/api/accounts/c7k2mq/billing/statement/in_1')
+    await expect
+      .element(billing.getByRole('button', { name: 'Update payment method' }))
+      .toBeVisible()
+    await expect.element(billing.getByText('Visa •••• 4242')).toBeVisible()
     const prefix = import.meta.env.VITE_BILLING_CAPTURE_PREFIX
     if (prefix) await import('@/styles/index.css')
     if (prefix)

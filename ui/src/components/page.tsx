@@ -11,6 +11,7 @@ import { useSectionHeading } from '@/components/layout/section-panel'
 
 type PageProps = {
   title: string
+  pageHeading?: boolean
   fluid?: boolean
   mobileTitle?: string
   titleContext?: React.ReactNode
@@ -23,6 +24,7 @@ type PageProps = {
 
 export function Page({
   title,
+  pageHeading,
   fluid,
   mobileTitle,
   titleContext,
@@ -51,7 +53,9 @@ export function Page({
             <div
               className={cn(
                 'mb-4 flex flex-wrap justify-between gap-4',
-                heading === 'sr-only' &&
+                pageHeading && 'mx-auto mb-7 w-full max-w-[1080px] px-3 pt-2',
+                !pageHeading &&
+                  heading === 'sr-only' &&
                   !actions &&
                   !toolbar &&
                   !titleContext &&
@@ -67,8 +71,10 @@ export function Page({
                   {/* Phones show the title in the header; it stays for screen readers. */}
                   <h1
                     className={cn(
-                      heading ??
-                        'text-xl font-normal tracking-tight text-strong',
+                      pageHeading
+                        ? 'text-2xl font-semibold tracking-tight'
+                        : (heading ??
+                            'text-xl font-normal tracking-tight text-strong'),
                       phone && 'sr-only'
                     )}
                   >

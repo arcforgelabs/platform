@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { ApiError, getJson, sendJson } from '@/lib/api'
+import { consolePreview } from '@/lib/console-preview'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import { Credits, IncludedUsage } from '@/features/onboarding/cloud-agent'
+import { FilterSelect } from './filter-select'
 
 type Invoice = {
   id: string
@@ -35,25 +37,39 @@ type Statement =
       nextCursor: string | null
       historyIncomplete: boolean
     }
+const displayDate = (ms: number) =>
+  new Date(ms).toLocaleDateString('en-AU', {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
 const date = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 function amount(minor: number, currency: string) {
   const formatter = new Intl.NumberFormat('en-AU', {
     style: 'currency',
     currency,
-    currencyDisplay: 'code',
+    currencyDisplay: currency === 'AUD' ? 'symbol' : 'code',
   })
-  return formatter.format(
-    minor / 10 ** (formatter.resolvedOptions().maximumFractionDigits ?? 2)
+  return (
+    (currency === 'AUD' ? 'A' : '') +
+    formatter.format(
+      minor / 10 ** (formatter.resolvedOptions().maximumFractionDigits ?? 2)
+    )
   )
 }
 
 export function OrganisationStatement({
   accountId,
   fallback = null,
+  overview = false,
 }: {
   accountId: string
   fallback?: React.ReactNode
+  overview?: boolean
 }) {
+  const [status, setStatus] = useState('')
+  const [month, setMonth] = useState('')
   const [opening, setOpening] = useState(false)
   const [failed, setFailed] = useState(false)
   async function updateMethod() {
@@ -87,7 +103,11 @@ export function OrganisationStatement({
     gcTime: 0,
   })
   if (query.error instanceof ApiError && query.error.status === 404)
-    return fallback
+    return overview && consolePreview ? (
+      <Credits account={accountId} compact />
+    ) : (
+      fallback
+    )
   if (query.isPending) return <p role='status'>Loading billing details…</p>
   if (query.isError)
     return (
@@ -105,132 +125,256 @@ export function OrganisationStatement({
     pages.some((p) => p.state !== 'observed' || p.accountId !== accountId)
   )
     return (
-      <p role='status'>
-        Billing records need review before we can show a combined statement.
+      <p role='status' className='text-sm text-muted-foreground'>
+        Your statement is under review.
       </p>
     )
   const invoices = pages.flatMap((p) =>
     p.state === 'observed' ? p.invoices : []
   )
-  return (
-    <Card className='gap-5 rounded-2xl p-5'>
-      <h2 className='text-lg font-medium'>Organisation billing</h2>
-      <dl className='grid gap-5 sm:grid-cols-3'>
-        {[
-          ['Prepaid balance', amount(first.prepaidAudMinor, 'AUD')],
-          [
-            'Latest invoices paid',
-            amount(first.latestInvoicesPaidMinor, first.currency),
-          ],
-          [
-            'Invoice credit applied',
-            amount(first.latestInvoicesCreditAppliedMinor, first.currency),
-          ],
-        ].map(([label, value]) => (
-          <div key={label}>
-            <dt className='text-sm text-muted-foreground'>{label}</dt>
-            <dd className='mt-1 font-number text-xl tabular-nums'>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className='text-xs text-muted-foreground'>
-        Prepaid balance uses recorded credits and charges, including pending
-        usage. Invoice totals cover the latest paid invoice for each
-        subscription. Dates are UTC.
+  const paid = (
+    <div className='rounded-xl bg-card p-5'>
+      <p className='text-sm text-muted-foreground'>Latest invoices paid</p>
+      <p className='mt-1 text-xl font-semibold'>
+        {amount(first.latestInvoicesPaidMinor, first.currency)}
       </p>
-      {first.profile && (
-        <div className='space-y-3 border-t pt-4 text-sm'>
-          <h3 className='font-medium'>Invoice profile</h3>
-          <p className='break-words text-muted-foreground'>
-            {[first.profile.name, first.profile.email, first.profile.country]
-              .filter(Boolean)
-              .join(' · ') || 'Details unavailable'}
-          </p>
-          <div className='flex flex-wrap items-center justify-between gap-3'>
-            <span>
-              {first.profile.card
-                ? first.profile.card.brand + ' •••• ' + first.profile.card.last4
-                : 'Default card unavailable'}
-            </span>
-            {first.profile.canUpdate && (
-              <Button
-                variant='outline'
-                disabled={opening}
-                onClick={() => void updateMethod()}
-              >
-                {opening ? 'Opening Stripe…' : 'Update payment method'}
-              </Button>
-            )}
-          </div>
-          {failed && <p role='alert'>Stripe did not open. Try again.</p>}
-        </div>
+      {!!first.latestInvoicesCreditAppliedMinor && (
+        <p className='text-xs text-muted-foreground'>
+          Invoice credit applied{' '}
+          {amount(first.latestInvoicesCreditAppliedMinor, first.currency)}
+        </p>
       )}
-      <details>
-        <summary className='cursor-pointer text-sm'>
-          Paid service periods
-        </summary>
-        {first.periods.map((p) => (
-          <p className='py-2 text-sm' key={p.orderId}>
-            Order {p.orderId} · Paid until{' '}
+    </div>
+  )
+  const periods = !overview && first.periods.length > 0 && (
+    <div className='text-xs text-muted-foreground'>
+      {first.periods.map((p) => (
+        <details key={p.orderId}>
+          <summary className='cursor-pointer'>
+            Paid until {displayDate(p.paidThrough)} (UTC)
+          </summary>
+          <p className='mt-1 break-all'>Order {p.orderId}</p>
+          <time dateTime={new Date(p.paidThrough).toISOString()}>
             {new Date(p.paidThrough)
               .toISOString()
               .replace('T', ' ')
               .slice(0, 19)}{' '}
             UTC
-          </p>
-        ))}
-      </details>
-      <h3 className='font-medium'>Invoice history</h3>
-      {!invoices.length ? (
-        <p>No invoices issued yet.</p>
-      ) : (
-        <ul className='divide-y'>
-          {invoices.map((i) => (
-            <li
-              key={i.id}
-              className='flex flex-wrap items-center justify-between gap-3 py-3 text-sm'
-            >
-              <div>
-                <p className='font-medium'>{i.reference ?? 'Invoice'}</p>
-                <p className='text-muted-foreground'>
-                  {date(i.issuedAt)} · {i.status}
-                </p>
+          </time>
+        </details>
+      ))}
+    </div>
+  )
+  const visible = invoices.filter(
+    (i) =>
+      (!status || i.status === status) && date(i.issuedAt).startsWith(month)
+  )
+  return (
+    <div className='mx-auto w-full max-w-[1080px] space-y-8'>
+      <div className='grid gap-3 @lg/content:grid-cols-2'>
+        {consolePreview ? (
+          <>
+            <IncludedUsage account={accountId} fallback={paid}>
+              {periods}
+            </IncludedUsage>
+            <Credits account={accountId} compact>
+              <div className='mt-5 flex items-center justify-between gap-2 text-sm'>
+                <span className='text-muted-foreground'>
+                  Paid on latest invoices
+                </span>
+                <span>
+                  {amount(first.latestInvoicesPaidMinor, first.currency)}
+                </span>
               </div>
-              <div className='text-right tabular-nums'>
-                {amount(i.totalMinor, i.currency)}
+              {!!first.latestInvoicesCreditAppliedMinor && (
                 <p className='text-xs text-muted-foreground'>
-                  Paid {amount(i.paidMinor, i.currency)}
+                  Credit applied{' '}
+                  {amount(
+                    first.latestInvoicesCreditAppliedMinor,
+                    first.currency
+                  )}
+                </p>
+              )}
+            </Credits>
+          </>
+        ) : (
+          <>
+            <div className='rounded-xl bg-card p-5'>
+              <p className='text-sm text-muted-foreground'>Prepaid balance</p>
+              <p className='mt-1 text-2xl font-semibold'>
+                {amount(first.prepaidAudMinor, 'AUD')}
+              </p>
+              {periods}
+            </div>
+            {paid}
+          </>
+        )}{' '}
+      </div>
+      {!overview && (
+        <>
+          {first.profile && (
+            <section className='space-y-4'>
+              <h2 className='px-3 text-lg font-semibold'>Payment details</h2>
+              <div className='flex flex-wrap items-center justify-between gap-3 px-3'>
+                <span className='text-xl font-medium'>
+                  {first.profile.card
+                    ? first.profile.card.brand +
+                      ' •••• ' +
+                      first.profile.card.last4
+                    : 'Default card unavailable'}
+                </span>
+                {first.profile.card && (
+                  <span className='rounded-md bg-muted px-2 py-1 text-xs'>
+                    Default
+                  </span>
+                )}
+                {first.profile.canUpdate && (
+                  <Button
+                    variant='outline'
+                    disabled={opening}
+                    onClick={() => void updateMethod()}
+                  >
+                    {opening ? 'Opening Stripe…' : 'Update payment method'}
+                  </Button>
+                )}
+              </div>
+              {failed && <p role='alert'>Stripe did not open. Try again.</p>}
+              <div className='px-3 pt-5'>
+                <h2 className='text-lg font-semibold'>Billing information</h2>
+                <p className='text-sm text-muted-foreground'>
+                  These details appear on your invoices.
                 </p>
               </div>
-              {i.hosted && (
-                <a
-                  className='underline underline-offset-4'
-                  href={path + '/' + encodeURIComponent(i.id)}
-                  target='_blank'
-                  rel='noreferrer'
-                  aria-label={
-                    'View invoice ' + (i.reference ?? date(i.issuedAt))
-                  }
+              <dl className='divide-y rounded-xl bg-card px-4 text-sm'>
+                {[
+                  ['Name', first.profile.name],
+                  ['Invoice email', first.profile.email],
+                  ['Country', first.profile.country],
+                ].map(([k, v]) => (
+                  <div
+                    key={k}
+                    className='grid grid-cols-[minmax(6rem,1fr)_3fr] gap-2 py-3'
+                  >
+                    <dt className='text-muted-foreground'>{k}</dt>
+                    <dd className='break-all'>{v || 'Unavailable'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+          <section className='space-y-4 px-3'>
+            <h2 className='text-lg font-semibold'>Invoices</h2>
+            {!!invoices.length && (
+              <div className='flex flex-wrap gap-2 text-sm'>
+                <FilterSelect
+                  aria-label='Invoice month'
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value)}
                 >
-                  View invoice
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
+                  <option value=''>All dates</option>
+                  {Array.from(
+                    new Set(invoices.map((i) => date(i.issuedAt).slice(0, 7)))
+                  ).map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </FilterSelect>
+                <FilterSelect
+                  aria-label='Invoice status'
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                >
+                  <option value=''>All statuses</option>
+                  {Array.from(new Set(invoices.map((i) => i.status))).map(
+                    (v) => (
+                      <option key={v}>{v}</option>
+                    )
+                  )}
+                </FilterSelect>
+              </div>
+            )}
+            {!invoices.length ? (
+              <p>No invoices issued yet.</p>
+            ) : (
+              <div className='overflow-x-auto'>
+                <table
+                  className='w-full text-left text-sm'
+                  aria-label='Invoice history'
+                >
+                  <thead className='text-xs text-muted-foreground'>
+                    <tr>
+                      <th className='py-3 font-medium'>Date (UTC)</th>
+                      <th className='hidden font-medium @lg/content:table-cell'>
+                        Type
+                      </th>
+                      <th className='font-medium'>Reference</th>
+                      <th className='font-medium'>Status</th>
+                      <th className='text-right font-medium'>Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!visible.length && (
+                      <tr>
+                        <td colSpan={5}>No matching invoices loaded.</td>
+                      </tr>
+                    )}
+                    {visible.map((i) => (
+                      <tr key={i.id} className='border-t'>
+                        <td className='py-4 pr-2'>{displayDate(i.issuedAt)}</td>
+                        <td className='hidden @lg/content:table-cell'>
+                          Subscription
+                        </td>
+                        <td className='max-w-36 break-words'>
+                          {i.hosted ? (
+                            <a
+                              className='underline underline-offset-4'
+                              href={path + '/' + encodeURIComponent(i.id)}
+                              target='_blank'
+                              rel='noreferrer'
+                              aria-label={
+                                'View invoice ' +
+                                (i.reference ?? date(i.issuedAt))
+                              }
+                            >
+                              {i.reference ?? 'View invoice'}
+                            </a>
+                          ) : (
+                            (i.reference ?? 'Invoice')
+                          )}
+                        </td>
+                        <td>
+                          <span className='rounded-md bg-muted px-2 py-1 text-xs capitalize'>
+                            {i.status}
+                          </span>
+                        </td>
+                        <td className='text-right tabular-nums'>
+                          {amount(i.totalMinor, i.currency)}
+                          {i.paidMinor !== i.totalMinor && (
+                            <p className='text-xs text-muted-foreground'>
+                              Paid {amount(i.paidMinor, i.currency)}
+                            </p>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {pages.some(
+              (p) => p.state === 'observed' && p.historyIncomplete
+            ) && <p role='status'>Some older invoices are unavailable.</p>}
+            {query.hasNextPage && (
+              <Button
+                variant='outline'
+                disabled={query.isFetching}
+                onClick={() => void query.fetchNextPage()}
+              >
+                Older invoices
+              </Button>
+            )}
+          </section>
+        </>
       )}
-      {pages.some((p) => p.state === 'observed' && p.historyIncomplete) && (
-        <p role='status'>Some older invoices are unavailable.</p>
-      )}
-      {query.hasNextPage && (
-        <Button
-          variant='outline'
-          disabled={query.isFetching}
-          onClick={() => void query.fetchNextPage()}
-        >
-          Older invoices
-        </Button>
-      )}
-    </Card>
+    </div>
   )
 }

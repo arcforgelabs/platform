@@ -93,7 +93,8 @@ export const sidebarData: SidebarData = {
     },
     {
       title: 'Usage & Billing',
-      paths: ['/usage', '/billing'],
+      // These routes use inline tabs. Keep the items in command search.
+      paths: [],
       items: [
         { title: 'Overview', url: '/usage', icon: BarChart3 },
         { title: 'Billing', url: '/billing', icon: CreditCard },

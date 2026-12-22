@@ -4,6 +4,12 @@ import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Cpu, Wallet } from 'lucide-react'
 import { getJson, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { Identity } from './new-agent'
@@ -23,6 +29,7 @@ type PurchaseOptions = {
   feeBps: number
 }
 type Funding = Snapshot & {
+  included?: { name: string; used: number; limit: number; reset: number }
   purchaseOptions?: PurchaseOptions
   prepaidE8: number
   heldE8: number
@@ -122,7 +129,7 @@ function FundingOptions({ options }: { options: PurchaseOptions }) {
     <div className='mt-5 grid gap-4 border-t pt-4 text-sm'>
       <fieldset className='min-w-0'>
         <legend className='mb-2 font-medium'>Credits to add</legend>
-        <div className='grid grid-cols-2 gap-2 @lg/content:grid-cols-4'>
+        <div className='grid grid-cols-2 gap-2 @md:grid-cols-4'>
           {options.presetsCents.map((n) => (
             <Button
               key={n}
@@ -194,7 +201,72 @@ function FundingOptions({ options }: { options: PurchaseOptions }) {
   )
 }
 
-export function Credits({ account }: { account: string }) {
+export function IncludedUsage({
+  account,
+  fallback,
+  children,
+}: {
+  account: string
+  children?: React.ReactNode
+  fallback: React.ReactNode
+}) {
+  const { data } = useSnapshot<Funding>(account, 'funding')
+  const plan = data?.included
+  if (
+    data?.state !== 'verified' ||
+    !plan ||
+    !(plan.limit > 0) ||
+    !(plan.used >= 0) ||
+    !Number.isFinite(plan.reset)
+  )
+    return (
+      <div>
+        {fallback}
+        {children}
+      </div>
+    )
+  const percent = Math.round((100 * plan.used) / plan.limit)
+  return (
+    <div className='grid gap-2 rounded-xl bg-card p-5'>
+      <div className='flex items-center justify-between gap-2 text-sm'>
+        <span className='font-semibold'>{plan.name}</span>
+        <span className='text-muted-foreground'>Weekly included usage</span>
+      </div>
+      <p className='text-sm text-muted-foreground'>
+        <strong className='text-xl font-semibold text-foreground'>
+          {percent}%
+        </strong>{' '}
+        used
+      </p>
+      <progress
+        aria-label='Weekly included usage'
+        className='h-1 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary'
+        value={plan.used}
+        max={plan.limit}
+      />
+      <p className='text-right text-xs text-muted-foreground'>
+        Resets{' '}
+        {new Date(plan.reset).toLocaleDateString('en-AU', {
+          timeZone: 'UTC',
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        })}{' '}
+        (UTC)
+      </p>
+      {children}
+    </div>
+  )
+}
+export function Credits({
+  account,
+  compact,
+  children,
+}: {
+  account: string
+  children?: React.ReactNode
+  compact?: boolean
+}) {
   const { data: b, loading, denied } = useSnapshot<Funding>(account, 'funding')
   if (denied)
     return <p role='status'>Only the organisation owner can view credits.</p>
@@ -205,7 +277,7 @@ export function Credits({ account }: { account: string }) {
     ) &&
     b.prepaidE8 - b.heldE8 - b.settledNotPostedE8 === b.availableE8
   return (
-    <div className='rounded-xl border bg-card p-5'>
+    <div className='@container rounded-xl bg-card p-5'>
       <div className='flex flex-wrap items-center justify-between gap-4'>
         <div>
           <h2 className='flex items-center gap-2 text-sm text-muted-foreground'>
@@ -222,8 +294,22 @@ export function Credits({ account }: { account: string }) {
                   : 'Unavailable'}
           </p>
         </div>
+        {compact && valid && validOptions(b.purchaseOptions) && (
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button size='sm' className='rounded-full' variant='default'>
+                Add credits
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogTitle>Add credits</DialogTitle>
+              <FundingOptions options={b.purchaseOptions} />
+            </DialogContent>
+          </Dialog>
+        )}
       </div>
-      {valid && validOptions(b.purchaseOptions) && (
+      {children}
+      {!compact && valid && validOptions(b.purchaseOptions) && (
         <FundingOptions options={b.purchaseOptions} />
       )}
     </div>

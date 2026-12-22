@@ -21,8 +21,9 @@ import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/empty-state'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { More } from '@/components/more'
-import { Page, QueryView } from '@/components/page'
+import { QueryView } from '@/components/page'
 import { OrganisationStatement } from '@/features/usage/statement'
+import { UsagePage } from '@/features/usage/usage-page'
 import { ModelSettings } from './model-settings'
 
 const soon = () =>
@@ -45,9 +46,9 @@ export function Billing() {
   const query = useBilling(!restricted)
   if (restricted)
     return (
-      <Page fluid title='Billing'>
+      <UsagePage description='Your plan, payment details and invoices.'>
         <p>Organisation billing is unavailable for this account.</p>
-      </Page>
+      </UsagePage>
     )
   if (me.isError) return <p role='alert'>Billing unavailable.</p>
   const other =
@@ -55,7 +56,7 @@ export function Billing() {
     (requested !== undefined && (!active || active.id !== accounts[0]?.id))
   const missing = query.error instanceof ApiError && query.error.status === 404
   return (
-    <Page fluid title='Billing'>
+    <UsagePage description='Your plan, payment details and invoices.'>
       {missing || other ? (
         <AccountBilling />
       ) : (
@@ -63,7 +64,7 @@ export function Billing() {
           {(billing) => <BillingView billing={billing} />}
         </QueryView>
       )}
-    </Page>
+    </UsagePage>
   )
 }
 

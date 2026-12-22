@@ -1,21 +1,20 @@
 import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
+import { CalendarDays, Download } from 'lucide-react'
 import {
-  Line,
-  LineChart,
+  Area,
+  AreaChart,
+  CartesianGrid,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
 import { ApiError, getJson, useMe } from '@/lib/api'
-import { consolePreview } from '@/lib/console-preview'
 import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganisation } from '@/components/layout/use-organisation'
-import { Credits } from '@/features/onboarding/cloud-agent'
+import { FilterSelect } from './filter-select'
 import { OrganisationStatement } from './statement'
 
 type Day = {
@@ -23,6 +22,7 @@ type Day = {
   computersMinor: number | null
   tokensMinor: number | null
   backupsMinor: number | null
+  tokenUnits?: number | null
   pending: boolean
 }
 type Usage = {
@@ -41,6 +41,9 @@ type Spend = {
 }
 export function RecordedSpend() {
   const me = useMe()
+  const [group, setGroup] = useState('Product')
+  const [interval, setInterval] = useState('Day')
+  const [filter, setFilter] = useState('All products')
   const [range, setRange] = useState('30')
   const { active: current } = useOrganisation()
   const id = !me.isError && current?.role === 'owner' ? current.id : undefined
@@ -120,175 +123,290 @@ export function RecordedSpend() {
       partial: amounts.length > 0 && amounts.length < days.length,
     }
   })
-  const through = q.data?.pages[0]?.through
-  const chart = days.flatMap((d, i) =>
-    i && Date.parse(d.date) - Date.parse(days[i - 1].date) > 86400000
-      ? [
-          {
-            date: new Date(Date.parse(days[i - 1].date) + 86400000)
-              .toISOString()
-              .slice(0, 10),
-          },
-          d,
-        ]
-      : [d]
+
+  const colors = ['#fb633e', '#489aff', '#a788ff']
+  const selected = totals.filter(
+    (t) => filter === 'All products' || filter === t.label
   )
+  const events = days
+    .slice()
+    .reverse()
+    .flatMap((day) =>
+      selected.flatMap((t) =>
+        day[t.key] === null
+          ? []
+          : [
+              {
+                date: day.date,
+                dayPending: day.pending,
+                product: t.label,
+                cost: day[t.key]!,
+                units: t.key === 'tokensMinor' ? day.tokenUnits : null,
+              },
+            ]
+      )
+    )
+  const rows = new Map<string, Record<string, number>>()
+  let previous: string | undefined
+  for (const d of days) {
+    const date = new Date(d.date)
+    if (interval === 'Week')
+      date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+    const key = date.toISOString().slice(0, 10)
+
+    const step = (interval === 'Week' ? 7 : 1) * 86400000
+    if (previous && Date.parse(key) - Date.parse(previous) > step)
+      rows.set(
+        new Date(Date.parse(previous) + step).toISOString().slice(0, 10),
+        {}
+      )
+    const row = rows.get(key) ?? {}
+    for (const t of selected) {
+      const v = d[t.key]
+      if (v === null) continue
+      const name = group === 'Total' ? 'Recorded total' : t.label
+      row[name] = (row[name] ?? 0) + v
+    }
+    previous = key
+    rows.set(key, row)
+  }
+  const chart = Array.from(rows, ([date, row]) => ({ date, ...row }))
+  const series =
+    group === 'Total'
+      ? ['Recorded total']
+      : selected.filter((t) => t.value !== null).map((t) => t.label)
+  const csv = [
+    'Date (UTC),Product,Tokens,Cost (AUD),Day includes pending charges',
+    ...events.map((e) =>
+      [
+        e.date,
+        e.product,
+        e.units ?? '',
+        (e.cost / 100).toFixed(2),
+        e.dayPending ? 'Yes' : 'No',
+      ].join(',')
+    ),
+  ].join('\n')
   return (
-    <div className='grid min-w-0 grid-cols-1 gap-6'>
-      {consolePreview && <Credits key={id} account={id} />}
-      <Card className='gap-5 rounded-2xl p-5'>
-        <div className='flex flex-wrap items-center justify-between gap-3'>
-          <div>
-            <h2 className='text-base font-medium'>Usage overview</h2>
-            <p className='text-xs text-muted-foreground'>
-              Prepaid usage · AUD excluding GST · UTC
-            </p>
-          </div>
-          <Tabs
-            className='w-full @lg/content:w-auto'
+    <div className='mx-auto grid w-full max-w-[1080px] min-w-0 grid-cols-1 gap-4 pb-8'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <label className='relative'>
+          <CalendarDays className='pointer-events-none absolute top-2 left-3 z-10 size-4' />
+          <FilterSelect
+            aria-label='Spend period'
+            className='pl-9'
             value={range}
-            onValueChange={setRange}
+            onChange={(e) => setRange(e.target.value)}
           >
-            <TabsList
-              aria-label='Spend period'
-              className='grid h-auto w-full grid-cols-2 @lg/content:flex @lg/content:w-fit'
-            >
-              {['7', '30', '90', 'all'].map((r) => (
-                <TabsTrigger key={r} value={r}>
-                  {r === 'all' ? 'All time' : 'Last ' + r + ' days'}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+            {['7', '30', '90', 'all'].map((r) => (
+              <option key={r} value={r}>
+                {r === 'all' ? 'All time' : 'Last ' + r + ' days'}
+              </option>
+            ))}
+          </FilterSelect>
+        </label>
+        <FilterSelect
+          aria-label='Filter by product'
+
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        >
+          {['All products', ...totals.map((t) => t.label)].map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </FilterSelect>
+      </div>
+      <OrganisationStatement key={id} accountId={id} overview />
+      {q.isPending ? (
+        <p role='status'>Loading spend…</p>
+      ) : q.isError ? (
+        <div role='alert'>
+          Spend unavailable.{' '}
+          <Button variant='outline' onClick={() => void q.refetch()}>
+            Retry
+          </Button>
         </div>
-        {q.isPending ? (
-          <p role='status'>Loading spend…</p>
-        ) : q.isError ? (
-          <div role='alert'>
-            Spend unavailable.{' '}
-            <Button variant='outline' onClick={() => void q.refetch()}>
-              Retry
-            </Button>
-          </div>
-        ) : !days.length ? (
-          <p role='status'>
-            No prepaid computer charges recorded for this period.
-          </p>
-        ) : (
-          <>
-            <dl className='grid gap-4 @lg/content:grid-cols-3'>
-              {totals.map((t) => (
-                <div key={t.key}>
-                  <dt className='text-sm text-muted-foreground'>{t.label}</dt>
-                  <dd className='font-number text-xl'>
-                    {fmt(t.value)}
-                    {t.partial ? ' · Partial' : ''}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className='text-sm'>
-              {fmt(totals[0].value)} for computers{' '}
-              {q.hasNextPage ? 'across loaded days' : 'in recorded charges'}
-              {days.some((d) => d.pending) && ' · Includes pending charges'}
-            </p>
-            {through && (
-              <p className='text-xs text-muted-foreground'>
-                Through {new Date(through).toISOString().slice(0, 10)} UTC ·
-                Gaps have no recorded charges.
-              </p>
-            )}
-            <div className='h-56'>
-              <ResponsiveContainer width='100%' height='100%'>
-                <LineChart data={chart}>
-                  <XAxis
-                    dataKey='date'
-                    tickFormatter={(v: string) => v.slice(5)}
-                    minTickGap={24}
-                    fontSize={12}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tickFormatter={fmt}
-                    width={75}
-                    fontSize={12}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    formatter={(v) => fmt(Number(v))}
-                    contentStyle={{
-                      background: 'var(--card)',
-                      borderRadius: 12,
-                      border: '1px solid var(--border)',
-                    }}
-                  />
-                  {totals.map(
-                    (t, i) =>
-                      t.value !== null && (
-                        <Line
-                          key={t.key}
-                          dataKey={t.key}
-                          name={t.label}
-                          stroke={
-                            [
-                              'var(--primary)',
-                              'var(--chart-2)',
-                              'var(--chart-3)',
-                            ][i]
-                          }
-                          strokeWidth={2}
-                          dot={{ r: 2 }}
-                          isAnimationActive={false}
-                        />
-                      )
-                  )}
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-            <details>
-              <summary className='cursor-pointer text-sm'>
-                Daily charges
-              </summary>
-              <ul className='max-h-64 overflow-auto'>
-                {days.map((d) => (
-                  <li
-                    className='flex justify-between border-b py-2 text-sm'
-                    key={d.date}
-                  >
-                    <time>{d.date}</time>
-                    {d.pending ? 'Pending ' : ''}
-                    <span>
-                      {totals.map(
-                        (t) =>
-                          d[t.key] !== null && (
-                            <span key={t.key} className='block'>
-                              {t.label} {fmt(d[t.key])}
-                            </span>
-                          )
-                      )}
+      ) : !days.length ? (
+        <p role='status'>No charges recorded for this period.</p>
+      ) : (
+        <>
+          <dl className='grid gap-3 @lg/content:grid-cols-3'>
+            {totals.map((t) => (
+              <div key={t.key} className='rounded-xl bg-card p-4'>
+                <dt className='text-sm text-muted-foreground'>{t.label}</dt>
+                <dd className='mt-2 text-xl font-semibold tabular-nums'>
+                  {fmt(t.value)}
+                  {t.partial && (
+                    <span className='ml-2 text-xs font-normal text-muted-foreground'>
+                      Partial
                     </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-            {q.hasNextPage && (
-              <Button
-                variant='outline'
-                disabled={q.isFetching}
-                onClick={() => void q.fetchNextPage()}
-              >
-                Load earlier charges
-              </Button>
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className='text-xs text-muted-foreground'>
+            AUD excluding GST &middot; UTC{' '}
+            {q.hasNextPage && ' \u00b7 Loaded days only'}{' '}
+            {days.some((d) => d.pending) && ' \u00b7 Includes pending charges'}
+          </p>
+          <h2 className='mt-3 text-lg font-medium'>
+            Spend per {interval.toLowerCase()}
+          </h2>
+          <div className='flex flex-wrap items-center gap-2 text-sm'>
+            Group by
+            <FilterSelect
+              aria-label='Group by'
+              value={group}
+              onChange={(e) => setGroup(e.target.value)}
+            >
+              <option>Product</option>
+              <option>Total</option>
+            </FilterSelect>
+            <FilterSelect
+              aria-label='Interval'
+              value={interval}
+              onChange={(e) => setInterval(e.target.value)}
+            >
+              <option>Day</option>
+              <option>Week</option>
+            </FilterSelect>
+          </div>
+          <div className='min-w-0 rounded-xl bg-card p-4'>
+            {events.length ? (
+              <>
+                <div className='h-56'>
+                  <ResponsiveContainer width='100%' height='100%'>
+                    <AreaChart data={chart} margin={{ top: 10, right: 12 }}>
+                      <CartesianGrid vertical={false} stroke='var(--border)' />
+                      <XAxis
+                        dataKey='date'
+                        tickFormatter={(v: string) =>
+                          new Date(v).toLocaleDateString('en-AU', {
+                            day: 'numeric',
+                            month: 'short',
+                            timeZone: 'UTC',
+                          })
+                        }
+                        minTickGap={18}
+                        fontSize={11}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tickFormatter={fmt}
+                        width={54}
+                        fontSize={11}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        formatter={(v) => fmt(Number(v))}
+                        contentStyle={{
+                          background: 'var(--card)',
+                          borderRadius: 12,
+                          border: '1px solid var(--border)',
+                        }}
+                      />
+                      {series.map((name) => {
+                        const color =
+                          colors[totals.findIndex((t) => t.label === name)] ??
+                          colors[0]
+                        return (
+                          <Area
+                            key={name}
+                            dataKey={name}
+                            stroke={color}
+                            strokeWidth={1.6}
+                            fill={color}
+                            fillOpacity={0.08}
+                            dot={chart.length < 10 ? { r: 2 } : false}
+                            isAnimationActive={false}
+                          />
+                        )
+                      })}
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className='mt-2 flex flex-wrap gap-4 text-xs'>
+                  {series.map((name) => (
+                    <span key={name} className='flex items-center gap-2'>
+                      <span
+                        className='size-2 rounded-full'
+                        style={{
+                          background:
+                            colors[totals.findIndex((t) => t.label === name)] ??
+                            colors[0],
+                        }}
+                      />
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p>No recorded charges for this product.</p>
             )}
-          </>
-        )}
-        <p className='text-xs text-muted-foreground'>
-          Only recorded charges are included. Unavailable costs are excluded.
-        </p>
-      </Card>
-      <OrganisationStatement key={'statement-' + id} accountId={id} />
+          </div>
+          <div className='mt-4 flex items-center justify-between'>
+            <h2 className='text-lg font-medium'>Usage events</h2>
+            {!!events.length && (
+              <a
+                download='usage.csv'
+                href={'data:text/csv;charset=utf-8,' + encodeURIComponent(csv)}
+                className='flex items-center gap-2 text-sm'
+              >
+                <Download className='size-4' />
+                Export CSV
+              </a>
+            )}
+          </div>
+          <div className='max-h-80 overflow-auto'>
+            <table
+              className='w-full text-left text-sm tabular-nums'
+              aria-label='Daily charges'
+            >
+              <thead className='sticky top-0 bg-background text-xs text-muted-foreground'>
+                <tr>
+                  <th className='py-3'>Date (UTC)</th>
+                  <th>Product</th>
+                  <th className='text-right'>Tokens</th>
+                  <th className='text-right'>Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((e) => (
+                  <tr className='border-t' key={e.date + e.product}>
+                    <td className='py-3'>
+                      {e.date}
+                      {e.dayPending && (
+                        <span className='ml-1 text-xs text-muted-foreground'>
+                          {' '}
+                          (day pending)
+                        </span>
+                      )}
+                    </td>
+                    <td>{e.product}</td>
+                    <td className='text-right'>
+                      {e.units?.toLocaleString() ?? '\u2014'}
+                    </td>
+                    <td className='text-right'>{fmt(e.cost)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {q.hasNextPage && (
+            <Button
+              variant='outline'
+              disabled={q.isFetching}
+              onClick={() => void q.fetchNextPage()}
+            >
+              Load earlier charges
+            </Button>
+          )}
+        </>
+      )}
     </div>
   )
 }
