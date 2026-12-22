@@ -1233,6 +1233,22 @@ creating the key. Paste only into that prompt and press Enter once. Stop if
 the terminal echoes input or the command does not confirm root 0600. Keep
 the receipt free of secrets. This command never activates provisioning.
 
+## OpenAI reporting storage
+
+This planned slot has no reader or automatic activation. Keep the provisioning
+key separate. For reporting, verify the intended organisation and a distinct
+key ID with only `api.usage.read` in OpenAI. The key format cannot prove scope.
+Stop if any other permission is present or the scope cannot be confirmed.
+
+After a separate reviewed installation and owner approval, use the attended
+operator route above with
+`sudo -n /usr/local/sbin/place-key billing/openai-reporting --private-terminal`.
+Wait for the Staff approval and hidden usage read-only prompt before entry.
+Only the owner enters the key. Stop on recording, echo or a missing root 0600
+confirmation. No ordinary stdin, replacement or tenant distribution is allowed.
+Verify provider permissions and expiry again before any use. On failure,
+keep reporting disabled and arrange owner revocation of the new key at OpenAI.
+
 ## Internal activation inputs
 
 Use the existing `place-key` owner for non-secret deployment inputs.
