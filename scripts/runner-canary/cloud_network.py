@@ -21,7 +21,10 @@ ENV = {"LANG": "C.UTF-8", "PATH": "/usr/local/bin:/usr/bin:/bin"}
 
 def client(lane, expected):
     """The reviewed deployment pins the public mapping, never a command-line override."""
-    raw = CLIENTS.read_bytes()
+    return mapped_client(CLIENTS.read_bytes(), lane, expected)
+
+
+def mapped_client(raw, lane, expected):
     require(len(raw) <= 2048 and sha256(raw).hexdigest() == expected)
     cfg = json.loads(raw)
     rows = cfg.pop("client")

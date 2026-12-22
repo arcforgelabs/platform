@@ -220,6 +220,8 @@ from dispatch_transport import serve_one
 from pilot_engine import dispatch
 from restore_collector import Collector
 from restore_service import Observer, restore
+from first_install import policies
+policies()
 from writer_control import role
 role("00000000-0000-4000-8000-000000000001", "100.64.0.10", "restore")
 """, str(code)], cwd=tmp, check=True)
