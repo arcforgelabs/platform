@@ -52,7 +52,7 @@ export function NotificationsButton() {
             {issues.length > 0 && (
               <i
                 aria-hidden
-                className='absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-sidebar'
+                className='absolute end-2 top-1/2 size-2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-sidebar group-data-[collapsible=icon]:end-1 group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:translate-y-0'
               />
             )}
           </SidebarMenuButton>
