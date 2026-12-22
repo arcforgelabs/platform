@@ -1,7 +1,8 @@
 """Disabled independent SQL issuer. No workflow, signer or dispatch callbacks.
 
 READ(run, source) must authenticate review, requester proof, exact admission,
-live ownership, inspection and cleanup readiness independently on every call.
+live ownership of the exact fence, inspection and cleanup readiness on every call.
+Return no approval on expiry, disconnect, pause, revocation or uncertainty.
 GET is the issuer's authenticated repository reader. No CLI, retry or upsert.
 A lost SQL reply or failed post-check always requires external reconciliation.
 """
@@ -10,6 +11,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
+from uuid import UUID
 import time
 
 from admit import admit, reviewed_inputs
@@ -17,6 +19,7 @@ import github_writer_dispatch as gh
 import hosted_admission as create
 import hosted_removal as remove
 from install_service import require
+import issuer_journal
 import job_delegation as jobs
 import release_snapshot as rs
 from staff_approval import CONFIG
@@ -33,6 +36,7 @@ class Approval:
     receipt_sha256: str
     staff_sha256: str
     admission_sha256: str
+    key: dict
 
 
 @contextmanager
@@ -50,6 +54,11 @@ def _bind(dispatch, installed, receipt, proof):
     review = approval.review
     scope = digest(dict(source=source, delegation=digest(installed), inputs=asdict(terms)))
     require(review.scope == scope and digest(installed) == pins.DELEGATION_SHA256)
+    key = approval.key
+    require(type(key) is dict and set(key) == {"scope", "generation", "pause_id", "fence"}
+            and key["scope"] == scope and type(key["generation"]) is int and key["generation"] > 0
+            and str(UUID(key["pause_id"])) == key["pause_id"] and UUID(key["pause_id"]).int
+            and gh.matches(gh.SHA256, key["fence"]))
     expected = digest(asdict(approval))
     snapshot = rs.reviewed(GET, source, rs.PUBLIC_PINS, terms, review.deploy, review.pull,
                            review.ci_run, review.reviewed_sha256)
@@ -84,6 +93,17 @@ def _bind(dispatch, installed, receipt, proof):
                     and digest(staff) == fresh.staff_sha256 and digest(asdict(snapshot)) == review.reviewed_sha256
                     and receipt["start"] <= time.time() < min(receipt["start"] + 45, staff["expires_at"]))
             return snapshot.check(source, rs.PUBLIC_PINS, terms, review.deploy, time.time())
+
+        def once(self, admission):
+            require(admission == self.admission and pins.current(source, dispatch=dispatch) is self)
+            evidence = dict(approval=expected, admission=admission, attempt=digest(key), scope=scope,
+                            receipt=approval.receipt_sha256, delegation=snapshot.delegation,
+                            release=review.reviewed_sha256)
+            def owned():
+                self.check(terms.grant, terms.plan_sha256, terms.operation, terms.compute, time.time())
+                return True
+
+            return issuer_journal.once(terms.operation, run, evidence, owned)
 
         def recheck(self):
             proposal = jobs.proposal_for(dispatch, GET, installed)
@@ -134,6 +154,8 @@ def admit_create(dispatch, installed, receipt, proof, *, manifest, plan_receipt,
         environment = {"PATH": "/usr/bin:/bin", "PGSERVICE": "canary_admitter",
                        "PGSERVICEFILE": str(CONFIG / "admitter-pg-service"),
                        "PGPASSFILE": str(CONFIG / "admitter-pg-pass")}
-        require(admit(Path("/usr/bin/psql"), environment, recheck()) is True)
-        recheck()
+        fields = recheck()
+        with owner.once(digest(fields)):
+            require(admit(Path("/usr/bin/psql"), environment, fields) is True)
+            recheck()
         return owner.admission

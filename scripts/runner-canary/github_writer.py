@@ -326,7 +326,9 @@ def main():
     args = parser.parse_args()
     try:
         from contextlib import nullcontext
-        from github_release import bind
+        from github_release import bind, configure_job
+        if args.operation == "create":
+            configure_job(os.environ)
         with bind(os.environ, "writer") if args.operation == "create" else nullcontext():
             status = run(args.operation, args.grant, args.digest, args.directory, args.checkout, args.tofu)
     except Exception:

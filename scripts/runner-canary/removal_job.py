@@ -100,7 +100,8 @@ def run(env, directory, opener):
 
 if __name__ == "__main__":
     try:
-        from github_release import bind
+        from github_release import bind, configure_job
+        configure_job(os.environ)
         with bind(os.environ, "writer"):
             result = run(os.environ, Path(sys.argv[1]), build_opener(ProxyHandler({}), NoRedirect()))
     except Exception:

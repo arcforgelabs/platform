@@ -121,7 +121,7 @@ def admit_once(dispatch, get, *, approved, verify_staff, **inputs):
         "PGSERVICEFILE": str(CONFIG / "admitter-pg-service"),
         "PGPASSFILE": str(CONFIG / "admitter-pg-pass"),
     })
-    require(client._request("""
+    query = """
         WITH inserted AS (
             INSERT INTO runner_canary.removal
                 (grant_id, effect_id, provider_id, state_lineage, approval_sha256, expires_at)
@@ -130,9 +130,13 @@ def admit_once(dispatch, get, *, approved, verify_staff, **inputs):
             RETURNING 1
         )
         SELECT EXISTS (SELECT FROM inserted);
-    """, grant=PILOT, effect=observed["effect"], provider=observed["provider_id"],
-        lineage=observed["state_lineage"], approval=approval, expires=approved["expires"]) is True)
-    recheck()
+    """
+    from contextlib import nullcontext
+    values = dict(grant=PILOT, effect=observed["effect"], provider=observed["provider_id"],
+                  lineage=observed["state_lineage"], approval=approval, expires=approved["expires"])
+    with nullcontext() if owner is writer_release else owner.once(approval):
+        require(client._request(query, **values) is True)
+        recheck()
     return approval
 
 

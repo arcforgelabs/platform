@@ -87,7 +87,8 @@ if __name__ == "__main__":
             # sibling reader from the pinned checkout in these two modes.
             from pathlib import Path
             sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from github_release import preflight
+            from github_release import preflight, configure_job
+            configure_job(os.environ)
             receipt = preflight(os.environ)
         else:
             receipt = check(os.environ["GRANT"], os.environ["PLAN_SHA256"], os.environ["OPERATION"],
