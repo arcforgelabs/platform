@@ -6,7 +6,7 @@ export const SectionPanelContext = createContext<{
   open: boolean
   setOpen: (value: boolean) => void
   preview: boolean
-  peek: (trigger: HTMLElement, focus?: boolean) => void
+  peek: (trigger: HTMLElement, section: NavSection, focus?: boolean) => void
   leave: () => void
   cancel: () => void
   close: () => void

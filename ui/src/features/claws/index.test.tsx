@@ -395,9 +395,20 @@ describe('Agents page', () => {
     const search = s
       .getByRole('button', { name: 'Search', exact: true })
       .first()
-    expect(inbox.element().closest('li')?.previousElementSibling).toBe(
-      search.element().closest('li')
-    )
+    const previous = inbox.element().closest('li')?.previousElementSibling
+    if (inbox.element().closest('[data-mobile="true"]')) {
+      expect(previous?.querySelector('a')?.getAttribute('href')).toBe('/')
+      expect(
+        previous?.previousElementSibling
+          ?.querySelector('a')
+          ?.getAttribute('href')
+      ).toBe('/create-agent')
+      expect(previous?.previousElementSibling?.previousElementSibling).toBe(
+        search.element().closest('li')
+      )
+    } else {
+      expect(previous).toBe(search.element().closest('li'))
+    }
     await inbox.click()
     await expect
       .element(s.getByText('Connection lost', { exact: true }))

@@ -1,5 +1,6 @@
 import { Menu } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { usePhoneHeader } from '@/hooks/use-mobile'
 import { Button } from '@/components/ui/button'
 import { useSidebar } from '@/components/ui/sidebar'
 
@@ -21,26 +22,30 @@ export function Header({
   ...props
 }: HeaderProps) {
   const { toggleSidebar } = useSidebar()
+  const phone = usePhoneHeader()
   return (
     <header
       className={cn(
-        'pointer-events-none sticky top-0 z-40 h-[54px] md:hidden',
+        'pointer-events-none h-[54px]',
+        phone ? 'sticky top-0 z-40' : 'md:hidden',
         className
       )}
       {...props}
     >
-      <div className='grid h-full grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 bg-[linear-gradient(var(--bg-content)_53px,transparent)] px-3 pt-1.5'>
+      <div className='grid h-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 bg-[linear-gradient(var(--bg-content)_53px,transparent)] px-3 pt-1.5'>
         <div className='flex items-center'>
-          <Button
-            variant='outline'
-            size='icon'
-            data-slot='sidebar-trigger'
-            onClick={toggleSidebar}
-            className='pointer-events-auto size-10 rounded-full border-0 bg-[var(--bg-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
-          >
-            <Menu className='size-5' />
-            <span className='sr-only'>Open navigation</span>
-          </Button>
+          {phone && (
+            <Button
+              variant='outline'
+              size='icon'
+              data-slot='sidebar-trigger'
+              onClick={toggleSidebar}
+              className='pointer-events-auto size-10 rounded-full border-0 bg-[var(--bg-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+            >
+              <Menu className='size-5' />
+              <span className='sr-only'>Open navigation</span>
+            </Button>
+          )}
         </div>
         {title && (
           <span

@@ -77,7 +77,7 @@ export function SidebarPages({
     : [...pages].sort((a, b) => a.title.localeCompare(b.title))
   return (
     <>
-      {fixed.map(renderPage)}
+      {fixed.filter((item) => !isMobile || item.url !== '/').map(renderPage)}
       {pinned.map(renderPage)}
       {items.filter((i) => !i.url || i.menu).map(renderPage)}
       <SidebarMenuItem>
