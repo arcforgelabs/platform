@@ -160,7 +160,9 @@ class BoxStatusTests(unittest.TestCase):
         play = next(p for p in plays if p['name'] == 'Box status for the console')
         self.assertIn('box_status | default(true) is sameas true', play['vars']['security_agent_customer_approved'])
         self.assertFalse(play['vars']['security_agent_wazuh'])
-        self.assertEqual(play['tasks'][0]['when'], 'security_agent_customer_approved | bool')
+        agents = [task for task in play['tasks']
+                  if task.get('ansible.builtin.include_role', {}).get('name') == 'security-agent']
+        self.assertEqual([task.get('when') for task in agents], ['security_agent_customer_approved | bool'])
         self.assertIn('box_stats | default(true) is sameas true', play['vars']['security_agent_box_stats'])
 
     def test_box_stats_take_metrics_on_loopback_only_with_a_closed_label_set(self):
