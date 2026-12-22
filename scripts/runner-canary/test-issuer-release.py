@@ -1,7 +1,8 @@
 """Independent issuer fixtures. No database, repository, secret or issuer connections."""
 from dataclasses import replace
 from hashlib import sha256
-from importlib import import_module
+from importlib import import_module, reload
+import os
 import time
 import unittest
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 from github_plan import R2_HOST
 import github_writer_dispatch as gh
+import issuer_journal as journal
 import issuer_release as issuer
 import job_delegation as jobs
 import release_snapshot as rs
@@ -21,6 +23,9 @@ class Issuer(unittest.TestCase):
         f = self.fixture = import_module("test-release-snapshot").Sequence()
         self.addCleanup(f.doCleanups)
         f.setUp()
+        self.private = f.journal / "issuer"
+        self.private.mkdir(mode=0o700)
+        self.enterContext(patch.multiple(journal, ROOT=self.private, _uid=os.geteuid))
         self.identity = {k: str(uuid4()) for k in ("cluster", "entity", "subject")}
         f.installed.update(self.identity, proof="c"*64, store=str(uuid4()),
                            accessors={name: f"auth_jwt_{i}" for i, name in enumerate(jobs.LANES)})
@@ -86,7 +91,8 @@ class Issuer(unittest.TestCase):
             self.action = issuer.admit_removal
             # Existing removal tests exercise footprint and prior-job validation.
             self.enterContext(patch.object(issuer.remove, "request", return_value=fields))
-        self.approval = issuer.Approval(dispatch, review, digest(receipt), sha256(proof).hexdigest(), digest(fields))
+        key = dict(scope=scope, generation=1, pause_id=str(uuid4()), fence="e"*64)
+        self.approval = issuer.Approval(dispatch, review, digest(receipt), sha256(proof).hexdigest(), digest(fields), key)
         self.args = dispatch, installed, receipt, proof
 
     def test_pair(self):
@@ -94,6 +100,9 @@ class Issuer(unittest.TestCase):
             self.begin(op)
             self.assertEqual(self.action(*self.args, **self.inputs), self.approval.admission_sha256)
             self.assertIsNone(pins._active.get())
+            self.assertTrue((self.private / ("confirmed-" + op)).is_file())
+            with self.assertRaises(FileExistsError):
+                self.action(*self.args, **self.inputs)
         self.create.assert_called_once()
         self.remove.assert_called_once()
 
@@ -118,6 +127,56 @@ class Issuer(unittest.TestCase):
             self.action(*self.args, **self.inputs)
         self.create.assert_not_called()
 
+    def test_lost_reply_stays_reserved_on_restart(self):
+        self.begin("create")
+        self.create.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.action(*self.args, **self.inputs)
+        self.assertFalse((self.private / "confirmed-create").exists())
+        reload(journal)
+        with patch.multiple(journal, ROOT=self.private, _uid=os.geteuid), self.assertRaises(FileExistsError):
+            self.action(*self.args, **self.inputs)
+        self.create.assert_called_once()
+
+    def test_stale_authority_after_reservation(self):
+        self.begin("remove")
+        def lose(*args):
+            if (self.private / ("run-" + str(self.args[0].run))).exists():
+                return replace(self.approval, key=dict(self.approval.key, generation=2))
+            return self.approval
+        with patch.object(issuer, "READ", side_effect=lose), self.assertRaises(RuntimeError):
+            self.action(*self.args, **self.inputs)
+        with self.assertRaises(FileExistsError):
+            self.action(*self.args, **self.inputs)
+        self.remove.assert_not_called()
+
+    def test_operation_and_run_independently_exclusive(self):
+        with journal.once("create", 123, {}, lambda: True):
+            with self.assertRaises(FileExistsError), journal.once("create", 456, {}, lambda: True):
+                self.fail("same operation, new run")
+        with self.assertRaises(FileExistsError), journal.once("remove", 123, {}, lambda: True):
+            self.fail("same run, new operation")
+
+    def test_directory_replaced_before_statement(self):
+        def replace_directory():
+            self.private.rename(self.private.with_name("old"))
+            self.private.mkdir(mode=0o700)
+            return True
+        with self.assertRaises(RuntimeError), journal.once("create", 123, {}, replace_directory):
+            self.fail("directory swapped")
+
+    def test_unsafe_or_partial_storage(self):
+        self.begin("create")
+        self.private.chmod(0o750)
+        with self.assertRaises(RuntimeError):
+            self.action(*self.args, **self.inputs)
+        self.private.chmod(0o700)
+        with patch.object(os, "fsync", side_effect=OSError), self.assertRaises(OSError):
+            self.action(*self.args, **self.inputs)
+        with self.assertRaises(FileExistsError):
+            self.action(*self.args, **self.inputs)
+        self.create.assert_not_called()
+
     def test_after_insert_uncertain_no_retry(self):
         self.begin("remove")
         def lost(*args, **kwargs):
@@ -127,6 +186,7 @@ class Issuer(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.action(*self.args, **self.inputs)
         self.remove.assert_called_once()
+        self.assertFalse((self.private / "confirmed-remove").exists())
         self.assertIsNone(pins._active.get())
 
 

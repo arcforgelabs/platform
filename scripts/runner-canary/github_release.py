@@ -24,6 +24,18 @@ class Approval:
     review: rs.Review
 
 
+def configure_job(env):
+    """Called once at process startup. Only trusted installation code can select READ."""
+    global GET
+    token = env.pop("WRITER_EVIDENCE_TOKEN", None)
+    if READ is None:
+        require(GET is None)
+        return
+    require(callable(READ) and GET is None and env.get("OPERATION") in ("create", "remove"))
+    from github_evidence import reader
+    GET = reader(token)
+
+
 def static_mode():
     """Select by installed capabilities only. Never recover from a reader error."""
     if READ is None and GET is None:
@@ -104,6 +116,7 @@ def bind(env, job):
             fresh = READ(run, source)
             require(type(fresh) is Approval and digest(asdict(fresh)) == proof
                     and digest(asdict(snapshot)) == review.reviewed_sha256)
+            active(dispatch)
             rs._main(GET, source)
             return snapshot.check(source, rs.PUBLIC_PINS, terms, review.deploy, time.time())
 

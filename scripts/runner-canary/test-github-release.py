@@ -18,6 +18,35 @@ from supervised_install import digest
 import writer_release as pins
 
 
+class WorkflowReader(unittest.TestCase):
+    def test_no_approval_reader_no_network_or_token_retention(self):
+        env = {"OPERATION": "create", "WRITER_EVIDENCE_TOKEN": "synthetic"}
+        with patch.multiple(gate, READ=None, GET=None), patch("github_evidence.reader") as reader:
+            gate.configure_job(env)
+            reader.assert_not_called()
+            self.assertTrue(gate.static_mode())
+            self.assertNotIn("WRITER_EVIDENCE_TOKEN", env)
+
+    def test_only_supplied_review_can_enable_readback(self):
+        with patch.multiple(gate, READ=lambda *args: None, GET=None):
+            with self.assertRaises(RuntimeError):
+                gate.configure_job({"OPERATION": "create"})
+            self.assertIsNone(gate.GET)
+            env = {"OPERATION": "remove", "WRITER_EVIDENCE_TOKEN": "synthetic"}
+            gate.configure_job(env)
+            self.assertNotIn("WRITER_EVIDENCE_TOKEN", env)
+            with self.assertRaises(RuntimeError):
+                gate.GET("actions/runs/1/logs")
+
+    def test_scope(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/runner-canary-write.yml").read_text()
+        self.assertEqual(workflow.count("      actions: read\n      pull-requests: read\n"), 2)
+        self.assertEqual(workflow.count("          WRITER_EVIDENCE_TOKEN:"), 3)
+        self.assertEqual(workflow.count("      id-token: write"), 1)
+        self.assertEqual(workflow.count("          persist-credentials: false"), 2)
+        self.assertIn("export -n WRITER_EVIDENCE_TOKEN", workflow)
+
+
 class GitHub(unittest.TestCase):
     def setUp(self):
         self.fixture = import_module("test-release-snapshot").Sequence()
@@ -113,7 +142,10 @@ class GitHub(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / "output"
             for job in ("release", "writer"):
-                with (patch.dict(os.environ, dict(self.env, GITHUB_JOB=job, GITHUB_OUTPUT=str(output)), clear=True),
+                with (patch.dict(os.environ, dict(self.env, GITHUB_JOB=job, GITHUB_OUTPUT=str(output),
+                                                  WRITER_EVIDENCE_TOKEN="synthetic"), clear=True),
+                      patch("github_evidence.reader", return_value=self.fixture.api.get),
+                      patch.object(gate, "GET", None),
                       patch.object(sys, "path", list(sys.path))):
                     runpy.run_path(str(Path(pins.__file__)), run_name="__main__")
             self.assertEqual(output.read_text().splitlines(), ["issuer=" + pins.ISSUER_QUALIFICATION] * 2)
