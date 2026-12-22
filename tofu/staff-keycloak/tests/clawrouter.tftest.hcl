@@ -4,6 +4,7 @@ variables {
 }
 
 run "private_staff_disabled" {
+  variables { clawrouter_console_enabled = false }
   command = plan
   plan_options { target = [keycloak_saml_client_default_scopes.clawrouter_console, keycloak_saml_user_property_protocol_mapper.clawrouter_staff] }
   assert {
@@ -14,11 +15,12 @@ run "private_staff_disabled" {
 run "private_staff" {
   command = plan
   plan_options { target = [keycloak_saml_client_default_scopes.clawrouter_console, keycloak_saml_user_property_protocol_mapper.clawrouter_staff] }
-  variables {
-    clawrouter_console_enabled = true
-  }
   assert {
     condition = (
+      length(keycloak_saml_client.clawrouter_console) == 1 &&
+      length(keycloak_saml_client_default_scopes.clawrouter_console[0].default_scopes) == 0 &&
+      keycloak_saml_client.clawrouter_console[0].client_id == keycloak_saml_client.clawrouter_console[0].assertion_consumer_post_url &&
+      keycloak_saml_client.clawrouter_console[0].force_post_binding &&
       keycloak_saml_client.clawrouter_console[0].sign_documents &&
       keycloak_saml_client.clawrouter_console[0].sign_assertions &&
       keycloak_saml_client.clawrouter_console[0].name_id_format == "email" &&
