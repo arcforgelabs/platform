@@ -75,6 +75,13 @@ class Integration(unittest.TestCase):
         self.runtime.confirm_resume(job, 1)
         return job
 
+    def journal(self, *args):
+        with self.runtime._write():
+            self.runtime._journal_locked(*args)
+            # Simulate the successful wallet claim in isolated runtime tests.
+            self.runtime.db.execute("INSERT INTO claims VALUES(?,?)",
+                                    (args[2]["reservationId"], self.runtime._row(args[0]["account"])["epoch"]))
+
     def hold(self, job):
         return {**{k: job[k] for k in ("account", "customer", "contract", "grantId")},
                 "policy": "box_one", "resource": "box1", "reservationId": "hold1",
@@ -91,7 +98,7 @@ class Integration(unittest.TestCase):
     def test_enroll_usage_rotation_and_history(self):
         first = self.enroll()
         hold = self.hold(first)
-        self.runtime.admit(first, 1, hold)
+        self.journal(first, 1, hold)
         with self.assertRaises(p.Held):
             self.runtime.usage_day(first["project"], "key1", 86400000)
         event = self.event(first)
@@ -99,7 +106,7 @@ class Integration(unittest.TestCase):
         self.restart()
         self.assertFalse(self.runtime.record_usage(sign(event)))
         with self.assertRaises(p.Held):
-            self.runtime.admit(first, 1, hold)
+            self.journal(first, 1, hold)
         second = p.first_credit(self.s, self.a, rotate_from="key1")
         self.restart()
         self.assertEqual(p.first_credit(self.s, self.a), second)
@@ -112,7 +119,7 @@ class Integration(unittest.TestCase):
         self.edge.frozen = False
         self.runtime.confirm_resume(second, 2)
         with self.assertRaises(p.Held):
-            self.runtime.admit(first, 1, hold)
+            self.journal(first, 1, hold)
 
     def test_lost_replacement_ack_survives_restart_without_reissue(self):
         self.edge.lost = True
@@ -132,13 +139,13 @@ class Integration(unittest.TestCase):
                 self.runtime.freeze_and_drain(self.a)
         self.restart()
         with self.assertRaises(p.Held):
-            self.runtime.admit(first, 1, self.hold(first))
+            self.journal(first, 1, self.hold(first))
         with self.assertRaises(p.Held):
             self.runtime.confirm_resume(first, 1)
 
     def test_unresolved_call_blocks_rotation_until_matched(self):
         first = self.enroll()
-        self.runtime.admit(first, 1, self.hold(first))
+        self.journal(first, 1, self.hold(first))
         with self.assertRaises(p.Held):
             p.first_credit(self.s, self.a, rotate_from="key1")
         self.restart()
@@ -152,21 +159,21 @@ class Integration(unittest.TestCase):
         for change in (dict(customer="other"), dict(policy="other"), dict(held=False),
                        dict(ceilingMicros=100001)):
             with self.assertRaises(p.Held):
-                self.runtime.admit(job, 1, {**hold, **change})
+                self.journal(job, 1, {**hold, **change})
         old = self.edge.read(self.a, "stale")
         with patch.object(self.edge, "read", return_value=old), self.assertRaises(p.Held):
-            self.runtime.admit(job, 1, hold)
+            self.journal(job, 1, hold)
         self.edge.fallback = True
         with self.assertRaises(p.Held):
-            self.runtime.admit(job, 1, hold)
+            self.journal(job, 1, hold)
         self.edge.fallback = False
         self.allowed = False
         with self.assertRaises(p.Held):
-            self.runtime.admit(job, 1, hold)
+            self.journal(job, 1, hold)
 
     def test_closed_day_requires_unique_owner_and_exact_period(self):
         job = self.enroll()
-        self.runtime.admit(job, 1, self.hold(job))
+        self.journal(job, 1, self.hold(job))
         self.runtime.record_usage(sign(self.event(job)))
         mapping, inventory = Mock(), object()
         match = mapping.resolve.return_value
@@ -199,9 +206,9 @@ class Integration(unittest.TestCase):
         job = self.enroll()
         self.edge.job = dict(job, keyRef="other")
         with self.assertRaises(p.Held):
-            self.runtime.admit(job, 1, self.hold(job))
+            self.journal(job, 1, self.hold(job))
         self.edge.job = job
-        self.runtime.admit(job, 1, self.hold(job))
+        self.journal(job, 1, self.hold(job))
         raw, _ = sign(self.event(job))
         with self.assertRaises(p.Held):
             self.runtime.record_usage((raw, b"invalid"))
@@ -226,7 +233,7 @@ class Integration(unittest.TestCase):
 
     def test_request_id_never_moves_between_payers(self):
         first = self.enroll()
-        self.runtime.admit(first, 1, self.hold(first))
+        self.journal(first, 1, self.hold(first))
         other = dict(first, account="c00002", customer="other", contract="contract2", grantId="grant2",
                      purchase="purchase2", serviceAccountId="otherService", keyRef="key2",
                      secretRef="prod/openai/c00002/v1")
@@ -238,12 +245,12 @@ class Integration(unittest.TestCase):
         self.runtime.confirm_resume(other, 1)
         second = dict(self.hold(other), reservationId="second")
         with self.assertRaises(p.Held):
-            self.runtime.admit(other, 1, second)
-        self.runtime.admit(other, 1, dict(second, requestId="request2"))
+            self.journal(other, 1, second)
+        self.journal(other, 1, dict(second, requestId="request2"))
 
     def test_mismatched_usage_rejected(self):
         first = self.enroll()
-        self.runtime.admit(first, 1, self.hold(first))
+        self.journal(first, 1, self.hold(first))
         event = self.event(first)
         for change in (dict(account="c00002"), dict(customer="other"), dict(keyRef="other"),
                        dict(cached=10), dict(revision=True), dict(at=86400001)):

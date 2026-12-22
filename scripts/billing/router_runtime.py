@@ -53,6 +53,9 @@ class Runtime:
             CREATE TABLE IF NOT EXISTS versions(
                 account TEXT, revision INTEGER, binding TEXT NOT NULL, key_id TEXT UNIQUE NOT NULL,
                 PRIMARY KEY(account,revision)) STRICT;
+            CREATE TABLE IF NOT EXISTS claims(
+                reservation TEXT PRIMARY KEY, epoch TEXT NOT NULL
+            ) STRICT;
             CREATE TABLE IF NOT EXISTS calls(
                 account TEXT, request TEXT, revision INTEGER, reservation TEXT UNIQUE NOT NULL,
                 at INTEGER NOT NULL, policy TEXT NOT NULL, resource TEXT NOT NULL, model TEXT NOT NULL,
@@ -180,26 +183,25 @@ class Runtime:
             require(self._observe(account, job, frozen=False) == revision)
             self.db.execute("UPDATE tenants SET frozen=0 WHERE account=?", (account,))
 
-    def admit(self, job, revision, reservation):
-        """Journal one verified hold. requestId must be a globally unique server ID."""
+    def _journal_locked(self, job, revision, reservation):
+        """Called only inside Wallet.reserve after the local debit hold."""
+        require(self.db.in_transaction)
         validate(job)
         a = job["account"]
-        with self._write():
-            row = self._row(a)
-            require(row and not row["frozen"] and type(revision) is int)
-            require(self.attested_revision(a, job) == revision and self.ready(dict(job), revision) is True)
-            require(self.payer(dict(job), revision, dict(reservation)) is True)
-            require(reservation["account"] == a and reservation["customer"] == job["customer"])
-            require(reservation["contract"] == job["contract"] and reservation["grantId"] == job["grantId"])
-            require(reservation["verified"] is True and reservation["held"] is True)
-            require(all(identifier(reservation[k]) for k in ("policy", "resource", "requestId", "reservationId")))
-            require(isinstance(reservation["model"], str) and identifier(reservation["model"].replace(".", "_")))
-            at, ceiling = reservation["reservedAt"], reservation["ceilingMicros"]
-            require(type(at) is int and 0 < at <= MAX_VERSION and type(ceiling) is int and 0 < ceiling <= 100000)
-            self.db.execute("""INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL)""",
-                            (a, reservation["requestId"], revision, reservation["reservationId"], at,
-                             reservation["policy"], reservation["resource"], reservation["model"], ceiling))
-
+        row = self._row(a)
+        require(row and not row["frozen"] and type(revision) is int)
+        require(self.attested_revision(a, job) == revision and self.ready(dict(job), revision) is True)
+        require(self.payer(dict(job), revision, dict(reservation)) is True)
+        require(reservation["account"] == a and reservation["customer"] == job["customer"])
+        require(reservation["contract"] == job["contract"] and reservation["grantId"] == job["grantId"])
+        require(reservation["verified"] is True and reservation["held"] is True)
+        require(all(identifier(reservation[k]) for k in ("policy", "resource", "requestId", "reservationId")))
+        require(isinstance(reservation["model"], str) and identifier(reservation["model"].replace(".", "_")))
+        at, ceiling = reservation["reservedAt"], reservation["ceilingMicros"]
+        require(type(at) is int and 0 < at <= MAX_VERSION and type(ceiling) is int and 0 < ceiling <= 100000)
+        self.db.execute("""INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL)""",
+                        (a, reservation["requestId"], revision, reservation["reservationId"], at,
+                         reservation["policy"], reservation["resource"], reservation["model"], ceiling))
 
     def record_usage(self, envelope):
         """Match a trusted, signed supplier observation to a saved reservation."""
@@ -208,6 +210,8 @@ class Runtime:
             record = self.db.execute("SELECT * FROM calls WHERE reservation=?",
                                      (event["reservationId"],)).fetchone()
             require(record is not None)
+            require(self.db.execute("SELECT 1 FROM claims WHERE reservation=?",
+                                    (record["reservation"],)).fetchone())
             job = self._binding(record["account"], record["revision"])
             expected = self._dispatch(job, record)
             require(all(event[k] == v and type(event[k]) is type(v) for k, v in expected.items()))
