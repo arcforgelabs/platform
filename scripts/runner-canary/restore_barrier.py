@@ -54,6 +54,7 @@ class Barrier:
                     and tick >= self.previous)
         self.previous = tick
         self.watermark = row["as_of"]
+        self.pause_id = row["pause_id"]
         self.since = row["since"]
         ready = (tick - self.start >= 490 and self.watermark - self.since >= 490
                  and self.watermark > max(ends.values()))
