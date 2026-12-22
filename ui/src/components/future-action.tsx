@@ -1,10 +1,20 @@
 import { useId } from 'react'
 
-export function SoonLabel({ id }: { id?: string }) {
+export function SoonLabel({
+  id,
+  prominent = false,
+}: {
+  id?: string
+  prominent?: boolean
+}) {
   return (
     <span
       id={id}
-      className='inline-flex shrink-0 rounded-md border bg-muted/40 px-1.5 py-0.5 text-xs font-normal text-muted-foreground'
+      className={
+        prominent
+          ? 'inline-flex shrink-0 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-semibold text-[color:var(--link-on-tint)]'
+          : 'inline-flex shrink-0 rounded-md border bg-muted/40 px-1.5 py-0.5 text-xs font-normal text-muted-foreground'
+      }
     >
       Coming soon
     </span>

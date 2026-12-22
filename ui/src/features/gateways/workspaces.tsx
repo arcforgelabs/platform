@@ -125,7 +125,7 @@ export function CustomizeWorkspace() {
         <section>
           <div className='mb-5 flex flex-wrap items-center gap-3'>
             <h2 className='font-medium'>Agent customization</h2>
-            <SoonLabel />
+            <SoonLabel prominent />
           </div>
           <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
             {areas.map(([label, Icon, text]) => (
