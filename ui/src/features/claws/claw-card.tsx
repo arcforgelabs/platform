@@ -192,8 +192,13 @@ function CardPicture({
   )
 }
 
+// Keep the rain behind a solid surface, even while the icon changes colour.
 const artworkControl =
-  'rounded-full hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:bg-primary/15 data-[state=open]:text-primary dark:hover:bg-primary/15 dark:focus-visible:bg-primary/15 dark:data-[state=open]:bg-primary/15 motion-reduce:transition-none'
+  'rounded-full bg-card dark:bg-card transition-colors hover:bg-card dark:hover:bg-card hover:border-primary/60 hover:text-primary focus-visible:border-primary/60 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:text-primary motion-reduce:transition-none'
+
+// Only hide controls when the pointer can reveal them. Keep keyboard and menu access.
+const revealOnCard =
+  'opacity-0 group-hover/card:opacity-100 group-has-[:focus-visible]/card:opacity-100 group-has-[[data-state=open]]/card:opacity-100 [@media(hover:none)]:opacity-100 [@media(any-pointer:coarse)]:opacity-100'
 
 // The agent card: generated ASCII art from the agent's name on a faint accent
 // band (Samuel, 24 Nov 2026: one consistent style, the Lobsterdex art moves to
@@ -305,7 +310,8 @@ export function ClawCard({
             className={cn(
               buttonVariants({ variant: 'outline', size: 'icon' }),
               artworkControl,
-              'group/open absolute start-4 bottom-4 z-[2] w-auto gap-0 px-[9px] opacity-80 duration-200 group-focus-within/card:opacity-100 group-hover/card:opacity-100 [@media(hover:none)]:opacity-100'
+              revealOnCard,
+              'group/open absolute start-4 bottom-4 z-[2] w-auto gap-0 px-[9px] duration-200'
             )}
           >
             <OpenClawMark outline className='size-4 shrink-0' />
@@ -503,12 +509,7 @@ function Corner({
   children: React.ReactNode
 }) {
   return split ? (
-    <span
-      className={cn(
-        'absolute top-4 z-[2] opacity-80 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100',
-        at
-      )}
-    >
+    <span className={cn('absolute top-4 z-[2]', revealOnCard, at)}>
       {children}
     </span>
   ) : (
