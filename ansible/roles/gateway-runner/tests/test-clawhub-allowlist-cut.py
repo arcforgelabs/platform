@@ -288,6 +288,28 @@ apply "$@"
         self.assertNotIn("floor ", result.stdout)
         refuse(dict(done, output_changes=dict(clawrouter_staff_idp=dict(public, after="other"))))
         refuse(dict(done, resource_drift=[row]))
+        disabled = dict(enabled=False, identity_update_behavior=None, scim_base_url=None,
+                        seat_deprovision=None, secret=None, user_deprovision=None)
+
+        def readback(**fields):
+            current = dict(state, **fields)
+            return dict(done, resource_changes=[dict(row, change=dict(noop, before=current, after=current))])
+
+        result = self.run_apply(readback(scim_config=disabled), *args, answer="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Only disabled SCIM defaults", result.stderr)
+        self.assertIn(uid, result.stdout)
+        self.assertNotIn("tofu apply", result.stdout)
+        self.assertNotIn("floor ", result.stdout)
+        for field in disabled:
+            refuse(readback(scim_config=dict(disabled, **{field: "private-value"})))
+        for value in [dict(enabled=False), dict(disabled, enabled=True), dict(disabled, enabled=0),
+                      dict(disabled, extra=None), dict(disabled, user_deprovision=False), {}]:
+            refuse(readback(scim_config=value))
+        for fields in [dict(zone_id="private-value"), dict(read_only=True),
+                       dict(saml_certificate_set_id="private-value")]:
+            refuse(readback(**fields))
+        refuse(dict(plan, resource_changes=[dict(row, change=dict(change, after=dict(after, scim_config=disabled)))]))
         for extra in [dict(redirect_url="private-value"), dict(enable_encryption=True),
                       dict(restrict_to_account_members=True)]:
             changed = dict(state, config=dict(config, **extra))

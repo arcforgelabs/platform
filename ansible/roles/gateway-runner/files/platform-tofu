@@ -3175,8 +3175,23 @@ def verify(plan):
     after = change["after"]
     require(after["account_id"] == "fdc03af65091401927c0557d895df743" and
             after["name"] == "ClawRouter private Staff" and after["type"] == "saml", "account or type")
-    require(not any(after.get(k) for k in ("zone_id", "read_only", "scim_config", "saml_certificate_set_id")),
-            "additional configuration")
+    require(after.get("zone_id") is None, "unexpected zone")
+    require(after.get("read_only") is None or after["read_only"] is False, "read-only provider")
+    require(after.get("saml_certificate_set_id") is None, "encryption certificate set ID")
+    # Cloudflare 5.27.0 expands an explicitly disabled SCIM response into
+    # a nonempty object. Only accept its exact inert shape on readback.
+    scim = after.get("scim_config")
+    if scim is not None:
+        require(not new and isinstance(scim, dict), "unexpected SCIM configuration")
+        require(scim.get("enabled") is False, "SCIM not explicitly disabled")
+        require(scim.get("secret") is None, "SCIM secret present")
+        require(scim.get("scim_base_url") is None, "SCIM URL present")
+        require(scim.get("identity_update_behavior") is None, "SCIM identity behavior present")
+        require(scim.get("seat_deprovision") is None, "SCIM seat setting present")
+        require(scim.get("user_deprovision") is None, "SCIM user setting present")
+        require(scim == dict(enabled=False, identity_update_behavior=None, scim_base_url=None,
+                             seat_deprovision=None, secret=None, user_deprovision=None), "SCIM field set")
+        print("Only disabled SCIM defaults present.", file=sys.stderr)
     config = after["config"]
     issuer = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
     require(config["issuer_url"] == issuer and config["sso_target_url"] == issuer + "/protocol/saml", "issuer or SSO")
