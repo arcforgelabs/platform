@@ -13,6 +13,7 @@ export type TicketState = 'open' | 'waiting' | 'closed'
 export type AuthorKind = 'customer' | 'staff' | 'agent'
 
 export type Ticket = {
+  latest?: Pick<TicketMessage, 'id' | 'kind' | 'body'>
   id: string
   account: string
   // The box the ticket is for (changeable), and the box whose agent opened
@@ -311,6 +312,7 @@ export async function listTickets(
     account?: string
     by?: string
     state?: TicketState
+    includeLatest?: boolean
     after?: Ticket
   },
   limit = 200
@@ -334,14 +336,36 @@ export async function listTickets(
     const time = Date.parse(filter.after.updated)
     args.push(time, time, filter.after.id)
   }
-  // Read the row as-is so tickets still work before the channel migration.
+
+  // Keep the message lookup on the authorised customer page, out of staff lists.
+  const page = `SELECT * FROM support_tickets ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id LIMIT ?`
   const rows = await db
     .prepare(
-      `SELECT * FROM support_tickets ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id LIMIT ?`
+      filter.account && filter.includeLatest
+        ? `SELECT t.*, m.id AS latest_id, m.author_kind AS latest_kind, substr(m.body,1,160) AS latest_body
+    FROM (${page}) t LEFT JOIN support_messages m ON m.ticket_id = t.id AND m.id = (
+      SELECT z.id FROM support_messages z WHERE z.ticket_id = t.id ORDER BY z.at DESC, z.id DESC LIMIT 1
+    ) ORDER BY t.updated_at DESC, t.id`
+        : page
     )
     .bind(...args, limit)
-    .all<Row>()
-  return rows.results.map(toTicket)
+    .all<
+      Row & {
+        latest_id?: number | null
+        latest_kind: AuthorKind
+        latest_body: string
+      }
+    >()
+  return rows.results.map((row) => {
+    const ticket = toTicket(row)
+    if (row.latest_id != null)
+      ticket.latest = {
+        id: row.latest_id,
+        kind: row.latest_kind,
+        body: row.latest_body,
+      }
+    return ticket
+  })
 }
 
 export async function getTicket(

@@ -1,0 +1,1 @@
+import{h as e}from"./index-XkvUI1BH.js";var t=e;export{t as component};

@@ -1965,10 +1965,23 @@ async function listTickets(db, filter, limit = 200) {
     const time3 = Date.parse(filter.after.updated);
     args.push(time3, time3, filter.after.id);
   }
+  const page = `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`;
   const rows2 = await db.prepare(
-    `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
+    filter.account && filter.includeLatest ? `SELECT t.*, m.id AS latest_id, m.author_kind AS latest_kind, substr(m.body,1,160) AS latest_body
+    FROM (${page}) t LEFT JOIN support_messages m ON m.ticket_id = t.id AND m.id = (
+      SELECT z.id FROM support_messages z WHERE z.ticket_id = t.id ORDER BY z.at DESC, z.id DESC LIMIT 1
+    ) ORDER BY t.updated_at DESC, t.id` : page
   ).bind(...args, limit).all();
-  return rows2.results.map(toTicket);
+  return rows2.results.map((row) => {
+    const ticket = toTicket(row);
+    if (row.latest_id != null)
+      ticket.latest = {
+        id: row.latest_id,
+        kind: row.latest_kind,
+        body: row.latest_body
+      };
+    return ticket;
+  });
 }
 __name(listTickets, "listTickets");
 async function getTicket(db, id3) {
@@ -38021,7 +38034,12 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       for (; ; ) {
         const rows2 = await listTickets(
           db,
-          { account: account2, by: role === "member" ? uid2 : void 0, after },
+          {
+            account: account2,
+            by: role === "member" ? uid2 : void 0,
+            after,
+            includeLatest: true
+          },
           100
         );
         for (const t of rows2) {

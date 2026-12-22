@@ -1,1 +1,0 @@
-import{A as e}from"./index-fHM15ux7.js";var t=e;export{t as component};

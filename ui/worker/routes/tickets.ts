@@ -328,7 +328,12 @@ async function customerRoute(
       for (;;) {
         const rows = await listTickets(
           db,
-          { account, by: role === 'member' ? uid : undefined, after },
+          {
+            account,
+            by: role === 'member' ? uid : undefined,
+            after,
+            includeLatest: true,
+          },
           100
         )
         for (const t of rows) {

@@ -34,6 +34,15 @@ test('Local console follows Postgres records, account policies and Worker reads'
     )
     assert.equal((await get(studio + resource, 'solo')).status, 404)
   }
+  const latest = (await read(north + 'tickets')).tickets.find(
+    (t) => t.id === 'sa00000000'
+  ).latest
+  const last = (await read(north + 'tickets/sa00000000')).messages.at(-1)
+  assert.deepEqual(latest, {
+    id: last.id,
+    kind: last.kind,
+    body: last.body.slice(0, 160),
+  })
   assert.equal((await get(studio + 'tickets/sa00000000')).status, 404)
   assert.equal((await get(north + 'billing/usage', 'member')).status, 403)
   assert.equal((await get(north + 'billing/funding', 'member')).status, 404)

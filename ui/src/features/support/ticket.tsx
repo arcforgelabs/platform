@@ -1,5 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Bot, Mail, MessageSquare } from 'lucide-react'
+import {
+  Bot,
+  Mail,
+  MessageSquare,
+  MailOpen,
+  LogOut,
+  RotateCcw,
+} from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { ApiError } from '@/lib/api'
 import { since } from '@/lib/format'
 import {
@@ -24,11 +32,12 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { QueryView } from '@/components/page'
 import { ReefRpc } from '@/components/reef-rpc'
+import { useReadState } from './read-state'
 
 // What each state means to the reader: a customer, or Arc Forge staff.
 const customerLabel: Record<TicketState, string> = {
-  open: 'Awaiting support',
-  waiting: 'Reply needed',
+  open: 'Open',
+  waiting: 'Open',
   closed: 'Resolved',
 }
 const staffLabel: Record<TicketState, string> = {
@@ -40,28 +49,12 @@ const staffLabel: Record<TicketState, string> = {
 export function StateBadge({
   state,
   staff = false,
-  compact = false,
 }: {
   state: TicketState
-  compact?: boolean
+
   staff?: boolean
 }) {
-  // The badge stands out when the reader acts next.
-  const yours = staff ? state === 'open' : state === 'waiting'
-  if (compact)
-    return (
-      <span
-        className={cn(
-          'inline-flex items-center gap-1.5',
-          yours && 'font-medium text-foreground'
-        )}
-      >
-        {yours && (
-          <span aria-hidden className='size-1.5 rounded-full bg-primary' />
-        )}
-        {customerLabel[state]}
-      </span>
-    )
+  const yours = staff && state === 'open'
   return (
     <Badge
       className='shrink-0'
@@ -124,11 +117,13 @@ export function TicketSheet({
 
 export function TicketBody({
   ticket: ref,
+  actions,
   staff,
   onClose,
 }: {
   ticket: TicketRef
   staff: boolean
+  actions?: HTMLDivElement | null
   onClose?: () => void
 }) {
   const thread = useTicket(ref, staff)
@@ -141,10 +136,47 @@ export function TicketBody({
   useLayoutEffect(() => {
     if (inline && log.current) log.current.scrollTop = log.current.scrollHeight
   }, [latest, inline])
-  const decision = useTicketAction(ref, staff, thread.data?.replyKeys)
+  const decision = useTicketAction(
+    thread.data?.ticket ?? ref,
+    staff,
+    thread.data?.replyKeys
+  )
   const unavailable =
     thread.error instanceof ApiError && [403, 404].includes(thread.error.status)
   const ticket = unavailable ? undefined : thread.data?.ticket
+  const { unread, markRead, markUnread } = useReadState(
+    staff || thread.isError ? undefined : ticket,
+    messages?.[messages.length - 1],
+    !staff
+  )
+  const readLabel = unread ? 'Mark as read' : 'Mark as unread'
+  const closed = ticket?.state === 'closed'
+  const endLabel = closed ? 'Reopen request' : 'End Conversation'
+  const controls = ticket && !staff && (
+    <div className='ms-auto flex items-center gap-3 text-muted-foreground'>
+      {latest != null && (
+        <button
+          type='button'
+          className='rounded-md p-1.5 hover:bg-muted hover:text-foreground'
+          aria-label={readLabel}
+          title={readLabel}
+          onClick={unread ? markRead : markUnread}
+        >
+          {unread ? <MailOpen size={18} /> : <Mail size={18} />}
+        </button>
+      )}
+      <button
+        type='button'
+        className='rounded-md p-1.5 hover:bg-muted hover:text-foreground'
+        aria-label={endLabel}
+        title={endLabel}
+        disabled={decision.isPending}
+        onClick={() => decision.mutate({ state: closed ? 'open' : 'closed' })}
+      >
+        {closed ? <RotateCcw size={18} /> : <LogOut size={22} />}
+      </button>
+    </div>
+  )
   const Header = onClose ? 'header' : SheetHeader
   const Title = onClose ? 'h2' : SheetTitle
   const Description = onClose ? 'p' : SheetDescription
@@ -162,7 +194,10 @@ export function TicketBody({
       <Header
         className={
           onClose
-            ? cn('relative space-y-1 py-3', drawer && 'pe-36')
+            ? cn(
+                'relative flex flex-wrap items-center gap-1',
+                drawer && 'pt-12'
+              )
             : 'space-y-2 p-4'
         }
       >
@@ -174,7 +209,8 @@ export function TicketBody({
         >
           {ticket?.title ?? 'Support request'}
         </Title>
-        {ticket && (
+        {actions ? createPortal(controls, actions) : controls}
+        {ticket && (staff || !inline) && (
           <Description className='text-sm text-muted-foreground'>
             {staff ? `Account ${ticket.account} · ` : ''}
             {ticket.box ? `Agent ${ticket.box} · ` : ''}
@@ -219,7 +255,9 @@ export function TicketBody({
               const reply = request && messages[messages.indexOf(request) + 1]
               return (
                 <>
-                  <StateBadge state={live.state} staff={staff} />
+                  {(staff || closed) && (
+                    <StateBadge state={live.state} staff={staff} />
+                  )}
                   {thread.hasNextPage && (
                     <div>
                       <Button
@@ -323,18 +361,9 @@ export function TicketBody({
                               }),
                           }}
                         />
-                        {decision.isError && (
-                          <p role='alert'>
-                            Could not confirm your reply. Refresh this chat.
-                          </p>
-                        )}
                       </>
                     )}
-                  <ReplyForm
-                    ticket={live}
-                    staff={staff}
-                    replyKeys={thread.data?.replyKeys}
-                  />
+                  <ReplyForm ticket={live} staff={staff} act={decision} />
                 </>
               )
             }}
@@ -348,22 +377,19 @@ export function TicketBody({
 function ReplyForm({
   ticket,
   staff,
-  replyKeys,
+  act,
 }: {
   ticket: Ticket
   staff: boolean
-  replyKeys?: boolean
+  act: ReturnType<typeof useTicketAction>
 }) {
-  const act = useTicketAction(ticket, staff, replyKeys)
   const [body, setBody] = useState('')
-  const [error, setError] = useState('')
+
   const run = (input: Parameters<typeof act.mutate>[0], clear = false) => {
-    setError('')
     act.mutate(input, {
       onSuccess: () => {
         if (clear) setBody((current) => (current === body ? '' : current))
       },
-      onError: (e) => setError(e.message),
     })
   }
   const closed = ticket.state === 'closed'
@@ -396,7 +422,11 @@ function ReplyForm({
         onChange={(e) => setBody(e.target.value)}
       />
 
-      {error && <p className='text-sm text-destructive'>{error}</p>}
+      {act.error && (
+        <p role='alert' className='text-sm text-destructive'>
+          {act.error.message}
+        </p>
+      )}
       <div className='flex flex-wrap items-center gap-2'>
         <Button
           className={staff ? undefined : 'order-last ms-auto rounded-full'}
@@ -415,20 +445,16 @@ function ReplyForm({
             Send and close
           </Button>
         )}
-        <Button
-          type='button'
-          variant='ghost'
-          disabled={act.isPending}
-          onClick={() => run({ state: closed ? 'open' : 'closed' })}
-        >
-          {staff
-            ? closed
-              ? 'Open again'
-              : 'Close ticket'
-            : closed
-              ? 'Reopen request'
-              : 'Mark resolved'}
-        </Button>
+        {staff && (
+          <Button
+            type='button'
+            variant='ghost'
+            disabled={act.isPending}
+            onClick={() => run({ state: closed ? 'open' : 'closed' })}
+          >
+            {closed ? 'Open again' : 'Close ticket'}
+          </Button>
+        )}
       </div>
     </form>
   )

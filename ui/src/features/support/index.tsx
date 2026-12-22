@@ -28,6 +28,7 @@ import { useOrganisation } from '@/components/layout/use-organisation'
 import { QueryView } from '@/components/page'
 import { ClaimRequest } from './claim-request'
 import { NewRequest } from './new-request'
+import { useReadState } from './read-state'
 import { RequestChannel, StateBadge, TicketBody } from './ticket'
 
 const route = getRouteApi('/_authenticated/support')
@@ -103,6 +104,7 @@ export function Requests({
               matches(
                 search,
                 t.title,
+                t.latest?.body ?? '',
                 t.box ?? '',
                 t.openedName,
                 requestChannelLabel(t),
@@ -112,34 +114,15 @@ export function Requests({
           return shown.length ? (
             <ul>
               {shown.map((t) => (
-                <li key={t.id}>
-                  <button
-                    type='button'
-                    aria-current={ticket === t.id ? 'true' : undefined}
-                    className='w-full space-y-1.5 rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-muted aria-[current=true]:bg-foreground/[0.08] aria-[current=true]:inset-ring aria-[current=true]:inset-ring-foreground/10'
-                    onClick={() => {
-                      onSelect?.()
-                      open(t)
-                    }}
-                  >
-                    <span className='flex items-start justify-between gap-2'>
-                      <span className='line-clamp-2 text-sm font-medium wrap-anywhere'>
-                        {t.title}
-                      </span>
-                      <time
-                        className='mt-0.5 shrink-0 text-xs text-muted-foreground'
-                        dateTime={t.updated}
-                        title={new Date(t.updated).toLocaleString()}
-                      >
-                        {since(t.updated)}
-                      </time>
-                    </span>
-                    <span className='flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'>
-                      <StateBadge state={t.state} compact />
-                      <RequestChannel channel={t.channel} source={t.source} />
-                    </span>
-                  </button>
-                </li>
+                <ConversationRow
+                  key={t.id}
+                  t={t}
+                  selected={ticket === t.id}
+                  open={() => {
+                    onSelect?.()
+                    open(t)
+                  }}
+                />
               ))}
             </ul>
           ) : (
@@ -168,6 +151,51 @@ export function Requests({
     </div>
   )
 }
+function ConversationRow({
+  t,
+  selected,
+  open,
+}: {
+  t: Ticket
+  selected: boolean
+  open: (ticket: Ticket) => void
+}) {
+  const { unread, markRead } = useReadState(t)
+  return (
+    <li>
+      <button
+        type='button'
+        aria-current={selected ? 'true' : undefined}
+        className='w-full space-y-1.5 rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-muted aria-[current=true]:bg-foreground/[0.08] aria-[current=true]:inset-ring aria-[current=true]:inset-ring-foreground/10'
+        onClick={() => {
+          if (selected) markRead()
+          open(t)
+        }}
+      >
+        <span className='flex items-start justify-between gap-2'>
+          <span className='line-clamp-2 text-sm font-medium wrap-anywhere'>
+            {t.title}
+          </span>
+          <time
+            className='mt-0.5 shrink-0 text-xs text-muted-foreground'
+            dateTime={t.updated}
+            title={new Date(t.updated).toLocaleString()}
+          >
+            {since(t.updated)}
+          </time>
+        </span>
+        <span className='flex items-center gap-2 text-xs text-muted-foreground'>
+          {unread && (
+            <span className='size-1.5 shrink-0 rounded-full bg-primary'>
+              <span className='sr-only'>Unread</span>
+            </span>
+          )}
+          <span className='truncate'>{t.latest?.body}</span>
+        </span>
+      </button>
+    </li>
+  )
+}
 function SupportWorkspace({ account }: { account?: string }) {
   const { ticket: requested } = route.useSearch()
   const ticket = account ? requested : undefined
@@ -185,6 +213,7 @@ function SupportWorkspace({ account }: { account?: string }) {
   const newRequest = (
     <NewRequest key={selected?.id} account={account ?? selected?.id} />
   )
+  const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const [details, setDetails] = useState(true)
   const restoreToggleFocus = useRef(false)
   const toggle = (
@@ -232,6 +261,7 @@ function SupportWorkspace({ account }: { account?: string }) {
             </h1>
           )}
           <div className='ms-auto flex shrink-0 items-center gap-1'>
+            {!phone && <div ref={setActions} />}
             {!phone && newRequest}
             {!isMobile && selected && !details && toggle}
           </div>
@@ -251,6 +281,7 @@ function SupportWorkspace({ account }: { account?: string }) {
                   key={account + '/' + ticket}
                   ticket={{ account, id: ticket }}
                   staff={false}
+                  actions={actions}
                   onClose={close}
                 />
               ) : (
