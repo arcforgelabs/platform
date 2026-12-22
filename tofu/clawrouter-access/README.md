@@ -94,6 +94,9 @@ change box model authentication or give customers an admin role.
    with the Staff YubiKey. Recheck unrelated applications before proceeding.
 4. Only after successful readback, pin that exact public ID in reviewed
    source as local.reviewed_staff_idp and supply clawrouter_staff_idp.
+   Supply clawrouter_staff_email from the verified Staff roster through
+   the protected deployment environment. It must match the Staff username
+   and organisation domain. Never publish the address in plan evidence.
    Review the plan for one allow policy and one in-place app change.
    Refuse service-token, path, audience, provider or other resource drift.
    Retain gateway access first. Use the existing journal and operator gates

@@ -57,6 +57,10 @@ resource "cloudflare_zero_trust_access_application" "console" {
 
   lifecycle {
     precondition {
+      condition     = !local.staff_console || try(split("@", var.clawrouter_staff_email) == tolist([local.staff_username, "arcforge.au"]), false)
+      error_message = "Supply the exact approved Staff account."
+    }
+    precondition {
       condition = !local.staff_console || (
         var.clawrouter_staff_idp == local.reviewed_staff_idp &&
         var.hostname == "clawrouter.arcforge.au" &&
