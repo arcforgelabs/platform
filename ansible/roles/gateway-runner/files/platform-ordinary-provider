@@ -171,6 +171,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                         ("runner-canary-state-bucket",): "platform-order-setup",
                         ("keys", "clawrouter-staging"): "platform-stack-setup",
                         ("revoke-staging", "clawrouter-staging"): "platform-stack-setup",
+                        ("state-key", "writer-restore"): "platform-stack-setup",
                         ("keys", "sure-host"): "platform-stack-setup"}
         public_tool = direct_tools.get(tuple(argv[:-1]))
         if not digest or public_tool is None or any((fergus, replacement, org_actions, direct_role, keycloak)):
