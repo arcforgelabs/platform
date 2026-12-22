@@ -118,6 +118,33 @@ class JobContextTests(unittest.TestCase):
                             f'for item in (p for p in (Path(path), *Path(path).parents) if str(p).startswith({str(self.base)!r})):')
         text = text.replace('dir="/run"', f'dir={str(self.base)!r}')
         text = text.replace('HAVEN_ANSIBLE = "/opt/platform-tools/bin/ansible-playbook"', "HAVEN_ANSIBLE = " + repr(str(self.base / "bin/ansible-playbook")))
+        if self._testMethodName == "test_box_workspace_and_parent_state_lock_fd_preserved":
+            # Only in this fixture's temporary helper. Keep stderr discarded,
+            # emit a fixed category after refusal and never include argv.
+            catch = '        print("platform-job-context: installed live parent/child contract refused", file=sys.stderr)'
+            report = """        if argv[:1] == ["guard"]:
+            error = sys.exception()
+            why = {"guardian lost parent": "parent",
+                   "guardian target is not the owner's child group": "group",
+                   "guardian requires installed owner and bounded child": "invocation",
+                   "guardian pid identity changed": "ticks",
+                   "job process is not live root": "identity"}.get(str(error), "other")
+            if isinstance(error, OSError):
+                why = "os-" + str(error.errno)
+            print(why, flush=True)
+"""
+            check = 'if guard.stdout.readline(16) != b"ready\\n":'
+            refuse = 'raise ValueError("child lifetime guardian refused")'
+            for snippet in (catch, check, refuse):
+                self.assertEqual(text.count(snippet), 1)
+            text = text.replace(catch, report + catch)
+            text = text.replace(check, 'if (notice := guard.stdout.readline(16)) != b"ready\\n":')
+            text = text.replace(refuse, """reason = notice.strip().decode("ascii", "ignore")
+                        if not re.fullmatch(r"parent|group|invocation|ticks|identity|other|os-[0-9]+", reason):
+                            reason = "unknown" if notice else "eof"
+                        raise ValueError("child lifetime guardian refused: " + reason +
+                                         " child_live=" + str(ticks(child.pid) is not None) +
+                                         " guard=" + str(guard.poll()))""")
         put(self.helper, text)
         approved = (FILES / "platform-approved-source").read_text()
         approved = approved.replace('SOURCES = "/opt/platform-tools/sources"', f'SOURCES = {str(self.base / "sources")!r}')
