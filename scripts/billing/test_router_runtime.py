@@ -171,6 +171,7 @@ class Integration(unittest.TestCase):
         mapping, inventory = Mock(), object()
         match = mapping.resolve.return_value
         match.customer, match.contract = job["customer"], job["contract"]
+        match.grant_id = job["grantId"]
         match.ownership_evidence, match.payer_evidence = "owner", "payer"
 
         def export(now):
@@ -183,6 +184,10 @@ class Integration(unittest.TestCase):
         mapping.Period.assert_called_once_with(86400, 172800)
         mapping.resolve.assert_called_once_with(self.a, mapping.Resource.return_value,
                                                 mapping.Period.return_value, inventory)
+        match.grant_id = "wrong-grant"
+        with self.assertRaises(p.Held):
+            export(172800000)
+        match.grant_id = job["grantId"]
         match.customer = "foreign"
         with self.assertRaises(p.Held):
             export(172800000)

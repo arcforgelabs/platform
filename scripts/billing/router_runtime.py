@@ -259,7 +259,7 @@ class Runtime:
         period = mapping.Period(start // 1000, start // 1000 + 86400)
         match = mapping.resolve(rows[0]["account"], resource, period, inventory)
         require(match is not None and match.customer == rows[0]["customer"]
-                and match.contract == rows[0]["contract"])
+                and match.contract == rows[0]["contract"] and match.grant_id == rows[0]["grantId"])
         return {"rows": rows, "ownershipEvidence": match.ownership_evidence,
                 "payerEvidence": match.payer_evidence}
 

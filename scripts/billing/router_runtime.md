@@ -38,6 +38,10 @@ readers are server-only dependencies, never client assertions.
 
 ## Dispatch and accounting
 
+The wallet must call payer_mapping.resolve_reservation under its reservation
+lock with the trusted account, project, key ID and reservedAt // 1000. Save
+the returned ownership evidence, customer, contract and grant ID atomically
+with the hold. Do not resolve historical holds against a later inventory.
 payer independently authenticates the wallet reservation, effective policy,
 box ownership, requested model, pricing ceiling, available balance and
 cumulative cap. It binds those to the exact payer and key revision. The
