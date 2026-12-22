@@ -32,12 +32,73 @@ CIPHER = b'passphrase: ENC[AES256_GCM,synthetic]\nsops:\n    mac: ENC[AES256_GCM
 
 
 class Inputs(unittest.TestCase):
+    def test_restore_checks_exact_shelf_before_native_and_reservation(self):
+        argv = ["state-key", "writer-restore", SHA]
+        owners = ("platform-stack-setup", "platform-tofu", "platform-ordinary-provider")
+        for case in (*owners, "inactive", "denied", "accepted"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                (root / "config").write_text(json.dumps({"repo": "arcforgelabs/platform"}))
+                (root / "sbin").mkdir()
+                for name in owners[1:]:
+                    (root / "sbin" / name).write_bytes((FILES / name).read_bytes())
+                events = []
+                def checkout(sha, dest):
+                    self.assertEqual(sha, SHA)
+                    target = Path(dest) / "ansible/roles/gateway-runner/files"
+                    target.mkdir(parents=True)
+                    for name in owners:
+                        (target / name).write_bytes(b"drift" if name == case else (FILES / name).read_bytes())
+
+                def approve(rs, args):
+                    self.assertEqual(args, argv)
+                    events.append("native")
+                    if case == "denied":
+                        raise ValueError("denied")
+
+                def resolve(github, repo, token, commit, *, trains):
+                    self.assertFalse(trains)
+                    return commit
+
+                token = types.SimpleNamespace(installation_token=lambda perms: "dummy", github=None)
+                pickup = types.SimpleNamespace(sure_terminal=approve)
+                installed = types.SimpleNamespace(checkout=checkout, selected=lambda: "a"*40 if case == "inactive" else SHA)
+                rs = dict(CONFIG=root / "config", TOOLS=str(root), LIBEXEC="/fixed", ROLE_LOCK="role",
+                          host_lock=lambda *args, **kwargs: None, resolve=resolve, installed_source=lambda: installed,
+                          load=lambda name, path: {"platform_github_token": token, "restore_pickup": pickup}[name])
+                owner = types.SimpleNamespace(name="owner", exec_module=lambda module: module.__dict__.update(rs))
+                spec = importlib.util.spec_from_loader("owner", loader=None)
+                temp = tempfile.TemporaryDirectory
+                with patch.dict(os.environ, SUDO_USER="samuel"), patch.object(m.os, "geteuid", return_value=0), \
+                     patch.object(m.importlib.machinery, "SourceFileLoader", return_value=owner), \
+                     patch.object(m.importlib.util, "spec_from_loader", return_value=spec), \
+                     patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temp(dir=work)), \
+                     patch.object(m, "PLATFORM_TOFU", str(root / "sbin/platform-tofu")), \
+                     patch.object(m, "state_key", side_effect=lambda stack, dest: events.append(stack) or CIPHER), \
+                     patch.object(m, "keys") as mint, contextlib.redirect_stderr(io.StringIO()), \
+                     patch.object(m.sys, "stdout", types.SimpleNamespace(buffer=io.BytesIO())) as output:
+                    if case == "accepted":
+                        self.assertEqual(m.main(argv), 0)
+                        self.assertEqual(output.buffer.getvalue(), CIPHER)
+                        self.assertEqual(events, ["native", "writer-restore"])
+                    else:
+                        with self.assertRaises(ValueError if case == "denied" else m.Refused):
+                            m.main(argv)
+                        self.assertEqual(events, ["native"] if case == "denied" else [])
+                        self.assertEqual(output.buffer.getvalue(), b"")
+                    mint.assert_not_called()
+
+    def test_restore_ciphertext_is_personal_only(self):
+        with patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(m.Refused):
+            m.main(["state-key", "writer-restore", SHA])
+        self.assertNotIn("writer-restore", m.STACKS)
+
     def test_unsafe_inputs_and_nonroot_never_load_owner(self):
         with patch.object(m.importlib.machinery, "SourceFileLoader") as load:
             for argv in ([], ["state-key"], ["state-key", STACK], ["state-key", STACK, "main"], ["state-key", STACK, SHA[:-1]],
                          ["state-key", STACK, "B" * 40], ["state-key", STACK, SHA + "\n"], ["state-key", STACK, SHA, "x"],
                          ["state-key", "tofu/" + STACK, SHA], ["state-key", "stripe", SHA], ["state-key", "../" + STACK, SHA],
-                         ["keys", "bootstrap", SHA], ["keys", STACK, SHA, "--any-ip"], ["mint", STACK, SHA],
+                         ["keys", "writer-restore", SHA], ["keys", "bootstrap", SHA], ["keys", STACK, SHA, "--any-ip"], ["mint", STACK, SHA],
                          ["state-key", "retire", SHA], ["keys", "retire", SHA],
                          ["retire-read-key", STACK, SHA], ["retire-read-key", "tofu/retire", SHA],
                          ["retire-read-key", "retire", "main"], ["retire-read-key", "retire", SHA[:-1]],
@@ -366,6 +427,30 @@ class Effects(unittest.TestCase):
         for name, value in (("SECRETS", self.root), ("JOB", self.root / "job"), ("STATE_KEYS", self.root / "keys"),
                             ("RS", types.SimpleNamespace(PATH="/fixed/bin"))):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
+
+    def test_restore_first_use_never_reads_or_returns_an_existing_file(self):
+        source = self.root / "source"
+        installed = self.root / "keys/writer-restore.sops.yaml"
+        pending = self.root / "job/writer-restore-state-key.sops.yaml"
+        tracked = source / "secrets/tofu-state/writer-restore.sops.yaml"
+        tracked.parent.mkdir(parents=True, exist_ok=True)
+        m.custody()
+        with patch.object(m, "private", side_effect=AssertionError), patch.object(m.subprocess, "run") as run:
+            for path in (pending, installed, tracked):
+                for data in (b"", CIPHER, None):
+                    if data is None:
+                        path.symlink_to(self.root / "absent")
+                    else:
+                        path.write_bytes(data)
+                    with self.assertRaises(m.Refused):
+                        m.state_key(m.RESTORE, source)
+                    path.unlink()
+            run.assert_not_called()
+            run.return_value = types.SimpleNamespace(returncode=0, stdout=CIPHER)
+            self.assertEqual(m.state_key(m.RESTORE, source), CIPHER)
+            with self.assertRaises(m.Refused):
+                m.state_key(m.RESTORE, source)
+            run.assert_called_once()
 
     def test_the_state_key_is_made_once_and_a_second_run_gives_the_same_ciphertext(self):
         calls = []
