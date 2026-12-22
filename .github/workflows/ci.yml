@@ -179,11 +179,8 @@ jobs:
         python3 -I .github/scripts/test-test-lines-budget.py
         python3 -I .github/scripts/test-lines-budget.py "$BASE" "$HEAD"
   check-additional:
-    # Upstream check-additional shape: the short lanes share one runner, so
-    # GitHub rounds one job up to a whole minute, not sixteen. Each step keeps
-    # its lane's preflight switch, and every selected lane runs after a failure.
     needs: preflight
-    if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true' || needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_website == 'true' || needs.preflight.outputs.checks_octopool == 'true' || needs.preflight.outputs.checks_keycloak == 'true' || needs.preflight.outputs.checks_customers_tofu_test == 'true' || needs.preflight.outputs.checks_estate_tofu_test == 'true'
+    if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true'
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -323,6 +320,12 @@ jobs:
       run: |
         tofu -chdir=tofu/clawrouter-router init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/clawrouter-router validate
+  checks-services:
+    needs: preflight
+    if: needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true'
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
     # checks-console (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -454,6 +457,12 @@ jobs:
         tofu -chdir=tofu/website init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/website validate
         tofu -chdir=tofu/website test
+  checks-edge:
+    needs: preflight
+    if: needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true'
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
     # checks-edge-logs (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -560,6 +569,12 @@ jobs:
         python3 -I scripts/octopool/test-migrations.py
         python3 -I scripts/gateway/test-place-key
         python3 -I ansible/roles/gateway-runner/tests/test-platform-octopool.py
+  checks-identity:
+    needs: preflight
+    if: needs.preflight.outputs.checks_keycloak == 'true'
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
     # checks-keycloak (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -596,6 +611,12 @@ jobs:
           echo "::endgroup::"
         done
         python3 scripts/keycloak/test-profile-provider.py
+  checks-customer-stacks:
+    needs: preflight
+    if: needs.preflight.outputs.checks_customers_tofu_test == 'true'
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
     # checks-customers-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -648,6 +669,12 @@ jobs:
         python3 -I tofu/maintenance-gateway/tests/edge-contract.py \
           "$RUNNER_TEMP/maintenance-gateway-mock-plan.jsonl" \
           "$RUNNER_TEMP/customers-mock-plan.jsonl"
+  checks-estate:
+    needs: preflight
+    if: needs.preflight.outputs.checks_estate_tofu_test == 'true'
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
     # checks-estate-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -992,7 +1019,7 @@ jobs:
         # icons or command-not-found data), bounded, at most twice.
         pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
         if [ "$MATRIX_PART" = gateway ]; then pkgs+=(openssh-server); fi
-        if [ "$MATRIX_PART" != tool-shelf ] && [[ "$MATRIX_PART" != openbao-* ]]; then pkgs+=(openssh-client python3-apt); fi
+        if [[ "$MATRIX_PART" != tool-shelf-* && "$MATRIX_PART" != openbao-* ]]; then pkgs+=(openssh-client python3-apt); fi
         if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
            [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
           apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
@@ -1031,7 +1058,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
         python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
     - name: Get the previous reviewed checkout for the offline shelf upgrade test
-      if: matrix.part == 'tool-shelf'
+      if: startsWith(matrix.part, 'tool-shelf-')
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: aba85749b4943efe44e22c89d4331be5f578fefd
@@ -1042,10 +1069,11 @@ jobs:
         persist-credentials: false
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
-      # About 5 minutes. Runs only when its own inputs change (roles-tool-shelf:
-      # the role, Ansible, and every shelf source; test-ci-scope.py checks the list).
-      if: matrix.part == 'tool-shelf'
-      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
+      # Each runner takes a disjoint slice of every unittest class.
+      if: startsWith(matrix.part, 'tool-shelf-')
+      env:
+        SHELF_PART: ${{ matrix.part }}
+      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 "SHELF_PART=$SHELF_PART" python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       if: matrix.part == 'guards'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
@@ -1140,7 +1168,7 @@ jobs:
         /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/agent-venv"
         "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
     - name: Get the pinned bao, SOPS and age
-      if: matrix.part == 'openbao-server' || matrix.part == 'openbao-agent'
+      if: startsWith(matrix.part, 'openbao-')
       run: |
         read -r url sha < <(awk '/^  bao:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
         curl -fsSLo "$RUNNER_TEMP/bao.tgz" "$url"
@@ -1161,10 +1189,16 @@ jobs:
       run: |
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-recovery2059-policy.py
         python3 -I scripts/openbao/test-reef-support-approval.py "$RUNNER_TEMP/bao"
+    - name: Runner enrollment and service policies on a temporary OpenBao server
+      if: matrix.part == 'openbao-runner'
+      run: |
         python3 -I -B scripts/runner-canary/test-install-service.py "$RUNNER_TEMP/bao"
         python3 -I -B scripts/runner-canary/test-enroll.py "$RUNNER_TEMP/bao"
         python3 -I -B scripts/runner-canary/test-supervised-install.py "$RUNNER_TEMP/bao"
         python3 -I -B scripts/runner-canary/test-openbao-policy.py "$RUNNER_TEMP/bao"
+    - name: OpenBao drill tokens, local sign-in and stack keys
+      if: matrix.part == 'openbao-server'
+      run: |
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
         # Stack keys (#756): the pinned bao CLI makes one CAS write, with no
@@ -1307,6 +1341,10 @@ jobs:
     # Steps copied from that repo's ci.yml, run in ui/.
     needs: preflight
     if: needs.preflight.outputs.checks_ui == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [worker-1, worker-2, worker-3, browser, build]
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
@@ -1323,8 +1361,11 @@ jobs:
         node-version: 22
     - run: pnpm install --frozen-lockfile
     - run: pnpm lint
+      if: matrix.part == 'build'
     - run: pnpm format:check
+      if: matrix.part == 'build'
     - name: A disposable Postgres for the real-driver test (ui/worker/pg/hyperdrive.test.ts)
+      if: startsWith(matrix.part, 'worker-')
       working-directory: .
       run: |
         docker rm -f console-ci-pg >/dev/null 2>&1 || true
@@ -1337,32 +1378,33 @@ jobs:
           sleep 1
         done
         docker logs console-ci-pg | tail -20; exit 1
-    - run: pnpm test:worker
+    - name: Run both Worker database projects
+      if: startsWith(matrix.part, 'worker-')
+      run: pnpm test:worker --shard="${PART#worker-}/3"
       env:
+        PART: ${{ matrix.part }}
         CONSOLE_PG_TEST_URL: postgres://postgres:ci-disposable-db@127.0.0.1:55432/postgres
     - name: Stop the disposable Postgres
-      if: always()
+      if: always() && startsWith(matrix.part, 'worker-')
       working-directory: .
       run: docker rm -f console-ci-pg >/dev/null 2>&1 || true
     - run: pnpm test:browser:install
+      if: matrix.part == 'browser'
     - run: pnpm test:ui
+      if: matrix.part == 'browser'
     - run: pnpm test:demo-state
+      if: matrix.part == 'browser'
     - run: pnpm build
+      if: matrix.part == 'build'
     - run: pnpm build:worker
+      if: matrix.part == 'build'
     - name: Keycloak sign-in theme JAR (Java and Maven are on the runner)
+      if: matrix.part == 'build'
       run: pnpm --filter @arcforgelabs/accounts-theme build:jar
     - name: The tofu/console bundle is a build of ui/
+      if: matrix.part == 'build'
       working-directory: .
       run: scripts/console/check-bundle.sh tofu/console/bundle
-    - name: Mark these lane inputs as passed (unchanged-input reuse)
-      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-      working-directory: .
-      run: ': > "$RUNNER_TEMP/lane-pass"'
-    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/lane-pass
-        key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
   checks-extensions:
     # Arc Forge OpenClaw plugins (extensions/<name>, moved from arcforgelabs/tools).
     # One job for all plugins: each plugin takes about 30 seconds, and GitHub
@@ -1510,15 +1552,10 @@ jobs:
   checks-customers-recommended-setup:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
-    # Three parts run side by side, so the longest is about 3 minutes, not 6.8
-    # (Samuel, 27 Nov; measured on 49d1ef72: recommended setup 2.4, profile
-    # tests 4.1). The profile tests are in two halves of about the same time.
-    # Add a new profile test to the shorter half. The gate and lane-pass-markers
-    # read the one result of all the parts.
     strategy:
       fail-fast: false
       matrix:
-        part: [setup, profiles-1, profiles-2]
+        part: [setup, profiles, config, settings, internal, sandbox, beta]
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     # 20: the apt step alone passed 10 on a slow runner mirror (PR #1697).
     timeout-minutes: 20
@@ -1564,8 +1601,8 @@ jobs:
     - name: Octopool first-install check predicts release, link and instructions without installing
       if: matrix.part == 'setup'
       run: PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-octopool-check.sh
-    - name: Internal profile guards, part 1
-      if: matrix.part == 'profiles-1'
+    - name: Customer checks for profiles
+      if: matrix.part == 'profiles'
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-merge-secrets.py
@@ -1576,12 +1613,20 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-deploy-lane.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-hubspot.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-bitwarden.py
+    - name: Customer checks for config
+      if: matrix.part == 'config'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-config-candidate.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-layout.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
+    - name: Customer checks for settings
+      if: matrix.part == 'settings'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
-    - name: Internal profile guards and beta schema, part 2
-      if: matrix.part == 'profiles-2'
+    - name: Customer checks for internal
+      if: matrix.part == 'internal'
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
@@ -1589,14 +1634,26 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-default-model.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-first-setup.py
+    - name: Customer checks for sandbox
+      if: matrix.part == 'sandbox'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-stats.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-memory-scope.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
+    - name: Customer checks for beta
+      if: matrix.part == 'beta'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
   checks-security-monitoring:
     needs: preflight
     if: needs.preflight.outputs.checks_security_monitoring == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [events, infrastructure]
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
@@ -1607,15 +1664,20 @@ jobs:
       with:
         persist-credentials: false
     - name: Free runner disk, only when it is low
-      # Leave room for the packages, OpenTofu providers and Ansible lint.
-      # A GitHub-hosted runner starting with 12 GiB free ran out during init.
+      # Packages and OpenTofu now use different disks.
+      # Keep the original provider headroom for init and lint.
+      env:
+        PART: ${{ matrix.part }}
       run: |
         df -h /
-        if [ "$(df -B1 --output=avail / | tail -n 1 | tr -dc 0-9)" -lt "$((16 * 1024 * 1024 * 1024))" ]; then
+        minimum=16
+        if [ "$PART" = events ]; then minimum=8; fi
+        if [ "$(df -B1 --output=avail / | tail -n 1 | tr -dc 0-9)" -lt "$((minimum * 1024 * 1024 * 1024))" ]; then
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
         fi
     - name: Add the Wazuh and Grafana apt sources (keys checked by fingerprint)
+      if: matrix.part == 'events'
       run: |
         add() {
           curl -fsSL "$2" | gpg --dearmor > "/tmp/$1.gpg"
@@ -1630,11 +1692,13 @@ jobs:
     # The package files are cached. apt checks each cached file against the
     # signed package index before it uses it, and downloads it again on a mismatch.
     - id: debs
+      if: matrix.part == 'events'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ci-apt-archives
         key: ci-apt-wazuh-alloy-v1-${{ hashFiles('ansible/roles/security-agent/defaults/main.yml') }}
     - name: Install the pinned Wazuh manager and Alloy
+      if: matrix.part == 'events'
       run: |
         wazuh="$(yq -r '.security_agent_wazuh_package' ansible/roles/security-agent/defaults/main.yml)"
         alloy="$(yq -r '.security_agent_alloy_package' ansible/roles/security-agent/defaults/main.yml)"
@@ -1643,12 +1707,13 @@ jobs:
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o "Dir::Cache::Archives=$archives" "wazuh-manager=$wazuh" "alloy=$alloy"
         sudo rm -rf "$archives/partial" "$archives/lock"
         sudo chown -R "$(id -u):$(id -g)" "$archives"
-    - if: steps.debs.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    - if: matrix.part == 'events' && steps.debs.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ci-apt-archives
         key: ${{ steps.debs.outputs.cache-primary-key }}
     - name: Load the Arc Forge rules and start the manager
+      if: matrix.part == 'events'
       run: |
         set -euo pipefail
         o=/var/ossec
@@ -1676,14 +1741,18 @@ jobs:
         grep -q 'wazuh-apid is running' <<<"$state"
         sleep 10
     - name: Replay sample events through the rules
+      if: matrix.part == 'events'
       run: sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py
     - name: Stop the manager and drop the package cache
+      if: matrix.part == 'events'
       run: |
         sudo /var/ossec/bin/wazuh-control stop || true
         sudo apt-get clean
     - name: Cloud audit poller unit tests
+      if: matrix.part == 'infrastructure'
       run: python3 -I ansible/roles/wazuh-manager/tests/test-cloud-audit.py
     - name: Validate each Alloy config set
+      if: matrix.part == 'events'
       run: |
         set -euo pipefail
         a=ansible/roles/security-agent/files/alloy
@@ -1705,6 +1774,7 @@ jobs:
           alloy validate "$d"
         done
     - name: Install OpenTofu from versions.yaml, by checksum
+      if: matrix.part == 'infrastructure'
       run: |
         url="$(yq -r '.tools.tofu.url' versions.yaml)"
         sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
@@ -1714,6 +1784,7 @@ jobs:
         tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
         echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
     - name: Validate the two stacks (no backend, no credential)
+      if: matrix.part == 'infrastructure'
       run: |
         for stack in tofu/wazuh-host tofu/grafana; do
           tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
@@ -1721,6 +1792,7 @@ jobs:
         done
         tofu -chdir=tofu/grafana test
     - name: Lint the Ansible roles
+      if: matrix.part == 'infrastructure'
       run: |
         sudo apt-get update -qq
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
@@ -1735,15 +1807,6 @@ jobs:
     - name: Space left at the end
       if: always()
       run: df -h /
-    - name: Mark these lane inputs as passed (unchanged-input reuse)
-      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-      working-directory: .
-      run: ': > "$RUNNER_TEMP/lane-pass"'
-    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/lane-pass
-        key: ci-lane-pass-v1-checks-security-monitoring-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-security-monitoring'] }}
   checks-workstation:
     needs: preflight
     if: needs.preflight.outputs.checks_workstation == 'true'
@@ -1840,17 +1903,17 @@ jobs:
     # which preflight cannot see (it asks GitHub's caches API). This small
     # GitHub job saves the markers of the lanes that passed there, so
     # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on. It
-    # saves checks-ui-sign-in and checks-customers-recommended-setup
+    # saves UI, sign-in, monitoring and customer setup results
     # on every runner: those lanes run in parts, and only the one result of all
     # its parts says the lane passed.
     needs: [preflight, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-ui.result == 'success' || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
     - name: Marker file
       run: ': > "$RUNNER_TEMP/lane-pass"'
-    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-ui.result == 'success'
+    - if: needs.checks-ui.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
@@ -1870,7 +1933,7 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-customers-recommended-setup-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-customers-recommended-setup'] }}
-    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-security-monitoring.result == 'success'
+    - if: needs.checks-security-monitoring.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
@@ -1883,6 +1946,11 @@ jobs:
     needs:
     - preflight
     - check-additional
+    - checks-services
+    - checks-edge
+    - checks-identity
+    - checks-customer-stacks
+    - checks-estate
     - security-fast
     - checks-roles
     - native-build
@@ -1931,6 +1999,11 @@ jobs:
     needs:
     - preflight
     - check-additional
+    - checks-services
+    - checks-edge
+    - checks-identity
+    - checks-customer-stacks
+    - checks-estate
     - security-fast
     - checks-roles
     - native-build
