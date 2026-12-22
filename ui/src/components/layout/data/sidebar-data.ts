@@ -1,7 +1,7 @@
 import {
   Activity,
   Server,
-  SlidersVertical,
+  Grid2x2Plus,
   UserRound,
   BarChart3,
   Bell,
@@ -27,7 +27,7 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'Home', url: '/', icon: House },
         { title: 'Agents', url: '/agents', icon: Bot },
-        { title: 'Customize', url: '/customize', icon: SlidersVertical },
+        { title: 'Customize', url: '/customize', icon: Grid2x2Plus },
         { title: 'Systems', url: '/systems', icon: Server },
         {
           title: 'People',

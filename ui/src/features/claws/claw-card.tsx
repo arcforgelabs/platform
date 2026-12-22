@@ -547,7 +547,7 @@ function ClawActions({
               ref={menuButton}
               variant='outline'
               size='icon'
-              className='rounded-full'
+              className='rounded-full hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:bg-primary/15 data-[state=open]:text-primary dark:hover:bg-primary/15'
               aria-label={`More for ${claw.label}`}
             >
               <Ellipsis />
