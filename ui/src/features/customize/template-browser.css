@@ -100,7 +100,7 @@
   font-size: 0.75rem;
   color: var(--muted-foreground);
 }
-@media (max-width: 760px) {
+@container content (max-width: 760px) {
   .template-catalog-list {
     grid-template-columns: minmax(0, 1fr);
   }

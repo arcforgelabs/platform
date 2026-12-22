@@ -120,9 +120,9 @@ function FundingOptions({ options }: { options: PurchaseOptions }) {
     : undefined
   return (
     <div className='mt-5 grid gap-4 border-t pt-4 text-sm'>
-      <fieldset>
+      <fieldset className='min-w-0'>
         <legend className='mb-2 font-medium'>Credits to add</legend>
-        <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+        <div className='grid grid-cols-2 gap-2 @lg/content:grid-cols-4'>
           {options.presetsCents.map((n) => (
             <Button
               key={n}

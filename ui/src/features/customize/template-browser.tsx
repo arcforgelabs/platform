@@ -227,7 +227,7 @@ export function TemplateBrowser() {
               </div>
               {account && (
                 <Button
-                  className='max-sm:w-full'
+                  className='w-full @lg/content:w-auto'
                   disabled={!release?.usable}
                   onClick={() => resume(item)}
                 >
@@ -235,7 +235,7 @@ export function TemplateBrowser() {
                 </Button>
               )}
             </header>
-            <div className='grid items-start gap-7 pt-6 lg:grid-cols-[minmax(0,1fr)_16rem]'>
+            <div className='grid items-start gap-7 pt-6 @3xl/content:grid-cols-[minmax(0,1fr)_16rem]'>
               <div className='min-w-0 space-y-6'>
                 <p className='max-w-prose leading-relaxed'>{item.summary}</p>
                 {detail.isError ? (

@@ -10,6 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { sidebarData, sectionOf } from './data/sidebar-data'
 import { PilotInbox } from './pilot-inbox'
 import { useSectionPanel, SectionPanelContext } from './section-panel'
+import { SectionPanelFrame } from './section-panel-frame'
 import { SignOutDialog } from './sign-out-dialog'
 import { useOrganisation } from './use-organisation'
 
@@ -195,8 +196,7 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
   const { active } = useOrganisation()
   const { pathname, search } = useLocation()
   const staff = useMe().data?.staff
-  const { section, open, setOpen, preview, leave, cancel, close, panel } =
-    useSectionPanel()
+  const { section, open, setOpen, preview, close } = useSectionPanel()
   if (isMobile !== drawer || (!drawer && (!section || (!open && !preview))))
     return null
   const customize = section?.title === 'Customize'
@@ -215,20 +215,7 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
     if (drawer) setOpenMobile(false)
   }
   return (
-    <Tag
-      aria-label={title}
-      ref={panel}
-      id='section-panel'
-      onPointerEnter={cancel}
-      onPointerLeave={leave}
-      onFocus={cancel}
-      onBlur={leave}
-      className={
-        drawer
-          ? 'flex min-w-0 flex-1 flex-col gap-1 overflow-y-auto rounded-s-[20px] bg-background px-2 pt-[18px] pb-[14px]'
-          : 'my-2 flex h-[calc(100svh-16px)] w-[258px] shrink-0 flex-col gap-1 overflow-y-auto rounded-s-[20px] bg-background px-2 py-1'
-      }
-    >
+    <SectionPanelFrame as={Tag} title={title} drawer={drawer}>
       <div className='flex h-11 shrink-0 items-center gap-0.5 ps-2'>
         <h2 className='me-auto text-sm font-semibold whitespace-nowrap text-strong'>
           {title}
@@ -305,7 +292,7 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
       ))}
       {drawer && <PilotInbox />}
       {section?.title === 'Settings' && <SignOut />}
-    </Tag>
+    </SectionPanelFrame>
   )
 }
 
