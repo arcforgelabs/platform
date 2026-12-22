@@ -25,9 +25,52 @@ reviewed deployment because instance metadata is ignored after creation.
 ## Disabled first boot
 
 OpenTofu packages an explicit list of source files from the same reviewed
-checkout. Render from the full repository. The gzip cloud-config includes
-the code and its digest. The digest catches damaged delivery. Trust still
-depends on the reviewed plan and the host metadata path.
+checkout. Render from the full repository. The plain cloud-config pins the source digest. The old inline gzip
+payload exceeded Linode's 65,535-byte limit. Keep first boot disabled
+until private delivery is reviewed and qualified.
+
+Use python3 -I -B tofu/writer-restore/prepare-bundle.py with a private
+directory on a reviewed checkout. Compare the file digest with the
+OpenTofu digest. Review the exact source list for secrets. The payload
+contains source only. Never include environment, plan, state, auth keys
+or signing material. No upload or signing command is admitted here.
+
+Before production, authorize temporary object staging separately. Place
+only boot/<digest>.json in the existing private writer-restore bucket.
+Keep the state key and lock out of scope. Sign a 900-second path-style
+R2 GET for that exact object with auto region and only host signed.
+Pass the digest, UTC issue time, key ID and signature through private
+encrypted plan inputs. The signature is a bearer secret and remains
+in metadata, cloud-init cache and encrypted state beyond expiry. Never
+print it. Do not enable debug or trace logging, shell tracing, raw JSON
+output, plan dumps, provider request logging or cloud-init log export.
+Encrypted state does not protect logs. Only report redacted outcomes. Reject a bad digest, stale plan or unverified object before
+apply. Check all three resources after interruption. Do not retry.
+Remove the object and retire all temporary staging and enrollment
+permissions on success or failure. Verify absence independently.
+
+Boot metadata is immutable and ignored after creation. The delivery
+ticket is optional only for read-only planning. Before retiring the
+temporary enrollment client, omit the ticket and require a native plan
+with zero changes. Never apply a ticket-free plan. Every resource checks
+for a real issue time within five minutes at apply. Any missing ticket
+or expired window refuses creation. Before creation check the digest
+against the reviewed source bytes. Limit plain cloud-config to 16,000
+base64 characters including up to 512 ASCII bytes of enrollment data.
+An oversize key must stop the host purchase. Reconcile any partially
+created firewall or enrollment first.
+
+A clean plan cannot attest the boot image. Independently verify the
+actual device, installed digest against the original saved receipt,
+private address and firewall. Never reissue a ticket to check these.
+After enrollment retirement use the independent approved readback
+route. If it is unavailable, hold activation. Updating source after
+creation never upgrades the host.
+
+The installer fetches once over HTTPS after masking the units and
+before joining. It follows no redirects. The installer checks length
+and the reviewed SHA-256 before unpacking. It never executes remote
+installer code. No reusable R2 signing credential goes to the host.
 
 Before joining the tailnet, the installer masks all four units and creates
 locked system accounts with private state directories. It runs import
@@ -64,7 +107,7 @@ only op set to check. Only a true current response permits work. On a
 failed check abandon the connection. Disconnect never frees the attempt.
 There is no release request on this socket.
 
-Before activation, verify the actual metadata size and gzip handling,
+Before activation, verify the actual plain metadata size and one-time delivery,
 the four kernel identities and isolation on the chosen image. Provide
 the independent audit feed, approved public pins, Staff approval adapter,
 host address check, durable journal, and supervisor process that binds

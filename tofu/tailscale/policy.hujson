@@ -90,6 +90,12 @@
       "ip": ["tcp:8200"],
     },
     {
+      // Only the pilot job exchange. Service identity and signed orders remain mandatory.
+      "src": ["tag:writer-signers"],
+      "dst": ["tag:writer-restore"],
+      "ip": ["tcp:9443"],
+    },
+    {
       // Dedicated restore host. OpenBao also pins the device address.
       "src": ["tag:writer-restore"],
       "dst": ["tag:openbao"],
@@ -394,10 +400,11 @@
   "tests": [
     {
       "src": "tag:writer-signers",
-      "accept": ["tag:openbao:8200"],
+      "accept": ["tag:openbao:8200", "tag:writer-restore:9443"],
       "deny": [
         "tag:openbao:22", "tag:openbao:8201", "tag:openbao-unseal:8200", "tag:openbao-drill:8200",
         "tag:gateway:22", "tag:gateway:2222", "tag:staff-keycloak:8443", "tag:writer-restore:8200",
+        "tag:writer-restore:22", "tag:writer-restore:2222", "tag:writer-restore:9444",
       ],
     },
     {
