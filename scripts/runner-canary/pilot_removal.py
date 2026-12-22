@@ -120,7 +120,10 @@ def run(created, observed, removal, *, workspace, tofu, saved, read_env, write_e
     """No plan generation. Each callback is supplied by the trusted owner, never the workflow."""
     reserved = False
     try:
-        require(tofu == Path("/usr/bin/tofu") and workspace.is_absolute())
+        require(workspace.is_absolute() and (tofu == Path("/usr/bin/tofu") or (
+            tofu == saved.parent / "tofu" and workspace == saved.parent / "checkout/tofu/customers"
+            and tofu.is_file() and not tofu.is_symlink() and saved.parent.resolve() == saved.parent
+            and saved.parent.stat().st_uid == os.geteuid() and not saved.parent.stat().st_mode & 0o077)))
         approval = digest(removal)
         deadline = removal["expires"]
         once = digest(["remove", created["grant"], observed["effect"]])
