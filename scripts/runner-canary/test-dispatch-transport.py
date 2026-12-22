@@ -112,6 +112,7 @@ class Boundary(unittest.TestCase):
               patch.object(engine.writer_release, "ISSUER_QUALIFICATION", self.installed["qualification"]),
               patch.object(engine.writer_release, "RELEASES", (release,)),
               patch.object(engine.writer_release, "REMOVAL_DATABASE_SHA256", "d"*64),
+              patch.object(engine.writer_release, "REMOVAL_OBSERVATION_SHA256", "c"*64),
               patch.object(engine, "dispatch_" + self.operation, side_effect=StopBeforeProvider),
               wire.listener() as listener, ThreadPoolExecutor() as pool):
             listener.settimeout(5)

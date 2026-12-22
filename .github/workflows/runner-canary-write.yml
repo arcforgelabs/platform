@@ -12,10 +12,10 @@ on:
         required: true
         type: string
       operation:
-        description: Verify access, create as Runner A or reconcile as Runner B
+        description: Verify, create, reconcile or remove the approved pilot
         required: true
         type: choice
-        options: [verify, create, reconcile]
+        options: [verify, create, reconcile, remove]
       probe_end:
         description: Approved UTC end in epoch seconds for one access check
         required: false
@@ -116,11 +116,12 @@ jobs:
           PROBE_END: ${{ inputs.probe_end }}
         run: python3 -B scripts/runner-canary/verify_job.py
       - name: Execute the approved step
-        if: inputs.operation == 'create' || inputs.operation == 'reconcile'
+        if: inputs.operation == 'create' || inputs.operation == 'reconcile' || inputs.operation == 'remove'
         env:
           GRANT: ${{ inputs.grant }}
           PLAN_SHA256: ${{ inputs.plan_sha256 }}
           OPERATION: ${{ inputs.operation }}
+          COMPUTE: ${{ inputs.compute }}
           RUNNER_CANARY_JOBS_HOST: ${{ vars.RUNNER_CANARY_JOBS_HOST }}
         run: |
           set -euo pipefail
@@ -135,5 +136,9 @@ jobs:
             --location --max-time 60 -o "$private/tofu.tar.gz" "$url"
           printf '%s  %s\n' "$sum" "$private/tofu.tar.gz" | sha256sum --check --status
           tar -xzf "$private/tofu.tar.gz" -C "$private" tofu
+          if [[ "$OPERATION" == remove ]]; then
+            python3 -B scripts/runner-canary/removal_job.py "$private"
+            exit 0
+          fi
           python3 -B scripts/runner-canary/github_writer.py "$OPERATION" "$GRANT" "$PLAN_SHA256" \
             --directory "$private" --checkout "$GITHUB_WORKSPACE" --tofu "$private/tofu"

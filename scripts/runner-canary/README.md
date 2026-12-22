@@ -898,8 +898,18 @@ not prove hardware, live IP checks, independent rollback or key custody.
 
 ### Held pilot removal adapter
 
-The protected workflow still cannot dispatch removal. Keep releases, issuer,
-delegation and removal database pins empty. Do not create a pilot until the
+The protected workflow routes remove to removal_job.py on GitHub only.
+Leave releases, issuer, delegation, observation and database pins empty
+until independently qualified. For a separate removal release pin the
+canonical digest of the verified retired creation observation, including
+the first run, exact provider ID, state, original source and admission.
+The publisher must use the existing one-run record with plan_pointer,
+plan_env, read_env and write_env. The verifier binds the whole private
+bundle to the separate Staff decision. Never pass credentials as inputs.
+The runner checks the exact R2 plan, the live provider and state before
+and after reservation, then requires advanced empty state and independent
+empty lookups by ID and label. A timeout or missing result requires
+read-only reconciliation. Never repeat the write. Do not create a pilot until the
 separate removal route has been qualified. A read or reconciliation does
 not count as the second write.
 

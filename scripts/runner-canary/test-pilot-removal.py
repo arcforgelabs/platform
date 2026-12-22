@@ -87,7 +87,7 @@ class Removal(unittest.TestCase):
         installed = dict(proof="e"*64, cluster="pilot", store="pilot-store")
         self.live["delegation"] = hosted.installation_digest(installed)
         self.live["admission"]["writer"] = "pscale_api_fixture"
-        self.live["staff_request"].update(github_run_id="42", github_workflow_sha="b"*40, github_run_attempt=1,
+        self.live["staff_request"].update(source="b"*40, github_run_id="42", github_workflow_sha="b"*40, github_run_attempt=1,
             github_workflow=WORKFLOW_PATH, github_operation="create", github_compute="github",
             github_environment_id=6100, github_environment_revision="2026-01-01T00:00:00Z")
         receipt = dict(run="42", source="b"*40, operation="create", **installed)
@@ -121,6 +121,7 @@ class Removal(unittest.TestCase):
                        state=self.state, saved=b"saved", inspect_saved=lambda _:self.plan)
         self.enterContext(patch.object(hosted.time, "time", return_value=100))
         self.enterContext(patch.object(release, "DELEGATION_SHA256", self.live["delegation"]))
+        self.enterContext(patch.object(release, "REMOVAL_OBSERVATION_SHA256", guard.digest(self.live)))
         with self.assertRaises(ValueError):
             hosted.dispatch_remove(api, source, **options)
         self.assertFalse(posted)
@@ -147,13 +148,25 @@ class Removal(unittest.TestCase):
         record = dict(operation="remove", run="43", source=source, expires_at=250, removal=removal,
                       observed=self.live, created=self.created, database=dict(
                           host="fixture.psdb.cloud", user="pscale_api_fixture." + "a"*12, password="fixture"))
+        from github_plan import R2_HOST, R2_BUCKET
+        url = (f"https://{R2_HOST}/{R2_BUCKET}/plans/{release.PILOT}/{removal['plan_sha256']}.tfplan"
+               "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=19700101T000140Z&X-Amz-Expires=100"
+               "&X-Amz-Signature=" + "4"*64)
+        keys = guard.PROVIDER_ENV | {guard.LINODE_INPUT, guard.TAILSCALE_INPUT}
+        record.update(plan_pointer=dict(grant_id=release.PILOT, plan_sha256=removal["plan_sha256"],
+                                        expires_at=200, download_url=url),
+                      plan_env=dict(TF_VAR_state_passphrase="fixture", TF_VAR_runner_canary_access=
+                                    self.options["read_env"]["TF_VAR_runner_canary_access"]),
+                      read_env=dict.fromkeys(keys, "read"), write_env=dict.fromkeys(keys, "write"))
         env = dict(GITHUB_REPOSITORY="arcforgelabs/platform", GITHUB_REF="refs/heads/main",
                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_ID="43",
                    GITHUB_SHA=source, GITHUB_WORKFLOW_SHA=source, GRANT=release.PILOT,
                    GITHUB_WORKFLOW_REF=f"arcforgelabs/platform/{WORKFLOW_PATH}@refs/heads/main",
                    GITHUB_JOB="writer", RUNNER_ENVIRONMENT="github-hosted",
                    OPERATION="remove", COMPUTE="github", PLAN_SHA256=removal["plan_sha256"])
-        for invalid in (record | dict(extra="fixture"), record | dict(expires_at=99),
+        for invalid in (record | dict(write_env=record["read_env"]),
+                        record | dict(plan_env=record["plan_env"] | {"TF_CLI_ARGS": "extra"}),
+                        record | dict(extra="fixture"), record | dict(expires_at=99),
                         record | dict(database=record["database"] | dict(extra="fixture")),
                         record | dict(database=record["database"] | dict(host="other.psdb.cloud")),
                         record | dict(removal=removal | dict(run="44"))):
@@ -165,7 +178,8 @@ class Removal(unittest.TestCase):
                 with self.assertRaises(guard.Refused):
                     hosted.receive(env | dict(ACTIONS_ID_TOKEN_REQUEST_URL="fixture",
                                              ACTIONS_ID_TOKEN_REQUEST_TOKEN="fixture"), object())
-        args = {k:v for k,v in self.options.items() if k not in ("reserve", "tofu")}
+        self.check_job(env, record, hosted)
+        args = {k:v for k,v in self.options.items() if k != "reserve"}
         with patch.object(guard, "run", return_value="hold") as execute:
             with self.assertRaises(guard.Refused):
                 hosted.execute(record, env=env | dict(COMPUTE="blacksmith"), **args)
@@ -193,6 +207,51 @@ class Removal(unittest.TestCase):
         (journal / "uncertain-42").touch()
         with self.assertRaises(guard.Refused):
             request()
+
+    def check_job(self, env, record, hosted):
+        import removal_job as job
+        from unittest.mock import Mock
+        root = self.options["workspace"]
+        tool = root / "tofu"
+        tool.touch(mode=0o700)
+        workspace = root / "checkout/tofu/customers"
+        workspace.mkdir(parents=True)
+        env = env | dict(GITHUB_WORKSPACE=str(root), RUNNER_CANARY_JOBS_HOST=record["database"]["host"])
+        state = json.dumps(self.state)
+        gone = json.dumps(dict(version=4, lineage=self.state["lineage"], serial=3, resources=[]))
+        empty = dict(data=[], results=0, page=1, pages=1)
+        lookup = self.live["lookup"]
+        changed = lookup | {"data": [lookup["data"][0] | {"id": 8}]}
+        inventory = Mock(side_effect=[changed, lookup, lookup, empty, empty])
+        def tofu(args, **kw):
+            if args[1] == "apply":
+                self.applies += 1
+            return SimpleNamespace(stdout=json.dumps(self.plan))
+        recovery = SimpleNamespace(pull_state=Mock(side_effect=[state, state, gone, gone]))
+        with (patch.object(hosted, "receive", return_value=record),
+              patch.object(job, "fetch", return_value=b"saved"),
+              patch.object(job, "metadata", inventory),
+              patch.object(job.writer, "unpack_workspace", return_value=workspace),
+              patch.object(job.writer, "prepare_workspace"),
+              patch.object(job, "Recovery", return_value=recovery),
+              patch.object(guard, "backend_fingerprint", return_value="c"*64),
+              patch.object(guard, "configuration_fingerprint", return_value="b"*64),
+              patch.object(guard.subprocess, "run", side_effect=tofu),
+              patch.object(hosted.RemovalPermit, "_request", return_value=True) as claim):
+            with patch.object(job.release, "REMOVAL_OBSERVATION_SHA256", "d"*64), self.assertRaises(guard.Refused):
+                job.run(env, root, object())
+            claim.assert_not_called()
+            self.assertEqual(job.run(env, root, object()), "hold")
+            claim.assert_not_called()
+            (root / "exact.tfplan").unlink()
+            self.assertEqual(job.run(env, root, object()), "removed")
+            claim.assert_called_once()
+            self.assertEqual(self.applies, 1)
+            self.assertEqual(inventory.call_count, 5)
+            recovery.pull_state = Mock(return_value=gone)
+            inventory.side_effect = [self.live["lookup"]]
+            with self.assertRaises(guard.Refused):
+                job.absent(object(), record["read_env"], self.created, self.live, recovery)
 
     def test_exact(self):
         self.assertEqual(self.execute(), "removed")

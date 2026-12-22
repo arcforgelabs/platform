@@ -12,6 +12,8 @@ DELEGATION_SHA256 = None
 RELEASES = ()
 # Host, branch and admitted database writer identity for removal only.
 REMOVAL_DATABASE_SHA256 = None
+# Pin only after independent verification of the retired creation and inventory.
+REMOVAL_OBSERVATION_SHA256 = None
 VERIFY_LOGINS = ()
 PILOT = "a12170db-2a1a-414b-8b88-96a48d72b2c1"
 
@@ -21,6 +23,8 @@ def check(grant, digest, operation, compute, now, *, probe="", probe_end=""):
             or operation not in ("create", "reconcile", "verify", "remove") or compute not in ("github", "blacksmith")):
         raise ValueError("Unexpected pilot request")
     if operation == "remove" and (compute != "github" or len(RELEASES) != 1
+            or not isinstance(REMOVAL_OBSERVATION_SHA256, str)
+            or not re.fullmatch("[0-9a-f]{64}", REMOVAL_OBSERVATION_SHA256)
             or not isinstance(REMOVAL_DATABASE_SHA256, str)
             or not re.fullmatch("[0-9a-f]{64}", REMOVAL_DATABASE_SHA256)
             or not isinstance(DELEGATION_SHA256, str) or not re.fullmatch("[0-9a-f]{64}", DELEGATION_SHA256)):
