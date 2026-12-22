@@ -15,7 +15,7 @@ export function CommandMenu() {
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
-        className='block overflow-hidden rounded-[20px] border-0 bg-muted p-0 shadow-2xl sm:max-w-[min(740px,calc(100vw-2rem))] dark:bg-[#1f2025]'
+        className='block overflow-hidden rounded-xl border bg-card p-0 font-sans text-sm font-normal text-foreground shadow-2xl sm:max-w-xl'
       >
         <DialogTitle className='sr-only'>Search</DialogTitle>
         <Palette close={() => setOpen(false)} />
@@ -66,17 +66,30 @@ function Palette({ close }: { close: () => void }) {
     ] as const
   ).filter((item) => matches('Theme ' + item.title))
   const row =
-    'flex min-h-10 cursor-pointer items-center gap-3 rounded-[12px] px-3 py-2 text-sm font-[450] outline-none data-[selected=true]:bg-black/5 dark:data-[selected=true]:bg-white/5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground/75'
+    'flex min-h-10 cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-normal outline-none data-[selected=true]:bg-sidebar-accent data-[selected=true]:text-strong [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground'
   return (
     <Command label='Search' shouldFilter={false} loop>
-      <div className='flex h-[min(492px,calc(100dvh-7rem))] flex-col overflow-hidden rounded-[20px] bg-popover dark:bg-[#26272c] dark:text-zinc-200'>
-        <Command.Input
-          autoFocus
-          placeholder='Search…'
-          value={query}
-          onValueChange={setQuery}
-          className='h-[50px] w-full shrink-0 border-b border-black/10 bg-transparent px-[18px] text-base outline-none placeholder:text-muted-foreground sm:text-sm'
-        />
+      <div className='flex h-[min(492px,calc(100dvh-7rem))] flex-col overflow-hidden'>
+        <div className='flex h-13 shrink-0 items-center gap-2.5 border-b px-4'>
+          <Search
+            className='size-4 shrink-0 text-muted-foreground'
+            aria-hidden
+          />
+          <Command.Input
+            autoFocus
+            placeholder='Search…'
+            value={query}
+            onValueChange={setQuery}
+            className='h-full min-w-0 flex-1 bg-transparent font-sans text-base font-normal text-strong outline-none placeholder:text-muted-foreground sm:text-sm'
+          />
+          <button
+            type='button'
+            className='py-2 text-sm text-muted-foreground sm:hidden'
+            onClick={close}
+          >
+            Close
+          </button>
+        </div>
         <Command.List className='min-h-0 flex-1 [scrollbar-width:thin] [scrollbar-gutter:stable] overflow-y-auto overscroll-contain p-2'>
           {pages.length > 0 && (
             <Command.Group
@@ -130,17 +143,16 @@ function Palette({ close }: { close: () => void }) {
           </Command.Empty>
         </Command.List>
       </div>
-      <div className='flex h-10 items-center justify-between px-2 text-xs text-muted-foreground'>
-        <span className='flex items-center gap-1.5 rounded-lg bg-black/5 px-2 py-1.5 dark:bg-white/5'>
-          <Search className='size-3.5' />
-          Search
+      <div className='hidden items-center gap-4 border-t px-4 py-2.5 text-xs text-muted-foreground sm:flex [&_kbd]:rounded-sm [&_kbd]:border [&_kbd]:bg-background [&_kbd]:px-1.5 [&_kbd]:py-0.5 [&_kbd]:font-mono'>
+        <span>
+          <kbd>↑ ↓</kbd> Navigate
         </span>
-        <div className='hidden items-center gap-2 pe-2 text-[11px] sm:flex [&_kbd]:rounded-full [&_kbd]:border [&_kbd]:border-current/20 [&_kbd]:px-2 [&_kbd]:font-sans'>
-          <kbd>↑ ↓</kbd> navigate <kbd>↵</kbd> select <kbd>Esc</kbd> close
-        </div>
-        <button type='button' className='px-3 py-2 sm:hidden' onClick={close}>
-          Close
-        </button>
+        <span>
+          <kbd>↵</kbd> Select
+        </span>
+        <span className='ms-auto'>
+          <kbd>Esc</kbd> Close
+        </span>
       </div>
     </Command>
   )
@@ -148,9 +160,9 @@ function Palette({ close }: { close: () => void }) {
 
 function Heading({ title, count }: { title: string; count: number }) {
   return (
-    <span className='flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-muted-foreground uppercase'>
+    <span className='flex items-center gap-2 px-2.5 py-2 text-xs font-medium text-muted-foreground'>
       <span>{title}</span>
-      <span className='tabular-nums'>{count}</span>
+      <span className='font-number tabular-nums'>{count}</span>
     </span>
   )
 }
