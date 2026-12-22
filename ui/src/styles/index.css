@@ -242,10 +242,10 @@ header [data-slot='sidebar-trigger'] {
 
 @keyframes sidebar-status-reveal {
   from {
-    clip-path: inset(0 72% 0 0);
+    clip-path: inset(-1px calc(100% - 2rem) -1px -1px round 0.5rem);
   }
   to {
-    clip-path: inset(0);
+    clip-path: inset(-1px round 0.5rem);
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,16 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, expect, it, vi } from 'vitest'
 
+async function switchOrganisation(
+  screen: Awaited<ReturnType<typeof renderRoute>>,
+  from: string,
+  to: string
+) {
+  const nav = screen.getByRole('button', { name: 'Open navigation' })
+  if (nav.elements().length) await nav.click()
+  await screen.getByRole('button', { name: from, exact: true }).click()
+  await screen.getByRole('menuitem', { name: to }).click()
+}
 const me = {
   email: 'owner@example.test',
   name: 'Owner',
@@ -51,9 +61,7 @@ it('retains the selected organisation between People pages and resets audit sear
     claws: [],
   })
   await s.getByRole('searchbox').fill('old filter')
-  await s
-    .getByRole('combobox', { name: 'Organisation' })
-    .selectOptions(second.id)
+  await switchOrganisation(s, 'Acme', 'West')
   await expect
     .poll(() => paths.includes('/api/accounts/c11111/activity'))
     .toBe(true)
@@ -100,17 +108,17 @@ it('removes session rows when switching from sessions and audit to audit only', 
     return Response.json({ activity: [] })
   })
   const screen = await renderRoute('/activity', { me: viewer, claws: [] })
-  const org = screen.getByRole('combobox', { name: 'Organisation' })
+
   const agent = screen.getByRole('combobox', { name: 'Agent' })
   await agent.selectOptions('a1')
   await expect
     .element(screen.getByText('completed', { exact: true }))
     .toBeVisible()
-  await org.selectOptions('c11111')
+  await switchOrganisation(screen, 'Acme', 'West')
   await expect.element(agent).not.toBeInTheDocument()
   await expect
     .element(screen.getByText('completed', { exact: true }))
     .not.toBeInTheDocument()
-  await org.selectOptions('c7k2mq')
+  await switchOrganisation(screen, 'West', 'Acme')
   await expect.element(agent).toHaveValue('')
 })

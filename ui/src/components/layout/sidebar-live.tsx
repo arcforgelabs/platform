@@ -19,14 +19,16 @@ export function SidebarLive() {
   const down = known - online
   const shown = known ? String(online) : '–'
   const docked = state === 'collapsed' && !isMobile
-  const ok = !isError && known > 0 && down === 0
+  const ok = !isError && total > 0 && online === total
   const line =
     isError || (total > 0 && known === 0)
       ? 'Status unknown'
       : total === 0
         ? 'No agents yet'
         : down === 0
-          ? 'All agents online'
+          ? known === total
+            ? 'All agents online'
+            : total - known + ' unreported'
           : `${down} ${down === 1 ? 'agent' : 'agents'} offline`
 
   const panel = <LivePanel {...{ claws, shown, ok, line, docked }} />
@@ -38,7 +40,7 @@ export function SidebarLive() {
   return (
     <div className='flex h-22 shrink-0 flex-col justify-center'>
       {docked ? (
-        <RailLive {...{ shown, line, ok, panel }} />
+        <RailLive {...{ shown, line, ok, claws }} />
       ) : (
         <div className='overflow-hidden'>
           <div className='min-w-44 whitespace-nowrap'>{panel}</div>
@@ -48,18 +50,17 @@ export function SidebarLive() {
   )
 }
 
-// Anchor the drawer to the viewport corner, where the rail meets the edge.
-// Render it inside the sidebar so it uses the full sidebar width.
+// Keep the existing icon stack in place and reveal its labels beside it.
 function RailLive({
   shown,
   line,
   ok,
-  panel,
+  claws,
 }: {
   shown: string
   line: string
   ok: boolean
-  panel: React.ReactNode
+  claws: Claw[] | undefined
 }) {
   const [open, setOpen] = useState(false)
   const hoverOpened = useRef(false)
@@ -83,49 +84,65 @@ function RailLive({
     }
   }
   return (
-    <Dialog.Root
-      modal={false}
-      open={open}
-      onOpenChange={(next) => {
-        clearTimeout(timer.current)
-        if (next) hoverOpened.current = false
-        setOpen(next)
-      }}
-    >
-      <Dialog.Trigger
-        onPointerEnter={enter}
-        onPointerLeave={leave}
-        onClick={(event) => {
-          if (!open || !hoverOpened.current) return
-          event.preventDefault()
+    <div className='relative isolate w-8'>
+      <Dialog.Root
+        modal={false}
+        open={open}
+        onOpenChange={(next) => {
           clearTimeout(timer.current)
-          hoverOpened.current = false
-        }}
-        aria-label={`${shown} agents online. ${line}. Show status.`}
-        className='flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
-      >
-        <Bot className='size-4' />
-        <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
-          {shown}
-        </span>
-        <span
-          className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
-        />
-      </Dialog.Trigger>
-      <Dialog.Content
-        aria-describedby={undefined}
-        className='fixed bottom-0 left-0 z-20 w-(--sidebar-width) border-e border-t border-sidebar-border bg-sidebar px-4 py-3 outline-hidden focus-visible:ring-1 focus-visible:ring-sidebar-ring focus-visible:ring-inset motion-safe:animate-[sidebar-status-reveal_180ms_ease-out_both]'
-        onPointerEnter={enter}
-        onPointerLeave={leave}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => {
-          if (hoverOpened.current) e.preventDefault()
+          if (next) hoverOpened.current = false
+          setOpen(next)
         }}
       >
-        <Dialog.Title className='sr-only'>Agent status</Dialog.Title>
-        {panel}
-      </Dialog.Content>
-    </Dialog.Root>
+        <Dialog.Trigger
+          onPointerEnter={enter}
+          onPointerLeave={leave}
+          onClick={(event) => {
+            if (!open || !hoverOpened.current) return
+            event.preventDefault()
+            clearTimeout(timer.current)
+            hoverOpened.current = false
+          }}
+          aria-label={`${shown} ${shown === '1' ? 'agent' : 'agents'} online. ${line}. Show status.`}
+          className='relative z-10 flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring data-[state=open]:hover:bg-transparent'
+        >
+          <Bot className='size-4' />
+          <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
+            {shown}
+          </span>
+          <span
+            className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
+          />
+        </Dialog.Trigger>
+        <Dialog.Content
+          aria-describedby={undefined}
+          className='absolute inset-y-0 start-0 flex w-56 flex-col justify-center gap-1 rounded-lg bg-sidebar ps-10 pe-3 text-xs whitespace-nowrap text-muted-foreground shadow-lg ring-1 ring-sidebar-border outline-hidden motion-safe:animate-[sidebar-status-reveal_180ms_ease-out_both]'
+          onPointerEnter={enter}
+          onPointerLeave={leave}
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => {
+            if (hoverOpened.current) e.preventDefault()
+          }}
+        >
+          <Dialog.Title className='sr-only'>Agent status</Dialog.Title>
+          <span className='flex h-4 items-center font-medium text-strong'>
+            Agents online
+          </span>
+          <span aria-hidden className='flex h-5 items-center gap-0.5'>
+            {claws?.map((c) => (
+              <span
+                key={c.name}
+                className={cn(
+                  'h-1 min-w-0 flex-1 rounded-full',
+                  lineColor[lastState(c)]
+                )}
+              />
+            ))}
+          </span>
+          <span className='mt-1 flex h-1.5 items-center'>{line}</span>
+        </Dialog.Content>
+      </Dialog.Root>
+    </div>
   )
 }
 

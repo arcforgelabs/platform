@@ -1,6 +1,6 @@
 import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import {
   Cpu,
   HardDrive,
@@ -16,8 +16,8 @@ import { Input } from '@/components/ui/input'
 import { SoonLabel } from '@/components/future-action'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { QueryView } from '@/components/page'
-import { OrganisationPicker } from '@/features/team/organisation'
 import { GatewayContext, type Picker } from './context'
 
 type Machine = NonNullable<Picker['machines']>[number]
@@ -69,36 +69,27 @@ export function SystemsWorkspace() {
   )
 }
 
-const route = getRouteApi('/_authenticated/systems')
 function ManagedInventory() {
   const me = useMe()
-  const { account } = route.useSearch()
-  const navigate = route.useNavigate()
+  const { requested: account } = useOrganisation()
   return (
     <QueryView query={me} what='Organisations'>
       {(viewer) => {
         const accounts = viewer.accounts ?? []
         const active =
-          account === undefined && accounts.length === 1
+          account === undefined
             ? accounts[0]
             : accounts.find((a) => a.id === account)
         return (
           <div className='space-y-4'>
             <div className='flex flex-wrap items-center gap-2'>
               <h1 className='text-xl max-md:sr-only'>Systems</h1>
-              <OrganisationPicker
-                accounts={accounts}
-                active={active}
-                onChange={(id) => void navigate({ search: { account: id } })}
-              />
             </div>
             {!accounts.length ? (
               <p role='status'>No organisation is available.</p>
             ) : !active ? (
               <p role='status'>
-                {account === undefined
-                  ? 'Select an organisation to view its systems.'
-                  : 'This organisation is unavailable. Select another organisation.'}
+                This organisation is unavailable. Select another organisation.
               </p>
             ) : (
               <AccountInventory

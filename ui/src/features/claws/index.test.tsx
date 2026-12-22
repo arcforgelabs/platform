@@ -162,7 +162,7 @@ describe('Agents page', () => {
       name: 'Scheduled backups off. Last backup just now',
     })
     await expect.element(backup).toBeVisible()
-    await s.getByRole('button', { name: 'Search agents' }).click()
+    await s.getByRole('tab', { name: 'Cards' }).click()
     for (let i = 0; i < 24 && document.activeElement !== backup.element(); i++)
       await userEvent.tab()
     await expect.element(backup).toHaveFocus()
@@ -271,7 +271,7 @@ describe('Agents page', () => {
           .getByRole('link', { name: `Open ${other.label}` })
           .getByText('Open', { exact: true })
 
-        await s.getByRole('button', { name: 'Search agents' }).hover()
+        await s.getByRole('tab', { name: 'Cards' }).hover()
         await expect.element(label).toHaveStyle({ opacity: '0' })
         await s
           .getByRole('button', { name: `Copy URL for ${agent.label}` })
@@ -353,7 +353,7 @@ describe('Agents page', () => {
     const s = await renderRoute('/agents', { claws })
     const open = s.getByRole('link', { name: 'Open Acme assistant' })
     const label = open.getByText('Open', { exact: true })
-    await s.getByRole('button', { name: 'Search agents' }).click()
+    await s.getByRole('tab', { name: 'Cards' }).click()
     await expect.element(label).toHaveStyle({ opacity: '0' })
     for (let i = 0; i < 20 && document.activeElement !== open.element(); i++)
       await userEvent.tab()
@@ -621,33 +621,19 @@ describe('Agents page', () => {
     await expect.element(s.getByText('Acme ops')).toBeVisible()
   })
 
-  it('finds an agent by name and keeps the list view on this device', async () => {
+  it('keeps the list view and leaves search to the sidebar', async () => {
     const two: Claw[] = [
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
     const s = await renderRoute('/agents', { claws: two })
-    await s.getByRole('button', { name: 'Search agents' }).click()
-    await s.getByRole('searchbox').fill('ops')
-    await expect.element(s.getByText('Acme ops')).toBeVisible()
-    await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
-
+    await expect.element(s.getByRole('searchbox')).not.toBeInTheDocument()
     await s.getByRole('tab', { name: 'List' }).click()
     await expect
       .element(s.getByRole('list', { name: 'Agents', exact: true }))
       .toBeInTheDocument()
     expect(localStorage.getItem('agents-view')).toBe('list')
     localStorage.removeItem('agents-view')
-
-    await s.getByRole('searchbox').fill('nothing here')
-    await expect
-      .element(s.getByText('Nothing matches “nothing here”'))
-      .toBeVisible()
-    await userEvent.keyboard('{Escape}')
-    await expect
-      .element(s.getByRole('button', { name: 'Search agents' }))
-      .toHaveFocus()
-    await expect.element(s.getByText('Acme assistant')).toBeVisible()
   })
 
   it('suggests two-step sign-in once, and Skip hides it', async () => {

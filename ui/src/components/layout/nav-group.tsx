@@ -31,6 +31,7 @@ import {
 import { sectionOf } from './data/sidebar-data'
 import { useSectionPanel } from './section-panel'
 import { NotificationsButton } from './settings-menu'
+import { SidebarPages } from './sidebar-pages'
 import {
   type NavCollapsible,
   type NavItem,
@@ -44,60 +45,64 @@ export function NavGroup({ title, items, place }: NavGroupProps) {
   const href = useLocation({ select: (location) => location.href })
   const me = useMe().data
   const staff = me?.staff === true
+  const visible = items.filter((i) => staff || !i.staffOnly)
+  function renderPage(item: NavItem) {
+    const key = `${item.title}-${item.url}`
+
+    if (item.menu === 'notifications')
+      return (
+        <Fragment key={key}>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              tooltip='Search'
+              aria-label='Search'
+              aria-haspopup='dialog'
+              aria-keyshortcuts='Control+k Meta+k'
+              onClick={() => {
+                if (isMobile) setOpenMobile(false)
+                setOpen(true)
+              }}
+            >
+              <Search />
+              <span>Search</span>
+              {!isMobile && state === 'expanded' && (
+                <kbd className='ms-auto text-xs text-muted-foreground'>
+                  {/Mac|iPhone|iPad/.test(navigator.platform)
+                    ? '⌘ K'
+                    : 'Ctrl K'}
+                </kbd>
+              )}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          {!me?.pilotAccount && <NotificationsButton />}
+        </Fragment>
+      )
+
+    if (!item.items)
+      return <SidebarMenuLink key={key} item={item} href={href} />
+
+    if (state === 'collapsed' && !isMobile)
+      return <SidebarMenuCollapsedDropdown key={key} item={item} href={href} />
+
+    return <SidebarMenuCollapsible key={key} item={item} href={href} />
+  }
   return (
     // No visible headings, as the Blacksmith console; the bottom group sits
     // at the foot of the sidebar.
     <SidebarGroup className={place === 'bottom' ? 'mt-auto' : undefined}>
       <SidebarGroupLabel className='sr-only'>{title}</SidebarGroupLabel>
       <SidebarMenu>
-        {items
-          .filter((i) => staff || !i.staffOnly)
-          .map((item) => {
-            const key = `${item.title}-${item.url}`
-
-            if (item.menu === 'notifications')
-              return (
-                <Fragment key={key}>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      tooltip='Search'
-                      aria-label='Search'
-                      aria-haspopup='dialog'
-                      aria-keyshortcuts='Control+k Meta+k'
-                      onClick={() => {
-                        if (isMobile) setOpenMobile(false)
-                        setOpen(true)
-                      }}
-                    >
-                      <Search />
-                      <span>Search</span>
-                      {!isMobile && state === 'expanded' && (
-                        <kbd className='ms-auto text-xs text-muted-foreground'>
-                          {/Mac|iPhone|iPad/.test(navigator.platform)
-                            ? '⌘ K'
-                            : 'Ctrl K'}
-                        </kbd>
-                      )}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                  {!me?.pilotAccount && <NotificationsButton />}
-                </Fragment>
-              )
-
-            if (!item.items)
-              return <SidebarMenuLink key={key} item={item} href={href} />
-
-            if (state === 'collapsed' && !isMobile)
-              return (
-                <SidebarMenuCollapsedDropdown
-                  key={key}
-                  item={item}
-                  href={href}
-                />
-              )
-
-            return <SidebarMenuCollapsible key={key} item={item} href={href} />
-          })}
+        {place === 'bottom' ? (
+          visible.map(renderPage)
+        ) : (
+          <SidebarPages
+            key={me?.uid ?? me?.email}
+            viewer={me?.uid ?? me?.email}
+            items={visible}
+            active={(item) => checkIsActive(href, item)}
+            renderPage={renderPage}
+          />
+        )}
       </SidebarMenu>
     </SidebarGroup>
   )

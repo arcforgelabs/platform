@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { getRouteApi } from '@tanstack/react-router'
 import { ArrowDownUp, Filter, Search } from 'lucide-react'
 import { ApiError } from '@/lib/api'
 import {
@@ -20,33 +19,22 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { NoMatch } from '@/components/collection-toolbar'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
 import { Invite, InviteActions } from './invite'
 import { ManageAccess } from './manage-access'
-import { OrganisationPicker } from './organisation'
 
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
-const route = getRouteApi('/_authenticated/team')
 const keyOf = (m: TeamMember) => m.uid ?? m.inviteId ?? m.email
 
 export function Team() {
-  const { account } = route.useSearch()
-  const navigate = route.useNavigate()
+  const { requested: account } = useOrganisation()
   const query = useTeam(account)
   const team = query.error ? undefined : query.data
   return (
     <Page
       title='Members'
       mobileTitle='People'
-      titleContext={
-        team?.account && (
-          <OrganisationPicker
-            active={team.account}
-            accounts={team.accounts ?? [team.account]}
-            onChange={(account) => void navigate({ search: { account } })}
-          />
-        )
-      }
       actions={
         <>
           {team &&

@@ -13,6 +13,7 @@ type PageProps = {
   mobileTitle?: string
   titleContext?: React.ReactNode
   description?: React.ReactNode
+  toolbar?: React.ReactNode
   actions?: React.ReactNode
   children: React.ReactNode
 }
@@ -23,6 +24,7 @@ export function Page({
   mobileTitle,
   titleContext,
   description,
+  toolbar,
   actions,
   children,
 }: PageProps) {
@@ -37,25 +39,33 @@ export function Page({
             connected yet: the title stays at the top left and the art sits
             in the middle (Samuel, 24 Nov 2026). */}
         <div className={cn(!fluid && 'mx-auto w-full max-w-5xl')}>
-          <div className='mb-4 flex flex-wrap items-end justify-between gap-4'>
-            <div className='min-w-0'>
-              <div className='flex items-center gap-2'>
-                {/* Phones show the title in the header; it stays for screen readers. */}
-                <h1 className='text-xl font-normal tracking-tight text-strong max-md:sr-only'>
-                  {title}
-                </h1>
-                {titleContext}
-                {demo && <Badge variant='outline'>Demo data</Badge>}
-              </div>
-              {description && (
-                <p className='text-muted-foreground max-md:text-sm'>
-                  {description}
-                </p>
+          <HeaderActionsSlot value={slot}>
+            <div
+              className={cn(
+                'mb-4 flex flex-wrap justify-between gap-4',
+                toolbar ? 'items-center' : 'items-end'
               )}
+            >
+              <div className={cn('min-w-0', toolbar && 'max-md:sr-only')}>
+                <div className='flex items-center gap-2'>
+                  {/* Phones show the title in the header; it stays for screen readers. */}
+                  <h1 className='text-xl font-normal tracking-tight text-strong max-md:sr-only'>
+                    {title}
+                  </h1>
+                  {titleContext}
+                  {demo && <Badge variant='outline'>Demo data</Badge>}
+                </div>
+                {description && (
+                  <p className='text-muted-foreground max-md:text-sm'>
+                    {description}
+                  </p>
+                )}
+              </div>
+              {toolbar && <div className='min-w-0 flex-1'>{toolbar}</div>}
+              {actions && <div className='flex gap-2'>{actions}</div>}
             </div>
-            {actions && <div className='flex gap-2'>{actions}</div>}
-          </div>
-          <HeaderActionsSlot value={slot}>{children}</HeaderActionsSlot>
+            {children}
+          </HeaderActionsSlot>
         </div>
       </Main>
     </>

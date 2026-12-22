@@ -1,44 +1,28 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
 import { Activity as Pulse } from 'lucide-react'
 import { getJson, useMe } from '@/lib/api'
 import { useTeam } from '@/lib/console-api'
 import { Input } from '@/components/ui/input'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
 import { accountFeatures } from '../settings/components/account-features'
-import { OrganisationPicker } from './organisation'
 import { SessionActivity } from './session-activity'
 
 type Event = { by: string; target: string; action: string; at: number }
-const route = getRouteApi('/_authenticated/activity')
 export function Activity() {
   const me = useMe()
-  const { account } = route.useSearch()
-  const navigate = route.useNavigate()
+  const { requested: account } = useOrganisation()
   const accounts = me.error ? [] : (me.data?.accounts ?? [])
   const allowed = accounts.filter(
     (a) => a.role === 'owner' || a.role === 'admin'
   )
-  const choices = accounts.filter(
-    (a) => allowed.includes(a) || accountFeatures(me.data, a.id)?.activity
-  )
   const selected =
-    account === undefined ? choices[0] : choices.find((a) => a.id === account)
+    account === undefined ? accounts[0] : accounts.find((a) => a.id === account)
   const sessions = accountFeatures(me.data, selected?.id)?.activity
   const audit = allowed.find((a) => a.id === selected?.id)
   return (
-    <Page
-      title='Activity'
-      mobileTitle='People'
-      titleContext={
-        <OrganisationPicker
-          accounts={choices}
-          active={selected}
-          onChange={(account) => void navigate({ search: { account } })}
-        />
-      }
-    >
+    <Page title='Activity' mobileTitle='People'>
       <QueryView query={me} what='Organisations'>
         {() => (
           <div className='space-y-8'>

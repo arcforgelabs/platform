@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
+import { SquarePen } from 'lucide-react'
 import { type Claw, useClaws } from '@/lib/api'
 import { useCreateTicket } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
@@ -20,8 +20,8 @@ export function NewRequest({ account }: { account?: string }) {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button>
-          <Plus /> New request
+        <Button variant='ghost' className='w-full justify-start'>
+          <SquarePen /> New request
         </Button>
       </SheetTrigger>
       <RequestSheet open={open} account={account} done={() => setOpen(false)} />

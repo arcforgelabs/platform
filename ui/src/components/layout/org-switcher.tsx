@@ -1,3 +1,4 @@
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { Check, ChevronsUpDown, Plus } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import {
@@ -13,6 +14,8 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { SoonLabel } from '@/components/future-action'
+import { useOrganisation } from './use-organisation'
 
 function Initials({ name }: { name: string }) {
   return (
@@ -25,17 +28,16 @@ function Initials({ name }: { name: string }) {
   )
 }
 
-// The organisation menu under the word mark, as the Blacksmith console.
-// v0 has one organisation only (Samuel, 26 Nov 2026): the menu shows the
-// current one with a tick and "Add or switch organisations" as Coming soon.
-// Real switching, a second organisation and workspaces are V1, issue #1871
-// (the earlier "Add an organisation" dialog is in git history there). The person's own items live in
-// the Settings menu in the rail (settings-menu.tsx).
 export function OrgSwitcher() {
-  const { isMobile } = useSidebar()
+  const { isMobile, setOpenMobile } = useSidebar()
   const { data: me } = useMe()
-  const current = me?.accounts?.[0]
-  const name = current?.name ?? me?.name ?? ''
+  const { active: current, accounts, scoped } = useOrganisation()
+  const path = useLocation({ select: (l) => l.pathname })
+  const navigate = useNavigate()
+  const name =
+    current?.name ??
+    (accounts.length ? 'Select organisation' : (me?.name ?? ''))
+  const options = scoped ? accounts : current ? [current] : []
 
   return (
     <SidebarMenu>
@@ -45,7 +47,7 @@ export function OrgSwitcher() {
             <SidebarMenuButton
               tooltip={name}
               aria-label={name || 'Organisation'}
-              className='h-9 border border-sidebar-border md:ps-[5px] group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:ps-[5px]! data-[state=open]:bg-sidebar-accent'
+              className='h-9 border border-sidebar-border group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:ps-[5px]! data-[state=open]:bg-sidebar-accent md:ps-[5px]'
             >
               <Initials name={name} />
               <span className='truncate font-medium text-strong group-data-[collapsible=icon]:hidden'>
@@ -55,31 +57,41 @@ export function OrgSwitcher() {
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
-            className='w-(--radix-dropdown-menu-trigger-width) min-w-60 rounded-lg'
+            className='w-72 max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5'
             side={isMobile ? 'bottom' : 'right'}
             align='start'
             sideOffset={4}
           >
-            {current && (
-              <>
-                <DropdownMenuItem className='justify-between'>
-                  <span className='flex min-w-0 items-center gap-2'>
-                    <Initials name={current.name} />
-                    <span className='truncate font-medium'>{current.name}</span>
-                  </span>
-                  <Check className='text-strong' />
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuItem disabled className='justify-between'>
+            {options.map((a) => (
+              <DropdownMenuItem
+                key={a.id}
+                className='min-h-10 justify-between px-2.5'
+                onSelect={() => {
+                  if (scoped && a.id !== current?.id) {
+                    void navigate({ to: path, search: { account: a.id } })
+                    if (isMobile) setOpenMobile(false)
+                  }
+                }}
+              >
+                <span className='flex min-w-0 items-center gap-2'>
+                  <Initials name={a.name} />
+                  <span className='truncate font-medium'>{a.name}</span>
+                </span>
+                {a.id === current?.id && <Check className='text-strong' />}
+              </DropdownMenuItem>
+            ))}
+            {options.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem
+              disabled
+              className='min-h-10 flex-wrap justify-between gap-x-3 gap-y-1 px-2.5 text-muted-foreground data-disabled:opacity-100'
+            >
               <span className='flex items-center gap-2'>
-                <Plus />
-                Add or switch organisations
+                <span className='flex size-5 items-center justify-center'>
+                  <Plus aria-hidden />
+                </span>
+                Add organisation
               </span>
-              <span className='rounded-sm border px-1.5 text-[10px] font-medium text-muted-foreground'>
-                Coming soon
-              </span>
+              <SoonLabel />
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
