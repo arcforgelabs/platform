@@ -21,6 +21,8 @@ class Packaging(unittest.TestCase):
             self.assertEqual(task["serviceAccount"], f"writer-{lane}@arcforge-runner-2059.iam.gserviceaccount.com")
             self.assertEqual(task["containers"][0]["image"], f"{jobs.REPOSITORY}/writer-{lane}@{pin}")
             self.assertEqual((task["timeout"], task["maxRetries"]), ("600s", 0))
+            self.assertEqual(task['containers'][0]['command'],
+                             ['/usr/local/bin/python3', '-I', '-B', '/opt/writer/writer-' + lane])
             self.assertTrue(jobs.verify_job(lane, self.pins, job))
 
     def test_pins(self):
