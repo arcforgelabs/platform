@@ -43,7 +43,7 @@
 
 - name: Install Node {{ openclaw_gateway_node_major }}
   ansible.builtin.apt:
-    name: nodejs
+    name: "{{ 'nodejs>=' ~ openclaw_gateway_node_floor if openclaw_gateway_node_floor is defined else 'nodejs' }}"
     state: present
     update_cache: true
 
