@@ -224,6 +224,8 @@ def issue(dispatch, get, window, approved, journal, request, arm, deliver):
     Deliver must stage each token only for its named independent recipient.
     Keep all consumers held for owner revocation and independent readback.
     """
+    import writer_release
+    require(writer_release._active.get() is None)
     proposal = approved_job(dispatch, get, window, approved)
     changes = resources(proposal)
     run = proposal["run"]

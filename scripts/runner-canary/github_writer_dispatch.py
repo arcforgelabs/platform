@@ -192,9 +192,18 @@ def verify_pending(dispatch, get):
 
 def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, entity, *, checkout, nonce, clock=time.time):
     """Build the single create request shown to Staff in the attended issuer."""
-    verify_pending(dispatch, get)
     if dispatch.inputs.operation != "create" or not matches(SHA256, nonce):
         raise Refused("the attended request must be for a fresh create")
+    request = hosted_create_terms(dispatch, get, manifest, plan_receipt, plan_path, entity,
+                                  checkout=checkout, clock=clock)
+    canonical = json.dumps(request | {"nonce": nonce}, sort_keys=True, separators=(",", ":")).encode()
+    return request | {"request_sha256": hashlib.sha256(canonical).hexdigest()}
+
+
+def hosted_create_terms(dispatch, get, manifest, plan_receipt, plan_path, entity, *, checkout, clock=time.time):
+    """Rebuild public terms without creating a second Staff challenge."""
+    verify_pending(dispatch, get)
+    require(dispatch.inputs.operation == "create", "create terms required")
     try:
         request = checked_scope(manifest, entity, hostname=HOSTED_WRITER, now=int(clock()))
         verify_plan_receipt(plan_receipt, request)
@@ -238,5 +247,4 @@ def hosted_create_request(dispatch, get, manifest, plan_receipt, plan_path, enti
         github_compute=dispatch.inputs.compute,
         github_operation=dispatch.inputs.operation,
     )
-    canonical = json.dumps(request | {"nonce": nonce}, sort_keys=True, separators=(",", ":")).encode()
-    return request | {"request_sha256": hashlib.sha256(canonical).hexdigest()}
+    return request

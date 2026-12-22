@@ -19,6 +19,7 @@ from writer_release import PILOT, _active, _check, current
 
 PATH = "scripts/runner-canary/pilot-release.json"
 CI = ".github/workflows/ci.yml"
+PUBLIC_PINS = object()
 
 
 @dataclass(frozen=True)
@@ -35,11 +36,16 @@ class Release:
     observation: str | None
 
     def check(self, source, installed, terms, deploy, now):
+        if installed is PUBLIC_PINS:
+            require(not writer_release.RELEASES and not writer_release.VERIFY_LOGINS
+                    and writer_release.REMOVAL_DATABASE_SHA256 is writer_release.REMOVAL_OBSERVATION_SHA256 is None
+                    and gh.matches(gh.SHA256, self.delegation) and self.delegation == writer_release.DELEGATION_SHA256
+                    and self.qualification == writer_release.ISSUER_QUALIFICATION)
+        else:
+            require(self.delegation == digest(installed) and self.qualification == installed["qualification"])
         require(gh.matches(gh.SOURCE, source) and source == self.source
                 and type(terms) is gh.WriterInputs and terms.operation in ("create", "remove")
                 and terms.compute == "github" and terms.grant == PILOT
-                and self.delegation == digest(installed)
-                and self.qualification == installed["qualification"]
                 and gh.positive_int(deploy) and gh.positive_int(self.deploy) and deploy == self.deploy
                 and gh.matches(gh.SHA256, self.plan))
         if terms.operation == "create":

@@ -117,6 +117,7 @@ def approve_and_admit(
     clock=time.time,
 ):
     """Run inside the trusted attended terminal with private, verified inputs."""
+    require(writer_release._active.get() is None, "combined admission is unavailable to delegated contexts")
     check_pilot(manifest, receipt, settings)
     proof_path = CONFIG / "staff-approval.json"
     require(not proof_path.exists(), "review the retained approval first")
