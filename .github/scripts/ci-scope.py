@@ -360,6 +360,24 @@ def role_api(path):
         return json.load(response)
 
 
+def draft_gate_only(run, repo, head, get):
+    # A draft gets a separate red gate on the same head before ready_for_review.
+    # Never ignore a retry, a partial list, or a run that actually selected work.
+    if (run["event"] != "pull_request" or run["path"] != WORKFLOW or run["head_sha"] != head
+            or run["repository"]["full_name"] != repo or run["head_repository"]["full_name"] != repo
+            or run["run_attempt"] != 1 or run["status"] != "completed" or run["conclusion"] != "failure"):
+        return False
+    rid = int(run["id"])
+    data = get(f"actions/runs/{rid}/attempts/1/jobs?per_page=100")
+    jobs = data["jobs"]
+    return (len(jobs) == data["total_count"]
+            and [j["name"] for j in jobs if j["conclusion"] != "skipped"] == ["platform/ci-gate"]
+            and sum(j["name"] == "preflight" for j in jobs) == 1
+            and all(j["run_id"] == rid and j["run_attempt"] == 1 and j["head_sha"] == head
+                    and j["status"] == "completed" and j["conclusion"] ==
+                    ("failure" if j["name"] == "platform/ci-gate" else "skipped") for j in jobs))
+
+
 def role_passes(parts, keys, runner, get):
     repo = os.environ["REPO"]
     head = os.environ["HEAD"]
@@ -393,9 +411,14 @@ def role_passes(parts, keys, runner, get):
             return {}, "invalid-head"
         event = "pull_request"
         runs = get(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=100")
-        if runs["total_count"] != 1 or len(runs["workflow_runs"]) != 1:
+        candidates = runs["workflow_runs"]
+        if runs["total_count"] != len(candidates) or len(candidates) not in (1, 2):
             return {}, "no-unique-run"
-        run = runs["workflow_runs"][0]
+        if len(candidates) == 2:
+            candidates = [r for r in candidates if not draft_gate_only(r, repo, head, get)]
+        if len(candidates) != 1:
+            return {}, "no-unique-run"
+        run = candidates[0]
         if run["conclusion"] != "success":
             return {}, "pr-not-green"
     else:
