@@ -10,9 +10,7 @@ import {
   Server,
   DatabaseBackup,
 } from 'lucide-react'
-import { type Claw, demo, getJson, useMe } from '@/lib/api'
-import { type ClawBackups } from '@/lib/console-api'
-import { demoBackups } from '@/lib/demo-data'
+import { ApiError, getJson, useMe } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
 import { SoonLabel } from '@/components/future-action'
@@ -23,8 +21,16 @@ import { OrganisationPicker } from '@/features/team/organisation'
 import { GatewayContext, type Picker } from './context'
 
 type Machine = NonNullable<Picker['machines']>[number]
+type Computer = {
+  computerId: string
+  label: string
+  backupClawId: string | null
+  capabilities: { resourceHistory: false; desktop: false }
+  history: null
+  desktop: null
+}
 type Device = { id: string; name: string; group: string } & (
-  { machine: Machine } | { record: ClawBackups }
+  { machine: Machine } | { record: Computer }
 )
 
 export function SystemsWorkspace() {
@@ -49,7 +55,7 @@ export function SystemsWorkspace() {
               data.actorId,
               data.grantRevision,
             ])}
-            backupOnly={false}
+            managed={false}
             devices={data.machines.map((machine) => ({
               id: JSON.stringify(machine.target),
               name: machine.target.nodeId ?? machine.target.computerId,
@@ -95,7 +101,7 @@ function ManagedInventory() {
                   : 'This organisation is unavailable. Select another organisation.'}
               </p>
             ) : (
-              <BackupInventory
+              <AccountInventory
                 key={JSON.stringify([viewer.uid ?? viewer.email, active.id])}
                 viewer={viewer.uid ?? viewer.email}
                 account={active.id}
@@ -107,38 +113,53 @@ function ManagedInventory() {
     </QueryView>
   )
 }
-function BackupInventory({
+function AccountInventory({
   viewer,
   account,
 }: {
   viewer: string
   account: string
 }) {
-  // Backup rows carry no account. Only show an unambiguous, authorised match.
   const query = useQuery({
-    queryKey: ['systems-backups', viewer, account],
+    queryKey: ['systems', viewer, account],
     gcTime: 0,
+    retry: false,
+    refetchInterval: 60000,
     queryFn: async () => {
-      if (demo) return demoBackups
-      const [{ claws }, rows] = await Promise.all([
-        getJson<{ claws: Claw[] }>('/api/me/claws'),
-        getJson<ClawBackups[]>('/api/backups'),
-      ])
-      const scope = new Map<string, string | undefined>()
-      for (const claw of claws)
-        scope.set(claw.name, scope.has(claw.name) ? undefined : claw.account)
-      return rows.filter((row) => scope.get(row.claw) === account)
+      const response = await getJson<{
+        accountId: string
+        computers: Computer[]
+      }>('/api/accounts/' + encodeURIComponent(account) + '/systems')
+      if (response.accountId !== account || !Array.isArray(response.computers))
+        throw Error('Invalid inventory')
+      return response.computers
     },
   })
+  if (query.error) {
+    const restricted =
+      query.error instanceof ApiError && [403, 404].includes(query.error.status)
+    return (
+      <p role='alert'>
+        {restricted
+          ? 'Systems are unavailable for this organisation.'
+          : 'The computer list could not be loaded.'}{' '}
+        {!restricted && (
+          <button className='underline' onClick={() => void query.refetch()}>
+            Try again
+          </button>
+        )}
+      </p>
+    )
+  }
   return (
-    <QueryView query={query} what='Backup records'>
+    <QueryView query={query} what='Computers'>
       {(rows) => (
         <Inventory
-          backupOnly
+          managed
           devices={rows.map((record) => ({
-            id: record.claw,
+            id: record.computerId,
             name: record.label,
-            group: 'Backup records',
+            group: 'Managed computers',
             record,
           }))}
         />
@@ -149,10 +170,10 @@ function BackupInventory({
 
 function Inventory({
   devices,
-  backupOnly,
+  managed,
 }: {
   devices: Device[]
-  backupOnly: boolean
+  managed: boolean
 }) {
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<string>()
@@ -163,7 +184,7 @@ function Inventory({
   return (
     <div className='grid min-w-0 gap-5 md:grid-cols-[14rem_minmax(0,1fr)]'>
       <aside className='min-w-0 md:min-h-[calc(100svh-4rem)] md:border-e md:pe-4'>
-        {!backupOnly && (
+        {!managed && (
           <h1 className='mb-4 text-lg font-semibold text-strong max-md:sr-only'>
             Systems
           </h1>
@@ -174,13 +195,13 @@ function Inventory({
             type='search'
             className='ps-9'
             aria-label='Search systems'
-            placeholder={backupOnly ? 'Find a backup record' : 'Find a device'}
+            placeholder='Find a device'
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
         <div className='max-h-44 overflow-y-auto md:max-h-[calc(100svh-10rem)]'>
-          {['Gateways', 'Paired nodes', 'Backup records'].map((group) => {
+          {['Gateways', 'Paired nodes', 'Managed computers'].map((group) => {
             const list = filtered.filter((d) => d.group === group)
             if (!list.length) return null
             const Icon =
@@ -188,7 +209,7 @@ function Inventory({
                 ? Server
                 : group === 'Paired nodes'
                   ? Monitor
-                  : DatabaseBackup
+                  : Server
             return (
               <section key={group}>
                 <h2 className='mt-5 mb-1 flex justify-between px-2 text-xs font-medium text-muted-foreground'>
@@ -221,18 +242,11 @@ function Inventory({
         </div>
       </aside>
       <section className='mx-auto w-full max-w-5xl min-w-0 space-y-5 [overflow-wrap:anywhere]'>
-        {backupOnly && (
-          <p className='text-sm text-muted-foreground'>
-            Only backup records are shown. Other devices may be connected.
-          </p>
-        )}
         {!current ? (
           <p role='status'>
             {devices.length
               ? 'No matches for this search.'
-              : backupOnly
-                ? 'No backup records are visible to you.'
-                : 'No devices are visible to you.'}
+              : 'No devices are visible to you.'}
           </p>
         ) : (
           <>
@@ -246,10 +260,10 @@ function Inventory({
                     ? current.machine.target.nodeId
                       ? 'Paired with ' + current.machine.target.computerId
                       : 'Gateway'
-                    : 'Backup record'}
+                    : 'Managed computer'}
                 </p>
               </div>
-              {!backupOnly && (
+              {!managed && (
                 <div className='flex items-center gap-2 text-sm text-muted-foreground'>
                   Resource history <SoonLabel />
                 </div>
@@ -258,7 +272,7 @@ function Inventory({
             {'machine' in current ? (
               <MachineDetails machine={current.machine} />
             ) : (
-              <BackupDetails record={current.record} />
+              <ComputerDetails record={current.record} />
             )}
           </>
         )}
@@ -351,36 +365,32 @@ function MachineDetails({ machine }: { machine: Machine }) {
     </>
   )
 }
-function BackupDetails({ record }: { record: ClawBackups }) {
+function ComputerDetails({ record }: { record: Computer }) {
   return (
-    <>
-      <dl className='grid gap-3 sm:grid-cols-3'>
-        <Metric
-          title='Backups'
-          icon={DatabaseBackup}
-          value={record.state === 'on' ? 'On' : 'Off'}
-        />
-        <Metric
-          title='Schedule'
-          icon={Server}
-          value={record.state === 'on' ? record.every || 'Unavailable' : 'Off'}
-        />
-        <Metric
-          title='Retention'
-          icon={HardDrive}
-          value={record.keeps || 'Unavailable'}
-        />
-      </dl>
-      <div className='flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm'>
-        <span>Recovery points · {record.points.length}</span>
-        <Link
-          className='font-medium text-primary hover:underline'
-          to='/agents'
-          search={{ backup: record.claw }}
-        >
-          View backups →
-        </Link>
+    <section className='divide-y rounded-xl border bg-card text-sm'>
+      <div className='flex items-center justify-between gap-3 p-4'>
+        <span className='text-muted-foreground'>Computer ID</span>
+        <code>{record.computerId}</code>
       </div>
-    </>
+      {record.backupClawId && (
+        <div className='flex flex-wrap items-center justify-between gap-3 p-4'>
+          <span className='inline-flex items-center gap-2'>
+            <DatabaseBackup className='size-4 text-muted-foreground' />
+            Backups
+          </span>
+          <Link
+            className='font-medium text-primary hover:underline'
+            to='/agents'
+            search={{ backup: record.backupClawId }}
+          >
+            View backups →
+          </Link>
+        </div>
+      )}
+      <div className='flex items-center justify-between gap-3 p-4'>
+        <span>Resource history</span>
+        <SoonLabel />
+      </div>
+    </section>
   )
 }
