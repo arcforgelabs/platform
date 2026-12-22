@@ -25,6 +25,10 @@ def load(name, path):
 
 
 c = load("platform_clawrouter", FILES / "platform-clawrouter")
+_state = tempfile.TemporaryDirectory()
+unittest.addModuleCleanup(_state.cleanup)
+_original_state = c.STATE
+c.STATE = _state.name
 CREDS = {"admin_token": "t", "access_client_id": "i", "access_client_secret": "s"}
 # A staff policy that is not a box policy (the meter and the switch leave it alone).
 TEMPLATE = {"policyId": "staff", "providers": ["bedrock-au", "openai"], "models": None, "monthlyBudgetMicros": 9}
@@ -35,6 +39,77 @@ META = "MeTa5678_" + "m" * 32  # synthetic
 BOX_TEMPLATE = {"providers": ["bedrock-au", "openai"], "models": ["openai/gpt-4o-transcribe"]}
 CATALOGUE = {"team-server": {"router_budget_aud_month": 153}, "personal": {},
              "_router": {"router_aud_per_usd": 1.53, "box_template": BOX_TEMPLATE}}
+
+
+class Retirement(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patch = mock.patch.object(c, "STATE", tmp.name)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.policy = dict(policyId="box_b4x9tz", tenantId="c7k2mq", enabled=True)
+        self.key = dict(credentialId="box_b4x9tz_key", policyId="box_b4x9tz", enabled=True)
+        self.sibling = dict(self.policy, policyId="box_c7k2mq")
+        self.db = {"policies": [self.policy, self.sibling], "credentials": [self.key]}
+        self.router = mock.Mock()
+        self.router.get.side_effect = lambda path: self.db
+        self.router.post.side_effect = self.revoke
+
+    def revoke(self, path, body):
+        row = {"/v1/admin/policies/box_b4x9tz/revoke": self.policy,
+               "/v1/admin/credentials/box_b4x9tz_key/revoke": self.key}[path]
+        row["enabled"] = False
+
+    def retire(self):
+        c.retire_box(self.router, "b4x9tz", "c7k2mq")
+
+    def test_retire_and_replay(self):
+        self.retire()
+        self.retire()
+        self.assertFalse(self.policy["enabled"] or self.key["enabled"])
+        self.assertTrue(self.sibling["enabled"])
+        self.assertEqual(self.router.post.call_count, 2)
+        self.router.policies.return_value = [self.policy]
+        with self.assertRaises(c.Refused):
+            c.ensure_box(self.router, "b4x9tz", "c7k2mq", "team-server", CATALOGUE)
+
+    def test_absent_and_conflicting(self):
+        self.db = {"policies": [], "credentials": []}
+        self.retire()
+        for policies, keys in [([], [self.key]), ([self.policy] * 2, []),
+                               ([dict(self.policy, tenantId="c11111")], []),
+                               ([self.policy], [dict(self.key, policyId="box_c7k2mq")]),
+                               ([self.policy], [dict(self.key, credentialId="custom")])]:
+            self.db = dict(policies=policies, credentials=keys)
+            with self.assertRaises(c.Refused):
+                self.retire()
+        self.router.post.assert_not_called()
+
+    def test_stale_writers_and_renewal(self):
+        with c.box_writer():
+            for operation in (self.retire, lambda: c.refresh_boxes(self.router, CATALOGUE),
+                              lambda: c.set_box_enabled(self.router, "b4x9tz", True)):
+                with self.assertRaises(BlockingIOError):
+                    operation()
+        self.router.post.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            self.retire()
+        with self.assertRaises(c.Refused):
+            c.set_box_enabled(self.router, "b4x9tz", True)
+        fake = FakeRouter([dict(self.policy, monthlyBudgetMicros=100)])
+        c.refresh_boxes(c.Router(CREDS, fake), CATALOGUE)
+        self.assertFalse(any(m != "GET" for m, _, _ in fake.calls))
+
+    def test_unconfirmed_write_and_recovery(self):
+        self.router.post.side_effect = None
+        with self.assertRaises(c.Refused):
+            self.retire()
+        self.policy["enabled"] = False
+        self.router.post.reset_mock()
+        self.router.post.side_effect = self.revoke
+        self.retire()
+        self.router.post.assert_called_once_with("/v1/admin/credentials/box_b4x9tz_key/revoke", {})
 
 
 class FakeRouter:
@@ -101,7 +176,7 @@ class GrantBoundary(InventoryCase):
                     self.accounts[account] = {"mode": "dedicated", "version": 2, "state": state}
                 self.save_inventory()
                 keys = place_keys(c.STATE, OPENAI)
-                policies = [{"policyId": "box_" + a, "tenantId": a, "enabled": False,
+                policies = [{"policyId": "box_" + a, "tenantId": a, "enabled": a == "c7k2mq",
                              "monthlyBudgetMicros": 123} for a in ("c235hc", "c7k2mq")]
                 grants = [{"key": "oauth/tenants/c9q4wd/openai", "label": c.GRANT_LABEL},
                           {"key": "oauth/tenants/c235hc/openai", "provider": "openai", "usable": True}]
@@ -219,7 +294,7 @@ class EnsureBox(InventoryCase):
             c.wire_key("box_c235hc_key", "not-hex")
 
     def test_an_existing_policy_keeps_the_fields_platform_does_not_own(self):
-        old = {"policyId": "box_c235hc", "tenantId": "c235hc", "enabled": False, "dailyBudgetMicros": 7,
+        old = {"policyId": "box_c235hc", "tenantId": "c235hc", "enabled": True, "dailyBudgetMicros": 7,
                "weeklyBudgetMicros": 30, "requestCostMicros": 5000, "tokenRole": "service", "monthlyBudgetMicros": 1}
         fake = FakeRouter([TEMPLATE, old])
         self.run_ensure(fake, keyfile="CLAWROUTER_API_KEY=old\n")
@@ -574,11 +649,11 @@ class RefreshBoxes(InventoryCase):
     def test_every_box_policy_gets_the_template_and_keeps_the_rest(self):
         template = {"providers": ["openai", "baseten"], "models": ["baseten/deepseek-ai/DeepSeek-V4.1-Flash", "openai/gpt-6-luna"]}
         catalogue = {**CATALOGUE, "_router": {**CATALOGUE["_router"], "box_template": template}}
-        old = {"policyId": "box_bx4k9t", "tenantId": "c7k2mq", "enabled": False, "monthlyBudgetMicros": 13_000_000,
+        old = {"policyId": "box_bx4k9t", "tenantId": "c7k2mq", "enabled": True, "monthlyBudgetMicros": 13_000_000,
                "dailyBudgetMicros": 7, "providers": ["openai"], "models": ["openai/gpt-6-luna"]}
         second = {**old, "policyId": "box_bx9k2m", "enabled": True}
         usable = {"key": "oauth/tenants/c7k2mq/openai", "provider": "openai", "usable": True}
-        fake = FakeRouter([TEMPLATE, second, old], grants=[usable])
+        fake = FakeRouter([TEMPLATE, second, old, dict(old, policyId="box_b4x9tz", enabled=False)], grants=[usable])
         with tempfile.TemporaryDirectory() as d:
             note = c.refresh_boxes(c.Router(CREDS, fake), catalogue, place_keys(d, None, BASETEN))
         puts = [x for x in fake.calls if x[0] == "PUT"]
@@ -1010,7 +1085,7 @@ class Install(unittest.TestCase):
         # The meter start marker: empty by default, written only for fresh or baseline, where the meter reads it.
         self.assertIn('platform_clawrouter_meter_start: ""', defaults)
         marker = tasks.split("- name: Write the meter start marker\n")[1].split("\n- name:")[0]
-        self.assertIn("dest: " + os.path.join(c.STATE, "start") + "\n", marker)
+        self.assertIn("dest: " + os.path.join(_original_state, "start") + "\n", marker)
         self.assertTrue(marker.rstrip().endswith('when: platform_clawrouter_meter_start in ["fresh", "baseline"]'))
         self.assertNotIn("ansible.builtin.fail", tasks)
         self.assertIn("ConditionPathExists=" + c.ENABLED, (FILES / "platform-clawrouter-meter.service").read_text())

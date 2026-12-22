@@ -3052,6 +3052,9 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
                 raise Refused(f"{stack} is not empty after the delete")
             step(6, f"Stage 6: `{stack}` at {sha}: deleted {len(gone)} resources of box `{box}`; "
                     f"`{box}-gw-backups` left the state and stays in R2; the next plan is empty.")
+    # Also repeat on stage 6/7 recovery. Never repeat the destructive apply.
+    recheck(moved=True)
+    deps["retire_router"](box, account)
     with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
         # The live console code with the newest customer files (stage 5 of
         # an order does the same), or this commit for one worker in tests.
@@ -4361,6 +4364,19 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
             except ValueError as error:
                 raise Refused(str(error)) from None
 
+        def retire_router(box, account):
+            if not os.path.exists(CLAWROUTER_ENABLED):
+                raise Refused("ClawRouter retirement requires the activated router")
+            cr = load_module("platform_clawrouter", CLAWROUTER_JOB)
+            try:
+                with open(cr.ADMIN_TOKEN) as f:
+                    token = cr.admin_token(f.read())
+                with cr.tree_of_main() as root:
+                    client = cr.Router({"admin_token": token, **cr.access_token(root)})
+                cr.retire_box(client, box, account)
+            except Exception:
+                raise Refused("ClawRouter box retirement unconfirmed") from None
+
         def router(box, account, sku, dest):
             if not os.path.exists(CLAWROUTER_ENABLED):
                 return "not enabled yet; the box has no router key (platform-clawrouter)"
@@ -4473,6 +4489,7 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
             "backup_key": backup_key, "gateway": gateway, "router": router,
             "archive_gateway": archive_gateway, "archive_key": archive_key, "archive_ready": archive_ready,
             "removal_server": removal_server,
+            "retire_router": retire_router,
             "archive_server": archive_server, "archive_source": approved.selected,
             "archive_role_waiting": lambda: archive_role_waiting(rs.LOCK_DIR),
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
