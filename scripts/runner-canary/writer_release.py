@@ -82,10 +82,18 @@ def _check(grant, digest, operation, compute, now, probe, probe_end,
 
 if __name__ == "__main__":
     try:
-        receipt = check(os.environ["GRANT"], os.environ["PLAN_SHA256"], os.environ["OPERATION"],
-              os.environ["COMPUTE"], time.time(), probe=os.environ.get("PROBE_SHA256", ""),
-              probe_end=os.environ.get("PROBE_END", ""))
+        if os.environ["OPERATION"] in ("create", "remove"):
+            # The workflow invokes this file with -I. Import only the fixed
+            # sibling reader from the pinned checkout in these two modes.
+            from pathlib import Path
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from github_release import preflight
+            receipt = preflight(os.environ)
+        else:
+            receipt = check(os.environ["GRANT"], os.environ["PLAN_SHA256"], os.environ["OPERATION"],
+                            os.environ["COMPUTE"], time.time(), probe=os.environ.get("PROBE_SHA256", ""),
+                            probe_end=os.environ.get("PROBE_END", ""))
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
             print("issuer=" + receipt, file=output)
-    except ValueError as error:
-        raise SystemExit(str(error)) from None
+    except Exception:
+        raise SystemExit("Writer release unconfirmed") from None

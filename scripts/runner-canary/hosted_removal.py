@@ -48,7 +48,8 @@ def prior_job(created, observed, installed, journal, *, source=None):
 
 def current(plan, expires, *, dispatch=None):
     release = writer_release if dispatch is None else writer_release.current(dispatch.source, dispatch=dispatch)
-    require(release is writer_release or getattr(release, "worker", False) is True)
+    require(release is writer_release or getattr(release, "worker", False) is True
+            or getattr(release, "issuer", False) is True)
     now = time.time()
     release.check(PILOT, plan, "remove", "github", now)
     require(type(expires) is int and now < expires <= min(now + 300, release.RELEASES[0][7]))
@@ -105,11 +106,13 @@ def request(dispatch, get, *, created, observed, installed, journal, state, plan
 def admit_once(dispatch, get, *, approved, verify_staff, **inputs):
     """Independent issuer only. Reconcile a lost SQL response, never retry or upsert."""
     approval = digest(approved)
+    owner = writer_release.current(dispatch.source, dispatch=dispatch)
+    require(owner is writer_release or (getattr(owner, "issuer", False) is True and owner.admission == approval))
 
     def recheck():
         require(verify_staff(approval) is True)
         require(digest(request(dispatch, get, **inputs)) == approval == digest(approved))
-        current(approved["plan_sha256"], approved["expires"])
+        current(approved["plan_sha256"], approved["expires"], dispatch=dispatch)
 
     recheck()
     observed = inputs["observed"]
@@ -154,9 +157,10 @@ def checked_bundle(record, run, source, plan, *, dispatch=None):
             and set(db) == {"host", "user", "password"} and re.fullmatch(r"[a-z0-9.-]+\.psdb\.cloud", db["host"])
             and re.fullmatch(r"[!-~]{1,1024}", db["password"]))
     if dispatch is not None:
-        require(str(dispatch.run) == run and dispatch.source == source and dispatch.inputs.plan_sha256 == plan)
+        require(str(dispatch.run) == run and dispatch.source == source and dispatch.inputs.plan_sha256 == plan
+                and removal["environment"] == dispatch.environment.id)
     release = current(plan, removal["expires"], dispatch=dispatch)
-    require(record["expires_at"] <= release.RELEASES[0][7])
+    require(not getattr(release, "issuer", False) and record["expires_at"] <= release.RELEASES[0][7])
     observed = record["observed"]
     require(digest(observed) == release.REMOVAL_OBSERVATION_SHA256
             and observed["retired"] is True and observed["status"] == "completed"
@@ -214,8 +218,19 @@ def runner_identity(env):
             and env["GITHUB_WORKFLOW_SHA"] == source and env["GITHUB_JOB"] == "writer"
             and env["OPERATION"] == "remove" and env["COMPUTE"] == "github"
             and env["RUNNER_ENVIRONMENT"] == "github-hosted" and env["GRANT"] == PILOT)
-    writer_release.check(PILOT, env["PLAN_SHA256"], "remove", "github", time.time())
+    release = writer_release.current(source)
+    if release is not writer_release:
+        require(getattr(release, "github", False) is True and str(release.job.run) == run)
+    release.check(PILOT, env["PLAN_SHA256"], "remove", "github", time.time())
     return run, source
+
+
+def runner_dispatch(source):
+    release = writer_release.current(source)
+    if release is writer_release:
+        return None
+    require(getattr(release, "github", False) is True)
+    return release.job
 
 
 def receive(env, opener):
@@ -232,7 +247,7 @@ def receive(env, opener):
 
     record = custody(opener, identity, run, source, metadata, operation="remove", recheck=recheck)
     recheck()
-    checked_bundle(record, run, source, env["PLAN_SHA256"])
+    checked_bundle(record, run, source, env["PLAN_SHA256"], dispatch=runner_dispatch(source))
     return record
 
 
@@ -240,15 +255,16 @@ def execute(record, *, env, workspace, saved, read_env, write_env, tofu,
             authorize, observe, retired, confirm_absent):
     """Only the protected runner may call this with independently authenticated services."""
     run, source = runner_identity(env)
-    removal = checked_bundle(record, run, source, env["PLAN_SHA256"])
+    dispatch = runner_dispatch(source)
+    removal = checked_bundle(record, run, source, env["PLAN_SHA256"], dispatch=dispatch)
 
     def allowed(approval):
-        current(removal["plan_sha256"], removal["expires"])
+        current(removal["plan_sha256"], removal["expires"], dispatch=dispatch)
         require(authorize(approval) is True)
-        current(removal["plan_sha256"], removal["expires"])
+        current(removal["plan_sha256"], removal["expires"], dispatch=dispatch)
         return True
 
-    current(removal["plan_sha256"], removal["expires"])
+    current(removal["plan_sha256"], removal["expires"], dispatch=dispatch)
     with tempfile.TemporaryDirectory() as directory:
         credentials = Path(directory)
         pg_environment(record["database"], credentials, "writer")

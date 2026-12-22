@@ -50,7 +50,8 @@ def run(env, directory, opener):
             and tofu.is_file() and not tofu.is_symlink() and os.access(tofu, os.X_OK))
     record = hosted.receive(env, opener)
     plan = env["PLAN_SHA256"]
-    removal = hosted.checked_bundle(record, run_id, source, plan)
+    bound = release.current(source)
+    removal = hosted.checked_bundle(record, run_id, source, plan, dispatch=hosted.runner_dispatch(source))
     created, observed = record["created"], record["observed"]
     require(record["database"]["host"] == env["RUNNER_CANARY_JOBS_HOST"])
     pointer = record["plan_pointer"]
@@ -75,7 +76,7 @@ def run(env, directory, opener):
     def authorize(proof):
         # The database independently consumes this exact Staff digest once.
         return (proof == approval and hosted.runner_identity(env) == (run_id, source)
-                and digest(observed) == release.REMOVAL_OBSERVATION_SHA256
+                and digest(observed) == bound.REMOVAL_OBSERVATION_SHA256
                 and digest(removal) == approval and digest(created) == observed["create_receipt"])
 
     def observe():
@@ -92,14 +93,16 @@ def run(env, directory, opener):
     return hosted.execute(record, env=env, workspace=workspace, saved=saved, tofu=tofu,
                           read_env=read, write_env=write, authorize=authorize, observe=observe,
                           retired=lambda proof: proof == retirement and observed["retired"] is True
-                          and digest(observed) == release.REMOVAL_OBSERVATION_SHA256,
+                          and digest(observed) == bound.REMOVAL_OBSERVATION_SHA256,
                           confirm_absent=lambda proof: proof == approval
                           and absent(opener, read, created, observed, recovery))
 
 
 if __name__ == "__main__":
     try:
-        result = run(os.environ, Path(sys.argv[1]), build_opener(ProxyHandler({}), NoRedirect()))
+        from github_release import bind
+        with bind(os.environ, "writer"):
+            result = run(os.environ, Path(sys.argv[1]), build_opener(ProxyHandler({}), NoRedirect()))
     except Exception:
         result = "reconcile"
     if result != "removed":
