@@ -6,12 +6,6 @@ import { getJson, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  minimumCredits,
-  parseCreditAmount,
-  quickCredits,
-  quoteCredits,
-} from '../../../worker/billing/credit-quote'
 import type { Identity } from './new-agent'
 
 type Snapshot = {
@@ -22,7 +16,14 @@ type Snapshot = {
   expiresAt: number
   revision: string
 }
+type PurchaseOptions = {
+  presetsCents: number[]
+  minimumCents: number
+  maximumCents: number
+  feeBps: number
+}
 type Funding = Snapshot & {
+  purchaseOptions?: PurchaseOptions
   prepaidE8: number
   heldE8: number
   settledNotPostedE8: number
@@ -32,6 +33,7 @@ type Rate = Snapshot & {
   unit: string
   sku: string
   region: string
+  monthlyHours: number
   hourlyE8: number
   minimumHoldE8: number
   supplierPriceVersion: string
@@ -82,24 +84,46 @@ function useSnapshot<T extends Snapshot>(account: string, kind: string) {
   }
 }
 
-function FundingPreview() {
+function validOptions(o?: PurchaseOptions): o is PurchaseOptions {
+  return (
+    !!o &&
+    Number.isSafeInteger(o.minimumCents) &&
+    o.minimumCents > 0 &&
+    Number.isSafeInteger(o.maximumCents) &&
+    o.maximumCents >= o.minimumCents &&
+    Number.isSafeInteger(o.feeBps) &&
+    o.feeBps >= 0 &&
+    o.feeBps <= 10000 &&
+    Number.isSafeInteger(o.maximumCents * 10000) &&
+    Array.isArray(o.presetsCents) &&
+    new Set(o.presetsCents).size === o.presetsCents.length &&
+    o.presetsCents.every(
+      (n) =>
+        Number.isSafeInteger(n) && n >= o.minimumCents && n <= o.maximumCents
+    )
+  )
+}
+
+function FundingOptions({ options }: { options: PurchaseOptions }) {
   const [custom, setCustom] = useState(false)
   const [value, setValue] = useState('')
-  const cents = parseCreditAmount(value)
-  let quote
-  if (cents !== null) {
-    try {
-      quote = quoteCredits(cents)
-    } catch {
-      quote = undefined
-    }
-  }
+  const [whole, fraction = ''] = value.split('.')
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+  const valid =
+    /^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$/.test(value) &&
+    Number.isSafeInteger(cents) &&
+    cents >= options.minimumCents &&
+    cents <= options.maximumCents
+  const fee = Math.round((cents * options.feeBps) / 10000)
+  const quote = valid
+    ? { credits: cents, fee, subtotal: cents + fee }
+    : undefined
   return (
     <div className='mt-5 grid gap-4 border-t pt-4 text-sm'>
       <fieldset>
         <legend className='mb-2 font-medium'>Credits to add</legend>
         <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
-          {quickCredits.map((n) => (
+          {options.presetsCents.map((n) => (
             <Button
               key={n}
               variant='outline'
@@ -110,7 +134,7 @@ function FundingPreview() {
                 setValue(String(n / 100))
               }}
             >
-              A${n / 100}
+              {aud(n).replace(/\.00$/, '')}
             </Button>
           ))}
           <Button
@@ -129,19 +153,22 @@ function FundingPreview() {
       {custom && (
         <div className='grid gap-2'>
           <Label htmlFor='credit-amount'>
-            Amount in AUD · minimum A${minimumCredits / 100}
+            Amount in AUD · minimum {aud(options.minimumCents)}
           </Label>
           <Input
             id='credit-amount'
             inputMode='decimal'
-            maxLength={9}
+            maxLength={
+              String(Math.floor(options.maximumCents / 100)).length + 3
+            }
             value={value}
             onChange={(e) => setValue(e.target.value)}
             aria-invalid={Boolean(value && !quote)}
           />
           {value && !quote && (
             <p role='alert'>
-              Enter a valid credit amount with up to two decimal places.
+              Enter {aud(options.minimumCents)} to {aud(options.maximumCents)}{' '}
+              with up to two decimal places.
             </p>
           )}
         </div>
@@ -150,7 +177,7 @@ function FundingPreview() {
         <dl className='grid gap-2 tabular-nums' aria-live='polite'>
           {[
             ['Credits', quote.credits],
-            ['Service fee (15%)', quote.fee],
+            [`Service fee (${options.feeBps / 100}%)`, quote.fee],
             ['Total before tax', quote.subtotal],
           ].map(([label, n]) => (
             <div
@@ -163,16 +190,11 @@ function FundingPreview() {
           ))}
         </dl>
       )}
-      <p className='text-xs text-muted-foreground'>
-        Preview only. Any applicable tax is calculated at checkout. Fees and tax
-        don’t add credits.
-      </p>
     </div>
   )
 }
 
 export function Credits({ account }: { account: string }) {
-  const [show, setShow] = useState(false)
   const { data: b, loading, denied } = useSnapshot<Funding>(account, 'funding')
   if (denied)
     return <p role='status'>Only the organisation owner can view credits.</p>
@@ -189,9 +211,6 @@ export function Credits({ account }: { account: string }) {
           <h2 className='flex items-center gap-2 text-sm text-muted-foreground'>
             <Wallet className='size-4' />
             <span>Available credits</span>
-            <span className='rounded-md border px-1.5 py-0.5 text-xs'>
-              Preview
-            </span>
           </h2>
           <p className='mt-1 text-2xl font-semibold tabular-nums'>
             {valid
@@ -203,18 +222,10 @@ export function Credits({ account }: { account: string }) {
                   : 'Unavailable'}
           </p>
         </div>
-        <Button aria-expanded={show} onClick={() => setShow(!show)}>
-          {show ? 'Close' : 'Fund account'}
-        </Button>
       </div>
-      {valid && (
-        <div className='mt-4 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground'>
-          <span>Prepaid {aud(b.prepaidE8 / 1e6)}</span>
-          <span>On hold {aud(b.heldE8 / 1e6)}</span>
-          <span>Unposted {aud(b.settledNotPostedE8 / 1e6)}</span>
-        </div>
+      {valid && validOptions(b.purchaseOptions) && (
+        <FundingOptions options={b.purchaseOptions} />
       )}
-      {show && <FundingPreview />}
     </div>
   )
 }
@@ -235,7 +246,9 @@ function Estimate({
     r.fxVersion &&
     Number.isSafeInteger(r.hourlyE8) &&
     r.hourlyE8 > 0 &&
-    Number.isSafeInteger(r.hourlyE8 * 730) &&
+    Number.isSafeInteger(r.monthlyHours) &&
+    r.monthlyHours > 0 &&
+    Number.isSafeInteger(r.hourlyE8 * r.monthlyHours) &&
     Number.isSafeInteger(r.minimumHoldE8) &&
     r.minimumHoldE8 >= 0
   return (
@@ -251,7 +264,7 @@ function Estimate({
         <span>Estimated monthly cost</span>
         <span className='text-lg font-medium'>
           {valid
-            ? aud((r.hourlyE8 * 730) / 1e6)
+            ? aud((r.hourlyE8 * r.monthlyHours) / 1e6)
             : loading
               ? 'Loading…'
               : 'Unavailable'}
@@ -259,7 +272,7 @@ function Estimate({
       </div>
       <p className='text-sm text-muted-foreground'>
         {valid
-          ? 'Based on 730 hours of compute. Actual usage may vary.'
+          ? `Based on ${r.monthlyHours} hours of compute. Actual usage may vary.`
           : 'A current compute rate is needed to estimate this agent’s monthly cost.'}
       </p>
     </div>
@@ -316,9 +329,6 @@ export function CloudAgent({
           </Link>
           <Button disabled>Create agent</Button>
         </div>
-        <p className='text-xs text-muted-foreground'>
-          Preview only. Payments and cloud creation are disabled.
-        </p>
       </div>
     </div>
   )

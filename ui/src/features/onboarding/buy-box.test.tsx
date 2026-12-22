@@ -86,6 +86,12 @@ describe('Create an agent', () => {
         return Response.json({
           ...base,
           state: 'verified',
+          purchaseOptions: {
+            presetsCents: [2000, 5000, 10000],
+            minimumCents: 500,
+            maximumCents: 100000,
+            feeBps: 1500,
+          },
           prepaidE8: 2000000000,
           heldE8: 200000000,
           settledNotPostedE8: 100000000,
@@ -96,6 +102,7 @@ describe('Create an agent', () => {
           ...base,
           state: 'quoted',
           unit: 'hour',
+          monthlyHours: 730,
           hourlyE8: 10000000,
           minimumHoldE8: 10000000,
           region: 'test',
@@ -114,7 +121,12 @@ describe('Create an agent', () => {
     await expect.element(s.getByText('A$73.00')).toBeVisible()
     await expect.element(s.getByText('A$17.00')).toBeVisible()
     expect(s.getByText('Choose a plan').elements()).toHaveLength(0)
-    await s.getByRole('button', { name: 'Fund account' }).click()
+    await expect.element(s.getByText('Credits to add')).toBeVisible()
+    expect(
+      s
+        .getByText(/Prepaid|On hold|Unposted|Preview only|Fund account/)
+        .elements()
+    ).toHaveLength(0)
     await s.getByRole('button', { name: 'A$20' }).click()
     await expect.element(s.getByText('A$23.00')).toBeVisible()
     await s.getByRole('button', { name: 'Custom' }).click()
