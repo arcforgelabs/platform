@@ -1275,6 +1275,8 @@ def key_slot(verb, slot, stdin=None):
 
     Only place-key's own "place-key: ..." lines go on: they name the file and
     the env name, never a value. Any other output is dropped."""
+    if slot.startswith("sandbox-") and verb != "place-key":
+        raise Refused("sandbox credentials support first placement only")
     target = list(KEY_SLOTS[slot])
     if verb == "remove-key":
         owner_key_is_off(SECRETS / target[0], target[1])

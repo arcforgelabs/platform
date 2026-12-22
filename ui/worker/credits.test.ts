@@ -229,6 +229,7 @@ beforeAll(async () => {
     '0002_order_account.sql',
     '0003_account_audit.sql',
     '0004_credit_topups.sql',
+    '0008_embedded_checkout.sql',
   ]) {
     const migration = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -236,7 +237,7 @@ beforeAll(async () => {
     )
     await db.batch(
       migration
-        .split(';')
+        .split(/;(?!\s*END;)/)
         .filter((sql) => sql.trim())
         .map((sql) => db.prepare(sql))
     )

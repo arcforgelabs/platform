@@ -337,6 +337,8 @@ class KeyInput(unittest.TestCase):
     def test_each_slot_gives_the_input_to_place_key_for_its_one_target(self):
         for verb in ("place-key", "replace-key"):
             for slot, target in m.KEY_SLOTS.items():
+                if verb == "replace-key" and slot.startswith("sandbox-"):
+                    continue  # refusal covered separately
                 seen, ran = [], []
 
                 def run(argv, **kwargs):
@@ -412,6 +414,12 @@ class KeyInput(unittest.TestCase):
             m.key_slot("place-key", "stripe-plan", io.BytesIO(self.KEY + b"\n"))
         self.assertIn("already holds TF_VAR_stripe_api_key", str(refused.exception))
         self.assertNotIn(self.KEY.decode(), str(refused.exception))
+
+    def test_test_slots_never_replace_existing_credentials(self):
+        for slot in m.KEY_SLOTS:
+            if slot.startswith("sandbox-"):
+                with self.subTest(slot=slot), self.assertRaisesRegex(m.Refused, "first placement"):
+                    m.key_slot("replace-key", slot, io.BytesIO())
 
     def test_the_real_place_key_takes_each_slot_and_no_slot_can_name_another_file(self):
         root = FILES.parents[3]

@@ -27880,10 +27880,10 @@ async function australiaRegistered(stripe) {
 }
 __name(australiaRegistered, "australiaRegistered");
 async function admit(env, db, live, product, accountId) {
-  const grant2 = accountId ? await db.prepare(
+  const grant3 = accountId ? await db.prepare(
     "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
   ).bind(accountId, product.sku).first() : null;
-  const known = grant2 ? coupons(env)[grant2.promotion] : void 0;
+  const known = grant3 ? coupons(env)[grant3.promotion] : void 0;
   const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
   if (live && product.price_state !== "locked" && !coupon)
     reject2(403, "This product is not on sale yet");
@@ -28136,7 +28136,91 @@ async function openAccount(db, orderId, accounts) {
   ]);
 }
 __name(openAccount, "openAccount");
+var TEST_OFFER = "personal-sandbox";
+function grant(env) {
+  if (!env.SANDBOX_ORDER) return;
+  let g;
+  try {
+    g = JSON.parse(env.SANDBOX_ORDER);
+    if (!g || typeof g !== "object") return;
+  } catch {
+    return;
+  }
+  if (!/^c[0-9a-hjkmnp-tv-z]{5}$/.test(g.account) || !/^[a-f0-9]{64}$/.test(g.buyer) || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+    g.order
+  ) || !/^price_[a-zA-Z0-9]+$/.test(g.price) || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(env.SANDBOX_CHECKOUT_KEY ?? "") || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(env.SANDBOX_WEBHOOK_SECRET ?? "") || env.SANDBOX_WEBHOOK_SECRET === env.STRIPE_WEBHOOK_SECRET || keyMode(env.STRIPE_SECRET_KEY) !== true)
+    return;
+  return g;
+}
+__name(grant, "grant");
+function isolated(env, g) {
+  return {
+    ...env,
+    STRIPE_SECRET_KEY: env.SANDBOX_CHECKOUT_KEY,
+    STRIPE_WEBHOOK_SECRET: env.SANDBOX_WEBHOOK_SECRET,
+    STRIPE_PUBLISHABLE_KEY: void 0,
+    CHECKOUT_CATALOGUE: JSON.stringify([
+      {
+        sku: "personal",
+        label: "Sandbox",
+        price_id: g.price,
+        price_aud_month: 865
+      }
+    ]),
+    CHECKOUT_COUPONS: void 0,
+    STRIPE_TAX: void 0,
+    GST_TAX_RATES: void 0,
+    PORTAL_CONFIGURATION: void 0
+  };
+}
+__name(isolated, "isolated");
+async function permittedTest(env, account2, email) {
+  const g = grant(env);
+  return g && account2 === g.account && email && await hash(email.trim().toLowerCase()) === g.buyer ? g : void 0;
+}
+__name(permittedTest, "permittedTest");
+async function orderEnv(env, account2, email, id3) {
+  if (grant(env)?.order !== id3) return env;
+  const g = await permittedTest(env, account2, email);
+  if (!g) return reject2(403, "Test purchase unavailable");
+  return isolated(env, g);
+}
+__name(orderEnv, "orderEnv");
+async function testInvoice(env, g, event2) {
+  if (event2.type !== "invoice.paid") return json2({ received: true });
+  const invoice = event2.data.object;
+  const details = invoice.parent?.subscription_details;
+  if (details?.metadata?.order_id !== g.order || invoice.billing_reason !== "subscription_create")
+    return json2({ received: true });
+  const sub = typeof details.subscription === "string" ? details.subscription : details.subscription?.id;
+  const { db, stripe } = configured2(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(g.order, g.account).first();
+  if (!sub || !order?.session_id || order.request_livemode !== 0 || order.sku !== "personal" || order.price_id !== g.price || !order.created_by || invoice.status !== "paid" || invoice.livemode !== false)
+    return reject2(400, "Invalid test invoice");
+  const session = await stripe.checkout.sessions.retrieve(order.session_id);
+  if (session.livemode !== false || session.metadata?.order_id !== g.order || session.subscription !== sub || session.status !== "complete" || session.payment_status !== "paid" || session.mode !== "subscription")
+    return reject2(400, "Invalid test session");
+  const subscription = await stripe.subscriptions.retrieve(sub);
+  if (subscription.livemode !== false || subscription.metadata.order_id !== g.order || subscription.latest_invoice !== invoice.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== g.price || subscription.items.data[0].quantity !== 1)
+    return reject2(400, "Invalid test subscription");
+  await db.batch([
+    db.prepare(
+      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id, g.order, sub, Date.now()),
+    db.prepare(
+      "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
+    ).bind(Date.now(), g.order)
+  ]);
+  return json2({ received: true });
+}
+__name(testInvoice, "testInvoice");
 async function webhook(request, env, accounts) {
+  const test = new URL(request.url).searchParams.get("sandbox") === "1";
+  const g = grant(env);
+  if (test) {
+    if (!g) return reject2(404, "Unavailable");
+    env = isolated(env, g);
+  }
   const { db, stripe, live } = configured2(env);
   if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
   const payload = await bounded(request, 262144);
@@ -28154,6 +28238,7 @@ async function webhook(request, env, accounts) {
   }
   if (event2.livemode !== live || "livemode" in event2.data.object && event2.data.object.livemode !== live)
     reject2(400, "Events from the other Stripe mode are not accepted");
+  if (test) return testInvoice(env, g, event2);
   let orderId;
   let subscriptionId;
   switch (event2.type) {
@@ -28187,7 +28272,11 @@ async function webhook(request, env, accounts) {
       return json2({ received: true });
   }
   if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
-  const order = await db.prepare("SELECT id, sku FROM checkout_orders WHERE id = ?").bind(orderId).first();
+  const order = await db.prepare(
+    "SELECT id, sku, request_livemode FROM checkout_orders WHERE id = ?"
+  ).bind(orderId).first();
+  if (order?.request_livemode != null && order.request_livemode !== Number(live))
+    return reject2(400, "Wrong order mode");
   if (!order) reject2(400, "Unknown order");
   const writes = [
     db.prepare(
@@ -28339,9 +28428,13 @@ async function buyerLimit(env, uid2) {
     reject2(429, "Too many requests. Try again later.");
 }
 __name(buyerLimit, "buyerLimit");
-async function createAccountOrder(env, input2) {
+async function createAccountOrder(env, input2, email = "") {
+  const test = input2.sku === TEST_OFFER;
+  const g = test ? await permittedTest(env, input2.accountId, email) : void 0;
+  if (test && !g) return reject2(403, "Test purchase unavailable");
+  if (g) env = isolated(env, g);
   const { db, stripe, live } = configured2(env);
-  publishableKey(env);
+  if (!test) publishableKey(env);
   await buyerLimit(env, input2.uid);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
     input2.requestId || ""
@@ -28356,18 +28449,20 @@ async function createAccountOrder(env, input2) {
   ).bind(input2.uid, input2.requestId).first(), "find");
   const existing = await find();
   if (existing) {
-    if (!matches2(existing))
+    if (g && existing.id !== g.order || !matches2(existing))
       reject2(409, "Purchase request already used for another selection");
     return { order_id: existing.id };
   }
-  const product = catalogue(env).find((p) => p.sku === input2.sku);
+  const product = catalogue(env).find(
+    (p) => p.sku === (test ? "personal" : input2.sku)
+  );
   if (!product) reject2(400, "Select an available product");
   const coupon = await admit(env, db, live, product, input2.accountId);
   await requireGst(env, stripe, live, coupon);
   const price = await stripe.prices.retrieve(product.price_id);
   if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
     reject2(503, "Subscription price unavailable");
-  const id3 = crypto.randomUUID();
+  const id3 = g?.order ?? crypto.randomUUID();
   const tax = checkoutTax(env, "exclusive");
   const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id3 + (input2.accountId ? "?account=" + input2.accountId : "");
   const params = {
@@ -28385,14 +28480,14 @@ async function createAccountOrder(env, input2) {
     cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
   };
   await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
   ).bind(
     id3,
     await hash(crypto.randomUUID()),
     product.sku,
     product.price_id,
     Date.now(),
-    env.CHECKOUT_ORIGIN,
+    test ? "sandbox-order" : env.CHECKOUT_ORIGIN,
     input2.accountId,
     input2.uid,
     input2.agentName,
@@ -28404,7 +28499,7 @@ async function createAccountOrder(env, input2) {
     Number(live)
   ).run();
   const saved = await find();
-  if (!matches2(saved))
+  if (!saved || g && saved.id !== g.order || !matches2(saved))
     reject2(409, "Purchase request already used for another selection");
   return { order_id: saved.id };
 }
@@ -29388,16 +29483,16 @@ function visibleHosts(read2) {
   );
   const current5 = read2.inventory.filter((row) => {
     if (row.version !== 1 || row.accountId !== read2.accountId) return false;
-    const grant2 = grants.get(row.computer.computerId);
-    return grant2 && sameHost2(grant2, row.computer);
+    const grant3 = grants.get(row.computer.computerId);
+    return grant3 && sameHost2(grant3, row.computer);
   });
   for (const row of uniqueBy(current5, (r) => r.computer.computerId).values()) {
     if (!row || !id2(row.inventoryRevision)) continue;
-    const grant2 = grants.get(row.computer.computerId);
-    if (!grant2 || !validHost(grant2) || !id2(grant2.grantRevision) || !Number.isSafeInteger(grant2.expiresAt) || read2.now >= grant2.expiresAt || !Array.isArray(grant2.capabilities) || !grant2.capabilities.includes("discover"))
+    const grant3 = grants.get(row.computer.computerId);
+    if (!grant3 || !validHost(grant3) || !id2(grant3.grantRevision) || !Number.isSafeInteger(grant3.expiresAt) || read2.now >= grant3.expiresAt || !Array.isArray(grant3.capabilities) || !grant3.capabilities.includes("discover"))
       continue;
-    hosts.set(grant2.computerId, {
-      grant: grant2,
+    hosts.set(grant3.computerId, {
+      grant: grant3,
       agents: resolvedAgents(row),
       nodes: Array.from(
         uniqueBy(row.pairedNodeIds ?? [], (n) => n).values()
@@ -29568,8 +29663,8 @@ function accessShadow(source) {
       ))
         hidden();
       const grants = await visible2(identity3, accountId);
-      const grant2 = grants.find((g) => g.computerId === computerId);
-      if (!grant2 || grant2.gatewayId !== gatewayId || grant2.generation !== generation || !grant2.capabilities.includes(capability) || expectedRevision !== void 0 && expectedRevision !== grant2.grantRevision)
+      const grant3 = grants.find((g) => g.computerId === computerId);
+      if (!grant3 || grant3.gatewayId !== gatewayId || grant3.generation !== generation || !grant3.capabilities.includes(capability) || expectedRevision !== void 0 && expectedRevision !== grant3.grantRevision)
         hidden();
       const rows2 = (await inventory(accountId, computerId)).filter(
         (row) => row.accountId === accountId && row.computer.computerId === computerId
@@ -29590,7 +29685,7 @@ function accessShadow(source) {
       const fresh = (await visible2(identity3, accountId)).find(
         (g) => g.computerId === computerId
       );
-      if (!fresh || !unchanged(fresh, grant2, capability)) hidden();
+      if (!fresh || !unchanged(fresh, grant3, capability)) hidden();
       return {
         access: fresh,
         target: { scope: "agent", ...agent2 },
@@ -29616,9 +29711,9 @@ function accessShadow(source) {
       const current5 = new Map(
         (await visible2(identity3, accountId)).map((a) => [a.computerId, a])
       );
-      for (const grant2 of grants) {
-        const fresh = current5.get(grant2.computerId);
-        if (!fresh || !unchanged(fresh, grant2, "discover")) hidden();
+      for (const grant3 of grants) {
+        const fresh = current5.get(grant3.computerId);
+        if (!fresh || !unchanged(fresh, grant3, "discover")) hidden();
       }
       return labels;
     }
@@ -30499,10 +30594,10 @@ function measured(n) {
 __name(measured, "measured");
 function systems(read2, samples, backups, permits2, search = "") {
   const result = [];
-  for (const { grant: grant2, agents, nodes } of visibleHosts(
+  for (const { grant: grant3, agents, nodes } of visibleHosts(
     reconciled(read2)
   ).values()) {
-    const { computerId, gatewayId, generation } = grant2;
+    const { computerId, gatewayId, generation } = grant3;
     if (!permits2({ computerId, gatewayId, generation, nodeId: null }, "discover"))
       continue;
     for (const nodeId of [null, ...nodes]) {
@@ -30510,7 +30605,7 @@ function systems(read2, samples, backups, permits2, search = "") {
       if (!permits2(target, "discover")) continue;
       const name = nodeId ?? computerId;
       if (!name.toLowerCase().includes(search.toLowerCase())) continue;
-      const can = /* @__PURE__ */ __name((action3) => grant2.capabilities.includes(action3) && permits2(target, action3), "can");
+      const can = /* @__PURE__ */ __name((action3) => grant3.capabilities.includes(action3) && permits2(target, action3), "can");
       const evidence = can("telemetry") ? samples.filter(
         (s) => s.accountId === read2.accountId && matches(s, target) && s.nodeId === nodeId
       ) : [];
@@ -30584,18 +30679,18 @@ function gatewayConsole({ enabled, access, load: load2 }) {
     const actorId = identity3.uid;
     const grants = await access.visible(identity3, accountId);
     const gathered = await Promise.all(
-      grants.map(async (grant2) => {
-        const { computerId, gatewayId, generation } = grant2;
+      grants.map(async (grant3) => {
+        const { computerId, gatewayId, generation } = grant3;
         const target = { accountId, actorId, computerId, gatewayId, generation };
-        if (grants.filter((g) => g.computerId === computerId).length !== 1 || !permits(grant2, target, "discover") || selector && (selector.computerId !== computerId || selector.gatewayId !== gatewayId))
+        if (grants.filter((g) => g.computerId === computerId).length !== 1 || !permits(grant3, target, "discover") || selector && (selector.computerId !== computerId || selector.gatewayId !== gatewayId))
           return null;
-        const evidence = await load2(grant2);
+        const evidence = await load2(grant3);
         if (!evidence) return null;
         const { inventory, runtime } = evidence;
         const same = /* @__PURE__ */ __name((h) => h.computerId === computerId && h.gatewayId === gatewayId && h.generation === generation, "same");
         if (inventory.accountId !== accountId || !same(inventory.computer) || runtime && (runtime.accountId !== accountId || !same(runtime)))
           return null;
-        return { grant: grant2, evidence };
+        return { grant: grant3, evidence };
       })
     );
     const refreshed = await access.visible(identity3, accountId);
@@ -30607,15 +30702,15 @@ function gatewayConsole({ enabled, access, load: load2 }) {
       const current5 = matches2[0];
       if (current5.grantRevision !== prior.grantRevision || current5.organisationRole !== prior.organisationRole || !permits(current5, prior, "discover") || !permits(prior, current5, "discover"))
         return [];
-      const grant2 = {
+      const grant3 = {
         ...current5,
         expiresAt: Math.min(current5.expiresAt, prior.expiresAt),
         capabilities: current5.capabilities.filter(
           (c) => prior.capabilities.includes(c)
         )
       };
-      const canOpen = !!evidence.origin && permits(grant2, prior, "agent.open");
-      return [{ grant: grant2, evidence, canOpen }];
+      const canOpen = !!evidence.origin && permits(grant3, prior, "agent.open");
+      return [{ grant: grant3, evidence, canOpen }];
     });
     const read3 = {
       enabled,
@@ -30635,10 +30730,10 @@ function gatewayConsole({ enabled, access, load: load2 }) {
     async list(identity3, accountId, search = "") {
       const { read: scope4, valid } = await read2(identity3, accountId);
       const machines = valid.flatMap(
-        ({ grant: grant2, evidence }) => systems(
+        ({ grant: grant3, evidence }) => systems(
           {
             ...scope4,
-            grants: [grant2],
+            grants: [grant3],
             inventory: [evidence.inventory],
             runtime: evidence.runtime ? [evidence.runtime] : []
           },
@@ -31314,15 +31409,15 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const raw = group?.attributes?.support_grant?.[0];
     if (!raw) return null;
     try {
-      const grant2 = JSON.parse(raw);
-      if (!grant2 || typeof grant2 !== "object" || Array.isArray(grant2) || Object.keys(grant2).sort().join(",") !== "at,granted_by,reason,until" || typeof grant2.at !== "string" || !Number.isFinite(Date.parse(grant2.at)) || typeof grant2.granted_by !== "string" || !USER_ID.test(grant2.granted_by) || typeof grant2.reason !== "string" || grant2.until !== null && (typeof grant2.until !== "string" || !Number.isFinite(Date.parse(grant2.until))))
+      const grant3 = JSON.parse(raw);
+      if (!grant3 || typeof grant3 !== "object" || Array.isArray(grant3) || Object.keys(grant3).sort().join(",") !== "at,granted_by,reason,until" || typeof grant3.at !== "string" || !Number.isFinite(Date.parse(grant3.at)) || typeof grant3.granted_by !== "string" || !USER_ID.test(grant3.granted_by) || typeof grant3.reason !== "string" || grant3.until !== null && (typeof grant3.until !== "string" || !Number.isFinite(Date.parse(grant3.until))))
         throw new Error("invalid support grant");
-      return grant2;
+      return grant3;
     } catch {
       throw new KeycloakError(502, "invalid support grant");
     }
   }
-  async setSupportGrant(accountId, boxId, grant2) {
+  async setSupportGrant(accountId, boxId, grant3) {
     if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const group = await this.group(org, `boxes/${boxId}`, true) ?? await this.ensureGroup(org, `boxes/${boxId}`);
@@ -31332,7 +31427,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
         description: group.description,
         attributes: {
           ...group.attributes,
-          support_grant: [JSON.stringify(grant2)]
+          support_grant: [JSON.stringify(grant3)]
         }
       }),
       "set support grant"
@@ -31744,30 +31839,30 @@ AND NOT EXISTS (
     AND parent.resource='gateway' AND parent.source='probe' AND parent.state='offline'
     AND (s.resource<>'gateway' OR s.source<>'probe')
 ) ORDER BY s.opened_ms DESC,s.occurrence`;
-async function active(db, grant2, now, includeDismissed) {
-  if (!(grant2.expiresAt > now) || !grant2.recipient) return [];
+async function active(db, grant3, now, includeDismissed) {
+  if (!(grant3.expiresAt > now) || !grant3.recipient) return [];
   const rows2 = await db.prepare(feed).bind(
-    grant2.recipient,
-    ...scope2(grant2.accountId, grant2),
+    grant3.recipient,
+    ...scope2(grant3.accountId, grant3),
     includeDismissed ? 1 : 0
   ).all();
   const visible2 = new Set(
-    grant2.agents.map((a) => JSON.stringify([a.agentId, a.upstreamAgentId]))
+    grant3.agents.map((a) => JSON.stringify([a.agentId, a.upstreamAgentId]))
   );
   return rows2.results.filter(
     (r) => r.resource === "gateway" || visible2.has(r.resource)
   );
 }
 __name(active, "active");
-async function inbox(db, grant2, now) {
-  return (await active(db, grant2, now, false)).map((r) => ({
+async function inbox(db, grant3, now) {
+  return (await active(db, grant3, now, false)).map((r) => ({
     occurrence: r.occurrence,
     title: titles[r.state],
     at: r.opened_ms,
     read: r.read_ms !== null,
-    computerId: grant2.computerId,
-    gatewayId: grant2.gatewayId,
-    generation: grant2.generation,
+    computerId: grant3.computerId,
+    gatewayId: grant3.gatewayId,
+    generation: grant3.generation,
     agentId: r.resource === "gateway" ? null : JSON.parse(r.resource)[0]
   }));
 }
@@ -31775,19 +31870,19 @@ __name(inbox, "inbox");
 var mark = `INSERT INTO signal_receipts(account_id,box_id,occurrence,recipient,read_ms,dismissed_ms)
 SELECT account_id,box_id,occurrence,?,?,? FROM signal_streams WHERE ${whereHost} AND occurrence=? AND resource=?
 ON CONFLICT(account_id,box_id,occurrence,recipient) DO UPDATE SET dismissed_ms=COALESCE(signal_receipts.dismissed_ms,excluded.dismissed_ms)`;
-async function receipt(db, grant2, occurrence, action3, now) {
-  if (!(grant2.expiresAt > now) || !grant2.recipient) return false;
+async function receipt(db, grant3, occurrence, action3, now) {
+  if (!(grant3.expiresAt > now) || !grant3.recipient) return false;
   const lookup = `SELECT resource FROM signal_streams WHERE ${whereHost} AND occurrence=?`;
-  const row = await db.prepare(lookup).bind(...scope2(grant2.accountId, grant2), occurrence).first();
-  if (!row || row.resource !== "gateway" && !grant2.agents.some(
+  const row = await db.prepare(lookup).bind(...scope2(grant3.accountId, grant3), occurrence).first();
+  if (!row || row.resource !== "gateway" && !grant3.agents.some(
     (a) => JSON.stringify([a.agentId, a.upstreamAgentId]) === row.resource
   ))
     return false;
   return (await db.prepare(mark).bind(
-    grant2.recipient,
+    grant3.recipient,
     now,
     action3 === "dismiss" ? now : null,
-    ...scope2(grant2.accountId, grant2),
+    ...scope2(grant3.accountId, grant3),
     occurrence,
     row.resource
   ).run()).meta.changes === 1;
@@ -31817,13 +31912,13 @@ async function handleInbox(request, ctx) {
     if (!user || user.accountId !== account2) return hidden4();
     const now = Date.now();
     const items = [];
-    for (const grant2 of user.grants) {
-      if (grant2.accountId !== account2 || grant2.recipient !== user.recipient || grant2.expiresAt <= now)
+    for (const grant3 of user.grants) {
+      if (grant3.accountId !== account2 || grant3.recipient !== user.recipient || grant3.expiresAt <= now)
         continue;
       if (action3 === "read" || action3 === "dismiss") {
-        if (await receipt(ctx.db, grant2, occurrence, action3, Date.now()))
+        if (await receipt(ctx.db, grant3, occurrence, action3, Date.now()))
           return reply2({ ok: true });
-      } else items.push(...await inbox(ctx.db, grant2, now));
+      } else items.push(...await inbox(ctx.db, grant3, now));
     }
     if (write2) return hidden4();
     if (user.grants.some((g) => g.expiresAt <= Date.now()))
@@ -31928,8 +32023,8 @@ async function consoleRoute(request, ctx, pilot) {
           (g) => g.accountId !== accountId || g.actorId !== actorId || g.grantRevision !== grantRevision || !Number.isSafeInteger(g.expiresAt)
         ))
           return [];
-        for (const grant2 of grants)
-          expiresAt = Math.min(expiresAt, grant2.expiresAt);
+        for (const grant3 of grants)
+          expiresAt = Math.min(expiresAt, grant3.expiresAt);
         if (expiresAt <= Date.now() || body8 && body8.grantRevision !== grantRevision)
           return [];
         return grants;
@@ -33897,12 +33992,32 @@ function accountName2(raw) {
   return NAME3.test(name) ? name : null;
 }
 __name(accountName2, "accountName");
-function ordersFrom(env) {
+function ordersFrom(env, email = "") {
   return {
-    products: /* @__PURE__ */ __name((accountId) => accountProducts(env, accountId), "products"),
-    resume: /* @__PURE__ */ __name((uid2, orderId, accountId) => resumeAccountOrder(env, uid2, orderId, accountId), "resume"),
-    create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2), "create"),
-    status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status"),
+    products: /* @__PURE__ */ __name(async (accountId) => {
+      const offers = await accountProducts(env, accountId);
+      if (await permittedTest(env, accountId ?? null, email))
+        offers.push({
+          sku: TEST_OFFER,
+          label: "Personal sandbox test",
+          summary: "Real VPS with hosting costs. Stripe payment is simulated.",
+          price_aud_month: 865,
+          on_sale: true
+        });
+      return offers;
+    }, "products"),
+    resume: /* @__PURE__ */ __name(async (uid2, orderId, accountId) => resumeAccountOrder(
+      await orderEnv(env, accountId ?? null, email, orderId),
+      uid2,
+      orderId,
+      accountId
+    ), "resume"),
+    create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2, email), "create"),
+    status: /* @__PURE__ */ __name(async (accountId, orderId) => accountOrderStatus(
+      await orderEnv(env, accountId, email, orderId),
+      accountId,
+      orderId
+    ), "status"),
     firstStatus: /* @__PURE__ */ __name((uid2, orderId) => firstBoxStatus(env, uid2, orderId), "firstStatus")
   };
 }
@@ -34134,7 +34249,10 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   return json(made, 201);
 }
 __name(orderRoute, "orderRoute");
-var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
+var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}, c.identity.email))(
+  request,
+  ctx
+), "handleAccounts");
 
 // worker/routes/account-name.ts
 var PATH2 = /^\/api\/(staff\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/;
@@ -34793,7 +34911,7 @@ async function handleSignIn(request, env, deps = {}, access) {
     const authTime = claims.authTime ?? 0;
     if (claims.uid !== flow.archive.uid || authTime > now / 1e3 + 30)
       return failed([clearFlow]);
-    const grant2 = {
+    const grant3 = {
       ...flow.archive,
       exp: (authTime + ARCHIVE_FRESH_SECONDS) * 1e3
     };
@@ -34806,7 +34924,7 @@ async function handleSignIn(request, env, deps = {}, access) {
       "set-cookie",
       setCookie(
         ARCHIVE_COOKIE,
-        await seal2(await keyOf(env, "archive"), grant2),
+        await seal2(await keyOf(env, "archive"), grant3),
         ARCHIVE_FRESH_SECONDS
       )
     );
@@ -35506,7 +35624,7 @@ __name(singlePrice, "singlePrice");
 async function reconcile(db, pilot, reader, subscriptions) {
   const { accountId, customer, live } = pilot;
   const { results } = await db.prepare(
-    "SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? ORDER BY id LIMIT 21"
+    "SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? AND NOT (origin = 'sandbox-order' AND COALESCE(request_livemode, 1) = 0) ORDER BY id LIMIT 21"
   ).bind(accountId).all();
   const hold = /* @__PURE__ */ __name((reason2) => ({ state: "review", reason: reason2 }), "hold");
   if (!results.length) return hold("no_orders");
@@ -35770,7 +35888,7 @@ function billingRoute(portal) {
       return json({ error: "Only a box is accepted" }, 400);
     const db = await ctx.data.forAccount(accountId);
     const orders = (await db.prepare(
-      "SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL ORDER BY paid_at"
+      "SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL AND COALESCE(request_livemode, 1) <> 0 ORDER BY paid_at"
     ).bind(accountId).all()).results;
     if (!orders.length) return json({ error: "No paid box yet" }, 404);
     const order = wanted !== void 0 ? orders.find((o) => o.id === wanted) : orders.length === 1 ? orders[0] : void 0;
@@ -37692,18 +37810,18 @@ function diagnostics(db, auth, clock = Date.now) {
       }
       return id3;
     },
-    async end(scope4, grant2) {
+    async end(scope4, grant3) {
       requireScope(scope4);
       await auth.customer(scope4).then(checked);
       const tombstone = crypto.randomUUID();
       await changed(
         db.prepare(
           "UPDATE rpc_grants SET id=?, ended_ms=? WHERE account_id=? AND box_id=? AND action=? AND id=? AND ended_ms IS NULL"
-        ).bind(tombstone, clock(), scope4.account, box3, action2, checked(grant2))
+        ).bind(tombstone, clock(), scope4.account, box3, action2, checked(grant3))
       );
       return tombstone;
     },
-    async issue(scope4, grant2, until) {
+    async issue(scope4, grant3, until) {
       requireScope(scope4);
       const staff = checked(await auth.support(scope4));
       const now = clock();
@@ -37722,7 +37840,7 @@ function diagnostics(db, auth, clock = Date.now) {
           scope4.account,
           box3,
           action2,
-          checked(grant2),
+          checked(grant3),
           now,
           until
         )
@@ -37732,7 +37850,7 @@ function diagnostics(db, auth, clock = Date.now) {
         account: scope4.account,
         box: box3,
         action: action2,
-        grant_id: grant2,
+        grant_id: grant3,
         staff_subject: staff,
         issued_ms: now,
         expires_ms: expires
@@ -37769,7 +37887,7 @@ async function current3(db, directory2, job, clock = Date.now) {
   if (owner2 !== job.account || await directory2.supportMember(checked(job.staff_subject)) !== true)
     throw new Error("access ended");
   const now = clock();
-  const grant2 = await db.prepare(
+  const grant3 = await db.prepare(
     "SELECT g.account_id, g.box_id, g.id, g.action, g.starts_ms, g.ends_ms, j.staff_subject FROM rpc_grants g JOIN rpc_jobs j ON j.grant_id=g.id AND j.account_id=g.account_id AND j.box_id=g.box_id AND j.action=g.action WHERE j.id=? AND j.account_id=? AND j.box_id=? AND j.action=? AND j.grant_id=? AND j.staff_subject=? AND j.issued_ms=? AND j.expires_ms=? AND j.claimed_ms IS NOT NULL AND j.expires_ms>? AND g.ended_ms IS NULL AND g.starts_ms<=? AND g.ends_ms>?"
   ).bind(
     checked(job.id),
@@ -37784,18 +37902,18 @@ async function current3(db, directory2, job, clock = Date.now) {
     now,
     now
   ).first();
-  if (!grant2 || job.action !== action2) throw new Error("access ended");
+  if (!grant3 || job.action !== action2) throw new Error("access ended");
   return {
     owner_account: owner2,
     box: box3,
-    grant_account: grant2.account_id,
-    grant_box: grant2.box_id,
-    grant_id: grant2.id,
-    action: grant2.action,
-    starts_ms: grant2.starts_ms,
-    ends_ms: grant2.ends_ms,
+    grant_account: grant3.account_id,
+    grant_box: grant3.box_id,
+    grant_id: grant3.id,
+    action: grant3.action,
+    starts_ms: grant3.starts_ms,
+    ends_ms: grant3.ends_ms,
     customer_authorized: true,
-    verified_staff_subject: grant2.staff_subject,
+    verified_staff_subject: grant3.staff_subject,
     current_support_member: true
   };
 }
@@ -38532,12 +38650,12 @@ function exact(value, keys) {
   return !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).sort().join("|") === keys.sort().join("|") && keys.every((k) => Object.hasOwn(value, k));
 }
 __name(exact, "exact");
-async function grant(db) {
+async function grant2(db) {
   return db.prepare(
     "SELECT id,ends_ms,ended_ms FROM rpc_grants WHERE account_id=? AND box_id=? AND action=?"
   ).bind(box4, box4, "support.channels.status").first();
 }
-__name(grant, "grant");
+__name(grant2, "grant");
 var handleReef = /* @__PURE__ */ __name(async (request, ctx) => {
   if (ctx.url.pathname !== "/api/claws/cw42km/diagnostics") return null;
   return reefRequest(request, ctx);
@@ -38555,7 +38673,7 @@ async function reefRequest(request, ctx, staffDb) {
   } else
     await authorizeBox(ctx.dir, ctx.identity, box4, box4, "boxes.support.manage");
   const db = staffDb ? staffDb() : await ctx.data.forAccount(scope3.account);
-  const row = await grant(db);
+  const row = await grant2(db);
   const until = row && row.ended_ms === null && row.ends_ms > Date.now() ? row.ends_ms : null;
   if (request.method === "GET") {
     const job = staff && until && row ? await db.prepare(
@@ -38868,7 +38986,7 @@ async function current4(db, box5, account2) {
   const order = await db.prepare(
     `SELECT o.id, o.sku FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
         WHERE r.box_id = ?1 AND r.state = 'built' AND o.account_id = ?2
-          AND o.paid_at IS NOT NULL`
+          AND o.paid_at IS NOT NULL AND COALESCE(o.request_livemode, 1) <> 0`
   ).bind(box5, account2).first();
   if (!order) return null;
   const grown = await db.prepare(
@@ -39338,7 +39456,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
   );
   const db = await ctx.data.forAccount(record3.account);
   if (request.method === "GET") {
-    const grant3 = await ctx.dir.supportGrant(record3.account, record3.name);
+    const grant4 = await ctx.dir.supportGrant(record3.account, record3.name);
     const events = await db.prepare(
       "SELECT actor_uid, action, at FROM account_audit WHERE account_id = ? AND target = ? AND action IN ('support.grant', 'support.end') ORDER BY at DESC, id DESC LIMIT 10"
     ).bind(record3.account, record3.name).all();
@@ -39346,7 +39464,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
       "SELECT id, state, requested_at, updated_at FROM backup_requests WHERE account_id = ? AND box_id = ? AND kind = 'support' ORDER BY requested_at DESC, id DESC LIMIT 1"
     ).bind(record3.account, record3.name).first();
     return json({
-      grant: grant3,
+      grant: grant4,
       job,
       events: events.results,
       host_status: "unverified"
@@ -39374,13 +39492,13 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     until = new Date(v.until).toISOString();
     reason2 = v.reason.trim();
   }
-  const grant2 = {
+  const grant3 = {
     until,
     reason: reason2,
     granted_by: ctx.identity.uid,
     at: new Date(now).toISOString()
   };
-  await ctx.dir.setSupportGrant(record3.account, record3.name, grant2);
+  await ctx.dir.setSupportGrant(record3.account, record3.name, grant3);
   const id3 = crypto.randomUUID();
   await db.batch([
     db.prepare(
@@ -39397,7 +39515,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     )
   ]);
   return json(
-    { grant: grant2, request: id3, state: "queued", host_status: "unverified" },
+    { grant: grant3, request: id3, state: "queued", host_status: "unverified" },
     202
   );
 }, "handleSupport");
@@ -39548,7 +39666,7 @@ function decodeGrant(value, scope4, now = Date.now()) {
   if (!stored.includes(level3))
     throw new GrantError("invalid stored grant");
   const lvl = level3;
-  const grant2 = {
+  const grant3 = {
     lane: LEVELS3[lvl].lane,
     level: lvl,
     scope: scope4,
@@ -39560,7 +39678,7 @@ function decodeGrant(value, scope4, now = Date.now()) {
     reason: reason2,
     approval: { kind: "customer", uid: uid2 }
   };
-  return checkGrant(grant2, now);
+  return checkGrant(grant3, now);
 }
 __name(decodeGrant, "decodeGrant");
 
@@ -40422,7 +40540,7 @@ __name(handleRunner, "handleRunner");
 async function openOrders(db) {
   const rows2 = await db.prepare(
     `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
-              o.sku, o.agent_name, o.paid_at,
+              o.sku, o.agent_name, o.paid_at, o.request_livemode,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
@@ -40441,6 +40559,7 @@ async function openOrders(db) {
     sku: r.sku,
     agent_name: r.agent_name,
     paid_at: r.paid_at,
+    ...r.request_livemode === 0 ? { sandbox: true } : {},
     subscription_id: r.subscription_id ?? null,
     runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
     progress: r.progress ?? null
@@ -40518,7 +40637,7 @@ __name(reportArchive, "reportArchive");
 async function openRemovals(db) {
   const rows2 = await db.prepare(
     `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
-              d.requested_by, d.requested_at, o.sku,
+              d.requested_by, d.requested_at, o.sku, o.request_livemode,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id
@@ -40532,6 +40651,7 @@ async function openRemovals(db) {
     box_id: r.box_id,
     order_id: r.order_id,
     sku: r.sku,
+    ...r.request_livemode === 0 ? { sandbox: true } : {},
     subscription_id: r.subscription_id ?? null,
     requested_by: r.requested_by,
     requested_at: r.requested_at,

@@ -76,13 +76,21 @@ async function order(
   id: string,
   session: string,
   account = ACCOUNT,
-  paid = true
+  paid = true,
+  sandbox = false
 ) {
   await db
     .prepare(
-      "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, agent_name, session_id, paid_at) VALUES (?, 'h', 'team-server', 'price_x', 1, 'x', ?, 'Helper', ?, ?)"
+      "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, agent_name, session_id, paid_at, request_livemode) VALUES (?, 'h', 'team-server', 'price_x', 1, ?, ?, 'Helper', ?, ?, ?)"
     )
-    .bind(id, account, session, paid ? Date.now() : null)
+    .bind(
+      id,
+      sandbox ? 'sandbox-order' : 'x',
+      account,
+      session,
+      paid ? Date.now() : null,
+      sandbox ? 0 : null
+    )
     .run()
 }
 
@@ -127,12 +135,7 @@ async function call(
 describe('billing portal', () => {
   it('opens the portal for the Owner of a one-box account, with an audit row', async () => {
     await order('o-a', 'cs_a')
-    await order('o-test', 'cs_test')
-    await db
-      .prepare(
-        "UPDATE checkout_orders SET origin = 'sandbox-order', request_livemode = 0 WHERE id = 'o-test'"
-      )
-      .run()
+    await order('o-test', 'cs_test', ACCOUNT, true, true)
     const res = await call('owner')
     expect(res).toEqual({ status: 200, body: { url: portalUrl } })
     expect(opened).toEqual(['cus_a https://console.example/billing'])
