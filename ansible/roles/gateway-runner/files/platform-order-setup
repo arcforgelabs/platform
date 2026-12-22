@@ -1390,7 +1390,8 @@ def cloudflare_usage():
 def openai_page(key, kind, start, end):
     # Fixed network surface. No SDK retries, proxy, redirects or provider error text.
     path = {"costs": "costs", "usage": "usage/completions"}[kind]
-    query = (f"start_time={start}&end_time={end}&bucket_width=1d&limit=7"
+    # Leave one bucket of page headroom. The requested interval stays seven days.
+    query = (f"start_time={start}&end_time={end}&bucket_width=1d&limit=8"
              "&group_by=project_id&group_by=api_key_id")
     conn = http.client.HTTPSConnection("api.openai.com", timeout=15)
     try:
@@ -1416,41 +1417,55 @@ def openai_page(key, kind, start, end):
 
 def openai_totals(page, kind, start):
     """Report observed values only. Never use account totals for customer charges."""
-    def check(ok):
+    def check(ok, reason):
         if not ok:
-            raise Refused(f"incomplete OpenAI {kind} report")
+            raise Refused(f"incomplete OpenAI {kind} report ({reason})")
 
-    check(page["object"] == "page" and page["has_more"] is False and page.get("next_page") is None)
-    check(isinstance(page["data"], list) and len(page["data"]) == 7)
+    check(isinstance(page, dict) and page.get("object") == "page", "page type")
+    check(page.get("has_more") is False and page.get("next_page") is None, "pagination")
+    check(isinstance(page.get("data"), list) and len(page["data"]) == 7, "day count")
     days, groups = set(), set()
     total = keyed = 0
+    scale = 18
     for bucket in page["data"]:
-        t, end = bucket["start_time"], bucket["end_time"]
-        check(bucket["object"] == "bucket" and type(t) is int and type(end) is int
-              and t in range(start, start + 7*86400, 86400) and end == t + 86400 and t not in days)
+        check(isinstance(bucket, dict) and bucket.get("object") == "bucket", "bucket type")
+        t, end = bucket.get("start_time"), bucket.get("end_time")
+        check(type(t) is int and type(end) is int and t in range(start, start + 7*86400, 86400)
+              and end == t + 86400 and t not in days, "day boundaries")
         days.add(t)
-        check(isinstance(bucket["results"], list))
+        check(isinstance(bucket.get("results"), list), "results")
         for row in bucket["results"]:
-            project, key = row["project_id"], row["api_key_id"]
-            check(all(v is None or (type(v) is str and 0 < len(v) <= 256) for v in (project, key)))
+            check(isinstance(row, dict), "row type")
+            # Both dimensions are optional. Missing values never count as keyed.
+            project, key = row.get("project_id"), row.get("api_key_id")
+            check(all(v is None or (type(v) is str and 0 < len(v) <= 256) for v in (project, key)), "dimensions")
             group = (t, project, key)
-            check(group not in groups)
+            check(group not in groups, "duplicate group")
             groups.add(group)
             keyed += int(bool(project and key))
             if kind == "costs":
-                check(row["object"] == "organization.costs.result" and row["amount"]["currency"] == "usd")
-                value = row["amount"]["value"]
-                check(type(value) in (Decimal, int))
+                check(row.get("object") == "organization.costs.result", "cost type")
+                amount = row.get("amount")
+                check(isinstance(amount, dict) and amount.get("currency") == "usd", "currency")
+                value = amount.get("value")
+                check(type(value) in (Decimal, int), "amount type")
                 value = Decimal(value)
-                check(value.is_finite() and -18 <= value.as_tuple().exponent <= 18 and abs(value) < 10**12)
+                check(value.is_finite() and -64 <= value.as_tuple().exponent <= 18
+                      and value.copy_abs() < 10**12, "amount range")
+                # Preserve all reported digits, including signed adjustments.
+                digits = -value.as_tuple().exponent
+                if digits > scale:
+                    total *= 10**(digits - scale)
+                    scale = digits
                 num, den = value.as_integer_ratio()
-                total += num * 10**18 // den
+                total += num * 10**scale // den
             else:
-                count = row["num_model_requests"]
-                check(row["object"] == "organization.usage.completions.result"
-                      and type(count) is int and 0 <= count < 2**53)
+                count = row.get("num_model_requests")
+                check(row.get("object") == "organization.usage.completions.result", "usage type")
+                check(type(count) is int and 0 <= count < 2**53, "request count")
                 total += count
-    observed = total if kind == "usage" else f"{'-' if total < 0 else ''}{abs(total)//10**18}.{abs(total)%10**18:018d}"
+    whole, fraction = divmod(abs(total), 10**scale)
+    observed = total if kind == "usage" else f"{'-' if total < 0 else ''}{whole}.{fraction:0{scale}d}"
     return {"days": len(days), "groups": len(groups), "keyed_groups": keyed,
             "usd" if kind == "costs" else "requests": observed if groups else None}
 
