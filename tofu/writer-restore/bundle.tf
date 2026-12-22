@@ -25,7 +25,7 @@ locals {
   recovery_bundle = jsonencode({
     for name in local.recovery_files : name => file("${path.module}/../../scripts/runner-canary/${name}")
   })
-  recovery_boot = templatefile("${path.module}/cloud-init.yaml.tftpl", {
+  recovery_inputs = {
     authkey               = tailscale_tailnet_key.join.key
     tailscale_apt_key_fpr = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public fingerprint)
     tailscale_version     = "1.104.4"
@@ -33,5 +33,5 @@ locals {
     bundle_sha256         = sha256(local.recovery_bundle)
     installer             = file("${path.module}/install-recovery.py")
     unit                  = file("${path.module}/recovery.service.in")
-  })
+  }
 }

@@ -29,7 +29,7 @@ resource "linode_instance" "restore" {
   authorized_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINn2tauGC4/Uxg7nPcSPV0wyREbEmwzV67xhJlGwxYUZ discarded"]
 
   metadata {
-    user_data = base64gzip(local.recovery_boot)
+    user_data = base64gzip(templatefile("${path.module}/cloud-init.yaml.tftpl", local.recovery_inputs))
   }
 
   lifecycle {

@@ -22,7 +22,9 @@ spec.loader.exec_module(boot)
 def render(tmp):
     config = (HERE / "bundle.tf").read_text().replace("tailscale_tailnet_key.join.key", '"offline-fixture"')
     (tmp / "bundle.tf").write_text(config.replace("${path.module}", str(HERE)))
-    result = subprocess.run(["tofu", "console"], cwd=tmp, input="base64gzip(local.recovery_boot)\n",
+    expression, = [line.split("=", 1)[1].strip() for line in (HERE / "main.tf").read_text().splitlines()
+                   if line.strip().startswith("user_data =")]
+    result = subprocess.run(["tofu", "console"], cwd=tmp, input=expression.replace("${path.module}", str(HERE)) + "\n",
                             capture_output=True, text=True, check=True)
     return base64.b64decode(json.loads(result.stdout))
 
