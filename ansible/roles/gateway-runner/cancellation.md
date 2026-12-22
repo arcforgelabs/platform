@@ -4,7 +4,9 @@
 
 Only an explicit Owner box confirmation through the fresh sign-in route can request a paid box removal. Removing an agent, including the last agent, conveys no VPS deletion authority. The legacy queue has no agent membership snapshot or immutable provider generation. Never project shared compute or a PAYG request into its ten-field subscription row.
 
-The order runner checks orders first. Its timer fires 60 seconds after inactivity with up to 30 seconds of jitter and a five-minute boot delay. A worker takes at most one completed removal per pass. Backup, Stripe, the customer-file PR and subsequent infrastructure work can extend that delay indefinitely. The queue message is a hint. The billing watch reports overdue boxes separately and cannot authorize customer deletion.
+After both halt checks, the order runner prioritizes eligible removals before builds. The timer schedules a check 45 seconds after inactivity with up to 10 seconds of jitter, one-second accuracy and a five-minute boot delay. While the customer PR is pending, the runner polls every ten seconds for up to one minute per pass. A worker takes at most one completed removal per pass. Backup, Stripe, the customer-file PR and subsequent infrastructure work can extend that delay indefinitely. The queue message is a hint. The billing watch reports overdue boxes separately and cannot authorize customer deletion.
+
+Before backup, the worker pins the single applied host ID in the runner's private state directory. Keep both `removal-<box>.target` and `removal-<box>.dispatch` there across restarts. The dispatch file is reserved before the single destructive apply. A new worker must reconcile any uncertain dispatch. Neither file is authority to delete, and these local records cannot fence a separate host. Preserve the single-writer hold on transfer.
 
 A halted removal needs reconciliation. Preserve the original ID and the last completed stage. Verify the journal, current customer file, subscription, state and original provider identity before resumption. An empty plan proves only what the state currently manages. The legacy stage 8 record does not independently prove provider absence.
 
