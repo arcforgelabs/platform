@@ -19,7 +19,6 @@ from github_plan import AUTH_MOUNT, RUN_ID
 from install_service import QUALIFIED_VERSION, record, require
 from supervised_install import ACL, DISCOVERY, GITHUB, canonical, digest, expected_staff, verify
 from writer_permissions import preview, verify_installed
-import writer_release
 
 STAFF = "auth/oidc-runner-canary"
 CLIENT = "openbao-runner-canary"
@@ -212,9 +211,11 @@ def approved_job(dispatch, get, window, approved):
     proposal = preview(dispatch, get)
     require(digest([proposal, window]) == approved)
     args = (proposal["grant"], proposal["plan_sha256"], "create", "github")
-    receipt = writer_release.check(*args, int(time.time()))
+    from writer_release import current
+    release = current(dispatch.source, dispatch=dispatch)
+    receipt = release.check(*args, int(time.time()))
     require(any(r[:4] == args and r[4:6] == (window["deploy"], receipt)
-                and r[6] <= window["start"] < window["end"] <= r[7] for r in writer_release.RELEASES))
+                and r[6] <= window["start"] < window["end"] <= r[7] for r in release.RELEASES))
     return proposal
 
 

@@ -57,6 +57,10 @@ class BoundService:
     def __getattr__(self, name):
         return getattr(self.local, name)
 
+    def reviewed_release(self, scope):
+        require(scope == self.scope)
+        return self.local.reviewed_release(scope)
+
     def exclusive(self, pin, scope):
         require(pin == self.pin and scope == self.scope)
         return Client().exclusive(pin, scope)
@@ -74,5 +78,5 @@ def serve_one(sock, context, fingerprint, service, installed, source, operation,
             confirm(conn, fingerprint, scope)
             # Local approval and release checks still precede acquisition. A lost
             # reply cannot authorize replay. Only the local journal records outcome.
-            return engine.dispatch(BoundService(service, pin, scope), installed, source,
-                                   operation, plan, inputs, approval)
+            return engine.dispatch_reviewed(BoundService(service, pin, scope), installed, source,
+                                            operation, plan, inputs, approval)

@@ -100,9 +100,15 @@ these checks. Replacing the disabled units requires a new reviewed change.
 
 The dispatch account checks that dispatch_transport.serve_one and the
 pilot engine load from the sealed bundle before enrollment. Their imports
-include the creation and removal adapters. No job credentials, provider
-tools, client pins or listener are supplied. The boot checks must never
-invoke either adapter. Leave the dispatch unit masked pending separate
+include the creation and removal adapters and release_snapshot.py. Only
+the reviewed dispatch path is reachable from this transport. Local owner
+code must supply an authenticated Review for the exact order digest. The
+TLS peer sends only that digest. It cannot select the review, the code or
+the deployment data. No per-run release is packaged. Missing delegation,
+owner review or qualification stops dispatch before a lease.
+
+No job credentials, provider tools, client pins or listener are supplied.
+The boot checks must never invoke either adapter. Leave the dispatch unit masked pending separate
 review of transport, network isolation and service wiring.
 
 The disabled dispatch account also imports the private HTTPS handler

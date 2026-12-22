@@ -1,4 +1,4 @@
-"""First boot only. Install sealed-off recovery code before joining the tailnet."""
+"""Private first boot."""
 import base64
 from datetime import datetime, timezone
 import hashlib
@@ -25,7 +25,8 @@ def unpack(raw, expected, root):
     data_files = {"openbao/" + f for f in ("oidc-role.json", "approver.hcl", "requester.hcl.tmpl")}
     files = json.loads(raw)
     if not isinstance(files, dict) or not {"restore_service.py", "restore_collector.py", "dispatch_fence.py",
-        "cloud_https.py", "cloud_peer.py", "dispatch_transport.py", "pilot_engine.py", *data_files} <= files.keys():
+        "cloud_https.py", "cloud_peer.py", "dispatch_transport.py", "pilot_engine.py",
+        "release_snapshot.py", *data_files} <= files.keys():
         raise ValueError("Incomplete recovery bundle")
     root.mkdir(mode=0o755)
     (root / "openbao").mkdir(mode=0o755)
@@ -62,10 +63,10 @@ def check(account):
     from fence_socket import Client, serve
     if account == "writer-dispatch":
         from dispatch_transport import serve_one
-        import cloud_https, cloud_peer
+        import cloud_https, cloud_peer, release_snapshot
         from jwt.algorithms import get_default_algorithms
         get_default_algorithms()["RS256"]
-        return Client, serve_one, cloud_https.Stream, cloud_peer.google
+        return Client, serve_one, release_snapshot.owner, cloud_https.Stream, cloud_peer.google
     if account == "writer-supervisor":
         from dispatch_fence import Authority
         return Authority.release, serve
