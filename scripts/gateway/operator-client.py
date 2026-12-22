@@ -144,10 +144,6 @@ KEY_SLOTS = {
     "stripe-plan": r"rk_live_[A-Za-z0-9]{20,200}",
     "stripe-apply": r"rk_live_[A-Za-z0-9]{20,200}",
     "console-checkout": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
-    "sandbox-cancel": r"rk_test_[A-Za-z0-9]{20,200}",
-    "sandbox-checkout": r"rk_test_[A-Za-z0-9]{20,200}",
-    "sandbox-read": r"rk_test_[A-Za-z0-9]{20,200}",
-    "sandbox-webhook": r"whsec_[A-Za-z0-9]{20,200}",
     "runner-stripe": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
     "vultr-owner": r"[A-Za-z0-9._-]{8,200}",
     # place-key HEADER_VALUE: printable, no space.

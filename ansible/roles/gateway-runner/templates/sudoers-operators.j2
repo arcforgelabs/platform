@@ -38,6 +38,9 @@ samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu ^c0test-reset-view [0-
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-org-actions-pin ^(clawhub|reconcile) [0-9a-f]{40}$
 {% if inventory_hostname | default('') == 'prod-forge-gateway' and platform_direct_role_enabled | default(false) == true -%}
 Defaults!/usr/local/sbin/platform-role-direct !use_pty, !log_input, !log_output
+# Four fixed test-only inputs. Existing hardware operator admission still applies.
+Cmnd_Alias ORDER_SANDBOX_PRIVATE = /usr/local/sbin/place-key ^sandbox-(read|cancel|webhook|checkout) --private-terminal$
+Defaults!ORDER_SANDBOX_PRIVATE !use_pty, !log_input, !log_output
 Cmnd_Alias RUNNER_FIRST_PRIVATE = /usr/local/sbin/platform-openbao ^runner-first(-approval)? [0-9a-f]{40} [0-9a-f]{64}$
 Defaults!RUNNER_FIRST_PRIVATE !use_pty, !log_input, !log_output
 Cmnd_Alias SURE_ACTIVATION = /usr/local/sbin/platform-keycloak ^sure-activate [0-9a-f]{40}$

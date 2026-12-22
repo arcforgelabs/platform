@@ -214,10 +214,6 @@ KEY_SLOTS = {
     "console-checkout": ("apply/console.env", "TF_VAR_stripe_secret_key"),
     "local-pilot-plan": ("plan/console.env", "TF_VAR_self_hosted_pilot"),
     "local-pilot-apply": ("apply/console.env", "TF_VAR_self_hosted_pilot"),
-    "sandbox-read": ("order-runner/stripe-sandbox-read",),
-    "sandbox-cancel": ("order-runner/stripe-sandbox-cancel",),
-    "sandbox-checkout": ("apply/console.env", "TF_VAR_sandbox_checkout_key"),
-    "sandbox-webhook": ("apply/console.env", "TF_VAR_sandbox_webhook_secret"),
     "runner-stripe": ("order-runner/stripe-restricted-key",),
     "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
     # The Metronome live keys (#1257; Samuel's card, 14 Nov 2026: "Add the two
@@ -1275,8 +1271,6 @@ def key_slot(verb, slot, stdin=None):
 
     Only place-key's own "place-key: ..." lines go on: they name the file and
     the env name, never a value. Any other output is dropped."""
-    if slot.startswith("sandbox-") and verb != "place-key":
-        raise Refused("sandbox credentials support first placement only")
     target = list(KEY_SLOTS[slot])
     if verb == "remove-key":
         owner_key_is_off(SECRETS / target[0], target[1])
