@@ -55,9 +55,12 @@ def recipe(lane, ubuntu, tailscale, snapshot, network):
         packages += " " + GIT
     return f"""FROM docker.io/tailscale/tailscale@sha256:{tailscale} AS ts
 FROM docker.io/library/ubuntu@sha256:{ubuntu}
+COPY --from=ts --chmod=0444 /etc/ssl/certs/ca-certificates.crt /bootstrap-ca.crt
 RUN test "$(dpkg --print-architecture)" = amd64 && grep -q '^VERSION_ID="26.04"' /etc/os-release && \\
-    apt-get --snapshot {snapshot} update && \\
-    DEBIAN_FRONTEND=noninteractive apt-get --snapshot {snapshot} install --no-install-recommends -y {packages} && \\
+    echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/{snapshot} resolute main" > /etc/apt/sources.list.d/pinned.list && \\
+    echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/{snapshot} resolute-updates main" >> /etc/apt/sources.list.d/pinned.list && \\
+    apt-get -o Acquire::https::CaInfo=/bootstrap-ca.crt -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/pinned.list -o Dir::Etc::sourceparts=- --error-on=any update && \\
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::https::CaInfo=/bootstrap-ca.crt -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/pinned.list -o Dir::Etc::sourceparts=- install --no-install-recommends -y {packages} && \\
     ln -s /usr/bin/python3 /usr/local/bin/python3
 COPY --from=ts /usr/local/bin/tailscale /usr/local/bin/tailscale
 COPY --from=ts /usr/local/bin/tailscaled /usr/local/bin/tailscaled
