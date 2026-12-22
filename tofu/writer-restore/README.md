@@ -43,6 +43,13 @@ these checks. Replacing the disabled units requires a new reviewed change.
 | writer-restore | Hold the global lock during one attended restore. Keep its private journal outside the database directory. |
 | writer-dispatch | Request the pilot lease after authenticating the operation and validating the order digest. |
 
+The dispatch account checks that dispatch_transport.serve_one and the
+pilot engine load from the sealed bundle before enrollment. Their imports
+include the creation and removal adapters. No job credentials, provider
+tools, client pins or listener are supplied. The boot checks must never
+invoke either adapter. Leave the dispatch unit masked pending separate
+review of transport, network isolation and service wiring.
+
 The local client in scripts/runner-canary/fence_socket.py uses one Unix
 SEQPACKET connection per lease at /run/writer-supervisor/fence.sock.
 The kernel supplies credentials on connection and on each packet. The

@@ -83,6 +83,13 @@ class Boot(unittest.TestCase):
             with self.assertRaises(ValueError):
                 boot.unpack(data + b" ", expected, code)
             self.assertFalse(code.exists())
+            import hashlib
+            incomplete = json.loads(data)
+            del incomplete["dispatch_transport.py"]
+            missing = json.dumps(incomplete).encode()
+            with self.assertRaisesRegex(ValueError, "Incomplete recovery bundle"):
+                boot.unpack(missing, hashlib.sha256(missing).hexdigest(), code)
+            self.assertFalse(code.exists())
             boot.unpack(data, expected, code)
             with self.assertRaises(FileExistsError):
                 boot.unpack(data, expected, code)
@@ -90,6 +97,8 @@ class Boot(unittest.TestCase):
 import sys
 sys.path.insert(0, sys.argv[1])
 from dispatch_fence import Authority
+from dispatch_transport import serve_one
+from pilot_engine import dispatch
 from restore_collector import Collector
 from restore_service import Observer, restore
 from writer_control import role
