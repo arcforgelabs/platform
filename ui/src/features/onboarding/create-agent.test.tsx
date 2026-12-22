@@ -14,7 +14,23 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('Create an agent page', () => {
   it('keeps the draft through template browsing and funding review, and clears it on account switch', async () => {
-    vi.stubGlobal('fetch', async () => Response.json({}, { status: 404 }))
+    const entry = {
+      id: '@openclaw/web-evidence-researcher',
+      name: 'Web evidence researcher',
+      version: '0.1.5',
+      categories: ['research'],
+      publisher: 'OpenClaw',
+      summary: 'Check sources',
+    }
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.includes('clawhub-templates')
+        ? Response.json(
+            url.includes('?')
+              ? { template: { ...entry, usable: true } }
+              : { templates: [entry] }
+          )
+        : Response.json({}, { status: 404 })
+    )
     const s = await renderRoute('/create-agent', {
       claws: [],
       me: me([account('c7k2mq', 'Acme'), account('c235hc', 'Studio')]),
@@ -26,8 +42,14 @@ describe('Create an agent page', () => {
     await button('blue').click()
     await expect.element(button('blue')).toHaveAttribute('aria-pressed', 'true')
     await button('Browse templates').click()
-    await modal.getByRole('searchbox').fill('research')
-    await modal.getByText('Web evidence researcher').click()
+    await s
+      .getByRole('searchbox', { name: 'Search templates' })
+      .fill('research')
+    await s.getByText('Web evidence researcher').click()
+    await expect
+      .element(s.getByRole('button', { name: 'Use template' }))
+      .toBeEnabled()
+    await s.getByRole('button', { name: 'Use template' }).click()
     await button('Create').click()
     await expect.element(s.getByRole('heading', { name: 'Nova' })).toBeVisible()
     await s.getByRole('button', { name: 'Edit identity' }).click()

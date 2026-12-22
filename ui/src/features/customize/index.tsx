@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import {
   Plug,
   Sparkles,
@@ -226,6 +227,12 @@ function Workspace({
           )}
           {section === 'Templates' && (
             <>
+              <Button asChild variant='outline'>
+                <Link to='/customize' search={{ section: 'templates' }}>
+                  <LayoutTemplate />
+                  Browse templates
+                </Link>
+              </Button>
               <label className='grid gap-2'>
                 Preview profile for {agentLabel} (JSON, up to 16 KiB)
                 <Input

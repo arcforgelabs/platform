@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { useState, useContext } from 'react'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { ChevronDown } from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,7 @@ import { CloudAgent } from '@/features/onboarding/cloud-agent'
 import { LocalGateway } from '@/features/onboarding/local-gateway'
 import { NewAgent, type Identity } from '@/features/onboarding/new-agent'
 import { readPurchaseSelection } from '@/features/onboarding/purchase-intent'
+import { TemplateContext } from '@/features/onboarding/template-draft'
 
 export const Route = createFileRoute('/_authenticated/create-agent')({
   validateSearch: (search: Record<string, unknown>): { account?: string } => ({
@@ -27,6 +28,7 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
 })
 
 function AgentSetup({ requested }: { requested?: string }) {
+  const { save: pendingCleanup } = useContext(TemplateContext)
   const { data: accounts } = useAccounts()
   const owners = accounts?.filter((a) => a.role === 'owner') ?? []
   const [chosen, setChosen] = useState(requested ?? '')
@@ -53,7 +55,10 @@ function AgentSetup({ requested }: { requested?: string }) {
               aria-label='Account'
               className='max-w-44 appearance-none rounded-lg border bg-card py-2 ps-3 pe-9 text-foreground'
               value={account}
-              onChange={(e) => setChosen(e.target.value)}
+              onChange={(e) => {
+                pendingCleanup()
+                setChosen(e.target.value)
+              }}
             >
               {owners.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -78,7 +83,15 @@ function Setup({
   picker: React.ReactNode
 }) {
   const [mode, setMode] = useState<'cloud' | 'local'>('cloud')
-  const [draft, save] = useState<Identity>({ name: '', avatar: '' })
+  const pending = useContext(TemplateContext)
+  const navigate = useNavigate()
+  const [returned] = useState(() =>
+    pending.draft?.account === account ? pending.draft : null
+  )
+  const [draft, save] = useState<Identity>(
+    returned?.review ?? { name: '', avatar: '' }
+  )
+  const [resume, setResume] = useState(returned?.identity)
   const [review, openReview] = useState(false)
   const fresh = account && !readPurchaseSelection(account)?.sku
   if (fresh && !review)
@@ -87,9 +100,22 @@ function Setup({
         <AgentsPage />
         <NewAgent
           picker={picker}
-          onCancelEdit={() => openReview(true)}
-          initial={draft}
+          onCancelEdit={() => {
+            setResume(undefined)
+            openReview(true)
+          }}
+          initial={resume ?? draft}
+          editing={!!draft.name}
+          onBrowse={(identity) => {
+            pending.save({ account, identity, review: draft })
+            void navigate({
+              to: '/customize',
+              search: { section: 'templates' },
+              replace: true,
+            })
+          }}
           onReview={(next) => {
+            setResume(undefined)
             save(next)
             openReview(true)
           }}
