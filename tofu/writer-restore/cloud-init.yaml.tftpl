@@ -18,6 +18,18 @@ write_files:
     permissions: "0600"
     owner: root:root
     content: ${authkey}
+  - path: /run/recovery.json
+    permissions: "0600"
+    content: |-
+      ${bundle}
+  - path: /run/recovery.service.in
+    permissions: "0600"
+    content: |
+      ${indent(6, unit)}
+  - path: /run/install-recovery.py
+    permissions: "0600"
+    content: |
+      ${indent(6, installer)}
   - path: /run/tailscale-firstboot.sh
     permissions: "0700"
     owner: root:root
@@ -49,8 +61,9 @@ write_files:
       echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
         >/etc/apt/sources.list.d/tailscale.list
       apt-get update
-      apt-get install -y "tailscale=${tailscale_version}"
+      apt-get install -y python3-cryptography "tailscale=${tailscale_version}"
       apt-mark hold tailscale
+      /usr/bin/python3 -I -B /run/install-recovery.py ${bundle_sha256}
       # No --ssh: Tailscale SSH stays off (security#11).
       tailscale up --auth-key=file:/run/tailscale-join.key --hostname=prod-writer-restore \
         --advertise-tags=tag:writer-restore --shields-up --ssh=false --accept-routes=false

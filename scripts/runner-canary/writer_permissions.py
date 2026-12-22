@@ -1,12 +1,13 @@
 """Render a non-secret permission preview. No OpenBao writes or credentials."""
-from github_writer_dispatch import verify_pending, require
 from github_plan_role import configurations
 from github_plan import AUTH_MOUNT
 from github_custody import policies
-from writer import require_pilot_access
 
 
 def preview(dispatch, get):
+    from github_writer_dispatch import verify_pending, require
+    from writer import require_pilot_access
+
     # Only use the bound response from the attended dispatch. No pasted run IDs.
     terms = dispatch.inputs
     require_pilot_access(
@@ -37,6 +38,7 @@ def verify_installed(dispatch, get, read):
 
     Return no authorization or credentials. Recheck the pending run after the reads.
     """
+    from github_writer_dispatch import verify_pending, require
     from datetime import datetime
     from hashlib import sha256
     import json
