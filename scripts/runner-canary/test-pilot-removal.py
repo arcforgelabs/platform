@@ -79,6 +79,121 @@ class Removal(unittest.TestCase):
                 patch.object(guard,"configuration_fingerprint",return_value="b"*64):
             return guard.run(self.created,self.live,self.request,**self.options)
 
+    def test_hosted_dispatch_requires_retired_matching_creation(self):
+        import hosted_removal as hosted
+        from github_writer_dispatch import ENVIRONMENT_PATH, ENVIRONMENT, WORKFLOW_PATH, WORKFLOW
+        release = hosted.writer_release
+        journal = self.options["workspace"]
+        installed = dict(proof="e"*64, cluster="pilot", store="pilot-store")
+        self.live["delegation"] = hosted.installation_digest(installed)
+        self.live["admission"]["writer"] = "pscale_api_fixture"
+        self.live["staff_request"].update(github_run_id="42", github_workflow_sha="b"*40, github_run_attempt=1,
+            github_workflow=WORKFLOW_PATH, github_operation="create", github_compute="github",
+            github_environment_id=6100, github_environment_revision="2026-01-01T00:00:00Z")
+        receipt = dict(run="42", source="b"*40, operation="create", **installed)
+        for prefix in ("reserved-", "watching-", "staged-", "retired-"):
+            (journal / (prefix + "42")).write_text(json.dumps(receipt))
+        source = "a"*40
+        repo = dict(id=1409878220, full_name="arcforgelabs/platform", owner=dict(id=283047083))
+        reviewers = [dict(type="Team", reviewer=dict(id=17535378, slug="production-deployers"))]
+        workflow = dict(workflow_id=12, repository=repo, head_repository=repo, path=WORKFLOW_PATH,
+                        head_branch="main", event="workflow_dispatch", run_attempt=1)
+        pages = {
+            "commits/main": dict(sha=source),
+            "actions/workflows/"+WORKFLOW: dict(id=12, path=WORKFLOW_PATH, state="active"),
+            "actions/runs/42": dict(workflow, id=42, head_sha=receipt["source"], status="completed", conclusion="success"),
+            "actions/runs/43": dict(workflow, id=43, head_sha=source, status="waiting", conclusion=None),
+            ENVIRONMENT_PATH: dict(id=6100, name=ENVIRONMENT, updated_at="2026-01-01T00:00:00Z",
+                can_admins_bypass=False, deployment_branch_policy=dict(protected_branches=False, custom_branch_policies=True),
+                protection_rules=[dict(type="branch_policy"), dict(type="required_reviewers", reviewers=reviewers)]),
+            ENVIRONMENT_PATH+"/deployment-branch-policies?per_page=100": dict(total_count=1,
+                branch_policies=[dict(name="main", type="branch")]),
+            "actions/runs/43/pending_deployments": [dict(environment=dict(id=6100, name=ENVIRONMENT), reviewers=reviewers)],
+        }
+        posted = []
+        def post(path, body):
+            posted.append((path, body))
+            return dict(workflow_run_id=43,
+                run_url="https://api.github.com/repos/arcforgelabs/platform/actions/runs/43",
+                html_url="https://github.com/arcforgelabs/platform/actions/runs/43")
+        api = SimpleNamespace(get=pages.__getitem__, post=post)
+        options = dict(created=self.created, observed=self.live, installed=installed, journal=journal,
+                       state=self.state, saved=b"saved", inspect_saved=lambda _:self.plan)
+        self.enterContext(patch.object(hosted.time, "time", return_value=100))
+        self.enterContext(patch.object(release, "DELEGATION_SHA256", self.live["delegation"]))
+        with self.assertRaises(ValueError):
+            hosted.dispatch_remove(api, source, **options)
+        self.assertFalse(posted)
+        self.enterContext(patch.object(release, "REMOVAL_DATABASE_SHA256",
+                                       guard.digest(["fixture.psdb.cloud", "a"*12, "pscale_api_fixture"])))
+        entry = (release.PILOT, self.request["plan_sha256"], "remove", "github", 1, "e"*64, 90, 300)
+        self.enterContext(patch.object(release, "ISSUER_QUALIFICATION", entry[5]))
+        self.enterContext(patch.object(release, "RELEASES", (entry,)))
+        dispatch = hosted.dispatch_remove(api, source, **options)
+        self.assertEqual(posted, [(hosted.DISPATCH_PATH, dispatch.inputs.dispatch_body())])
+        def request():
+            return hosted.request(dispatch, api.get, **options, plan=self.plan, expires=200)
+        removal = request()
+        self.assertEqual(removal["run"], "43")
+        def admit(verify_staff):
+            return hosted.admit_once(dispatch, api.get, approved=removal, verify_staff=verify_staff,
+                                     **options, plan=self.plan, expires=200)
+        with patch.object(hosted.PostgresPermit, "_request", return_value=True) as insert:
+            with self.assertRaises(guard.Refused):
+                admit(lambda _:False)
+            insert.assert_not_called()
+            self.assertEqual(admit(lambda proof: proof == guard.digest(removal)), guard.digest(removal))
+            insert.assert_called_once()
+        record = dict(operation="remove", run="43", source=source, expires_at=250, removal=removal,
+                      observed=self.live, created=self.created, database=dict(
+                          host="fixture.psdb.cloud", user="pscale_api_fixture." + "a"*12, password="fixture"))
+        env = dict(GITHUB_REPOSITORY="arcforgelabs/platform", GITHUB_REF="refs/heads/main",
+                   GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_ID="43",
+                   GITHUB_SHA=source, GITHUB_WORKFLOW_SHA=source, GRANT=release.PILOT,
+                   GITHUB_WORKFLOW_REF=f"arcforgelabs/platform/{WORKFLOW_PATH}@refs/heads/main",
+                   GITHUB_JOB="writer", RUNNER_ENVIRONMENT="github-hosted",
+                   OPERATION="remove", COMPUTE="github", PLAN_SHA256=removal["plan_sha256"])
+        for invalid in (record | dict(extra="fixture"), record | dict(expires_at=99),
+                        record | dict(database=record["database"] | dict(extra="fixture")),
+                        record | dict(database=record["database"] | dict(host="other.psdb.cloud")),
+                        record | dict(removal=removal | dict(run="44"))):
+            with self.assertRaises(guard.Refused):
+                hosted.publication_terms(dispatch, installed, dict(end=250, approval="a"*64),
+                                         invalid, guard.digest(invalid["removal"]))
+            with patch("job_delegation.custody", return_value=invalid), patch.object(hosted, "oidc_url"), \
+                    patch.object(hosted, "metadata", return_value={"value":"fixture"}):
+                with self.assertRaises(guard.Refused):
+                    hosted.receive(env | dict(ACTIONS_ID_TOKEN_REQUEST_URL="fixture",
+                                             ACTIONS_ID_TOKEN_REQUEST_TOKEN="fixture"), object())
+        args = {k:v for k,v in self.options.items() if k not in ("reserve", "tofu")}
+        with patch.object(guard, "run", return_value="hold") as execute:
+            with self.assertRaises(guard.Refused):
+                hosted.execute(record, env=env | dict(COMPUTE="blacksmith"), **args)
+            with self.assertRaises(guard.Refused):
+                hosted.execute(record | dict(database=record["database"] | dict(host="other.psdb.cloud")),
+                               env=env, **args)
+            execute.assert_not_called()
+            def expire(_):
+                hosted.time.time.return_value = 201
+                return True
+            hosted.execute(record, env=env, **(args | dict(authorize=expire)))
+            with self.assertRaises(guard.Refused):
+                execute.call_args.kwargs["authorize"](guard.digest(removal))
+            hosted.time.time.return_value = 100
+        self.live["staff_request"]["github_run_id"] = "41"
+        with self.assertRaises(guard.Refused):
+            request()
+        self.live["staff_request"]["github_run_id"] = "42"
+        with self.assertRaises(guard.Refused):
+            hosted.request(dispatch, api.get, **options, plan=self.plan, expires=301)
+        pages["actions/runs/42"]["run_attempt"] = 2
+        with self.assertRaises(guard.Refused):
+            request()
+        pages["actions/runs/42"]["run_attempt"] = 1
+        (journal / "uncertain-42").touch()
+        with self.assertRaises(guard.Refused):
+            request()
+
     def test_exact(self):
         self.assertEqual(self.execute(), "removed")
         self.assertEqual(self.applies, 1)

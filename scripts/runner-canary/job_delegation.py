@@ -233,7 +233,7 @@ def session(lane, result):
 
 def proposal_for(dispatch, get, installed):
     from writer_permissions import preview
-    if dispatch.inputs.operation == "verify":
+    if dispatch.inputs.operation in ("verify", "remove"):
         from github_writer_dispatch import verify_pending
         require(dispatch.inputs.grant == PILOT and dispatch.inputs.compute == "github"
                 and get("commits/main")["sha"] == dispatch.source)
@@ -253,14 +253,14 @@ def verify_window(dispatch, get, installed, window, proposal):
     from writer_permissions import preview
     import writer_release
 
-    if proposal["operation"] == "verify":
+    if proposal["operation"] in ("verify", "remove"):
         require(set(window) == {"start", "end", "inventory", "cluster", "entity", "subject", "deploy"}
                 and re.fullmatch("[a-f0-9]{64}", window["inventory"])
-                and int(dispatch.inputs.probe_end) == window["end"]
+                and (proposal["operation"] == "remove" or int(dispatch.inputs.probe_end) == window["end"])
                 and type(window["deploy"]) is int and type(window["start"]) is type(window["end"]) is int)
         ids = {window[k] for k in ("cluster", "entity", "subject")}
         require(len(ids) == 3 and all(UUID(i).int and str(UUID(i)) == i for i in ids))
-        issuer = writer_release.check(PILOT, proposal["plan"], "verify", "github", time.time(),
+        issuer = writer_release.check(PILOT, proposal["plan"], proposal["operation"], "github", time.time(),
                                       probe=proposal["probe"], probe_end=dispatch.inputs.probe_end)
         entry, = writer_release.RELEASES
         require(entry[4:6] == (window["deploy"], issuer)
@@ -274,7 +274,7 @@ def verify_window(dispatch, get, installed, window, proposal):
             and re.fullmatch("[a-f0-9]{64}", installed["proof"]))
 
 
-def stage(dispatch, get, window, installed, approved, journal, arm, exchange):
+def stage(dispatch, get, window, installed, approved, journal, arm, exchange, *, removal=None):
     """Separate private signer services must check the authenticated request themselves.
 
     Never pass a secret between services. Require a durable watchdog receipt
@@ -302,6 +302,14 @@ def stage(dispatch, get, window, installed, approved, journal, arm, exchange):
         verify_window(dispatch, get, installed, window, proposal)
         if proposal["operation"] == "verify":
             previous_job(proposal)
+        if proposal["operation"] == "remove":
+            from hosted_removal import prior_job
+            require(type(removal) is dict and set(removal) == {"created", "observed"}
+                    and removal["observed"]["delegation"] == digest(installed)
+                    and removal["observed"]["run"] != proposal["run"])
+            prior_job(removal["created"], removal["observed"], installed, journal)
+        else:
+            require(removal is None)
         require(window["start"] <= time.time() < window["start"] + 45
                 and 290 <= window["end"] - window["start"] <= 300)
         return proposal
@@ -318,7 +326,11 @@ def stage(dispatch, get, window, installed, approved, journal, arm, exchange):
     try:
         validate()
         require(arm(claim("cleanup", receipt, int(time.time())), dict(receipt)) == digest(receipt))
-        for lane in ("inspector", "verifier", "publisher", "requester"):
+        # Staff must approve the write before SQL admission and publication.
+        # Retain the original non-writing verification sequence.
+        order = (("inspector", "verifier", "publisher", "requester") if proposal["operation"] == "verify"
+                 else ("inspector", "requester", "verifier", "publisher"))
+        for lane in order:
             validate()
             expected = digest([receipt, installed["proof"]]) if lane == "inspector" else digest(receipt)
             require(exchange(lane, claim(lane, receipt, int(time.time())), dict(receipt)) == expected)
@@ -433,13 +445,15 @@ def custody(opener, identity, run, source, fetch, *, operation="create", recheck
     """The protected writer can only read the first version for this exact run."""
     import json
     from github_plan import BAO
-    require(operation in {"create", "verify"})
+    require(operation in {"create", "verify", "remove"})
+    if operation == "remove":
+        recheck()
     path = paths(run, source)[1]
     result = fetch(opener, BAO + "/v1/" + mount("github") + "/login", "OpenBao job login",
                    headers={"Content-Type": "application/json"},
                    payload=json.dumps(dict(role="job", jwt=identity)).encode())
     token = session("github", result)
-    if operation == "verify":
+    if operation in ("verify", "remove"):
         recheck()
     reply = fetch(opener, BAO + "/v1/" + path, "OpenBao job custody", headers={"X-Vault-Token": token})
     data = reply["data"]
