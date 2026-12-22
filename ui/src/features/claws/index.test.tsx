@@ -288,6 +288,14 @@ describe('Agents page', () => {
           })
         )
         await expect.element(label).toHaveStyle({ opacity: '1' })
+        const artwork = open.element().closest('.agent-artwork')!
+        const controls = artwork.querySelectorAll('.artwork-control')
+        expect(controls).toHaveLength(view === 'Cards' ? 2 : 1)
+        for (const control of controls) {
+          expect(getComputedStyle(control).backgroundColor).toBe(
+            getComputedStyle(artwork).backgroundColor
+          )
+        }
         const grey = getComputedStyle(open.element()).color
         await open.hover()
         await expect

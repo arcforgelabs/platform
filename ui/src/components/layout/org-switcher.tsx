@@ -45,7 +45,7 @@ export function OrgSwitcher() {
             <SidebarMenuButton
               tooltip={name}
               aria-label={name || 'Organisation'}
-              className='h-9 border border-sidebar-border group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:p-0! data-[state=open]:bg-sidebar-accent'
+              className='h-9 border border-sidebar-border md:ps-[5px] group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:ps-[5px]! data-[state=open]:bg-sidebar-accent'
             >
               <Initials name={name} />
               <span className='truncate font-medium text-strong group-data-[collapsible=icon]:hidden'>

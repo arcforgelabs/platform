@@ -1,3 +1,47 @@
+/* One opaque colour drives the artwork and its controls on every frame.
+   Only the artwork layer draws the rain. */
+@property --agent-artwork-surface {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+.agent-artwork {
+  --agent-artwork-surface: color-mix(in srgb, var(--primary) 10%, var(--card));
+}
+.agent-artwork.artwork-ascii {
+  --agent-artwork-surface: color-mix(in srgb, var(--primary) 5%, var(--card));
+}
+.agent-artwork.artwork-illustrated {
+  --agent-artwork-surface: color-mix(
+    in srgb,
+    var(--primary) 2%,
+    color-mix(in srgb, var(--foreground) 6%, var(--card))
+  );
+}
+[data-slot='card']:is(:hover, :has(:focus-visible)) .artwork-illustrated {
+  --agent-artwork-surface: color-mix(
+    in srgb,
+    var(--artwork-shell) 21%,
+    color-mix(in srgb, white 6%, var(--card))
+  );
+}
+.agent-artwork,
+.agent-artwork .artwork-control {
+  background-color: var(--agent-artwork-surface);
+}
+.agent-artwork .artwork-control {
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agent-artwork .artwork-control {
+    transition-property: color, border-color;
+  }
+  .artwork-illustrated {
+    transition: --agent-artwork-surface 140ms;
+  }
+}
+
 .dex-stage {
   position: relative;
   isolation: isolate;
@@ -6,24 +50,6 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: color-mix(
-    in srgb,
-    var(--primary) 2%,
-    color-mix(in srgb, var(--foreground) 6%, var(--card))
-  );
-}
-.dex-stage::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  background: color-mix(
-    in srgb,
-    var(--dex-shell) 21%,
-    color-mix(in srgb, white 6%, var(--card))
-  );
-  transition: opacity 0.14s;
 }
 .dex-rain {
   position: absolute;
@@ -36,7 +62,7 @@
   top: 100%;
   height: 100%;
   width: 3px;
-  color: color-mix(in srgb, var(--dex-shell) 78%, white);
+  color: color-mix(in srgb, var(--artwork-shell) 78%, white);
 }
 .dex-rain i::before {
   content: '';
@@ -47,15 +73,6 @@
 }
 .dex-portrait img {
   transform-origin: 50% 80%;
-}
-[data-slot='card']:is(:hover, :has(:focus-visible)) .dex-stage::before,
-.dex-stage:is(:hover, :has(:focus-visible))::before {
-  opacity: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .dex-stage::before {
-    transition: none;
-  }
 }
 @keyframes dex-rise {
   0%,

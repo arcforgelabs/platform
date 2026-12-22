@@ -152,21 +152,19 @@ function CardPicture({
     <div
       style={
         lobster
-          ? {
-              backgroundColor:
-                'color-mix(in srgb, ' +
-                illustration.shell +
-                ' 10%, transparent)',
-            }
+          ? ({
+              '--artwork-shell':
+                illustration.id === 'mood' ? '#7f77dd' : illustration.shell,
+            } as React.CSSProperties)
           : undefined
       }
       className={cn(
-        'relative flex items-center justify-center overflow-hidden',
+        'agent-artwork relative flex items-center justify-center overflow-hidden',
         lobster
-          ? ''
+          ? 'artwork-illustrated'
           : picture === 'pixel'
-            ? 'bg-primary/10 text-primary'
-            : 'bg-primary/5 text-primary/70',
+            ? 'text-primary'
+            : 'artwork-ascii text-primary/70',
         row ? 'h-32 shrink-0 sm:w-40' : tall ? 'h-56' : 'h-36'
       )}
     >
@@ -194,7 +192,7 @@ function CardPicture({
 
 // Keep the rain behind a solid surface, even while the icon changes colour.
 const artworkControl =
-  'rounded-full bg-card dark:bg-card transition-colors hover:bg-card dark:hover:bg-card hover:border-primary/60 hover:text-primary focus-visible:border-primary/60 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:text-primary motion-reduce:transition-none'
+  'artwork-control rounded-full bg-card dark:bg-card transition-colors hover:bg-card dark:hover:bg-card hover:border-primary/60 hover:text-primary focus-visible:border-primary/60 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:text-primary motion-reduce:transition-none'
 
 // Only hide controls when the pointer can reveal them. Keep keyboard and menu access.
 const revealOnCard =

@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import palettes from '../../../vendor/openclaw-lobsterdex/shell-colors.json'
 import './lobster-portrait.css'
 
 // One pattern and clock per grid. Only the visible rain needs to animate.
@@ -35,8 +34,6 @@ function portraitStyle(key: string) {
     selene: 'breathe 2s',
   }
   return {
-    '--dex-shell':
-      key === 'mood' ? '#7f77dd' : palettes[key as keyof typeof palettes],
     '--dex-motion': 'lobster-pet-' + (motion[key] ?? 'waddle 1.15s'),
   } as React.CSSProperties
 }
