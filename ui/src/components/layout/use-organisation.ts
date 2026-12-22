@@ -68,5 +68,15 @@ export function useOrganisation() {
       /* The URL still carries the selection. */
     }
   }, [key, active, linked, pinned, client, viewer])
-  return { active, accounts, scoped: scoped && !pinned && !order, requested }
+  const canCreate =
+    !!me &&
+    !error &&
+    (active?.role === 'owner' || (!accounts.length && requested === undefined))
+  return {
+    canCreate,
+    active,
+    accounts,
+    scoped: scoped && !pinned && !order,
+    requested,
+  }
 }

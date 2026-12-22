@@ -19,7 +19,6 @@ import { day, money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/empty-state'
-import { FutureAction } from '@/components/future-action'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
@@ -40,9 +39,16 @@ const notConnected: BillingData = {
 }
 
 export function Billing() {
-  const query = useBilling()
   const me = useMe()
   const { active, accounts, requested } = useOrganisation()
+  const restricted = !!active && active.role !== 'owner'
+  const query = useBilling(!restricted)
+  if (restricted)
+    return (
+      <Page fluid title='Billing'>
+        <p>Organisation billing is unavailable for this account.</p>
+      </Page>
+    )
   if (me.isError) return <p role='alert'>Billing unavailable.</p>
   const other =
     accounts.length > 1 ||
@@ -71,9 +77,6 @@ function AccountBilling() {
   if (active?.role !== 'owner' || demo) return legacy
   return (
     <div className='space-y-4'>
-      <div className='flex flex-wrap gap-3'>
-        <FutureAction>Set automatic top-ups</FutureAction>
-      </div>
       <OrganisationStatement
         key={active.id}
         accountId={active.id}

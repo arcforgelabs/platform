@@ -1,13 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import {
-  LogOut,
-  PanelLeft,
-  Plug,
-  Sparkles,
-  WandSparkles,
-  LayoutTemplate,
-} from 'lucide-react'
+import { LogOut, PanelLeft, Plug, LayoutTemplate } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import { usePhoneHeader } from '@/hooks/use-mobile'
 import { useSidebar } from '@/components/ui/sidebar'
@@ -265,23 +258,9 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
             className='flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted aria-[current=page]:bg-muted'
           >
             <Plug size={16} />
-            Plugins
+            Overview
           </Link>
-          {(
-            [
-              [Sparkles, 'Skills'],
-              [WandSparkles, 'Skill workshop'],
-            ] as const
-          ).map(([Icon, label]) => (
-            <span
-              key={label}
-              aria-disabled='true'
-              className='flex h-9 items-center gap-2 px-2 text-sm text-muted-foreground'
-            >
-              <Icon size={16} />
-              {label}
-            </span>
-          ))}
+
           <Link
             to='/customize'
             search={{ section: 'templates' }}

@@ -212,10 +212,10 @@ export function useUsage() {
     queryFn: demoOr(demoUsage, '/api/usage'),
   })
 }
-export function useBilling() {
+export function useBilling(enabled = true) {
   const { multiple, blocked } = useScope()
   return useQuery({
-    enabled: !multiple && !blocked,
+    enabled: enabled && !multiple && !blocked,
     queryKey: ['billing'],
     queryFn: demoOr(demoBilling, '/api/billing'),
   })

@@ -20,8 +20,12 @@ describe('General settings', () => {
       me: { ...me('member'), uid: 'viewer' },
       'me-account': account,
     })
-    await expect.element(screen.getByText('Coming soon')).toBeVisible()
-    await expect.element(screen.getByText(/Agent ready/)).toBeVisible()
+    await expect
+      .element(screen.getByText('Notification preferences are unavailable.'))
+      .toBeVisible()
+    await expect
+      .element(screen.getByText(/Agent ready/))
+      .not.toBeInTheDocument()
     expect(screen.getByText(/Billing/).elements()).toHaveLength(0)
   })
 

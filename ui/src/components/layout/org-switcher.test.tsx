@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { demoBilling } from '@/lib/demo-data'
 
 describe('Organisation menu', () => {
-  it('lists memberships in the sidebar, with adding another as Coming soon', async () => {
+  it('lists only existing memberships', async () => {
     const s = await renderRoute('/billing', {
       billing: demoBilling,
       me: {
@@ -23,14 +23,7 @@ describe('Organisation menu', () => {
       .toBeVisible()
     await expect
       .element(s.getByRole('menuitem', { name: /Add organisation/ }))
-      .toHaveAttribute('aria-disabled', 'true')
-    await expect
-      .element(
-        s
-          .getByRole('menuitem', { name: /Add organisation/ })
-          .getByText('Coming soon')
-      )
-      .toBeVisible()
+      .not.toBeInTheDocument()
     await s.getByRole('menuitem', { name: 'Other Co' }).click()
     await expect
       .element(

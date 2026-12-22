@@ -21,6 +21,7 @@ import { SupportChat } from '@/components/support-chat'
 import { PilotShell } from '@/features/gateways/pilot'
 import { AccountGate } from '@/features/onboarding'
 import { ArcForgeWordmark } from '../arc-forge-wordmark'
+import { useOrganisation } from './use-organisation'
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode
@@ -75,6 +76,7 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
 }
 
 function DrawerHeader() {
+  const { canCreate } = useOrganisation()
   const { isMobile, toggleSidebar, openMobile } = useSidebar()
   const { setOpen } = useSearch()
   const phone = usePhoneHeader()
@@ -97,7 +99,7 @@ function DrawerHeader() {
         className='h-6 w-auto text-strong'
       />
       <div className='flex items-center justify-end gap-1.5'>
-        {!openMobile && (
+        {!openMobile && canCreate && (
           <Link
             to='/create-agent'
             aria-label='New agent'

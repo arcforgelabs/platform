@@ -125,8 +125,7 @@ export function AgentImport() {
               if (!available.length)
                 return (
                   <p className='text-sm' role='status'>
-                    Import is not available yet. Contact Arc Forge support if
-                    you need to move an agent.
+                    None of your agents can import backups.
                   </p>
                 )
               return (

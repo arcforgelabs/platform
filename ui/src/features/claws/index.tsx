@@ -74,7 +74,7 @@ export function Claws() {
   const { backup, tool } =
     useSearch({ from: '/_authenticated/agents', shouldThrow: false }) ?? {}
   const query = useClaws()
-  const { active } = useOrganisation()
+  const { active, canCreate } = useOrganisation()
 
   const selfHosted = useSelfHostedGateways(
     backup || tool === 'import' || !active ? [] : [active]
@@ -118,7 +118,7 @@ export function Claws() {
           }
           action={
             <div className='flex'>
-              {!tablet && (
+              {canCreate && !tablet && (
                 <Button asChild className='rounded-e-none'>
                   <Link to='/create-agent'>
                     <Plus /> Create agent
@@ -132,14 +132,14 @@ export function Claws() {
                       <Button
                         size='icon'
                         aria-label='More ways to add an agent'
-                        variant={tablet ? 'ghost' : 'default'}
+                        variant={tablet || !canCreate ? 'ghost' : 'default'}
                         className={
-                          tablet
+                          tablet || !canCreate
                             ? 'text-muted-foreground'
                             : 'rounded-s-none border-s border-primary-foreground/20'
                         }
                       >
-                        {tablet ? <Ellipsis /> : <ChevronDown />}
+                        {tablet || !canCreate ? <Ellipsis /> : <ChevronDown />}
                       </Button>
                     </DropdownMenuTrigger>
                   </TooltipTrigger>

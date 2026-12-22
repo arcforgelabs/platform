@@ -219,6 +219,7 @@ function AgentCard({
   retrying: boolean
   retry: () => void
 }) {
+  const { canCreate } = useOrganisation()
   const tint = 'bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
   const foot = (
     <FootLink
@@ -280,12 +281,14 @@ function AgentCard({
         }
         title='No agent yet'
         action={
-          <Link
-            to='/create-agent'
-            className={cn(pill, 'bg-primary text-primary-foreground')}
-          >
-            Create agent
-          </Link>
+          canCreate && (
+            <Link
+              to='/create-agent'
+              className={cn(pill, 'bg-primary text-primary-foreground')}
+            >
+              Create agent
+            </Link>
+          )
         }
         foot={foot}
       />

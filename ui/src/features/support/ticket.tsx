@@ -21,7 +21,6 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
-import { FutureAction } from '@/components/future-action'
 import { QueryView } from '@/components/page'
 import { ReefRpc } from '@/components/reef-rpc'
 
@@ -375,16 +374,11 @@ function ReplyForm({
         value={body}
         onChange={(e) => setBody(e.target.value)}
       />
-      {staff && <FutureAction>Attach a file</FutureAction>}
+
       {error && <p className='text-sm text-destructive'>{error}</p>}
       <div className='flex flex-wrap items-center gap-2'>
-        {!staff && (
-          <div className='me-auto'>
-            <FutureAction>Attach a file</FutureAction>
-          </div>
-        )}
         <Button
-          className={staff ? undefined : 'order-last rounded-full'}
+          className={staff ? undefined : 'order-last ms-auto rounded-full'}
           type='submit'
           disabled={!body.trim() || act.isPending}
         >

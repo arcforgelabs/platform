@@ -1,7 +1,6 @@
 import { useEffect, useState, useRef, useLayoutEffect } from 'react'
 import { ArrowUpRight, Copy, Bot } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { FutureAction } from '@/components/future-action'
 import type { Picker } from './context'
 
 type Agent = Picker['agents'][number]
@@ -159,12 +158,6 @@ function Selection({ storage, data }: { storage: string; data: Picker }) {
             >
               <Copy /> Copy link
             </Button>
-            {data.customize === false &&
-              !data.unavailable &&
-              !data.denied &&
-              agents.some((a) => a.canOpen) && (
-                <FutureAction>Customize an agent</FutureAction>
-              )}
           </div>
         </>
       ) : (

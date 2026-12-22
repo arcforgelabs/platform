@@ -13,7 +13,6 @@ import {
 import { ApiError, getJson, useMe } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
-import { SoonLabel } from '@/components/future-action'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { useOrganisation } from '@/components/layout/use-organisation'
@@ -254,11 +253,6 @@ function Inventory({
                     : 'Managed computer'}
                 </p>
               </div>
-              {!managed && (
-                <div className='flex items-center gap-2 text-sm text-muted-foreground'>
-                  Resource history <SoonLabel />
-                </div>
-              )}
             </div>
             {'machine' in current ? (
               <MachineDetails machine={current.machine} />
@@ -378,10 +372,6 @@ function ComputerDetails({ record }: { record: Computer }) {
           </Link>
         </div>
       )}
-      <div className='flex items-center justify-between gap-3 p-4'>
-        <span>Resource history</span>
-        <SoonLabel />
-      </div>
     </section>
   )
 }

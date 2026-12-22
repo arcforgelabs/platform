@@ -38,11 +38,13 @@ import {
   type NavLink,
   type NavGroup as NavGroupProps,
 } from './types'
+import { useOrganisation } from './use-organisation'
 
 export function NavGroup({ title, items, place }: NavGroupProps) {
   const { state, isMobile, setOpenMobile } = useSidebar()
   const { setOpen } = useSearch()
   const href = useLocation({ select: (location) => location.href })
+  const { canCreate } = useOrganisation()
   const me = useMe().data
   const staff = me?.staff === true
   const visible = items.filter((i) => staff || !i.staffOnly)
@@ -76,17 +78,19 @@ export function NavGroup({ title, items, place }: NavGroupProps) {
           </SidebarMenuItem>
           {isMobile && (
             <>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild>
-                  <Link
-                    to='/create-agent'
-                    aria-label='New agent'
-                    onClick={() => setOpenMobile(false)}
-                  >
-                    <Plus />
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {canCreate && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild>
+                    <Link
+                      to='/create-agent'
+                      aria-label='New agent'
+                      onClick={() => setOpenMobile(false)}
+                    >
+                      <Plus />
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
               <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={href === '/'}>
                   <Link

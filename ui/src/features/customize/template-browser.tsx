@@ -320,11 +320,7 @@ export function TemplateBrowser() {
                   </dl>
                 </section>
                 <p className='px-1 text-xs leading-relaxed text-muted-foreground'>
-                  <strong className='font-medium text-foreground'>
-                    Preview only.
-                  </strong>{' '}
-                  Use the template name and artwork in your draft. Files and
-                  tools won’t be installed.
+                  Your draft uses the template name and artwork only.
                 </p>
               </aside>
             </div>

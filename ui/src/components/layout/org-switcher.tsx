@@ -1,11 +1,10 @@
 import { useLocation, useNavigate } from '@tanstack/react-router'
-import { Check, ChevronsUpDown, Plus } from 'lucide-react'
+import { Check, ChevronsUpDown } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -14,7 +13,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { SoonLabel } from '@/components/future-action'
 import { useOrganisation } from './use-organisation'
 
 function Initials({ name }: { name: string }) {
@@ -80,19 +78,6 @@ export function OrgSwitcher() {
                 {a.id === current?.id && <Check className='text-strong' />}
               </DropdownMenuItem>
             ))}
-            {options.length > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuItem
-              disabled
-              className='min-h-10 flex-wrap justify-between gap-x-3 gap-y-1 px-2.5 text-muted-foreground data-disabled:opacity-100'
-            >
-              <span className='flex items-center gap-2'>
-                <span className='flex size-5 items-center justify-center'>
-                  <Plus aria-hidden />
-                </span>
-                Add organisation
-              </span>
-              <SoonLabel />
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>

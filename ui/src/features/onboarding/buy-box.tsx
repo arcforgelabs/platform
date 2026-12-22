@@ -11,7 +11,6 @@ import { ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { SoonLabel } from '@/components/future-action'
 import { COAST_PALETTE, paintCoast, type CoastOption } from './coast-plan-art'
 import { readPurchaseIntent, readPurchaseSelection } from './purchase-intent'
 
@@ -222,9 +221,7 @@ export function BuyBox({ account }: { account?: string }) {
                       Start with the standard OpenClaw setup.
                     </p>
                   </div>
-                  <div className='flex flex-wrap items-center gap-3 text-sm text-muted-foreground'>
-                    Templates and profile import <SoonLabel />
-                  </div>
+
                   <div className='flex justify-end'>
                     <Button type='submit' disabled={!account && !name.trim()}>
                       Choose a plan

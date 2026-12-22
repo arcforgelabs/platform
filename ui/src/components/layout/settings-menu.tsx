@@ -13,7 +13,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { SoonLabel } from '@/components/future-action'
 
 export function NotificationsButton() {
   const { data, isPending, isError, refetch, isFetching } = useClaws()
@@ -102,9 +101,6 @@ export function NotificationsButton() {
               </DropdownMenuItem>
             ))
           )}
-          <DropdownMenuItem disabled className='justify-between'>
-            Incident history <SoonLabel />
-          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </SidebarMenuItem>

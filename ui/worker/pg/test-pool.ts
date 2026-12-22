@@ -15,8 +15,8 @@ export type TestPools = {
   reset(): Promise<void>
 }
 
-export async function testPools(): Promise<TestPools> {
-  const pg = new PGlite({ parsers: { 20: Number, 1700: Number } })
+export async function testPools(dataDir?: string): Promise<TestPools> {
+  const pg = new PGlite({ dataDir, parsers: { 20: Number, 1700: Number } })
   const admin: AdminPool = {
     transaction: (fn) =>
       pg.transaction((tx) =>

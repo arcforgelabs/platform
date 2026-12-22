@@ -6,21 +6,14 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { SidebarMenu } from '@/components/ui/sidebar'
-import { FutureAction } from '@/components/future-action'
-import { GatewayContext } from '@/features/gateways/context'
 import { InboxContext, type Session } from './pilot-context'
 import { SignalsInbox } from './signals-inbox'
 import { inboxNavigation } from './signals-navigation'
 
 export function PilotInbox() {
   const session = useContext(InboxContext)
-  const picker = useContext(GatewayContext)
   return session ? (
     <Inbox key={JSON.stringify(session)} session={session} />
-  ) : picker?.inboxPlanned ? (
-    <div className='group-data-[collapsible=icon]:hidden'>
-      <FutureAction>Incident history</FutureAction>
-    </div>
   ) : null
 }
 
