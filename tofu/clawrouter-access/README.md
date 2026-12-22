@@ -22,8 +22,8 @@ no infrastructure access. Every owner role, and every admin role on a serious
 server, needs a YubiKey. Model calls use one router key per box. No upstream
 request for a smaller admin token now.
 
-No person signs in to these apps from the internet, and the public customer
-sign-in ("Arc Forge sign-in") is not used here. Staff reach router admin only
+By default no person signs in to these apps from the internet, and the public customer
+sign-in ("Arc Forge sign-in") is not used here. With the browser policy disabled, staff reach router admin only
 through gateway jobs, after their staff Keycloak sign-in with a security key.
 
 | Resource | What it is |
@@ -67,3 +67,45 @@ line:
 ```sh
 tofu init -backend=false && tofu validate && tofu test
 ```
+
+## Samuel's private Staff sign-in
+
+Disabled by default. Keep the service-token path throughout. The change
+covers all five console paths including admin and playground. It does not
+change box model authentication or give customers an admin role.
+
+1. Check the existing app ID, audience, account, team callback and all five
+   destinations. Verify the Worker admin email list explicitly includes
+   Samuel, the admin domain list is empty and the user is enabled. Report
+   only yes/no for these checks. Stop on a mismatch. Verify no other apps,
+   WARP enrollment or account login accept all providers or would grant
+   access through this new account-wide SAML integration. Resolve any such
+   dependency with its owner first.
+2. In a reviewed Staff realm change enable clawrouter_console_enabled.
+   Inspect the three additions only. Confirm the Staff user's immutable
+   username, email, enrolled YubiKey and passkey-only client flow. The
+   browser must reach Staff privately. Never publish Staff discovery or
+   copy a service credential into Chrome.
+3. Verify the active Staff signing certificate via the Staff owner and
+   pin its public PEM as staff_signing_certificate in tofu/keycloak,
+   which already owns Cloudflare identity providers. Refuse other changes.
+   Verify the issued provider ID, private issuer, SSO URL, certificate,
+   force authentication and staff_username in Cloudflare. Test the sign-in
+   with the Staff YubiKey. Recheck unrelated applications before proceeding.
+4. Only after successful readback, pin that exact public ID in reviewed
+   source as local.reviewed_staff_idp and supply clawrouter_staff_idp.
+   Review the plan for one allow policy and one in-place app change.
+   Refuse service-token, path, audience, provider or other resource drift.
+   Retain gateway access first. Use the existing journal and operator gates
+   for each stack. No credential, session, assertion or private URL in proof.
+5. Test Samuel's private Staff YubiKey sign-in and verify the session role
+   is admin with the intended email. Check gateway reads still work. Check
+   anonymous, customer and other Staff sessions cannot obtain any admin
+   data. Test an unauthenticated model request still reaches router auth.
+   No paid calls. Do not mark success on an HTTP redirect or shell alone.
+
+On failure, revoke affected sessions and restore the gateway-only policy
+by removing the activation input under a reviewed plan. Verify denial of
+browser access and a successful gateway read. Disable the new provider
+and client in reverse order after checking for dependents. For certificate
+rotation, disable browser admission until the replacement is verified.
