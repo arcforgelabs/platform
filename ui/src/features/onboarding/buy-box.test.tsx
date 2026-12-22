@@ -1,5 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { page } from 'vitest/browser'
 
 const me = {
   email: 'jordan@acme.example',
@@ -104,7 +105,12 @@ describe('Create an agent', () => {
         })
       return Response.json({}, { status: 404 })
     })
-    const s = await renderRoute('/accounts/c7k2mq/buy', { me })
+    const s = await renderRoute('/accounts/c7k2mq/buy', { me, claws: [] })
+    const create = page.getByRole('button', { name: 'Create', exact: true })
+    await expect.element(create).toBeDisabled()
+    await page.getByLabelText('Display name').fill('Scout')
+    await create.click()
+
     await expect.element(s.getByText('A$73.00')).toBeVisible()
     await expect.element(s.getByText('A$17.00')).toBeVisible()
     expect(s.getByText('Choose a plan').elements()).toHaveLength(0)
@@ -146,7 +152,12 @@ describe('Create an agent', () => {
           })
         : Response.json({}, { status: 404 })
     )
-    const s = await renderRoute('/create-agent', { me })
+    const s = await renderRoute('/create-agent', { me, claws: [] })
+    const create = page.getByRole('button', { name: 'Create', exact: true })
+    await expect.element(create).toBeDisabled()
+    await page.getByLabelText('Display name').fill('Scout')
+    await create.click()
+
     await expect
       .poll(() => s.getByText(result, { exact: true }).elements().length)
       .toBe(result === 'Unavailable' ? 2 : 1)
@@ -158,7 +169,12 @@ describe('Create an agent', () => {
     'does not infer funds or a quote on %s',
     async (status) => {
       vi.stubGlobal('fetch', async () => Response.json({}, { status }))
-      const s = await renderRoute('/create-agent', { me })
+      const s = await renderRoute('/create-agent', { me, claws: [] })
+      const create = page.getByRole('button', { name: 'Create', exact: true })
+      await expect.element(create).toBeDisabled()
+      await page.getByLabelText('Display name').fill('Scout')
+      await create.click()
+
       await expect.element(s.getByText('Estimated monthly cost')).toBeVisible()
       await expect
         .poll(

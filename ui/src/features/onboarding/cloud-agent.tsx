@@ -12,6 +12,7 @@ import {
   quickCredits,
   quoteCredits,
 } from '../../../worker/billing/credit-quote'
+import type { Identity } from './new-agent'
 
 type Snapshot = {
   state: string
@@ -255,34 +256,39 @@ function Estimate({ account }: { account: string }) {
     </div>
   )
 }
+
 export function CloudAgent({
+  draft,
+  edit,
   account,
   name,
 }: {
   account: string
   name?: string
+  draft: Identity
+  edit: () => void
 }) {
-  const [agent, setAgent] = useState('')
   return (
     <div className='mt-7 grid items-start gap-5 md:grid-cols-[minmax(15rem,2fr)_3fr]'>
       <div className='space-y-5 rounded-xl border bg-card p-5'>
         <div className='flex items-center gap-4'>
-          <img className='size-14' src='/lobsterdex/actual.svg' alt='' />
+          <img
+            className='size-14'
+            src={draft.avatar || '/lobsterdex/crimson.svg'}
+            alt=''
+          />
           <div className='min-w-0'>
-            <h2 className='truncate font-semibold'>
-              {agent.trim() || 'New agent'}
-            </h2>
+            <h2 className='truncate font-semibold'>{draft.name}</h2>
             <p className='truncate text-sm text-muted-foreground'>{name}</p>
           </div>
         </div>
         <div className='grid gap-2'>
-          <Label htmlFor='agent-name'>Agent name (optional)</Label>
-          <Input
-            id='agent-name'
-            value={agent}
-            maxLength={40}
-            onChange={(e) => setAgent(e.target.value)}
-          />
+          {draft.template && (
+            <p className='text-sm text-muted-foreground'>{draft.template}</p>
+          )}
+          <Button variant='outline' onClick={edit}>
+            Edit identity
+          </Button>
         </div>
       </div>
       <div className='grid gap-4'>

@@ -1,5 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { page } from 'vitest/browser'
 
 const account = (id: string, name: string) => ({ id, name, role: 'owner' })
 const me = (accounts: unknown[]) => ({
@@ -12,13 +13,48 @@ const me = (accounts: unknown[]) => ({
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Create an agent page', () => {
+  it('keeps the draft through template browsing and funding review, and clears it on account switch', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({}, { status: 404 }))
+    const s = await renderRoute('/create-agent', {
+      claws: [],
+      me: me([account('c7k2mq', 'Acme'), account('c235hc', 'Studio')]),
+    })
+    const modal = page.getByRole('dialog')
+    const button = (name: string) =>
+      modal.getByRole('button', { name, exact: true })
+    await modal.getByLabelText('Display name').fill('Nova')
+    await button('blue').click()
+    await expect.element(button('blue')).toHaveAttribute('aria-pressed', 'true')
+    await button('Browse templates').click()
+    await modal.getByRole('searchbox').fill('research')
+    await modal.getByText('Web evidence researcher').click()
+    await button('Create').click()
+    await expect.element(s.getByRole('heading', { name: 'Nova' })).toBeVisible()
+    await s.getByRole('button', { name: 'Edit identity' }).click()
+    await expect
+      .element(modal.getByLabelText('Display name'))
+      .toHaveValue('Nova')
+    await button('Cancel').click()
+    await expect.element(s.getByRole('heading', { name: 'Nova' })).toBeVisible()
+    await s.getByRole('combobox', { name: 'Account' }).selectOptions('Studio')
+    await expect.element(modal.getByLabelText('Display name')).toHaveValue('')
+    await button('Cancel').click()
+    await expect.poll(() => s.router.state.location.pathname).toBe('/agents')
+  })
+
   it('shows no account picker for a person with one account', async () => {
     vi.stubGlobal('fetch', async (url: string) =>
       Response.json(url.endsWith('/local-gateways') ? [] : { products: [] })
     )
     const s = await renderRoute('/create-agent', {
+      claws: [],
       me: me([account('c7k2mq', 'Acme')]),
     })
+    const create = page.getByRole('button', { name: 'Create', exact: true })
+    await expect.element(create).toBeDisabled()
+    await page.getByLabelText('Display name').fill('Scout')
+    await create.click()
+
     await expect
       .element(s.getByRole('heading', { name: 'Create an agent' }))
       .toBeVisible()
@@ -39,8 +75,14 @@ describe('Create an agent page', () => {
   it('lets a person with two accounts pick one by its name', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ products: [] }))
     const s = await renderRoute('/create-agent', {
+      claws: [],
       me: me([account('c7k2mq', 'Acme'), account('c235hc', 'Arc Forge')]),
     })
+    const create = page.getByRole('button', { name: 'Create', exact: true })
+    await expect.element(create).toBeDisabled()
+    await page.getByLabelText('Display name').fill('Scout')
+    await create.click()
+
     const picker = s.getByRole('combobox', { name: 'Account' })
     await expect.element(picker).toHaveTextContent('AcmeArc Forge')
   })
@@ -48,8 +90,11 @@ describe('Create an agent page', () => {
   it('keeps the intended account when opening an old purchase link', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ products: [] }))
     const s = await renderRoute('/accounts/c235hc/buy', {
+      claws: [],
       me: me([account('c7k2mq', 'Acme'), account('c235hc', 'Arc Forge')]),
     })
+    await page.getByLabelText('Display name').fill('Scout')
+    await page.getByRole('button', { name: 'Create', exact: true }).click()
     await expect
       .element(s.getByRole('combobox', { name: 'Account' }))
       .toHaveValue('c235hc')

@@ -66,7 +66,8 @@ function savedView(): View {
 
 // The code keeps the word claw; people see Agents, the OpenClaw word.
 export function Claws() {
-  const { backup, tool } = useSearch({ from: '/_authenticated/agents' })
+  const { backup, tool } =
+    useSearch({ from: '/_authenticated/agents', shouldThrow: false }) ?? {}
   const query = useClaws()
   const { data: accounts } = useAccounts()
   const selfHosted = useSelfHostedGateways(

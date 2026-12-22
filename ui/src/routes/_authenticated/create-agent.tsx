@@ -4,9 +4,11 @@ import { ChevronDown } from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
 import { Header } from '@/components/layout/header'
+import { AgentsPage } from '@/features/gateways/pilot'
 import { BuyBox, PlanArt } from '@/features/onboarding/buy-box'
 import { CloudAgent } from '@/features/onboarding/cloud-agent'
 import { LocalGateway } from '@/features/onboarding/local-gateway'
+import { NewAgent, type Identity } from '@/features/onboarding/new-agent'
 import { readPurchaseSelection } from '@/features/onboarding/purchase-intent'
 
 export const Route = createFileRoute('/_authenticated/create-agent')({
@@ -76,6 +78,24 @@ function Setup({
   picker: React.ReactNode
 }) {
   const [mode, setMode] = useState<'cloud' | 'local'>('cloud')
+  const [draft, save] = useState<Identity>({ name: '', avatar: '' })
+  const [review, openReview] = useState(false)
+  const fresh = account && !readPurchaseSelection(account)?.sku
+  if (fresh && !review)
+    return (
+      <>
+        <AgentsPage />
+        <NewAgent
+          picker={picker}
+          onCancelEdit={() => openReview(true)}
+          initial={draft}
+          onReview={(next) => {
+            save(next)
+            openReview(true)
+          }}
+        />
+      </>
+    )
   return (
     <main id='content' className='mx-auto w-full max-w-5xl px-5 py-7 md:px-10'>
       <div className='flex flex-wrap items-center justify-between gap-4'>
@@ -105,7 +125,13 @@ function Setup({
       </div>
       <div hidden={mode !== 'cloud'}>
         {account && !readPurchaseSelection(account)?.sku ? (
-          <CloudAgent key={account} account={account} name={name} />
+          <CloudAgent
+            key={account}
+            account={account}
+            name={name}
+            draft={draft}
+            edit={() => openReview(false)}
+          />
         ) : (
           <BuyBox account={account} />
         )}

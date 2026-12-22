@@ -1,7 +1,7 @@
 import '@/styles/index.css'
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import type { Claw } from '@/lib/api'
 
 const claws: Claw[] = [
@@ -604,7 +604,7 @@ describe('Agents page', () => {
       .toHaveAttribute('href', '/create-agent')
     await s.getByRole('link', { name: 'Create agent' }).click()
     await expect
-      .element(s.getByRole('heading', { name: 'Create an agent' }))
+      .element(page.getByRole('dialog', { name: 'New agent' }))
       .toBeVisible()
   })
 
