@@ -41,6 +41,11 @@ reuses. Any error reading the cache list or the pull request runs the lane.
 Repository variable PLATFORM_CI_REUSE=off turns reuse off. Prints
 `fingerprints=<json>` and `reused=<lanes>` too.
 
+Native proof uses authenticated Actions job records rather than shared build
+caches. A push may reuse a matching complete build on a merged PR since the
+last green main commit. A retry can reuse its previous attempt. The package
+stays attached to the original build. Release and manual runs build afresh.
+
 Prints `selected_jobs=<json list>`: each ci.yml job that reads a selected
 lane. platform/ci-gate fails when one of them was skipped or is not in its
 needs, and when the list is null (ci.yml does not read).
@@ -348,6 +353,7 @@ def reusable(lane, fp, refs_for, allowed):
 # A role matrix result is not a receipt for every possible part. Use Actions'
 # per-attempt job records, never a cache key writable by a PR. Compare
 # the tested checkout's scoped Git blobs and modes, including CI and tests.
+NATIVE = "checks-c0test-native"
 ROLE_LANES = {"checks-roles", "roles-tool-shelf", "roles-openbao"}
 
 
@@ -378,9 +384,9 @@ def draft_gate_only(run, repo, head, get):
                     ("failure" if j["name"] == "platform/ci-gate" else "skipped") for j in jobs))
 
 
-def role_passes(parts, keys, runner, get):
+def job_passes(parts, keys, runner, get, *, merge_sha=None):
     repo = os.environ["REPO"]
-    head = os.environ["HEAD"]
+    head = merge_sha or os.environ["HEAD"]
     event = os.environ["EVENT"]
     run_id, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     ref = os.environ.get("PR_REF", "")
@@ -434,7 +440,7 @@ def role_passes(parts, keys, runner, get):
         links = run["pull_requests"]
         if links == [] and os.environ["EVENT"] == "push":
             links = get(f"commits/{head}/pulls")
-            if len(links) != 1 or links[0]["merge_commit_sha"] != os.environ["HEAD"]:
+            if len(links) != 1 or links[0]["merge_commit_sha"] != (merge_sha or os.environ["HEAD"]):
                 return {}, "unlinked-merge"
         if (len(links) != 1 or ref != f"refs/pull/{links[0]['number']}/merge"
                 or links[0]["head"]["sha"] != head or links[0]["base"]["ref"] != "main"):
@@ -446,17 +452,40 @@ def role_passes(parts, keys, runner, get):
         return {}, "incomplete-jobs"
     passed = {}
     for part in parts:
-        matches = [j for j in jobs if j["name"] == f"checks-roles ({part})"]
+        name = NATIVE if part == NATIVE else f"checks-roles ({part})"
+        matches = [j for j in jobs if j["name"] == name]
         if len(matches) != 1:
             continue
         job = matches[0]
         receipt = f"Role inputs v1 {ref or TRUSTED_REF} {keys[part]} {part}"
+        if part == NATIVE:
+            receipt = f"Native inputs v1 {ref or TRUSTED_REF} {keys[part]}"
+            # A receipt alone cannot replace a clean build and package verification.
+            required = ("Test CI owner at its source boundaries", "Test binary-safe package verification",
+                        "Public pinned preparation then offline native tests and reproduction",
+                        "Verify reproduced package against source pins", "Retain the verified native package and proof")
+            if any([s["conclusion"] for s in job["steps"] if s["name"] == step] != ["success"]
+                   for step in required):
+                continue
         if (job["run_id"] == rid and job["run_attempt"] == number and job["head_sha"] == head
                 and job["status"] == "completed" and job["conclusion"] == "success"
                 and job["labels"] == [runner] and [step["conclusion"] for step in job["steps"]
                                                    if step["name"] == receipt] == ["success"]):
             passed[part] = f"{rid}/{number}/{int(job['id'])}"
     return passed, "missing-or-mismatched-job"
+
+
+def native_pass(key, commits):
+    """Only reuse a real build on a merged PR in this push window or the previous attempt."""
+    try:
+        retry = int(os.environ["GITHUB_RUN_ATTEMPT"]) > 1
+        for sha in ([None] if retry else commits):
+            passed, _ = job_passes([NATIVE], {NATIVE: key}, "ubuntu-latest", role_api, merge_sha=sha)
+            if NATIVE in passed:
+                return passed[NATIVE]
+    except Exception as exc:
+        print(f"native proof lookup failed, rebuilding: {type(exc).__name__}", file=sys.stderr)
+    return None
 
 
 BASE_PARTS = ("gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts")
@@ -483,7 +512,7 @@ def role_matrix(selected, reuse, keys):
     passed, reason = {}, "disabled-or-runner"
     if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604"):
         try:
-            passed, reason = role_passes(parts, keys, runner, role_api)
+            passed, reason = job_passes(parts, keys, runner, role_api)
         except Exception:
             passed, reason = {}, "lookup-failed"
     for part in parts:
@@ -543,6 +572,15 @@ def main():
     back = unreuse(lane_jobs(text, scopes), reused, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
+    if NATIVE in selected:
+        # Include the full workflow, selector, tests, package pins and native sources.
+        key = fingerprint(scopes[NATIVE], files or tracked())
+        print("native_key=" + key)
+        proof = native_pass(key, shas if event == "push" else []) if reuse_on else None
+        if proof:
+            print(f"{NATIVE} verified run/attempt/job {proof} for {key}", file=sys.stderr)
+            selected.remove(NATIVE)
+            reused.append(NATIVE)
     if ROLE_LANES <= scopes.keys():
         keys = role_keys(scopes, files or tracked())
         pending = role_matrix(selected, reuse_on and not every, keys) if selected & ROLE_LANES else []

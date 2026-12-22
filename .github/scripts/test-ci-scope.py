@@ -632,6 +632,33 @@ class RoleParts(unittest.TestCase):
         draft["conclusion"] = "success"
         self.assertEqual(self.pending(), self.parts)
 
+    def test_native_proof_requires_the_exact_successful_build_and_upload(self):
+        key = "f" * 40
+        steps = [f"Native inputs v1 {self.ref} {key}", "Test CI owner at its source boundaries",
+                 "Test binary-safe package verification", "Public pinned preparation then offline native tests and reproduction",
+                 "Verify reproduced package against source pins", "Retain the verified native package and proof"]
+        job = self.jobs[0]
+        job.update(name=s.NATIVE, steps=[dict(name=name, conclusion="success") for name in steps])
+        self.run["pull_requests"] = []
+        with mock.patch.object(s, "role_api", self.api.__getitem__):
+            self.assertEqual(s.native_pass(key, [self.merge]), "22/1/1")
+            self.assertIsNone(s.native_pass("e" * 40, [self.merge]))
+            for step in job["steps"]:
+                with mock.patch.dict(step, conclusion="skipped"):
+                    self.assertIsNone(s.native_pass(key, [self.merge]))
+            for field, value in (("labels", ["self-hosted"]), ("head_sha", self.merge),
+                                 ("run_attempt", 2), ("conclusion", "failure")):
+                with mock.patch.dict(job, {field: value}):
+                    self.assertIsNone(s.native_pass(key, [self.merge]))
+            with mock.patch.dict(os.environ, REF="refs/heads/release/test"):
+                self.assertIsNone(s.native_pass(key, [self.merge]))
+            with mock.patch.dict(os.environ, EVENT="workflow_dispatch"):
+                self.assertIsNone(s.native_pass(key, [self.merge]))
+            with mock.patch.dict(os.environ, HEAD="c" * 40):
+                self.assertEqual(s.native_pass(key, [self.merge]), "22/1/1")
+            self.api.clear()
+            self.assertIsNone(s.native_pass(key, [self.merge]))
+
     def test_all_base_parts_have_independent_evidence(self):
         self.assertEqual(set(s.BASE_PARTS), {"gateway", "reset", "plans", "guards",
                                              "deployment", "snapshots", "contracts"})

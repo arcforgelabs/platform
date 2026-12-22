@@ -2,6 +2,7 @@
 """Bounded offline owner/scope tests; no network, native compiler or providers."""
 import importlib.util,io,json,pathlib,tarfile,tempfile,unittest,zipfile,subprocess,sys,textwrap
 from unittest.mock import patch
+from threading import Barrier
 HERE=pathlib.Path(__file__).resolve().parent
 ROOT=HERE.parents[1]
 def load(name,path):
@@ -99,7 +100,17 @@ class ScopeAndProof(unittest.TestCase):
   original=[('blob1',name) for name in names];before=scope.fingerprint(self.scopes[self.lane],original,part)
   for name in names:self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],[('blob2' if p==name else h,p) for h,p in original],part),name)
   self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],original,part+'# changed owner job'))
- def test_job_is_existing_hosted_readonly_no_reuse_or_secrets(self):
+ def test_both_builds_overlap_and_either_failure_stops_proof(self):
+  for failed in (None,'a','b'):
+   started=Barrier(2,timeout=5);seen=[]
+   def build(label):
+    seen.append(label);started.wait()
+    if failed==label:raise c.Refused(label)
+   if failed:
+    with self.assertRaisesRegex(c.Refused,failed):c.parallel_builds(build)
+   else:c.parallel_builds(build)
+   self.assertCountEqual(seen,['a','b'])
+ def test_job_is_existing_hosted_readonly_no_shared_cache_or_secrets(self):
   job=self.parts[1][self.lane];self.assertIn('runs-on: ubuntu-latest',job);self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
   for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)
  def test_upload_retains_only_successful_verified_package_and_proof(self):

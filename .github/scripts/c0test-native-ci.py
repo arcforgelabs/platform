@@ -2,6 +2,7 @@
 """Existing hosted CI only: online public preparation, then two seccomp builds.
 No credentials, providers, backends, deployment, publication or shared cache.
 """
+from concurrent.futures import ThreadPoolExecutor
 import argparse,hashlib,io,json,os,pathlib,re,subprocess,sys,tarfile,urllib.parse,urllib.request,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 COMPONENT=ROOT/'scripts/c0test-native'
@@ -116,6 +117,11 @@ def verify_source(component):
   path=component/name;require(path.is_file() and not path.is_symlink() and digest(path.read_bytes())==h,'source closure mismatch');listed[name]=h
  actual={p.relative_to(component).as_posix() for p in component.rglob('*') if p.is_file() and p.name!='source-files.sha256' and '__pycache__' not in p.parts}
  require(actual==set(listed),'source closure inventory mismatch')
+def parallel_builds(build):
+ # Both drivers launch isolated subprocesses. Wait for both, propagating either failure.
+ with ThreadPoolExecutor(max_workers=2) as pool:
+  list(pool.map(build, ('a','b')))
+
 def main():
  parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--work',type=pathlib.Path,required=True);args=parser.parse_args();hosted(os.environ)
  require(not args.work.exists(),'CI scratch must be new');args.work.mkdir(mode=0o700);work=args.work.resolve()
@@ -132,13 +138,14 @@ def main():
  run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3','-I',str(COMPONENT/'test-build-inputs.py')],ROOT,clean_env(work/'python-driver',go_root,modules,False),work/'archive-tests.log',120)
  verify_unit_proof(work/'archive-tests.log',4)
  # Native build.py additionally Hash1-verifies ALL consumed module trees offline.
- for label in ['a','b']:
+ def build_and_test(label):
   build=work/('build-'+label);cache=work/('cache-'+label);cache.mkdir();base=clean_env(work/('driver-'+label),go_root,modules,False)
   run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3',str(COMPONENT/'build.py'),'--core-archive',str(cp),'--go-archive',str(gp),'--module-cache',str(modules),'--build-cache',str(cache),'--work',str(build),'--test'],ROOT,base,work/('build-'+label+'.log'))
   require('AF_INET and AF_INET6 socket denied (EPERM), inherited across exec' in (work/('build-'+label+'.log')).read_text(),'offline kernel guard receipt absent')
   verify_proof(build)
   run(['/usr/bin/python3',str(COMPONENT/'offline.py'),'/usr/bin/python3',str(COMPONENT/'test-artifact.py')],ROOT,base,work/('artifact-'+label+'.log'),120)
   verify_unit_proof(work/('artifact-'+label+'.log'),10)
+ parallel_builds(build_and_test)
  hashes=compare(work/'build-a',work/'build-b');(work/'proof.json').write_text(json.dumps({'native_source_closure':digest((COMPONENT/'source-files.sha256').read_bytes()),'artifacts':hashes,'status':'two independent source/toolchain/cache builds and all native tests pass; no installation/release authority'},indent=2)+'\n')
  print(json.dumps(hashes,sort_keys=True))
 if __name__=='__main__':main()

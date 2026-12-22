@@ -58,6 +58,7 @@ jobs:
       role_parts: ${{ steps.scope.outputs.role_parts }}
       role_keys: ${{ steps.scope.outputs.role_keys }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
+      native_key: ${{ steps.scope.outputs.native_key }}
       checks_c0test_native: ${{ steps.scope.outputs.checks_c0test_native }}
       roles_openbao: ${{ steps.scope.outputs.roles_openbao }}
       roles_tool_shelf: ${{ steps.scope.outputs.roles_tool_shelf }}
@@ -885,6 +886,8 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+    - name: Native inputs v1 ${{ github.ref }} ${{ needs.preflight.outputs.native_key }}
+      run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
     - name: Test CI owner at its source boundaries
       run: python3 -I .github/scripts/test-c0test-native-ci.py
     - name: Test binary-safe package verification
