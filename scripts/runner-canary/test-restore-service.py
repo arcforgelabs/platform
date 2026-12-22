@@ -25,6 +25,7 @@ def sign(key, purpose, row):
 
 class Restore(unittest.TestCase):
     identity = "exclusive"
+    pause_id = "pause"
 
     def setUp(self):
         self.clock = 1000
@@ -144,6 +145,27 @@ class Restore(unittest.TestCase):
         self.assertEqual(self.calls, ["auth_url", "poll", control.TARGET.split("/")[-1], "revoke-self"])
         with self.assertRaises(FileExistsError):
             service.reserve(self.root, [self.pin, "pause"])
+
+    def test_signed_wrong_pause_on_first_sample(self):
+        self.pause_id = "different"
+        with self.assertRaises(RuntimeError):
+            self.execute()
+        self.assertEqual(self.clock, 1000)
+        self.assertFalse(self.calls)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_pause_changes_during_fetch(self):
+        fetch = self.audit
+
+        def changed(*args):
+            reply = fetch(*args)
+            self.pause_id = "changed"
+            return reply
+
+        with patch.object(self, "audit", changed), self.assertRaises(RuntimeError):
+            self.execute()
+        self.assertEqual(self.clock, 1000)
+        self.assertFalse(self.calls)
 
     def test_before_login(self):
         for self.failure in (*service.CHANNELS, "false", "gap", "replay", "key", "challenge", "early"):

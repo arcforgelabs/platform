@@ -29,11 +29,7 @@ resource "linode_instance" "restore" {
   authorized_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINn2tauGC4/Uxg7nPcSPV0wyREbEmwzV67xhJlGwxYUZ discarded"]
 
   metadata {
-    user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
-      authkey               = tailscale_tailnet_key.join.key
-      tailscale_apt_key_fpr = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public fingerprint)
-      tailscale_version     = "1.104.4"
-    }))
+    user_data = base64gzip(templatefile("${path.module}/cloud-init.yaml.tftpl", local.recovery_inputs))
   }
 
   lifecycle {
