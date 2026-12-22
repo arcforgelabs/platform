@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
 import { Bot } from 'lucide-react'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { type Claw, useClaws } from '@/lib/api'
@@ -63,68 +62,54 @@ function RailLive({
   claws: Claw[] | undefined
 }) {
   const [open, setOpen] = useState(false)
-  const hoverOpened = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
+  const hide = () => {
+    clearTimeout(timer.current)
+    setOpen(false)
+  }
   const enter = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return
     clearTimeout(timer.current)
-    if (!open) {
-      timer.current = setTimeout(() => {
-        hoverOpened.current = true
-        setOpen(true)
-      }, 150)
-    }
-  }
-  const leave = (event: PointerEvent) => {
-    if (event.pointerType !== 'mouse') return
-    clearTimeout(timer.current)
-    if (open && hoverOpened.current) {
-      timer.current = setTimeout(() => setOpen(false), 150)
-    }
+    timer.current = setTimeout(() => setOpen(true), 150)
   }
   return (
-    <div className='relative isolate w-8'>
-      <Dialog.Root
-        modal={false}
-        open={open}
-        onOpenChange={(next) => {
-          clearTimeout(timer.current)
-          if (next) hoverOpened.current = false
-          setOpen(next)
+    <div
+      className='relative isolate w-8'
+      onPointerEnter={enter}
+      onPointerLeave={hide}
+      onPointerCancel={hide}
+      onBlur={(event) => {
+        if (!event.currentTarget.matches(':hover')) hide()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') hide()
+      }}
+    >
+      <div
+        role='status'
+        tabIndex={0}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(':focus-visible')) setOpen(true)
         }}
+        data-state={open ? 'open' : 'closed'}
+        aria-label={`${shown} ${shown === '1' ? 'agent' : 'agents'} online. ${line}.`}
+        className='relative z-10 flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring data-[state=open]:hover:bg-transparent'
       >
-        <Dialog.Trigger
-          onPointerEnter={enter}
-          onPointerLeave={leave}
-          onClick={(event) => {
-            if (!open || !hoverOpened.current) return
-            event.preventDefault()
-            clearTimeout(timer.current)
-            hoverOpened.current = false
-          }}
-          aria-label={`${shown} ${shown === '1' ? 'agent' : 'agents'} online. ${line}. Show status.`}
-          className='relative z-10 flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring data-[state=open]:hover:bg-transparent'
-        >
-          <Bot className='size-4' />
-          <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
-            {shown}
-          </span>
-          <span
-            className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
-          />
-        </Dialog.Trigger>
-        <Dialog.Content
-          aria-describedby={undefined}
+        <Bot className='size-4' />
+        <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
+          {shown}
+        </span>
+        <span
+          className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
+        />
+      </div>
+      {open && (
+        <div
+          role='tooltip'
+          aria-label='Agent status'
           className='absolute inset-y-0 start-0 flex w-56 flex-col justify-center gap-1 rounded-lg bg-sidebar ps-10 pe-3 text-xs whitespace-nowrap text-muted-foreground shadow-lg ring-1 ring-sidebar-border outline-hidden motion-safe:animate-[sidebar-status-reveal_180ms_ease-out_both]'
-          onPointerEnter={enter}
-          onPointerLeave={leave}
-          onOpenAutoFocus={(e) => e.preventDefault()}
-          onCloseAutoFocus={(e) => {
-            if (hoverOpened.current) e.preventDefault()
-          }}
         >
-          <Dialog.Title className='sr-only'>Agent status</Dialog.Title>
           <span className='flex h-4 items-center font-medium text-strong'>
             Agents online
           </span>
@@ -140,8 +125,8 @@ function RailLive({
             ))}
           </span>
           <span className='mt-1 flex h-1.5 items-center'>{line}</span>
-        </Dialog.Content>
-      </Dialog.Root>
+        </div>
+      )}
     </div>
   )
 }
