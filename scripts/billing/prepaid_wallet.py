@@ -119,7 +119,7 @@ class Wallet:
             row = self.db.execute("""SELECT * FROM holds WHERE reservation=? AND service='ai'
                 AND receipt IS NULL""", (key,)).fetchone()
             require(row and row["quote"] == canonical(q))
-            call = self.db.execute("SELECT * FROM calls WHERE reservation=?", (key,)).fetchone()
+            call = self.db.execute("SELECT * FROM chargeable_calls WHERE reservation=?", (key,)).fetchone()
             require(call and call["account"] == job["account"] and type(revision) is int
                     and call["revision"] == revision and call["usage"] is None)
             state = self.runtime._row(job["account"])
@@ -133,20 +133,63 @@ class Wallet:
             self.db.execute("INSERT INTO claims VALUES(?,?)", (key, state["epoch"]))
             return dict(self.runtime._dispatch(job, call), freezeId=state["epoch"], expires=expires)
 
-    def settle(self, envelope):
+    def cancel_ai(self, job, revision, quote):
+        """Cancel before dispatch claim. Claim and cancellation share the writer lock."""
+        return self._release_ai(job, revision, quote, None)
+
+    def release_ai(self, job, revision, quote, envelope):
+        """Release after claim only on independent proof of terminal non-use."""
+        require(type(envelope) is dict and set(envelope) == {"requestId", "reservationId", "evidence"})
+        require(all(identifier(v) for v in envelope.values()))
+        return self._release_ai(job, revision, quote, dict(envelope))
+
+    def _release_ai(self, job, revision, quote, envelope):
+        job, q = dict(job), dict(quote)
+        validate(job)
+        require(type(revision) is int and 0 < revision <= MAX_VERSION)
+        with self.runtime._write():
+            key = q["reservationId"]
+            row = self.db.execute("""SELECT * FROM holds WHERE reservation=? AND service='ai'
+                AND receipt IS NULL AND reflected=0""", (key,)).fetchone()
+            require(row and row["quote"] == canonical(q) and row["grant_id"] == job["grantId"])
+            call = self.db.execute("SELECT * FROM calls WHERE reservation=?", (key,)).fetchone()
+            require(call and call["account"] == job["account"] and call["revision"] == revision
+                    and call["request"] == row["request"] == q["requestId"]
+                    and call["usage"] is None and call["generation"] is None)
+            require(canonical(self.runtime._binding(job["account"], revision)) == canonical(job))
+            claim = self.db.execute("SELECT epoch FROM claims WHERE reservation=?", (key,)).fetchone()
+            require((claim is None) == (envelope is None))
+            evidence = None
+            if envelope is not None:
+                require(envelope["reservationId"] == key and envelope["requestId"] == call["request"])
+                evidence = envelope["evidence"]
+            prior = self.db.execute("SELECT evidence FROM ai_releases WHERE reservation=?", (key,)).fetchone()
+            if prior:
+                require(prior["evidence"] == evidence)
+                return False
+            if claim:
+                dispatch = dict(self.runtime._dispatch(job, call), freezeId=claim["epoch"])
+                require(self.readers.no_charge_verified(dispatch, dict(envelope)) is True)
+            self.db.execute("INSERT INTO ai_releases VALUES(?,?)", (key, evidence))
+            self.db.execute("UPDATE holds SET outstanding=0,micros=0 WHERE reservation=?", (key,))
+            return True
+
+    def settle(self, envelope, *, expected_reservation=None):
         """Replace the hold with one final cost. Unknown outcomes retain the hold."""
         with self.runtime._write():
             receipt = self.readers.authenticate(envelope)
             require(set(receipt) == {"reservationId", "sourceId", "amountE8", "micros", "evidence"})
             require(all(identifier(receipt[k]) for k in ("reservationId", "sourceId", "evidence")))
             key = receipt["reservationId"]
+            if expected_reservation is not None:
+                require(key == expected_reservation)
             row = self.db.execute("SELECT * FROM holds WHERE reservation=?", (key,)).fetchone()
             require(row is not None)
             encoded = canonical(receipt)
             if row["receipt"] is not None:
                 require(encoded == row["receipt"])
                 return False
-            call = self.db.execute("SELECT * FROM calls WHERE reservation=?", (key,)).fetchone()
+            call = self.db.execute("SELECT * FROM chargeable_calls WHERE reservation=?", (key,)).fetchone()
             if row["service"] == "ai":
                 require(self.db.execute("SELECT 1 FROM claims WHERE reservation=?", (key,)).fetchone())
                 require(call and call["usage"] and call["generation"] == receipt["sourceId"])
