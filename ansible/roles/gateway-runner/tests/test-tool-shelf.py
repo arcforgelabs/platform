@@ -504,5 +504,20 @@ class ShelfList(unittest.TestCase):
         self.assertLess(names.index("Point current at this shelf"), names.index("Link each fixed tool path through current"))
 
 
+def load_tests(loader, tests, pattern):
+    """Spread expensive host installs evenly while keeping local discovery complete."""
+    part = os.environ.get("SHELF_PART")
+    if part is None:
+        return tests
+    parts = ("tool-shelf-1", "tool-shelf-2", "tool-shelf-3")
+    index = parts.index(part)
+    shard = unittest.TestSuite()
+    for suite in tests:
+        shard.addTests(list(suite)[index::len(parts)])
+    if not shard.countTestCases():
+        raise ValueError("empty shelf partition")
+    return shard
+
+
 if __name__ == "__main__":
     unittest.main()

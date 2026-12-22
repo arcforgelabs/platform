@@ -88,7 +88,7 @@ class ScopeAndProof(unittest.TestCase):
   self.assertFalse(any(scope.regex(glob).match('docs/unrelated.md') for glob in self.scopes[self.lane]))
  def test_package_tests_run_in_existing_lane(self):
   job=self.parts[1][self.lane]
-  self.assertIn('python3 -B -I scripts/c0test-package/test-verify.py',job)
+  self.assertIn('python3 -B -I scripts/c0test-package/test-verify.py',self.parts[1]['native-build'])
   self.assertIn('python3 -B -I scripts/c0test-package/verify.py',job)
   self.assertLess(job.index('Verify reproduced package against source pins'),job.index('Retain the verified native package and proof'))
  def test_selection_requires_real_job_in_existing_gate(self):
@@ -99,14 +99,25 @@ class ScopeAndProof(unittest.TestCase):
   original=[('blob1',name) for name in names];before=scope.fingerprint(self.scopes[self.lane],original,part)
   for name in names:self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],[('blob2' if p==name else h,p) for h,p in original],part),name)
   self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],original,part+'# changed owner job'))
- def test_job_is_existing_hosted_readonly_no_reuse_or_secrets(self):
-  job=self.parts[1][self.lane];self.assertIn('runs-on: ubuntu-latest',job);self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
-  for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)
+ def test_two_builds_are_required_before_comparison(self):
+  build=self.parts[1]['native-build'];verify=self.parts[1][self.lane]
+  self.assertIn('copy: [a, b]',build)
+  self.assertIn('name: build-${{ matrix.copy }}',build)
+  self.assertLess(build.index('--mode build'),build.index('Verify this package against source pins'))
+  self.assertLess(build.index('Verify this package against source pins'),build.index('actions/upload-artifact@'))
+  self.assertIn('needs: [preflight, native-build]',verify)
+  self.assertIn('--mode compare',verify)
+  self.assertIn('native-build',scope.selected_jobs(self.workflow,self.scopes,{self.lane}))
+  self.assertIn('- native-build',self.parts[1]['ci-gate'])
+ def test_job_is_existing_hosted_readonly_no_shared_cache_or_secrets(self):
+  for job in (self.parts[1][self.lane],self.parts[1]['native-build']):
+   self.assertIn('runs-on: ubuntu-latest',job);self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
+   for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)
  def test_upload_retains_only_successful_verified_package_and_proof(self):
   job=self.parts[1][self.lane]
   marker='    - name: Retain the verified native package and proof'
   self.assertEqual(job.count('actions/upload-artifact@'),1)
-  build=job.index('    - name: Public pinned preparation then offline native tests and reproduction')
+  build=job.index('    - name: Compare every file and the complete packages')
   upload=job.index(marker);self.assertGreater(upload,build)
   step=job[upload:]
   self.assertIn('actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',step)

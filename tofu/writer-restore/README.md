@@ -1,7 +1,7 @@
 # Writer restore host (#2059)
 
-Source only. Hold creation until the reviewed restore program is included in
-first boot. The host cannot be administered over SSH. It must independently
+Disabled source only. Hold creation until the reviewed live adapters and
+activation procedure are included in first boot. The host cannot be administered over SSH. It must independently
 observe the pause, wait at least 490 seconds and all prior expiries, verify a
 fresh Staff approval and restore only the exact GitHub policy. Loss of this
 host leaves a stopped writer stopped. Emergency recovery remains separate.
@@ -21,3 +21,86 @@ On a failed join, check the existing device and revoke unused enrollment
 before considering any separately reviewed replacement. Never retry a
 creation with an unknown result. Changes to first boot require a new
 reviewed deployment because instance metadata is ignored after creation.
+
+## Disabled first boot
+
+OpenTofu packages an explicit list of source files from the same reviewed
+checkout. Render from the full repository. The gzip cloud-config includes
+the code and its digest. The digest catches damaged delivery. Trust still
+depends on the reviewed plan and the host metadata path.
+
+Before joining the tailnet, the installer masks all four units and creates
+locked system accounts with private state directories. It runs import
+checks as those users. The units have no install target, refuse manual
+start and end in failure even if someone removes a mask. No listener,
+authority database, signing material or activation switch is installed by
+these checks. Replacing the disabled units requires a new reviewed change.
+
+| Account | Allowed work after qualification |
+| --- | --- |
+| writer-observer | Collect independent evidence. No lease access. |
+| writer-supervisor | Own the sole SQLite authority under /var/lib/writer-supervisor. Verify signed release separately. |
+| writer-restore | Hold the global lock during one attended restore. Keep its private journal outside the database directory. |
+| writer-dispatch | Request the pilot lease after authenticating the operation and validating the order digest. |
+
+The local client in scripts/runner-canary/fence_socket.py uses one Unix
+SEQPACKET connection per lease at /run/writer-supervisor/fence.sock.
+The kernel supplies credentials on connection and on each packet. The
+supervisor checks the caller account. The client checks the supervisor.
+Use the same process and group for each end throughout the connection.
+
+Send canonical JSON with op set to acquire and pin set to the control
+digest for restore. Dispatch uses the delegation digest and must supply
+scope. Only the supervisor chooses pilot. Neither client supplies a target.
+The reply carries identity, generation and pause_id. A check request has
+only op set to check. Only a true current response permits work. On a
+failed check abandon the connection. Disconnect never frees the attempt.
+There is no release request on this socket.
+
+Before activation, verify the actual metadata size and gzip handling,
+the four kernel identities and isolation on the chosen image. Provide
+the independent audit feed, approved public pins, Staff approval adapter,
+host address check, durable journal, and supervisor process that binds
+the socket and proves the old executor stopped before accepting signed
+release. Keep all clients away from the database. Gateway 1 owns external
+dispatch authentication. Do not share this pilot identity with Console.
+
+Run python3 -I -B tofu/writer-restore/test-firstboot.py from the repository
+root with OpenTofu 1.13.1, PyYAML and systemd-analyze. This uses a dummy
+join value and no backend. Run python3 -B scripts/runner-canary/test-fence-socket.py
+for kernel socket checks with a synthetic account map.
+
+## Observer evidence contract
+
+The disabled observer imports restore_collector.Collector. Its audit method
+implements the existing service.audit(pin, nonce, fence) call. Only trusted
+host wiring may select the active installation digest, lock identity,
+pause UUID, start time and public key pins. The restore client receives
+only the aggregate isolation statement. No signer or transport is enabled.
+
+For every sample, collect(challenge) must obtain one signed statement per
+source in parallel within the five-second budget. Return pairs of source
+name and (canonical JSON bytes, Ed25519 signature). Preserve duplicates
+so the collector can reject them. Use independent audit
+identities for github, issuer, requester, verifier, publisher, cleanup,
+inspector and openbao. Their public pins are distinct from the aggregate
+audit pin. Never reuse workload signing keys or trust client-supplied pins.
+
+Each source signs the exact challenge including installation, fence,
+pause_id, since, as_of, nonce and a new collection UUID. Include the source name.
+Set complete and cumulative to true. Require empty interruptions, pending
+and uncertain arrays. Report last_expiry with nonnegative Unix seconds
+for assertions, sessions and providers. Use zero only for verified absence.
+The seven channels must attest continuous pause. The separate OpenBao
+source must attest continuous absence of the exact delegated GitHub policy.
+Sign the canonical bytes after the writer-2059/isolation-source prefix
+and one NUL byte. The collector verifies every reply before requesting
+the aggregate signature under the distinct writer-2059/isolation domain.
+
+Any failed sample stops this collector. Reconcile before a fresh wait.
+The highest expiry per category controls the existing 490-second barrier.
+These statements require independent continuous history. A snapshot of
+current status cannot establish coverage. This contract does not authorize
+sign-out, retirement or supervisor release.
+
+Run python3 -B scripts/runner-canary/test-restore-collector.py offline.

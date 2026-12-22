@@ -1,0 +1,172 @@
+const fs = require('fs'),
+  p = require('path'),
+  http = require('http')
+const base = p.resolve(__dirname, '../..')
+const root = p.resolve(base, 'dist')
+const port = Number(process.env.PORT || 32883)
+if (!Number.isInteger(port) || port < 1024 || port > 65535)
+  throw Error('Invalid PORT')
+fs.accessSync(p.join(root, 'index.html'))
+async function start() {
+  const { openConsole } = await import('./console.mjs')
+  const app = await openConsole(
+    process.argv.includes('--persist')
+      ? p.join(base, '.preview-pg-' + port)
+      : undefined
+  )
+  const snapshot = p.join(__dirname, 'catalog.json')
+  if (!process.argv.includes('--bare')) {
+    const rows = JSON.parse(fs.readFileSync(snapshot, 'utf8'))
+    await app.pg.transaction(async (tx) => {
+      await tx.exec('delete from fixture.catalog')
+      for (const row of rows) {
+        if (
+          !row.path.startsWith('/api/preview/clawhub-template') ||
+          !['application/json', 'image/png'].includes(row.mime)
+        )
+          throw Error('Invalid catalog')
+        await tx.query(
+          'insert into fixture.catalog(path,mime,data) values ($1,$2,$3)',
+          [row.path, row.mime, Buffer.from(row.data, 'base64')]
+        )
+      }
+    })
+  }
+  const mime = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css',
+    '.js': 'application/javascript',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.woff2': 'font/woff2',
+    '.webp': 'image/webp',
+    '.jpg': 'image/jpeg',
+    '.json': 'application/json',
+    '.webmanifest': 'application/manifest+json',
+  }
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (
+        !['127.0.0.1:' + port, 'localhost:' + port].includes(
+          req.headers.host
+        ) ||
+        req.method !== 'GET'
+      )
+        return res.writeHead(403).end('Method not allowed')
+      const u = new URL(req.url, 'http://127.0.0.1:' + port),
+        s = u.pathname
+      res.setHeader('cache-control', 'no-store')
+      res.setHeader(
+        'Content-Security-Policy',
+        "connect-src 'self'; form-action 'self'; frame-src 'self' blob:; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'"
+      )
+
+      if (s === '/review-mode') {
+        res.setHeader(
+          'Set-Cookie',
+          'mode=' +
+            (['member', 'solo', 'staff', 'new', 'team', 'connected'].includes(
+              u.search.slice(1)
+            )
+              ? u.search.slice(1)
+              : 'team') +
+            '; Path=/; SameSite=Strict'
+        )
+        return res.writeHead(302, { location: '/' }).end()
+      }
+      const mode = req.headers.cookie?.match(/mode=(\w+)/)?.[1] || 'team'
+      if (
+        ['/api/', '/auth/', '/checkout/'].some((prefix) => s.startsWith(prefix))
+      ) {
+        const response = await app.read(u, mode)
+        return res
+          .writeHead(response.status, Object.fromEntries(response.headers))
+          .end(Buffer.from(await response.arrayBuffer()))
+      }
+      const file = p.resolve(root, p.extname(s) ? '.' + s : 'index.html')
+      if (!file.startsWith(p.resolve(root) + p.sep))
+        return res.writeHead(404).end()
+      let buf = fs.readFileSync(file)
+
+      res
+        .writeHead(200, {
+          'content-type': mime[p.extname(file)] || 'application/octet-stream',
+        })
+        .end(buf)
+    } catch {
+      res.writeHead(404).end()
+    }
+  })
+  await new Promise((resolve, reject) =>
+    server.once('error', reject).listen(port, '127.0.0.1', resolve)
+  )
+  const url = 'http://127.0.0.1:' + port
+  console.log('Ready', url)
+  async function stop() {
+    await new Promise((resolve) => server.close(resolve))
+    await app.close()
+  }
+  if (process.argv.includes('--check')) {
+    try {
+      const assert = require('node:assert/strict')
+      const check = (path, status, headers = {}, method = 'GET') =>
+        new Promise((resolve, reject) => {
+          http
+            .request(url + path, { headers, method }, (res) => {
+              const chunks = []
+              res.on('data', (c) => chunks.push(c))
+              res.on('end', () => {
+                try {
+                  assert.equal(res.statusCode, status, path)
+                  resolve(Buffer.concat(chunks).toString())
+                } catch (e) {
+                  reject(e)
+                }
+              })
+            })
+            .on('error', reject)
+            .end()
+        })
+      if (!process.argv.includes('--bare')) {
+        const prefix = '/api/preview/clawhub-templates'
+        const { templates } = JSON.parse(await check(prefix, 200))
+        assert.ok(templates.length)
+        for (const { id, version, icon } of templates) {
+          JSON.parse(
+            await check(
+              prefix + '?' + new URLSearchParams({ id, version }),
+              200
+            )
+          )
+          if (icon) await check(icon, 200)
+        }
+        console.log('Templates checked', templates.length)
+      }
+      const html = await check('/', 200)
+      const asset = html.match(/src="(\/assets\/[^"]+\.js)"/)[1]
+      assert.ok((await check(asset, 200)).length > 1000)
+      const funding = '/api/accounts/c7k2mq/billing/funding'
+      const wallet = JSON.parse(
+        await check(funding, 200, { host: 'localhost:' + port })
+      )
+      assert.equal(wallet.state, 'verified')
+      await check(funding, 404, { cookie: 'mode=member' })
+      await check('/', 403, { host: 'invalid.example' })
+      await check('/', 403, {}, 'POST')
+      console.log(
+        'Checks passed. Catalog rows:',
+        (await app.pg.query('select count(*) as n from fixture.catalog'))
+          .rows[0].n
+      )
+    } finally {
+      await stop()
+    }
+  } else {
+    for (const signal of ['SIGINT', 'SIGTERM'])
+      process.once(signal, () => stop().then(() => process.exit()))
+  }
+}
+start().catch((e) => {
+  console.error(e)
+  process.exit(1)
+})

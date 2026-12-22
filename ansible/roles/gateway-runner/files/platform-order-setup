@@ -5,6 +5,7 @@
     platform-order-setup backup-key <box id> <full main SHA>
     platform-order-setup minter-check <full main SHA>
     platform-order-setup cloudflare-usage <full main SHA>
+    platform-order-setup openai-report <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
             platform-order-setup remove-key vultr-owner
 
@@ -131,6 +132,7 @@ is not a commit: the caller names the reviewed SHA. A journal remains
 an operational prerequisite.
 """
 import datetime
+from decimal import Decimal
 import http.client
 import importlib.machinery
 import importlib.util
@@ -173,7 +175,7 @@ VULTR_IDENTITIES = {
 }
 MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check",
-         "cloudflare-usage")
+         "cloudflare-usage", "openai-report")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
 # bootstrap-apply-revoke: the apply key file of tofu/bootstrap and its token name (tofu/bootstrap README).
@@ -1385,6 +1387,124 @@ def cloudflare_usage():
     print("Cloudflare read only:", json.dumps(usage_totals(raw[:-1].decode("ascii"), day), sort_keys=True))
 
 
+def openai_page(key, kind, start, end):
+    # Fixed network surface. No SDK retries, proxy, redirects or provider error text.
+    path = {"costs": "costs", "usage": "usage/completions"}[kind]
+    # Leave one bucket of page headroom. The requested interval stays seven days.
+    query = (f"start_time={start}&end_time={end}&bucket_width=1d&limit=8"
+             "&group_by=project_id&group_by=api_key_id")
+    conn = http.client.HTTPSConnection("api.openai.com", timeout=15)
+    try:
+        conn.request("GET", f"/v1/organization/{path}?{query}",
+                     headers={"Authorization": "Bearer " + key, "Accept": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise Refused(f"OpenAI {kind} HTTP {response.status}")
+        raw = response.read(2_000_001)
+        if len(raw) > 2_000_000 or response.headers.get_content_type() != "application/json":
+            raise Refused("invalid OpenAI report size or type")
+    finally:
+        conn.close()
+
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise Refused("duplicate OpenAI report field")
+        return obj
+
+    return json.loads(raw.decode("utf-8"), parse_float=Decimal, object_pairs_hook=unique)
+
+
+def openai_totals(page, kind, start):
+    """Report observed values only. Never use account totals for customer charges."""
+    def check(ok, reason):
+        if not ok:
+            raise Refused(f"incomplete OpenAI {kind} report ({reason})")
+
+    check(isinstance(page, dict) and page.get("object") == "page", "page type")
+    check(page.get("has_more") is False and page.get("next_page") is None, "pagination")
+    check(isinstance(page.get("data"), list) and len(page["data"]) == 7, "day count")
+    days, groups = set(), set()
+    total = keyed = 0
+    scale = 18
+    for bucket in page["data"]:
+        check(isinstance(bucket, dict) and bucket.get("object") == "bucket", "bucket type")
+        t, end = bucket.get("start_time"), bucket.get("end_time")
+        check(type(t) is int and type(end) is int and t in range(start, start + 7*86400, 86400)
+              and end == t + 86400 and t not in days, "day boundaries")
+        days.add(t)
+        check(isinstance(bucket.get("results"), list), "results")
+        for row in bucket["results"]:
+            check(isinstance(row, dict), "row type")
+            # Both dimensions are optional. Missing values never count as keyed.
+            project, key = row.get("project_id"), row.get("api_key_id")
+            check(all(v is None or (type(v) is str and 0 < len(v) <= 256) for v in (project, key)), "dimensions")
+            group = (t, project, key)
+            check(group not in groups, "duplicate group")
+            groups.add(group)
+            keyed += int(bool(project and key))
+            if kind == "costs":
+                check(row.get("object") == "organization.costs.result", "cost type")
+                amount = row.get("amount")
+                check(isinstance(amount, dict) and amount.get("currency") == "usd", "currency")
+                value = amount.get("value")
+                check(type(value) in (Decimal, int), "amount type")
+                value = Decimal(value)
+                check(value.is_finite() and -64 <= value.as_tuple().exponent <= 18
+                      and value.copy_abs() < 10**12, "amount range")
+                # Preserve all reported digits, including signed adjustments.
+                digits = -value.as_tuple().exponent
+                if digits > scale:
+                    total *= 10**(digits - scale)
+                    scale = digits
+                num, den = value.as_integer_ratio()
+                total += num * 10**scale // den
+            else:
+                count = row.get("num_model_requests")
+                check(row.get("object") == "organization.usage.completions.result", "usage type")
+                check(type(count) is int and 0 <= count < 2**53, "request count")
+                total += count
+    whole, fraction = divmod(abs(total), 10**scale)
+    observed = total if kind == "usage" else f"{'-' if total < 0 else ''}{whole}.{fraction:0{scale}d}"
+    return {"days": len(days), "groups": len(groups), "keyed_groups": keyed,
+            "usd" if kind == "costs" else "requests": observed if groups else None}
+
+
+REPORT_OWNER = 0
+
+
+def reporting_source(roles, github, repo, token, commit):
+    sha = roles.resolve(github, repo, token, commit, trains=False)
+    installed = roles.installed_status(sha)
+    if sha != commit or installed["activation"] != "verified" or installed["installed_floor"] != sha:
+        raise Refused("OpenAI reporting needs the verified installed source")
+    return sha
+
+
+def openai_report():
+    if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0:
+        raise Refused("OpenAI reporting requires direct operator sudo")
+    directory = SECRETS / "billing"
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != REPORT_OWNER or info.st_mode & 0o077:
+        raise Refused("unsafe reporting directory")
+    with os.fdopen(os.open(directory / "openai-reporting", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != REPORT_OWNER
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise Refused("unsafe reporting file")
+        raw = stream.read(268)
+    if not re.fullmatch(rb"sk-admin-[A-Za-z0-9_-]{20,256}\n", raw):
+        raise Refused("invalid reporting credential")
+    end = int(time.time()) // 86400 * 86400
+    start = end - 7*86400
+    report = {"start_utc": start, "end_exclusive_utc": end}
+    for kind in ("costs", "usage"):
+        page = openai_page(raw[:-1].decode("ascii"), kind, start, end)
+        report[kind] = openai_totals(page, kind, start)
+    print("OpenAI read only:", json.dumps(report, sort_keys=True))
+
+
 def run(mode, box, dest, *, delivery=None):
     if mode in VULTR_IDENTITIES:
         vultr_keys(dest, mode)
@@ -1409,6 +1529,8 @@ def run(mode, box, dest, *, delivery=None):
         standing("minter-check", "--allow-ip", GATEWAY_IP, show=True)
     elif mode == "cloudflare-usage":
         cloudflare_usage()
+    elif mode == "openai-report":
+        openai_report()
     else:
         backup_key(dest, box, replacement=mode == "archive-backup-key")
 
@@ -1427,6 +1549,8 @@ def main(argv):
         raise SystemExit(__doc__)
     if mode == "cloudflare-usage" and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("Cloudflare usage requires direct operator sudo")
+    if mode == "openai-report" and os.environ.get("SUDO_USER") != "samuel":
+        raise Refused("OpenAI reporting requires direct operator sudo")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
@@ -1452,7 +1576,9 @@ def main(argv):
         repo = json.load(stream)["repo"]
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if mode in ("runner-canary-state-bucket", "clawrouter-staging-state-bucket"):
+    if mode == "openai-report":
+        sha = reporting_source(RS, tt.github, repo, token, commit)
+    elif mode in ("runner-canary-state-bucket", "clawrouter-staging-state-bucket"):
         sha = RS.resolve(tt.github, repo, token, commit, trains=False)
     else:
         sha = RS.resolve(tt.github, repo, token, commit)

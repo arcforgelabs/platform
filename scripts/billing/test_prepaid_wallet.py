@@ -1,0 +1,205 @@
+"""Disposable integration tests. No remote reader, secret or provider."""
+from concurrent.futures import ThreadPoolExecutor
+import unittest
+
+import payer_mapping as m
+import test_router_runtime as router
+import test_openai_reconciliation as billing
+from openai_provisioning import Held
+from prepaid_wallet import Wallet, Insufficient
+
+AT = 86400000
+
+
+class Admission(unittest.TestCase):
+    def setUp(self):
+        self.f = router.Integration("test_enroll_usage_rotation_and_history")
+        self.b = billing.Evidence("test_grant_and_replay")
+        for case in (self.f, self.b):
+            self.addCleanup(case.doCleanups)
+            case.setUp()
+        self.job = self.f.enroll()
+        self.b.payment.update(expires=AT+1000)
+        self.g = self.b.grant
+        self.g.update(remaining=100, reflectedIds=[], expires=AT+1000)
+        self.r = self.b.s
+        span = m.Period(0, 86401)
+        resource = m.Resource("openai", self.job["project"], "api_key", "key1")
+        ownership = m.Ownership(self.f.a, resource, span, "installed", True)
+        self.r.inventory.return_value = m.Inventory(span, (ownership,), self.b.inventory(86401).payers, True)
+        self.r.now_ms.return_value = AT
+        self.r.claim_verified.return_value = self.r.quote_verified.return_value = self.r.final_verified.return_value = True
+        self.r.authenticate.side_effect = lambda e: e
+        self.w = Wallet(self.f.runtime, self.r)
+        self.cost = dict(reservationId="hold1", sourceId="generation1", evidence="final",
+                         amountE8=60, micros=200)
+
+    def quote(self, i=1, service="ai", maximum=100):
+        return dict(service=service, requestId=f"request{i}", reservationId=f"hold{i}",
+                    resource="box1", policy="box_one", priceId="price", maximumE8=maximum,
+                    reservedAt=AT, expires=AT+500, ceilingMicros=247 if service == "ai" else 0,
+                    model="model.1")
+
+    def reserve(self, *args, **changes):
+        return self.w.reserve(self.job, 1, dict(self.quote(*args), **changes))
+
+    def test_exact_replay_after_restart_and_shared_pool(self):
+        for i, service in enumerate(("ai", "access", "storage", "compute"), 1):
+            self.assertEqual(self.reserve(i, service, 25), f"hold{i}")
+        self.f.restart()
+        self.w = Wallet(self.f.runtime, self.r)
+        self.assertRaises(Held, self.reserve, 1, "ai", 25)
+        self.assertRaises(Held, self.reserve, 1, "storage", 1)
+        self.assertRaises(Insufficient, self.reserve, 5, "compute", 1)
+        self.assertEqual(self.w.db.execute("SELECT count(*) FROM calls").fetchone()[0], 1)
+
+    def test_no_spend_on_uncertainty_or_rollback(self):
+        self.f.allowed = False
+        self.assertRaises(Held, self.reserve)
+        self.f.allowed = True
+        self.r.now_ms.return_value = AT+500
+        self.assertRaises(Held, self.reserve)
+        self.r.now_ms.return_value = AT
+        self.g["grantId"] = "other"
+        self.assertRaises(Held, self.reserve)
+        self.g["grantId"] = "grant"
+        self.f.edge.fallback = True
+        self.assertRaises(Held, self.reserve)
+        self.f.edge.fallback = False
+        self.assertEqual(self.w.db.execute("SELECT count(*) FROM holds").fetchone()[0], 0)
+        self.assertEqual(self.w.db.execute("SELECT count(*) FROM calls").fetchone()[0], 0)
+        self.reserve()
+
+    def test_cap_includes_open_holds(self):
+        self.reserve(1, "ai", 50, ceilingMicros=100000)
+        self.assertRaises(Insufficient, self.reserve, 2, "ai", 1, policy="different")
+        self.reserve(3, "access", 50)
+
+    def test_evidence_and_exact_ack(self):
+        self.reserve()
+        self.assertRaises(Held, self.w.settle, self.cost)
+        self.assertRaises(Held, self.f.runtime.record_usage, router.sign(self.f.event(self.job)))
+        self.assertRaises(Held, self.f.runtime.usage_day, self.job["project"], "key1", AT)
+        self.w.claim_ai(self.job, 1, self.quote())
+        self.f.runtime.record_usage(router.sign(self.f.event(self.job)))
+        self.assertRaises(Held, self.w.settle, dict(self.cost, sourceId="another"))
+        self.assertRaises(Held, self.w.settle, dict(self.cost, amountE8=101))
+        self.assertTrue(self.w.settle(self.cost))
+        self.assertFalse(self.w.settle(self.cost))
+        self.assertRaises(Held, self.w.settle, dict(self.cost, amountE8=20))
+        self.assertRaises(Insufficient, self.reserve, 2, "compute", 41)
+        self.g.update(remaining=40, observedAt=1001, evidence="next")
+        self.assertRaises(Held, self.reserve, 2, "compute", 40)
+        self.g["reflectedIds"] = ["unknown"]
+        self.assertRaises(Held, self.reserve, 2, "compute", 40)
+        self.g["reflectedIds"] = ["hold1"]
+        self.reserve(2, "compute", 40)
+        self.g["reflectedIds"] = []
+        self.assertRaises(Held, self.reserve, 3)
+        self.g["reflectedIds"] = ["hold1"]
+        self.assertRaises(Insufficient, self.reserve, 3, "storage", 1)
+
+    def test_exhaustion(self):
+        self.g.update(remaining=0)
+        self.assertRaises(Insufficient, self.reserve)
+
+    def test_cancel_before_claim_restores_funds_and_cap_once(self):
+        q = dict(self.quote(), ceilingMicros=100000)
+        self.w.reserve(self.job, 1, q)
+        self.assertRaises(Held, self.w.cancel_ai, self.job, 1, dict(q, maximumE8=99))
+        self.assertRaises(Held, self.w.cancel_ai, dict(self.job, keyRef="wrong"), 1, q)
+        self.assertTrue(self.w.cancel_ai(self.job, 1, q))
+        self.f.restart()
+        self.w = Wallet(self.f.runtime, self.r)
+        self.assertFalse(self.w.cancel_ai(self.job, 1, q))
+        self.assertRaises(Held, self.w.claim_ai, self.job, 1, q)
+        self.assertRaises(Held, self.w.reserve, self.job, 1, q)
+        self.assertEqual(self.f.runtime.usage_day(self.job["project"], "key1", AT), [])
+        self.reserve(2, ceilingMicros=100000)
+        self.assertRaises(Insufficient, self.reserve, 3, "compute", 1)
+
+    def test_claimed_requires_terminal_proof_and_never_exports(self):
+        self.reserve()
+        q = self.quote()
+        fence = self.w.claim_ai(self.job, 1, q)
+        proof = dict(requestId="request1", reservationId="hold1", evidence="no_send")
+        def release(e):
+            return self.w.release_ai(self.job, 1, q, e)
+
+        self.assertRaises(Held, self.w.cancel_ai, self.job, 1, q)
+        self.r.no_charge_verified.return_value = False
+        self.assertRaises(Held, release, proof)
+        self.r.no_charge_verified.side_effect = TimeoutError
+        self.assertRaises(Held, release, proof)
+        self.assertRaises(Insufficient, self.reserve, 2, "storage", 1)
+        self.r.no_charge_verified.side_effect = None
+        self.r.no_charge_verified.return_value = True
+        self.assertRaises(Held, release, dict(proof, requestId="other"))
+        self.assertTrue(release(proof))
+        self.r.no_charge_verified.assert_called_with({k: v for k, v in fence.items() if k != "expires"}, proof)
+        self.assertFalse(release(proof))
+        self.assertRaises(Held, release, dict(proof, evidence="different"))
+        self.assertRaises(Held, self.f.runtime.record_usage, router.sign(self.f.event(self.job)))
+        self.assertRaises(Held, self.w.settle, self.cost)
+        self.assertEqual(self.f.runtime.usage_day(self.job["project"], "key1", AT), [])
+        self.reserve(2, "compute", 100)
+        self.f.runtime.freeze_and_drain(self.job["account"])
+
+    def test_claim_and_cancel_cannot_both_win(self):
+        self.reserve()
+
+        def attempt(method):
+            rt = router.Runtime(self.f.path, self.f.edge, router.verify, self.f.runtime.ready,
+                                self.f.runtime.payer, self.f.runtime.verify_usage)
+            try:
+                return bool(method(Wallet(rt, self.r), self.job, 1, self.quote()))
+            except Held:
+                return False
+            finally:
+                rt.close()
+
+        with ThreadPoolExecutor(2) as pool:
+            claimed, cancelled = pool.map(attempt, (Wallet.claim_ai, Wallet.cancel_ai))
+        self.assertNotEqual(claimed, cancelled)
+        if claimed:
+            self.assertRaises(Insufficient, self.reserve, 2, "storage", 1)
+        else:
+            self.reserve(2, "storage", 100)
+
+    def test_observed_usage_requires_final_receipt_even_if_free(self):
+        self.reserve()
+        q = self.quote()
+        self.w.claim_ai(self.job, 1, q)
+        self.f.runtime.record_usage(router.sign(self.f.event(self.job)))
+        self.r.no_charge_verified.return_value = True
+        self.assertRaises(Held, self.w.release_ai, self.job, 1, q,
+                          dict(requestId="request1", reservationId="hold1", evidence="none"))
+        self.assertTrue(self.w.settle(dict(self.cost, amountE8=0, micros=0)))
+        self.assertEqual(len(self.f.runtime.usage_day(self.job["project"], "key1", AT)), 1)
+        self.reserve(2, "storage", 100)
+
+    def test_racing_writers(self):
+        def run(i):
+            rt = router.Runtime(self.f.path, self.f.edge, router.verify, None, None, None)
+            try:
+                return Wallet(rt, self.r).reserve(self.job, 1, self.quote(i, "compute", 60))
+            except Insufficient:
+                return None
+            finally:
+                rt.close()
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(bool(v) for v in pool.map(run, (1, 2))), 1)
+
+    def test_one_claim_only_for_the_original_job(self):
+        self.reserve()
+        self.assertRaises(Held, self.w.claim_ai, self.job, 1, self.quote(1, "ai", 99))
+        self.assertRaises(Held, self.w.claim_ai, self.job, 2, self.quote())
+        self.f.edge.fallback = True
+        self.assertRaises(Held, self.w.claim_ai, self.job, 1, self.quote())
+        self.f.edge.fallback = False
+        fence = self.w.claim_ai(self.job, 1, self.quote())
+        self.assertEqual(fence["freezeId"], self.f.edge.epoch)
+        self.assertNotIn("secretRef", fence)
+        self.f.restart()
+        wallet = Wallet(self.f.runtime, self.r)
+        self.assertRaises(Held, wallet.claim_ai, self.job, 1, self.quote())

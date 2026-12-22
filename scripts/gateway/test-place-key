@@ -23,6 +23,85 @@ PEM = "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n"
 
 
 class PlaceKeyTests(unittest.TestCase):
+    def test_reporting_private_first_placement_only(self):
+        slot = "billing/openai-reporting"
+        args = [slot, "--private-terminal"]
+        secret = "sk-admin-" + "r" * 48
+        events, out = [], io.StringIO()
+        patch = unittest.mock.patch
+        with (patch.object(pk, "require_local_owner_slot", side_effect=lambda: events.append("approved")),
+              patch.object(pk.getpass, "getpass", side_effect=lambda prompt: events.append(prompt) or secret),
+              patch.object(sys.stdin, "isatty", return_value=True),
+              redirect_stdout(out), redirect_stderr(out), patch.object(out, "isatty", return_value=True)):
+            for bad in ([slot], [slot, "--replace"], args + ["--replace"], args[::-1]):
+                with self.assertRaises(SystemExit):
+                    pk.main(bad, secrets=self.dir)
+            with self.assertRaises(SystemExit):
+                pk.main(args, stdin=secret, secrets=self.dir)
+            self.assertEqual(events, [])
+            pk.main(args, secrets=self.dir)
+            with self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+        self.assertEqual(events, ["approved", "Staff approved. OpenAI usage read-only key (hidden): ", "approved"])
+        self.assertNotIn(secret, out.getvalue())
+        self.assertIn("root 0600 verified", out.getvalue())
+        pk.check_file(os.path.join(self.dir, slot))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "billing/openai-provisioner")))
+
+    def test_private_openai_terminal(self):
+        args = ["billing/openai-provisioner", "--private-terminal"]
+        secret = "sk-admin-" + "x" * 48
+        events = []
+        out = io.StringIO()
+        patch = unittest.mock.patch
+        with (patch.object(pk, "require_local_owner_slot", side_effect=lambda: events.append("approved")),
+              patch.object(pk.getpass, "getpass", side_effect=lambda prompt: events.append("hidden") or secret),
+              patch.object(sys.stdin, "isatty", return_value=True),
+              redirect_stdout(out), redirect_stderr(out), patch.object(out, "isatty", return_value=True)):
+            for bad in (args + ["--replace"], ["clawrouter/openai-boxes-key", args[1]]):
+                with self.assertRaises(SystemExit):
+                    pk.main(bad, secrets=self.dir)
+            pk.main(args, secrets=self.dir)
+            with self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+        self.assertEqual(events, ["approved", "hidden", "approved"])
+        self.assertNotIn(secret, out.getvalue())
+        self.assertIn("root 0600 verified", out.getvalue())
+
+    def test_private_openai_denies_echo_and_failed_approval(self):
+        args = ["billing/openai-provisioner", "--private-terminal"]
+        patch = unittest.mock.patch
+        with (patch.object(pk, "require_local_owner_slot", side_effect=PermissionError) as approve,
+              patch.object(pk.getpass, "getpass") as read,
+              patch.object(sys.stdin, "isatty", return_value=False) as tty,
+              redirect_stderr(io.StringIO()), patch.object(sys.stderr, "isatty", return_value=True)):
+            with self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+            approve.assert_not_called()
+            tty.return_value = True
+            with self.assertRaises(PermissionError):
+                pk.main(args, secrets=self.dir)
+            read.assert_not_called()
+            approve.side_effect = None
+            read.side_effect = lambda _: pk.warnings.warn("unsafe input", pk.getpass.GetPassWarning)
+            with self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+            self.assertFalse(os.path.exists(os.path.join(self.dir, args[0])))
+
+    def test_openai_bad_post_write_mode_fails(self):
+        target = "billing/openai-provisioner"
+        write = pk.write
+
+        def wrong_mode(path, value):
+            write(path, value)
+            os.chmod(path, 0o640)
+
+        with unittest.mock.patch.object(pk, "write", side_effect=wrong_mode):
+            code, out, err = self.run_main([target], "sk-admin-" + "x" * 48)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("added", out)
+        self.assertIn("0600", err)
+
     def test_openai_provisioner_is_attended_and_separate_from_inference(self):
         slot = "billing/openai-provisioner"
         value = "sk-admin-" + "x" * 48

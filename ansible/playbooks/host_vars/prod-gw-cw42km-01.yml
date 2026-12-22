@@ -1,0 +1,5 @@
+---
+# #2522. Keep Reef's role rules and existing customer settings.
+openclaw_gateway_seed_existing_sandbox_browser: true
+openclaw_gateway_seed_existing_sandbox_tools: true
+openclaw_gateway_node_floor: '24.24.0'

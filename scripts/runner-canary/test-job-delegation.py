@@ -175,9 +175,11 @@ def test_jobs(api, private, keys, proof, approval, journal, plan, accessors):
                 assert not calls
             if scenario == "interrupted":
                 refused(stage)
-                assert (journal / ("uncertain-" + run)).exists() and "requester" not in calls
+                assert (journal / ("uncertain-" + run)).exists() and "requester" in calls
             else:
                 assert stage() == watch["receipt"]
+                if operation == "create":
+                    assert list(calls).index("requester") < list(calls).index("verifier") < list(calls).index("publisher")
                 assert len(jobs.canonical(watch["receipt"])) <= 4096
 
                 def read(method, path, token):

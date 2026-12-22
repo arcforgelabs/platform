@@ -577,8 +577,8 @@ class RoleParts(unittest.TestCase):
         self.head = "a" * 40
         self.merge = "b" * 40
         self.ref = "refs/pull/7/merge"
-        self.parts = ["base", "tool-shelf"]
-        self.keys = {"base": "1" * 40, "tool-shelf": "2" * 40}
+        self.parts = [*s.BASE_PARTS, *s.SHELF_PARTS]
+        self.keys = {part: "1" * 40 for part in self.parts}
         self.pr = dict(number=7, merge_commit_sha=self.merge, merged_at="now",
                        head=dict(sha=self.head, repo=dict(full_name=self.repo)),
                        base=dict(ref="main", repo=dict(full_name=self.repo)))
@@ -595,7 +595,7 @@ class RoleParts(unittest.TestCase):
         self.api[f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={self.head}&per_page=100"] = dict(
             total_count=1, workflow_runs=[self.run])
         self.api["actions/runs/22/attempts/1"] = self.run
-        self.api["actions/runs/22/attempts/1/jobs?per_page=100"] = dict(total_count=2, jobs=self.jobs)
+        self.api["actions/runs/22/attempts/1/jobs?per_page=100"] = dict(total_count=len(self.jobs), jobs=self.jobs)
         env = mock.patch.dict(os.environ, dict(REPO=self.repo, EVENT="push", HEAD=self.merge, REF=s.TRUSTED_REF,
                               ROLE_RUNNER="ubuntu-latest", GITHUB_RUN_ID="23", GITHUB_RUN_ATTEMPT="1"), clear=True)
         env.start()
@@ -611,12 +611,74 @@ class RoleParts(unittest.TestCase):
         self.api[f"commits/{self.head}/pulls"] = []
         self.assertEqual(self.pending(), self.parts)
 
+    def test_only_skipped_draft_sibling_can_be_ignored(self):
+        draft = dict(self.run, id=21, conclusion="failure")
+        key = f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={self.head}&per_page=100"
+        self.api[key] = dict(total_count=2, workflow_runs=[draft, self.run])
+        base = dict(run_id=21, run_attempt=1, head_sha=self.head, status="completed")
+        jobs = [dict(base, name="platform/ci-gate", conclusion="failure"),
+                dict(base, name="preflight", conclusion="skipped"),
+                dict(base, name="checks-roles", conclusion="skipped")]
+        listing = dict(total_count=len(jobs), jobs=jobs)
+        self.api["actions/runs/21/attempts/1/jobs?per_page=100"] = listing
+        self.assertEqual(self.pending(), [])
+        for row in jobs[1:]:
+            row["conclusion"] = "success"
+            self.assertEqual(self.pending(), self.parts)
+            row["conclusion"] = "skipped"
+        listing["total_count"] += 1
+        self.assertEqual(self.pending(), self.parts)
+        listing["total_count"] -= 1
+        draft["conclusion"] = "success"
+        self.assertEqual(self.pending(), self.parts)
+
+    def test_native_proof_requires_the_exact_successful_build_and_upload(self):
+        key = "f" * 40
+        receipt = f"Native inputs v1 {self.ref} {key}"
+        builds = [receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
+                  "Build and test offline with freshly verified inputs", "Verify this package against source pins",
+                  "Stage verified bytes for comparison"]
+        steps = [receipt, "Download both verified builds from this run", "Compare every file and the complete packages",
+                 "Verify reproduced package against source pins", "Retain the verified native package and proof"]
+        job = self.jobs[0]
+        job.update(name=s.NATIVE, steps=[dict(name=name, conclusion="success") for name in steps])
+        for i, label in enumerate(("a", "b"), 1):
+            self.jobs[i].update(name=f"native-build ({label})",
+                                steps=[dict(name=name, conclusion="success") for name in builds])
+        self.run["pull_requests"] = []
+        with mock.patch.object(s, "role_api", self.api.__getitem__):
+            self.assertEqual(s.native_pass(key, [self.merge]), "22/1/1")
+            self.assertIsNone(s.native_pass("e" * 40, [self.merge]))
+            for step in [step for j in self.jobs[:3] for step in j["steps"]]:
+                with mock.patch.dict(step, conclusion="skipped"):
+                    self.assertIsNone(s.native_pass(key, [self.merge]))
+            for field, value in (("labels", ["self-hosted"]), ("head_sha", self.merge),
+                                 ("run_attempt", 2), ("conclusion", "failure")):
+                with mock.patch.dict(job, {field: value}):
+                    self.assertIsNone(s.native_pass(key, [self.merge]))
+            with mock.patch.dict(os.environ, REF="refs/heads/release/test"):
+                self.assertIsNone(s.native_pass(key, [self.merge]))
+            with mock.patch.dict(os.environ, EVENT="workflow_dispatch"):
+                self.assertIsNone(s.native_pass(key, [self.merge]))
+            with mock.patch.dict(os.environ, HEAD="c" * 40):
+                self.assertEqual(s.native_pass(key, [self.merge]), "22/1/1")
+            self.api.clear()
+            self.assertIsNone(s.native_pass(key, [self.merge]))
+
+    def test_all_base_parts_have_independent_evidence(self):
+        self.assertEqual(set(s.BASE_PARTS), {"gateway", "reset", "plans", "guards",
+                                             "deployment", "snapshots", "contracts"})
+        self.assertEqual(s.role_matrix({"checks-roles"}, False, self.keys), list(s.BASE_PARTS))
+        for job, part in zip(self.jobs, self.parts):
+            with self.subTest(part=part), mock.patch.dict(job, conclusion="failure"):
+                self.assertEqual(self.pending(), [part])
+
     def test_retry_keeps_passed_sibling_only(self):
         os.environ.update(EVENT="pull_request", HEAD_REPO=self.repo, HEAD=self.head, PR_REF=self.ref,
                           GITHUB_RUN_ID="22", GITHUB_RUN_ATTEMPT="2")
         self.run["conclusion"] = "failure"
         self.jobs[0]["conclusion"] = "failure"
-        self.assertEqual(self.pending(), ["base"])
+        self.assertEqual(self.pending(), ["gateway"])
         os.environ["HEAD_REPO"] = "fork/r"
         self.assertEqual(self.pending(), self.parts)
 
@@ -625,16 +687,26 @@ class RoleParts(unittest.TestCase):
         for field, value in (("run_id", 21), ("run_attempt", 2), ("head_sha", self.merge),
                              ("labels", ["self-hosted"]), ("conclusion", "skipped"), ("steps", [])):
             with self.subTest(field=field), mock.patch.dict(self.jobs[0], {field: value}):
-                self.assertEqual(self.pending(), ["base"])
+                self.assertEqual(self.pending(), ["gateway"])
         for field, value in (("path", "other"), ("event", "pull_request_target"),
                              ("pull_requests", [dict(self.pr, number=8)]),
                              ("head_repository", dict(full_name="fork/r"))):
             with self.subTest(field=field), mock.patch.dict(self.run, {field: value}):
                 self.assertEqual(self.pending(), self.parts)
-        self.keys["base"] = "3" * 40
-        self.assertEqual(self.pending(), ["base"])
+        self.keys["gateway"] = "3" * 40
+        self.assertEqual(self.pending(), ["gateway"])
         self.api.clear()
         self.assertEqual(self.pending(), self.parts)
+
+    def test_selector_edit_binds_all_parts_to_the_entire_tree(self):
+        scopes = s.split_workflow(RealWorkflow.text)[2]
+        keys = s.role_keys(scopes, [], whole_tree=True)
+        self.assertEqual(set(keys), set(s.BASE_PARTS + s.SHELF_PARTS + s.BAO_PARTS))
+        changed = s.role_keys(scopes, [("blob", "docs/unrelated.md")], whole_tree=True)
+        for part in keys:
+            self.assertNotEqual(changed[part], keys[part])
+        self.assertEqual(s.role_matrix(s.ROLE_LANES, False, keys),
+                         list(s.BASE_PARTS + s.SHELF_PARTS + s.BAO_PARTS))
 
     def test_actual_inputs_include_shared_dependencies_and_exclude_unrelated_docs(self):
         scopes = s.split_workflow(RealWorkflow.text)[2]
@@ -646,8 +718,9 @@ class RoleParts(unittest.TestCase):
             self.assertNotEqual(changed["openbao-server"], empty["openbao-server"], path)
         self.assertEqual(s.role_keys(scopes, [("blob", "docs/unrelated.md")]), empty)
         changed = s.role_keys(scopes, [("blob", "package.json")])
-        self.assertNotEqual(changed["base"], empty["base"])
-        self.assertEqual(changed["tool-shelf"], empty["tool-shelf"])
+        self.assertNotEqual(changed["gateway"], empty["gateway"])
+        for part in s.SHELF_PARTS:
+            self.assertEqual(changed[part], empty[part])
 
 
 if __name__ == "__main__":

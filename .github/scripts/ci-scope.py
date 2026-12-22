@@ -41,6 +41,11 @@ reuses. Any error reading the cache list or the pull request runs the lane.
 Repository variable PLATFORM_CI_REUSE=off turns reuse off. Prints
 `fingerprints=<json>` and `reused=<lanes>` too.
 
+Native proof uses authenticated Actions job records rather than shared build
+caches. A push may reuse a matching complete build on a merged PR since the
+last green main commit. A retry can reuse its previous attempt. The package
+stays attached to the original build. Release and manual runs build afresh.
+
 Prints `selected_jobs=<json list>`: each ci.yml job that reads a selected
 lane. platform/ci-gate fails when one of them was skipped or is not in its
 needs, and when the list is null (ci.yml does not read).
@@ -348,6 +353,7 @@ def reusable(lane, fp, refs_for, allowed):
 # A role matrix result is not a receipt for every possible part. Use Actions'
 # per-attempt job records, never a cache key writable by a PR. Compare
 # the tested checkout's scoped Git blobs and modes, including CI and tests.
+NATIVE = "checks-c0test-native"
 ROLE_LANES = {"checks-roles", "roles-tool-shelf", "roles-openbao"}
 
 
@@ -360,9 +366,27 @@ def role_api(path):
         return json.load(response)
 
 
-def role_passes(parts, keys, runner, get):
+def draft_gate_only(run, repo, head, get):
+    # A draft gets a separate red gate on the same head before ready_for_review.
+    # Never ignore a retry, a partial list, or a run that actually selected work.
+    if (run["event"] != "pull_request" or run["path"] != WORKFLOW or run["head_sha"] != head
+            or run["repository"]["full_name"] != repo or run["head_repository"]["full_name"] != repo
+            or run["run_attempt"] != 1 or run["status"] != "completed" or run["conclusion"] != "failure"):
+        return False
+    rid = int(run["id"])
+    data = get(f"actions/runs/{rid}/attempts/1/jobs?per_page=100")
+    jobs = data["jobs"]
+    return (len(jobs) == data["total_count"]
+            and [j["name"] for j in jobs if j["conclusion"] != "skipped"] == ["platform/ci-gate"]
+            and sum(j["name"] == "preflight" for j in jobs) == 1
+            and all(j["run_id"] == rid and j["run_attempt"] == 1 and j["head_sha"] == head
+                    and j["status"] == "completed" and j["conclusion"] ==
+                    ("failure" if j["name"] == "platform/ci-gate" else "skipped") for j in jobs))
+
+
+def job_passes(parts, keys, runner, get, *, merge_sha=None):
     repo = os.environ["REPO"]
-    head = os.environ["HEAD"]
+    head = merge_sha or os.environ["HEAD"]
     event = os.environ["EVENT"]
     run_id, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     ref = os.environ.get("PR_REF", "")
@@ -393,9 +417,14 @@ def role_passes(parts, keys, runner, get):
             return {}, "invalid-head"
         event = "pull_request"
         runs = get(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=100")
-        if runs["total_count"] != 1 or len(runs["workflow_runs"]) != 1:
+        candidates = runs["workflow_runs"]
+        if runs["total_count"] != len(candidates) or len(candidates) not in (1, 2):
             return {}, "no-unique-run"
-        run = runs["workflow_runs"][0]
+        if len(candidates) == 2:
+            candidates = [r for r in candidates if not draft_gate_only(r, repo, head, get)]
+        if len(candidates) != 1:
+            return {}, "no-unique-run"
+        run = candidates[0]
         if run["conclusion"] != "success":
             return {}, "pr-not-green"
     else:
@@ -411,7 +440,7 @@ def role_passes(parts, keys, runner, get):
         links = run["pull_requests"]
         if links == [] and os.environ["EVENT"] == "push":
             links = get(f"commits/{head}/pulls")
-            if len(links) != 1 or links[0]["merge_commit_sha"] != os.environ["HEAD"]:
+            if len(links) != 1 or links[0]["merge_commit_sha"] != (merge_sha or os.environ["HEAD"]):
                 return {}, "unlinked-merge"
         if (len(links) != 1 or ref != f"refs/pull/{links[0]['number']}/merge"
                 or links[0]["head"]["sha"] != head or links[0]["base"]["ref"] != "main"):
@@ -423,11 +452,16 @@ def role_passes(parts, keys, runner, get):
         return {}, "incomplete-jobs"
     passed = {}
     for part in parts:
-        matches = [j for j in jobs if j["name"] == f"checks-roles ({part})"]
+        name = NATIVE if part == NATIVE else f"checks-roles ({part})"
+        matches = [j for j in jobs if j["name"] == name]
         if len(matches) != 1:
             continue
         job = matches[0]
         receipt = f"Role inputs v1 {ref or TRUSTED_REF} {keys[part]} {part}"
+        if part == NATIVE:
+            receipt = f"Native inputs v1 {ref or TRUSTED_REF} {keys[part]}"
+            if not native_steps(jobs, job, receipt):
+                continue
         if (job["run_id"] == rid and job["run_attempt"] == number and job["head_sha"] == head
                 and job["status"] == "completed" and job["conclusion"] == "success"
                 and job["labels"] == [runner] and [step["conclusion"] for step in job["steps"]
@@ -436,28 +470,68 @@ def role_passes(parts, keys, runner, get):
     return passed, "missing-or-mismatched-job"
 
 
-def role_keys(scopes, files):
+def native_steps(jobs, final, receipt):
+    def successful(job, steps):
+        return all([s["conclusion"] for s in job["steps"] if s["name"] == step] == ["success"]
+                   for step in steps)
+
+    for label in ("a", "b"):
+        matches = [j for j in jobs if j["name"] == f"native-build ({label})"]
+        if len(matches) != 1:
+            return False
+        build = matches[0]
+        if any(build[k] != final[k] for k in ("run_id", "run_attempt", "head_sha", "labels", "status", "conclusion")):
+            return False
+        if not successful(build, (receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
+                                  "Build and test offline with freshly verified inputs", "Verify this package against source pins",
+                                  "Stage verified bytes for comparison")):
+            return False
+    return successful(final, ("Download both verified builds from this run", "Compare every file and the complete packages",
+                              "Verify reproduced package against source pins", "Retain the verified native package and proof"))
+
+
+def native_pass(key, commits):
+    """Only reuse a real build on a merged PR in this push window or the previous attempt."""
+    try:
+        retry = int(os.environ["GITHUB_RUN_ATTEMPT"]) > 1
+        for sha in ([None] if retry else commits):
+            passed, _ = job_passes([NATIVE], {NATIVE: key}, "ubuntu-latest", role_api, merge_sha=sha)
+            if NATIVE in passed:
+                return passed[NATIVE]
+    except Exception as exc:
+        print(f"native proof lookup failed, rebuilding: {type(exc).__name__}", file=sys.stderr)
+    return None
+
+
+SHELF_PARTS = ("tool-shelf-1", "tool-shelf-2", "tool-shelf-3")
+BAO_PARTS = ("openbao-server", "openbao-agent", "openbao-runner")
+BASE_PARTS = ("gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts")
+
+
+def role_keys(scopes, files, *, whole_tree=False):
     # Always include the full workflow and selector. The source list is the
     # existing independently selected scope for each component, not the PR diff.
-    lanes = {"base": "checks-roles", "tool-shelf": "roles-tool-shelf",
-             "openbao-server": "roles-openbao", "openbao-agent": "roles-openbao"}
-    # The two OpenBao jobs share setup and fixtures with base. Their
+    lanes = {**dict.fromkeys(BASE_PARTS, "checks-roles"), **dict.fromkeys(SHELF_PARTS, "roles-tool-shelf"),
+             **dict.fromkeys(BAO_PARTS, "roles-openbao")}
+    if whole_tree:
+        return dict.fromkeys(lanes, fingerprint(["**"], files))
+    # The OpenBao jobs share setup and fixtures with base. Their
     # scheduling filter alone is not an exhaustive dependency list.
     return {part: fingerprint(scopes[lane] + (scopes["checks-roles"] if lane == "roles-openbao" else []),
                               files) for part, lane in lanes.items()}
 
 
 def role_matrix(selected, reuse, keys):
-    parts = ["base"]
+    parts = list(BASE_PARTS)
     if "roles-tool-shelf" in selected:
-        parts.append("tool-shelf")
+        parts.extend(SHELF_PARTS)
     if "roles-openbao" in selected:
-        parts += ["openbao-server", "openbao-agent"]
+        parts.extend(BAO_PARTS)
     runner = os.environ.get("ROLE_RUNNER")
     passed, reason = {}, "disabled-or-runner"
     if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604"):
         try:
-            passed, reason = role_passes(parts, keys, runner, role_api)
+            passed, reason = job_passes(parts, keys, runner, role_api)
         except Exception:
             passed, reason = {}, "lookup-failed"
     for part in parts:
@@ -517,9 +591,22 @@ def main():
     back = unreuse(lane_jobs(text, scopes), reused, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
+    if NATIVE in selected:
+        # Include the full workflow, selector, tests, package pins and native sources.
+        key = fingerprint(scopes[NATIVE], files or tracked())
+        print("native_key=" + key)
+        proof = native_pass(key, shas if event == "push" else []) if reuse_on else None
+        if proof:
+            print(f"{NATIVE} verified run/attempt/job {proof} for {key}", file=sys.stderr)
+            selected.remove(NATIVE)
+            reused.append(NATIVE)
     if ROLE_LANES <= scopes.keys():
-        keys = role_keys(scopes, files or tracked())
-        pending = role_matrix(selected, reuse_on and not every, keys) if selected & ROLE_LANES else []
+        # Selector edits select every lane. Require the entire checkout to match
+        # before accepting authenticated sibling records in this case.
+        selector_edit = diff is not None and bool(SCRIPT_FILES.intersection(diff))
+        keys = role_keys(scopes, files or tracked(), whole_tree=selector_edit)
+        allow = reuse_on and (not every or selector_edit)
+        pending = role_matrix(selected, allow, keys) if selected & ROLE_LANES else []
         if pending:
             selected.add("checks-roles")
         else:

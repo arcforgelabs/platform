@@ -13,6 +13,8 @@
     <value> | sudo place-key clawrouter/metronome-key [--replace]
     <value> | sudo place-key billing/cloudflare-reader [--replace]
     <value> | sudo place-key billing/openai-provisioner [--replace]
+              sudo place-key billing/openai-provisioner --private-terminal
+              sudo place-key billing/openai-reporting --private-terminal
     <value> | sudo place-key clawrouter/openai-boxes-key [--replace]
     <value> | sudo place-key clawrouter/baseten-boxes-key [--replace]
     <value> | sudo place-key clawrouter/meta-boxes-key [--replace]
@@ -48,12 +50,14 @@ takes), so two runs at once cannot lose a line; a second run stops and says
 so (#375). The value is never printed and never in argv.
 """
 import fcntl
+import getpass
 import json
 import os
 import re
 import stat
 import sys
 import tempfile
+import warnings
 
 SECRETS = "/etc/arcforge/secrets/platform"
 # The stacks that main switched to OpenBao (gateway-runner role, names only).
@@ -280,6 +284,11 @@ GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
 # Key files of root jobs, each in the job's own folder under SECRETS: target ->
 # the form of its one value. A fixed list: no other folder or file is made.
 HEADER_VALUE = r"[\x21-\x7e]{16,512}"  # no space, no control character
+OPENAI_REPORTING = "billing/openai-reporting"
+OPENAI_PROMPTS = {
+    "billing/openai-provisioner": "Staff approved. OpenAI admin key (hidden): ",
+    OPENAI_REPORTING: "Staff approved. OpenAI usage read-only key (hidden): ",
+}
 KEY_FILES = {
     # Organisation administration. Never a model credential or a tenant grant.
     "billing/openai-provisioner": re.compile(r"^sk-admin-[A-Za-z0-9_-]{20,256}\Z"),
@@ -651,9 +660,12 @@ def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
         text = json.dumps(token) + "\n"
     else:
         value = text.strip("\n")
-        if value.startswith("sk-admin-") and target != "billing/openai-provisioner":
+        if value.startswith("sk-admin-") and target not in OPENAI_PROMPTS:
             die("OpenAI administration requires its dedicated slot")
-        if not KEY_FILES[target].match(value):
+        if target == OPENAI_REPORTING:
+            if replace or not KEY_FILES["billing/openai-provisioner"].fullmatch(text):
+                die("expected first placement of one reporting key")
+        elif not KEY_FILES[target].match(value):
             die(f"stdin did not hold one value of the form of {target}")
         text = value + "\n"
     check_folder(secrets)
@@ -674,6 +686,8 @@ def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
         except FileNotFoundError:
             action = "added"
         write(path, text)
+        if target in OPENAI_PROMPTS:
+            check_file(path)
     finally:
         os.close(held)
     return action
@@ -825,7 +839,7 @@ def migrate_openbao(target, secrets, preflight=False):
 # destination policy, not a caller-set "privileged" bit. OpenBao keeps its
 # own staff gate. Product billing/model/mail tokens remain ordinary writes.
 INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token",
-                             "billing/cloudflare-reader", "billing/openai-provisioner"))
+                             "billing/cloudflare-reader", *OPENAI_PROMPTS))
 INFRA_ENV_NAMES = frozenset((SSH_SUPPORT_MEMBERS, "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
 
 def infrastructure_slot(target, name=None):
@@ -839,7 +853,36 @@ def require_local_owner_slot():
     mint_module().master_from_openbao(path="kv-admin/data/platform/stack-write")
 
 
+def private_openai_input(secrets, target):
+    if not sys.stdin.isatty() or not sys.stderr.isatty():
+        die("private terminal required")
+    require_local_owner_slot()
+    # Only prompt after approval. Refuse a second placement before the owner
+    # creates a key. place_key_file rechecks under the directory lock.
+    check_folder(secrets)
+    folder = os.path.join(secrets, "billing")
+    if os.path.lexists(folder):
+        check_folder(folder)
+    if os.path.lexists(os.path.join(secrets, target)):
+        die(f"{target} already exists, no change")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass(OPENAI_PROMPTS[target])
+    except (getpass.GetPassWarning, EOFError, OSError, KeyboardInterrupt):
+        die("private input unavailable or cancelled")
+
+
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
+    if "--private-terminal" in argv:
+        if len(argv) != 2 or argv[0] not in OPENAI_PROMPTS or argv[1] != "--private-terminal" or stdin is not None:
+            die("private terminal is for first OpenAI placement only")
+        data = private_openai_input(secrets, argv[0])
+        action = place_key_file(secrets, argv[0], data, False)
+        print(f"place-key: {argv[0]} {action}, root 0600 verified")
+        return
+    if OPENAI_REPORTING in argv:
+        die("reporting requires first placement by private terminal")
     if "--preflight" in argv:
         args = [a for a in argv if a != "--preflight"]
         if len(args) == 2 and args[0] == "--migrate-openbao":

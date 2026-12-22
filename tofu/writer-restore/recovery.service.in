@@ -1,0 +1,27 @@
+[Unit]
+Description=Writer recovery (@ACCOUNT@) - disabled
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+User=@ACCOUNT@
+@SOCKET@
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /opt/writer-recovery/check.py @ACCOUNT@
+ExecStart=/usr/bin/false
+Restart=no
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ReadWritePaths=/var/lib/@ACCOUNT@
+InaccessiblePaths=@OTHER_STATE@

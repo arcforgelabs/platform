@@ -1,0 +1,75 @@
+# Console artifact delivery · #2059
+
+This is an offline target policy. There is no installed adapter, credential,
+workflow dispatch, live grant or change to the current [release route](../../docs/releasing.md).
+A source merge cannot activate it. Do not use the compute canary's identity,
+bucket, signer, workspace or provider grants for Console.
+
+## Engine boundary
+
+The trusted engine supplies the Engine and Journal ports in console_route.py.
+Load the policy and its sibling platform-reviewed-apply from a single pinned,
+trusted engine tree. Only pure comparison helpers are used. Never import from
+the release candidate. Verify the engine digest over the entire trusted
+closure including those helpers. Deny promotion until the shared engine
+implements and independently verifies every port and these conditions.
+
+1. Manually select a reviewed main source for console-production through Platform
+   Deploy. Admit only a successful first attempt with the verified production
+   environment, reviewer, workflow SHA, approved channel and publication proof.
+   Fetch the authenticated confirmation from that run. Bind its canonical JSON
+   SHA-256 to the order. Obtain the exact git archive used by bundle_digest.
+   Check UI review for these exact bytes, including on recovery. Do not substitute
+   a rebuild. Verify the prior identity independently using current traffic,
+   provider and successful journal evidence.
+2. Use a private full refreshed plan and trusted OpenTofu 1.13.1 with the reviewed
+   provider locks, default workspace, fixed Console backend and immutable inputs.
+   Bind lineage, serial, backend, configuration and runner generation to the
+   state digest. Verify the selected archive against the actual workspace,
+   prohibit overrides and targeting. Recheck effective binding targets and
+   secret versions privately, including out-of-band configuration. Reject any
+   migration, new schema dependency, pilot activation or listing effect.
+   Keep the approval for deferring migrations specific to the reviewed cut.
+3. prepare records one immutable Deploy order under the shared Console lease.
+   Exclude concurrent operations including the existing gateway. The state
+   lock alone cannot serialize both writers. Use durable unique constraints
+   on Deploy, confirmation run and saved plan. Review the actual protected
+   plan independently. Only the scope digest and nonsecret receipts may leave
+   the boundary. Never export plan JSON, bindings, inventory or provider output.
+4. Require separate fresh native Staff hardware approval bound to the exact
+   scope, operation, enrolled identity, job, generation and expiry. Every
+   verified gate must read authenticated evidence for that order. Do not
+   accept user-supplied flags. consume_and_start must atomically validate
+   that approval, current lease, state, prepared order and generation,
+   consume the permit and append start before a single apply_saved call.
+   Install a durable Console fence in that transaction. Key every effect,
+   exit, independent read and journal transition by scope digest, pause UUID
+   and generation. Never drop this fence on process death or lease expiry.
+   Reject stale generations and require one fenced runner at dispatch.
+   Use exactly the bytes passed to show. No second plan or CLI arguments.
+5. Journal per-job start, terminal status and redacted tail. Keep the target
+   fenced across lease handoff until independent observation. An interrupted
+   attempt, missing exit, failed observation or missing cleanup blocks every
+   new write. Use reconcile with independent read-only credentials and the
+   original journal only. Compare actual provider version and traffic,
+   state, served assets, health and all POSTCHECKS. Require audit and verified
+   credential retirement before closing the order. Use separate Console
+   clients and policies. Authenticate provider, state transition, sign-out,
+   cumulative audit, credential retirement and cleanup receipts independently
+   against the complete observation and attempt. Preserve the evidence
+   privately under the observed digest. Atomically compare the unresolved
+   attempt and release its fence only when recording verified. A missing
+   exit requires reconciliation of the actual effect with the original start. No apply on readback.
+6. A repair is a new reviewed forward cut with recovery_of bound to the
+   held scope. Establish the observed baseline first. Require new source,
+   UI approval, confirmation, state capture, plan, review, hardware approval
+   and admission. Preserve access revocations, the rehearsal and Ultra
+   retirement. Never replay an older order or roll state backwards.
+   Trust restoration of the writer itself belongs to the independent
+   recovery service. It cannot grant a Console write.
+
+Run the offline checks with
+`python3 -I -B scripts/release/test-resolve-platform-deploy.py`.
+The fixture engine tests the target policy only. Production qualification
+requires an installed authenticated engine, independent recovery, approval
+and journal receipts, and separate live authorization.
