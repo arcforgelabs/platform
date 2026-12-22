@@ -3093,64 +3093,74 @@ import json
 import sys
 
 
-def require(ok):
+def require(ok, reason):
     if not ok:
-        sys.exit("unexpected ClawRouter Staff plan")
+        sys.exit("ClawRouter Staff plan refused: " + reason)
 
 
 def verify(plan):
     client = "keycloak_saml_client.clawrouter_console[0]"
     scopes = "keycloak_saml_client_default_scopes.clawrouter_console[0]"
     mapper = "keycloak_saml_user_property_protocol_mapper.clawrouter_staff[0]"
-    require(sys.argv[1:] == ["-target=" + a for a in (client, scopes, mapper)])
-    require(not any(plan.get(k) for k in ("errored", "deferred_changes", "resource_drift")))
-    require(all(out["actions"] == ["no-op"] for out in plan.get("output_changes", {}).values()))
+    require(sys.argv[1:] == ["-target=" + a for a in (client, scopes, mapper)], "target list")
+    require(not any(plan.get(k) for k in ("errored", "deferred_changes", "resource_drift")), "plan errors, deferred changes or drift")
+    require(all(out["actions"] == ["no-op"] for out in plan.get("output_changes", {}).values()), "output changes")
     rows = {}
     actions = set()
     for row in plan["resource_changes"]:
         address, change = row["address"], row["change"]
-        require(address not in rows and "previous_address" not in row and "deposed" not in row)
-        require(not any(k in change for k in ("importing", "generated_config", "replace_paths")))
+        require(address not in rows and "previous_address" not in row and "deposed" not in row, "duplicate, moved or deposed resource")
+        require(not any(k in change for k in ("importing", "generated_config", "replace_paths")), "resource ownership or replacement")
         rows[address] = change
         if address not in (client, scopes, mapper):
             require(change["actions"] == ["no-op"] or
-                    (row["mode"] == "data" and change["actions"] == ["read"]))
+                    (row["mode"] == "data" and change["actions"] == ["read"]), "unrelated change")
             continue
-        require(row["mode"] == "managed" and change["after"]["realm_id"] == "staff")
-        require(change["actions"] in (["create"], ["no-op"]))
-        require(change["before"] == (None if change["actions"] == ["create"] else change["after"]))
+        require(row["mode"] == "managed" and change["after"]["realm_id"] == "staff", "resource mode or realm")
+        require(change["actions"] in (["create"], ["no-op"]), "resource action")
+        require(change["before"] == (None if change["actions"] == ["create"] else change["after"]), "prior state")
         actions.add(change["actions"][0])
-    require(len(actions) == 1)
+    require(all(k in rows for k in (client, scopes, mapper)), "missing target")
+    require("keycloak_authentication_flow.staff_browser" in rows and
+            "keycloak_authentication_execution.staff_passkey" in rows, "missing passkey dependency")
+    require(len(actions) == 1, "mixed or missing actions")
     action = actions.pop()
     flow = rows["keycloak_authentication_flow.staff_browser"]["after"]
     step = rows["keycloak_authentication_execution.staff_passkey"]["after"]
-    require(flow["realm_id"] == step["realm_id"] == "staff" and flow["id"])
-    require(step["parent_flow_alias"] == flow["alias"] == "staff-browser")
-    require(step["authenticator"] == "webauthn-authenticator-passwordless" and step["requirement"] == "REQUIRED")
+    require(flow["realm_id"] == step["realm_id"] == "staff" and flow["id"], "browser flow realm or ID")
+    require(step["parent_flow_alias"] == flow["alias"] == "staff-browser", "browser flow alias")
+    require(step["authenticator"] == "webauthn-authenticator-passwordless" and step["requirement"] == "REQUIRED", "passkey requirement")
     app = rows[client]["after"]
     callback = "https://arcforgelabs.cloudflareaccess.com/cdn-cgi/access/callback"
-    require(app["client_id"] == app["assertion_consumer_post_url"] == callback)
-    require(app["valid_redirect_uris"] == [callback] and app["full_scope_allowed"] is False)
-    require(app["name_id_format"] == "email" and app["signature_algorithm"] == "RSA_SHA256")
+    require(app["client_id"] == app["assertion_consumer_post_url"] == callback, "callback")
+    require(app["valid_redirect_uris"] == [callback] and app["full_scope_allowed"] is False, "redirect or full scope")
+    require(app["name_id_format"] == "email" and app["signature_algorithm"] == "RSA_SHA256", "name ID or signature")
     require(all(app[k] is True for k in ("enabled", "force_name_id_format", "sign_documents",
-                                        "sign_assertions", "force_post_binding", "include_authn_statement")))
+                                        "sign_assertions", "force_post_binding", "include_authn_statement")), "sign-in settings")
     binding, = app["authentication_flow_binding_overrides"]
-    require(binding["browser_id"] == flow["id"])
+    require(binding["browser_id"] == flow["id"], "browser flow binding")
     resources = plan["configuration"]["root_module"]["resources"]
     for address in (scopes, mapper):
         expr, = [r["expressions"] for r in resources if r["address"] == address.removesuffix("[0]")]
-        require(expr["client_id"] == {"references": [client.removesuffix("[0]"), "count.index"]})
+        require(expr["client_id"] == {"references": [client.removesuffix("[0]"), "count.index"]}, "client reference")
         if address == scopes:
-            require(expr["default_scopes"] == {"constant_value": []})
+            require(expr.get("default_scopes") == {"constant_value": []}, "literal empty scopes")
         child = rows[address]
         if action == "create":
-            require(child["after"].get("client_id") is None and child["after_unknown"]["client_id"] is True)
+            require(child["after"].get("client_id") is None and child["after_unknown"]["client_id"] is True, "new client reference")
         else:
-            require(app["id"] and child["after"]["client_id"] == app["id"])
-    require(rows[scopes]["after"]["default_scopes"] == [])
+            require(app["id"] and child["after"]["client_id"] == app["id"], "existing client reference")
+    # Keycloak 5.10.0 plans literal [] as null on create. Missing and
+    # unknown values never prove emptiness. Readback still requires [].
+    scope_change = rows[scopes]
+    unknown = scope_change.get("after_unknown", {}).get("default_scopes", False)
+    require(unknown is False or unknown == [], "unknown default scopes")
+    require("default_scopes" in scope_change["after"], "missing default scopes")
+    value = scope_change["after"]["default_scopes"]
+    require(value == [] or (action == "create" and value is None), "default scopes")
     attr = rows[mapper]["after"]
-    require(attr["user_property"] == "username" and attr["saml_attribute_name"] == "staff_username")
-    require(attr["saml_attribute_name_format"] == "Basic")
+    require(attr["user_property"] == "username" and attr["saml_attribute_name"] == "staff_username", "username mapping")
+    require(attr["saml_attribute_name_format"] == "Basic", "attribute format")
     return action
 
 

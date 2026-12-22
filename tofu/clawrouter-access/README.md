@@ -87,7 +87,10 @@ change box model authentication or give customers an admin role.
    Use the attended Staff admin token procedure and run
    `platform-tofu apply tofu/staff-keycloak <installed commit> --clawrouter-console-only`.
    Inspect the saved plan for exactly the Console client, empty default
-   scopes and username mapper. Decline any other plan. Repeat the same
+   scopes and username mapper. Keycloak 5.10.0 can hide empty scopes in
+   the text plan. For creation only, the guard accepts a known JSON null
+   when the saved configuration explicitly sets an empty list. Stop on
+   missing or unknown scopes, drift or any other change. Repeat the same
    command for a verified no-op, then clear the admin token. Clear it
    on failure or cancellation too. Never retry with a full realm apply.
    Confirm the Staff user's immutable
