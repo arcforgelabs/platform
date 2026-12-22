@@ -8,8 +8,8 @@ variables {
 run "owner_only_policy" {
   command = plan
   variables {
-    clawrouter_staff_email = "operator@example.com"
-    clawrouter_staff_idp   = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    samuel_email         = "operator@example.com"
+    clawrouter_staff_idp = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
   }
   plan_options { target = [cloudflare_zero_trust_access_policy.samuel, cloudflare_zero_trust_access_policy.gateway] }
   assert {
@@ -36,8 +36,28 @@ run "reject_invalid_id" {
 run "reject_unverified_provider" {
   command = plan
   variables {
-    clawrouter_staff_email = "operator@example.com"
-    clawrouter_staff_idp   = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    samuel_email         = "operator@example.com"
+    clawrouter_staff_idp = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  }
+  assert {
+    condition     = !local.staff_provider_matches
+    error_message = "An unverified UUID must fail the provider check independently of email."
   }
   expect_failures = [cloudflare_zero_trust_access_application.console]
+}
+
+run "right_username_wrong_domain" {
+  command = plan
+  variables { samuel_email = "samuel@example.org" }
+  assert {
+    condition     = !local.staff_email_matches
+    error_message = "The correct username in another domain must fail."
+  }
+}
+run "missing_email" {
+  command = plan
+  assert {
+    condition     = !local.staff_email_matches && !local.staff_provider_matches
+    error_message = "Neither absent input may authorise a login."
+  }
 }

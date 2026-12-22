@@ -8,7 +8,7 @@ variable "clawrouter_staff_idp" {
   }
 }
 
-variable "clawrouter_staff_email" {
+variable "samuel_email" {
   description = "Exact email from the approved private Staff roster, supplied as a protected deployment input."
   type        = string
   sensitive   = true
@@ -18,8 +18,10 @@ variable "clawrouter_staff_email" {
 locals {
   staff_username = "samuel"
   # Set only by reviewed source after live issuer and certificate readback.
-  reviewed_staff_idp = null
-  staff_console      = var.clawrouter_staff_idp != null
+  reviewed_staff_idp     = null
+  staff_provider_matches = local.reviewed_staff_idp != null && var.clawrouter_staff_idp == local.reviewed_staff_idp
+  staff_email_matches    = try(split("@", var.samuel_email) == tolist([local.staff_username, "arcforge.au"]), false)
+  staff_console          = var.clawrouter_staff_idp != null
 }
 
 resource "cloudflare_zero_trust_access_policy" "samuel" {
@@ -28,7 +30,7 @@ resource "cloudflare_zero_trust_access_policy" "samuel" {
   name             = "ClawRouter Console: Samuel via private Staff"
   decision         = "allow"
   session_duration = "15m"
-  include          = [{ email = { email = var.clawrouter_staff_email } }]
+  include          = [{ email = { email = var.samuel_email } }]
   require = [
     { login_method = { id = var.clawrouter_staff_idp } },
     { saml = {

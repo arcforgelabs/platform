@@ -77,10 +77,12 @@ change box model authentication or give customers an admin role.
 1. Check the existing app ID, audience, account, team callback and all five
    destinations. Verify the Worker admin email list explicitly includes
    Samuel, the admin domain list is empty and the user is enabled. Report
-   only yes/no for these checks. Stop on a mismatch. Verify no other apps,
-   WARP enrollment or account login accept all providers or would grant
-   access through this new account-wide SAML integration. Resolve any such
-   dependency with its owner first.
+   only yes/no for these checks. Stop on a mismatch. Inventory all Cloudflare applications,
+   WARP enrollment and account login before adding this account-wide
+   provider. Stop if any other browser allow rule could inherit it.
+   A service-token-only or bypass-only policy set has no browser allow
+   rule. Verify every attached policy and its action before recording that
+   exception. Stop on missing evidence or mixed rules. Recheck after apply.
 2. In a reviewed Staff realm change enable clawrouter_console_enabled.
    Inspect the three additions only. Confirm the Staff user's immutable
    username, email, enrolled YubiKey and passkey-only client flow. The
@@ -94,8 +96,10 @@ change box model authentication or give customers an admin role.
    with the Staff YubiKey. Recheck unrelated applications before proceeding.
 4. Only after successful readback, pin that exact public ID in reviewed
    source as local.reviewed_staff_idp and supply clawrouter_staff_idp.
-   Supply clawrouter_staff_email from the verified Staff roster through
-   the protected deployment environment. It must match the Staff username
+   Use the existing protected TF_VAR_samuel_email input for the verified
+   Staff address in both plan/clawrouter-access.env and
+   apply/clawrouter-access.env. Use place-key under the operator runbook.
+   Never copy a different stack's login without verifying the address. It must match the Staff username
    and organisation domain. Never publish the address in plan evidence.
    Review the plan for one allow policy and one in-place app change.
    Refuse service-token, path, audience, provider or other resource drift.
