@@ -9,9 +9,9 @@ import {
   LayoutTemplate,
   Plus,
 } from 'lucide-react'
-import { useAccounts } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { TemplateContext } from '../onboarding/template-draft'
 import './template-browser.css'
 
@@ -66,10 +66,11 @@ function Icon({ item }: { item: Entry }) {
 }
 export function TemplateBrowser() {
   const { draft, save } = useContext(TemplateContext)
-  const owners = useAccounts().data?.filter((a) => a.role === 'owner')
-  const account = draft
-    ? owners?.find((a) => a.id === draft.account)
-    : owners?.[0]
+  const { active } = useOrganisation()
+  const account =
+    active?.role === 'owner' && (!draft || draft.account === active.id)
+      ? active
+      : undefined
   const navigate = useNavigate()
   const [category, filter] = useState('All')
   const [query, search] = useState('')

@@ -240,30 +240,6 @@
   }
 }
 
-.new-agent .draft-owner {
-  margin-right: auto;
-  min-width: 0;
-}
-.new-agent .draft-owner label {
-  font-size: 0;
-  gap: 0;
-}
-.new-agent .draft-owner select {
-  width: 100%;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  background: transparent;
-  border-color: transparent;
-  padding: 6px 20px 6px 0;
-  color: var(--quiet);
-}
-.new-agent .draft-owner svg {
-  right: 0;
-}
-.new-agent .draft-owner option {
-  background: var(--card);
-  color: var(--foreground);
-}
 .new-agent footer button {
   flex-shrink: 0;
 }

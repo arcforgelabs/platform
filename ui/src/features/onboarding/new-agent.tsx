@@ -67,14 +67,12 @@ export function NewAgent({
   initial,
   onBrowse,
   editing,
-  picker,
   onCancelEdit,
   onReview,
 }: {
   onBrowse: (d: Identity) => void
   editing: boolean
   initial: Identity
-  picker: React.ReactNode
   onCancelEdit: () => void
   onReview: (identity: Identity) => void
 }) {
@@ -267,7 +265,6 @@ export function NewAgent({
               )}
             </div>
             <footer>
-              <div className='draft-owner'>{picker}</div>
               <Dialog.Close type='button'>Cancel</Dialog.Close>
               <button type='submit' disabled={disabled}>
                 {generateFirst ? 'Generate' : 'Create'}

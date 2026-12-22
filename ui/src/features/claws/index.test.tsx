@@ -88,6 +88,7 @@ describe('Agents page', () => {
       .element(s.getByRole('dialog', { name: 'Pair a Local Gateway' }))
       .toBeVisible()
     const dialog = s.getByRole('dialog', { name: 'Pair a Local Gateway' })
+    expect(dialog.getByRole('combobox').elements()).toHaveLength(0)
     await expect.element(dialog.getByText('studio-box')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Disconnect studio-box' }))

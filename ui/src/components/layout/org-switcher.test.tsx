@@ -2,10 +2,8 @@ import { renderRoute } from '@/test/render-route'
 import { describe, expect, it } from 'vitest'
 import { demoBilling } from '@/lib/demo-data'
 
-// v0 has one organisation (Samuel, 26 Nov 2026): no switching and no
-// "Add an organisation" until V1 (issue #1871).
 describe('Organisation menu', () => {
-  it('shows only the current organisation, with adding another as Coming soon', async () => {
+  it('lists memberships in the sidebar, with adding another as Coming soon', async () => {
     const s = await renderRoute('/billing', {
       billing: demoBilling,
       me: {
@@ -27,6 +25,11 @@ describe('Organisation menu', () => {
       .element(s.getByRole('menuitem', { name: /Add organisation/ }))
       .toHaveAttribute('aria-disabled', 'true')
     await expect.element(s.getByText('Coming soon')).toBeVisible()
-    await expect.element(s.getByText('Other Co')).not.toBeInTheDocument()
+    await s.getByRole('menuitem', { name: 'Other Co' }).click()
+    await expect
+      .element(
+        s.getByText('Organisation billing is unavailable for this account.')
+      )
+      .toBeVisible()
   })
 })

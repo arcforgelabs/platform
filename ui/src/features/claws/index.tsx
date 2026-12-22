@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/tooltip'
 import { CollectionToolbar } from '@/components/collection-toolbar'
 import { EmptyState } from '@/components/empty-state'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
@@ -69,6 +70,7 @@ export function Claws() {
   const { backup, tool } =
     useSearch({ from: '/_authenticated/agents', shouldThrow: false }) ?? {}
   const query = useClaws()
+  const { active } = useOrganisation()
   const { data: accounts } = useAccounts()
   const selfHosted = useSelfHostedGateways(
     backup || tool === 'import' ? [] : (accounts ?? [])
@@ -140,12 +142,12 @@ export function Claws() {
                       <Upload /> Import agent
                     </Link>
                   </DropdownMenuItem>
-                  {!!accounts?.length && (
+                  {active && (
                     <DropdownMenuItem onSelect={() => setConnectOpen(true)}>
                       <Laptop /> Connect a computer
                     </DropdownMenuItem>
                   )}
-                  {!!accounts?.length && (
+                  {active && (
                     <DropdownMenuItem onSelect={() => setPairOpen(true)}>
                       <Cable /> Pair a Local Gateway
                     </DropdownMenuItem>
@@ -169,16 +171,17 @@ export function Claws() {
       }
     >
       <TwoStepNudge />
-      {!!accounts?.length && (
+      {active && (
         <ConnectComputerDialog
-          accounts={accounts}
+          key={active.id}
+          accounts={[active]}
           open={connectOpen}
           onOpenChange={setConnectOpen}
         />
       )}
-      {!!accounts?.length && (
+      {active && (
         <PairGatewayDialog
-          accounts={accounts}
+          selected={active}
           open={pairOpen}
           onOpenChange={setPairOpen}
         />

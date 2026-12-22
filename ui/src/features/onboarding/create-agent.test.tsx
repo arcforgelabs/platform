@@ -58,7 +58,12 @@ describe('Create an agent page', () => {
       .toHaveValue('Nova')
     await button('Cancel').click()
     await expect.element(s.getByRole('heading', { name: 'Nova' })).toBeVisible()
-    await s.getByRole('combobox', { name: 'Account' }).selectOptions('Studio')
+    expect(
+      page.getByRole('combobox', { name: 'Account' }).elements()
+    ).toHaveLength(0)
+    await s.getByRole('button', { name: 'Open navigation' }).click()
+    await s.getByRole('button', { name: 'Acme', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Studio' }).click()
     await expect.element(modal.getByLabelText('Display name')).toHaveValue('')
     await button('Cancel').click()
     await expect.poll(() => s.router.state.location.pathname).toBe('/agents')
@@ -94,7 +99,7 @@ describe('Create an agent page', () => {
       .toBeVisible()
   })
 
-  it('lets a person with two accounts pick one by its name', async () => {
+  it('uses only the sidebar for multiple accounts', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ products: [] }))
     const s = await renderRoute('/create-agent', {
       claws: [],
@@ -105,8 +110,13 @@ describe('Create an agent page', () => {
     await page.getByLabelText('Display name').fill('Scout')
     await create.click()
 
-    const picker = s.getByRole('combobox', { name: 'Account' })
-    await expect.element(picker).toHaveTextContent('AcmeArc Forge')
+    expect(
+      s.getByRole('combobox', { name: 'Account' }).elements()
+    ).toHaveLength(0)
+    await s.getByRole('button', { name: 'Open navigation' }).click()
+    await expect
+      .element(s.getByRole('button', { name: 'Acme', exact: true }))
+      .toBeVisible()
   })
 
   it('keeps the intended account when opening an old purchase link', async () => {
@@ -117,12 +127,30 @@ describe('Create an agent page', () => {
     })
     await page.getByLabelText('Display name').fill('Scout')
     await page.getByRole('button', { name: 'Create', exact: true }).click()
+    await s.getByRole('button', { name: 'Open navigation' }).click()
     await expect
-      .element(s.getByRole('combobox', { name: 'Account' }))
-      .toHaveValue('c235hc')
+      .element(s.getByRole('button', { name: 'Arc Forge', exact: true }))
+      .toBeVisible()
     expect(s.router.state.location.pathname).toBe('/create-agent')
   })
 
+  it('keeps a sidebar selection on the way from Agents to New agent', async () => {
+    vi.stubGlobal('fetch', async () => Response.json([]))
+    const s = await renderRoute('/agents', {
+      claws: [],
+      me: me([account('c7k2mq', 'Acme'), account('c235hc', 'Studio')]),
+    })
+    await s.getByRole('button', { name: 'Open navigation' }).click()
+    await s.getByRole('button', { name: 'Acme', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Studio' }).click()
+    await s.getByRole('link', { name: 'Create agent' }).click()
+    await page.getByLabelText('Display name').fill('Test')
+    expect(
+      page.getByRole('dialog').getByRole('combobox').elements()
+    ).toHaveLength(0)
+    await page.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect.element(s.getByText('Studio', { exact: true })).toBeVisible()
+  })
   it('never substitutes a different account for an inaccessible one', async () => {
     const s = await renderRoute('/accounts/c235hc/buy', {
       me: me([account('c7k2mq', 'Acme')]),

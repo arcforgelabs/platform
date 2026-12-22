@@ -1,9 +1,9 @@
 import { useState, useContext } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { ChevronDown } from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
 import { Header } from '@/components/layout/header'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { AgentsPage } from '@/features/gateways/pilot'
 import { BuyBox, PlanArt } from '@/features/onboarding/buy-box'
 import { CloudAgent } from '@/features/onboarding/cloud-agent'
@@ -17,71 +17,25 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
     account: typeof search.account === 'string' ? search.account : undefined,
   }),
   component: function CreateAgent() {
-    const { account: requested } = Route.useSearch()
     return (
       <>
         <Header title='Create an agent' />
-        <AgentSetup key={requested} requested={requested} />
+        <AgentSetup />
       </>
     )
   },
 })
 
-function AgentSetup({ requested }: { requested?: string }) {
-  const { save: pendingCleanup } = useContext(TemplateContext)
-  const { data: accounts } = useAccounts()
-  const owners = accounts?.filter((a) => a.role === 'owner') ?? []
-  const [chosen, setChosen] = useState(requested ?? '')
-
+function AgentSetup() {
+  const { data: accounts, isError } = useAccounts()
+  const { active, requested } = useOrganisation()
+  if (isError) return <p role='status'>Account unavailable.</p>
   if (!accounts) return <p role='status'>Loading accounts…</p>
-  if (
-    (accounts.length > 0 && !owners.length) ||
-    (chosen && !owners.some((a) => a.id === chosen))
-  )
+  if ((accounts.length || requested !== undefined) && active?.role !== 'owner')
     return <p role='status'>Only an account owner can create an agent.</p>
-  const selected = owners.find((a) => a.id === chosen) ?? owners[0]
-  const account = selected?.id
-
-  return (
-    <Setup
-      key={account}
-      account={account}
-      name={selected?.name}
-      picker={
-        owners.length > 1 && (
-          <label className='relative flex items-center gap-2 text-sm text-muted-foreground'>
-            Account
-            <select
-              aria-label='Account'
-              className='max-w-44 appearance-none rounded-lg border bg-card py-2 ps-3 pe-9 text-foreground'
-              value={account}
-              onChange={(e) => {
-                pendingCleanup()
-                setChosen(e.target.value)
-              }}
-            >
-              {owners.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className='pointer-events-none absolute end-3 size-4' />
-          </label>
-        )
-      }
-    />
-  )
+  return <Setup key={active?.id} account={active?.id} name={active?.name} />
 }
-function Setup({
-  account,
-  name,
-  picker,
-}: {
-  account?: string
-  name?: string
-  picker: React.ReactNode
-}) {
+function Setup({ account, name }: { account?: string; name?: string }) {
   const [mode, setMode] = useState<'cloud' | 'local'>('cloud')
   const pending = useContext(TemplateContext)
   const navigate = useNavigate()
@@ -99,7 +53,6 @@ function Setup({
       <>
         <AgentsPage />
         <NewAgent
-          picker={picker}
           onCancelEdit={() => {
             setResume(undefined)
             openReview(true)
@@ -110,7 +63,7 @@ function Setup({
             pending.save({ account, identity, review: draft })
             void navigate({
               to: '/customize',
-              search: { section: 'templates' },
+              search: { section: 'templates', account },
               replace: true,
             })
           }}
@@ -128,7 +81,6 @@ function Setup({
         <h1 className='text-2xl font-semibold tracking-tight max-md:sr-only'>
           Create an agent
         </h1>
-        {picker}
       </div>
       <div
         className='mt-7 inline-flex gap-1 rounded-lg bg-muted p-1'
