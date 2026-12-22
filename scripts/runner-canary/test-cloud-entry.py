@@ -1,0 +1,131 @@
+"""Offline signer entrypoint checks. No API calls or provider credentials."""
+from contextlib import nullcontext
+import os
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import cloud_entry as entry
+from github_writer_dispatch import Dispatch, ProtectedEnvironment, WriterInputs
+from supervised_install import canonical, digest
+
+
+class Signer(unittest.TestCase):
+    def setUp(self):
+        self.private = Ed25519PrivateKey.generate()
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        public = self.private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        self.installed = dict(qualification="a"*64, proof="b"*64)
+        self.service = SimpleNamespace(node=1, installed=self.installed,
+            current=Mock(return_value=True), finish=Mock(return_value=True),
+            challenge=self.challenge, get=Mock(), reserve=Mock(), record=Mock(), retired=Mock())
+        self.change = {}
+        self.enterContext(patch.multiple(entry, DISPATCH_KEY=public, NETWORK_PIN="c"*64,
+                                        CONNECT=lambda *args: nullcontext(self.service)))
+        self.enterContext(patch.multiple(entry.writer_release, DELEGATION_SHA256=digest(self.installed),
+                                        ISSUER_QUALIFICATION="a"*64, REMOVAL_DATABASE_SHA256="d"*64))
+        self.enterContext(patch.object(entry.writer_release, "REMOVAL_OBSERVATION_SHA256", "c"*64, create=True))
+        self.enterContext(patch.object(entry.time, "time", return_value=101))
+        self.enterContext(patch.dict(os.environ))
+        self.enterContext(patch.object(entry.cloud_signer, "_identity", return_value="identity"))
+        self.workers = [self.enterContext(patch.object(module, "execute", autospec=True))
+                        for module in (entry.signer_requester, entry.signer_publication, entry.signer_runtime)]
+        self.setup_job("create")
+
+    def setup_job(self, operation):
+        service = self.service
+        inputs = WriterInputs(entry.writer_release.PILOT, "1"*64, operation, "github")
+        self.enterContext(patch.object(entry.writer_release, "RELEASES",
+            ((inputs.grant, inputs.plan_sha256, operation, "github", 1, "a"*64, 90, 410),)))
+        service.dispatch = Dispatch(12345, "e"*40, inputs, ProtectedEnvironment(1, "time"))
+        service.receipt = dict(start=100, operation=operation, run="12345", source=service.dispatch.source)
+        service.key = dict(fence="f"*64, generation=1, pause_id="11111111-1111-1111-1111-111111111111",
+            scope=digest(dict(source=service.dispatch.source, delegation=digest(self.installed),
+                              inputs=entry.asdict(inputs))))
+        self.select("inspector")
+
+    def select(self, lane):
+        self.lane = lane
+        self.execution = os.environ["CLOUD_RUN_EXECUTION"] = "writer-" + lane + "-123"
+        self.order = entry._order(self.service, lane, self.execution, "identity")
+
+    def challenge(self, nonce):
+        raw = canonical(dict(self.order, nonce=nonce) | self.change)
+        return raw, self.private.sign(b"writer-2059/cloud-task\0" + raw)
+
+    def test_fixed_lanes(self):
+        for operation in ("create", "remove"):
+            self.setup_job(operation)
+            for lane, index, fields in [
+                ("requester", 0, ["inputs", "authorize", "retain"]),
+                ("publisher", 1, ["admission", "confirm", "settings", "bundle"]),
+                ("verifier", 1, ["admission", "confirm"]),
+                ("cleanup", 2, ["journal", "ready", "evidence"]),
+                ("inspector", 2, []),
+            ]:
+                service = self.service
+                for field in fields:
+                    setattr(service, field, {})
+                if lane == "requester":
+                    service.inputs = dict(manifest={}, plan_receipt={}, created={}, observed={}, state={},
+                                          plan={}, saved=b"state", expires=200)
+                self.select(lane)
+                worker = self.workers[index]
+                worker.return_value = (digest([service.receipt, self.installed["proof"]])
+                                       if lane == "inspector" else digest(service.receipt))
+                entry._run(lane)
+                self.assertEqual(set(worker.call_args.kwargs), set(fields))
+                service.finish.assert_called_with(digest(self.order), worker.return_value)
+                for field in fields:
+                    delattr(service, field)
+
+    def test_signed_mismatch(self):
+        for field in (*self.order, "nonce"):
+            self.change = {field: "wrong"}
+            with self.assertRaises(RuntimeError):
+                entry._run("inspector")
+        for worker in self.workers:
+            worker.assert_not_called()
+
+    def test_changed_private_payload(self):
+        self.service.admission = {"plan": "approved"}
+        self.select("verifier")
+        self.service.admission["plan"] = "changed"
+        with self.assertRaises(RuntimeError):
+            entry._run("verifier")
+        self.workers[1].assert_not_called()
+
+    def test_wrong_key_and_lost_fence(self):
+        with patch.object(entry, "DISPATCH_KEY", bytes(32)):
+            from cryptography.exceptions import InvalidSignature
+            with self.assertRaises(InvalidSignature):
+                entry._run("inspector")
+        self.service.current.return_value = False
+        with self.assertRaises(RuntimeError):
+            entry._run("inspector")
+        self.workers[2].assert_not_called()
+        self.service.finish.assert_not_called()
+
+    def test_image_path_and_args(self):
+        path = "/opt/writer/writer-cleanup"
+        with patch.object(entry, "__file__", path), patch.object(entry, "_run") as run, \
+                patch.object(entry.sys, "flags", SimpleNamespace(isolated=1, dont_write_bytecode=1)):
+            with patch.object(entry.sys, "argv", [path, "--other"]):
+                with self.assertRaises(SystemExit):
+                    entry.main()
+                run.assert_not_called()
+            with patch.object(entry.sys, "argv", [path]):
+                entry.main()
+                run.assert_called_once_with("cleanup")
+
+    def test_expired_window(self):
+        with patch.object(entry.time, "time", return_value=145):
+            with self.assertRaises(RuntimeError):
+                entry._run("inspector")
+        self.service.finish.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

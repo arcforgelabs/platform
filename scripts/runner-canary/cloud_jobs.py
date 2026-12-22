@@ -26,6 +26,7 @@ def requests(pins):
     for lane in LANES:
         job = "writer-" + lane
         container = dict(name=job, image=f"{REPOSITORY}/{job}@{pins[lane]}",
+                         command=['/usr/local/bin/python3', '-I', '-B', '/opt/writer/' + job],
                          resources=dict(limits=dict(cpu="1", memory="512Mi")))
         task = dict(containers=[container], maxRetries=0, timeout="600s",
                     serviceAccount=f"{job}@{PROJECT}.iam.gserviceaccount.com",
