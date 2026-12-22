@@ -25,14 +25,14 @@ function encode(string) {
       throw new TypeError("non-ASCII string encountered in encode()");
     return encoder.encode(string);
   }
-  const bytes = new Uint8Array(string.length);
+  const bytes2 = new Uint8Array(string.length);
   for (let i = 0; i < string.length; i++) {
     const code = string.charCodeAt(i);
     if (code > 127)
       throw new TypeError("non-ASCII string encountered in encode()");
-    bytes[i] = code;
+    bytes2[i] = code;
   }
-  return bytes;
+  return bytes2;
 }
 __name(encode, "encode");
 function decodeBase64(encoded, url = false) {
@@ -43,10 +43,10 @@ function decodeBase64(encoded, url = false) {
       throw new TypeError("Invalid base64url");
     encoded = encoded.replace(/-/g, "+").replace(/_/g, "/");
   }
-  const binary = atob(encoded), bytes = new Uint8Array(binary.length);
+  const binary = atob(encoded), bytes2 = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++)
-    bytes[i] = binary.charCodeAt(i);
-  return bytes;
+    bytes2[i] = binary.charCodeAt(i);
+  return bytes2;
 }
 __name(decodeBase64, "decodeBase64");
 
@@ -267,23 +267,23 @@ __name(validateB64, "validateB64");
 
 // node_modules/.pnpm/jose@6.2.13/node_modules/jose/dist/webapi/lib/key.js
 var tag = /* @__PURE__ */ __name((key) => key[Symbol.toStringTag], "tag");
-var jwkMatchesOp = /* @__PURE__ */ __name((entry, key, usage) => {
+var jwkMatchesOp = /* @__PURE__ */ __name((entry, key, usage2) => {
   const { alg } = entry;
   if (key.use !== void 0) {
-    const expected = usage === "sign" || usage === "verify" ? "sig" : "enc";
+    const expected = usage2 === "sign" || usage2 === "verify" ? "sig" : "enc";
     if (key.use !== expected)
       throw new TypeError(`Invalid key for this operation, its "use" must be "${expected}" when present`);
   }
   if (key.alg !== void 0 && key.alg !== alg)
     throw new TypeError(`Invalid key for this operation, its "alg" must be "${alg}" when present`);
   if (Array.isArray(key.key_ops)) {
-    const expectedKeyOp = usage === "encrypt" || usage === "decrypt" ? entry.ops?.[usage === "encrypt" ? 0 : 1] : usage;
+    const expectedKeyOp = usage2 === "encrypt" || usage2 === "decrypt" ? entry.ops?.[usage2 === "encrypt" ? 0 : 1] : usage2;
     if (expectedKeyOp && !key.key_ops.includes(expectedKeyOp))
       throw new TypeError(`Invalid key for this operation, its "key_ops" must include "${expectedKeyOp}" when present`);
   }
 }, "jwkMatchesOp");
-async function prepareKey(entry, key, usage) {
-  const { alg, secret } = entry, requiresPrivateKey = usage === "decrypt" || usage === "sign";
+async function prepareKey(entry, key, usage2) {
+  const { alg, secret } = entry, requiresPrivateKey = usage2 === "decrypt" || usage2 === "sign";
   if (secret && key instanceof Uint8Array)
     return key;
   let normalized, keyObject;
@@ -292,7 +292,7 @@ async function prepareKey(entry, key, usage) {
       throw invalidKeyType(alg, key, secret);
     if (!(secret ? normalized.kty === "oct" && typeof normalized.k == "string" : normalized.kty !== "oct" && (requiresPrivateKey ? normalized.kty === "AKP" && typeof normalized.priv == "string" || typeof normalized.d == "string" : normalized.d === void 0 && normalized.priv === void 0)))
       throw new TypeError(secret ? 'JSON Web Key for symmetric algorithms must have JWK "kty" (Key Type) equal to "oct" and the JWK "k" (Key Value) present' : `JSON Web Key for this operation must be a ${requiresPrivateKey ? "private" : "public"} JWK`);
-    if (jwkMatchesOp(entry, normalized, usage), normalized.kty === "oct")
+    if (jwkMatchesOp(entry, normalized, usage2), normalized.kty === "oct")
       return decode(normalized.k);
     if (!Object.isFrozen(key)) {
       const { key_ops } = key;
@@ -353,9 +353,9 @@ function invalidKeyType(alg, actual, secret) {
 }
 __name(invalidKeyType, "invalidKeyType");
 var unusable = /* @__PURE__ */ __name((name, prop = "algorithm.name") => new TypeError(`CryptoKey does not support this operation, its ${prop} must be ${name}`), "unusable");
-function checkUsage(key, usage) {
-  if (usage && !key.usages.includes(usage))
-    throw new TypeError(`CryptoKey does not support this operation, its usages must include ${usage}.`);
+function checkUsage(key, usage2) {
+  if (usage2 && !key.usages.includes(usage2))
+    throw new TypeError(`CryptoKey does not support this operation, its usages must include ${usage2}.`);
 }
 __name(checkUsage, "checkUsage");
 function checkModulusLength(alg, key) {
@@ -364,7 +364,7 @@ function checkModulusLength(alg, key) {
     throw new TypeError(`${alg} requires key modulusLength to be 2048 bits or larger`);
 }
 __name(checkModulusLength, "checkModulusLength");
-function checkCryptoKey(key, expected, usage) {
+function checkCryptoKey(key, expected, usage2) {
   const algorithm = key.algorithm;
   if (algorithm.name !== expected.name)
     throw unusable(expected.name);
@@ -374,7 +374,7 @@ function checkCryptoKey(key, expected, usage) {
     throw unusable(expected.namedCurve, "algorithm.namedCurve");
   if (expected.length !== void 0 && algorithm.length !== expected.length)
     throw unusable(expected.length, "algorithm.length");
-  checkUsage(key, usage);
+  checkUsage(key, usage2);
 }
 __name(checkCryptoKey, "checkCryptoKey");
 function snapshotJwk(jwk) {
@@ -401,8 +401,8 @@ async function jwkToKey(entry, jwk, extractable) {
   return keyData.kty !== "AKP" && delete keyData.alg, delete keyData.use, crypto.subtle.importKey("jwk", keyData, algorithm, keyData.ext ?? !isPrivate, jwk.key_ops ?? entry.usages[isPrivate ? 1 : 0]);
 }
 __name(jwkToKey, "jwkToKey");
-async function rawKey(key, expected, usage, extractable = false) {
-  return key instanceof Uint8Array && (key = await crypto.subtle.importKey("raw", key, expected, extractable, [usage])), checkCryptoKey(key, expected, usage), key;
+async function rawKey(key, expected, usage2, extractable = false) {
+  return key instanceof Uint8Array && (key = await crypto.subtle.importKey("raw", key, expected, extractable, [usage2])), checkCryptoKey(key, expected, usage2), key;
 }
 __name(rawKey, "rawKey");
 
@@ -1790,8 +1790,8 @@ var OPEN_MAX = 50;
 var MESSAGES_MAX = 200;
 var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 function newTicketId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(9));
-  return "s" + [...bytes].map((b2) => ALPHABET[b2 % 32]).join("");
+  const bytes2 = crypto.getRandomValues(new Uint8Array(9));
+  return "s" + [...bytes2].map((b2) => ALPHABET[b2 % 32]).join("");
 }
 __name(newTicketId, "newTicketId");
 var INSERT_COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
@@ -1874,13 +1874,13 @@ function insertMessage(db, ticketId, input2, now) {
 }
 __name(insertMessage, "insertMessage");
 async function creationReceipt(db, account2, uid2, key, body8, box5, suppliedTitle) {
-  const bytes = await crypto.subtle.digest(
+  const bytes2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(
       JSON.stringify([account2, uid2, key, body8, box5, suppliedTitle])
     )
   );
-  const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes2)));
   return {
     receipt: { key, digest: digest2 },
     async lookup() {
@@ -3253,8 +3253,8 @@ function chatwootClaimsConfig(env) {
   };
 }
 __name(chatwootClaimsConfig, "chatwootClaimsConfig");
-function hex(bytes) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+function hex(bytes2) {
+  return Array.from(bytes2, (byte) => byte.toString(16).padStart(2, "0")).join(
     ""
   );
 }
@@ -3636,12 +3636,12 @@ function envelope(d) {
 __name(envelope, "envelope");
 async function keyFor(d) {
   const key = JSON.stringify([d.accountId, d.eventId, d.recipientId, d.channel]);
-  const bytes = await crypto.subtle.digest(
+  const bytes2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(key)
   );
   return Array.from(
-    new Uint8Array(bytes),
+    new Uint8Array(bytes2),
     (b2) => b2.toString(16).padStart(2, "0")
   ).join("");
 }
@@ -6430,14 +6430,14 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
    * still be buffered/parsed and handled by _jsonResponseHandler -- see
    * makeRequest)
    */
-  _streamingResponseHandler(requestEvent, usage, callback) {
+  _streamingResponseHandler(requestEvent, usage2, callback) {
     return (res) => {
       const headers2 = res.getHeaders();
       this._emitStripeNotice(headers2);
       const streamCompleteCallback = /* @__PURE__ */ __name(() => {
         const responseEvent = this._makeResponseEvent(requestEvent, res.getStatusCode(), headers2);
         this._stripe._emitter.emit("response", responseEvent);
-        this._recordRequestMetrics(this._getRequestId(headers2), responseEvent.elapsed, usage);
+        this._recordRequestMetrics(this._getRequestId(headers2), responseEvent.elapsed, usage2);
       }, "streamCompleteCallback");
       const stream = res.toStream(streamCompleteCallback);
       this._addHeadersDirectlyToObject(stream, headers2);
@@ -6449,7 +6449,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
    * parses the JSON and returns it (i.e. passes it to the callback) if there
    * is no "error" field. Otherwise constructs/passes an appropriate Error.
    */
-  _jsonResponseHandler(requestEvent, apiMode, usage, timeout, requestRetries, callback) {
+  _jsonResponseHandler(requestEvent, apiMode, usage2, timeout, requestRetries, callback) {
     return (res) => {
       const headers2 = res.getHeaders();
       this._emitStripeNotice(headers2);
@@ -6496,7 +6496,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
         });
       }).then((jsonResponse) => {
         this._stripe._emitter.emit("response", responseEvent);
-        this._recordRequestMetrics(requestId, responseEvent.elapsed, usage);
+        this._recordRequestMetrics(requestId, responseEvent.elapsed, usage2);
         const rawResponse = res.getRawResponse();
         if (rawResponse !== null && typeof rawResponse === "object" && !("statusCode" in rawResponse)) {
           Object.defineProperty(rawResponse, "statusCode", {
@@ -6638,7 +6638,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
       });
     }
   }
-  _recordRequestMetrics(requestId, requestDurationMs, usage) {
+  _recordRequestMetrics(requestId, requestDurationMs, usage2) {
     if (this._stripe.getTelemetryEnabled() && requestId) {
       if (this._stripe._prevRequestMetrics.length > this._maxBufferedRequestMetric) {
         this._stripe._platformFunctions.emitWarning("Request metrics buffer is full, dropping telemetry message.");
@@ -6647,14 +6647,14 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
           request_id: requestId,
           request_duration_ms: requestDurationMs
         };
-        if (usage && usage.length > 0) {
-          m.usage = usage;
+        if (usage2 && usage2.length > 0) {
+          m.usage = usage2;
         }
         this._stripe._prevRequestMetrics.push(m);
       }
     }
   }
-  _rawRequest(method, path2, params, options, usage) {
+  _rawRequest(method, path2, params, options, usage2) {
     return new Promise((resolve2, reject3) => {
       try {
         const requestMethod = method.toUpperCase();
@@ -6672,7 +6672,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
           headers: processed.headers,
           settings: processed.settings,
           streaming: processed.streaming
-        }, usage || ["raw_request"], (err, response) => {
+        }, usage2 || ["raw_request"], (err, response) => {
           if (err) {
             reject3(err);
           } else {
@@ -6690,7 +6690,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
   /**
    * This is the main HTTP method that all resources eventually call
    */
-  _request(method, host, path2, data, authenticator, options, usage = [], callback, requestDataProcessor = null) {
+  _request(method, host, path2, data, authenticator, options, usage2 = [], callback, requestDataProcessor = null) {
     let requestData;
     authenticator = authenticator ?? this._stripe._authenticator;
     validatePath(path2);
@@ -6732,9 +6732,9 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
             res.dispose?.();
             return retryRequest(makeRequest, apiVersion, headers2, requestRetries);
           } else if (options.streaming && res.getStatusCode() < 400) {
-            return this._streamingResponseHandler(requestEvent, usage, callback)(res);
+            return this._streamingResponseHandler(requestEvent, usage2, callback)(res);
           } else {
-            return this._jsonResponseHandler(requestEvent, apiMode, usage, timeout, requestRetries, callback)(res);
+            return this._jsonResponseHandler(requestEvent, apiMode, usage2, timeout, requestRetries, callback)(res);
           }
         }).catch((error) => {
           if (error instanceof HttpClientRuntimeError) {
@@ -7253,7 +7253,7 @@ var StripeResource = class {
     const host = apiBase ? this._stripe.resolveBaseAddress(apiBase) : null;
     const streaming = processed.streaming || !!spec?.streaming;
     const headers2 = Object.assign(processed.headers, spec?.headers);
-    const usage = spec?.usage || [];
+    const usage2 = spec?.usage || [];
     try {
       if (spec?.validator) {
         spec.validator(data, { headers: headers2 });
@@ -7295,7 +7295,7 @@ var StripeResource = class {
         headers: headers2,
         settings: processed.settings,
         streaming
-      }, usage, requestCallback, this.requestDataProcessor?.bind(this));
+      }, usage2, requestCallback, this.requestDataProcessor?.bind(this));
     });
     if (spec?.methodType) {
       Object.assign(innerPromise, makeAutoPaginationMethods(this, params ? { ...params } : {}, options, requestMethod, path2, spec, innerPromise));
@@ -24184,13 +24184,16 @@ var stripe_esm_worker_default = Stripe;
 
 // worker/claws.ts
 var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-function parseClaws(raw) {
+function parseClaws(raw, strictAccount) {
   if (!raw) return [];
   const value = JSON.parse(raw);
   if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
-  return value.filter(
-    (c) => typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname)
-  );
+  return value.filter((c) => {
+    const valid = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
+    if (!valid && strictAccount && c?.account === strictAccount)
+      throw new Error("invalid account inventory");
+    return valid;
+  });
 }
 __name(parseClaws, "parseClaws");
 function clawsFor(email, records, on = []) {
@@ -27782,14 +27785,14 @@ async function bounded(request, max) {
     }
     chunks.push(value);
   }
-  const bytes = new Uint8Array(size2);
+  const bytes2 = new Uint8Array(size2);
   let offset = 0;
   for (const chunk of chunks) {
-    bytes.set(chunk, offset);
+    bytes2.set(chunk, offset);
     offset += chunk.byteLength;
   }
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-    bytes
+    bytes2
   );
 }
 __name(bounded, "bounded");
@@ -29497,7 +29500,7 @@ function sameAgent(a, b2) {
   return sameHost3(a, b2) && a.agentId === b2.agentId && a.upstreamAgentId === b2.upstreamAgentId;
 }
 __name(sameAgent, "sameAgent");
-function snapshot(ctx, target, report2, project) {
+function snapshot(ctx, target, report2, project2) {
   if (!report2 || report2.version !== 1 || report2.accountId !== ctx.accountId || !sameHost3(report2.target, target) || report2.target.scope !== target.scope || target.scope === "agent" && (report2.target.scope !== "agent" || !sameAgent(report2.target, target)) || !report2.revision || !Number.isSafeInteger(report2.observedAt) || report2.observedAt > ctx.now || report2.observedAt < 0)
     return null;
   return {
@@ -29505,7 +29508,7 @@ function snapshot(ctx, target, report2, project) {
     revision: report2.revision,
     observedAt: report2.observedAt,
     stale: ctx.now - report2.observedAt >= 18e4,
-    data: project(report2.data)
+    data: project2(report2.data)
   };
 }
 __name(snapshot, "snapshot");
@@ -29626,13 +29629,13 @@ __name(loadCustomizeContext, "loadCustomizeContext");
 // worker/local-gateway-proof.ts
 function decodeProof(value, size2) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
-  const bytes = Uint8Array.from(
+  const bytes2 = Uint8Array.from(
     atob(value.replaceAll("-", "+").replaceAll("_", "/")),
     (char) => char.charCodeAt(0)
   );
-  if (bytes.length !== size2 || btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
+  if (bytes2.length !== size2 || btoa(String.fromCharCode(...bytes2)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
     throw new Error("invalid encoding");
-  return bytes;
+  return bytes2;
 }
 __name(decodeProof, "decodeProof");
 async function verifyLocalProof(key, signature, fields2) {
@@ -29755,11 +29758,11 @@ function validList(value) {
   return Array.isArray(value) && value.length <= 100 && new Set(value).size === value.length && value.every((item) => typeof item === "string" && ref.test(item));
 }
 __name(validList, "validList");
-function importTemplate(type, bytes) {
-  if (type !== "application/json" || bytes.byteLength > 16384) return null;
+function importTemplate(type, bytes2) {
+  if (type !== "application/json" || bytes2.byteLength > 16384) return null;
   try {
     const obj = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes)
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes2)
     );
     if (!obj || obj.version !== 1 || Object.keys(obj).some(
       (k) => !["version", "name", ...fields, "plugins"].includes(k)
@@ -29799,7 +29802,7 @@ function exportTemplate(profile2, publicIds) {
   return Object.keys(out).length ? JSON.stringify({ version: 1, ...out }) : null;
 }
 __name(exportTemplate, "exportTemplate");
-async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes) {
+async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes2) {
   const view4 = readCustomize(ctx, target);
   if (!view4.ok) return view4;
   if (!view4.profile || view4.profile.stale)
@@ -29811,7 +29814,7 @@ async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes) 
       code: "conflict",
       currentRevision: view4.profile.revision
     };
-  const manifest = importTemplate(mediaType, bytes);
+  const manifest = importTemplate(mediaType, bytes2);
   if (!manifest) return { ok: false, code: "invalid" };
   const { name, defaults, overrides } = view4.profile.data;
   const changes = [];
@@ -30098,17 +30101,17 @@ __name(scope, "scope");
 async function readImport(request) {
   const body8 = request.body?.getReader();
   if (!body8) return null;
-  const bytes = new Uint8Array(16384);
+  const bytes2 = new Uint8Array(16384);
   let length = 0;
   try {
     while (true) {
       const { done: done2, value } = await body8.read();
-      if (done2) return bytes.subarray(0, length);
-      if (value.length > bytes.length - length) {
+      if (done2) return bytes2.subarray(0, length);
+      if (value.length > bytes2.length - length) {
         await body8.cancel();
         return null;
       }
-      bytes.set(value, length);
+      bytes2.set(value, length);
       length += value.length;
     }
   } finally {
@@ -30156,12 +30159,12 @@ function customizeRoute(services) {
     ].every((id3) => id3.length > 0 && id3.length <= 256 && id3.trim() === id3))
       return json({ code: "invalid" }, 400);
     try {
-      let bytes = null;
+      let bytes2 = null;
       if (action3 === "preview" || saving) {
         if (request.headers.get("content-type") !== "application/json" || !get("expectedRevision"))
           return json({ code: "invalid" }, 400);
-        bytes = await readImport(request);
-        if (!bytes) return json({ code: "invalid" }, 400);
+        bytes2 = await readImport(request);
+        if (!bytes2) return json({ code: "invalid" }, 400);
       }
       const loaded = await loadCustomizeContext(
         () => scope(services, identity3, accountId, selected),
@@ -30198,7 +30201,7 @@ function customizeRoute(services) {
               Number(version)
             )
           );
-        if (!bytes) return json({ code: "invalid" }, 400);
+        if (!bytes2) return json({ code: "invalid" }, 400);
         if (kind === "template")
           return respond(
             await saveVersion(
@@ -30208,14 +30211,14 @@ function customizeRoute(services) {
               view4.profile.revision,
               id3,
               Number(version),
-              { kind, mediaType: "application/json", bytes }
+              { kind, mediaType: "application/json", bytes: bytes2 }
             )
           );
         let notes;
         try {
           notes = JSON.parse(
             new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-              bytes
+              bytes2
             )
           );
         } catch {
@@ -30248,7 +30251,7 @@ function customizeRoute(services) {
           }
         });
       }
-      if (action3 === "preview" && bytes) {
+      if (action3 === "preview" && bytes2) {
         if (get("grantRevision") !== context.access?.grantRevision)
           return json({ code: "conflict" }, 409);
         const plan = await previewTemplate(
@@ -30256,7 +30259,7 @@ function customizeRoute(services) {
           selected,
           get("expectedRevision"),
           "application/json",
-          bytes
+          bytes2
         );
         return respond(plan);
       }
@@ -30273,6 +30276,70 @@ function customizeRoute(services) {
   };
 }
 __name(customizeRoute, "customizeRoute");
+
+// worker/gateways/resource-history.ts
+function bytes(n) {
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+__name(bytes, "bytes");
+function usage(capacity, free) {
+  const total = bytes(capacity);
+  const available = bytes(free);
+  return {
+    capacity: total || null,
+    used: total && available !== null && available <= total ? total - available : null
+  };
+}
+__name(usage, "usage");
+function project(sample) {
+  const { observedAt } = sample;
+  if (!("stats" in sample)) {
+    const cpu = sample.cpuPercent;
+    return {
+      observedAt,
+      cpuPercent: cpu !== null && Number.isFinite(cpu) && cpu >= 0 && cpu <= 100 ? cpu : null,
+      memoryBytes: bytes(sample.memoryBytes),
+      storageBytes: bytes(sample.storageBytes)
+    };
+  }
+  const stats = sample.stats ?? {};
+  const memory = usage(stats.memoryTotalBytes, stats.memoryFreeBytes);
+  const disk = usage(stats.diskTotalBytes, stats.diskAvailableBytes);
+  const load2 = stats.loadAverage;
+  const cpuCount = bytes(stats.cpuCount);
+  return {
+    observedAt,
+    cpuPercent: null,
+    cpuCount: cpuCount && cpuCount <= 4096 ? cpuCount : null,
+    loadAverage: Array.isArray(load2) && load2.length === 3 && load2.every((v) => Number.isFinite(v) && v >= 0) ? [...load2] : null,
+    memoryBytes: memory.used,
+    memoryTotalBytes: memory.capacity,
+    storageBytes: disk.used,
+    storageTotalBytes: disk.capacity
+  };
+}
+__name(project, "project");
+function resourceHistory(samples, now, node) {
+  const gap = node ? 12e4 : 3e4;
+  const rows2 = samples.filter(
+    (s) => Number.isSafeInteger(s.observedAt) && s.observedAt >= 0 && s.observedAt <= now
+  ).sort((a, b2) => b2.observedAt - a.observedAt);
+  const history2 = [];
+  let last = now;
+  for (let i = 0; i < rows2.length; i++) {
+    const row = rows2[i];
+    if (last - row.observedAt > gap || history2.length === 120) break;
+    const point = project(row);
+    while (rows2[i + 1]?.observedAt === row.observedAt) {
+      if (JSON.stringify(project(rows2[++i])) !== JSON.stringify(point))
+        return history2.length ? history2.reverse() : null;
+    }
+    history2.push(point);
+    last = row.observedAt;
+  }
+  return history2.length ? history2.reverse() : null;
+}
+__name(resourceHistory, "resourceHistory");
 
 // worker/gateways/systems.ts
 function matches(a, b2) {
@@ -30298,9 +30365,9 @@ function systems(read2, samples, backups, permits2, search = "") {
       if (!name.toLowerCase().includes(search.toLowerCase())) continue;
       const can = /* @__PURE__ */ __name((action3) => grant2.capabilities.includes(action3) && permits2(target, action3), "can");
       const evidence = can("telemetry") ? samples.filter(
-        (s) => s.accountId === read2.accountId && matches(s, target) && s.nodeId === nodeId && Number.isSafeInteger(s.observedAt) && s.observedAt <= read2.now && read2.now - s.observedAt < 18e4
+        (s) => s.accountId === read2.accountId && matches(s, target) && s.nodeId === nodeId
       ) : [];
-      const sample = evidence.length === 1 ? evidence[0] : null;
+      const history2 = resourceHistory(evidence, read2.now, nodeId !== null);
       const jobs = nodeId === null && permits2(target, "backups.read") ? backups.filter(
         (b2) => b2.accountId === read2.accountId && matches(b2, target) && b2.verified
       ) : [];
@@ -30309,12 +30376,8 @@ function systems(read2, samples, backups, permits2, search = "") {
       result.push({
         target,
         agents: nodeId === null ? agents : [],
-        metrics: sample ? {
-          cpuPercent: sample.cpuPercent !== null && sample.cpuPercent <= 100 ? measured(sample.cpuPercent) : null,
-          memoryBytes: measured(sample.memoryBytes),
-          storageBytes: measured(sample.storageBytes),
-          observedAt: sample.observedAt
-        } : null,
+        metrics: history2?.at(-1) ?? null,
+        history: history2,
         backup: backup ? {
           retentionDays: measured(backup.retentionDays),
           lastSuccess: measured(backup.lastSuccess)
@@ -32901,7 +32964,7 @@ END $$;
 // worker/pg/setup.ts
 var LOGINS = ["app_a", "app_b", "system_a", "system_b"];
 var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
-var b64 = /* @__PURE__ */ __name((bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))), "b64");
+var b64 = /* @__PURE__ */ __name((bytes2) => btoa(String.fromCharCode(...new Uint8Array(bytes2))), "b64");
 async function hmac4(key, text6) {
   const k = await crypto.subtle.importKey(
     "raw",
@@ -33354,8 +33417,8 @@ async function seal(dumped, key, objectKey2) {
   return out;
 }
 __name(seal, "seal");
-async function open(bytes, key, objectKey2) {
-  if (bytes.length < MAGIC.length + IV + 16 || !MAGIC.every((b2, i) => bytes[i] === b2))
+async function open(bytes2, key, objectKey2) {
+  if (bytes2.length < MAGIC.length + IV + 16 || !MAGIC.every((b2, i) => bytes2[i] === b2))
     throw new BackupRefused("not a console backup");
   let plain;
   try {
@@ -33363,11 +33426,11 @@ async function open(bytes, key, objectKey2) {
       await crypto.subtle.decrypt(
         {
           name: "AES-GCM",
-          iv: bytes.slice(MAGIC.length, MAGIC.length + IV),
+          iv: bytes2.slice(MAGIC.length, MAGIC.length + IV),
           additionalData: new TextEncoder().encode(objectKey2)
         },
         await aesKey(key),
-        bytes.slice(MAGIC.length + IV)
+        bytes2.slice(MAGIC.length + IV)
       )
     );
   } catch (e) {
@@ -34250,9 +34313,9 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/sealed-cookie.ts
 var enc = new TextEncoder();
 var dec = new TextDecoder();
-function b64url(bytes) {
+function b64url(bytes2) {
   let s = "";
-  for (const b2 of bytes) s += String.fromCharCode(b2);
+  for (const b2 of bytes2) s += String.fromCharCode(b2);
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 __name(b64url, "b64url");
@@ -34959,10 +35022,10 @@ __name(ask, "ask");
 var importObject = /* @__PURE__ */ __name((box5, id3) => `imports/${box5}/${id3}.tar.gz`, "importObject");
 function startImport(ctx, db, record3, value) {
   only(value, ["bytes"]);
-  const { bytes } = value;
-  if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1)
+  const { bytes: bytes2 } = value;
+  if (typeof bytes2 !== "number" || !Number.isInteger(bytes2) || bytes2 < 1)
     throw new BadRequest('send {"bytes": the archive size}');
-  if (bytes > IMPORT_MAX_BYTES)
+  if (bytes2 > IMPORT_MAX_BYTES)
     return Promise.resolve(
       json({ error: "The archive is larger than 5 GB." }, 413)
     );
@@ -34998,9 +35061,9 @@ async function putImportPart(ctx, db, record3, id3, n, request) {
   if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
     throw new BadRequest("a part is 1 byte to 32 MiB");
   const key = await uploading(db, record3.name, id3);
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== length) throw new BadRequest("send the whole part");
-  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
+  const bytes2 = await request.arrayBuffer();
+  if (bytes2.byteLength !== length) throw new BadRequest("send the whole part");
+  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes2);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putImportPart, "putImportPart");
@@ -38834,8 +38897,8 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!m) return null;
   if (!ctx.dir) throw new HttpError(404, "not found");
   await authorize(ctx.dir, ctx.identity, m[1], "billing.manage");
-  const usage = m[2] === "billing/usage";
-  if (usage && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
+  const usage2 = m[2] === "billing/usage";
+  if (usage2 && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
     throw new HttpError(404, "not found");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
@@ -38853,7 +38916,7 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   const account2 = await ctx.data.forAccount(m[1]);
   const page = await computerDays(account2, m[1], range2, now);
-  if (!usage) return json(page);
+  if (!usage2) return json(page);
   const rated = ctx.checkout?.BILLING_RATED_USAGE === "enabled" && pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false;
   return json(
     await usagePage(m[1], now, range2, page, rated ? account2 : void 0)
@@ -39529,6 +39592,61 @@ var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   if (s) return bigSwitch(request, ctx, account2);
   return scoped(request, ctx, { kind: "account", account: account2 }, ACCOUNT_LEVELS);
 }, "handleSupportAccess");
+
+// worker/routes/systems.ts
+async function handleSystems(request, ctx, pilot) {
+  const match = /^\/api\/accounts\/([^/]+)\/systems$/.exec(ctx.url.pathname);
+  if (!match) return null;
+  const accountId = match[1];
+  const { dir, identity: identity3 } = ctx;
+  if (!ACCOUNT_ID.test(accountId) || !dir || !identity3.uid || ctx.grantPolicy || pilot?.enabled(accountId))
+    return json({ error: "not found" }, 404);
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const unavailable2 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
+  try {
+    const role = await authorize(dir, identity3, accountId, "boxes.read");
+    const raw = await ctx.claws.get("claws");
+    if (!raw) return unavailable2();
+    const records = parseClaws(raw, accountId);
+    const mine = records.filter((r) => r.account === accountId);
+    const ids2 = /* @__PURE__ */ new Set();
+    const duplicates = /* @__PURE__ */ new Set();
+    for (const { name } of records) {
+      if (ids2.has(name)) duplicates.add(name);
+      ids2.add(name);
+    }
+    const computers = [];
+    for (const { name: computerId, label } of mine) {
+      if (!/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(computerId) || duplicates.has(computerId))
+        return unavailable2();
+      if (role !== "owner" && await blockedFrom(dir, accountId, computerId, identity3.uid))
+        continue;
+      if (role === "member" && !(await dir.boxUsers(accountId, computerId)).some(
+        (u) => u.uid === identity3.uid
+      ))
+        continue;
+      computers.push({
+        computerId,
+        label: typeof label === "string" && label.trim() ? label : computerId,
+        backupClawId: ctx.data && allowed(role, "boxes.backups.manage") ? computerId : null,
+        capabilities: { resourceHistory: false, desktop: false },
+        history: null,
+        desktop: null
+      });
+    }
+    if (await authorize(dir, identity3, accountId, "boxes.read") !== role)
+      return unavailable2();
+    return json({
+      accountId,
+      computers: computers.sort((a, b2) => a.label.localeCompare(b2.label))
+    });
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    return unavailable2();
+  }
+}
+__name(handleSystems, "handleSystems");
 
 // worker/routes/team.ts
 var UID7 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -40544,9 +40662,9 @@ async function putPart(db, exports, id3, n, request) {
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
     throw new BadRequest5("a part is 1 byte to 32 MiB");
   const key = await exportAsk(db, id3);
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== length) throw new BadRequest5("send the whole part");
-  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
+  const bytes2 = await request.arrayBuffer();
+  if (bytes2.byteLength !== length) throw new BadRequest5("send the whole part");
+  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes2);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putPart, "putPart");
@@ -40948,6 +41066,8 @@ async function routeApi(request, env, url, identity3, deps) {
     )?.[1];
     if (account2 && account2 !== ctx.staffAccount && deps.pilot?.enabled(account2))
       ctx.grantPolicy = deps.pilot.grantPolicy;
+    const systems2 = await handleSystems(request, ctx, deps.pilot);
+    if (systems2) return systems2;
     const response = await consoleRoute(request, ctx, deps.pilot);
     if (response) return response;
     for (const route3 of routes) {
