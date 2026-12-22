@@ -6,6 +6,7 @@
     platform-order-setup minter-check <full main SHA>
     platform-order-setup cloudflare-usage <full main SHA>
     platform-order-setup openai-report <full main SHA>
+    platform-order-setup metronome-catalogue <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
             platform-order-setup remove-key vultr-owner
 
@@ -175,7 +176,7 @@ VULTR_IDENTITIES = {
 }
 MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check",
-         "cloudflare-usage", "openai-report")
+         "cloudflare-usage", "openai-report", "metronome-catalogue")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
 # bootstrap-apply-revoke: the apply key file of tofu/bootstrap and its token name (tofu/bootstrap README).
@@ -1477,8 +1478,72 @@ def reporting_source(roles, github, repo, token, commit):
     sha = roles.resolve(github, repo, token, commit, trains=False)
     installed = roles.installed_status(sha)
     if sha != commit or installed["activation"] != "verified" or installed["installed_floor"] != sha:
-        raise Refused("OpenAI reporting needs the verified installed source")
+        raise Refused("reporting needs the verified installed source")
     return sha
+
+
+def metronome_catalogue():
+    """Read one production product and its metric. No customer or event access."""
+    if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0:
+        raise Refused("Metronome catalogue requires direct operator sudo")
+    directory = SECRETS / "billing"
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != REPORT_OWNER or info.st_mode & 0o077:
+        raise Refused("unsafe billing directory")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(directory / "metronome-reader", flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != REPORT_OWNER
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise Refused("unsafe reader file")
+        raw = stream.read(514)
+    if not re.fullmatch(rb"(?!sk-|sk_|rk_|whsec_)[\x21-\x7e]{16,512}\n", raw):
+        raise Refused("invalid reader credential")
+
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise Refused("duplicate catalogue field")
+        return dict(pairs)
+
+    def read(path, body=None):
+        conn = http.client.HTTPSConnection("api.metronome.com", timeout=15)
+        try:
+            conn.request("GET" if body is None else "POST", path, body,
+                         {"Authorization": "Bearer " + raw[:-1].decode("ascii"),
+                          "Content-Type": "application/json", "Accept": "application/json"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise Refused(f"Metronome catalogue HTTP {response.status}")
+            data = response.read(1_000_001)
+            if len(data) > 1_000_000 or response.headers.get_content_type() != "application/json":
+                raise Refused("invalid catalogue size or type")
+            return json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_float=Decimal)["data"]
+        finally:
+            conn.close()
+
+    product = "b1eb470b-a544-4be5-a8d7-9fcf3939967c"
+    item = read("/v1/contract-pricing/products/get", json.dumps({"id": product}))
+    version = item["current"]
+    metric = version["billable_metric_id"]
+    conversion = version["quantity_conversion"]
+    if (item["id"] != product or item["type"] != "USAGE" or item.get("archived_at") is not None
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", metric)
+            or version.get("quantity_rounding") is not None
+            or version["presentation_group_key"] != ["service"]
+            or conversion["operation"] not in ("divide", "DIVIDE")
+            or conversion["conversion_factor"] != 100_000_000):
+        raise Refused("unexpected prepaid product")
+    row = read("/v1/billable-metrics/" + metric)
+    filters = row["property_filters"]
+    if (row["id"] != metric or row.get("archived_at") is not None or row["aggregation_type"] != "SUM"
+            or row["aggregation_key"] != "amount_aud_1e8" or row["group_keys"] != [["service"]]
+            or row["event_type_filter"] != {"in_values": ["shared_aud_usage"]}
+            or len(filters) != 2 or not all(f["exists"] is True for f in filters)
+            or {"name": "amount_aud_1e8", "exists": True} not in filters
+            or not any(f["name"] == "service" and set(f) == {"name", "exists", "in_values"}
+                       and sorted(f["in_values"]) == ["access", "ai", "compute", "storage"] for f in filters)):
+        raise Refused("unexpected prepaid metric")
+    print("Metronome read only: prepaid product and metric verified")
 
 
 def openai_report():
@@ -1531,6 +1596,8 @@ def run(mode, box, dest, *, delivery=None):
         cloudflare_usage()
     elif mode == "openai-report":
         openai_report()
+    elif mode == "metronome-catalogue":
+        metronome_catalogue()
     else:
         backup_key(dest, box, replacement=mode == "archive-backup-key")
 
@@ -1551,6 +1618,8 @@ def main(argv):
         raise Refused("Cloudflare usage requires direct operator sudo")
     if mode == "openai-report" and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("OpenAI reporting requires direct operator sudo")
+    if mode == "metronome-catalogue" and os.environ.get("SUDO_USER") != "samuel":
+        raise Refused("Metronome catalogue requires direct operator sudo")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
@@ -1576,7 +1645,7 @@ def main(argv):
         repo = json.load(stream)["repo"]
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if mode == "openai-report":
+    if mode in ("openai-report", "metronome-catalogue"):
         sha = reporting_source(RS, tt.github, repo, token, commit)
     elif mode in ("runner-canary-state-bucket", "clawrouter-staging-state-bucket"):
         sha = RS.resolve(tt.github, repo, token, commit, trains=False)

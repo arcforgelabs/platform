@@ -30,6 +30,55 @@ loader.exec_module(m)
 SHA = "b" * 40
 
 
+class MetronomeCatalogue(unittest.TestCase):
+    def test_fixed_reads(self):
+        with patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(m.Refused):
+            m.main(["metronome-catalogue", SHA])
+        with tempfile.TemporaryDirectory() as d, patch.object(m, "SECRETS", Path(d)), \
+                patch.dict(os.environ, SUDO_USER="samuel"), patch.object(m.os, "geteuid", return_value=0), \
+                patch.object(m, "REPORT_OWNER", os.getuid()), patch.object(m.http.client, "HTTPSConnection") as conn, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            folder = Path(d) / "billing"
+            folder.mkdir(mode=0o700)
+            key = folder / "metronome-reader"
+            key.write_text("private-reader-fixture\n")
+            key.chmod(0o600)
+            metric = "bbbbbbbb-1111-2222-3333-444444444444"
+            conversion = dict(operation="divide", conversion_factor=100_000_000)
+            product = dict(id="b1eb470b-a544-4be5-a8d7-9fcf3939967c", type="USAGE",
+                           current=dict(billable_metric_id=metric, presentation_group_key=["service"],
+                                        quantity_conversion=conversion))
+            row = dict(id=metric, aggregation_type="SUM", aggregation_key="amount_aud_1e8",
+                       group_keys=[["service"]], event_type_filter=dict(in_values=["shared_aud_usage"]),
+                       property_filters=[dict(name="amount_aud_1e8", exists=True),
+                                         dict(name="service", exists=True, in_values=["ai","compute","storage","access"])])
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.headers.get_content_type.return_value = "application/json"
+
+            def check():
+                response.read.side_effect = [json.dumps({"data": item}).encode() for item in (product, row)]
+                m.run("metronome-catalogue", None, None)
+
+            check()
+            self.assertEqual(out.getvalue(), "Metronome read only: prepaid product and metric verified\n")
+            self.assertEqual([c.args[:2] for c in conn.return_value.request.call_args_list],
+                             [("POST", "/v1/contract-pricing/products/get"), ("GET", "/v1/billable-metrics/"+metric)])
+            self.assertTrue(all(c.args == ("api.metronome.com",) for c in conn.call_args_list))
+            for obj, name, bad in ((conversion, "operation", "multiply"), (row, "aggregation_type", "COUNT"),
+                                   (product, "type", "FIXED"), (product["current"], "billable_metric_id", "../customers")):
+                with patch.dict(obj, {name: bad}), self.assertRaises(m.Refused):
+                    check()
+            response.status = 302
+            with self.assertRaises(m.Refused):
+                check()
+            conn.reset_mock()
+            key.chmod(0o640)
+            with self.assertRaises(m.Refused):
+                check()
+            conn.assert_not_called()
+
+
 class OpenAIReport(unittest.TestCase):
     def test_verified_main_floor_only(self):
         roles = unittest.mock.Mock()

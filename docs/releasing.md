@@ -45,8 +45,8 @@ upstream installs at one version.
   beta tag's commit). The gateway tools refuse any other commit
   (`platform-role-self`, `on_main` and `reviewed_train`). The
   role run in a journal writes it to `/etc/arcforge/platform/order-cut`.
-  A merge alone changes nothing. Empty means no promoted cut: orders then run
-  the newest `main` while their customer file is unchanged, as before.
+  A merge alone changes nothing. The runner waits if the installed cut or
+  its verified installation receipt is missing.
 - Each order pins the cut before stage 4 and keeps it to stage 9, like an
   upstream update campaign pins the commit it announced. A merge to `main`
   never changes an order that runs.
@@ -82,6 +82,31 @@ A promote runs under Samuel's order, in a journal. Nobody types a go.
 4. Set `platform_order_cut` in a pull request, then the role run under the
    journal. Write the previous value in the journal: a rollback is the
    same steps with that value.
+
+### Test one candidate before promotion
+
+Leave `platform_order_cut` unchanged. The optional inventory setting
+`platform_order_candidate` defaults to `{}`. Use the reviewed runner and a
+candidate with a verified installation receipt. Confirm that the intended
+runner can receive non-live Stripe orders for a catalogue test account.
+If that route is unavailable, stop. A test account alone does not select
+Stripe test mode. A test can still create real infrastructure.
+
+1. Under the approved test journal, create one unpaid order. Record the
+   returned `order_id` and the account ID. Leave payment pending.
+2. In a reviewed inventory change set `platform_order_candidate` to a mapping
+   with exactly `order_id`, `account_id` and `commit` (full installed candidate
+   SHA). Apply the role and verify the binding and unchanged global cut
+   before completing the test payment.
+3. Stages 1–3 use the normal payment, ownership, catalogue and customer PR
+   checks. Signed progress records the binding on first setup. Stage 4
+   verifies it again and pins the candidate. A missing or changed binding
+   then blocks the test, including on resume. Existing orders keep their
+   normal selection. Shared stacks keep their applied versions.
+4. Verify stage 8 restore and the stage 9 test candidate receipt with the
+   exact code and customer data commits. Record test resource cleanup under
+   the journal. Remove the binding through reviewed inventory and the role
+   after completion or approved cancellation. Promotion remains separate.
 
 The gateway tools are the tooling that runs a cut. They come from the
 gateway's own role run, at a reviewed main commit or a release tag (below).

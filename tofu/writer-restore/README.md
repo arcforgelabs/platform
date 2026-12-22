@@ -35,6 +35,18 @@ OpenTofu digest. Review the exact source list for secrets. The payload
 contains source only. Never include environment, plan, state, auth keys
 or signing material. No upload or signing command is admitted here.
 
+Qualify the operator dependency in a clean Python 3.14 virtual environment.
+From this directory, install with python -m pip install --only-binary=:all:
+--require-hashes -r requirements-stage.txt and run python -IB test-stage-sdk.py.
+This uses synthetic credentials, real SDK signatures and simulated storage.
+Never ship the signing SDK, credentials or staging code in the host payload.
+
+Cloudflare documents conditional PUT but does not promise conditional DELETE
+in https://developers.cloudflare.com/r2/api/s3/api/. Require independent
+proof of conditional deletion and uninterrupted exclusive ownership before
+staging. Never drop the condition after a refusal. Keep the same key vacant
+until the ticket expires. This format cannot carry an STS session token.
+
 Before production, authorize temporary object staging separately. Place
 only boot/<digest>.json in the existing private writer-restore bucket.
 Keep the state key and lock out of scope. Sign a 900-second path-style
@@ -88,9 +100,15 @@ these checks. Replacing the disabled units requires a new reviewed change.
 
 The dispatch account checks that dispatch_transport.serve_one and the
 pilot engine load from the sealed bundle before enrollment. Their imports
-include the creation and removal adapters. No job credentials, provider
-tools, client pins or listener are supplied. The boot checks must never
-invoke either adapter. Leave the dispatch unit masked pending separate
+include the creation and removal adapters and release_snapshot.py. Only
+the reviewed dispatch path is reachable from this transport. Local owner
+code must supply an authenticated Review for the exact order digest. The
+TLS peer sends only that digest. It cannot select the review, the code or
+the deployment data. No per-run release is packaged. Missing delegation,
+owner review or qualification stops dispatch before a lease.
+
+No job credentials, provider tools, client pins or listener are supplied.
+The boot checks must never invoke either adapter. Leave the dispatch unit masked pending separate
 review of transport, network isolation and service wiring.
 
 The disabled dispatch account also imports the private HTTPS handler

@@ -45,7 +45,25 @@ def job_identity(env):
     return run, sha
 
 
+def reviewed_create(env, run, grant, plan):
+    import writer_release
+    import github_release
+    if github_release.static_mode():
+        if (env["OPERATION"], env["GRANT"], env["PLAN_SHA256"]) != ("create", grant, plan):
+            raise Refused("Static release differs from this create")
+        github_release.static_check(env)
+        return None
+    worker = writer_release.current(env["GITHUB_SHA"])
+    if (getattr(worker, "github", False) is not True or env["GITHUB_JOB"] != "writer"
+            or str(worker.job.run) != run or job_identity(env)[0] != run):
+        raise Refused("Missing GitHub release")
+    worker.check(grant, plan, "create", "github", time.time())
+    return worker
+
+
 def custody(opener, env, run, operation):
+    if operation == "create":
+        reviewed_create(env, run, env["GRANT"], env["PLAN_SHA256"])
     identity = metadata(
         opener, oidc_url(env["ACTIONS_ID_TOKEN_REQUEST_URL"], AUDIENCE), "GitHub writer identity",
         headers={"Authorization": f"Bearer {env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"},
@@ -53,10 +71,19 @@ def custody(opener, env, run, operation):
     import writer_release
     if writer_release.DELEGATION_SHA256 is not None:
         import job_delegation
-        if operation != "create" or job_identity(env)[0] != run or env["GITHUB_WORKFLOW_SHA"] != env["GITHUB_SHA"]:
+        if env["COMPUTE"] != "github" or operation != "create" or job_identity(env)[0] != run or env["GITHUB_WORKFLOW_SHA"] != env["GITHUB_SHA"]:
             raise Refused("unexpected delegated writer")
-        writer_release.check(env["GRANT"], env["PLAN_SHA256"], operation, "github", time.time())
-        return job_delegation.custody(opener, identity, run, env["GITHUB_SHA"], metadata)
+
+        def checked_fetch(*args, **kwargs):
+            reviewed_create(env, run, env["GRANT"], env["PLAN_SHA256"])
+            return metadata(*args, **kwargs)
+
+        return job_delegation.custody(opener, identity, run, env["GITHUB_SHA"], checked_fetch)
+    if operation == "create":
+        if reviewed_create(env, run, env["GRANT"], env["PLAN_SHA256"]) is not None:
+            raise Refused("Missing delegated writer")
+    elif operation != "reconcile":
+        raise Refused("Unexpected writer")
     login = metadata(
         opener, f"{BAO}/v1/auth/{AUTH_MOUNT}/login", "OpenBao writer login",
         headers={"Content-Type": "application/json"},
@@ -193,8 +220,20 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
             or directory.is_symlink() or not tofu.is_file() or not PSQL.is_file()):
         raise Refused("the hosted workspace or toolchain is unavailable")
     opener = opener or build_opener(ProxyHandler({}), NoRedirect())
+    if operation == "create":
+        reviewed_create(env, run_id, grant, digest)
     record = custody(opener, env, run_id, operation)
     scope, approval = authorization(record, operation, run_id, sha, grant, digest, time.time())
+    if operation == "create" and (worker := reviewed_create(env, run_id, grant, digest)) is not None:
+        gate = worker.job.environment
+        if (type(scope["deploy"]) is not int or scope["deploy"] != worker.release.deploy
+                or scope["github_run_id"] != run_id or type(scope["github_run_attempt"]) is not int
+                or scope["github_run_attempt"] != 1 or scope["github_workflow_sha"] != sha
+                or scope["github_workflow"] != ".github/workflows/runner-canary-write.yml"
+                or scope["github_compute"] != "github" or scope["github_operation"] != operation
+                or scope["github_environment_id"] != gate.id or scope["github_environment_revision"] != gate.updated_at
+                or record["expires_at"] > worker.release.end):
+            raise Refused("Staff receipt differs from the reviewed dispatch")
     workspace = unpack_workspace(checkout, directory, scope["source"], sha)
 
     runner = runner_bindings(scope["runners"])[0 if operation == "create" else 1][1]
@@ -248,6 +287,10 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
     )
 
     def relay(holder, generation):
+        reviewed_create(env, run_id, grant, digest)
+        if time.time() >= scope["expires_at"]:
+            raise Refused("Staff approval expired before apply")
+
         def record_instance(identity):
             if not permit.record_provider_receipt(approval, holder, generation, identity):
                 raise Refused("provider receipt did not match the reserved create")
@@ -262,6 +305,10 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
     writer.verify_backend()
     if time.time() >= record["expires_at"]:
         raise Refused("writer custody expired before a database claim")
+    if operation == "create":
+        reviewed_create(env, run_id, grant, digest)
+        if time.time() >= scope["expires_at"]:
+            raise Refused("Staff approval expired before claim")
     generation = claim(runner_env, grant)
     if generation is None:
         return "waiting"
@@ -278,8 +325,13 @@ def main():
     parser.add_argument("--tofu", type=Path, required=True)
     args = parser.parse_args()
     try:
-        status = run(args.operation, args.grant, args.digest, args.directory, args.checkout, args.tofu)
-    except (OSError, KeyError, OverflowError, TypeError, ValueError, subprocess.SubprocessError, Refused):
+        from contextlib import nullcontext
+        from github_release import bind, configure_job
+        if args.operation == "create":
+            configure_job(os.environ)
+        with bind(os.environ, "writer") if args.operation == "create" else nullcontext():
+            status = run(args.operation, args.grant, args.digest, args.directory, args.checkout, args.tofu)
+    except Exception:
         # Provider, custody and subprocess errors can contain sensitive material.
         print('{"status":"held"}')
         return 1

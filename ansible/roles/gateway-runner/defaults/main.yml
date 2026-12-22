@@ -186,6 +186,8 @@ platform_order_runner_resume: ""
 # (ansible/inventory/hosts.yml, group gateway) in the pull request of a Deploy
 # record. Empty: no promoted cut. This default stays empty.
 platform_order_cut: ""
+# One reviewed non-live order only. See docs/releasing.md.
+platform_order_candidate: {}
 platform_fixed_grant_slots: []
 
 # ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation

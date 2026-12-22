@@ -23,6 +23,35 @@ PEM = "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n"
 
 
 class PlaceKeyTests(unittest.TestCase):
+    def test_isolated_metronome_production_slots(self):
+        events, out = [], io.StringIO()
+        patch = unittest.mock.patch
+        first, second = "m" * 48, "n" * 48
+        with (patch.object(pk, "require_local_owner_slot", side_effect=lambda: events.append("approved")),
+              patch.object(pk.getpass, "getpass", side_effect=lambda prompt: events.append(prompt) or token),
+              patch.object(sys.stdin, "isatty", return_value=True), redirect_stdout(out),
+              redirect_stderr(out), patch.object(out, "isatty", return_value=True)):
+            for slot, token in (("billing/metronome-reader", first), ("billing/metronome-ingest", second)):
+                args = [slot, "--private-terminal"]
+                self.assertTrue(pk.infrastructure_slot(slot))
+                for bad in ([slot], [slot, "--replace"], args + ["--replace"], args):
+                    with self.assertRaises(SystemExit):
+                        pk.main(bad, stdin=token, secrets=self.dir)
+                before = len(events)
+                if token == second:
+                    with self.assertRaises(SystemExit):
+                        pk.place_key_file(self.dir, slot, first, False)
+                for bad in ("sk-admin-" + first, first + "\n", first + " " + second):
+                    with self.assertRaises(SystemExit):
+                        pk.place_key_file(self.dir, slot, bad, False)
+                pk.main(args, secrets=self.dir)
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                self.assertEqual(events[before:], ["approved", pk.METRONOME_PROMPTS[slot], "approved"])
+                pk.check_file(os.path.join(self.dir, slot))
+                self.assertNotIn(token, out.getvalue())
+        self.assertEqual(out.getvalue().count("root 0600 verified"), 2)
+
     def test_reporting_private_first_placement_only(self):
         slot = "billing/openai-reporting"
         args = [slot, "--private-terminal"]

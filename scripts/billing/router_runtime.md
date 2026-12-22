@@ -39,7 +39,7 @@ readers are server-only dependencies, never client assertions.
 ## Dispatch and accounting
 
 Use prepaid_wallet.Wallet.reserve(job, revision, quote) as the only admission
-path. The wallet calls verify_grant, which must call payer_mapping.resolve_reservation under its reservation
+path. For AI the wallet calls verify_grant, which calls payer_mapping.resolve_reservation under its reservation
 lock with the trusted account, project, key ID and reservedAt // 1000. Save
 the returned ownership evidence, customer, contract and grant ID atomically
 with the hold. Do not resolve historical holds against a later inventory.
@@ -65,8 +65,23 @@ A daily total does not prove each request's final price.
 ## Shared prepaid writer
 
 All four services must use this same durable database and exclusive grant.
-This first integration covers organisations with a dedicated OpenAI binding.
-The AI grant check alone does not establish eligibility for another service.
+Only AI uses the dedicated OpenAI binding. For compute, storage and Access
+the server supplies exactly account, customer, contract, grantId, purchase
+and tenant in job. The tenant is the supplier account. Pass the assignment
+revision separately. Bind the resource ID to a Vultr instance, R2 bucket
+or Access seat through the complete dated inventory. The trusted reader
+resource_active(binding, target, at) must confirm the assignment revision,
+account authority and eligibility at that time. The metronome reader takes
+service as a keyword and must prove eligibility for that service against
+the same grant and cumulative balance evidence across all services.
+
+Wallet.available_e8(job, revision, service, resource) returns only spendable
+funds after pending holds and unposted costs. Omit resource for AI. Require
+an authenticated account and server-derived binding. This updates the local
+checkpoint under the writer lock. Treat exceptions as unavailable, never
+zero. A balance read cannot authorize a dispatch. For interval settlement
+final_verified must also verify ownership across the whole billed interval.
+
 quote_verified must authenticate the service-specific contract and meter,
 the server-issued immutable request and reservation IDs, resource ownership,
 exact operation and payload binding, model, price version, interval and
@@ -105,6 +120,36 @@ over-ceiling and contradictory receipts require investigation and a
 serving freeze. Never release on timeout. The persisted final receipt is
 the only candidate for billing. A separate single writer must validate
 and deduplicate it before delivery. There is no sender or activation here.
+
+## Daily OpenAI settlement
+
+For a dedicated key, run daily_fx.pin before admission. The first successful
+USD/AUD reference on a UTC day wins. Keep the publication and observation
+times with that rate. Reject future or over-four-day-old observations.
+Sources are the [Frankfurter blended feed](https://frankfurter.dev/) and
+the authenticated organisation Costs report. Supplier settlement and customer
+usage use the same stored rate even if the bank charges a different amount.
+
+Use key_day.reserve_openai for daily settlement and Dispatch.send for the
+existing single-use claim. Only signed usage and an independently verified
+all-in upper bound may tighten a pending hold through update_pending. Include
+tools and other charges. Keep the original hold if the amount is unknown.
+Never settle the same operation through the individual cost path.
+
+After the UTC day closes, final_day_verified must confirm the final supplier
+amount, payment status, payer, exclusive contract and grant, original FX,
+approved meter and open billing window. Reject partial days, overlapping
+senders and missing usage. close replaces the holds with one pending debit
+and one durable event, with no fictional per-call prices. A correction
+requires investigation. Freeze disputed scope before any delivery.
+
+delivery_verified must independently check the same facts, compare the exact
+event against the supplier proof and exclude any earlier ingestion. Use the
+production Ingest only credential for [batch ingestion](https://docs.metronome.com/api-reference/usage/ingest-events).
+An uncertain response stays claimed until provider readback. The grant reader
+must include the daily transaction ID in reflectedIds only after the matching
+debit posts. The HTTP response alone cannot release a hold. The integration
+requires a durable single writer and authenticated readers before activation.
 
 ## Cancelling an AI hold
 

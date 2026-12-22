@@ -46,6 +46,8 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +61,7 @@ jobs:
           COMPUTE: ${{ inputs.compute }}
           PROBE_SHA256: ${{ inputs.probe_sha256 }}
           PROBE_END: ${{ inputs.probe_end }}
+          WRITER_EVIDENCE_TOKEN: ${{ (inputs.operation == 'create' || inputs.operation == 'remove') && github.token || '' }}
         run: python3 -I -B scripts/runner-canary/writer_release.py
   writer:
     needs: release
@@ -76,6 +79,8 @@ jobs:
     timeout-minutes: 17
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,6 +95,7 @@ jobs:
           COMPUTE: ${{ inputs.compute }}
           PROBE_SHA256: ${{ inputs.probe_sha256 }}
           PROBE_END: ${{ inputs.probe_end }}
+          WRITER_EVIDENCE_TOKEN: ${{ (inputs.operation == 'create' || inputs.operation == 'remove') && github.token || '' }}
         run: python3 -I -B scripts/runner-canary/writer_release.py
       - name: Check the protected writer configuration
         env:
@@ -123,8 +129,10 @@ jobs:
           OPERATION: ${{ inputs.operation }}
           COMPUTE: ${{ inputs.compute }}
           RUNNER_CANARY_JOBS_HOST: ${{ vars.RUNNER_CANARY_JOBS_HOST }}
+          WRITER_EVIDENCE_TOKEN: ${{ (inputs.operation == 'create' || inputs.operation == 'remove') && github.token || '' }}
         run: |
           set -euo pipefail
+          export -n WRITER_EVIDENCE_TOKEN
           umask 077
           private=$(mktemp -d "$RUNNER_TEMP/runner-canary-write.XXXXXXXX")
           trap 'rm -rf -- "$private"' EXIT
@@ -137,8 +145,8 @@ jobs:
           printf '%s  %s\n' "$sum" "$private/tofu.tar.gz" | sha256sum --check --status
           tar -xzf "$private/tofu.tar.gz" -C "$private" tofu
           if [[ "$OPERATION" == remove ]]; then
-            python3 -B scripts/runner-canary/removal_job.py "$private"
+            WRITER_EVIDENCE_TOKEN="$WRITER_EVIDENCE_TOKEN" python3 -B scripts/runner-canary/removal_job.py "$private"
             exit 0
           fi
-          python3 -B scripts/runner-canary/github_writer.py "$OPERATION" "$GRANT" "$PLAN_SHA256" \
+          WRITER_EVIDENCE_TOKEN="$WRITER_EVIDENCE_TOKEN" python3 -B scripts/runner-canary/github_writer.py "$OPERATION" "$GRANT" "$PLAN_SHA256" \
             --directory "$private" --checkout "$GITHUB_WORKSPACE" --tofu "$private/tofu"

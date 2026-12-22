@@ -197,7 +197,7 @@ resource "terraform_data" "fixture" {
             with self.assertRaises(ValueError):
                 boot.unpack(data + b" ", expected, code)
             self.assertFalse(code.exists())
-            for name in ("dispatch_transport.py", "cloud_https.py", "cloud_peer.py"):
+            for name in ("dispatch_transport.py", "cloud_https.py", "cloud_peer.py", "release_snapshot.py"):
                 incomplete = json.loads(data)
                 del incomplete[name]
                 missing = json.dumps(incomplete).encode()
@@ -217,9 +217,16 @@ assert cloud_server.cloud_peer is cloud_peer
 assert "RS256" in get_default_algorithms()
 from dispatch_fence import Authority
 from dispatch_transport import serve_one
-from pilot_engine import dispatch
+from pilot_engine import dispatch_reviewed
+from release_snapshot import Review, owner
+from pathlib import Path
+import writer_release
+assert not writer_release.RELEASES and writer_release.DELEGATION_SHA256 is None
+assert not (Path(sys.argv[1]) / "pilot-release.json").exists()
 from restore_collector import Collector
 from restore_service import Observer, restore
+from first_install import policies
+policies()
 from writer_control import role
 role("00000000-0000-4000-8000-000000000001", "100.64.0.10", "restore")
 """, str(code)], cwd=tmp, check=True)

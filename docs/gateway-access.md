@@ -1249,6 +1249,33 @@ confirmation. No ordinary stdin, replacement or tenant distribution is allowed.
 Verify provider permissions and expiry again before any use. On failure,
 keep reporting disabled and reconcile placement before any owner revocation.
 
+### Metronome production prepaid credentials
+
+Verify the installed role, register and private operator terminal first.
+Use the same attended operator route with a fresh Staff approval for each
+first placement. Only the owner enters a token after the matching hidden
+prompt. Stop on recording, echo, wrong role or missing root 0600 confirmation.
+
+* `sudo -n /usr/local/sbin/place-key billing/metronome-reader --private-terminal` takes a Production Reader token.
+* `sudo -n /usr/local/sbin/place-key billing/metronome-ingest --private-terminal` takes a distinct Production Ingest only token.
+
+Verify the workspace and both roles with the provider. File syntax cannot
+prove permissions. Leave the old ClawRouter meter and sandbox credentials
+untouched. No replacement, ordinary stdin, customer distribution or automatic
+activation. On failure stop and check placement before revoking an unused
+token. Keep the files on tools rollback. Only one sender may own a usage period.
+
+### Verify the production Metronome product and metric
+
+Use the attended Samuel lane `order-setup.metronome-catalogue` after verifying
+the production Reader role, installed shelf and full commit. Run
+`sudo -n /usr/local/sbin/platform-order-setup metronome-catalogue SHA`
+with that commit. Only the installed Reader file is opened. The fixed
+product lookup checks the divisor and service grouping. The metric lookup
+checks the event filter, sum and four services. Stop on any mismatch.
+Success does not verify the rate card, customer eligibility, balance or sender.
+No identifiers, raw provider responses or credentials belong in the receipt.
+
 ### Read OpenAI reporting totals
 
 After installing the reviewed full role and verifying the register and tool
