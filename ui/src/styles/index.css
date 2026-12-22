@@ -320,3 +320,27 @@ header [data-slot='sidebar-trigger'] {
 [data-mobile='true'] #section-panel {
   background: var(--card);
 }
+
+/* A single breakpoint decision in the shell controls the page heading and gutters. */
+[data-slot='sidebar-inset']:has(> [data-phone-header]) .console-page-title {
+  @apply sr-only;
+}
+[data-tablet-header] ~ main[data-layout='auto'],
+[data-tablet-header] ~ main#content,
+[data-tablet-header] + div:has(> h1) {
+  padding: 18px 36px 24px;
+}
+[data-tablet-header] ~ main > aside[aria-label='Requests'],
+[data-tablet-header] ~ main > div > aside[aria-label='Requests'] {
+  padding-inline: 36px;
+}
+[data-tablet-header] ~ main h1,
+[data-tablet-header] + div > h1 {
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+[data-tablet-header] ~ main[data-layout='auto'] > div > div:has(> div h1) {
+  margin-bottom: 24px;
+}

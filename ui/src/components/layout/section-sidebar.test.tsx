@@ -44,3 +44,46 @@ it('opens the tablet rail and panel in a single inset drawer', async () => {
   await userEvent.keyboard('{Escape}')
   await expect.element(drawer).not.toBeInTheDocument()
 })
+
+it('keeps one navigation entry and one create action across drawer breakpoints', async () => {
+  await page.viewport(826, 979)
+  const screen = await renderRoute('/agents', { claws: [] })
+  const menu = screen.getByRole('button', { name: 'Open navigation' })
+  const drawer = screen.getByRole('dialog', { name: 'Sidebar' })
+  await expect.element(menu).toBeVisible()
+  await expect
+    .element(screen.getByRole('tablist', { name: 'View' }))
+    .toBeVisible()
+  await expect
+    .element(screen.getByRole('button', { name: /Filter by status/ }))
+    .toBeVisible()
+  await expect
+    .element(screen.getByRole('button', { name: 'More ways to add an agent' }))
+    .toBeVisible()
+  for (const [width, height, bar] of [
+    [320, 979, 54],
+    [390, 979, 54],
+    [640, 979, 54],
+    [641, 979, 58],
+    [767, 979, 58],
+    [768, 979, 58],
+    [826, 979, 58],
+    [900, 979, 58],
+    [932, 460, 54],
+  ]) {
+    await page.viewport(width, height)
+    await expect
+      .poll(() => menu.element().closest('header')?.offsetHeight)
+      .toBe(bar)
+    expect(menu.elements()).toHaveLength(1)
+    expect(document.querySelectorAll('a[href="/create-agent"]')).toHaveLength(1)
+  }
+  await menu.click()
+  await expect.element(drawer).toBeVisible()
+  await page.viewport(901, 979)
+  await expect.element(drawer).not.toBeInTheDocument()
+  await expect.element(menu).not.toBeInTheDocument()
+  await page.viewport(900, 979)
+  await expect.element(menu).toBeVisible()
+  await expect.element(drawer).not.toBeInTheDocument()
+})

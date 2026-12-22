@@ -10,6 +10,7 @@ import {
   useTicket,
   useTickets,
 } from '@/lib/support-api'
+import { usePhoneHeader } from '@/hooks/use-mobile'
 import { Input } from '@/components/ui/input'
 import { useSidebar } from '@/components/ui/sidebar'
 import {
@@ -164,19 +165,29 @@ function SupportWorkspace({ account }: { account?: string }) {
   const { ticket: requested } = route.useSearch()
   const ticket = account ? requested : undefined
   const navigate = route.useNavigate()
+  const phone = usePhoneHeader()
   const { isMobile } = useSidebar()
   const selected = useOrganisation().active
+  const newRequest = (
+    <NewRequest key={selected?.id} account={account ?? selected?.id} />
+  )
   const [details, setDetails] = useState(true)
   const close = () => void navigate({ search: { account }, replace: true })
   return (
     <>
-      <div className='relative shrink-0 md:flex md:items-center md:justify-between md:border-b md:px-5 md:py-3'>
-        <Header title='Support' />
-        <h1 className='hidden text-xl font-medium tracking-tight md:block'>
-          Support
-        </h1>
-        <div className='flex items-center gap-3 max-md:absolute max-md:end-3 max-md:top-1.5 max-md:z-40'>
-          <NewRequest key={selected?.id} account={account ?? selected?.id} />
+      <div
+        className={
+          phone
+            ? 'relative shrink-0'
+            : 'flex shrink-0 items-center justify-between border-b px-5 py-3'
+        }
+      >
+        <Header title='Support'>{newRequest}</Header>
+        {!phone && (
+          <h1 className='text-xl font-medium tracking-tight'>Support</h1>
+        )}
+        <div className='flex items-center gap-3'>
+          {!phone && newRequest}
           {!isMobile && (
             <button
               type='button'

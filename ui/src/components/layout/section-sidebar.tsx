@@ -9,6 +9,7 @@ import {
   LayoutTemplate,
 } from 'lucide-react'
 import { useMe } from '@/lib/api'
+import { usePhoneHeader } from '@/hooks/use-mobile'
 import { useSidebar } from '@/components/ui/sidebar'
 import { Requests } from '@/features/support'
 import { Button } from '../ui/button'
@@ -97,6 +98,7 @@ export function SectionPanelProvider({
   const { isMobile } = useSidebar()
   const [open, setOpenState] = useState(readOpen)
   const [peeked, setPeeked] = useState<typeof current>()
+  if (isMobile && peeked) setPeeked(undefined)
   const preview = !isMobile && !!peeked
   const section = preview ? peeked : current
   const timer = useRef<number | undefined>(undefined)
@@ -164,7 +166,7 @@ export function SectionPanelProvider({
       document.removeEventListener('focusin', outside)
     }
   }, [preview])
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(() => () => window.clearTimeout(timer.current), [isMobile])
   const setOpen = (v: boolean) => {
     close()
     if (v && preview && section !== current && section)
@@ -330,8 +332,8 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
 
 export function SectionTabs() {
   const section = useSection()
-  const { isMobile } = useSidebar()
-  if (!isMobile || !section?.items.length) return null
+  const phone = usePhoneHeader()
+  if (!phone || !section?.items.length) return null
   return (
     <nav
       aria-label={section.title}

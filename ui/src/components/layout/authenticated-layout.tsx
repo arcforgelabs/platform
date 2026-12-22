@@ -80,7 +80,10 @@ function DrawerHeader() {
   const phone = usePhoneHeader()
   if (!isMobile || phone) return null
   return (
-    <header className='sticky top-0 z-40 grid h-[58px] shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b bg-sidebar px-3'>
+    <header
+      data-tablet-header
+      className='sticky top-0 z-40 grid h-[58px] shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b bg-sidebar px-3'
+    >
       <button
         type='button'
         aria-label='Open navigation'
@@ -98,7 +101,7 @@ function DrawerHeader() {
           <Link
             to='/create-agent'
             aria-label='New agent'
-            className='grid size-10 place-items-center rounded-xl bg-primary text-primary-foreground'
+            className='grid size-10 place-items-center rounded-[10px]! bg-primary text-primary-foreground'
           >
             <Plus size={20} />
           </Link>

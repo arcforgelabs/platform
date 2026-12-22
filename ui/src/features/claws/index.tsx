@@ -4,6 +4,7 @@ import {
   Cable,
   ChevronDown,
   Funnel,
+  Ellipsis,
   Laptop,
   LayoutGrid,
   List,
@@ -16,6 +17,7 @@ import {
   useSelfHostedGateways,
 } from '@/lib/local-gateways-api'
 import { cn } from '@/lib/utils'
+import { useDrawerLayout, usePhoneHeader } from '@/hooks/use-mobile'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -66,6 +68,9 @@ function savedView(): View {
 
 // The code keeps the word claw; people see Agents, the OpenClaw word.
 export function Claws() {
+  const drawer = useDrawerLayout(),
+    phone = usePhoneHeader(),
+    tablet = drawer && !phone
   const { backup, tool } =
     useSearch({ from: '/_authenticated/agents', shouldThrow: false }) ?? {}
   const query = useClaws()
@@ -113,11 +118,13 @@ export function Claws() {
           }
           action={
             <div className='flex'>
-              <Button asChild className='rounded-e-none'>
-                <Link to='/create-agent'>
-                  <Plus /> Create agent
-                </Link>
-              </Button>
+              {!tablet && (
+                <Button asChild className='rounded-e-none'>
+                  <Link to='/create-agent'>
+                    <Plus /> Create agent
+                  </Link>
+                </Button>
+              )}
               <DropdownMenu modal={false}>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -125,9 +132,14 @@ export function Claws() {
                       <Button
                         size='icon'
                         aria-label='More ways to add an agent'
-                        className='rounded-s-none border-s border-primary-foreground/20'
+                        variant={tablet ? 'ghost' : 'default'}
+                        className={
+                          tablet
+                            ? 'text-muted-foreground'
+                            : 'rounded-s-none border-s border-primary-foreground/20'
+                        }
                       >
-                        <ChevronDown />
+                        {tablet ? <Ellipsis /> : <ChevronDown />}
                       </Button>
                     </DropdownMenuTrigger>
                   </TooltipTrigger>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { demo } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { usePhoneHeader } from '@/hooks/use-mobile'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
@@ -15,6 +16,7 @@ type PageProps = {
   description?: React.ReactNode
   toolbar?: React.ReactNode
   actions?: React.ReactNode
+  phoneAction?: boolean
   children: React.ReactNode
 }
 
@@ -26,13 +28,17 @@ export function Page({
   description,
   toolbar,
   actions,
+  phoneAction,
   children,
 }: PageProps) {
+  const phone = usePhoneHeader()
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   return (
     <>
       {/* The account menu and theme live in the sidebar, once. */}
-      <Header title={mobileTitle ?? title} actionsRef={setSlot} />
+      <Header title={mobileTitle ?? title} actionsRef={setSlot}>
+        {phoneAction ? actions : null}
+      </Header>
       <Main fluid={fluid}>
         {/* A content page: title and content in one centred column, as the
             Blacksmith console's Usage & Billing. A page that is not
@@ -43,13 +49,19 @@ export function Page({
             <div
               className={cn(
                 'mb-4 flex flex-wrap justify-between gap-4',
+                phone && phoneAction && 'sr-only',
                 toolbar ? 'items-center' : 'items-end'
               )}
             >
-              <div className={cn('min-w-0', toolbar && 'max-md:sr-only')}>
+              <div className={cn('min-w-0', toolbar && phone && 'sr-only')}>
                 <div className='flex items-center gap-2'>
                   {/* Phones show the title in the header; it stays for screen readers. */}
-                  <h1 className='text-xl font-normal tracking-tight text-strong max-md:sr-only'>
+                  <h1
+                    className={cn(
+                      'text-xl font-normal tracking-tight text-strong',
+                      phone && 'sr-only'
+                    )}
+                  >
                     {title}
                   </h1>
                   {titleContext}
@@ -62,7 +74,9 @@ export function Page({
                 )}
               </div>
               {toolbar && <div className='min-w-0 flex-1'>{toolbar}</div>}
-              {actions && <div className='flex gap-2'>{actions}</div>}
+              {actions && !(phone && phoneAction) && (
+                <div className='flex gap-2'>{actions}</div>
+              )}
             </div>
             {children}
           </HeaderActionsSlot>
