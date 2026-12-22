@@ -32,8 +32,9 @@ def supplier(read, project, key, start):
     # The transport pins the OpenAI origin and returns unmodified JSON text.
     page = json.loads(read("/v1/organization/costs?" + urlencode(args, doseq=True)),
                       parse_float=Decimal, object_pairs_hook=distinct)
-    require(page["object"] == "page" and page["has_more"] is False and not page.get("next_page"))
+    require(page["object"] == "page" and page["has_more"] is False and page.get("next_page") is None)
     day, = page["data"]
+    require(type(day["start_time"]) is int and type(day["end_time"]) is int)
     require(day["object"] == "bucket" and day["start_time"] == args["start_time"]
             and day["end_time"] == args["end_time"] and day["results"])
     seen = {}

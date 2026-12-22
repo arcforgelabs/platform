@@ -89,6 +89,16 @@ class Evidence(unittest.TestCase):
         self.line["amount"]["value"] = 0.0000000009
         self.assertRaises(ValueError, self.observe)
 
+    def test_malformed_reporting_page(self):
+        for transform in (
+            lambda s: s.replace('"has_more": false', '"has_more": true, "has_more": false'),
+            lambda s: s.replace('"has_more": false', '"has_more": false, "next_page": false'),
+            lambda s: s.replace('"start_time": 0', '"start_time": false'),
+        ):
+            self.s.read_costs.side_effect = lambda path: transform(self.s.read_costs.return_value)
+            self.assertRaises(ValueError, self.observe)
+        self.s.read_costs.side_effect = None
+
 
 if __name__ == "__main__":
     unittest.main()
