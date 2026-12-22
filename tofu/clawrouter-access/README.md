@@ -90,11 +90,25 @@ change box model authentication or give customers an admin role.
    scopes and username mapper. Keycloak 5.10.0 can hide empty scopes in
    the text plan. For creation only, the guard accepts a known JSON null
    when the saved configuration explicitly sets an empty list. Stop on
-   missing or unknown scopes, drift or any other change. Repeat the same
-   command for a verified no-op, then clear the admin token. Clear it
-   on failure or cancellation too. Never retry with a full realm apply.
-   Confirm the Staff user's immutable
-   username, email, enrolled YubiKey and passkey-only client flow. The
+   missing or unknown scopes. Repeat the same command for a verified
+   no-op. After an interrupted readback, use that same scoped command
+   and decline any write. Clear the admin token on every exit.
+   Never retry with a full realm apply.
+
+   The only permitted refresh difference is null becoming an empty
+   list on the same default scopes record. All three resources must
+   match with no planned writes. Check the fixed verification message.
+   Any other drift stops the check. Keep browser access closed on any
+   failure. Review the cause before retrying. If removal is necessary,
+   check for dependents and use a separate reviewed rollback to disable
+   the Staff client. Verify denial and continued gateway service access.
+
+   Only the verified no-op can print a public state candidate. Its
+   certificate map uses SHA256 fingerprints instead of provider key IDs.
+   Keep it in the private operator channel. State can be stale. Stop if
+   the candidate is missing or disagrees with fresh Staff metadata.
+   Confirm the Staff user's immutable username, email, enrolled YubiKey
+   and passkey-only client flow. The
    browser must reach Staff privately. Never publish Staff discovery or
    copy a service credential into Chrome.
 3. Verify the active Staff signing certificate via the Staff owner and

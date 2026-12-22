@@ -104,7 +104,9 @@ class FleetSnapshot(unittest.TestCase):
             self.assertEqual(job.run.call_args.args[0][1:], command)
             # Reach the actual apply dispatcher and stop before locks and credentials.
             shell = "set -eu; workspace=''; usage() { exit 7; }; stack_name() { echo grafana; }; main_commit() { exit 42; };\n"
-            args = ["bash", "-c", shell + FUNCTIONS + '\napply "$@"', "test", *command[1:]]
+            script = Path(work) / "functions.sh"
+            script.write_text(FUNCTIONS)
+            args = ["bash", "-c", shell + 'source "$0"' + '\napply "$@"', str(script), *command[1:]]
             master, slave = pty.openpty()
             try:
                 self.assertEqual(subprocess.run(args, env=env, stdin=slave, stdout=slave).returncode, 42)
@@ -164,13 +166,16 @@ class FleetSnapshot(unittest.TestCase):
 
 
 class TargetedCuts(unittest.TestCase):
-    def run_apply(self, data, *args, answer="yes\n", replanned=None, hosts=None):
+    def run_apply(self, data, *args, answer="yes\n", replanned=None, hosts=None, public=None):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / args[0]).mkdir(parents=True)
             (root / "hosts.json").write_text(json.dumps({"old": "private"} if hosts is None else hosts))
             (root / "plan.json").write_text(json.dumps(data))
             (root / "replanned.json").write_text(json.dumps(replanned))
+            (root / "functions.sh").write_text(FUNCTIONS)
+            for key, value in (public or {}).items():
+                (root / key).write_text(json.dumps(value))
             return subprocess.run([
                 "bash", "-c", '''set -euo pipefail
 tmp=$PWD
@@ -194,6 +199,8 @@ tofu() {
     [[ "$*" = *"-var-file=$tmp/hosts.tfvars.json"* ]] || return 1
     [[ "$(cat "$tmp/hosts.tfvars.json")" = '{"alloy_hosts": ["old"]}' ]] || return 1
     echo "tofu $*"
+  elif [[ "$*" = "output -json saml_"* ]]; then
+    cat "$tmp/$3"
   elif [ "$1" = show ]; then
     if [ -f "$tmp/reissued" ]; then cat "$tmp/replanned.json"; else cat "$tmp/plan.json"; fi
   elif [ "$*" = 'output -json sure_finance_activation' ] || [ "$*" = 'output -json sure_personal_activation' ]; then
@@ -204,7 +211,9 @@ tofu() {
   fi
 }
 workspace=''
-''' + FUNCTIONS + '\napply "$@"\n', "test", *args,
+source "$tmp/functions.sh"
+apply "$@"
+''', "test", *args,
             ], cwd=root, input=answer, text=True, capture_output=True, check=False)
 
     def test_ordinary_apply_cannot_update_fleet(self):
@@ -294,7 +303,69 @@ workspace=''
         bad = copy.deepcopy(done)
         bad[1]["change"]["after"]["default_scopes"] = None
         refuse(dict(data, resource_changes=bad), "default scopes")
-        refuse(dict(empty, resource_drift=[rows[1]]), "plan errors, deferred changes or drift")
+        refuse(dict(empty, resource_drift=[rows[1]]), "scope drift during creation")
+        # Locked 5.10.0 with an isolated empty SAML scope endpoint saves
+        # null on create and reports this one refresh on the next plan.
+        uid = "12345678-1234-4321-abcd-1234567890ab"
+        current = copy.deepcopy(done)
+        for i, item in enumerate(current[:3]):
+            item["change"]["after"]["client_id" if i else "id"] = uid
+        state = current[1]["change"]["after"]
+        state["id"] = "staff/" + uid
+        refresh = dict(address=rows[1]["address"], mode="managed", index=0, name="clawrouter_console",
+                       type="keycloak_saml_client_default_scopes",
+                       provider_name="registry.opentofu.org/keycloak/keycloak",
+                       change=dict(actions=["update"], before=dict(state, default_scopes=None),
+                                   after=state.copy(), after_unknown={}))
+        proof = dict(data, resource_changes=current, resource_drift=[refresh])
+        result = self.run_apply(proof, *args, answer="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("empty default scopes refreshed", result.stderr)
+        self.assertIn("No apply required", result.stdout)
+        self.assertNotIn("tofu apply", result.stdout)
+        self.assertNotIn("floor ", result.stdout)
+        self.assertIn("Hold provider setup", result.stderr)
+        import base64
+        import hashlib
+        issuer = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
+        cert = subprocess.check_output(
+            ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+             "-nodes", "-subj", "/CN=offline.invalid", "-keyout", os.devnull, "-outform", "DER"],
+            stderr=subprocess.DEVNULL)
+        entry = dict(certificate=base64.b64encode(cert).decode(), status="ACTIVE", priority=200)
+        public = dict(saml_entity_id=issuer, saml_sso_url=issuer + "/protocol/saml",
+                      saml_signing_certificates={"private-value": entry})
+        result = self.run_apply(proof, *args, answer="", public=public)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("private-value", result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout.splitlines()[-1]), dict(
+            public, saml_signing_certificates={hashlib.sha256(cert).hexdigest(): entry}))
+        for invalid in [dict(public, saml_entity_id="private-value"),
+                        dict(public, saml_signing_certificates={"x": dict(entry, certificate="private-value")}),
+                        dict(public, saml_signing_certificates={"x": dict(entry, extra="private-value")})]:
+            held = self.run_apply(proof, *args, answer="", public=invalid)
+            self.assertIn("Hold provider setup", held.stderr)
+            self.assertNotIn("private-value", held.stdout + held.stderr)
+            self.assertNotIn(issuer, held.stdout)
+        for plan in [data, dict(proof, resource_drift=[refresh, refresh])]:
+            self.assertNotIn(issuer, self.run_apply(plan, *args, public=public).stdout)
+        for other in [rows[0], rows[2], rows[3], dict(refresh, deposed="private-value"),
+                      dict(refresh, previous_address="other"), dict(refresh, index=False),
+                      dict(refresh, provider_name="private-value")]:
+            refuse(dict(proof, resource_drift=[other]))
+        refuse(dict(proof, resource_drift=[refresh, refresh]), "multiple or invalid drift rows")
+        for fields in [dict(actions=["delete"]), dict(after_unknown={"id": True}), dict(importing={}),
+                       dict(before=state), dict(before=dict(state, default_scopes=["private-value"])),
+                       dict(after=dict(state, client_id="other")), dict(after=dict(state, extra=True)),
+                       dict(after=dict(state, default_scopes=["admin"]))]:
+            refuse(dict(proof, resource_drift=[dict(refresh, change=dict(refresh["change"], **fields))]))
+        for index in range(3):
+            bad = copy.deepcopy(proof)
+            bad["resource_changes"][index]["change"]["after_unknown"] = {"id": True}
+            refuse(bad, "unknown readback")
+        bad = copy.deepcopy(proof)
+        bad["resource_changes"][1]["change"]["after"]["id"] = "staff/other"
+        refuse(bad, "scope drift refreshed state")
 
         clients = ["client", "client_default_scopes", "client_optional_scopes"]
         staging = clients + ["audience_protocol_mapper", "hardcoded_claim_protocol_mapper"]

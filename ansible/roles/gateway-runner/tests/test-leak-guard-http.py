@@ -246,7 +246,8 @@ tofu() {
   fi
 }
 '''
-            result = subprocess.run(["bash", "-c", script + functions + '\napply "$@"',
+            (root / "guard-functions.sh").write_text(functions)
+            result = subprocess.run(["bash", "-c", script + 'source ./guard-functions.sh' + '\napply "$@"',
                                    "test", stack, "a" * 40, flag], cwd=root,
                                   env={"PATH": "/usr/bin:/bin"},
                                   input=answer, text=True, capture_output=True, check=False)
