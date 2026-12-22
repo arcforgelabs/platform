@@ -26,7 +26,7 @@ openclaw_gateway_support_ssh_lookup: >-
 # 2026.11.6 or newer is required for team-storage boxes: older releases refuse
 # the storage drop-in that waits beside the unit at first install (platform#1739).
 # 2026.12.4 is the minimum for the managed Linux Desktop Browser plugin.
-openclaw_gateway_version: 2026.12.4
+openclaw_gateway_version: 2026.12.17
 openclaw_gateway_local_browser_version: '0.3.6'
 # true only when the pinned OpenClaw accepts Cloudflare's email-code identity
 # (Access IdP type onetimepin). No release does yet (checked 16 Nov 2026 up to
