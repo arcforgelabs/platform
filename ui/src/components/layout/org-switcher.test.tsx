@@ -24,7 +24,13 @@ describe('Organisation menu', () => {
     await expect
       .element(s.getByRole('menuitem', { name: /Add organisation/ }))
       .toHaveAttribute('aria-disabled', 'true')
-    await expect.element(s.getByText('Coming soon')).toBeVisible()
+    await expect
+      .element(
+        s
+          .getByRole('menuitem', { name: /Add organisation/ })
+          .getByText('Coming soon')
+      )
+      .toBeVisible()
     await s.getByRole('menuitem', { name: 'Other Co' }).click()
     await expect
       .element(

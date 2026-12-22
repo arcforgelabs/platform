@@ -41,9 +41,12 @@ const notConnected: BillingData = {
 
 export function Billing() {
   const query = useBilling()
+  const me = useMe()
   const { active, accounts, requested } = useOrganisation()
+  if (me.isError) return <p role='alert'>Billing unavailable.</p>
   const other =
-    requested !== undefined && (!active || active.id !== accounts[0]?.id)
+    accounts.length > 1 ||
+    (requested !== undefined && (!active || active.id !== accounts[0]?.id))
   const missing = query.error instanceof ApiError && query.error.status === 404
   return (
     <Page fluid title='Billing'>
@@ -61,12 +64,10 @@ export function Billing() {
 function AccountBilling() {
   const me = useMe()
   const { active, requested } = useOrganisation()
-  if (
-    (!active && requested !== undefined) ||
-    (active && active.role !== 'owner' && requested !== undefined)
-  )
-    return <p>Organisation billing is unavailable for this account.</p>
   const legacy = <BillingView billing={notConnected} />
+  const scoped = (me.data?.accounts?.length ?? 0) > 1 || requested !== undefined
+  if (scoped && active?.role !== 'owner')
+    return <p>Organisation billing is unavailable for this account.</p>
   if (active?.role !== 'owner' || demo) return legacy
   return (
     <div className='space-y-4'>
@@ -77,6 +78,7 @@ function AccountBilling() {
         key={active.id}
         accountId={active.id}
         fallback={
+          me.data?.accounts?.length === 1 &&
           active.id === me.data?.accounts?.[0]?.id ? (
             legacy
           ) : (

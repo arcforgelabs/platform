@@ -12,17 +12,22 @@ export function useOrganisation() {
   const client = useQueryClient()
   const { data: me, error } = useMe()
   const { pathname, search } = useLocation()
-  const scoped = [
-    '/agents',
-    '/customize',
-    '/create-agent',
-    '/billing',
-    '/team',
-    '/activity',
-    '/support',
-    '/systems',
-    '/usage',
-  ].includes(pathname)
+  const order = pathname.startsWith('/purchase/')
+  const scoped =
+    order ||
+    pathname.startsWith('/settings') ||
+    [
+      '/',
+      '/agents',
+      '/customize',
+      '/create-agent',
+      '/billing',
+      '/team',
+      '/activity',
+      '/support',
+      '/systems',
+      '/usage',
+    ].includes(pathname)
   const accounts = error ? [] : (me?.accounts ?? [])
   const viewer = me?.uid ?? me?.email
   const last = recent.get(client)
@@ -33,13 +38,7 @@ export function useOrganisation() {
     typeof search.account === 'string' &&
     /^c[0-9a-hjkmnp-tv-z]{5}$/.test(search.account)
       ? search.account
-      : [
-            '/systems',
-            '/create-agent',
-            '/customize',
-            '/agents',
-            '/billing',
-          ].includes(pathname) && 'account' in search
+      : scoped && 'account' in search && search.account !== undefined
         ? ''
         : undefined
   let saved = last && last.viewer === viewer ? last.account : null
@@ -69,5 +68,5 @@ export function useOrganisation() {
       /* The URL still carries the selection. */
     }
   }, [key, active, linked, pinned, client, viewer])
-  return { active, accounts, scoped: scoped && !pinned, requested }
+  return { active, accounts, scoped: scoped && !pinned && !order, requested }
 }

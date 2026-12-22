@@ -10,7 +10,6 @@ import {
   Plus,
   Upload,
 } from 'lucide-react'
-import { useAccounts } from '@/lib/accounts-api'
 import { type Claw, useClaws } from '@/lib/api'
 import {
   type SelfHostedGateway,
@@ -71,9 +70,9 @@ export function Claws() {
     useSearch({ from: '/_authenticated/agents', shouldThrow: false }) ?? {}
   const query = useClaws()
   const { active } = useOrganisation()
-  const { data: accounts } = useAccounts()
+
   const selfHosted = useSelfHostedGateways(
-    backup || tool === 'import' ? [] : (accounts ?? [])
+    backup || tool === 'import' || !active ? [] : [active]
   )
 
   const [view, setView] = useState<View>(savedView)

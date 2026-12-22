@@ -9,6 +9,7 @@ import {
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
 import { type Usage, useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
+import { useScope } from '@/lib/organisation-context'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -17,6 +18,7 @@ import { AgentAvatar } from '@/components/agent-avatar'
 import { GLYPHS } from '@/components/glyphs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { MascotPreview } from '@/components/mascot-preview'
 import { MASCOTS, mascotOf } from '@/components/mascots'
 import { PixelGlyph } from '@/components/pixel-glyph'
@@ -31,6 +33,7 @@ import { HomeLobster } from './home-lobster'
 // by side with a 14 px gap; then 131 px wide rows. Every card and row has
 // 20 px padding, its own pixel glyph, and a hover state.
 export function Home() {
+  const { active } = useOrganisation()
   const picker = useContext(GatewayContext)
   const { data: me } = useMe()
   // The first name from Settings, General, else the whole name, exactly as
@@ -53,12 +56,10 @@ export function Home() {
             <SupportTile />
           </div>
           <UsageRow />
-          {me?.accounts?.some(
-            (a) =>
-              a.role === 'owner' ||
-              a.role === 'admin' ||
-              !!accountFeatures(me, a.id)?.activity
-          ) && <ActivityRow />}
+          {active &&
+            (active.role === 'owner' ||
+              active.role === 'admin' ||
+              accountFeatures(me, active.id)?.activity) && <ActivityRow />}
         </div>
       </Main>
     </>
@@ -515,7 +516,9 @@ function periodDays(start: string, end: string) {
 }
 
 function UsageRow() {
-  const { data: usage } = useUsage()
+  const { multiple, blocked } = useScope()
+  const legacy = useUsage()
+  const usage = multiple || blocked ? undefined : legacy.data
   return (
     <WideRow
       to='/usage'

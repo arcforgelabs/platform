@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { demo, type Me, sendJson, useMe } from '@/lib/api'
+import { demo, type Me, sendJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { Go, Part, Row } from '../components/account'
 import { useAccountFeatures } from '../components/account-features'
 
@@ -52,14 +53,11 @@ function useRenameOrg(account: Account) {
 // 2026: the organisation shows the business name). The Owner and Admins
 // rename it here, as in Slack, Linear and GitHub; a User sees it only.
 export function OrgName() {
-  const { data: me } = useMe()
-  const accounts = me?.accounts
-  if (!accounts?.length) return null
+  const { active } = useOrganisation()
+  if (!active) return null
   return (
-    <Part title={accounts.length === 1 ? 'Organisation' : 'Organisations'}>
-      {accounts.map((account) => (
-        <OrgNameRow key={account.id} account={account} />
-      ))}
+    <Part title='Organisation'>
+      <OrgNameRow key={active.id} account={active} />
     </Part>
   )
 }
@@ -70,8 +68,7 @@ function OrgNameRow({ account }: { account: Account }) {
   const [original, setOriginal] = useState(account.name)
   const rename = useRenameOrg(account)
   const plan = useAccountFeatures(account.id)?.plan
-  const billing =
-    useMe().data?.accounts?.[0]?.id === account.id && account.role === 'owner'
+  const billing = account.role === 'owner'
   const canRename = account.role === 'owner' || account.role === 'admin'
   return (
     <section aria-label={account.name}>

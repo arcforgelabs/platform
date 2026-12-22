@@ -13,6 +13,7 @@ import {
   useUsage,
 } from '@/lib/console-api'
 import { compact, day, money } from '@/lib/format'
+import { useScope } from '@/lib/organisation-context'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
@@ -28,16 +29,17 @@ import { Page, QueryView } from '@/components/page'
 import { RecordedSpend } from './recorded-spend'
 
 export function Usage() {
+  const { multiple, blocked } = useScope()
   const query = useUsage()
   const missing = query.error instanceof ApiError && query.error.status === 404
-  const d = query.data
+  const d = multiple || blocked ? undefined : query.data
   return (
     <Page
       fluid
       title='Overview'
       description={d && `${day(d.periodStart)} – ${day(d.periodEnd)}`}
     >
-      {missing ? (
+      {multiple || blocked || missing ? (
         <RecordedSpend />
       ) : (
         <QueryView query={query} what='Usage'>

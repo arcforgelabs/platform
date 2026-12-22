@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useLocation, createFileRoute } from '@tanstack/react-router'
 import { useMe } from '@/lib/api'
+import { OrganisationContext } from '@/lib/organisation-context'
 import { AuthenticatedLayout } from '@/components/layout/authenticated-layout'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import {
@@ -11,7 +12,7 @@ import {
 export const Route = createFileRoute('/_authenticated')({
   component: function Authenticated() {
     const viewer = useMe().data
-    const { active } = useOrganisation()
+    const { active, accounts, requested } = useOrganisation()
     const inFlow = useLocation({
       select: (l) =>
         l.pathname === '/create-agent' ||
@@ -29,7 +30,18 @@ export const Route = createFileRoute('/_authenticated')({
     }
     return (
       <TemplateContext.Provider value={{ draft, save }}>
-        <AuthenticatedLayout />
+        <OrganisationContext.Provider
+          value={{
+            id: active?.id,
+            multiple: accounts.length > 1,
+            blocked:
+              !viewer ||
+              (!active &&
+                (requested !== undefined || !!viewer.accounts?.length)),
+          }}
+        >
+          <AuthenticatedLayout />
+        </OrganisationContext.Provider>
       </TemplateContext.Provider>
     )
   },

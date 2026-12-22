@@ -25,14 +25,16 @@ describe('Agents page', () => {
       'fetch',
       vi.fn(async (url: string) =>
         Response.json(
-          url.endsWith('/c7k2mq/local-gateways')
-            ? [{ id: 'g1', name: 'studio-box', paired_at: 1 }]
-            : []
+          url.endsWith('/removal')
+            ? { removal: null }
+            : url.endsWith('/c7k2mq/local-gateways')
+              ? [{ id: 'g1', name: 'studio-box', paired_at: 1 }]
+              : []
         )
       )
     )
     const s = await renderRoute('/agents', {
-      claws,
+      claws: [{ ...claws[0], account: 'c7k2mq' }],
       me: {
         email: 'jordan@acme.example',
         name: 'Jordan',
@@ -98,6 +100,57 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
+  it('scopes cloud, Local and backup links on switching organisations', async () => {
+    const fetcher = vi.fn(async (url: string) =>
+      Response.json(
+        url.endsWith('/removal')
+          ? { removal: null }
+          : url.endsWith('/c7k2mq/local-gateways')
+            ? [{ id: 'g1', name: 'Office gateway', paired_at: 1 }]
+            : []
+      )
+    )
+    vi.stubGlobal('fetch', fetcher)
+    const s = await renderRoute('/agents', {
+      claws: [
+        { ...claws[0], account: 'c7k2mq' },
+        {
+          ...claws[0],
+          name: 'studio',
+          label: 'Studio helper',
+          account: 'c235hc',
+        },
+        { ...claws[0], name: 'untagged', label: 'Legacy agent' },
+      ],
+      backups: [{ claw: 'acme', label: 'Acme assistant', points: [] }],
+      me: {
+        email: 'switch@example.test',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [
+          { id: 'c7k2mq', name: 'Acme', role: 'owner' },
+          { id: 'c235hc', name: 'Studio', role: 'owner' },
+        ],
+      },
+    })
+    await expect.element(s.getByText('Acme assistant')).toBeVisible()
+    await expect.element(s.getByText('Office gateway')).toBeVisible()
+    expect(s.getByText('Studio helper').elements()).toHaveLength(0)
+    expect(s.getByText('Legacy agent').elements()).toHaveLength(0)
+    expect(
+      fetcher.mock.calls.some(([url]) => url.includes('c235hc/local-gateways'))
+    ).toBe(false)
+    await s.getByRole('button', { name: 'Open navigation' }).click()
+    await s.getByRole('button', { name: 'Acme', exact: true }).click()
+    await s.getByRole('menuitem', { name: 'Studio' }).click()
+    await expect.element(s.getByText('Studio helper')).toBeVisible()
+    expect(s.getByText('Acme assistant').elements()).toHaveLength(0)
+    expect(s.getByText('Office gateway').elements()).toHaveLength(0)
+    await s.router.navigate({ to: '/agents', search: { backup: 'acme' } })
+    await expect
+      .element(s.getByText('Backups are not available for this agent.'))
+      .toBeVisible()
+  })
   it('keeps link hover brief and confirms a real clipboard result', async () => {
     const url = 'https://acme.example.test/agent?view=chat'
     const write = vi
@@ -514,7 +567,7 @@ describe('Agents page', () => {
       Response.json({ ticket: { id: 's000000000', account: 'c7k2mq' } })
     )
     // The person is on two accounts; the ticket goes to the box's own one.
-    const user = await renderRoute('/agents', {
+    const user = await renderRoute('/agents?account=c7k2mq', {
       claws: [{ ...claws[0], account: 'c7k2mq' }],
       backups: [],
       me: {

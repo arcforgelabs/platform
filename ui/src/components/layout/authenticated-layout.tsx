@@ -1,5 +1,6 @@
 import { Outlet } from '@tanstack/react-router'
 import { getCookie } from '@/lib/cookies'
+import { useScope } from '@/lib/organisation-context'
 import { cn } from '@/lib/utils'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
@@ -19,6 +20,7 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
+  const scope = useScope()
   return (
     <SearchProvider>
       <LayoutProvider>
@@ -51,7 +53,9 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
                   'md:peer-data-[variant=inset]:h-[calc(100svh-(var(--spacing)*4))] md:peer-data-[variant=inset]:overflow-y-auto'
                 )}
               >
-                <AccountGate>{children ?? <Outlet />}</AccountGate>
+                <AccountGate key={scope.id ?? 'unassigned'}>
+                  {children ?? <Outlet />}
+                </AccountGate>
                 <SupportChat />
               </SidebarInset>
             </SectionPanelProvider>

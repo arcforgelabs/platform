@@ -5,6 +5,7 @@ import { actionUrl } from '@/lib/me-account-api'
 import { useTheme } from '@/context/theme-provider'
 import { useSidebar } from '@/components/ui/sidebar'
 import { Switch } from '@/components/ui/switch'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { AccountPage, Go, Part, Row } from '../components/account'
 import { ContentSection } from '../components/content-section'
 import { NotificationSettings } from './notifications'
@@ -64,22 +65,21 @@ export function AccountSettings() {
   )
 }
 export function NotificationsSettings() {
+  const { active: org } = useOrganisation()
   const { data: me } = useMe()
   return (
     <ContentSection
       title='Notifications'
       description='Security notices always stay on.'
     >
-      {me?.uid && me.accounts?.length ? (
-        me.accounts.map((org) => (
-          <NotificationSettings
-            key={me.uid + '/' + org.id}
-            account={org.id}
-            recipient={me.uid!}
-            owner={org.role === 'owner'}
-            name={org.name}
-          />
-        ))
+      {me?.uid && org ? (
+        <NotificationSettings
+          key={me.uid + '/' + org.id}
+          account={org.id}
+          recipient={me.uid}
+          owner={org.role === 'owner'}
+          name={org.name}
+        />
       ) : (
         <p className='text-sm text-muted-foreground'>
           No notification settings available.

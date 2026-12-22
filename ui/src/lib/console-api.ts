@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, demo, getJson, type Me } from './api'
+import { ApiError, demo, getJson, useClaws, type Me } from './api'
 import { demoBackups, demoBilling, demoTeam, demoUsage } from './demo-data'
+import { useScope } from './organisation-context'
 
 // Types for the console pages after Claws. The Worker routes for these come
 // later (seats: Keycloak organisations; usage: ClawRouter; billing:
@@ -201,24 +202,41 @@ export const useTeam = (account?: string) =>
     queryFn: () => (demo ? Promise.resolve(demoTeam) : liveTeam(account)),
   })
 
-export const useUsage = () =>
-  useQuery({ queryKey: ['usage'], queryFn: demoOr(demoUsage, '/api/usage') })
-
-export const useBilling = () =>
-  useQuery({
+// Legacy endpoints have no account identifier. Never reuse their cached
+// totals in a multi-organisation workspace.
+export function useUsage() {
+  const { multiple, blocked } = useScope()
+  return useQuery({
+    enabled: !multiple && !blocked,
+    queryKey: ['usage'],
+    queryFn: demoOr(demoUsage, '/api/usage'),
+  })
+}
+export function useBilling() {
+  const { multiple, blocked } = useScope()
+  return useQuery({
+    enabled: !multiple && !blocked,
     queryKey: ['billing'],
     queryFn: demoOr(demoBilling, '/api/billing'),
   })
-
-export const useBackups = () =>
-  useQuery<ClawBackups[]>({
+}
+export function useBackups() {
+  const { multiple, blocked } = useScope()
+  const agents = useClaws(multiple && !blocked)
+  return useQuery<ClawBackups[]>({
+    select: (rows) => {
+      if (blocked) return []
+      if (!multiple) return rows
+      const ids = new Set(agents.data?.map((c) => c.name))
+      return rows.filter((b) => ids.has(b.claw))
+    },
     queryKey: ['backups'],
     queryFn: demoOr(demoBackups, '/api/backups'),
     // While a job runs on a claw, look again every 15 seconds.
     refetchInterval: (q) =>
       !demo && q.state.data?.some((b) => b.job) ? 15_000 : false,
   })
-
+}
 // A box's delete ask (worker/routes/removals.ts). The query fails (404)
 // while the delete is closed, and then the card menu shows no Delete box.
 export type BoxRemoval = {
