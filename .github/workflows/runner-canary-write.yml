@@ -36,6 +36,53 @@ permissions: {}
 jobs:
   release:
     if: >-
+      (inputs.operation == 'create' || inputs.operation == 'remove') &&
+      github.repository == 'arcforgelabs/platform' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      github.event_name == 'workflow_dispatch' &&
+      vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'
+    outputs:
+      issuer: ${{ steps.approved.outputs.issuer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the private proof client
+        if: inputs.operation == 'create' || inputs.operation == 'remove'
+        env:
+          CLIENT_ID: ${{ vars.RUNNER_CANARY_PROOF_TAILSCALE_CLIENT_ID }}
+          AUDIENCE: ${{ vars.RUNNER_CANARY_PROOF_TAILSCALE_AUDIENCE }}
+        run: |
+          set -eu
+          test -n "$CLIENT_ID"
+          test -n "$AUDIENCE"
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        if: inputs.operation == 'create' || inputs.operation == 'remove'
+        with:
+          oauth-client-id: ${{ vars.RUNNER_CANARY_PROOF_TAILSCALE_CLIENT_ID }}
+          audience: ${{ vars.RUNNER_CANARY_PROOF_TAILSCALE_AUDIENCE }}
+          tags: tag:writer-proof
+      - name: Require reviewed release for this exact plan
+        id: approved
+        env:
+          GRANT: ${{ inputs.grant }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          OPERATION: ${{ inputs.operation }}
+          COMPUTE: ${{ inputs.compute }}
+          PROBE_SHA256: ${{ inputs.probe_sha256 }}
+          PROBE_END: ${{ inputs.probe_end }}
+          WRITER_EVIDENCE_TOKEN: ${{ (inputs.operation == 'create' || inputs.operation == 'remove') && github.token || '' }}
+        run: python3 -I -B scripts/runner-canary/writer_release.py
+  static_release:
+    if: >-
+      (inputs.operation == 'verify' || inputs.operation == 'reconcile') &&
       github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       github.event_name == 'workflow_dispatch' &&
@@ -61,15 +108,21 @@ jobs:
           COMPUTE: ${{ inputs.compute }}
           PROBE_SHA256: ${{ inputs.probe_sha256 }}
           PROBE_END: ${{ inputs.probe_end }}
-          WRITER_EVIDENCE_TOKEN: ${{ (inputs.operation == 'create' || inputs.operation == 'remove') && github.token || '' }}
         run: python3 -I -B scripts/runner-canary/writer_release.py
   writer:
-    needs: release
+    needs: [release, static_release]
     # Only a reviewed change after live per-run Staff issuer verification
     # can pin the qualification receipt. No repository variable unlocks it.
     if: >-
-      needs.release.result == 'success' &&
-      needs.release.outputs.issuer != '' &&
+      (!cancelled()) &&
+      (
+        ((inputs.operation == 'create' || inputs.operation == 'remove') &&
+          needs.release.result == 'success' && needs.release.outputs.issuer != '' &&
+          needs.static_release.result == 'skipped') ||
+        ((inputs.operation == 'verify' || inputs.operation == 'reconcile') &&
+          needs.static_release.result == 'success' && needs.static_release.outputs.issuer != '' &&
+          needs.release.result == 'skipped')
+      ) &&
       github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       github.event_name == 'workflow_dispatch' &&
@@ -87,6 +140,28 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check the protected writer configuration
+        if: inputs.operation == 'create' || inputs.operation == 'remove'
+        env:
+          PROOF_ID: ${{ vars.RUNNER_CANARY_PROOF_TAILSCALE_CLIENT_ID }}
+          PROOF_AUD: ${{ vars.RUNNER_CANARY_PROOF_TAILSCALE_AUDIENCE }}
+          CLIENT_ID: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID }}
+          AUDIENCE: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE }}
+        run: |
+          set -eu
+          test -n "$CLIENT_ID"
+          test -n "$AUDIENCE"
+          test -n "$PROOF_ID"
+          test -n "$PROOF_AUD"
+          test "$CLIENT_ID" != "$PROOF_ID"
+          test "$AUDIENCE" != "$PROOF_AUD"
+          test -x /usr/bin/psql
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        if: inputs.operation == 'create' || inputs.operation == 'remove'
+        with:
+          oauth-client-id: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID }}
+          audience: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE }}
+          tags: tag:runner-canary-plan,tag:writer-proof
       - name: Require reviewed release for this exact plan
         env:
           GRANT: ${{ inputs.grant }}
@@ -98,6 +173,7 @@ jobs:
           WRITER_EVIDENCE_TOKEN: ${{ (inputs.operation == 'create' || inputs.operation == 'remove') && github.token || '' }}
         run: python3 -I -B scripts/runner-canary/writer_release.py
       - name: Check the protected writer configuration
+        if: inputs.operation == 'verify' || inputs.operation == 'reconcile'
         env:
           CLIENT_ID: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID }}
           AUDIENCE: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE }}
@@ -106,6 +182,7 @@ jobs:
           test -n "$CLIENT_ID" && test -n "$AUDIENCE"
           test -x /usr/bin/psql
       - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        if: inputs.operation == 'verify' || inputs.operation == 'reconcile'
         with:
           oauth-client-id: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID }}
           audience: ${{ vars.RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE }}

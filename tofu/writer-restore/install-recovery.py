@@ -1,4 +1,3 @@
-"""Private first boot."""
 import base64
 from datetime import datetime, timezone
 import hashlib
@@ -63,7 +62,7 @@ def check(account):
     from fence_socket import Client, serve
     if account == "writer-dispatch":
         from dispatch_transport import serve_one
-        import cloud_https, cloud_peer, release_snapshot
+        import cloud_https, cloud_peer, release_snapshot, dispatch_channel, dispatch_evidence, github_evidence
         from jwt.algorithms import get_default_algorithms
         get_default_algorithms()["RS256"]
         return Client, serve_one, release_snapshot.owner, cloud_https.Stream, cloud_peer.google
