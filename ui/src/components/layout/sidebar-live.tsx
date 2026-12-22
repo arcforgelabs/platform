@@ -31,9 +31,21 @@ export function SidebarLive() {
 
   const panel = <LivePanel {...{ claws, shown, ok, line, docked }} />
 
-  if (docked) return <RailLive {...{ shown, line, ok, panel }} />
+  if (isMobile) return panel
 
-  return panel
+  // Both desktop states reserve the same space. Keep the text at its final
+  // width while the sidebar animates so it cannot wrap and push links up.
+  return (
+    <div className='flex h-22 shrink-0 flex-col justify-center'>
+      {docked ? (
+        <RailLive {...{ shown, line, ok, panel }} />
+      ) : (
+        <div className='overflow-hidden'>
+          <div className='min-w-44 whitespace-nowrap'>{panel}</div>
+        </div>
+      )}
+    </div>
+  )
 }
 
 // Anchor the drawer to the viewport corner, where the rail meets the edge.

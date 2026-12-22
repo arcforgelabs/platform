@@ -39,7 +39,7 @@ export function OrgSwitcher() {
 
   return (
     <SidebarMenu>
-      <SidebarMenuItem>
+      <SidebarMenuItem className='md:flex md:h-9 md:items-center'>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
