@@ -10,7 +10,8 @@ staff    -> staff Keycloak + security key -> prod-forge-gateway (tailnet)
 gateway  -> Access app "ClawRouter Console" (adopted, same ID and audience)
            /dashboard/*, /v1/session*, /v1/playground/*, /v1/admin/*,
            /v1/oauth/callback
-           only the staff gateway's service token; then the router's admin token
+           gateway service token followed by the router admin token
+Samuel   -> private Staff SAML + YubiKey -> same console -> Worker role check
 box      -> no Access app: every other /v1 path; the router checks the box's
            own router key, policy and budget
 ```
@@ -22,17 +23,17 @@ no infrastructure access. Every owner role, and every admin role on a serious
 server, needs a YubiKey. Model calls use one router key per box. No upstream
 request for a smaller admin token now.
 
-By default no person signs in to these apps from the internet, and the public customer
-sign-in ("Arc Forge sign-in") is not used here. With the browser policy disabled, staff reach router admin only
+The browser policy requires the verified private Staff provider, the exact
+approved email and the Staff username. Public customer sign-in is excluded. With the browser policy disabled, staff reach router admin only
 through gateway jobs, after their staff Keycloak sign-in with a security key.
 
 | Resource | What it is |
 |---|---|
 | `cloudflare_zero_trust_access_service_token.gateway`, `..._policy.gateway` | The one service token that `platform-clawrouter` on prod-forge-gateway sends (#1167). 90 days. |
-| `cloudflare_zero_trust_access_application.console` | The hand-built app "ClawRouter Console" (`var.console_app_id`), imported on the first apply. It keeps its five paths, ID and audience; its policies become the gateway token only. |
+| `cloudflare_zero_trust_access_application.console` | The hand-built app "ClawRouter Console" (`var.console_app_id`), imported on the first apply. It keeps its five paths, ID and audience. Gateway access stays first and the Samuel-only policy is second. |
 | `data.cloudflare_zero_trust_access_applications.all` | Read only: every Access app on the host (output `access_apps_on_host`; check `no_hand_built_app_on_host`, by ID). |
 
-## Still open
+## Adoption history
 
 - The first plan (#1196, 14 Nov 2026) found one hand-built app on the host,
   "ClawRouter Console", on the five upstream paths, with three hand-made
@@ -41,16 +42,15 @@ through gateway jobs, after their staff Keycloak sign-in with a security key.
   new audience setting. The three old policies stay in the account,
   unattached, until a later delete.
 - `adopt_console` is false only in the tests: OpenTofu tests cannot import.
-- A staff browser sign-in through the staff Keycloak is possible later, as its
-  own decision; it needs Cloudflare to reach that Keycloak's token address.
+- Staff SAML uses a browser redirect and POST. Keep Staff reachable only on the private network.
 
 ## Apply
 
 Class `main`, from prod-forge-gateway, with a journal and Samuel's order
 line:
 
-1. `platform-tofu new-state-key tofu/clawrouter-access`, then its plan and
-   apply tokens (register row `clawrouter-access-stack`).
+1. Use the existing stack state and tokens (register row `clawrouter-access-stack`).
+   Do not bootstrap or replace them for this change.
 2. `sudo -n platform-tofu plan tofu/clawrouter-access`; the plan must match
    the journal.
 3. `sudo -n platform-tofu apply tofu/clawrouter-access <main commit>`.
@@ -70,7 +70,10 @@ tofu init -backend=false && tofu validate && tofu test
 
 ## Samuel's private Staff sign-in
 
-Disabled by default. Keep the service-token path throughout. The change
+The reviewed `staff.auto.tfvars` selects the verified provider. Require the
+protected email in both environments before planning. For rollback, remove
+the activation input in reviewed source and confirm no environment override
+re-enables it. Keep the service-token path throughout. The change
 covers all five console paths including admin and playground. It does not
 change box model authentication or give customers an admin role.
 
