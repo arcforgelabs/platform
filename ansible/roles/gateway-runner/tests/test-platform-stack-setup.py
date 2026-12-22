@@ -428,6 +428,30 @@ class Effects(unittest.TestCase):
                             ("RS", types.SimpleNamespace(PATH="/fixed/bin"))):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
 
+    def test_restore_first_use_never_reads_or_returns_an_existing_file(self):
+        source = self.root / "source"
+        installed = self.root / "keys/writer-restore.sops.yaml"
+        pending = self.root / "job/writer-restore-state-key.sops.yaml"
+        tracked = source / "secrets/tofu-state/writer-restore.sops.yaml"
+        tracked.parent.mkdir(parents=True, exist_ok=True)
+        m.custody()
+        with patch.object(m, "private", side_effect=AssertionError), patch.object(m.subprocess, "run") as run:
+            for path in (pending, installed, tracked):
+                for data in (b"", CIPHER, None):
+                    if data is None:
+                        path.symlink_to(self.root / "absent")
+                    else:
+                        path.write_bytes(data)
+                    with self.assertRaises(m.Refused):
+                        m.state_key(m.RESTORE, source)
+                    path.unlink()
+            run.assert_not_called()
+            run.return_value = types.SimpleNamespace(returncode=0, stdout=CIPHER)
+            self.assertEqual(m.state_key(m.RESTORE, source), CIPHER)
+            with self.assertRaises(m.Refused):
+                m.state_key(m.RESTORE, source)
+            run.assert_called_once()
+
     def test_the_state_key_is_made_once_and_a_second_run_gives_the_same_ciphertext(self):
         calls = []
         def run(cmd, **kwargs):
