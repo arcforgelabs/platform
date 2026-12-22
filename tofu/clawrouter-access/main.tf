@@ -5,8 +5,7 @@
 #   admin door   one Access app, "ClawRouter Console", on the five upstream
 #                paths (/dashboard/*, /v1/session*, /v1/playground/*,
 #                /v1/admin/*, /v1/oauth/callback)
-#                -> only the staff gateway's service token (#1167). No person
-#                   signs in here from the internet.
+#                -> the staff gateway token and optional private Staff policy.
 #   model door   every other /v1 path: no Access app. The router checks the
 #                box's own router key, policy and budget on each call.
 #
@@ -35,7 +34,7 @@ resource "cloudflare_zero_trust_access_policy" "gateway" {
 # stack with its ID, so its audience tag stays the same and the router (which
 # checks that tag) needs no change. The apply changes only its policies: the
 # three hand-made ones (people, service tokens, Samuel's security key) are
-# taken off, and only the gateway token is left. The three policies stay in
+# taken off, and initially only the gateway token is left. The three policies stay in
 # the account, unattached, until a later delete (no hard delete here).
 # OpenTofu tests cannot import (mock providers), so they set adopt_console to
 # false; every real plan and apply has it true.
@@ -56,9 +55,27 @@ resource "cloudflare_zero_trust_access_application" "console" {
   http_only_cookie_attribute = true
   session_duration           = "1h"
 
-  policies = [
+  lifecycle {
+    precondition {
+      condition     = !local.staff_console || try(split("@", var.clawrouter_staff_email) == tolist([local.staff_username, "arcforge.au"]), false)
+      error_message = "Supply the exact approved Staff account."
+    }
+    precondition {
+      condition = !local.staff_console || (
+        var.clawrouter_staff_idp == local.reviewed_staff_idp &&
+        var.hostname == "clawrouter.arcforge.au" &&
+        var.account_id == "fdc03af65091401927c0557d895df743" &&
+        var.console_app_id == "5a041ac0-421f-42cb-9051-800d1ac097b8" &&
+        toset(var.console_paths) == toset(["/dashboard/*", "/v1/session*", "/v1/playground/*", "/v1/admin/*", "/v1/oauth/callback"])
+      )
+      error_message = "Only the reviewed private Staff provider and production console may be paired."
+    }
+  }
+
+  allowed_idps = local.staff_console ? [var.clawrouter_staff_idp] : null
+  policies = concat([
     { id = cloudflare_zero_trust_access_policy.gateway.id, precedence = 1 },
-  ]
+  ], local.staff_console ? [{ id = cloudflare_zero_trust_access_policy.samuel[0].id, precedence = 2 }] : [])
 }
 
 # Read only: every Access app on the router's host, so that the plan itself
