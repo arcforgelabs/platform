@@ -50,7 +50,21 @@
     security_agent_provider: "{{ 'vultr' if openclaw_gateway_customer.build | default('') in ['team-server', 'team-cloud'] else 'linode' }}"
     security_agent_platform_repo: "{{ playbook_dir }}/../.."
   tasks:
+    - name: Bind the private monitoring input to the selected inventory host
+      ansible.builtin.assert:
+        that:
+          - gateway_monitoring_host == inventory_hostname
+          - ansible_host == security_agent_box ~ '-ssh.arcforge.space'
+          - customer == security_agent_box
+          - security_agent_customer_approved | bool
+          - security_agent_grafana_env is defined
+        quiet: true
+      when: gateway_monitoring_host is defined
+      no_log: true
+
     - name: Box status (Alloy, status only)
+      vars:
+        security_agent_rehearsal_input: "{{ gateway_monitoring_host is defined }}"
       ansible.builtin.include_role:
         name: security-agent
       when: security_agent_customer_approved | bool
