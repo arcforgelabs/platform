@@ -125,15 +125,48 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.identity-modes {
-  justify-content: center;
-  gap: 4px;
+.new-agent .identity-modes {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 17rem);
+  margin-inline: auto;
+  gap: 0;
   padding: 4px 0 8px;
 }
-.identity-modes button {
-  padding: 8px 12px;
-  border-radius: 22px;
-  font-size: 16px;
+.new-agent .identity-modes button {
+  height: 40px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.new-agent .identity-modes button:is(:hover, [aria-pressed='true']) {
+  background: transparent;
+  color: var(--foreground);
+}
+.identity-modes::after {
+  content: '';
+  position: absolute;
+  bottom: 8px;
+  left: 0;
+  width: calc(100% / 3);
+  height: 2px;
+  background: linear-gradient(var(--primary) 0 0) center / 28px 100% no-repeat;
+  pointer-events: none;
+}
+.identity-modes:has(button:nth-child(2)[aria-pressed='true'])::after {
+  transform: translateX(100%);
+}
+.identity-modes:has(button:nth-child(3)[aria-pressed='true'])::after {
+  transform: translateX(200%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .identity-modes::after {
+    transition: transform 180ms ease-out;
+  }
+  .identity-modes button {
+    transition: color 140ms ease-out;
+  }
 }
 .identity-grid {
   display: grid;
@@ -202,9 +235,6 @@
   .identity-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     padding: 8px 10px;
-  }
-  .identity-modes button {
-    padding: 8px;
   }
   .identity-body {
     padding-inline: 16px;
