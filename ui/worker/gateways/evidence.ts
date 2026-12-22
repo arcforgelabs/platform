@@ -25,7 +25,8 @@ export type GatewaySources = Omit<
 > & {
   verifiedRoutes(binding: Binding): Promise<readonly Attestation[]>
   systems?(
-    grant: Access
+    grant: Access,
+    pairedNodeIds: readonly string[]
   ): Promise<Pick<Evidence, 'samples' | 'backups' | 'permits'>>
 }
 
@@ -153,7 +154,7 @@ export function gatewayEvidence(
             .then(() => source.verifiedRoutes(binding))
             .catch(() => [])
         : [],
-      source.systems?.(grant),
+      source.systems?.(grant, discovery.inventory.pairedNodeIds),
     ])
     // No transaction spans remote calls. Reject even an unversioned change
     // to a stable claim or pairing during discovery.

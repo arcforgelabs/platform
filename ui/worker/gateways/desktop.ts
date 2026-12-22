@@ -91,11 +91,18 @@ export function desktopBroker(machine: Machine, policy: Policy) {
     })
     return ticket
   }
-  function connect(owner: Subject, ticket: string, close: () => void) {
+  function connect(
+    owner: Subject,
+    ticket: string,
+    close: () => void,
+    expectedRevision?: string
+  ) {
     const pending = tickets.get(ticket)
     if (
       !pending ||
       !same(owner, pending.owner) ||
+      (expectedRevision !== undefined &&
+        pending.revision !== expectedRevision) ||
       pending.expires <= policy.now()
     )
       throw new Error('not_found')
@@ -176,6 +183,7 @@ export function desktopBroker(machine: Machine, policy: Policy) {
     }
   }
   return {
+    target,
     issue,
     connect,
     control,
