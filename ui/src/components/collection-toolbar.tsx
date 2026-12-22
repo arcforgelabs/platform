@@ -9,6 +9,7 @@ type CollectionToolbarProps = {
   search: string
   onSearch: (value: string) => void
   label: string
+  mobilePlaceholder?: string
   /** The view switch, beside the search. */
   children?: React.ReactNode
   /** The page's main action. On a phone it moves to the header pill. */
@@ -22,6 +23,7 @@ export function CollectionToolbar({
   search,
   onSearch,
   label,
+  mobilePlaceholder,
   children,
   action,
 }: CollectionToolbarProps) {
@@ -38,7 +40,7 @@ export function CollectionToolbar({
         <Input
           type='search'
           aria-label={label}
-          placeholder={label}
+          placeholder={phone && mobilePlaceholder ? mobilePlaceholder : label}
           value={search}
           onChange={(e) => onSearch(e.target.value)}
           className='ps-9'

@@ -33,7 +33,8 @@ export function Usage() {
   const d = query.data
   return (
     <Page
-      title='Usage'
+      fluid
+      title='Overview'
       description={d && `${day(d.periodStart)} – ${day(d.periodEnd)}`}
     >
       {missing ? (
@@ -58,7 +59,7 @@ function UsageView({ usage }: { usage: UsageData }) {
   const own = usage.ownSubscription
 
   return (
-    <Card className='max-w-3xl'>
+    <Card>
       <CardHeader>
         {/* The headline number in Arcforge Petch, as Blacksmith shows its
             totals. Only this number; the rest stays in Geist. */}

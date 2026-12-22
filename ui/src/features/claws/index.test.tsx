@@ -855,3 +855,21 @@ describe('Agents page', () => {
     )
   })
 })
+
+it('keeps the Agents list free of duplicate planned navigation actions', async () => {
+  vi.stubGlobal('fetch', async () => Response.json([]))
+  const s = await renderRoute('/agents', {
+    claws: [{ ...claws[0], account: 'c7k2mq' }],
+    me: {
+      email: 'owner@example.test',
+      accounts: [{ id: 'c7k2mq', name: 'Studio', role: 'owner' }],
+    },
+  })
+  await expect.element(s.getByRole('heading', { name: 'Agents' })).toBeVisible()
+  for (const name of ['Systems', 'Customize an agent']) {
+    expect(
+      s.getByRole('button', { name, exact: true }).elements()
+    ).toHaveLength(0)
+  }
+  vi.unstubAllGlobals()
+})

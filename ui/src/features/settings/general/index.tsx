@@ -6,6 +6,7 @@ import { useTheme } from '@/context/theme-provider'
 import { useSidebar } from '@/components/ui/sidebar'
 import { Switch } from '@/components/ui/switch'
 import { AccountPage, Go, Part, Row } from '../components/account'
+import { ContentSection } from '../components/content-section'
 import { NotificationSettings } from './notifications'
 import { OrgName } from './org-name'
 
@@ -14,7 +15,6 @@ const route = getRouteApi('/_authenticated/settings/general')
 // The settings that are about the person, not about signing in, at the top
 // of Settings (Samuel, 25 Nov 2026).
 export function SettingsGeneral() {
-  const { data: me } = useMe()
   const { done } = route.useSearch()
   const navigate = route.useNavigate()
   const clearDone = useCallback(
@@ -24,38 +24,68 @@ export function SettingsGeneral() {
   return (
     <AccountPage
       title='General'
-      description='Manage your organisation, account and console preferences.'
+      description='Manage your organisation and console preferences.'
       done={done}
       clearDone={clearDone}
     >
-      {(a) => {
-        const name = `${a.profile.firstName} ${a.profile.lastName}`.trim()
-        return (
-          <div className='space-y-10'>
-            <OrgName />
-            <Part
-              title='Your details'
-              desc='Your name and the email you sign in with.'
-            >
-              <Row title={name || 'No name yet'} detail={a.profile.email}>
-                <Go href={actionUrl({ add: 'name' })}>Edit name</Go>
-              </Row>
-            </Part>
-            <Preferences />
-            {me?.uid &&
-              me.accounts?.map((org) => (
-                <NotificationSettings
-                  key={me.uid + '/' + org.id}
-                  account={org.id}
-                  recipient={me.uid!}
-                  owner={org.role === 'owner'}
-                  name={org.name}
-                />
-              ))}
-          </div>
-        )
-      }}
+      {() => (
+        <div className='space-y-10'>
+          <OrgName />
+          <Preferences />
+        </div>
+      )}
     </AccountPage>
+  )
+}
+
+export function AccountSettings() {
+  return (
+    <AccountPage
+      title='Account'
+      description='Your profile and sign-in details.'
+    >
+      {(a) => (
+        <Part
+          title='Your details'
+          desc='Your name and the email you sign in with.'
+        >
+          <Row
+            title={
+              [a.profile.firstName, a.profile.lastName].join(' ').trim() ||
+              'No name yet'
+            }
+            detail={a.profile.email}
+          >
+            <Go href={actionUrl({ add: 'name' })}>Edit name</Go>
+          </Row>
+        </Part>
+      )}
+    </AccountPage>
+  )
+}
+export function NotificationsSettings() {
+  const { data: me } = useMe()
+  return (
+    <ContentSection
+      title='Notifications'
+      description='Security notices always stay on.'
+    >
+      {me?.uid && me.accounts?.length ? (
+        me.accounts.map((org) => (
+          <NotificationSettings
+            key={me.uid + '/' + org.id}
+            account={org.id}
+            recipient={me.uid!}
+            owner={org.role === 'owner'}
+            name={org.name}
+          />
+        ))
+      ) : (
+        <p className='text-sm text-muted-foreground'>
+          No notification settings available.
+        </p>
+      )}
+    </ContentSection>
   )
 }
 function Preferences() {

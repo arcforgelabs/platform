@@ -111,6 +111,7 @@ describe('Create an agent', () => {
       // The offer and the spend before payment, in few words (Samuel, 17 Nov
       // 2026): price, points, then the GST total and the AI limit in small
       // print. AI use is never a cost (a share used, Samuel 16 Nov 2026).
+      await s.getByRole('button', { name: 'Choose a plan' }).click()
       const plan = s.getByRole('radio', { name: 'Personal' })
       await expect.element(plan).toBeChecked()
       await expect

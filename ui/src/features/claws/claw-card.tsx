@@ -14,11 +14,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { agentPalette } from '@/lib/agent-palette'
-import {
-  type AgentPicture,
-  useAgentPicture,
-  useBlobMotion,
-} from '@/lib/agent-picture'
+import { type AgentPicture, useBlobMotion } from '@/lib/agent-picture'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { CHECKS_MAX, type Claw, demo, useMe } from '@/lib/api'
 import {
@@ -131,11 +127,7 @@ function BackupStatus({
   )
 }
 
-// The card picture, as Settings, Appearance sets it. ASCII art and the pixel
-// mascot come from the agent's name; Lobsterdex is the agent's assigned
-// lobster on its shell colour. The OpenClaw profile picture is not readable
-// yet, so it shows the ASCII art. In every layout the pixel mascot gets
-// the hover rain (PixelRain).
+// Keep each agent’s assigned artwork when the global picture chooser is absent.
 function CardPicture({
   claw,
   picture,
@@ -227,7 +219,8 @@ export function ClawCard({
   const rename = useRename(claw)
   const [editingName, setEditingName] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
-  const picture = useAgentPicture()
+  const picture: AgentPicture =
+    claw.appearance?.style === 'pixel' ? 'pixel' : 'lobsterdex'
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
   const actions = (

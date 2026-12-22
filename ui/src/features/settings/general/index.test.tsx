@@ -16,22 +16,13 @@ const me = (role: 'owner' | 'admin' | 'member') => ({
 
 describe('General settings', () => {
   it('keeps working controls and hides billing options for a member', async () => {
-    const screen = await renderRoute('/settings/general', {
+    const screen = await renderRoute('/settings/notifications', {
       me: { ...me('member'), uid: 'viewer' },
       'me-account': account,
     })
-    await expect
-      .element(screen.getByRole('button', { name: 'Email · Agent ready' }))
-      .toBeDisabled()
-    await expect
-      .element(screen.getByRole('button', { name: 'Email · Agent ready' }))
-      .toHaveAccessibleDescription('Coming soon')
-    await expect
-      .element(screen.getByRole('button', { name: 'Email · Billing' }))
-      .not.toBeInTheDocument()
-    await expect
-      .element(screen.getByRole('combobox', { name: 'Theme' }))
-      .toBeEnabled()
+    await expect.element(screen.getByText('Coming soon')).toBeVisible()
+    await expect.element(screen.getByText(/Agent ready/)).toBeVisible()
+    expect(screen.getByText(/Billing/).elements()).toHaveLength(0)
   })
 
   afterEach(() => vi.unstubAllGlobals())
@@ -48,7 +39,9 @@ describe('General settings', () => {
     await expect
       .element(s.getByRole('heading', { name: 'Organisation' }))
       .toBeVisible()
-    await expect.element(s.getByText('Your details')).toBeVisible()
+    await expect
+      .element(s.getByText('Preferences', { exact: true }))
+      .toBeVisible()
     await s.getByRole('button', { name: 'Rename' }).click()
     await s.getByLabelText('Organisation name').fill('Acme Builders')
     await s.getByRole('button', { name: 'Save' }).click()

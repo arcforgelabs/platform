@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { AgentAvatar } from '@/components/agent-avatar'
 import { GLYPHS } from '@/components/glyphs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -17,6 +18,7 @@ import { PixelGlyph } from '@/components/pixel-glyph'
 import { ClawStatus } from '@/features/claws/claw-card'
 import { AgentPicker } from '@/features/gateways/agent-picker'
 import { GatewayContext } from '@/features/gateways/context'
+import { accountFeatures } from '../settings/components/account-features'
 
 // Home, measured from the Blacksmith home (Samuel, 24 Nov 2026): an 845 px
 // column in the middle of the window; the greeting; two 300 px cards side
@@ -46,7 +48,10 @@ export function Home() {
           </div>
           <UsageRow />
           {me?.accounts?.some(
-            (a) => a.role === 'owner' || a.role === 'admin'
+            (a) =>
+              a.role === 'owner' ||
+              a.role === 'admin' ||
+              !!accountFeatures(me, a.id)?.activity
           ) && <ActivityRow />}
         </div>
       </Main>
@@ -268,7 +273,11 @@ function AgentCard({
       className={tint}
       picture={
         <span className='text-primary'>
-          <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={9} />
+          {claw.appearance?.style === 'pixel' ? (
+            <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={9} />
+          ) : (
+            <AgentAvatar claw={claw} className='size-24' />
+          )}
         </span>
       }
       title={claw.label}
@@ -511,7 +520,7 @@ function ActivityRow() {
       pulseGlyph
       title='Activity'
       to='/activity'
-      text='Review recent organisation changes.'
+      text='Review sessions and organisation changes.'
       picture={<ActivityMonitor />}
     />
   )

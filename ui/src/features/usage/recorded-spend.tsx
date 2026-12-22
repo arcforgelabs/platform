@@ -13,6 +13,7 @@ import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { OrganisationPicker } from '../team/organisation'
 import { OrganisationStatement } from './statement'
 
 type Day = {
@@ -138,26 +139,19 @@ export function RecordedSpend() {
     <div className='grid min-w-0 gap-6'>
       <Card className='gap-5 rounded-2xl p-5'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
-          {allowed.length === 1 ? (
-            <span className='text-sm'>{allowed[0].name}</span>
-          ) : (
-            <select
-              aria-label='Organisation'
-              className='rounded-lg border bg-background p-2'
-              value={id}
-              onChange={(e) => select(e.target.value)}
-            >
-              {allowed.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <Tabs value={range} onValueChange={setRange}>
+          <OrganisationPicker
+            accounts={allowed}
+            active={allowed.find((a) => a.id === id)}
+            onChange={select}
+          />
+          <Tabs
+            className='w-full sm:w-auto'
+            value={range}
+            onValueChange={setRange}
+          >
             <TabsList
               aria-label='Spend period'
-              className='flex h-auto flex-wrap'
+              className='grid h-auto w-full grid-cols-2 sm:flex sm:w-fit'
             >
               {['7', '30', '90', 'all'].map((r) => (
                 <TabsTrigger key={r} value={r}>

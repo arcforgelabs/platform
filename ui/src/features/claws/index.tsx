@@ -32,7 +32,6 @@ import {
 } from '@/components/ui/tooltip'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { EmptyState } from '@/components/empty-state'
-import { FutureAction } from '@/components/future-action'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
@@ -101,6 +100,7 @@ export function Claws() {
         search={search}
         onSearch={setSearch}
         label='Search agents by name or address'
+        mobilePlaceholder='Search agents'
         action={
           <div className='flex'>
             <Button asChild className='rounded-e-none'>
@@ -186,14 +186,6 @@ export function Claws() {
               filter={filter}
               onFilter={setFilter}
             />
-            {claws.some(
-              (c) => c.account && accounts?.some((a) => a.id === c.account)
-            ) && (
-              <div className='mt-6 flex flex-wrap gap-3'>
-                <FutureAction>Systems</FutureAction>
-                <FutureAction>Customize an agent</FutureAction>
-              </div>
-            )}
           </>
         )}
       </QueryView>
@@ -327,16 +319,18 @@ function Agents({
     )
   return (
     <>
-      <StatusChips
-        filter={filter}
-        onFilter={onFilter}
-        counts={{
-          all: found.length,
-          online: found.filter((c) => stateOf(c) === 'online').length,
-          offline: found.filter((c) => stateOf(c) === 'offline').length,
-          unknown: found.filter((c) => stateOf(c) === 'unknown').length,
-        }}
-      />
+      <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+        <StatusChips
+          filter={filter}
+          onFilter={onFilter}
+          counts={{
+            all: found.length,
+            online: found.filter((c) => stateOf(c) === 'online').length,
+            offline: found.filter((c) => stateOf(c) === 'offline').length,
+            unknown: found.filter((c) => stateOf(c) === 'unknown').length,
+          }}
+        />
+      </div>
       {found.length === 0 ? (
         <NoMatch search={search} />
       ) : shown.length === 0 ? (
@@ -395,7 +389,7 @@ function StatusChips({
       : []),
   ]
   return (
-    <div className='mb-4 flex flex-wrap gap-2' role='group' aria-label='Status'>
+    <div className='flex flex-wrap gap-2' role='group' aria-label='Status'>
       {chips.map((c) => {
         const on = filter === c.key
         return (

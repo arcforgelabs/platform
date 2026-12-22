@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
+import { ChevronDown } from 'lucide-react'
 import { ApiError, getJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 
@@ -77,7 +78,7 @@ function History({
     query.error instanceof ApiError &&
     [403, 404].includes(query.error.status)
   )
-    return null
+    return <p role='status'>Session history unavailable.</p>
   if (query.error)
     return (
       <Button onClick={() => refresh(Date.now() + 1)}>Reload activity</Button>
@@ -90,7 +91,7 @@ function History({
   return (
     <section className='space-y-5' aria-label='Activity'>
       <header className='flex flex-wrap items-center justify-between gap-2'>
-        <h2 className='text-xl font-semibold'>Activity</h2>
+        <h2 className='text-xl font-semibold'>Agent activity</h2>
         <Button variant='outline' onClick={() => refresh(Date.now() + 1)}>
           Refresh
         </Button>
@@ -106,70 +107,90 @@ function History({
             {label}
           </Button>
         ))}
-        <select
-          className='rounded-md border bg-background p-2'
-          aria-label='Person'
-          value={person}
-          onChange={(e) => choosePerson(e.target.value)}
-        >
-          <option value=''>Everyone</option>
-          <option value='automation'>Automation</option>
-          <option value='unknown'>Unknown actor</option>
-          {members.map((m) => (
-            <option key={m.id} value={'member:' + m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-        <select
-          className='rounded-md border bg-background p-2'
-          aria-label='Agent'
-          value={agent}
-          onChange={(e) => chooseAgent(e.target.value)}
-        >
-          <option value=''>All agents</option>
-          {agents.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-        <select
-          className='rounded-md border bg-background p-2'
-          aria-label='Period'
-          value={days}
-          onChange={(e) => range(Number(e.target.value))}
-        >
-          {[1, 7, 30, 90].map((d) => (
-            <option key={d} value={d}>
-              {d === 1 ? 'Today' : d + ' days'}
-            </option>
-          ))}
-        </select>
+        <span className='relative inline-flex max-w-full items-center'>
+          <select
+            className='max-w-full appearance-none truncate rounded-lg border bg-card py-2 ps-3 pe-9 text-sm'
+            aria-label='Person'
+            value={person}
+            onChange={(e) => choosePerson(e.target.value)}
+          >
+            <option value=''>Everyone</option>
+            <option value='automation'>Automation</option>
+            <option value='unknown'>Unknown actor</option>
+            {members.map((m) => (
+              <option key={m.id} value={'member:' + m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            aria-hidden
+            className='pointer-events-none absolute end-3 size-4 text-muted-foreground'
+          />
+        </span>
+        <span className='relative inline-flex max-w-full items-center'>
+          <select
+            className='max-w-full appearance-none truncate rounded-lg border bg-card py-2 ps-3 pe-9 text-sm'
+            aria-label='Agent'
+            value={agent}
+            onChange={(e) => chooseAgent(e.target.value)}
+          >
+            <option value=''>All agents</option>
+            {agents.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            aria-hidden
+            className='pointer-events-none absolute end-3 size-4 text-muted-foreground'
+          />
+        </span>
+        <span className='relative inline-flex max-w-full items-center'>
+          <select
+            className='max-w-full appearance-none truncate rounded-lg border bg-card py-2 ps-3 pe-9 text-sm'
+            aria-label='Period'
+            value={days}
+            onChange={(e) => range(Number(e.target.value))}
+          >
+            {[1, 7, 30, 90].map((d) => (
+              <option key={d} value={d}>
+                {d === 1 ? 'Today' : d + ' days'}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            aria-hidden
+            className='pointer-events-none absolute end-3 size-4 text-muted-foreground'
+          />
+        </span>
       </div>
       <figure className='space-y-3 rounded-xl border p-4'>
         <figcaption>
           {first.total} {first.total === 1 ? 'session' : 'sessions'} by last
           activity · UTC
         </figcaption>
-        <div className='flex h-24 items-end gap-1'>
-          {Array.from({ length: days }, (_, i) => {
-            const date = new Date(start + i * day).toISOString().slice(0, 10)
-            const n = first.counts[date] ?? 0
-            return (
-              <span
-                key={date}
-                title={date + ' · ' + n}
-                className='max-w-10 flex-1 rounded-t bg-primary'
-                style={{ height: (100 * n) / max + '%' }}
-              >
-                <span className='sr-only'>
-                  {date} · {n}
+        {first.total > 0 && (
+          <div className='flex h-24 items-end gap-1'>
+            {Array.from({ length: days }, (_, i) => {
+              const date = new Date(start + i * day).toISOString().slice(0, 10)
+              const n = first.counts[date] ?? 0
+              return (
+                <span
+                  key={date}
+                  title={date + ' · ' + n}
+                  className='max-w-10 flex-1 rounded-t bg-primary'
+                  style={{ height: (100 * n) / max + '%' }}
+                >
+                  <span className='sr-only'>
+                    {date} · {n}
+                  </span>
                 </span>
-              </span>
-            )
-          })}
-        </div>
+              )
+            })}
+          </div>
+        )}
         <p className='text-sm text-muted-foreground'>
           Last sync {new Date(first.observedAt).toLocaleString()}
         </p>

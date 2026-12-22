@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, getJson, sendJson } from '@/lib/api'
 import { Switch } from '@/components/ui/switch'
-import { FutureAction } from '@/components/future-action'
+import { SoonLabel } from '@/components/future-action'
 import { Part, Row } from '../components/account'
 import { useAccountFeatures } from '../components/account-features'
 
@@ -57,21 +57,17 @@ export function NotificationSettings({
     return (
       <Part
         title={'Notifications · ' + name}
-        desc='Security notices always stay on.'
+        desc='Email and inbox preferences'
       >
-        {Object.entries(labels)
-          .filter(([key]) => key !== 'billing' || owner)
-          .map(([key, label]) => (
-            <Row key={key} title={label}>
-              <div className='flex flex-wrap gap-2'>
-                {['Email', 'Inbox'].map((channel) => (
-                  <FutureAction key={channel}>
-                    {channel + ' · ' + label}
-                  </FutureAction>
-                ))}
-              </div>
-            </Row>
-          ))}
+        <div className='flex flex-wrap items-center justify-between gap-3 p-5 text-sm'>
+          <span>
+            {Object.entries(labels)
+              .filter(([key]) => key !== 'billing' || owner)
+              .map(([, label]) => label)
+              .join(' · ')}
+          </span>
+          <SoonLabel />
+        </div>
       </Part>
     )
   if (q.error instanceof ApiError && [403, 404].includes(q.error.status))
@@ -90,10 +86,7 @@ export function NotificationSettings({
   )
   if (!entries?.length) return null
   return (
-    <Part
-      title={'Notifications · ' + name}
-      desc='Security notices always stay on.'
-    >
+    <Part title={'Notifications · ' + name}>
       {entries.map((p) => {
         const label =
           labels[p.category] +

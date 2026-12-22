@@ -38,3 +38,79 @@ it('refuses a different organisation without fallback', async () => {
   await expect.element(s.getByText(/Activity is available/)).toBeVisible()
   expect(fetcher).not.toHaveBeenCalled()
 })
+
+it('retains the selected organisation between People pages and resets audit search', async () => {
+  const second = { id: 'c11111', name: 'West', role: 'admin' }
+  const paths: string[] = []
+  vi.stubGlobal('fetch', async (path: string) => {
+    paths.push(path)
+    return Response.json({ activity: [] })
+  })
+  const s = await renderRoute('/activity', {
+    me: { ...me, accounts: [...me.accounts, second] },
+    claws: [],
+  })
+  await s.getByRole('searchbox').fill('old filter')
+  await s
+    .getByRole('combobox', { name: 'Organisation' })
+    .selectOptions(second.id)
+  await expect
+    .poll(() => paths.includes('/api/accounts/c11111/activity'))
+    .toBe(true)
+  await expect.element(s.getByRole('searchbox')).toHaveValue('')
+  await expect
+    .poll(
+      () => document.querySelector('a[href="/team?account=c11111"]') !== null
+    )
+    .toBe(true)
+  expect(paths.some((path) => path.includes('session-activity'))).toBe(false)
+})
+
+it('removes session rows when switching from sessions and audit to audit only', async () => {
+  const viewer = {
+    ...me,
+    uid: 'owner',
+    accounts: [...me.accounts, { id: 'c11111', name: 'West', role: 'owner' }],
+    accountFeatures: {
+      c7k2mq: { activity: { agents: [{ id: 'a1', name: 'Scout' }] } },
+    },
+  }
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/me') return Response.json(viewer)
+    if (path.endsWith('/team'))
+      return Response.json({ role: 'owner', boxes: [], members: [] })
+    if (path.includes('session-activity'))
+      return Response.json({
+        sessions: [
+          {
+            sessionId: 's1',
+            agentId: 'a1',
+            actor: 'automation',
+            memberId: null,
+            status: 'completed',
+            lastActivity: 1,
+          },
+        ],
+        counts: {},
+        observedAt: 1,
+        total: 1,
+        present: [],
+        nextCursor: null,
+      })
+    return Response.json({ activity: [] })
+  })
+  const screen = await renderRoute('/activity', { me: viewer, claws: [] })
+  const org = screen.getByRole('combobox', { name: 'Organisation' })
+  const agent = screen.getByRole('combobox', { name: 'Agent' })
+  await agent.selectOptions('a1')
+  await expect
+    .element(screen.getByText('completed', { exact: true }))
+    .toBeVisible()
+  await org.selectOptions('c11111')
+  await expect.element(agent).not.toBeInTheDocument()
+  await expect
+    .element(screen.getByText('completed', { exact: true }))
+    .not.toBeInTheDocument()
+  await org.selectOptions('c7k2mq')
+  await expect.element(agent).toHaveValue('')
+})

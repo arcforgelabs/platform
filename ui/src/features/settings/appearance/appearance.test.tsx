@@ -29,28 +29,12 @@ describe('Appearance', () => {
     )
   })
 
-  it('sets the agent card picture on this device, in Settings > Agents', async () => {
-    const s = await renderRoute('/settings/agents', {})
+  it('retains support access without a picture chooser', async () => {
+    const s = await renderRoute('/settings/agents', { backups: [] })
     await expect
-      .element(s.getByRole('radio', { name: 'Pixel art' }))
-      .toHaveAttribute('aria-checked', 'true')
-    await expect
-      .element(s.getByRole('radio', { name: /OpenClaw picture/ }))
-      .toBeDisabled()
-    await expect
-      .element(s.getByRole('tab', { name: 'Drift' }))
-      .not.toBeInTheDocument()
-    await userEvent.click(s.getByRole('radio', { name: 'ASCII art' }))
-    await expect
-      .element(s.getByRole('radio', { name: 'ASCII art' }))
-      .toHaveAttribute('aria-checked', 'true')
-    expect(localStorage.getItem('agent-picture')).toBe('ascii')
-    // ASCII blobs can drift.
-    await userEvent.click(s.getByRole('tab', { name: 'Drift' }))
-    expect(localStorage.getItem('agent-picture-blobs')).toBe('drift')
-    await userEvent.click(s.getByRole('tab', { name: 'Still' }))
-    await userEvent.click(s.getByRole('radio', { name: 'Pixel art' }))
-    for (const key of ['agent-picture', 'agent-picture-blobs'])
-      localStorage.removeItem(key)
+      .element(s.getByText('Support access', { exact: true }))
+      .toBeVisible()
+    expect(s.getByRole('radio').elements()).toHaveLength(0)
+    await expect.element(s.getByText('Agent pictures')).not.toBeInTheDocument()
   })
 })

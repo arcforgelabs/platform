@@ -131,12 +131,12 @@ export function ManageAccess({
     >
       <DialogTrigger asChild>
         <Button
-          className='sm:w-20'
+          className='justify-self-end'
           variant='outline'
           size='sm'
-          aria-label={'Manage ' + member.name}
+          aria-label={'Manage access for ' + member.name}
         >
-          Manage
+          Manage access
         </Button>
       </DialogTrigger>
       <DialogContent className='top-[10dvh] max-h-[80dvh] translate-y-0 overflow-y-auto rounded-2xl'>
