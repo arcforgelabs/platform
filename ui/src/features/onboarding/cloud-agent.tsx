@@ -218,7 +218,13 @@ export function Credits({ account }: { account: string }) {
     </div>
   )
 }
-function Estimate({ account }: { account: string }) {
+function Estimate({
+  account,
+  local,
+}: {
+  account: string
+  local: React.ReactNode
+}) {
   const { data: r, loading } = useSnapshot<Rate>(account, 'compute-estimate')
   const valid =
     r?.state === 'quoted' &&
@@ -234,10 +240,13 @@ function Estimate({ account }: { account: string }) {
     r.minimumHoldE8 >= 0
   return (
     <div className='rounded-xl border bg-card p-5'>
-      <h2 className='flex items-center gap-2 font-medium'>
-        <Cpu className='size-4' />
-        Cloud compute
-      </h2>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h2 className='flex items-center gap-2 font-medium'>
+          <Cpu className='size-4' />
+          Cloud compute
+        </h2>
+        {local}
+      </div>
       <div className='my-4 flex flex-wrap items-baseline justify-between gap-2 border-y py-4 text-sm'>
         <span>Estimated monthly cost</span>
         <span className='text-lg font-medium'>
@@ -258,6 +267,7 @@ function Estimate({ account }: { account: string }) {
 }
 
 export function CloudAgent({
+  local,
   draft,
   edit,
   account,
@@ -265,6 +275,7 @@ export function CloudAgent({
 }: {
   account: string
   name?: string
+  local: React.ReactNode
   draft: Identity
   edit: () => void
 }) {
@@ -292,7 +303,7 @@ export function CloudAgent({
         </div>
       </div>
       <div className='grid gap-4'>
-        <Estimate account={account} />
+        <Estimate account={account} local={local} />
         <Credits key={account} account={account} />
         <div className='flex flex-wrap items-center justify-between gap-3'>
           <Link

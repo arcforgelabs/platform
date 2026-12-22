@@ -88,14 +88,18 @@ describe('Create an agent page', () => {
     expect(
       s.getByRole('combobox', { name: 'Account' }).elements()
     ).toHaveLength(0)
-    await expect
-      .element(s.getByRole('button', { name: 'Cloud', exact: true }))
-      .toHaveAttribute('aria-pressed', 'true')
+    expect(
+      s.getByRole('group', { name: 'Gateway hosting' }).elements()
+    ).toHaveLength(0)
     const local = s.getByRole('button', { name: 'Local', exact: true })
     await local.click()
-    await expect.element(local).toHaveAttribute('aria-pressed', 'true')
+    await expect.element(s.getByText('Cloud compute')).not.toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Get a pairing code' }))
+      .toBeVisible()
+    await s.getByRole('button', { name: 'Cloud', exact: true }).click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Scout' }))
       .toBeVisible()
   })
 

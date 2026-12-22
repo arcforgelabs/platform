@@ -1,5 +1,6 @@
 import { useState, useContext } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { Laptop, Cloud } from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
 import { Header } from '@/components/layout/header'
@@ -75,35 +76,29 @@ function Setup({ account, name }: { account?: string; name?: string }) {
         />
       </>
     )
+  const local = (
+    <Button
+      type='button'
+      size='sm'
+      variant='outline'
+      onClick={() => setMode('local')}
+    >
+      <Laptop />
+      Local
+    </Button>
+  )
   return (
     <main id='content' className='mx-auto w-full max-w-5xl px-5 py-7 md:px-10'>
       <div className='flex flex-wrap items-center justify-between gap-4'>
         <h1 className='text-2xl font-semibold tracking-tight max-md:sr-only'>
           Create an agent
         </h1>
-      </div>
-      <div
-        className='mt-7 inline-flex gap-1 rounded-lg bg-muted p-1'
-        aria-label='Gateway hosting'
-        role='group'
-      >
-        {(['cloud', 'local'] as const).map((m) => (
-          <Button
-            type='button'
-            key={m}
-            size='sm'
-            variant={mode === m ? 'secondary' : 'ghost'}
-            className={mode === m ? 'bg-background shadow-sm' : ''}
-            aria-pressed={mode === m}
-            onClick={() => setMode(m)}
-          >
-            {m === 'cloud' ? 'Cloud' : 'Local'}
-          </Button>
-        ))}
+        {!fresh && mode === 'cloud' && local}
       </div>
       <div hidden={mode !== 'cloud'}>
         {account && !readPurchaseSelection(account)?.sku ? (
           <CloudAgent
+            local={local}
             key={account}
             account={account}
             name={name}
@@ -116,10 +111,23 @@ function Setup({ account, name }: { account?: string; name?: string }) {
       </div>
       {mode === 'local' && (
         <div className='mt-7 space-y-6'>
-          <div className='flex items-center gap-5 rounded-xl border bg-card p-5'>
-            <PlanArt art='local' />
-            <div>
-              <h2 className='text-lg font-medium'>Connect a local gateway</h2>
+          <div className='flex items-start gap-4 rounded-xl border bg-card p-5'>
+            <div className='hidden sm:block'>
+              <PlanArt art='local' />
+            </div>
+            <div className='flex-1'>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <h2 className='font-medium'>Connect a local gateway</h2>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  onClick={() => setMode('cloud')}
+                >
+                  <Cloud />
+                  Cloud
+                </Button>
+              </div>
               <p className='mt-1 text-sm text-muted-foreground'>
                 Use your own Linux computer. Pairing does not give Arc Forge
                 access to it.
