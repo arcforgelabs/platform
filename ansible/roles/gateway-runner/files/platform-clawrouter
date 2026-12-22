@@ -362,8 +362,96 @@ def grant_rows(router: Router) -> list:
     return rows
 
 
-def ensure_grant(router: Router, account: str, provider: str, key_path: str, rows: list) -> str:
+# The installer and every box policy writer take this lock last. The inventory
+# is replaced atomically. Its separate lock file must never be replaced.
+# A later reviewed release may enable this only after all writers are drained,
+# the fixed lock and complete inventory are installed, and new payers are classified.
+# Never turn it off after a dedicated enrollment.
+DEDICATED_OPENAI = False
+GRANT_OWNER = 0
+GRANT_LIMIT = 4 * 1024 * 1024
+
+
+def _unique_fields(pairs):
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise Refused("duplicate OpenAI inventory field")
+    return row
+
+
+def _grant_file(directory, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    info = os.fstat(fd)
+    if not (stat.S_ISREG(info.st_mode) and info.st_uid == GRANT_OWNER
+            and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600):
+        os.close(fd)
+        raise Refused("unsafe OpenAI grant file")
+    return fd
+
+
+def _classification(directory):
+    with os.fdopen(_grant_file(directory, "openai-grants.json"), "rb") as source:
+        data = source.read(GRANT_LIMIT + 1)
+    if len(data) > GRANT_LIMIT:
+        raise Refused("oversized OpenAI inventory")
+    doc = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if not (isinstance(doc, dict) and set(doc) == {"schema", "accounts"}
+            and type(doc["schema"]) is int and doc["schema"] == 1 and isinstance(doc["accounts"], dict)):
+        raise Refused("invalid OpenAI inventory")
+    for account, row in doc["accounts"].items():
+        if not ACCOUNT_ID.fullmatch(account) or not isinstance(row, dict):
+            raise Refused("invalid OpenAI account")
+        if row == {"mode": "legacy"}:
+            continue
+        if not (set(row) == {"mode", "state", "version"} and row["mode"] == "dedicated"
+                and row["state"] in ("pending", "active", "blocked", "revoked")
+                and type(row["version"]) is int and 1 <= row["version"] <= 9007199254740991):
+            raise Refused("invalid dedicated OpenAI account")
+    return doc["accounts"]
+
+
+@contextlib.contextmanager
+def grant_inventory(*, disabling=False):
+    if not DEDICATED_OPENAI:
+        # Pre-cutover only. Refuse a mixed rollout or a downgrade over managed state.
+        for name in ("openai-grants.lock", "openai-grants.json"):
+            try:
+                os.lstat(os.path.join(STATE, name))
+            except FileNotFoundError:
+                continue
+            raise Refused("OpenAI inventory requires the dedicated release")
+        yield None
+        return
+    with contextlib.ExitStack() as stack:
+        try:
+            directory = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+            stack.callback(os.close, directory)
+            info = os.fstat(directory)
+            if info.st_uid != GRANT_OWNER or stat.S_IMODE(info.st_mode) & 0o077:
+                raise Refused("unsafe OpenAI grant directory")
+            fd = _grant_file(directory, "openai-grants.lock")
+            stack.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), os.lstat("openai-grants.lock", dir_fd=directory)):
+                raise Refused("OpenAI grant lock changed")
+            accounts = {} if disabling else _classification(directory)
+        except (OSError, ValueError, RecursionError):
+            raise Refused("OpenAI grant inventory unavailable or busy") from None
+        yield accounts
+
+
+def legacy_account(accounts, account):
+    if accounts is None and not DEDICATED_OPENAI:
+        return True
+    if not isinstance(account, str) or account not in accounts:
+        raise Refused("unclassified OpenAI account")
+    return accounts[account]["mode"] == "legacy"
+
+
+def ensure_grant(router: Router, account: str, provider: str, key_path: str, rows: list, accounts: dict) -> str:
     """The account's grant for one provider: kept when usable, else set."""
+    if provider == "openai" and not legacy_account(accounts, account):
+        raise Refused("dedicated OpenAI grant requires its installer")
     name, _, label, _ = UPSTREAMS[provider]
     key = f"oauth/tenants/{account}/{provider}"
     row = next((g for g in rows if isinstance(g, dict) and g.get("key") == key), None)
@@ -522,6 +610,12 @@ def migrate_baseten(router: Router, template: dict, approved: tuple) -> str:
 
 def reset_grants(router: Router, provider: str = "openai", key_path: str | None = None) -> str:
     """Set every account's grant for one provider again from its placed key (a rotation)."""
+    guard = grant_inventory() if provider == "openai" else contextlib.nullcontext(None)
+    with guard as inventory:
+        return _reset_grants(router, provider, key_path, inventory)
+
+
+def _reset_grants(router, provider, key_path, inventory):
     name, default_path, label, _ = UPSTREAMS[provider]
     value = key_text(provider, key_path or default_path)
     accounts = {p.get("tenantId") for p in router.policies() if p["policyId"].startswith(POLICY_PREFIX)}
@@ -532,6 +626,8 @@ def reset_grants(router: Router, provider: str = "openai", key_path: str | None 
                 and row.get("label") == label:
             accounts.add(parts[2])
     accounts = sorted(a for a in accounts if isinstance(a, str) and ACCOUNT_ID.fullmatch(a))
+    if provider == "openai":
+        accounts = [a for a in accounts if legacy_account(inventory, a)]
     done = 0
     for account in accounts:
         try:
@@ -553,10 +649,19 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
     budget = budget_micros(sku, catalogue)
     if budget is None:
         return "no router allowance for this product"
+    with grant_inventory() as accounts:
+        if not legacy_account(accounts, account):
+            raise Refused("dedicated box requires its installer")
+        return _ensure_box(router, box, account, budget, catalogue, key_env, new_secret, keys, accounts)
+
+
+def _ensure_box(router, box, account, budget, catalogue, key_env, new_secret, keys, accounts):
     template = box_template(catalogue)
     rows = {p["policyId"]: p for p in router.policies()}
     policy_id = POLICY_PREFIX + box
     old = rows.get(policy_id)
+    if old is not None and old.get("tenantId") is None and accounts is not None:
+        raise Refused("the existing box policy has no verified owner")
     if old is not None and old.get("tenantId") not in (None, account):
         raise Refused("the box policy belongs to another account")
     body = box_policy(template, box, account, budget, old)
@@ -565,7 +670,7 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
     keys = keys or {p: row[1] for p, row in UPSTREAMS.items()}
     ours = [p for p in body["providers"] if p in UPSTREAMS]
     rows = grant_rows(router) if ours else []
-    grant = "; ".join(ensure_grant(router, account, p, keys[p], rows) for p in ours) or "no provider grant"
+    grant = "; ".join(ensure_grant(router, account, p, keys[p], rows, accounts) for p in ours) or "no provider grant"
     router.put(f"/v1/admin/policies/{policy_id}", body)
     path = key_env.format(box=box)
     if os.path.isfile(path):
@@ -721,10 +826,16 @@ def probe(box: str, catalogue: dict, key_env: str = KEY_ENV, post=post_raw, base
 
 def refresh_boxes(router: Router, catalogue: dict, keys: dict | None = None) -> str:
     """Give every box policy the reviewed template again (providers, models, grants)."""
+    with grant_inventory() as accounts:
+        return _refresh_boxes(router, catalogue, keys, accounts)
+
+
+def _refresh_boxes(router, catalogue, keys, accounts):
     template = box_template(catalogue)
     keys = keys or {p: row[1] for p, row in UPSTREAMS.items()}
     boxes = sorted((p for p in router.policies() if p["policyId"].startswith(POLICY_PREFIX)),
                    key=lambda p: p["policyId"])
+    boxes = [p for p in boxes if legacy_account(accounts, p.get("tenantId"))]
     rows, granted = grant_rows(router), set()
     done = 0
     for old in boxes:
@@ -737,7 +848,7 @@ def refresh_boxes(router: Router, catalogue: dict, keys: dict | None = None) -> 
         body = box_policy(template, box, account, budget, old)
         try:
             for p in [p for p in body["providers"] if p in UPSTREAMS and (account, p) not in granted]:
-                ensure_grant(router, account, p, keys[p], rows)
+                ensure_grant(router, account, p, keys[p], rows, accounts)
                 granted.add((account, p))
             router.put(f"/v1/admin/policies/{policy_id}", body)
         except HTTPError as error:
@@ -752,6 +863,11 @@ def set_box_enabled(router: Router, box: str, enabled: bool) -> str:
     Off, the box's key spends nothing; every other field stays. A box with
     no policy (a product with no allowance) has nothing to switch.
     """
+    with grant_inventory(disabling=not enabled) as accounts:
+        return _set_box_enabled(router, box, enabled, accounts)
+
+
+def _set_box_enabled(router, box, enabled, accounts):
     if not BOX_ID.fullmatch(box):
         raise Refused("invalid box")
     policy_id = POLICY_PREFIX + box
@@ -759,6 +875,8 @@ def set_box_enabled(router: Router, box: str, enabled: bool) -> str:
     old = rows.get(policy_id)
     if old is None:
         return f"no router policy for {box}"
+    if enabled and not legacy_account(accounts, old.get("tenantId")):
+        raise Refused("dedicated box requires verified reactivation")
     if old.get("enabled") is enabled:
         return f"policy {policy_id} already {'on' if enabled else 'off'}"
     body = {**{k: v for k, v in old.items() if k != "policyId"}, "enabled": enabled}

@@ -71,7 +71,117 @@ def place_keys(d, openai, baseten=None, meta=None):
     return keys
 
 
-class EnsureBox(unittest.TestCase):
+class InventoryCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.enterContextCompat(mock.patch.object(c, "DEDICATED_OPENAI", True))
+        self.enterContextCompat(mock.patch.object(c, "STATE", tmp.name))
+        self.lock = Path(tmp.name) / "openai-grants.lock"
+        self.lock.touch(mode=0o600)
+        self.enterContextCompat(mock.patch.object(c, "GRANT_OWNER", os.getuid()))
+        self.inventory = Path(tmp.name) / "openai-grants.json"
+        self.accounts = {a: {"mode": "legacy"} for a in ("c235hc", "c7k2mq", "c9q4wd")}
+        self.save_inventory()
+
+    def enterContextCompat(self, patch):
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def save_inventory(self):
+        self.inventory.write_text(json.dumps({"schema": 1, "accounts": self.accounts}))
+        self.inventory.chmod(0o600)
+
+
+class GrantBoundary(InventoryCase):
+    def test_dedicated_policies_and_grant_only_accounts_never_receive_shared_writes(self):
+        for state in ("pending", "active", "blocked", "revoked"):
+            with self.subTest(state=state):
+                for account in ("c235hc", "c9q4wd"):
+                    self.accounts[account] = {"mode": "dedicated", "version": 2, "state": state}
+                self.save_inventory()
+                keys = place_keys(c.STATE, OPENAI)
+                policies = [{"policyId": "box_" + a, "tenantId": a, "enabled": False,
+                             "monthlyBudgetMicros": 123} for a in ("c235hc", "c7k2mq")]
+                grants = [{"key": "oauth/tenants/c9q4wd/openai", "label": c.GRANT_LABEL},
+                          {"key": "oauth/tenants/c235hc/openai", "provider": "openai", "usable": True}]
+                fake = FakeRouter(policies, grants=grants)
+                router = c.Router(CREDS, fake)
+                with self.assertRaises(c.Refused):
+                    c.ensure_box(router, "c235hc", "c235hc", "team-server", CATALOGUE, keys=keys)
+                with self.assertRaises(c.Refused):
+                    c.set_box_enabled(router, "c235hc", True)
+                c.reset_grants(router, "openai", keys["openai"])
+                c.refresh_boxes(router, CATALOGUE, keys)
+                writes = [p for m, p, _ in fake.calls if m != "GET"]
+                self.assertEqual(len(writes), 3)
+                self.assertTrue(all("c7k2mq" in p for p in writes))
+
+    def test_invalid_or_missing_inventory_blocks_writes_but_allows_shutdown(self):
+        fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc", "enabled": True}])
+        router = c.Router(CREDS, fake)
+        for raw in ('{}', '{"schema":true,"accounts":{}}', '{"schema":1,"accounts":{}}',
+                    '{"schema":1,"accounts":{"c235hc":{"mode":"legacy","mode":"legacy"}}}',
+                    '{"schema":1,"accounts":{"c235hc":{"mode":"dedicated","state":"active","version":true}}}'):
+            self.inventory.write_text(raw)
+            with self.assertRaises(c.Refused):
+                c.set_box_enabled(router, "c235hc", True)
+        self.save_inventory()
+        self.inventory.chmod(0o644)
+        with self.assertRaises(c.Refused):
+            c.refresh_boxes(router, CATALOGUE)
+        self.inventory.unlink()
+        with self.assertRaises(c.Refused):
+            c.set_box_enabled(router, "c235hc", True)
+        self.assertFalse([x for x in fake.calls if x[0] != "GET"])
+        c.set_box_enabled(router, "c235hc", False)
+        self.assertEqual(len([x for x in fake.calls if x[0] == "PUT"]), 1)
+
+    def test_mixed_release_and_missing_lock_are_refused(self):
+        with mock.patch.object(c, "DEDICATED_OPENAI", False):
+            with self.assertRaises(c.Refused), c.grant_inventory():
+                self.fail("mixed release")
+            self.inventory.unlink()
+            self.lock.unlink()
+            with c.grant_inventory() as inventory:
+                self.assertIsNone(inventory)
+        self.save_inventory()
+        with self.assertRaises(c.Refused), c.grant_inventory():
+            self.fail("lock recreated")
+        self.assertFalse(self.lock.exists())
+
+    def test_refuse_changed_lock_inode_or_unowned_policy(self):
+        original = c.fcntl.flock
+
+        def swap(fd, flags):
+            original(fd, flags)
+            self.lock.unlink()
+            self.lock.touch(mode=0o600)
+
+        with mock.patch.object(c.fcntl, "flock", swap):
+            with self.assertRaisesRegex(c.Refused, "lock changed"), c.grant_inventory():
+                self.fail("changed lock")
+        fake = FakeRouter([{"policyId": "box_c235hc"}])
+        with self.assertRaisesRegex(c.Refused, "no verified owner"):
+            c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", "team-server", CATALOGUE)
+        self.assertFalse([x for x in fake.calls if x[0] != "GET"])
+
+    def test_exclusive_lock_held_through_entire_write(self):
+        def call(*args):
+            with self.assertRaisesRegex(c.Refused, "busy"):
+                with c.grant_inventory():
+                    self.fail("concurrent installer admitted")
+            return fake(*args)
+        fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc", "enabled": False}])
+        router = c.Router(CREDS, call)
+        c.set_box_enabled(router, "c235hc", True)
+        with c.grant_inventory():
+            with self.assertRaisesRegex(c.Refused, "busy"):
+                c.refresh_boxes(router, CATALOGUE)
+        self.assertEqual(len(fake.calls), 2)
+
+
+class EnsureBox(InventoryCase):
     def run_ensure(self, fake, sku="team-server", keyfile=None, openai=OPENAI, catalogue=CATALOGUE, baseten=None, meta=None):
         with tempfile.TemporaryDirectory() as d:
             env = os.path.join(d, "{box}-router.env")
@@ -410,7 +520,7 @@ class BasetenMigration(unittest.TestCase):
                 self.run_job()
 
 
-class ResetGrants(unittest.TestCase):
+class ResetGrants(InventoryCase):
     def run_reset(self, fake, openai=OPENAI, provider="openai", baseten=None):
         with tempfile.TemporaryDirectory() as d:
             keys = place_keys(d, openai, baseten)
@@ -460,7 +570,7 @@ class ResetGrants(unittest.TestCase):
         self.assertNotIn("QQQQ", str(refused.exception))
 
 
-class RefreshBoxes(unittest.TestCase):
+class RefreshBoxes(InventoryCase):
     def test_every_box_policy_gets_the_template_and_keeps_the_rest(self):
         template = {"providers": ["openai", "baseten"], "models": ["baseten/deepseek-ai/DeepSeek-V4.1-Flash", "openai/gpt-6-luna"]}
         catalogue = {**CATALOGUE, "_router": {**CATALOGUE["_router"], "box_template": template}}
@@ -937,7 +1047,7 @@ class Install(unittest.TestCase):
             c.box_template(catalogue)
 
 
-class SetBoxEnabled(unittest.TestCase):
+class SetBoxEnabled(InventoryCase):
     POLICY = {"policyId": "box_c235hc", "enabled": True, "tenantId": "c235hc", "monthlyBudgetMicros": 5, "providers": ["openai"]}
 
     def test_off_keeps_every_other_field_and_on_again(self):
