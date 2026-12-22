@@ -1235,7 +1235,7 @@ the receipt free of secrets. This command never activates provisioning.
 
 ## OpenAI reporting storage
 
-This planned slot has no reader or automatic activation. Keep the provisioning
+The reporting key has no automatic activation. Keep the provisioning
 key separate. For reporting, verify the intended organisation and a distinct
 key ID with only `api.usage.read` in OpenAI. The key format cannot prove scope.
 Stop if any other permission is present or the scope cannot be confirmed.
@@ -1247,7 +1247,30 @@ Wait for the Staff approval and hidden usage read-only prompt before entry.
 Only the owner enters the key. Stop on recording, echo or a missing root 0600
 confirmation. No ordinary stdin, replacement or tenant distribution is allowed.
 Verify provider permissions and expiry again before any use. On failure,
-keep reporting disabled and arrange owner revocation of the new key at OpenAI.
+keep reporting disabled and reconcile placement before any owner revocation.
+
+### Read OpenAI reporting totals
+
+After installing the reviewed full role and verifying the register and tool
+shelf, use the direct Samuel operator lane `order-setup.openai-report` in
+the attended sitting. Run
+`sudo -n /usr/local/sbin/platform-order-setup openai-report SHA` with the
+full installed commit. The reader checks direct sudo and the installed floor.
+There is no separate Staff approval per read. Do not use the provisioner.
+
+The job reads the [Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+and [Completions usage](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions)
+reports for the last seven complete UTC days. It prints a single summary
+with Unix seconds, observed USD, completion request count, day and group
+counts, and counts of groups with both project and key IDs. Null means no
+rows. Costs include other products, so never divide by completion count.
+No key IDs, raw reports, payment actions or customer deductions are emitted.
+
+Accept only exit zero with both reports and seven distinct days each.
+On a failed or partial read stop and check the status, scope and coverage.
+Never substitute zero or retry with a broader key. To roll back, stop using
+the command and restore the previous reader code through a reviewed change.
+Keep the existing protected credentials and expiry records intact.
 
 ## Internal activation inputs
 
