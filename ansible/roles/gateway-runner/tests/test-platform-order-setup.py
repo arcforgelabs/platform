@@ -30,6 +30,90 @@ loader.exec_module(m)
 SHA = "b" * 40
 
 
+class OpenAIReport(unittest.TestCase):
+    def test_verified_main_floor_only(self):
+        roles = unittest.mock.Mock()
+        roles.resolve.return_value = SHA
+        args = roles, None, "repo", "fixture", SHA
+        roles.installed_status.return_value = dict(activation="verified", installed_floor=SHA)
+        self.assertEqual(m.reporting_source(*args), SHA)
+        roles.resolve.assert_called_once_with(None, "repo", "fixture", SHA, trains=False)
+        for activation, floor in (("missing", SHA), ("verified", "a"*40)):
+            roles.installed_status.return_value = dict(activation=activation, installed_floor=floor)
+            with self.assertRaises(m.Refused):
+                m.reporting_source(*args)
+
+    def page(self, kind):
+        item = dict(project_id="private-project", api_key_id="private-key")
+        if kind == "costs":
+            item.update(object="organization.costs.result", amount={"currency": "usd", "value": 1})
+        else:
+            item.update(object="organization.usage.completions.result", num_model_requests=2)
+        return dict(object="page", has_more=False, next_page=None,
+                    data=[dict(object="bucket", start_time=t, end_time=t+86400,
+                               results=[item] if not t else []) for t in range(0, 7*86400, 86400)])
+
+    def test_operator_reads_only_and_redacts(self):
+        with patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(m.Refused):
+            m.main(["openai-report", SHA])
+        with tempfile.TemporaryDirectory() as d, patch.object(m, "SECRETS", Path(d)), \
+                patch.dict(os.environ, SUDO_USER="samuel"), patch.object(m.os, "geteuid", return_value=0), \
+                patch.object(m.time, "time", return_value=7*86400+456), \
+                patch.object(m.http.client, "HTTPSConnection") as connect, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            folder = Path(d) / "billing"
+            folder.mkdir(mode=0o700)
+            key = folder / "openai-reporting"
+            key.write_text("sk-admin-" + "x"*40 + "\n")
+            key.chmod(0o600)
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.headers.get_content_type.return_value = "application/json"
+            response.read.side_effect = [json.dumps(self.page(k)).encode().replace(
+                b'"value": 1', b'"value": 0.000000001') for k in ("costs", "usage")]
+            # Use fixture ownership on a non-root test machine.
+            with patch.object(m, "REPORT_OWNER", os.getuid()):
+                m.run("openai-report", None, None)
+            self.assertEqual(connect.call_count, 2)
+            for call in connect.call_args_list:
+                self.assertEqual(call.args, ("api.openai.com",))
+            calls = connect.return_value.request.call_args_list
+            query = "?start_time=0&end_time=604800&bucket_width=1d&limit=7&group_by=project_id&group_by=api_key_id"
+            self.assertEqual([c.args for c in calls], [
+                ("GET", "/v1/organization/costs" + query),
+                ("GET", "/v1/organization/usage/completions" + query)])
+            self.assertNotIn("private", out.getvalue())
+            self.assertNotIn("sk-admin-", out.getvalue())
+            self.assertIn("0.000000001", out.getvalue())
+            self.assertIn('"requests": 2', out.getvalue())
+            key.chmod(0o644)
+            with patch.object(m, "REPORT_OWNER", os.getuid()), self.assertRaises(m.Refused):
+                m.openai_report()
+            self.assertEqual(connect.call_count, 2)
+
+    def test_missing_invalid_and_empty(self):
+        page = self.page("costs")
+        for bad in (dict(page, has_more=True), dict(page, next_page="more"),
+                    dict(page, data=page["data"][1:]), dict(page, data=page["data"][:1]*7)):
+            with self.assertRaises(m.Refused):
+                m.openai_totals(bad, "costs", 0)
+        rows = page["data"][0]["results"]
+        rows[0]["amount"]["currency"] = "aud"
+        with self.assertRaises(m.Refused):
+            m.openai_totals(page, "costs", 0)
+        rows.clear()
+        self.assertIsNone(m.openai_totals(page, "costs", 0)["usd"])
+
+    def test_redirect_and_error_bodies_never_followed(self):
+        with patch.object(m.http.client, "HTTPSConnection") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 302
+            with self.assertRaises(m.Refused):
+                m.openai_page("dummy", "usage", 0, 604800)
+            response.read.assert_not_called()
+            connect.return_value.request.assert_called_once()
+
+
 class CloudflareUsage(unittest.TestCase):
     def test_only_fixed_reads_and_redacted_totals(self):
         seat = {"id": "private", "access_seat": True, "gateway_seat": True}
