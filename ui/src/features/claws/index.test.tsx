@@ -648,11 +648,7 @@ describe('Agents page', () => {
         accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
       },
     })
-    await expect
-      .element(
-        s.getByText('Create one, or ask your Arc Forge contact to add you.')
-      )
-      .toBeVisible()
+    await expect.element(s.getByText('Create your first agent.')).toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Create agent' }))
       .toHaveAttribute('href', '/create-agent')
