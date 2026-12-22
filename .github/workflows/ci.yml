@@ -921,20 +921,20 @@ jobs:
     - name: Role inputs v1 ${{ github.ref }} ${{ fromJSON(needs.preflight.outputs.role_keys)[matrix.part] }} ${{ matrix.part }}
       run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
     - name: Test PR failure classification against main
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: node --test scripts/ci-known-main-red.test.mjs
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       with:
         node-version: 24
         package-manager-cache: false
     - name: Install frozen PR tool dependencies without lifecycle scripts
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: |
         corepack enable
         corepack pnpm install --frozen-lockfile --ignore-scripts
     - name: Native PR workflow and Platform service contracts
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: |
         python3 -I scripts/github-alignment/test-pr-workflow.py
         node --test --test-concurrency=1 test/scripts/pr-review-artifacts.node.mjs test/scripts/pr-cache-deferral.node.mjs scripts/github-alignment/test-pr-transport.mjs scripts/github-alignment/test-pr-provision.mjs scripts/github-alignment/test-pr-hosted-gates.mjs scripts/github-alignment/test-pr-watcher.mjs
@@ -950,7 +950,8 @@ jobs:
         # package; otherwise fetch only the Packages indexes (no translations,
         # icons or command-not-found data), bounded, at most twice.
         pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
-        if [ "$MATRIX_PART" = base ]; then pkgs+=(openssh-server openssh-client python3-apt); fi
+        if [ "$MATRIX_PART" = gateway ]; then pkgs+=(openssh-server); fi
+        if [ "$MATRIX_PART" != tool-shelf ] && [[ "$MATRIX_PART" != openbao-* ]]; then pkgs+=(openssh-client python3-apt); fi
         if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
            [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
           apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
@@ -973,7 +974,7 @@ jobs:
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: platform-role-self takes one commit on main and runs a fixed command
-      if: matrix.part == 'base'
+      if: matrix.part == 'gateway'
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
         python3 -I ansible/roles/gateway-runner/tests/test-tool-preview.py
@@ -1005,19 +1006,19 @@ jobs:
       if: matrix.part == 'tool-shelf'
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
-      if: matrix.part == 'base'
+      if: matrix.part == 'guards'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
     - name: platform-tofu apply and destroy-target fetch a named commit of main first (#1306 step 1b)
-      if: matrix.part == 'base'
+      if: matrix.part == 'guards'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-tofu-source.py
     - name: Gateway state receipt transaction
-      if: matrix.part == 'base'
+      if: matrix.part == 'guards'
       run: python3 -BI ansible/roles/gateway-runner/tests/test-gateway-state-receipt.py
     - name: ClawHub allowlist apply rejects changes outside the workflow pin
-      if: matrix.part == 'base'
+      if: matrix.part == 'guards'
       run: python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py
     - name: Leak-guard saved-plan and HTTP preflight boundaries
-      if: matrix.part == 'base'
+      if: matrix.part == 'guards'
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-cut.py
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-environment-route.py
@@ -1027,10 +1028,14 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-preflight.py
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-http.py
     - name: Org Actions pin writes only the ClawHub entry (#1644)
-      if: matrix.part == 'base'
+      if: matrix.part == 'guards'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-org-actions-pin.py
+    - name: Offline C0test reset boundaries
+      if: matrix.part == 'reset'
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-c0test-reset.py
     - name: Install pinned OpenTofu for the reset proof
-      if: matrix.part == 'base'
+      if: matrix.part == 'plans'
       run: |
         readarray -t tofu_pin < <(python3 -c 'import yaml; p=yaml.safe_load(open("versions.yaml"))["tools"]["tofu"]; print(p["url"]); print(p["sha256"])')
         curl -fsSL --proto '=https' --connect-timeout 20 --max-time 120 -o "$RUNNER_TEMP/reset-tofu.tar.gz" "${tofu_pin[0]}"
@@ -1039,14 +1044,13 @@ jobs:
         tar -xzf "$RUNNER_TEMP/reset-tofu.tar.gz" -C "$RUNNER_TEMP/reset-tofu" tofu
         echo "PLATFORM_TEST_TOFU=$RUNNER_TEMP/reset-tofu/tofu" >> "$GITHUB_ENV"
     - name: Bounded reviewed-main plan route (offline)
-      if: matrix.part == 'base'
+      if: matrix.part == 'plans'
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-retire-state.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reef-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-console-listing.py
-        python3 -I ansible/roles/gateway-runner/tests/test-c0test-reset.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-check-proof.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-warp-profile.py
@@ -1072,24 +1076,24 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-reef-diagnostics.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: |
         python3 -I scripts/secrets/test-expiry-watch
         python3 -I ansible/roles/gateway-runner/tests/test-platform-secret-register.py
     - name: platform-openbao takes one known step and one commit on main
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
     - name: OpenBao public recovery preparation rejects unsafe scope and signatures
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: python3 -I scripts/openbao/test-recovery-request2059.py
     - name: OpenBao transit check rejects missing renewal evidence and redacts token fields
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: python3 -I scripts/openbao/test-transit-check.py
     - name: OpenBao audit upload uses its own R2 credentials
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: python3 -I ansible/roles/openbao/tests/test-r2-audit.py
     - name: Pinned Jinja and PyYAML environment (OpenBao Agent and customer gateway tests)
-      if: matrix.part == 'base' || matrix.part == 'openbao-server'
+      if: matrix.part == 'deployment' || matrix.part == 'openbao-server'
       run: |
         # Fixed Git metadata proof uses Ubuntu’s stock apt_pkg extension.
         /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/agent-venv"
@@ -1137,16 +1141,16 @@ jobs:
         # #1216: peers.json outage repair of a leaderless cluster, then the stray root token revoke.
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-raft-recover.py
     - name: platform-wazuh takes only its fixed steps
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-wazuh.py
     - name: staff-keycloak-fetch-client trusts a rebuilt host once
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: bash scripts/staff-keycloak/test-fetch-admin-client
     - name: platform-workstation runs one joined device's own jobs from a commit on main
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-workstation.py
     - name: platform-customer-gateway runs one customer's playbook from a commit on main
-      if: matrix.part == 'base'
+      if: matrix.part == 'deployment'
       run: |
         # Reuse the pinned Jinja/PyYAML environment for operator admission rendering.
         "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
@@ -1154,34 +1158,34 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-internal-backup-custody.py
         python3 -I scripts/cloudflare/test-team-tunnel-proof.py
     - name: platform-testbox runs one test-box sweep from a commit on main
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-testbox.py
     - name: The test-box sweep refuses a bad plan, a paid run with no record, and a key in argv
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: |
         python3 -I scripts/testbox/testbox check
         python3 -I scripts/testbox/test-testbox
     - name: The staging island checks its settings, caps Boat spend and deletes every sandbox it starts
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: |
         python3 -I scripts/island/island check
         python3 -I scripts/island/test-island
         python3 -I ansible/roles/gateway-runner/tests/test-platform-island.py
     - name: platform-staff-keycloak runs the staff Keycloak playbook from a commit on main
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-staff-keycloak.py
     - name: platform-keycloak takes one known step and one commit on main
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-keycloak.py
     - name: The Keycloak deploy steps read keys from OpenBao and never print or pass them in argv
-      if: matrix.part == 'base'
+      if: matrix.part == 'contracts'
       run: bash scripts/keycloak/test-gateway-deploy.sh
     - name: Deploy keys are made once, and only their public half reaches the stacks
-      if: matrix.part == 'base'
+      if: matrix.part == 'deployment'
       run: |
         PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
     - name: Connector package lifecycle in a throwaway Ubuntu container
-      if: matrix.part == 'base'
+      if: matrix.part == 'deployment'
       run: |
         docker run --rm --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE \
           --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID \
@@ -1190,35 +1194,64 @@ jobs:
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           bash /repo/ansible/roles/gateway-runner/tests/cloudflared-package-test.sh
     - name: Gateway package pin and nonactivation configuration contract
-      if: matrix.part == 'base'
+      if: matrix.part == 'deployment'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
     - name: OpenBao audit uploads use a separate R2 key and endpoint
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
     - name: OpenBao three-voter check (offline)
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: python3 -I scripts/openbao/test-raft-check.py
     - name: OpenBao isolated restore admission and readback (offline)
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: python3 -I scripts/openbao/test-restore-drill.py
     - name: Vault clients pick a healthy voter (Agent picker and bao_any_addr, offline)
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I scripts/openbao/test-agent-pick.py'
     - name: OpenBao Raft TLS and leader-only snapshot jobs (offline)
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-raft.py'
+    - name: Read promtool digest from Ubuntu's signed package index
+      if: matrix.part == 'snapshots'
+      id: promtool
+      run: |
+        version="$(apt-cache policy promtool | awk '/Candidate:/ {print $2}')"
+        digest="$(apt-cache show "promtool=$version" | awk '/^SHA256:/ {print $2; exit}')"
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: matrix.part == 'snapshots'
+      id: promtool-cache
+      with:
+        path: ${{ runner.temp }}/promtool.deb
+        key: ci-promtool-v1-${{ steps.promtool.outputs.digest }}
     - name: OpenBao snapshot freshness after leader failover (native PromQL)
-      if: matrix.part == 'base'
+      if: matrix.part == 'snapshots'
+      env:
+        PROMTOOL_DIGEST: ${{ steps.promtool.outputs.digest }}
+        PROMTOOL_VERSION: ${{ steps.promtool.outputs.version }}
       run: |
         # Extract only the test tool: no package install or daemon start.
         promtool_dir="$(mktemp -d "$RUNNER_TEMP/promtool.XXXXXX")"
-        (cd "$promtool_dir" && apt-get download promtool && dpkg-deb -x ./*.deb .)
+        deb="$RUNNER_TEMP/promtool.deb"
+        verify() { echo "$PROMTOOL_DIGEST  $deb" | sha256sum -c --quiet; }
+        if ! test -f "$deb" || ! verify; then
+          (cd "$promtool_dir" && apt-get download "promtool=$PROMTOOL_VERSION" && mv ./*.deb "$deb")
+          verify
+        fi
+        dpkg-deb -x "$deb" "$promtool_dir"
         PATH="$promtool_dir/usr/bin:$PATH" python3 -I scripts/openbao/test-snapshot-alert.py
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: matrix.part == 'snapshots' && steps.promtool-cache.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+      with:
+        path: ${{ runner.temp }}/promtool.deb
+        key: ${{ steps.promtool-cache.outputs.cache-primary-key }}
     - name: Failed container setup stops before attack verdicts
-      if: matrix.part == 'base'
+      if: matrix.part == 'guards'
       run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
     - name: Attacks on platform-tofu and the operator sudo rule
-      if: matrix.part == 'base'
+      if: matrix.part == 'guards'
       run: |
         # /run is noexec, like the host's: a provider must never start from it.
         docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \

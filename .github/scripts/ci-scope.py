@@ -459,10 +459,13 @@ def role_passes(parts, keys, runner, get):
     return passed, "missing-or-mismatched-job"
 
 
+BASE_PARTS = ("gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts")
+
+
 def role_keys(scopes, files):
     # Always include the full workflow and selector. The source list is the
     # existing independently selected scope for each component, not the PR diff.
-    lanes = {"base": "checks-roles", "tool-shelf": "roles-tool-shelf",
+    lanes = {**dict.fromkeys(BASE_PARTS, "checks-roles"), "tool-shelf": "roles-tool-shelf",
              "openbao-server": "roles-openbao", "openbao-agent": "roles-openbao"}
     # The two OpenBao jobs share setup and fixtures with base. Their
     # scheduling filter alone is not an exhaustive dependency list.
@@ -471,7 +474,7 @@ def role_keys(scopes, files):
 
 
 def role_matrix(selected, reuse, keys):
-    parts = ["base"]
+    parts = list(BASE_PARTS)
     if "roles-tool-shelf" in selected:
         parts.append("tool-shelf")
     if "roles-openbao" in selected:
