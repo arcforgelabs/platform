@@ -162,7 +162,7 @@ describe('Agents page', () => {
       name: 'Scheduled backups off. Last backup just now',
     })
     await expect.element(backup).toBeVisible()
-    await s.getByRole('searchbox').click()
+    await s.getByRole('button', { name: 'Search agents' }).click()
     for (let i = 0; i < 24 && document.activeElement !== backup.element(); i++)
       await userEvent.tab()
     await expect.element(backup).toHaveFocus()
@@ -247,7 +247,8 @@ describe('Agents page', () => {
     await expect
       .element(page.getByRole('link', { name: 'Open in browser' }))
       .not.toBeInTheDocument()
-    await page.getByRole('button', { name: 'Offline 1' }).click()
+    await page.getByRole('button', { name: /Filter by status/ }).click()
+    await page.getByRole('menuitemradio', { name: 'Offline 1' }).click()
     await expect
       .element(page.getByRole('button', { name: 'Remote unavailable' }))
       .toBeVisible()
@@ -270,7 +271,7 @@ describe('Agents page', () => {
           .getByRole('link', { name: `Open ${other.label}` })
           .getByText('Open', { exact: true })
 
-        await s.getByRole('searchbox').hover()
+        await s.getByRole('button', { name: 'Search agents' }).hover()
         await expect.element(label).toHaveStyle({ opacity: '0' })
         await s
           .getByRole('button', { name: `Copy URL for ${agent.label}` })
@@ -346,7 +347,7 @@ describe('Agents page', () => {
     const s = await renderRoute('/agents', { claws })
     const open = s.getByRole('link', { name: 'Open Acme assistant' })
     const label = open.getByText('Open', { exact: true })
-    await s.getByRole('searchbox').click()
+    await s.getByRole('button', { name: 'Search agents' }).click()
     await expect.element(label).toHaveStyle({ opacity: '0' })
     for (let i = 0; i < 20 && document.activeElement !== open.element(); i++)
       await userEvent.tab()
@@ -606,10 +607,11 @@ describe('Agents page', () => {
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
     const s = await renderRoute('/agents', { claws: quiet })
+    await s.getByRole('button', { name: /Filter by status/ }).click()
     await expect
-      .element(s.getByRole('button', { name: /^Offline\s*0$/ }))
+      .element(s.getByRole('menuitemradio', { name: /^Offline\s*0$/ }))
       .toBeVisible()
-    await s.getByRole('button', { name: /^Unknown\s*1$/ }).click()
+    await s.getByRole('menuitemradio', { name: /^Unknown\s*1$/ }).click()
     await expect.element(s.getByText('Acme ops')).toBeVisible()
   })
 
@@ -619,6 +621,7 @@ describe('Agents page', () => {
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
     const s = await renderRoute('/agents', { claws: two })
+    await s.getByRole('button', { name: 'Search agents' }).click()
     await s.getByRole('searchbox').fill('ops')
     await expect.element(s.getByText('Acme ops')).toBeVisible()
     await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
@@ -634,6 +637,11 @@ describe('Agents page', () => {
     await expect
       .element(s.getByText('Nothing matches “nothing here”'))
       .toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect
+      .element(s.getByRole('button', { name: 'Search agents' }))
+      .toHaveFocus()
+    await expect.element(s.getByText('Acme assistant')).toBeVisible()
   })
 
   it('suggests two-step sign-in once, and Skip hides it', async () => {

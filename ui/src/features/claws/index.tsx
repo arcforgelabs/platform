@@ -22,6 +22,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -76,6 +78,13 @@ export function Claws() {
   const [pairOpen, setPairOpen] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
 
+  const list = useAgentList(
+    query.data ?? [],
+    selfHosted.gateways,
+    search,
+    filter
+  )
+
   function pick(v: string) {
     if (v !== 'cards' && v !== 'list') return
     setView(v)
@@ -100,7 +109,14 @@ export function Claws() {
         search={search}
         onSearch={setSearch}
         label='Search agents by name or address'
-        mobilePlaceholder='Search agents'
+        placeholder='Search agents'
+        status={
+          <StatusFilter
+            counts={list.counts}
+            filter={filter}
+            onFilter={setFilter}
+          />
+        }
         action={
           <div className='flex'>
             <Button asChild className='rounded-e-none'>
@@ -175,18 +191,14 @@ export function Claws() {
         </p>
       )}
       <QueryView query={query} what='The agent list'>
-        {(claws) => (
-          <>
-            <Agents
-              claws={claws}
-              selfHosted={selfHosted.gateways}
-              pending={selfHosted.pending}
-              search={search}
-              view={view}
-              filter={filter}
-              onFilter={setFilter}
-            />
-          </>
+        {() => (
+          <Agents
+            list={list}
+            pending={selfHosted.pending}
+            search={search}
+            view={view}
+            filter={filter}
+          />
         )}
       </QueryView>
     </Page>
@@ -221,23 +233,12 @@ function ViewTab({
   )
 }
 
-function Agents({
-  claws,
-  selfHosted,
-  pending,
-  search,
-  view,
-  filter,
-  onFilter,
-}: {
-  claws: Claw[]
-  selfHosted: SelfHostedGateway[]
-  pending: boolean
-  search: string
-  view: View
+function useAgentList(
+  claws: Claw[],
+  selfHosted: SelfHostedGateway[],
+  search: string,
   filter: Filter
-  onFilter: (f: Filter) => void
-}) {
+) {
   const [now, setNow] = useState(Date.now)
   const nextExpiry = selfHosted.reduce(
     (earliest, { remote }) =>
@@ -282,12 +283,6 @@ function Agents({
       }
     }),
   ]
-  if (!agents.length)
-    return pending ? (
-      <p role='status'>Loading Local agents…</p>
-    ) : (
-      <EmptyAgents />
-    )
   const found = agents.filter((agent) =>
     agent.kind === 'native'
       ? matches(
@@ -310,6 +305,36 @@ function Agents({
     return !status ? 'unknown' : status === 'online' ? 'online' : 'offline'
   }
   const shown = found.filter((c) => filter === 'all' || stateOf(c) === filter)
+  const counts: Record<Filter, number> = {
+    all: found.length,
+    online: 0,
+    offline: 0,
+    unknown: 0,
+  }
+  for (const agent of found) counts[stateOf(agent)]++
+  return { empty: agents.length === 0, counts, shown }
+}
+
+function Agents({
+  list,
+  pending,
+  search,
+  view,
+  filter,
+}: {
+  list: ReturnType<typeof useAgentList>
+  pending: boolean
+  search: string
+  view: View
+  filter: Filter
+}) {
+  const { empty, counts, shown } = list
+  if (empty)
+    return pending ? (
+      <p role='status'>Loading Local agents…</p>
+    ) : (
+      <EmptyAgents />
+    )
   const row = view === 'list'
   const renderAgent = (agent: Agent) =>
     agent.kind === 'native' ? (
@@ -319,19 +344,7 @@ function Agents({
     )
   return (
     <>
-      <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
-        <StatusChips
-          filter={filter}
-          onFilter={onFilter}
-          counts={{
-            all: found.length,
-            online: found.filter((c) => stateOf(c) === 'online').length,
-            offline: found.filter((c) => stateOf(c) === 'offline').length,
-            unknown: found.filter((c) => stateOf(c) === 'unknown').length,
-          }}
-        />
-      </div>
-      {found.length === 0 ? (
+      {counts.all === 0 ? (
         <NoMatch search={search} />
       ) : shown.length === 0 ? (
         <EmptyState
@@ -362,9 +375,13 @@ function Agents({
   )
 }
 
-// As Blacksmith's Run History chips: a count per state, one picked at a
-// time. Pick the picked chip again to show all.
-function StatusChips({
+const statuses: { key: Filter; label: string; dot?: string }[] = [
+  { key: 'all', label: 'All agents' },
+  { key: 'online', label: 'Online', dot: 'bg-ok' },
+  { key: 'offline', label: 'Offline', dot: 'bg-warn' },
+  { key: 'unknown', label: 'Unknown', dot: 'bg-muted-foreground' },
+]
+function StatusFilter({
   filter,
   onFilter,
   counts,
@@ -373,49 +390,50 @@ function StatusChips({
   onFilter: (f: Filter) => void
   counts: Record<Filter, number>
 }) {
-  const chips: { key: Filter; label: string; dot?: string }[] = [
-    { key: 'all', label: 'All' },
-    { key: 'online', label: 'Online', dot: 'bg-ok' },
-    { key: 'offline', label: 'Offline', dot: 'bg-warn' },
-    // Shown only while some agent has no status yet.
-    ...(counts.unknown > 0 || filter === 'unknown'
-      ? [
-          {
-            key: 'unknown' as const,
-            label: 'Unknown',
-            dot: 'bg-muted-foreground/60',
-          },
-        ]
-      : []),
-  ]
+  const active = statuses.find((s) => s.key === filter)!
   return (
-    <div className='flex flex-wrap gap-2' role='group' aria-label='Status'>
-      {chips.map((c) => {
-        const on = filter === c.key
-        return (
-          <button
-            key={c.key}
-            type='button'
-            aria-pressed={on}
-            onClick={() => onFilter(on ? 'all' : c.key)}
-            className={cn(
-              'flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors',
-              on
-                ? 'border-foreground/40 bg-muted text-strong'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {c.dot && (
-              <span
-                aria-hidden
-                className={cn('size-1.5 rounded-full', c.dot)}
-              />
-            )}
-            {c.label}
-            <span className='font-mono tabular-nums'>{counts[c.key]}</span>
-          </button>
-        )
-      })}
-    </div>
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant='ghost'
+          className='shrink-0 gap-2 px-2 text-sm font-medium data-[state=open]:bg-accent'
+          aria-label={`Filter by status, ${active.label} ${counts[filter]}`}
+        >
+          {active.dot && (
+            <span
+              aria-hidden
+              className={cn('size-2 rounded-full', active.dot)}
+            />
+          )}
+          {active.label}
+          <span className='text-muted-foreground tabular-nums'>
+            {counts[filter]}
+          </span>
+          <ChevronDown className='size-3.5 text-muted-foreground' />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align='start' className='w-48'>
+        <DropdownMenuRadioGroup
+          value={filter}
+          onValueChange={(value) => onFilter(value as Filter)}
+          aria-label='Agent status'
+        >
+          {statuses.map(({ key, label, dot }) => (
+            <DropdownMenuRadioItem key={key} value={key} className='gap-2 py-2'>
+              {label}
+              <span className='ms-auto flex items-center gap-2 text-muted-foreground tabular-nums'>
+                {dot && (
+                  <span
+                    aria-hidden
+                    className={cn('size-1.5 rounded-full', dot)}
+                  />
+                )}
+                {counts[key]}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
