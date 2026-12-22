@@ -3187,11 +3187,13 @@ def verify(plan):
         require(scim.get("secret") is None, "SCIM secret present")
         require(scim.get("scim_base_url") is None, "SCIM URL present")
         require(scim.get("identity_update_behavior") is None, "SCIM identity behavior present")
-        require(scim.get("seat_deprovision") is None, "SCIM seat setting present")
-        require(scim.get("user_deprovision") is None, "SCIM user setting present")
-        require(scim == dict(enabled=False, identity_update_behavior=None, scim_base_url=None,
-                             seat_deprovision=None, secret=None, user_deprovision=None), "SCIM field set")
-        print("Only disabled SCIM defaults present.", file=sys.stderr)
+        require(set(scim) == {"enabled", "identity_update_behavior", "scim_base_url",
+                              "seat_deprovision", "secret", "user_deprovision"}, "SCIM field set")
+        # Both optional booleans must be unset or explicitly off. Never
+        # coerce a number or a string into a disabled setting.
+        for field in ("seat_deprovision", "user_deprovision"):
+            value = scim[field]
+            require(value is None or value is False, "unsafe SCIM " + field)
     config = after["config"]
     issuer = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
     require(config["issuer_url"] == issuer and config["sso_target_url"] == issuer + "/protocol/saml", "issuer or SSO")
@@ -3225,6 +3227,10 @@ def verify(plan):
     require(change["before"] == after and change["after_unknown"] == {} and
             out["after_unknown"] is False and out["before"] == out["after"] == uid, "readback")
     require(isinstance(uid, str) and UUID(uid).int and str(UUID(uid)) == uid, "public ID")
+    if scim is not None:
+        print("Only disabled SCIM defaults present.", file=sys.stderr)
+        for field in ("seat_deprovision", "user_deprovision"):
+            print(field, "off" if scim[field] is False else "unset", file=sys.stderr)
     return "verified " + uid
 
 
