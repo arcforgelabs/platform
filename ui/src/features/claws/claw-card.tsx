@@ -222,6 +222,8 @@ export function ClawCard({
   const menuButton = useRef<HTMLButtonElement>(null)
   const picture: AgentPicture =
     claw.appearance?.style === 'pixel' ? 'pixel' : 'lobsterdex'
+  const openLink = useRef<HTMLAnchorElement>(null)
+  const [nearOpen, setNearOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
   const actions = (
@@ -241,13 +243,30 @@ export function ClawCard({
         pointer.current.inside = true
         setHover(true)
       }}
+      onPointerCancel={() => setNearOpen(false)}
       onPointerLeave={() => {
+        setNearOpen(false)
         pointer.current.inside = false
         setHover(false)
       }}
       // On the Card, so the mascot follows the pointer anywhere on the card
       // (Samuel, 24 Nov 2026).
       onPointerMove={(e) => {
+        const link = openLink.current
+        if (link && e.pointerType === 'mouse') {
+          // Anchor to the icon, not the expanding edge, to avoid flicker.
+          // Portalled menus can bubble pointer events from outside this card.
+          const mark = link.querySelector('svg')?.getBoundingClientRect()
+          if (mark) {
+            const dx = e.clientX - (mark.left + mark.width / 2)
+            const dy = e.clientY - (mark.top + mark.height / 2)
+            setNearOpen(
+              e.currentTarget.contains(e.target as Node) &&
+                (link.contains(e.target as Node) ||
+                  dx * dx + dy * dy <= 64 * 64)
+            )
+          }
+        }
         const pic = e.currentTarget.querySelector('canvas[data-mascot]')
         if (!pic) return
         const r = pic.getBoundingClientRect()
@@ -270,6 +289,27 @@ export function ClawCard({
         hover={hover}
         pointer={pointer}
       >
+        {/* Only the explicit link opens the agent. */}
+        {(!claw.archive || claw.archive === 'available') && (
+          <a
+            ref={openLink}
+            data-near={nearOpen}
+            href={claw.url}
+            onClick={() => rememberAgent(claw)}
+            target='_blank'
+            rel='noopener noreferrer'
+            aria-label={`Open ${claw.label}`}
+            className='group/open absolute start-4 bottom-4 z-[2] flex h-8 shrink-0 items-center rounded-full border bg-card px-[7px] text-muted-foreground transition-colors duration-200 outline-none hover:border-primary/60 hover:bg-[color-mix(in_srgb,var(--primary)_15%,var(--card))] hover:text-primary focus-visible:border-primary/60 focus-visible:bg-[color-mix(in_srgb,var(--primary)_15%,var(--card))] focus-visible:text-primary motion-reduce:transition-none'
+          >
+            <OpenClawMark outline className='size-4 shrink-0' />
+            <span
+              aria-hidden
+              className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 group-data-[near=true]/open:ms-1.5 group-data-[near=true]/open:me-1 group-data-[near=true]/open:max-w-16 group-data-[near=true]/open:opacity-100 motion-reduce:transition-none [@media(any-pointer:coarse)]:ms-1.5 [@media(any-pointer:coarse)]:me-1 [@media(any-pointer:coarse)]:max-w-16 [@media(any-pointer:coarse)]:opacity-100'
+            >
+              Open
+            </span>
+          </a>
+        )}
         {/* The more menu at the top right. */}
         {!row && (
           <div className='pointer-events-none absolute inset-0 [&>span]:pointer-events-auto'>
@@ -287,27 +327,6 @@ export function ClawCard({
       >
         <div className={cn('min-w-0', row && 'flex-1')}>
           <div className='flex min-w-0 items-center gap-3'>
-            {/* Only this button opens the agent; the card does not
-                (Samuel, 25 Nov 2026). At rest the grey OpenClaw mark; on
-                card hover, keyboard focus, or touch it says Open. */}
-            {(!claw.archive || claw.archive === 'available') && (
-              <a
-                href={claw.url}
-                onClick={() => rememberAgent(claw)}
-                target='_blank'
-                rel='noopener noreferrer'
-                aria-label={`Open ${claw.label}`}
-                className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
-              >
-                <OpenClawMark outline className='size-4 shrink-0' />
-                <span
-                  aria-hidden
-                  className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/card:ms-1.5 group-hover/card:me-1 group-hover/card:max-w-16 group-hover/card:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 [@media(hover:none)]:ms-1.5 [@media(hover:none)]:me-1 [@media(hover:none)]:max-w-16 [@media(hover:none)]:opacity-100'
-                >
-                  Open
-                </span>
-              </a>
-            )}
             {editingName && !readOnly ? (
               <AgentNameInput
                 claw={claw}

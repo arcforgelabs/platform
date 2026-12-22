@@ -253,7 +253,7 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
-  it('reveals only the hovered card’s Open label in Cards and List', async () => {
+  it('expands Open only near its artwork button in Cards and List', async () => {
     const agents: Claw[] = [
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
@@ -275,7 +275,24 @@ describe('Agents page', () => {
         await s
           .getByRole('button', { name: `Copy URL for ${agent.label}` })
           .hover()
+        await expect.element(label).toHaveStyle({ opacity: '0' })
+        const icon = open.element().querySelector('svg')!
+        const mark = icon.getBoundingClientRect()
+        const card = open.element().closest('[data-slot="card"]')!
+        card.dispatchEvent(
+          new PointerEvent('pointermove', {
+            bubbles: true,
+            pointerType: 'mouse',
+            clientX: mark.left + mark.width / 2,
+            clientY: mark.top - 24,
+          })
+        )
         await expect.element(label).toHaveStyle({ opacity: '1' })
+        const grey = getComputedStyle(open.element()).color
+        await open.hover()
+        await expect
+          .poll(() => getComputedStyle(open.element()).color)
+          .not.toBe(grey)
         await expect
           .poll(() => {
             const el = label.element()
