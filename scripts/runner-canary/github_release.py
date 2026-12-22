@@ -26,14 +26,22 @@ class Approval:
 
 def configure_job(env):
     """Called once at process startup. Only trusted installation code can select READ."""
-    global GET
+    global GET, READ
     token = env.pop("WRITER_EVIDENCE_TOKEN", None)
-    if READ is None:
+    import dispatch_channel
+    approved = READ
+    if dispatch_channel.INSTALLATION is not None:
+        require(READ is GET is None and not pins.RELEASES and not pins.VERIFY_LOGINS)
+        identity(env, env["GITHUB_JOB"])
+        approved = dispatch_channel.installed_reader(env)
+    if approved is None:
         require(GET is None)
         return
-    require(callable(READ) and GET is None and env.get("OPERATION") in ("create", "remove"))
+    require(callable(approved) and GET is None and env.get("OPERATION") in ("create", "remove"))
     from github_evidence import reader
-    GET = reader(token)
+    github = reader(token)
+    require(callable(github))
+    READ, GET = approved, github
 
 
 def static_mode():

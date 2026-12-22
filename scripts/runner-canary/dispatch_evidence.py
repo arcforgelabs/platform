@@ -43,7 +43,8 @@ def original(service, operation, challenge, sign):
     release = read(journal, "release-" + operation)
     require(canonical(release["order"]) == canonical(order))
     require(service.current_attempt(key) is True)
-    reply = _reply(_DISPATCH, challenge, dict(order=order, run=receipt["run"],
+    require(gh.matches(gh.SHA256, key["fence"]))
+    reply = _reply(_DISPATCH, challenge, dict(order=order, run=receipt["run"], fence=key["fence"],
                    environment=receipt["environment"], review=receipt["review"],
                    release=release["release"]), sign)
     require(service.current_attempt(key) is True)
@@ -76,7 +77,8 @@ def reader(dispatch_key, review_key, fetch_dispatch, fetch_review):
         start = time.monotonic()
         require(gh.positive_int(run) and gh.matches(gh.SOURCE, source))
         data = _query(_DISPATCH, first, fetch_dispatch)
-        require(set(data) == {"order", "run", "environment", "review", "release"})
+        require(set(data) == {"order", "run", "environment", "review", "release", "fence"}
+                and gh.matches(gh.SHA256, data["fence"]))
         order = data["order"]
         terms = gh.WriterInputs(**order["inputs"])
         require(terms.operation in ("create", "remove") and terms.compute == "github"

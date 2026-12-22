@@ -218,6 +218,9 @@ assert "RS256" in get_default_algorithms()
 from dispatch_fence import Authority
 from dispatch_transport import serve_one
 from dispatch_evidence import original, owner as original_owner
+from dispatch_channel import serve_one as serve_proof, INSTALLATION
+from github_evidence import reader
+assert INSTALLATION is None
 import github_release
 assert github_release.READ is github_release.GET is None
 from pilot_engine import dispatch_reviewed

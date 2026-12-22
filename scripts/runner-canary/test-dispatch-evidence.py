@@ -31,7 +31,7 @@ class Evidence(unittest.TestCase):
         self.fixture.begin(op)
         job = self.fixture.job
         self.review = self.fixture.approval.review
-        self.key = dict(scope=self.review.scope, generation=1)
+        self.key = dict(scope=self.review.scope, generation=1, fence="c"*64)
         order = dict(source=job.source, delegation=pins.DELEGATION_SHA256, inputs=asdict(job.inputs))
         record(self.local.journal, "release-" + op, dict(order=order, release=self.review.reviewed_sha256))
         record(self.local.journal, "intent-" + op, dict(order=order, key=self.key))

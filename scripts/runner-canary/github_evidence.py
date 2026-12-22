@@ -87,7 +87,9 @@ def _read(token, path):
                 _deny()
             result = json.loads(data.decode("utf-8"), object_pairs_hook=_unique,
                                 parse_constant=_deny, parse_float=_number)
-            if type(result) is not (list if path.endswith("/files") else dict):
+            # The issuer also uses this decoder. The job's path allowlist
+            # intentionally excludes pending deployments.
+            if type(result) is not (list if path.endswith(("/files", "/pending_deployments")) else dict):
                 _deny()
             return result
     finally:

@@ -38,6 +38,13 @@ class Boundary(unittest.TestCase):
         trust = root / "trust.pem"
         trust.write_bytes(b"".join(cert.read_bytes() for cert, _ in self.clients))
         self.server = transport.server_context(server, key, trust)
+        self.handlers = []
+        control = Mock()
+        control.ready.return_value = True
+        self.enterContext(patch.object(transport, "Control", type(control)))
+        self.enterContext(patch.object(transport, "PROOF_HOST", transport.ProofHost(
+            "100.64.0.1", self.server, lambda handle: self.handlers.append(handle) or nullcontext(),
+            control, Mock())))
         self.server_cert = server
         self.identity = sha256(ssl.PEM_cert_to_DER_cert(self.clients[0][0].read_text())).hexdigest()
         self.installed = {"qualification": "e"*64}
@@ -58,14 +65,14 @@ class Boundary(unittest.TestCase):
         self.authority = lock.Authority(*args)
         self.path = str(root / "test.sock")
 
-    def invoke(self, pool, who, scope, **options):
+    def invoke(self, pool, who, scope):
         client = ssl.create_default_context(cafile=str(self.server_cert))
         client.load_cert_chain(*self.clients[who])
         client.set_alpn_protocols([transport.PROTOCOL])
         left, right = socket.socketpair()
         future = pool.submit(transport.serve_one, left, self.server, self.identity, self.service,
                              self.installed, self.source, self.operation, self.plan,
-                             self.inputs, "local-approval", **options)
+                             self.inputs, "local-approval")
         right.settimeout(5)
         with client.wrap_socket(right, server_hostname="dispatcher") as conn:
             conn.sendall((scope + "\n").encode())
@@ -80,9 +87,23 @@ class Boundary(unittest.TestCase):
         self.service.reviewed_release.assert_not_called()
         self.service.api.post.assert_not_called()
 
+    def test_no_host_or_callback_substitution(self):
+        with (ThreadPoolExecutor() as pool, patch.object(transport, "PROOF_HOST", None),
+              patch.object(engine.writer_release, "DELEGATION_SHA256", self.pin),
+              patch.object(engine, "dispatch_reviewed") as dispatch):
+            with self.assertRaises(PermissionError):
+                self.invoke(pool, 0, self.scope)
+            with self.assertRaises(TypeError):
+                transport.serve_one(None, self.server, self.identity, self.service, self.installed,
+                                    self.source, self.operation, self.plan, self.inputs, "local-approval",
+                                    evidence_scope=lambda reply: nullcontext())
+            dispatch.assert_not_called()
+        self.service.api.post.assert_not_called()
+        self.assertFalse(self.handlers)
+
     def test_unqualified_or_wrong_review(self):
         with ThreadPoolExecutor() as pool, patch.object(transport, "Client") as client:
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(PermissionError):
                 self.invoke(pool, 0, self.scope)
             self.service.approved.assert_not_called()
             self.service.reviewed_release.assert_not_called()
@@ -155,13 +176,10 @@ class Boundary(unittest.TestCase):
     def test_challenge_callback_only_inside_same_lease(self):
         lease = Mock(generation=1, pause_id="original", identity="a"*64)
         lease.check.return_value = True
-        callbacks = []
-
-        def register(reply):
-            callbacks.append(reply)
-            return nullcontext()
+        from dispatch_evidence import original
 
         def dispatch(bound, *args):
+            self.assertEqual(len(self.handlers), 1)
             key = dict(scope=self.scope, generation=1, pause_id="original", fence="a"*64)
             order = dict(source=self.source, delegation=self.pin,
                          inputs=asdict(engine.WriterInputs(engine.PILOT, self.plan, "create", "github")))
@@ -169,16 +187,17 @@ class Boundary(unittest.TestCase):
                                  ("dispatch", dict(key=key, run="123", environment={}, review="b"*64))]:
                 engine.record(bound.journal, name + "-create", dict(order=order, **fields))
             with self.assertRaises(RuntimeError):
-                callbacks[0]("c"*64)
+                original(bound, "create", "c"*64, self.service.sign_dispatch)
             with bound.exclusive(self.pin, self.scope):
-                callbacks[0]("c"*64)
+                original(bound, "create", "c"*64, self.service.sign_dispatch)
+            with self.assertRaises(RuntimeError):
+                original(bound, "create", "d"*64, self.service.sign_dispatch)
 
         with (ThreadPoolExecutor() as pool, patch.object(transport, "Client") as client,
+              patch.object(engine.writer_release, "DELEGATION_SHA256", self.pin),
               patch.object(engine, "dispatch_reviewed", side_effect=dispatch)):
             client.return_value.exclusive.return_value = nullcontext(lease)
-            self.invoke(pool, 0, self.scope, evidence_scope=register)
-            with self.assertRaises(RuntimeError):
-                callbacks[0]("d"*64)
+            self.invoke(pool, 0, self.scope)
             self.service.sign_dispatch.assert_called_once()
             client.return_value.exclusive.assert_called_once()
 

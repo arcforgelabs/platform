@@ -101,7 +101,7 @@ def _clear(obj, nonce, body, owner, url):
     require(status == 204 and owner.current(nonce) is True)
 
 
-def stage(expected, key_id, secret, owner, consume):
+def stage(expected, key_id, secret, owner, consume, *, nonce=None):
     """No retries. consume must return True only after verified first boot.
 
     owner.reserve(digest, nonce) commits once before PUT, current(nonce)
@@ -112,7 +112,8 @@ def stage(expected, key_id, secret, owner, consume):
         body = runpy.run_path(str(HERE / "prepare-bundle.py"))["payload"]()
         require(0 < len(body) <= LIMIT and hashlib.sha256(body).hexdigest() == expected)
         obj = _Object(expected, key_id, secret)
-        nonce = secrets.token_hex(32)
+        nonce = secrets.token_hex(32) if nonce is None else nonce
+        require(type(nonce) is str and re.fullmatch("[a-f0-9]{64}", nonce))
         require(owner.reserve(expected, nonce) is True and owner.current(nonce) is True)
         url = None
         try:

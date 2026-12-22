@@ -40,10 +40,45 @@ class WorkflowReader(unittest.TestCase):
 
     def test_scope(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/runner-canary-write.yml").read_text()
-        self.assertEqual(workflow.count("      actions: read\n      pull-requests: read\n"), 2)
+        self.assertEqual(workflow.count("      actions: read\n      pull-requests: read\n"), 3)
         self.assertEqual(workflow.count("          WRITER_EVIDENCE_TOKEN:"), 3)
-        self.assertEqual(workflow.count("      id-token: write"), 1)
-        self.assertEqual(workflow.count("          persist-credentials: false"), 2)
+        self.assertEqual(workflow.count("      id-token: write"), 2)
+        release, writer = workflow.split("\n  writer:\n")
+        release, static = release.split("\n  static_release:\n")
+        self.assertIn("if: >-\n      (inputs.operation == 'create' || inputs.operation == 'remove') &&", release)
+        self.assertIn("if: >-\n      (inputs.operation == 'verify' || inputs.operation == 'reconcile') &&", static)
+        self.assertNotIn("id-token:", static)
+        self.assertNotIn("tailscale/", static)
+        self.assertNotIn("WRITER_EVIDENCE_TOKEN", static)
+        for job in (release, static, writer):
+            self.assertEqual(job.count("python3 -I -B scripts/runner-canary/writer_release.py"), 1)
+            self.assertIn("github.ref == 'refs/heads/main' && github.run_attempt == 1", job)
+            self.assertIn("vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'", job)
+        self.assertIn("needs: [release, static_release]", writer)
+        self.assertEqual(writer.split("    if: >-\n", 1)[1].split("      github.repository", 1)[0],
+                         """      (!cancelled()) &&
+      (
+        ((inputs.operation == 'create' || inputs.operation == 'remove') &&
+          needs.release.result == 'success' && needs.release.outputs.issuer != '' &&
+          needs.static_release.result == 'skipped') ||
+        ((inputs.operation == 'verify' || inputs.operation == 'reconcile') &&
+          needs.static_release.result == 'success' && needs.static_release.outputs.issuer != '' &&
+          needs.release.result == 'skipped')
+      ) &&
+""")
+        action = "tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c"
+        guard = action + " # v4\n        if: inputs.operation == 'create' || inputs.operation == 'remove'"
+        for job, tags in ((release, "tag:writer-proof"), (writer, "tag:runner-canary-plan,tag:writer-proof")):
+            self.assertEqual(job.count(guard), 1)
+            self.assertLess(job.index(guard), job.index("tags: " + tags))
+            self.assertLess(job.index("tags: " + tags), job.index("writer_release.py"))
+        self.assertNotIn("tag:runner-canary-plan", release)
+        self.assertNotIn("WRITER_TAILSCALE_CLIENT_ID", release)
+        self.assertIn('test "$CLIENT_ID" != "$PROOF_ID"', writer)
+        self.assertIn('test "$AUDIENCE" != "$PROOF_AUD"', writer)
+        self.assertIn(action + " # v4\n        if: inputs.operation == 'verify' || inputs.operation == 'reconcile'", writer)
+        self.assertEqual(writer.count(action), 2)
+        self.assertEqual(workflow.count("          persist-credentials: false"), 3)
         self.assertIn("export -n WRITER_EVIDENCE_TOKEN", workflow)
 
 

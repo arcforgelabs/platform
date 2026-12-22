@@ -71,11 +71,37 @@ The OpenBao role renderer accepts `--operation create|reconcile` for this
 workflow. Its role name is `writer-<operation>-<run-id>`. Its only data
 path is `runner-canary/github-writes/<operation>/<run-id>`.
 The read-plan workflow cannot read either write path. Use a dedicated
-Tailscale federated identity pinned to the write workflow and otherwise
-bounded to the same runner-only tag. Set
-`RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID`,
-`RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE`, and the expected PlanetScale
-host `RUNNER_CANARY_JOBS_HOST` on the protected environment.
+Tailscale federated identity for each job below. Leave the separate
+plan workflow and its client unchanged.
+
+Both clients require the GitHub Actions issuer, their own audience,
+`repository_id=1409878220`, `repository_owner_id=283047083`,
+`workflow_ref=arcforgelabs/platform/.github/workflows/runner-canary-write.yml@refs/heads/main`,
+`ref=refs/heads/main`, `event_name=workflow_dispatch` and the exact subject below.
+Use distinct client IDs and audiences. Verify actual claims and effective
+tag limits before enabling access. Stop if either identity can use the other
+client or the provider cannot enforce these conditions.
+
+- Release uses the immutable subject
+  `repo:arcforgelabs@283047083/platform@1409878220:ref:refs/heads/main`.
+  Limit Auth Keys Write to `tag:writer-proof`. Store the public ID and
+  audience in repository variables `RUNNER_CANARY_PROOF_TAILSCALE_CLIENT_ID`
+  and `RUNNER_CANARY_PROOF_TAILSCALE_AUDIENCE`.
+- Writer requires the protected environment subject
+  `repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-writer-production`.
+  Limit its dedicated client to `tag:runner-canary-plan` and `tag:writer-proof`.
+  Store `RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID`,
+  `RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE` and the expected PlanetScale
+  host `RUNNER_CANARY_JOBS_HOST` on the protected environment.
+
+For create and remove each job joins before its independent release check.
+The new tag reaches only writer-restore TCP 9444. Verify and reconcile use
+a separate read-only release job without OIDC or network join, and retain
+the plan-only writer join after preflight. The selected release job must
+succeed with a nonempty issuer and the unused job must be skipped.
+OIDC permission applies to a whole job. The network and identity alone
+cannot prove the selected operation. The checker must independently verify
+the exact original dispatch and the authorized operation on every request.
 
 Before adding a release, review and qualify the independent per-run
 custody issuer. A GitHub job can request its identity token at job scope.
