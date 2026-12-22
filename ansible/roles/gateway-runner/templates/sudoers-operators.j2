@@ -33,6 +33,10 @@ samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-replacement-setup ^(approve
 {% if op.name == 'samuel' -%}
 # Private actual-plan view: attended human only, never certificate/job output.
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu ^c0test-reset-view [0-9a-f]{40} [0-9a-f]{64}$
+{% if inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | default(false) is sameas true %}
+# ClawRouter upgrade inventory only. The root-only file stays on the gateway.
+samuel ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^snapshot$
+{% endif %}
 {% endif -%}
 {% if op.name == 'samuel' -%}
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-org-actions-pin ^(clawhub|reconcile) [0-9a-f]{40}$

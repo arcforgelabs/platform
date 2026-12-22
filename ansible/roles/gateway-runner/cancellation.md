@@ -2,6 +2,15 @@
 
 ## Existing subscription boxes
 
+Before destructive dispatch the runner checks the exact provider ID and box
+label with the customers plan reader. It binds that reader to this removal
+in the private dispatch receipt. After deletion and on every stage 6 or 7
+retry, require both original receipts, the same reader, a provider 404 and
+a complete single-page inventory with neither that ID nor the box label.
+Missing or older receipts, reader rotation, multiple pages, disagreement
+or uncertain reads require operator reconciliation. Never delete an old
+dispatch receipt to restart the removal. No provider data goes in the journal.
+
 After confirmed host removal and before console unlisting, the order runner
 rechecks the request and retires only `box_<box>` and its `_key` credential.
 Both inventories must agree with the removed box and its account. A box with

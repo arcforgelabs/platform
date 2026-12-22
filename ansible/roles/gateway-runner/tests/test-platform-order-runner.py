@@ -3337,6 +3337,25 @@ class RemovalAPI(FakeAPI):
 
 
 class RemoveBox(unittest.TestCase):
+    def test_require_provider_404_and_complete_inventory(self):
+        for build, identity, field in [(r.STANDARD, "42", "data"), ("team-cloud", ORDER_B, "instances"),
+                                       ("team-server", ORDER_B, "bare_metals")]:
+            ask = dict(build=build, box="c7k2mq", removal_id=REMOVAL)
+            row = dict(id=42 if field == "data" else identity, label="prod-gw-c7k2mq-01")
+            detail = row if field == "data" else {field[:-1]: row}
+            missing = (404, {"errors": [{"reason": "Not found"}]} if field == "data" else {"error": "not found"})
+            listing = {field: [], "meta": {"links": {"next": ""}, "total": 0}, "results": 0, "page": 1, "pages": 1}
+            def proof(*replies, gone=True):
+                return r.provider_witness(ask, identity, gone=gone, get=mock.Mock(side_effect=replies),
+                                          reader=lambda _: "fixture")
+            self.assertEqual(proof((200, detail), gone=False), proof(missing, (200, listing)))
+            for replies in [((200, detail),), ((403, {}),), (TimeoutError(),), ((404, {}),),
+                            ((404, {"errors": True, "error": "access denied"}), (200, listing)),
+                            (missing, (200, dict(listing, pages=2, meta={"links": {"next": "more"}, "total": 0}))),
+                            (missing, (200, dict(listing, **{field: [row]}, results=1, meta={"links": {"next": ""}, "total": 1})))]:
+                with self.assertRaises(Refused):
+                    proof(*replies)
+
     def deps(self, gh, tofu, api, sub=None, owner=True):
         self.cancelled, self.ran = [], []
         sub = {"id": "sub_12345678", **(sub or {"status": "active", "metadata": {"order_id": ORDER_A}})}
@@ -3355,6 +3374,7 @@ class RemoveBox(unittest.TestCase):
 
         return {"api": api, "gh": gh, "tofu": tofu, "state": tempfile.mkdtemp(),
                 "retire_router": mock.Mock(),
+                "provider_witness": mock.Mock(return_value="fixture"),
                 "stripe": lambda path: sub, "owner": lambda account, uid: owner and (account, uid) == ("c7k2mq", OWNER_UID),
                 "cancel": cancel,
                 "gateway": lambda mode, box, sha: self.ran.append((mode, box, sha)),
@@ -3371,7 +3391,7 @@ class RemoveBox(unittest.TestCase):
             self.assertEqual((self.ran, self.cancelled, gh.pr), ([], [], None))
 
     def test_rechecks_after_backup_and_review_before_effects(self):
-        for phase in ("backup", "review", "owner", "withdrawn"):
+        for phase in ("backup", "review", "owner", "withdrawn", "provider"):
             gh = FakeGitHub()
             gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
             stack = "tofu/customers@box-c7k2mq"
@@ -3387,6 +3407,11 @@ class RemoveBox(unittest.TestCase):
                 deps["gateway"] = lambda *args: deps.update(owner=lambda *args: False)
             elif phase == "withdrawn":
                 deps["gateway"] = lambda *args: api.rows_removal.clear()
+            elif phase == "provider":
+                def witness(*args, **kwargs):
+                    api.latch = "manual"
+                    return "fixture"
+                deps["provider_witness"] = witness
             else:
                 def plan(*args, **kwargs):
                     api.latch = "manual"
@@ -3394,7 +3419,7 @@ class RemoveBox(unittest.TestCase):
                 deps["tofu"] = plan
             with self.subTest(phase=phase), self.assertRaises(Refused):
                 r.remove_box(pending, deps, MAIN)
-            self.assertEqual(self.cancelled, ["sub_12345678"] if phase == "review" else [])
+            self.assertEqual(self.cancelled, ["sub_12345678"] if phase in ("review", "provider") else [])
             self.assertFalse(any(op in ("apply", "state") for _, op in tofu.calls))
 
     def test_pre_backup_provider_identity_must_match_plan(self):
@@ -3565,6 +3590,7 @@ class RemoveBox(unittest.TestCase):
         with mock.patch.object(r, "pull_request", side_effect=pending_once):
             r.remove_box(pending, deps, MAIN)
         deps["retire_router"].assert_called_once_with("c7k2mq", "c7k2mq")
+        self.assertEqual([call.kwargs["gone"] for call in deps["provider_witness"].call_args_list], [False, True])
         self.assertEqual(slept, [10])
         self.assertEqual(self.ran, [("backup-now", "c7k2mq", MAIN)])
         self.assertEqual(self.cancelled, ["sub_12345678"])
@@ -3591,6 +3617,18 @@ class RemoveBox(unittest.TestCase):
         api = RemovalAPI()
         deps = self.deps(gh, tofu, api, sub={"status": "canceled", "metadata": {"order_id": ORDER_A}})
         deps["retire_router"].side_effect = [Refused("readback lost"), None]
+        ask = dict(account="c7k2mq", box="c7k2mq", build="team-cloud", order_id=ORDER_A, removal_id=REMOVAL)
+        for stage in (6, 7):
+            with self.assertRaises(Refused):
+                r.remove_box(removal_row(stage=stage, state="removing"), deps, MAIN)
+        r.removal_fence(deps["state"], ask, ORDER_B)
+        r.removal_fence(deps["state"], ask, ORDER_B, dispatch=True, witness="fixture")
+        deps["provider_witness"].return_value = "changed"
+        for stage in (6, 7):
+            with self.assertRaises(Refused):
+                r.remove_box(removal_row(stage=stage, state="removing"), deps, MAIN)
+        deps["retire_router"].assert_not_called()
+        deps["provider_witness"].return_value = "fixture"
         with self.assertRaises(Refused):
             r.remove_box(removal_row(stage=6, state="removing"), deps, MAIN)
         self.assertNotIn(("removed", 8), api.removal_reports)

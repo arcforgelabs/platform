@@ -1155,7 +1155,7 @@ def snapshot(router: Router, out_dir: str = SNAPSHOTS, now: float | None = None)
         json.dump(record, f, sort_keys=True)
     os.replace(path + ".tmp", path)
     return f"snapshot of {len(record['policies'])} policies, {len(record['tenants'])} tenants, " \
-           f"{len(record['grants'])} grants in {path}"
+           f"{len(record['grants'])} grants"
 
 
 def metronome_ingest(key: str, call=https, base: str = METRONOME):

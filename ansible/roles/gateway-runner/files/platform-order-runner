@@ -2916,7 +2916,130 @@ def removal_provider_id(host, build):
     raise Refused("missing or ambiguous applied provider identity")
 
 
-def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False):
+def removal_token(build):
+    """Use the customers plan source. A switched read failure has no fallback."""
+    sk = load_module("platform_stack_keys", f"{TOOLS}/libexec/platform-runner/platform-stack-keys")
+    name = "TF_VAR_linode_token" if build == STANDARD else "TF_VAR_vultr_api_key"
+    values = None
+    if os.path.lexists(sk.CONFIG):
+        with open(TOFU) as script:
+            allowed, = [line.strip()[9:-1] for line in script if line.startswith("ALLOWED='")]
+        values = sk.keys("plan", "customers", allowed)
+    if values is None:
+        text = sk.trusted_file(f"{SECRETS}/plan/customers.env", 0, 0o600)
+        token, = [line.partition("=")[2] for line in text.splitlines() if line.startswith(name + "=")]
+    else:
+        token = values[name]
+    if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
+        raise Refused("missing or invalid provider reader")
+    return token
+
+
+def removal_get(host, path, token):
+    import http.client
+
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise Refused("ambiguous provider response")
+        return dict(pairs)
+
+    conn = http.client.HTTPSConnection(host, timeout=15)
+    try:
+        conn.request("GET", path, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+        reply = conn.getresponse()
+        raw = reply.read(4_194_305)
+        if len(raw) > 4_194_304 or reply.status not in (200, 404):
+            raise Refused("provider lookup failed")
+        return reply.status, json.loads(raw, object_pairs_hook=unique)
+    finally:
+        conn.close()
+
+
+def provider_witness(ask, identity, *, gone, get=removal_get, reader=removal_token):
+    """Direct read and complete inventory must agree under the original plan key."""
+    import hmac
+    build = ask["build"]
+    linode = build == STANDARD
+    field = "linode_id" if linode else "server_id"
+    if removal_provider_id({field: identity}, build) != identity:
+        raise Refused("invalid removal provider ID")
+    host, path, collection = {
+        STANDARD: ("api.linode.com", "/v4/linode/instances", "data"),
+        "team-cloud": ("api.vultr.com", "/v2/instances", "instances"),
+        "team-server": ("api.vultr.com", "/v2/bare-metals", "bare_metals"),
+    }[build]
+    label = f"prod-gw-{ask['box']}-01"
+    try:
+        token = reader(build)
+        status, detail = get(host, path + "/" + identity, token)
+        if not gone:
+            row = detail if linode else detail[collection[:-1]]
+            if status != 200 or str(row["id"]) != identity or row["label"] != label:
+                raise Refused("unexpected removal target")
+        else:
+            if status != 404 or not isinstance(detail, dict):
+                raise Refused("provider has not confirmed deletion")
+            if linode:
+                errors = detail["errors"]
+                if not isinstance(errors, list) or len(errors) != 1:
+                    raise Refused("unexpected Linode absence response")
+                message = errors[0]["reason"]
+            else:
+                message = detail["error"]
+            if not isinstance(message, str) or "not found" not in message.lower():
+                raise Refused("unexpected absence response")
+            query = "?page_size=500" if linode else "?per_page=500"
+            status, listing = get(host, path + query, token)
+            rows = listing[collection]
+            if linode:
+                total = listing["results"]
+                complete = all(type(listing[k]) is int and listing[k] == 1 for k in ("page", "pages"))
+            else:
+                total = listing["meta"]["total"]
+                complete = listing["meta"]["links"]["next"] in ("", None)
+            if (status != 200 or not complete or not isinstance(rows, list) or type(total) is not int
+                    or total != len(rows) or len({r["id"] for r in rows}) != total):
+                raise Refused("incomplete provider inventory")
+            for row in rows:
+                if (removal_provider_id({field: row["id"]}, build) == identity
+                        or not isinstance(row["label"], str) or row["label"] == label):
+                    raise Refused("provider still lists the removal target")
+        return hmac.new(token.encode(), (ask["removal_id"] + "/" + identity).encode(), "sha256").hexdigest()
+    except Exception:
+        raise Refused("provider could not confirm the removal target") from None
+
+
+def removal_receipt(ask, provider_id):
+    receipt = {k: ask[k] for k in ("account", "box", "build", "order_id", "removal_id")}
+    receipt["provider_id"] = provider_id
+    return receipt
+
+
+def verify_removed_host(folder, ask, witness):
+    import hmac
+    stem = os.path.join(folder, "removal-" + ask["box"])
+
+    def read(suffix):
+        with os.fdopen(os.open(stem + suffix, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise Refused("invalid removal receipt")
+            return f.read(4097)
+
+    try:
+        target = read(".target")
+        identity = json.loads(target)["provider_id"]
+        receipt = removal_receipt(ask, identity)
+        if target != json.dumps(receipt, sort_keys=True).encode():
+            raise Refused("removal target mismatch")
+        dispatch = read(".dispatch")
+        receipt["witness"] = witness(ask, identity, gone=True)
+        if not hmac.compare_digest(dispatch, json.dumps(receipt, sort_keys=True).encode()):
+            raise Refused("provider reader or removal dispatch changed")
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Refused("missing or invalid removal receipts") from None
+
+
+def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False, witness=None):
     """Pin a first observation before state rm. Reserve apply only once per box.
 
     All workers on this runner share STATE. A partial write or missing
@@ -2924,8 +3047,7 @@ def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False):
     This local guard does not authorize a second writer or a host transfer.
     """
     stem = os.path.join(folder, "removal-" + ask["box"])
-    receipt = {k: ask[k] for k in ("account", "box", "build", "order_id", "removal_id")}
-    receipt["provider_id"] = provider_id
+    receipt = removal_receipt(ask, provider_id)
     encoded = json.dumps(receipt, sort_keys=True).encode()
     if os.path.lexists(stem + ".dispatch"):
         raise Refused("deletion already dispatched; reconcile the original provider ID")
@@ -2938,6 +3060,10 @@ def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False):
             raise Refused("missing original removal target; reconcile before resuming") from None
         if not dispatch:
             return
+        if not isinstance(witness, str) or not witness:
+            raise Refused("missing provider observation")
+        receipt["witness"] = witness
+        encoded = json.dumps(receipt, sort_keys=True).encode()
     path = stem + (".dispatch" if dispatch else ".target")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -3032,6 +3158,7 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
             raise Refused("box state disagrees with deletion progress; reconcile the provider before resuming")
         if original is not None:
             removal_fence(deps["state"], ask, original)
+            witness = deps["provider_witness"](ask, original, gone=False)
         if bucket_in_plan(plan, box, build):
             bucket = bucket_address(box, build)
             check_removal_plan({**plan, "resource_changes": [
@@ -3045,7 +3172,7 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
         if changes(plan):
             gone = check_removal_plan(plan, box, build)
             recheck(moved=True)
-            removal_fence(deps["state"], ask, original, dispatch=True)
+            removal_fence(deps["state"], ask, original, dispatch=True, witness=witness)
             tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
             _, after = saved_plan(tofu, dest, stack, f"removal-{rid}-customers-after", deps["state"])
             if removal_host_id(after, box, build) is not None:
@@ -3053,6 +3180,7 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
             step(6, f"Stage 6: `{stack}` at {sha}: deleted {len(gone)} resources of box `{box}`; "
                     f"`{box}-gw-backups` left the state and stays in R2; the next plan is empty.")
     # Also repeat on stage 6/7 recovery. Never repeat the destructive apply.
+    verify_removed_host(deps["state"], ask, deps["provider_witness"])
     recheck(moved=True)
     deps["retire_router"](box, account)
     with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
@@ -4489,6 +4617,7 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
             "backup_key": backup_key, "gateway": gateway, "router": router,
             "archive_gateway": archive_gateway, "archive_key": archive_key, "archive_ready": archive_ready,
             "removal_server": removal_server,
+            "provider_witness": provider_witness,
             "retire_router": retire_router,
             "archive_server": archive_server, "archive_source": approved.selected,
             "archive_role_waiting": lambda: archive_role_waiting(rs.LOCK_DIR),
