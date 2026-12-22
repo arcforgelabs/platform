@@ -45,7 +45,12 @@ export function Billing() {
   const query = useBilling(!restricted)
   if (restricted)
     return (
-      <Page fluid title='Billing'>
+      <Page
+        fluid
+        title='Billing'
+        pageHeading='Usage & Billing'
+        description='Your plan, payment details and invoices.'
+      >
         <p>Organisation billing is unavailable for this account.</p>
       </Page>
     )
@@ -55,7 +60,12 @@ export function Billing() {
     (requested !== undefined && (!active || active.id !== accounts[0]?.id))
   const missing = query.error instanceof ApiError && query.error.status === 404
   return (
-    <Page fluid title='Billing'>
+    <Page
+      fluid
+      title='Billing'
+      pageHeading='Usage & Billing'
+      description='Your plan, payment details and invoices.'
+    >
       {missing || other ? (
         <AccountBilling />
       ) : (

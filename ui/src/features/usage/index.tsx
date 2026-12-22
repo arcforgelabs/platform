@@ -37,7 +37,12 @@ export function Usage() {
     <Page
       fluid
       title='Overview'
-      description={d && `${day(d.periodStart)} – ${day(d.periodEnd)}`}
+      pageHeading='Usage & Billing'
+      description={
+        !d
+          ? 'Credits, tokens and spend across your organisation.'
+          : `${day(d.periodStart)} – ${day(d.periodEnd)}`
+      }
     >
       {multiple || blocked || missing ? (
         <RecordedSpend />
