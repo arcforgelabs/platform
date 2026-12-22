@@ -442,5 +442,6 @@ openclaw_gateway_brew_env:
 openclaw_gateway_lossless_version: "1.2.0"
 openclaw_gateway_lossless_clawhub_versions:
   b2ka0z: "1.3.0"
+  cw42km: "1.3.0"
 openclaw_gateway_lossless_clawhub_version: >-
   {{ openclaw_gateway_lossless_clawhub_versions.get((openclaw_gateway_customer | default({})).get('id', ''), '') }}
