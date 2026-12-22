@@ -217,6 +217,9 @@ assert cloud_server.cloud_peer is cloud_peer
 assert "RS256" in get_default_algorithms()
 from dispatch_fence import Authority
 from dispatch_transport import serve_one
+from dispatch_evidence import original, owner as original_owner
+import github_release
+assert github_release.READ is github_release.GET is None
 from pilot_engine import dispatch_reviewed
 from release_snapshot import Review, owner
 from pathlib import Path
