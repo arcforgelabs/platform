@@ -190,7 +190,7 @@ describe('Agent tools', () => {
       backups: [{ ...backups[0], importAvailable: false }],
     })
     await expect
-      .element(s.getByText(/Import is not available yet/))
+      .element(s.getByText(/None of your agents can import backups/))
       .toBeVisible()
     await expect
       .element(s.getByLabelText('Target agent'))

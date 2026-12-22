@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchApi } from '@/lib/staff-signin'
+import { useScope } from './organisation-context'
 
 export type Me = {
   email: string
@@ -176,10 +177,19 @@ function demoCheck(claw: Claw): Claw {
   }
 }
 
-export function useClaws() {
+export function useClaws(enabled = true) {
+  const { id, multiple, blocked } = useScope()
   const client = useQueryClient()
   return useQuery({
     queryKey: ['claws'],
+    enabled,
+    // Mutations update the viewer-wide cache. Each observer sees only its organisation.
+    select: (rows: Claw[]) =>
+      blocked
+        ? []
+        : rows.filter((c) =>
+            c.account ? c.account === id || (!id && !multiple) : !multiple
+          ),
     queryFn: async () =>
       demo
         ? (client.getQueryData<Claw[]>(['claws']) ?? demoClaws).map(demoCheck)

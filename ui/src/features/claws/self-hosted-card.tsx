@@ -45,11 +45,11 @@ export function SelfHostedCard({
       }),
   })
   return (
-    <Card className={cn('gap-0 overflow-hidden py-0', row && 'sm:flex-row')}>
+    <Card className={cn('gap-0 overflow-hidden py-0', row && 'flex-row')}>
       <div
         className={cn(
           'grid h-36 shrink-0 place-items-center bg-primary/5 text-primary/70',
-          row && 'h-28 sm:w-40'
+          row && 'h-auto min-h-28 w-20 min-[480px]:w-28 sm:w-40'
         )}
       >
         <Server aria-hidden className='size-8' />

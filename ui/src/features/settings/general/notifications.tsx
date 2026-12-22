@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, getJson, sendJson } from '@/lib/api'
 import { Switch } from '@/components/ui/switch'
-import { SoonLabel } from '@/components/future-action'
 import { Part, Row } from '../components/account'
 import { useAccountFeatures } from '../components/account-features'
 
@@ -53,23 +52,7 @@ export function NotificationSettings({
       sendJson('PUT', path, { category, channel, enabled, preferenceRevision }),
     onSettled: () => client.invalidateQueries({ queryKey }),
   })
-  if (!enabled)
-    return (
-      <Part
-        title={'Notifications · ' + name}
-        desc='Email and inbox preferences'
-      >
-        <div className='flex flex-wrap items-center justify-between gap-3 p-5 text-sm'>
-          <span>
-            {Object.entries(labels)
-              .filter(([key]) => key !== 'billing' || owner)
-              .map(([, label]) => label)
-              .join(' · ')}
-          </span>
-          <SoonLabel />
-        </div>
-      </Part>
-    )
+  if (!enabled) return <p>Notification preferences are unavailable.</p>
   if (q.error instanceof ApiError && [403, 404].includes(q.error.status))
     return null
   if (q.error)
@@ -82,6 +65,7 @@ export function NotificationSettings({
     (p) =>
       p.accountId === account &&
       p.recipientId === recipient &&
+      (owner || p.category !== 'billing') &&
       Object.keys(labels).includes(p.category)
   )
   if (!entries?.length) return null

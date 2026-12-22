@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { Header } from '@/components/layout/header'
 import { Purchase } from '@/features/onboarding/purchase'
 
 export const Route = createFileRoute('/_authenticated/purchase/$order')({
@@ -13,7 +14,14 @@ export const Route = createFileRoute('/_authenticated/purchase/$order')({
     const { order } = Route.useParams()
     const { account } = Route.useSearch()
     return (
-      <Purchase key={order + (account ?? '')} order={order} account={account} />
+      <>
+        <Header title='Order' />
+        <Purchase
+          key={order + (account ?? '')}
+          order={order}
+          account={account}
+        />
+      </>
     )
   },
 })

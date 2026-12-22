@@ -1,9 +1,16 @@
-import { Outlet } from '@tanstack/react-router'
+import { Link, Outlet } from '@tanstack/react-router'
+import { Menu, Plus, Search } from 'lucide-react'
 import { getCookie } from '@/lib/cookies'
+import { useScope } from '@/lib/organisation-context'
 import { cn } from '@/lib/utils'
 import { LayoutProvider } from '@/context/layout-provider'
-import { SearchProvider } from '@/context/search-provider'
-import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
+import { useSearch, SearchProvider } from '@/context/search-provider'
+import { usePhoneHeader } from '@/hooks/use-mobile'
+import {
+  useSidebar,
+  SidebarInset,
+  SidebarProvider,
+} from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import {
   SectionSidebar,
@@ -13,12 +20,15 @@ import { SkipToMain } from '@/components/skip-to-main'
 import { SupportChat } from '@/components/support-chat'
 import { PilotShell } from '@/features/gateways/pilot'
 import { AccountGate } from '@/features/onboarding'
+import { ArcForgeWordmark } from '../arc-forge-wordmark'
+import { useOrganisation } from './use-organisation'
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode
 }
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
+  const scope = useScope()
   return (
     <SearchProvider>
       <LayoutProvider>
@@ -51,7 +61,10 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
                   'md:peer-data-[variant=inset]:h-[calc(100svh-(var(--spacing)*4))] md:peer-data-[variant=inset]:overflow-y-auto'
                 )}
               >
-                <AccountGate>{children ?? <Outlet />}</AccountGate>
+                <DrawerHeader />
+                <AccountGate key={scope.id ?? 'unassigned'}>
+                  {children ?? <Outlet />}
+                </AccountGate>
                 <SupportChat />
               </SidebarInset>
             </SectionPanelProvider>
@@ -59,5 +72,51 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
         </SidebarProvider>
       </LayoutProvider>
     </SearchProvider>
+  )
+}
+
+function DrawerHeader() {
+  const { canCreate } = useOrganisation()
+  const { isMobile, toggleSidebar, openMobile } = useSidebar()
+  const { setOpen } = useSearch()
+  const phone = usePhoneHeader()
+  if (!isMobile || phone) return null
+  return (
+    <header
+      data-tablet-header
+      className='sticky top-0 z-40 grid h-[58px] shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b bg-sidebar px-3'
+    >
+      <button
+        type='button'
+        aria-label='Open navigation'
+        onClick={toggleSidebar}
+        className='grid size-10 place-items-center rounded-full border bg-muted'
+      >
+        <Menu size={20} />
+      </button>
+      <ArcForgeWordmark
+        aria-label='Arc Forge'
+        className='h-6 w-auto text-strong'
+      />
+      <div className='flex items-center justify-end gap-1.5'>
+        {!openMobile && canCreate && (
+          <Link
+            to='/create-agent'
+            aria-label='New agent'
+            className='grid size-10 place-items-center rounded-[10px]! bg-primary text-primary-foreground'
+          >
+            <Plus size={20} />
+          </Link>
+        )}
+        <button
+          type='button'
+          aria-label='Search'
+          onClick={() => setOpen(true)}
+          className='grid size-10 place-items-center rounded-full border bg-muted'
+        >
+          <Search size={16} />
+        </button>
+      </div>
+    </header>
   )
 }

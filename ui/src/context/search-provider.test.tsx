@@ -154,6 +154,29 @@ describe('SearchProvider and CommandMenu', () => {
       .not.toBeInTheDocument()
   })
 
+  it('keeps arrow navigation through pointer jitter and selects with Enter', async () => {
+    const screen = await renderWithSearchProvider()
+    await openCommandPalette(screen)
+    const home = screen.getByRole('option', { name: 'Home', exact: true })
+    const agents = screen.getByRole('option', { name: 'Agents', exact: true })
+    const move = (x: number) =>
+      home.element().dispatchEvent(
+        new PointerEvent('pointermove', {
+          pointerType: 'mouse',
+          bubbles: true,
+          clientX: x,
+          clientY: 40,
+        })
+      )
+    move(60)
+    await userEvent.keyboard('{ArrowDown}')
+    move(61)
+    await expect.element(agents).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowUp}')
+    await expect.element(home).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowDown}{Enter}')
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/agents' })
+  })
   it('shows empty state when the filter matches nothing', async () => {
     const screen = await renderWithSearchProvider()
 

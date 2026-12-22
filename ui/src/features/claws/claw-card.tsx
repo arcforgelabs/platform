@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   CircleAlert,
+  CircleHelp,
   DatabaseBackup,
   Ellipsis,
   LifeBuoy,
@@ -15,8 +16,8 @@ import {
 } from 'lucide-react'
 import { useIllustration, rememberAgent } from '@/lib/agent-palette'
 import { type AgentPicture, useBlobMotion } from '@/lib/agent-picture'
-import { lastState, lineColor } from '@/lib/agent-status'
-import { CHECKS_MAX, type Claw, demo, useMe } from '@/lib/api'
+import { agentNotice, lastState } from '@/lib/agent-status'
+import { type Claw, demo, useMe } from '@/lib/api'
 import {
   type ClawBackups,
   useBackups,
@@ -27,6 +28,7 @@ import { since } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Dialog, DialogTrigger } from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,6 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { AgentNoticeContent } from '@/components/agent-notice'
 import { AsciiArt } from '@/components/ascii-art'
 import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
@@ -52,50 +55,6 @@ import { LobsterPortrait } from './lobster-portrait'
 import { MascotPicker } from './mascot-picker'
 import { ResizeBox } from './resize-box'
 import { useRename } from './use-agent-rename'
-
-// The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
-// box's latest checks in a fixed number of marks, newest on the right. Green
-// is online, yellow is "could not tell", red is offline. Marks with no check
-// yet are grey, so every card always shows the same count. Each new check
-// takes the right-hand mark and the older ones step left. An agent with no
-// checks yet shows its single status, if any.
-function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
-  if (claw.archive && claw.archive !== 'available') return null
-  const checks =
-    claw.checks && claw.checks.length > 0
-      ? claw.checks.slice(-CHECKS_MAX)
-      : claw.status
-        ? [{ at: '', state: lastState(claw) }]
-        : []
-  if (checks.length === 0) return null
-  const empty = CHECKS_MAX - checks.length
-  return (
-    <div
-      aria-hidden
-      className={cn(
-        'flex h-[3px] gap-[2px] opacity-80',
-        row && 'absolute inset-x-0 bottom-0'
-      )}
-    >
-      {Array.from({ length: CHECKS_MAX }, (_, i) => {
-        const c = i < empty ? undefined : checks[i - empty]
-        const newest = i === CHECKS_MAX - 1
-        return (
-          <span
-            // The newest mark is keyed by its time, so it alone fades in (in
-            // steps, as all console motion) when a check arrives.
-            key={newest ? `new-${c?.at}` : i}
-            className={cn(
-              'min-w-0 flex-1',
-              c ? lineColor[c.state] : 'bg-muted-foreground/25',
-              newest && c && 'animate-[check-in_450ms_steps(3)]'
-            )}
-          />
-        )
-      })}
-    </div>
-  )
-}
 
 function BackupStatus({
   backup,
@@ -129,6 +88,7 @@ function BackupStatus({
 
 // Keep each agent’s assigned artwork when the global picture chooser is absent.
 function CardPicture({
+  illustration,
   claw,
   picture,
   row,
@@ -137,6 +97,7 @@ function CardPicture({
   pointer,
   children,
 }: {
+  illustration: ReturnType<typeof useIllustration>
   claw: Claw
   picture: AgentPicture
   row: boolean
@@ -145,19 +106,10 @@ function CardPicture({
   pointer: React.RefObject<Pointer>
   children: React.ReactNode
 }) {
-  const illustration = useIllustration(claw)
   const lobster = picture === 'lobsterdex'
   const drift = useBlobMotion() === 'drift'
   return (
     <div
-      style={
-        lobster
-          ? ({
-              '--artwork-shell':
-                illustration.id === 'mood' ? '#7f77dd' : illustration.shell,
-            } as React.CSSProperties)
-          : undefined
-      }
       className={cn(
         'agent-artwork relative flex items-center justify-center overflow-hidden',
         lobster
@@ -165,7 +117,11 @@ function CardPicture({
           : picture === 'pixel'
             ? 'text-primary'
             : 'artwork-ascii text-primary/70',
-        row ? 'h-32 shrink-0 sm:w-40' : tall ? 'h-56' : 'h-36'
+        row
+          ? 'min-h-28 w-20 shrink-0 self-stretch min-[480px]:w-28 sm:min-h-32 sm:w-40'
+          : tall
+            ? 'h-56'
+            : 'h-36'
       )}
     >
       {lobster ? (
@@ -198,10 +154,6 @@ const artworkControl =
 const revealOnCard =
   'opacity-0 group-hover/card:opacity-100 group-has-[:focus-visible]/card:opacity-100 group-has-[[data-state=open]]/card:opacity-100 [@media(hover:none)]:opacity-100 [@media(any-pointer:coarse)]:opacity-100'
 
-// The agent card: generated ASCII art from the agent's name on a faint accent
-// band (Samuel, 24 Nov 2026: one consistent style, the Lobsterdex art moves to
-// a small avatar beside the name), with a dashed live strip under the band,
-// an Open control, and tooltip icons for the agent's metadata.
 export function ClawCard({
   claw,
   layout = 'poster',
@@ -228,6 +180,7 @@ export function ClawCard({
   const menuButton = useRef<HTMLButtonElement>(null)
   const picture: AgentPicture =
     claw.appearance?.style === 'pixel' ? 'pixel' : 'lobsterdex'
+  const illustration = useIllustration(claw)
   const openLink = useRef<HTMLAnchorElement>(null)
   const [nearOpen, setNearOpen] = useState(false)
   const [hover, setHover] = useState(false)
@@ -243,8 +196,41 @@ export function ClawCard({
     />
   )
   const nameSize = row ? 'text-lg' : 'text-xl'
+  const openButton = (!claw.archive || claw.archive === 'available') && (
+    <a
+      ref={openLink}
+      data-near={nearOpen}
+      href={claw.url}
+      onClick={() => rememberAgent(claw)}
+      target='_blank'
+      rel='noopener noreferrer'
+      aria-label={`Open ${claw.label}`}
+      className={cn(
+        buttonVariants({ variant: 'outline', size: 'icon' }),
+        artworkControl,
+        'group/open w-auto gap-0 px-[9px] duration-200',
+        row ? 'row-open' : [revealOnCard, 'absolute start-4 bottom-4 z-[2]']
+      )}
+    >
+      <OpenClawMark outline className='size-4 shrink-0' />
+      <span
+        aria-hidden
+        className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 group-data-[near=true]/open:ms-1.5 group-data-[near=true]/open:me-1 group-data-[near=true]/open:max-w-16 group-data-[near=true]/open:opacity-100 motion-reduce:transition-none [@media(any-pointer:coarse)]:ms-1.5 [@media(any-pointer:coarse)]:me-1 [@media(any-pointer:coarse)]:max-w-16 [@media(any-pointer:coarse)]:opacity-100'
+      >
+        Open
+      </span>
+    </a>
+  )
   return (
     <Card
+      style={
+        picture === 'lobsterdex'
+          ? ({
+              '--artwork-shell':
+                illustration.id === 'mood' ? '#7f77dd' : illustration.shell,
+            } as React.CSSProperties)
+          : undefined
+      }
       onPointerEnter={() => {
         pointer.current.inside = true
         setHover(true)
@@ -284,10 +270,11 @@ export function ClawCard({
       onBlur={() => setHover(false)}
       className={cn(
         'group/card relative gap-0 overflow-hidden py-0 transition-colors hover:border-foreground/20',
-        row && 'sm:flex-row'
+        row && 'flex-row'
       )}
     >
       <CardPicture
+        illustration={illustration}
         claw={claw}
         picture={picture}
         row={row}
@@ -295,32 +282,7 @@ export function ClawCard({
         hover={hover}
         pointer={pointer}
       >
-        {/* Only the explicit link opens the agent. */}
-        {(!claw.archive || claw.archive === 'available') && (
-          <a
-            ref={openLink}
-            data-near={nearOpen}
-            href={claw.url}
-            onClick={() => rememberAgent(claw)}
-            target='_blank'
-            rel='noopener noreferrer'
-            aria-label={`Open ${claw.label}`}
-            className={cn(
-              buttonVariants({ variant: 'outline', size: 'icon' }),
-              artworkControl,
-              revealOnCard,
-              'group/open absolute start-4 bottom-4 z-[2] w-auto gap-0 px-[9px] duration-200'
-            )}
-          >
-            <OpenClawMark outline className='size-4 shrink-0' />
-            <span
-              aria-hidden
-              className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 group-data-[near=true]/open:ms-1.5 group-data-[near=true]/open:me-1 group-data-[near=true]/open:max-w-16 group-data-[near=true]/open:opacity-100 motion-reduce:transition-none [@media(any-pointer:coarse)]:ms-1.5 [@media(any-pointer:coarse)]:me-1 [@media(any-pointer:coarse)]:max-w-16 [@media(any-pointer:coarse)]:opacity-100'
-            >
-              Open
-            </span>
-          </a>
-        )}
+        {!row && openButton}
         {/* The more menu at the top right. */}
         {!row && (
           <div className='pointer-events-none absolute inset-0 [&>span]:pointer-events-auto'>
@@ -328,16 +290,20 @@ export function ClawCard({
           </div>
         )}
       </CardPicture>
-      <StatusStrip claw={claw} row={row} />
       <div
         className={
           row
-            ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3 p-4'
-            : 'p-5'
+            ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 p-3 sm:gap-x-6 sm:p-4'
+            : 'flex flex-1 flex-col p-5'
         }
       >
-        <div className={cn('min-w-0', row && 'flex-1')}>
-          <div className='flex min-w-0 items-center gap-3'>
+        <div
+          className={cn(
+            'min-w-0',
+            row ? 'flex flex-[1_1_7rem] flex-col items-start gap-2' : 'flex-1'
+          )}
+        >
+          <div className='flex w-full min-w-0 items-center gap-3'>
             {editingName && !readOnly ? (
               <AgentNameInput
                 claw={claw}
@@ -363,35 +329,18 @@ export function ClawCard({
               </h3>
             )}
           </div>
-          {readOnly && (
-            <p className='mt-1 text-xs text-muted-foreground'>
-              {claw.connection === 'stale'
-                ? 'Connection lost'
-                : 'Awaiting report'}{' '}
-              · Settings read-only
-            </p>
-          )}
-          {claw.nameUpdate && (
+          {row && openButton}
+          {claw.nameUpdate?.state === 'pending' && (
             <p
               className='mt-1 flex items-center gap-1.5 text-xs text-muted-foreground'
               role='status'
             >
-              {claw.nameUpdate.state === 'failed' ? (
-                <CircleAlert
-                  aria-hidden
-                  className='size-3 shrink-0 text-destructive'
-                />
-              ) : (
-                <LoaderCircle
-                  aria-hidden
-                  className='size-3 shrink-0 motion-safe:animate-spin'
-                />
-              )}
+              <LoaderCircle
+                aria-hidden
+                className='size-3 shrink-0 motion-safe:animate-spin'
+              />
               <span className='truncate'>
-                {claw.nameUpdate.state === 'failed'
-                  ? 'Couldn’t save'
-                  : 'Saving'}{' '}
-                “{claw.nameUpdate.target}”
+                Saving “{claw.nameUpdate.target}”
               </span>
             </p>
           )}
@@ -399,7 +348,7 @@ export function ClawCard({
         <div
           className={cn(
             'flex max-w-full flex-wrap items-center gap-1',
-            row ? 'w-full sm:w-auto' : 'mt-3'
+            row ? 'gap-0 sm:gap-1' : 'mt-3'
           )}
         >
           <StatusIcon claw={claw} />
@@ -467,6 +416,29 @@ function StatusIcon({ claw }: { claw: Claw }) {
       : claw.status === 'offline'
         ? 'down'
         : lastState(claw)
+  const notice = agentNotice(claw)
+  if (notice) {
+    const Icon = notice === 'Awaiting report' ? CircleHelp : CircleAlert
+    return (
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button
+            variant='ghost'
+            size='icon'
+            className={cn(
+              'size-8 any-pointer-coarse:size-11',
+              state === 'down' ? 'text-destructive' : 'text-warn'
+            )}
+            aria-label={`Open notification for ${claw.label}: ${notice}`}
+            title={notice}
+          >
+            <Icon aria-hidden />
+          </Button>
+        </DialogTrigger>
+        <AgentNoticeContent agent={claw} />
+      </Dialog>
+    )
+  }
   return (
     <AgentStatus label={healthLabel[state]} detail={detail} state={state} />
   )

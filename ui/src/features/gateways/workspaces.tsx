@@ -1,25 +1,21 @@
 import { useContext } from 'react'
-import {
-  Plug,
-  Sparkles,
-  WandSparkles,
-  LayoutTemplate,
-  Settings2,
-} from 'lucide-react'
-import { SoonLabel } from '@/components/future-action'
+import { Link, useSearch } from '@tanstack/react-router'
+import { consolePreview } from '@/lib/console-preview'
 import { Page } from '@/components/page'
+import { TemplateBrowser } from '../customize/template-browser'
 import { GatewayContext } from './context'
 import { Customize } from './pilot'
 
-const areas = [
-  ['Plugins', Plug, 'Connect tools and services.'],
-  ['Skills', Sparkles, 'Choose what your agent can do.'],
-  ['Skill workshop', WandSparkles, 'Create and test skills.'],
-  ['Templates', LayoutTemplate, 'Start from a saved setup.'],
-  ['Agent settings', Settings2, 'Edit the profile and behaviour.'],
-] as const
 export function CustomizeWorkspace() {
+  const { section } = useSearch({ from: '/_authenticated/customize' })
   const data = useContext(GatewayContext)
+  if (
+    consolePreview &&
+    section === 'templates' &&
+    !data?.denied &&
+    !data?.unavailable
+  )
+    return <TemplateBrowser />
   return (
     <Page title='Customize'>
       {data?.denied || data?.unavailable ? (
@@ -38,22 +34,19 @@ export function CustomizeWorkspace() {
         ) : (
           <p>No agents available to customize.</p>
         )
+      ) : consolePreview ? (
+        <Link
+          to='/customize'
+          search={{ section: 'templates' }}
+          className='block rounded-xl border bg-card p-5 hover:border-primary'
+        >
+          <h2 className='font-medium'>Templates &rarr;</h2>
+          <p className='mt-1 text-sm text-muted-foreground'>
+            Browse OpenClaw agent templates.
+          </p>
+        </Link>
       ) : (
-        <section>
-          <div className='mb-5 flex flex-wrap items-center gap-3'>
-            <h2 className='font-medium'>Agent customization</h2>
-            <SoonLabel prominent />
-          </div>
-          <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
-            {areas.map(([label, Icon, text]) => (
-              <div key={label} className='rounded-xl border bg-card p-5'>
-                <Icon className='mb-5 size-5 text-primary' />
-                <h3 className='font-medium'>{label}</h3>
-                <p className='mt-1 text-sm text-muted-foreground'>{text}</p>
-              </div>
-            ))}
-          </div>
-        </section>
+        <p>Agent customization is unavailable for this account.</p>
       )}
     </Page>
   )

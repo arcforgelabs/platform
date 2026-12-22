@@ -162,7 +162,9 @@ export function Buy({ statusPage = false }: { statusPage?: boolean }) {
           </CardTitle>
         </CardHeader>
         <CardContent className='space-y-4'>
-          <p>Test checkout only. No live payments are accepted.</p>
+          {(status || (!statusPage && products.length > 0)) && (
+            <p>Test checkout only. No live payments are accepted.</p>
+          )}
           {statusPage ? (
             <>
               <p role='status'>
@@ -232,10 +234,6 @@ export function Buy({ statusPage = false }: { statusPage?: boolean }) {
                 : 'Check an existing payment'}
             </a>
           </p>
-          <p className='text-sm text-muted-foreground'>
-            Existing-customer changes, billing portal, resize and deletion are
-            not available here.
-          </p>
         </CardContent>
       </Card>
     </main>
@@ -256,10 +254,7 @@ export function BuyMoved() {
           </CardTitle>
         </CardHeader>
         <CardContent className='space-y-4'>
-          <p>
-            Plans are now in the console, with the price, GST and terms before
-            you pay. Sign in to choose a plan.
-          </p>
+          <p>Sign in to set up your agent and review costs.</p>
           <Button asChild>
             <a href='/create-agent'>Sign in and create an agent</a>
           </Button>

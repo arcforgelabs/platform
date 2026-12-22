@@ -13,7 +13,6 @@ import {
 import { ApiError, getJson, useMe } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
-import { SoonLabel } from '@/components/future-action'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { useOrganisation } from '@/components/layout/use-organisation'
@@ -43,7 +42,7 @@ export function SystemsWorkspace() {
           <ManagedInventory />
         ) : data.denied || data.unavailable || !data.machines ? (
           <div className='mx-auto max-w-5xl'>
-            <h1 className='text-xl max-md:sr-only'>Systems</h1>
+            <h1 className='console-page-title text-xl'>Systems</h1>
             <p role='status' className='mt-4 text-muted-foreground'>
               System information is unavailable.
             </p>
@@ -83,7 +82,7 @@ function ManagedInventory() {
         return (
           <div className='space-y-4'>
             <div className='flex flex-wrap items-center gap-2'>
-              <h1 className='text-xl max-md:sr-only'>Systems</h1>
+              <h1 className='console-page-title text-xl'>Systems</h1>
             </div>
             {!accounts.length ? (
               <p role='status'>No organisation is available.</p>
@@ -176,7 +175,7 @@ function Inventory({
     <div className='grid min-w-0 gap-5 md:grid-cols-[14rem_minmax(0,1fr)]'>
       <aside className='min-w-0 md:min-h-[calc(100svh-4rem)] md:border-e md:pe-4'>
         {!managed && (
-          <h1 className='mb-4 text-lg font-semibold text-strong max-md:sr-only'>
+          <h1 className='console-page-title mb-4 text-lg font-semibold text-strong'>
             Systems
           </h1>
         )}
@@ -254,11 +253,6 @@ function Inventory({
                     : 'Managed computer'}
                 </p>
               </div>
-              {!managed && (
-                <div className='flex items-center gap-2 text-sm text-muted-foreground'>
-                  Resource history <SoonLabel />
-                </div>
-              )}
             </div>
             {'machine' in current ? (
               <MachineDetails machine={current.machine} />
@@ -378,10 +372,6 @@ function ComputerDetails({ record }: { record: Computer }) {
           </Link>
         </div>
       )}
-      <div className='flex items-center justify-between gap-3 p-4'>
-        <span>Resource history</span>
-        <SoonLabel />
-      </div>
     </section>
   )
 }

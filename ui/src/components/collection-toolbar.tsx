@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { useIsMobile } from '@/hooks/use-mobile'
+import { usePhoneHeader } from '@/hooks/use-mobile'
 import { EmptyState } from '@/components/empty-state'
 import { useHeaderActionsSlot } from '@/components/layout/header-actions'
 
@@ -16,7 +16,7 @@ export function CollectionToolbar({
   action,
 }: CollectionToolbarProps) {
   const slot = useHeaderActionsSlot()
-  const phone = useIsMobile()
+  const phone = usePhoneHeader()
   const inHeader = phone && slot !== null
   return (
     <div className='flex items-center justify-end gap-2'>

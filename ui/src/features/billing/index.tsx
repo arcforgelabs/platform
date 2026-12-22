@@ -19,7 +19,7 @@ import { day, money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/empty-state'
-import { FutureAction } from '@/components/future-action'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 import { OrganisationStatement } from '@/features/usage/statement'
@@ -39,11 +39,24 @@ const notConnected: BillingData = {
 }
 
 export function Billing() {
-  const query = useBilling()
+  const me = useMe()
+  const { active, accounts, requested } = useOrganisation()
+  const restricted = !!active && active.role !== 'owner'
+  const query = useBilling(!restricted)
+  if (restricted)
+    return (
+      <Page fluid title='Billing'>
+        <p>Organisation billing is unavailable for this account.</p>
+      </Page>
+    )
+  if (me.isError) return <p role='alert'>Billing unavailable.</p>
+  const other =
+    accounts.length > 1 ||
+    (requested !== undefined && (!active || active.id !== accounts[0]?.id))
   const missing = query.error instanceof ApiError && query.error.status === 404
   return (
     <Page fluid title='Billing'>
-      {missing ? (
+      {missing || other ? (
         <AccountBilling />
       ) : (
         <QueryView query={query} what='Billing'>
@@ -56,36 +69,19 @@ export function Billing() {
 
 function AccountBilling() {
   const me = useMe()
-  const [selected, setSelected] = useState<string>()
-  const owners = me.data?.accounts?.filter((a) => a.role === 'owner') ?? []
-  const active = owners.find((a) => a.id === selected) ?? owners[0]
+  const { active, requested } = useOrganisation()
   const legacy = <BillingView billing={notConnected} />
-  if (!active || demo) return legacy
+  const scoped = (me.data?.accounts?.length ?? 0) > 1 || requested !== undefined
+  if (scoped && active?.role !== 'owner')
+    return <p>Organisation billing is unavailable for this account.</p>
+  if (active?.role !== 'owner' || demo) return legacy
   return (
     <div className='space-y-4'>
-      {owners.length > 1 ? (
-        <select
-          aria-label='Billing organisation'
-          className='rounded-lg border bg-background p-2'
-          value={active.id}
-          onChange={(e) => setSelected(e.target.value)}
-        >
-          {owners.map((a) => (
-            <option value={a.id} key={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <p>{active.name}</p>
-      )}
-      <div className='flex flex-wrap gap-3'>
-        <FutureAction>Set automatic top-ups</FutureAction>
-      </div>
       <OrganisationStatement
         key={active.id}
         accountId={active.id}
         fallback={
+          me.data?.accounts?.length === 1 &&
           active.id === me.data?.accounts?.[0]?.id ? (
             legacy
           ) : (

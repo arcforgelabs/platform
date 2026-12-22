@@ -9,11 +9,13 @@ import {
   YAxis,
 } from 'recharts'
 import { ApiError, getJson, useMe } from '@/lib/api'
+import { consolePreview } from '@/lib/console-preview'
 import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganisation } from '@/components/layout/use-organisation'
+import { Credits } from '@/features/onboarding/cloud-agent'
 import { OrganisationStatement } from './statement'
 
 type Day = {
@@ -132,7 +134,8 @@ export function RecordedSpend() {
       : [d]
   )
   return (
-    <div className='grid min-w-0 gap-6'>
+    <div className='grid min-w-0 grid-cols-1 gap-6'>
+      {consolePreview && <Credits key={id} account={id} />}
       <Card className='gap-5 rounded-2xl p-5'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
           <div>
@@ -142,13 +145,13 @@ export function RecordedSpend() {
             </p>
           </div>
           <Tabs
-            className='w-full sm:w-auto'
+            className='w-full @lg/content:w-auto'
             value={range}
             onValueChange={setRange}
           >
             <TabsList
               aria-label='Spend period'
-              className='grid h-auto w-full grid-cols-2 sm:flex sm:w-fit'
+              className='grid h-auto w-full grid-cols-2 @lg/content:flex @lg/content:w-fit'
             >
               {['7', '30', '90', 'all'].map((r) => (
                 <TabsTrigger key={r} value={r}>
@@ -173,7 +176,7 @@ export function RecordedSpend() {
           </p>
         ) : (
           <>
-            <dl className='grid gap-4 sm:grid-cols-3'>
+            <dl className='grid gap-4 @lg/content:grid-cols-3'>
               {totals.map((t) => (
                 <div key={t.key}>
                   <dt className='text-sm text-muted-foreground'>{t.label}</dt>
@@ -285,7 +288,7 @@ export function RecordedSpend() {
           Only recorded charges are included. Unavailable costs are excluded.
         </p>
       </Card>
-      <OrganisationStatement key={id} accountId={id} />
+      <OrganisationStatement key={'statement-' + id} accountId={id} />
     </div>
   )
 }

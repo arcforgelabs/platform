@@ -3,7 +3,7 @@ import { Slot } from '@radix-ui/react-slot'
 import { VariantProps, cva } from 'class-variance-authority'
 import { PanelLeftIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { useIsMobile } from '@/hooks/use-mobile'
+import { useDrawerLayout } from '@/hooks/use-mobile'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
@@ -65,8 +65,11 @@ function SidebarProvider({
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }) {
-  const isMobile = useIsMobile()
+  const isMobile = useDrawerLayout()
   const [openMobile, setOpenMobile] = React.useState(false)
+
+  // Returning to a drawer layout must not reopen a previous overlay.
+  if (!isMobile && openMobile) setOpenMobile(false)
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -188,7 +191,7 @@ function Sidebar({
           data-mobile='true'
           // The OpenClaw Control UI phone drawer: inset from the screen edge,
           // round on the open side, over a 44% backdrop.
-          className='top-[calc(8px+env(safe-area-inset-top))] bottom-[calc(8px+env(safe-area-inset-bottom))] h-auto w-(--sidebar-width) max-w-[calc(100vw-env(safe-area-inset-left)-env(safe-area-inset-right))] overflow-hidden rounded-e-[22px] border-0 bg-sidebar p-0 text-sidebar-foreground shadow-[var(--shadow-xl)] [&>button]:hidden'
+          className='top-[calc(8px+env(safe-area-inset-top))] bottom-[calc(8px+env(safe-area-inset-bottom))] h-auto w-(--sidebar-width) max-w-[calc(100vw-env(safe-area-inset-left)-env(safe-area-inset-right))] overflow-hidden overscroll-contain rounded-e-[22px] border-0 bg-sidebar p-0 text-sidebar-foreground shadow-[var(--shadow-xl)] [&>button]:hidden'
           overlayClassName='bg-black/44'
           style={
             {
@@ -237,7 +240,7 @@ function Sidebar({
             : 'inset-e-0 group-data-[collapsible=offcanvas]:-inset-e-[calc(var(--sidebar-width))]',
           // Adjust the padding for floating and inset variants.
           variant === 'floating' || variant === 'inset'
-            ? 'p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]'
+            ? 'p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]'
             : 'group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-e group-data-[side=right]:border-s',
           className
         )}
@@ -316,7 +319,7 @@ function SidebarInset({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot='sidebar-inset'
       className={cn(
-        'relative flex w-full flex-1 flex-col bg-background',
+        'relative flex w-full min-w-0 flex-1 flex-col bg-background',
         'md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm',
         className
       )}
@@ -529,7 +532,7 @@ function SidebarMenuButton({
     />
   )
 
-  if (!tooltip) {
+  if (!tooltip || isMobile) {
     return button
   }
 
@@ -545,7 +548,7 @@ function SidebarMenuButton({
       <TooltipContent
         side='right'
         align='center'
-        hidden={state !== 'collapsed' || isMobile}
+        hidden={state !== 'collapsed'}
         {...tooltip}
       />
     </Tooltip>

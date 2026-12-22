@@ -19,7 +19,14 @@
     color-mix(in srgb, var(--foreground) 6%, var(--card))
   );
 }
-[data-slot='card']:is(:hover, :has(:focus-visible)) .artwork-illustrated {
+.row-open {
+  --agent-artwork-surface: var(--card);
+}
+[data-slot='card']:is(:hover, :has(:focus-visible)) .row-open {
+  --agent-artwork-surface: color-mix(in srgb, var(--primary) 10%, var(--card));
+}
+[data-slot='card']:is(:hover, :has(:focus-visible)):has(.artwork-illustrated)
+  :is(.artwork-illustrated, .row-open) {
   --agent-artwork-surface: color-mix(
     in srgb,
     var(--artwork-shell) 21%,
@@ -27,15 +34,21 @@
   );
 }
 .agent-artwork,
-.agent-artwork .artwork-control {
+.agent-artwork .artwork-control,
+.row-open {
   background-color: var(--agent-artwork-surface);
 }
-.agent-artwork .artwork-control {
+.agent-artwork .artwork-control,
+.row-open {
   box-shadow: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .agent-artwork .artwork-control {
     transition-property: color, border-color;
+  }
+  .row-open {
+    transition-property: color, border-color, --agent-artwork-surface;
+    transition-duration: 200ms, 200ms, 140ms;
   }
   .artwork-illustrated {
     transition: --agent-artwork-surface 140ms;

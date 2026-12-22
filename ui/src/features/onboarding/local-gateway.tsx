@@ -15,13 +15,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 
 export function LocalGateway({
@@ -230,20 +223,14 @@ function Step({
 // The Agents page opens this from the Create agent menu, so the page shows
 // no panel per account (Samuel, 24 Nov 2026: noisy parts go behind buttons).
 export function PairGatewayDialog({
-  accounts,
+  selected,
   open,
   onOpenChange,
 }: {
-  accounts: AccountSummary[]
+  selected: AccountSummary
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const sorted = [...accounts].sort(
-    (a, b) => Number(b.role === 'owner') - Number(a.role === 'owner')
-  )
-  const [chosen, setChosen] = useState('')
-  const selected = sorted.find((a) => a.id === chosen) ?? sorted[0]
-  if (!selected) return null
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-xl [&>*]:min-w-0'>
@@ -255,20 +242,6 @@ export function PairGatewayDialog({
             Your own Linux machine. Arc Forge gets no access to it.
           </DialogDescription>
         </DialogHeader>
-        {sorted.length > 1 && (
-          <Select value={selected.id} onValueChange={setChosen}>
-            <SelectTrigger aria-label='Account' className='w-full'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {sorted.map((a) => (
-                <SelectItem key={a.id} value={a.id}>
-                  {a.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
         <LocalGateway
           key={selected.id}
           account={selected.id}

@@ -4,19 +4,20 @@ import {
   Cable,
   ChevronDown,
   Funnel,
+  Ellipsis,
   Laptop,
   LayoutGrid,
   List,
   Plus,
   Upload,
 } from 'lucide-react'
-import { useAccounts } from '@/lib/accounts-api'
 import { type Claw, useClaws } from '@/lib/api'
 import {
   type SelfHostedGateway,
   useSelfHostedGateways,
 } from '@/lib/local-gateways-api'
 import { cn } from '@/lib/utils'
+import { useDrawerLayout, usePhoneHeader } from '@/hooks/use-mobile'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -34,6 +35,7 @@ import {
 } from '@/components/ui/tooltip'
 import { CollectionToolbar } from '@/components/collection-toolbar'
 import { EmptyState } from '@/components/empty-state'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
@@ -66,11 +68,16 @@ function savedView(): View {
 
 // The code keeps the word claw; people see Agents, the OpenClaw word.
 export function Claws() {
-  const { backup, tool } = useSearch({ from: '/_authenticated/agents' })
+  const drawer = useDrawerLayout(),
+    phone = usePhoneHeader(),
+    tablet = drawer && !phone
+  const { backup, tool } =
+    useSearch({ from: '/_authenticated/agents', shouldThrow: false }) ?? {}
   const query = useClaws()
-  const { data: accounts } = useAccounts()
+  const { active, canCreate } = useOrganisation()
+
   const selfHosted = useSelfHostedGateways(
-    backup || tool === 'import' ? [] : (accounts ?? [])
+    backup || tool === 'import' || !active ? [] : [active]
   )
 
   const [view, setView] = useState<View>(savedView)
@@ -111,11 +118,13 @@ export function Claws() {
           }
           action={
             <div className='flex'>
-              <Button asChild className='rounded-e-none'>
-                <Link to='/create-agent'>
-                  <Plus /> Create agent
-                </Link>
-              </Button>
+              {canCreate && !tablet && (
+                <Button asChild className='rounded-e-none'>
+                  <Link to='/create-agent'>
+                    <Plus /> Create agent
+                  </Link>
+                </Button>
+              )}
               <DropdownMenu modal={false}>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -123,9 +132,14 @@ export function Claws() {
                       <Button
                         size='icon'
                         aria-label='More ways to add an agent'
-                        className='rounded-s-none border-s border-primary-foreground/20'
+                        variant={tablet || !canCreate ? 'ghost' : 'default'}
+                        className={
+                          tablet || !canCreate
+                            ? 'text-muted-foreground'
+                            : 'rounded-s-none border-s border-primary-foreground/20'
+                        }
                       >
-                        <ChevronDown />
+                        {tablet || !canCreate ? <Ellipsis /> : <ChevronDown />}
                       </Button>
                     </DropdownMenuTrigger>
                   </TooltipTrigger>
@@ -139,12 +153,12 @@ export function Claws() {
                       <Upload /> Import agent
                     </Link>
                   </DropdownMenuItem>
-                  {!!accounts?.length && (
+                  {active && (
                     <DropdownMenuItem onSelect={() => setConnectOpen(true)}>
                       <Laptop /> Connect a computer
                     </DropdownMenuItem>
                   )}
-                  {!!accounts?.length && (
+                  {active && (
                     <DropdownMenuItem onSelect={() => setPairOpen(true)}>
                       <Cable /> Pair a Local Gateway
                     </DropdownMenuItem>
@@ -168,16 +182,17 @@ export function Claws() {
       }
     >
       <TwoStepNudge />
-      {!!accounts?.length && (
+      {active && (
         <ConnectComputerDialog
-          accounts={accounts}
+          key={active.id}
+          accounts={[active]}
           open={connectOpen}
           onOpenChange={setConnectOpen}
         />
       )}
-      {!!accounts?.length && (
+      {active && (
         <PairGatewayDialog
-          accounts={accounts}
+          selected={active}
           open={pairOpen}
           onOpenChange={setPairOpen}
         />
@@ -329,7 +344,6 @@ function Agents({
     <>
       {shown.length === 0 ? (
         <EmptyState
-          item='ghost'
           shape='cards'
           title={
             filter === 'unknown'

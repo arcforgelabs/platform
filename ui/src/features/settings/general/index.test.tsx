@@ -20,8 +20,12 @@ describe('General settings', () => {
       me: { ...me('member'), uid: 'viewer' },
       'me-account': account,
     })
-    await expect.element(screen.getByText('Coming soon')).toBeVisible()
-    await expect.element(screen.getByText(/Agent ready/)).toBeVisible()
+    await expect
+      .element(screen.getByText('Notification preferences are unavailable.'))
+      .toBeVisible()
+    await expect
+      .element(screen.getByText(/Agent ready/))
+      .not.toBeInTheDocument()
     expect(screen.getByText(/Billing/).elements()).toHaveLength(0)
   })
 
@@ -70,7 +74,13 @@ describe('General settings', () => {
       },
     })
     await expect.element(s.getByText('Organisation ID c7k2mq')).toBeVisible()
+    expect(s.getByText('Organisation ID c7k2mn').elements()).toHaveLength(0)
+    expect(s.getByRole('button', { name: 'Rename' }).elements()).toHaveLength(0)
+    await s.getByRole('button', { name: 'Open navigation' }).click()
+    await s.getByRole('button', { name: 'Eli Lee', exact: true }).click()
+    await s.getByRole('menuitem', { name: 'Another team' }).click()
     await expect.element(s.getByText('Organisation ID c7k2mn')).toBeVisible()
+    expect(s.getByText('Organisation ID c7k2mq').elements()).toHaveLength(0)
     await expect.element(s.getByText('admin', { exact: true })).toBeVisible()
     await expect
       .element(s.getByRole('combobox', { name: 'Theme' }))

@@ -1,7 +1,7 @@
 import '@/styles/index.css'
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import type { Claw } from '@/lib/api'
 
 const claws: Claw[] = [
@@ -25,14 +25,16 @@ describe('Agents page', () => {
       'fetch',
       vi.fn(async (url: string) =>
         Response.json(
-          url.endsWith('/c7k2mq/local-gateways')
-            ? [{ id: 'g1', name: 'studio-box', paired_at: 1 }]
-            : []
+          url.endsWith('/removal')
+            ? { removal: null }
+            : url.endsWith('/c7k2mq/local-gateways')
+              ? [{ id: 'g1', name: 'studio-box', paired_at: 1 }]
+              : []
         )
       )
     )
     const s = await renderRoute('/agents', {
-      claws,
+      claws: [{ ...claws[0], account: 'c7k2mq' }],
       me: {
         email: 'jordan@acme.example',
         name: 'Jordan',
@@ -88,6 +90,7 @@ describe('Agents page', () => {
       .element(s.getByRole('dialog', { name: 'Pair a Local Gateway' }))
       .toBeVisible()
     const dialog = s.getByRole('dialog', { name: 'Pair a Local Gateway' })
+    expect(dialog.getByRole('combobox').elements()).toHaveLength(0)
     await expect.element(dialog.getByText('studio-box')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Disconnect studio-box' }))
@@ -97,6 +100,57 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
+  it('scopes cloud, Local and backup links on switching organisations', async () => {
+    const fetcher = vi.fn(async (url: string) =>
+      Response.json(
+        url.endsWith('/removal')
+          ? { removal: null }
+          : url.endsWith('/c7k2mq/local-gateways')
+            ? [{ id: 'g1', name: 'Office gateway', paired_at: 1 }]
+            : []
+      )
+    )
+    vi.stubGlobal('fetch', fetcher)
+    const s = await renderRoute('/agents', {
+      claws: [
+        { ...claws[0], account: 'c7k2mq' },
+        {
+          ...claws[0],
+          name: 'studio',
+          label: 'Studio helper',
+          account: 'c235hc',
+        },
+        { ...claws[0], name: 'untagged', label: 'Legacy agent' },
+      ],
+      backups: [{ claw: 'acme', label: 'Acme assistant', points: [] }],
+      me: {
+        email: 'switch@example.test',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [
+          { id: 'c7k2mq', name: 'Acme', role: 'owner' },
+          { id: 'c235hc', name: 'Studio', role: 'owner' },
+        ],
+      },
+    })
+    await expect.element(s.getByText('Acme assistant')).toBeVisible()
+    await expect.element(s.getByText('Office gateway')).toBeVisible()
+    expect(s.getByText('Studio helper').elements()).toHaveLength(0)
+    expect(s.getByText('Legacy agent').elements()).toHaveLength(0)
+    expect(
+      fetcher.mock.calls.some(([url]) => url.includes('c235hc/local-gateways'))
+    ).toBe(false)
+    await s.getByRole('button', { name: 'Open navigation' }).click()
+    await s.getByRole('button', { name: 'Acme', exact: true }).click()
+    await s.getByRole('menuitem', { name: 'Studio' }).click()
+    await expect.element(s.getByText('Studio helper')).toBeVisible()
+    expect(s.getByText('Acme assistant').elements()).toHaveLength(0)
+    expect(s.getByText('Office gateway').elements()).toHaveLength(0)
+    await s.router.navigate({ to: '/agents', search: { backup: 'acme' } })
+    await expect
+      .element(s.getByText('Backups are not available for this agent.'))
+      .toBeVisible()
+  })
   it('keeps link hover brief and confirms a real clipboard result', async () => {
     const url = 'https://acme.example.test/agent?view=chat'
     const write = vi
@@ -152,7 +206,11 @@ describe('Agents page', () => {
       ],
     })
     await expect
-      .element(s.getByRole('button', { name: 'Offline. Version 2026.12.3' }))
+      .element(
+        s.getByRole('button', {
+          name: /Open notification for .*Gateway offline/,
+        })
+      )
       .toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Loading backup status' }))
@@ -254,7 +312,31 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
-  it('expands Open only near its artwork button in Cards and List', async () => {
+  it('keeps the picture beside the name in narrow lists', async () => {
+    const { innerWidth, innerHeight } = window
+    const s = await renderRoute('/agents', { claws })
+    await s.getByRole('tab', { name: 'List' }).click()
+    try {
+      for (const width of [602, 375, 320]) {
+        await page.viewport(width, 900)
+        const open = s
+          .getByRole('link', { name: 'Open Acme assistant' })
+          .element()
+        const row = open.closest('li')!
+        const picture = row
+          .querySelector('.agent-artwork')!
+          .getBoundingClientRect()
+        const name = row.querySelector('h3')!.getBoundingClientRect()
+        expect(picture.right).toBeLessThan(name.left)
+        expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth)
+        if (width === 602)
+          expect(row.getBoundingClientRect().height).toBeLessThan(135)
+      }
+    } finally {
+      await page.viewport(innerWidth, innerHeight)
+    }
+  })
+  it('expands Open near its icon in both layouts and keeps it under the name in List', async () => {
     const agents: Claw[] = [
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
@@ -266,6 +348,16 @@ describe('Agents page', () => {
       for (const agent of agents) {
         const open = s.getByRole('link', { name: `Open ${agent.label}` })
         const label = open.getByText('Open', { exact: true })
+        if (view === 'List') {
+          const name = s
+            .getByRole('heading', { name: agent.label })
+            .element()
+            .getBoundingClientRect()
+          const button = open.element().getBoundingClientRect()
+          expect(button.top).toBeGreaterThan(name.bottom)
+          expect(button.left).toBeCloseTo(name.left, 0)
+          expect(open.element().closest('.agent-artwork')).toBeNull()
+        }
         const other = agents.find((candidate) => candidate !== agent)!
         const otherLabel = s
           .getByRole('link', { name: `Open ${other.label}` })
@@ -289,8 +381,10 @@ describe('Agents page', () => {
           })
         )
         await expect.element(label).toHaveStyle({ opacity: '1' })
-        const artwork = open.element().closest('.agent-artwork')!
-        const controls = artwork.querySelectorAll('.artwork-control')
+        const artwork = card.querySelector('.agent-artwork')!
+        const controls = card.querySelectorAll(
+          '.agent-artwork .artwork-control, .row-open'
+        )
         expect(controls).toHaveLength(view === 'Cards' ? 2 : 1)
         for (const control of controls) {
           expect(getComputedStyle(control).backgroundColor).toBe(
@@ -325,9 +419,16 @@ describe('Agents page', () => {
       },
       backups: [],
     })
+    await s
+      .getByRole('button', {
+        name: 'Open notification for Acme assistant: Connection lost',
+      })
+      .click()
+    const notice = s.getByRole('dialog', { name: 'Connection lost' })
     await expect
-      .element(s.getByText('Connection lost · Settings read-only'))
+      .element(notice.getByText(/Settings are read-only/))
       .toBeVisible()
+    await userEvent.keyboard('{Escape}')
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
     await expect
       .element(s.getByRole('menuitem', { name: 'Rename' }))
@@ -341,12 +442,29 @@ describe('Agents page', () => {
     const search = s
       .getByRole('button', { name: 'Search', exact: true })
       .first()
-    expect(inbox.element().closest('li')?.previousElementSibling).toBe(
-      search.element().closest('li')
-    )
+    const previous = inbox.element().closest('li')?.previousElementSibling
+    if (inbox.element().closest('[data-mobile="true"]')) {
+      expect(previous?.querySelector('a')?.getAttribute('href')).toBe('/')
+      expect(
+        previous?.previousElementSibling
+          ?.querySelector('a')
+          ?.getAttribute('href')
+      ).toBe('/create-agent')
+      expect(previous?.previousElementSibling?.previousElementSibling).toBe(
+        search.element().closest('li')
+      )
+    } else {
+      expect(previous).toBe(search.element().closest('li'))
+    }
     await inbox.click()
     await expect
       .element(s.getByText('Connection lost', { exact: true }))
+      .toBeVisible()
+    await s
+      .getByRole('menuitem', { name: /Acme assistant.*Connection lost/ })
+      .click()
+    await expect
+      .element(notice.getByText(/Settings are read-only/))
       .toBeVisible()
   })
   it('reveals Open when the link receives keyboard focus', async () => {
@@ -513,7 +631,7 @@ describe('Agents page', () => {
       Response.json({ ticket: { id: 's000000000', account: 'c7k2mq' } })
     )
     // The person is on two accounts; the ticket goes to the box's own one.
-    const user = await renderRoute('/agents', {
+    const user = await renderRoute('/agents?account=c7k2mq', {
       claws: [{ ...claws[0], account: 'c7k2mq' }],
       backups: [],
       me: {
@@ -594,11 +712,7 @@ describe('Agents page', () => {
         accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
       },
     })
-    await expect
-      .element(
-        s.getByText('Create one, or ask your Arc Forge contact to add you.')
-      )
-      .toBeVisible()
+    await expect.element(s.getByText('Create your first agent.')).toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Create agent' }))
       .toHaveAttribute('href', '/create-agent')

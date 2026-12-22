@@ -159,7 +159,7 @@ describe('Usage page before usage is connected', () => {
       .element(s.getByRole('link', { name: 'View invoice INV-1' }))
       .toHaveAttribute('href', '/api/accounts/c7k2mq/billing/statement/in_1')
     await expect
-      .element(s.getByText('Unavailable', { exact: true }))
+      .element(s.getByRole('definition').filter({ hasText: 'Unavailable' }))
       .toBeVisible()
     await expect.element(s.getByText('$0.00', { exact: true })).toBeVisible()
     await expect.element(s.getByText(/Includes pending charges/)).toBeVisible()

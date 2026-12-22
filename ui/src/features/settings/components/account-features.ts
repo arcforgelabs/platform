@@ -4,6 +4,7 @@ import { useMe, type Me } from '@/lib/api'
 // only after its route and verified producer are available. They control
 // display only. The Worker always checks authority independently.
 type Features = {
+  integrations?: { name: string; description: string }[]
   preferences?: boolean
   activity?: { agents: { id: string; name: string }[] }
   plan?: string

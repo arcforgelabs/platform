@@ -1,12 +1,19 @@
 import { useState, useRef, useEffect } from 'react'
-import { Link, useLocation } from '@tanstack/react-router'
-import { LogOut, PanelLeft } from 'lucide-react'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { LogOut, PanelLeft, Plug, LayoutTemplate } from 'lucide-react'
 import { useMe } from '@/lib/api'
+import { consolePreview } from '@/lib/console-preview'
+import { usePhoneHeader } from '@/hooks/use-mobile'
+import { useSidebar } from '@/components/ui/sidebar'
+import { Requests } from '@/features/support'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { sectionOf } from './data/sidebar-data'
+import { sidebarData, sectionOf } from './data/sidebar-data'
+import { PilotInbox } from './pilot-inbox'
 import { useSectionPanel, SectionPanelContext } from './section-panel'
+import { SectionPanelFrame } from './section-panel-frame'
 import { SignOutDialog } from './sign-out-dialog'
+import { useOrganisation } from './use-organisation'
 
 function SignOut() {
   const [open, setOpen] = useState(false)
@@ -63,6 +70,7 @@ function HeadButton({
         <Button
           variant='ghost'
           size='icon'
+          data-panel-focus
           className='size-8 text-muted-foreground'
           onClick={onClick}
           aria-label={label}
@@ -80,10 +88,14 @@ export function SectionPanelProvider({
 }: {
   children: React.ReactNode
 }) {
-  const section = useSection()
+  const current = useSection()
+  const navigate = useNavigate()
+  const { isMobile } = useSidebar()
   const [open, setOpenState] = useState(readOpen)
-  const [peeked, setPeeked] = useState<string>()
-  const preview = !!section && peeked === section.title
+  const [peeked, setPeeked] = useState<typeof current>()
+  if (isMobile && peeked) setPeeked(undefined)
+  const preview = !isMobile && !!peeked
+  const section = preview ? peeked : current
   const timer = useRef<number | undefined>(undefined)
   const trigger = useRef<HTMLElement | null>(null)
   const panel = useRef<HTMLElement | null>(null)
@@ -95,22 +107,39 @@ export function SectionPanelProvider({
   const leave = () => {
     cancel()
     timer.current = window.setTimeout(() => {
-      if (!panel.current?.contains(document.activeElement)) setPeeked(undefined)
-    }, 220)
+      if (
+        !panel.current?.contains(document.activeElement) ||
+        !document.activeElement?.matches(':focus-visible')
+      )
+        setPeeked(undefined)
+    }, 130)
   }
-  const peek = (element: HTMLElement, focus = false) => {
-    if (open || !section) return
+  const peek = (
+    element: HTMLElement,
+    target: NonNullable<typeof current>,
+    focus = false
+  ) => {
+    if (open) return
     trigger.current = element
     cancel()
-    setPeeked(section.title)
+    if (!focus && !preview) {
+      timer.current = window.setTimeout(() => setPeeked(target), 300)
+      return
+    }
+    setPeeked(target)
     if (focus)
-      requestAnimationFrame(() => panel.current?.querySelector('a')?.focus())
+      requestAnimationFrame(() =>
+        panel.current
+          ?.querySelector<HTMLElement>('a, [data-panel-focus]')
+          ?.focus()
+      )
   }
   useEffect(() => {
     if (!preview) return
     function escape(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.preventDefault()
+        cancel()
         setPeeked(undefined)
         trigger.current?.focus()
       }
@@ -132,9 +161,11 @@ export function SectionPanelProvider({
       document.removeEventListener('focusin', outside)
     }
   }, [preview])
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(() => () => window.clearTimeout(timer.current), [isMobile])
   const setOpen = (v: boolean) => {
     close()
+    if (v && preview && section !== current && section)
+      void navigate({ to: section.items[0]?.url ?? section.paths[0] })
     setOpenState(v)
     try {
       localStorage.setItem(KEY, v ? 'open' : 'closed')
@@ -161,73 +192,124 @@ export function SectionPanelProvider({
   )
 }
 
-export function SectionSidebar() {
-  const { section, open, setOpen, preview, leave, cancel, close, panel } =
-    useSectionPanel()
-  if (!section || (!open && !preview)) return null
+export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
+  const { isMobile, setOpenMobile } = useSidebar()
+  const { active } = useOrganisation()
+  const { pathname, search } = useLocation()
+  const staff = useMe().data?.staff
+  const { section, open, setOpen, preview, close } = useSectionPanel()
+  if (isMobile !== drawer || (!drawer && (!section || (!open && !preview))))
+    return null
+  const customize = section?.title === 'Customize'
+  const support = section?.title === 'Support'
+  const title = support ? 'Requests' : (section?.title ?? 'Pages')
+  const Tag = support ? 'aside' : 'nav'
+  const items =
+    section?.items ??
+    sidebarData.navGroups.flatMap((group) =>
+      group.items.flatMap((item) =>
+        item.url && !item.menu && (!item.staffOnly || staff) ? [item] : []
+      )
+    )
+  function select() {
+    close()
+    if (drawer) setOpenMobile(false)
+  }
   return (
-    <div
-      className={
-        open
-          ? 'hidden shrink-0 md:flex'
-          : 'relative z-40 hidden w-0 shrink-0 md:flex'
-      }
-    >
-      <nav
-        aria-label={section.title}
-        ref={panel}
-        id='section-panel'
-        onPointerEnter={cancel}
-        onPointerLeave={leave}
-        onFocus={cancel}
-        onBlur={leave}
-        className={
-          'my-2 flex w-60 shrink-0 flex-col gap-1 overflow-y-auto border-s border-sidebar-border px-2 py-1 ' +
-          (open
-            ? ''
-            : 'absolute inset-y-0 start-0 rounded-xl border bg-sidebar shadow-lg')
-        }
-      >
-        <div className='flex h-11 items-center gap-0.5 ps-2'>
-          <h2 className='me-auto text-base font-semibold whitespace-nowrap text-strong'>
-            {section.title}
-          </h2>
+    <SectionPanelFrame as={Tag} title={title} drawer={drawer}>
+      <div className='flex h-11 shrink-0 items-center gap-0.5 ps-2'>
+        <h2 className='me-auto text-sm font-semibold whitespace-nowrap text-strong'>
+          {title}
+        </h2>
+        {!drawer && (
           <HeadButton
-            label={`${open ? 'Hide' : 'Pin'} ${section.title}`}
+            label={
+              support
+                ? open
+                  ? 'Collapse support sidebar'
+                  : 'Pin support sidebar'
+                : `${open ? 'Hide' : 'Pin'} ${title}`
+            }
             onClick={() => setOpen(!open)}
           >
             <PanelLeft />
           </HeadButton>
-        </div>
-        {section.items.map((item) => (
+        )}
+      </div>
+      {customize && (
+        <>
           <Link
-            key={item.url as string}
-            to={item.url}
-            onClick={close}
-            search={section.title === 'People' ? true : undefined}
-            activeOptions={{ exact: true, includeSearch: false }}
-            className='flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-strong [&>svg]:size-4 [&>svg]:shrink-0'
+            to='/customize'
+            onClick={select}
+            activeOptions={{ exact: true, explicitUndefined: true }}
+            search={{ section: undefined }}
+            className='flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted aria-[current=page]:bg-muted'
           >
-            {item.icon && <item.icon />}
-            {item.title}
+            <Plug size={16} />
+            Overview
           </Link>
-        ))}
-        {section.title === 'Settings' && <SignOut />}
-      </nav>
-    </div>
+
+          {consolePreview && (
+            <Link
+              to='/customize'
+              search={{ section: 'templates' }}
+              onClick={select}
+              className='flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted aria-current:bg-muted'
+            >
+              <LayoutTemplate size={16} />
+              Templates
+            </Link>
+          )}
+        </>
+      )}
+      {support && active && (
+        <Requests
+          key={active.id}
+          account={active.id}
+          ticket={
+            pathname === '/support' &&
+            'ticket' in search &&
+            typeof search.ticket === 'string'
+              ? search.ticket
+              : undefined
+          }
+          onSelect={select}
+        />
+      )}
+      {items.map((item) => (
+        <Link
+          key={item.url as string}
+          to={item.url}
+          onClick={select}
+          search={
+            section?.title === 'People' && sectionOf(pathname) === section
+              ? true
+              : undefined
+          }
+          activeOptions={{ exact: true, includeSearch: false }}
+          className='flex h-9 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-strong [&>svg]:size-4 [&>svg]:shrink-0'
+        >
+          {item.icon && <item.icon />}
+          {item.title}
+        </Link>
+      ))}
+      {drawer && <PilotInbox />}
+      {section?.title === 'Settings' && <SignOut />}
+    </SectionPanelFrame>
   )
 }
 
 export function SectionTabs() {
   const section = useSection()
-  if (!section) return null
+  const phone = usePhoneHeader()
+  if (!phone || !section?.items.length) return null
   return (
     <nav
       aria-label={section.title}
       className={
         section.title === 'People'
-          ? 'mb-4 grid grid-cols-2 border-b md:hidden'
-          : 'mb-3 flex flex-wrap items-center gap-1 md:hidden'
+          ? 'mb-4 grid grid-cols-2 border-b'
+          : 'mb-3 flex flex-wrap items-center gap-1'
       }
     >
       {section.items.map((item) => (

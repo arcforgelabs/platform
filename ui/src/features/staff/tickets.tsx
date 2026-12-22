@@ -6,7 +6,6 @@ import {
   useStaffTickets,
 } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
-import { FutureAction } from '@/components/future-action'
 import { Page, QueryView } from '@/components/page'
 import { TicketTable } from '@/features/support'
 import { TicketSheet } from '@/features/support/ticket'
@@ -46,7 +45,7 @@ export function StaffTicketTools() {
       ) : me.isError ? (
         <p role='alert'>Ticket tools did not load.</p>
       ) : allowed ? (
-        <FutureAction>Open the Staff ticket inbox</FutureAction>
+        <p>Support desk is not connected.</p>
       ) : null}
     </Page>
   )

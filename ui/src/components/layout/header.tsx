@@ -1,5 +1,6 @@
 import { Menu } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { usePhoneHeader } from '@/hooks/use-mobile'
 import { Button } from '@/components/ui/button'
 import { useSidebar } from '@/components/ui/sidebar'
 
@@ -18,18 +19,22 @@ export function Header({
   className,
   title,
   actionsRef,
+  children,
   ...props
 }: HeaderProps) {
   const { toggleSidebar } = useSidebar()
+  if (!usePhoneHeader()) return null
   return (
     <header
+      data-phone-header
       className={cn(
-        'pointer-events-none sticky top-0 z-40 h-[54px] md:hidden',
+        'pointer-events-none h-[54px]',
+        'sticky top-0 z-40 shrink-0',
         className
       )}
       {...props}
     >
-      <div className='grid h-full grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 bg-[linear-gradient(var(--bg-content)_53px,transparent)] px-3 pt-1.5'>
+      <div className='grid h-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 bg-[linear-gradient(var(--bg-content)_53px,transparent)] px-3 pt-1.5'>
         <div className='flex items-center'>
           <Button
             variant='outline'
@@ -54,7 +59,9 @@ export function Header({
           ref={actionsRef}
           data-header-actions
           className='pointer-events-auto col-start-3 flex h-10 items-center justify-self-end rounded-full bg-[var(--bg-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)] empty:hidden'
-        />
+        >
+          {children}
+        </div>
       </div>
     </header>
   )

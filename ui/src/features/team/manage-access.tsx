@@ -14,7 +14,6 @@ import {
   DialogFooter,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import { FutureAction } from '@/components/future-action'
 import { ComputerGrants, type Edit } from './computer-grants'
 
 type Level = 'operate' | 'administer'
@@ -341,11 +340,7 @@ export function ManageAccess({
                     Blocking hides a computer and removes its assignment.
                   </p>
                 )}
-                {!account.staffRoster && account.role === 'owner' && (
-                  <div className='mt-3'>
-                    <FutureAction>Set access for future computers</FutureAction>
-                  </div>
-                )}
+
                 {change?.kind === 'computer' && (
                   <p role='status' className='mt-2 text-sm'>
                     Save this change before editing another computer.

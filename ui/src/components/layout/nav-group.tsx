@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { ChevronRight, Search } from 'lucide-react'
+import { ChevronRight, Search, Plus, House } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import { useSearch } from '@/context/search-provider'
 import {
@@ -38,11 +38,13 @@ import {
   type NavLink,
   type NavGroup as NavGroupProps,
 } from './types'
+import { useOrganisation } from './use-organisation'
 
 export function NavGroup({ title, items, place }: NavGroupProps) {
   const { state, isMobile, setOpenMobile } = useSidebar()
   const { setOpen } = useSearch()
   const href = useLocation({ select: (location) => location.href })
+  const { canCreate } = useOrganisation()
   const me = useMe().data
   const staff = me?.staff === true
   const visible = items.filter((i) => staff || !i.staffOnly)
@@ -74,6 +76,34 @@ export function NavGroup({ title, items, place }: NavGroupProps) {
               )}
             </SidebarMenuButton>
           </SidebarMenuItem>
+          {isMobile && (
+            <>
+              {canCreate && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild>
+                    <Link
+                      to='/create-agent'
+                      aria-label='New agent'
+                      onClick={() => setOpenMobile(false)}
+                    >
+                      <Plus />
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={href === '/'}>
+                  <Link
+                    to='/'
+                    aria-label='Home'
+                    onClick={() => setOpenMobile(false)}
+                  >
+                    <House />
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </>
+          )}
           {!me?.pilotAccount && <NotificationsButton />}
         </Fragment>
       )
@@ -116,12 +146,9 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
   const { setOpenMobile, isMobile } = useSidebar()
   const panel = useSectionPanel()
   const active = checkIsActive(href, item)
-  const foldable =
-    !isMobile &&
-    active &&
-    !panel.open &&
-    !!panel.section &&
-    sectionOf(String(item.url)) === panel.section
+  const target = sectionOf(String(item.url))
+  const foldable = !isMobile && !panel.open && target
+  const showing = panel.preview && panel.section === target
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -131,14 +158,13 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
       >
         <Link
           to={item.url}
+          aria-label={item.title}
           search={active && item.url === '/team' ? true : undefined}
-          aria-expanded={foldable ? panel.preview : undefined}
-          aria-controls={
-            foldable && panel.preview ? 'section-panel' : undefined
-          }
+          aria-expanded={foldable ? showing : undefined}
+          aria-controls={foldable && showing ? 'section-panel' : undefined}
           onPointerEnter={(e) => {
             if (foldable && e.pointerType === 'mouse')
-              panel.peek(e.currentTarget)
+              panel.peek(e.currentTarget, foldable)
           }}
           onPointerLeave={() => {
             if (foldable) panel.leave()
@@ -146,7 +172,7 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
           onKeyDown={(e) => {
             if (foldable && e.key === 'ArrowRight') {
               e.preventDefault()
-              panel.peek(e.currentTarget, true)
+              panel.peek(e.currentTarget, foldable, true)
             }
           }}
           onClick={(e) => {
@@ -157,11 +183,11 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
               !e.shiftKey &&
               !e.altKey
             ) {
-              e.preventDefault()
-              panel.peek(e.currentTarget, e.detail === 0)
+              if (active) e.preventDefault()
+              panel.setOpen(true)
             } else {
               panel.close()
-              setOpenMobile(false)
+              if (!isMobile || !target || active) setOpenMobile(false)
             }
           }}
         >

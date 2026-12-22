@@ -1,0 +1,1 @@
+import{p as e}from"./page-Cbb7THop.js";var t=e;export{t as component};

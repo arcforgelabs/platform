@@ -240,7 +240,7 @@ describe('Staff page', () => {
       .toHaveAttribute('aria-current', 'page')
     await nav.getByRole('link', { name: 'Tickets', exact: true }).click()
     await expect
-      .element(s.getByText('Coming soon', { exact: true }))
+      .element(s.getByText('Support desk is not connected.', { exact: true }))
       .toBeVisible()
     await nav.getByRole('link', { name: 'Provisioning', exact: true }).click()
     await expect

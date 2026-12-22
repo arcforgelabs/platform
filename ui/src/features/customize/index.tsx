@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import {
   Plug,
   Sparkles,
@@ -8,7 +9,6 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { FutureAction } from '@/components/future-action'
 import type { readCustomize } from '../../../worker/customize/inventory'
 import type { previewTemplate } from '../../../worker/customize/templates'
 import './customize.css'
@@ -149,9 +149,7 @@ function Workspace({
                     {list.stale ? 'Out of date · ' : ''}Last sync{' '}
                     {new Date(list.observedAt).toLocaleString()}
                   </p>
-                  {view.canDraftName && !list.stale && section === 'Skills' && (
-                    <FutureAction>Manage skills</FutureAction>
-                  )}
+
                   {list.data.length === 0 ? (
                     <p>
                       {list.stale
@@ -221,11 +219,16 @@ function Workspace({
                   </Button>
                 ))}
               </div>
-              {view.canDraftName && <FutureAction>Publish skill</FutureAction>}
             </>
           )}
           {section === 'Templates' && (
             <>
+              <Button asChild variant='outline'>
+                <Link to='/customize' search={{ section: 'templates' }}>
+                  <LayoutTemplate />
+                  Browse templates
+                </Link>
+              </Button>
               <label className='grid gap-2'>
                 Preview profile for {agentLabel} (JSON, up to 16 KiB)
                 <Input
@@ -271,9 +274,6 @@ function Workspace({
                       Unavailable skills · {plan.unavailableSkills.join(', ')}
                     </p>
                   )}
-                  {view.canDraftName && (
-                    <FutureAction>Apply template</FutureAction>
-                  )}
                 </>
               )}
             </>
@@ -297,9 +297,7 @@ function Workspace({
                     Unsaved draft · {profile.data.name} → {name}
                   </p>
                 )}
-                {view.canDraftName && (
-                  <FutureAction>Publish changes</FutureAction>
-                )}
+
                 <h3>Inherited defaults</h3>
                 <pre className='overflow-auto'>
                   {JSON.stringify(profile.data.defaults, null, 2) ??

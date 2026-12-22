@@ -35,6 +35,7 @@ export function Team() {
     <Page
       title='Members'
       mobileTitle='People'
+      phoneAction
       actions={
         <>
           {team &&
@@ -130,7 +131,7 @@ function People({ team }: { team: TeamData }) {
           <Input
             type='search'
             aria-label='Search team members'
-            placeholder='Search team members'
+            placeholder='Search members'
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className='h-8 ps-9'

@@ -103,12 +103,54 @@ describe('Support page', () => {
     await expect
       .element(s.getByRole('dialog', { name: request.title }))
       .toBeVisible()
-    await expect.element(s.getByText('Email', { exact: true })).toBeVisible()
+    expect(s.router.state.location.search).toEqual({
+      account: request.account,
+      ticket: request.id,
+    })
     expect(writes).toEqual([
       { path: '/api/accounts/cqrs01/tickets/claim', body: { code } },
     ])
   })
 
+  it('marks a conversation read on open and lets the customer mark it unread independently of workflow', async () => {
+    const request = ticket({
+      id: 'sf00000000',
+      state: 'open',
+      latest: { id: 23, kind: 'staff', body: 'A response' },
+    })
+    localStorage.removeItem(
+      'support-read/' + me.email + '/cqrs00/' + request.id
+    )
+    vi.stubGlobal('fetch', async (path: string) =>
+      Response.json(
+        path.endsWith(request.id)
+          ? {
+              ticket: request,
+              messages: [
+                { ...request.latest, author: 'Support', at: request.updated },
+              ],
+            }
+          : { tickets: [request] }
+      )
+    )
+    const s = await renderRoute('/support', { me })
+    const row = s.getByRole('button', { name: /Agent stopped answering/ })
+    await expect.element(row).toHaveTextContent('Unread')
+    await row.click()
+    await expect
+      .element(s.getByRole('button', { name: 'Mark as unread' }))
+      .toBeVisible()
+    await s.getByRole('button', { name: 'Back to requests' }).click()
+    await expect.element(row).not.toHaveTextContent('Unread')
+    await row.click()
+    await s.getByRole('button', { name: 'Mark as unread' }).click()
+    await s.getByRole('button', { name: 'Back to requests' }).click()
+    await expect.element(row).toHaveTextContent('Unread')
+    await row.click()
+    await expect
+      .element(s.getByRole('button', { name: 'End Conversation' }))
+      .toBeVisible()
+  })
   it('lists open tickets, keeps closed ones behind a tap, and searches', async () => {
     const paths: string[] = []
     vi.stubGlobal('fetch', async (path: string) => {
@@ -116,7 +158,10 @@ describe('Support page', () => {
       paths.push(path)
       return Response.json({
         tickets: [
-          ticket({ source: 'agent' }),
+          ticket({
+            source: 'agent',
+            latest: { id: 12, kind: 'staff', body: 'Please try again' },
+          }),
           ticket({
             id: 'sd00000000',
             title: 'Update account details',
@@ -139,16 +184,14 @@ describe('Support page', () => {
     })
     const s = await renderRoute('/support', { me })
     await expect.element(s.getByText('Agent stopped answering')).toBeVisible()
-    await expect.element(s.getByText('Your reply')).toBeVisible()
-    await expect.element(s.getByText('Email', { exact: true })).toBeVisible()
-    await expect.element(s.getByText('OpenClaw', { exact: true })).toBeVisible()
-    await expect.element(s.getByText('Console', { exact: true })).toBeVisible()
+    await expect.element(s.getByText('Please try again')).toBeVisible()
+    await expect.element(s.getByText('Reply needed')).not.toBeInTheDocument()
     await expect
       .element(s.getByText('Invoice question'))
       .not.toBeInTheDocument()
     await userEvent.click(s.getByRole('button', { name: 'Resolved' }))
     await expect.element(s.getByText('Invoice question')).toBeVisible()
-    await expect.element(s.getByText('Text', { exact: true })).toBeVisible()
+
     await s.getByRole('searchbox').fill('sms')
     await expect
       .element(s.getByText('Agent stopped answering'))
@@ -218,6 +261,14 @@ describe('Support page', () => {
           body: { body: 'Works now, thanks' },
         },
       ])
+    await s.getByRole('button', { name: 'End Conversation' }).click()
+    await expect
+      .poll(() => writes[1])
+      .toEqual({
+        method: 'PUT',
+        path: '/api/accounts/cqrs00/tickets/sa00000000',
+        body: { state: 'closed', expectedUpdated: ticket({}).updated },
+      })
   })
 
   it('opens a closed request directly even when it is outside the current list', async () => {
@@ -238,7 +289,9 @@ describe('Support page', () => {
       .element(s.getByRole('dialog', { name: request.title }))
       .toBeVisible()
     expect(paths).toContain(`/api/accounts/${account}/tickets/${request.id}`)
-    await userEvent.click(s.getByRole('button', { name: 'Close', exact: true }))
+    await userEvent.click(
+      s.getByRole('button', { name: 'Back to requests', exact: true })
+    )
     await expect.element(s.getByRole('dialog')).not.toBeInTheDocument()
     expect(s.router.state.location.search).toEqual({ account })
   })
