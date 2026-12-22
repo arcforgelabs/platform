@@ -65,11 +65,23 @@ if "$stage"; then
   git -C "$work/src" apply "$extra"
 fi
 
-# The checked-in wrangler config with no routes: tofu owns the custom domain
-# and every binding. Upstream's build hook makes the provider snapshot and
-# admin/dist.
-(cd "$work/src" && pnpm install --frozen-lockfile >/dev/null \
-  && CLAWROUTER_OMIT_ROUTES=1 pnpm exec wrangler deploy --dry-run --outdir "$work/out" >/dev/null)
+# The v0.6.0 default wrapper adds a separate container runtime. Build
+# the canonical Worker entry directly, as in staging, plus the console.
+[[ "$repo" = openclaw/clawrouter && "$tag" = v0.6.0 && "$commit" = f39c7dc32f0aebfbf9925bcf6d322b76b2a556b9 ]]
+(
+  cd "$work/src"
+  pnpm install --frozen-lockfile >/dev/null
+  pnpm provider:compile -- --output worker/generated/provider-snapshot.json
+  pnpm --dir admin build
+  node --input-type=module <<'JS'
+import { createRequire } from 'node:module'
+const { build } = createRequire(import.meta.resolve('wrangler/package.json'))('esbuild')
+await build({
+  entryPoints: ['worker/index.ts'], bundle: true, format: 'esm',
+  platform: 'browser', external: ['cloudflare:workers'], outfile: '../out/index.js',
+})
+JS
+)
 [ -f "$work/out/index.js" ] || { echo "the build made no index.js" >&2; ls "$work/out" >&2; exit 1; }
 [ -d "$work/src/admin/dist" ] || { echo "the build made no admin/dist" >&2; exit 1; }
 
@@ -91,6 +103,6 @@ fi
 [ -f "$bundle/index.js" ] || { echo "no $bundle/index.js: commit the artifact clawrouter-edge-bundle" >&2; exit 1; }
 # Plain files only, and exactly the build's files.
 if find "$bundle" -type l | grep -q .; then echo "the bundle holds a link" >&2; exit 1; fi
-diff -r -x RELEASE "$out" "$bundle" \
+diff -qr -x RELEASE "$out" "$bundle" \
   || { echo "the build of $repo $commit differs from $bundle" >&2; exit 1; }
 echo "OK: $bundle is $repo $tag ($commit)"

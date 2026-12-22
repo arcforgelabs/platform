@@ -1,0 +1,21 @@
+diff --git a/worker/index.ts b/worker/index.ts
+--- a/worker/index.ts
++++ b/worker/index.ts
+@@ -49,6 +49,6 @@
+ const handler: ExportedHandler<Env, QueueMessage> = {
+   async fetch(request, env, context) {
+     const ingressPath = new URL(request.url).pathname;
+-    if(ingressPath.startsWith('/__large_http/'))return largeHttpService(request,env);
++    if(ingressPath.startsWith('/__large_http/'))return new Response(null, { status: 404 });
+     const backgroundMark = currentBackgroundMark();
+     // Private responses must not pass through public correlation, logging, or CORS.
+diff --git a/worker/proxy.ts b/worker/proxy.ts
+--- a/worker/proxy.ts
++++ b/worker/proxy.ts
+@@ -149,5 +149,6 @@
+   // Classify only at the canonical JSON admission boundary. Known supported
+   // bodies return synchronously; unrelated routes and WebSockets add no layer.
+   classify(): Response | Promise<Response | Request> | undefined {
++    if (!this.env.LARGE_HTTP_POOL || !this.env.LARGE_HTTP_SLOTS) return;
+     const pending = largeHttp(this.request, this.env, this);
+     if (pending === undefined) return;
