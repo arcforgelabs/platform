@@ -111,6 +111,37 @@ No job credentials, provider tools, client pins or listener are supplied.
 The boot checks must never invoke either adapter. Leave the dispatch unit masked pending separate
 review of transport, network isolation and service wiring.
 
+The disabled proof adapter `dispatch_socket.Provider` takes exclusive
+ownership of a pre-opened TCP listener for one pilot order. It never
+binds a port. Only `writer-dispatch` can own it. Before activation a
+reviewed OS handoff must supply a non-inheritable descriptor on the
+installed restoration host's exact private IPv4 address and port 9444,
+bound to `tailscale0` without port sharing. The handoff must retain no
+duplicate descriptor and close the listener on dispatch failure. Do not
+forward requests through a proxy or share the Google socket on 9443.
+
+Supply this provider as `ProofHost.register`. The provider serializes
+up to 64 connections in 30 minutes, with a 12-second outer limit per
+connection. Each signed read still requires the original proof protocol.
+Pin the first verified release device and then the distinct writer
+device for this order. Refuse replacement, phase regression and any
+additional tag. A failed handler closes the window. Reconcile the
+original dispatch before considering a new order. Each call checks
+listener health before and after work. A loss during submission leaves
+the order unresolved, including when the provider may have accepted it.
+The worker must close and join with both verified peers and no active
+connection before the local completion service can run. Neither listener
+closure nor a socket error releases the supervisor hold.
+
+The masked units currently have private networking and AF_UNIX only.
+Before activation separately review the descriptor handoff, private
+Tailscale ingress and local peer lookup, fixed GitHub key retrieval,
+TLS identity and independent owner and dispatch signatures. The observer
+needs its own authenticated local control channel and live evidence
+from both audit sources. Keep the supervisor, observer, restore and
+dispatch state directories isolated. No unit or firewall changes are
+part of this adapter.
+
 The disabled dispatch account also imports the private HTTPS handler
 and Google peer verifier. The Ubuntu 26.04 image installs python3-jwt
 alongside python3-cryptography for RS256. Check both against the real
