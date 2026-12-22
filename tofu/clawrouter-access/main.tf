@@ -57,12 +57,12 @@ resource "cloudflare_zero_trust_access_application" "console" {
 
   lifecycle {
     precondition {
-      condition     = !local.staff_console || try(split("@", var.clawrouter_staff_email) == tolist([local.staff_username, "arcforge.au"]), false)
+      condition     = !local.staff_console || local.staff_email_matches
       error_message = "Supply the exact approved Staff account."
     }
     precondition {
       condition = !local.staff_console || (
-        var.clawrouter_staff_idp == local.reviewed_staff_idp &&
+        local.staff_provider_matches &&
         var.hostname == "clawrouter.arcforge.au" &&
         var.account_id == "fdc03af65091401927c0557d895df743" &&
         var.console_app_id == "5a041ac0-421f-42cb-9051-800d1ac097b8" &&
