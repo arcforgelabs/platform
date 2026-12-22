@@ -184,6 +184,10 @@ resource "terraform_data" "fixture" {
             subprocess.run(["bash", "-n"], input=shell, text=True, check=True)
             self.assertLess(shell.index("install-recovery.py"), shell.index("tailscale up"))
             self.assertIn("--shields-up --ssh=false", shell)
+            self.assertIn("python3-cryptography python3-jwt", shell)
+            closure = {"cloud_https.py", "cloud_jobs.py", "cloud_network.py", "cloud_peer.py",
+                       "cloud_server.py", "cloud_signer.py", "cloud_transport.py", "kms_exchange.py"}
+            self.assertEqual({f for f in json.loads(data) if f.startswith(("cloud_", "kms_"))}, closure)
             for name in ("recovery.service.in", "install-recovery.py"):
                 self.assertEqual(files["/run/" + name]["content"], (HERE / name).read_text())
             self.assertNotIn("/run/recovery.json", files)
@@ -193,18 +197,24 @@ resource "terraform_data" "fixture" {
             with self.assertRaises(ValueError):
                 boot.unpack(data + b" ", expected, code)
             self.assertFalse(code.exists())
-            incomplete = json.loads(data)
-            del incomplete["dispatch_transport.py"]
-            missing = json.dumps(incomplete).encode()
-            with self.assertRaisesRegex(ValueError, "Incomplete recovery bundle"):
-                boot.unpack(missing, hashlib.sha256(missing).hexdigest(), code)
-            self.assertFalse(code.exists())
+            for name in ("dispatch_transport.py", "cloud_https.py", "cloud_peer.py"):
+                incomplete = json.loads(data)
+                del incomplete[name]
+                missing = json.dumps(incomplete).encode()
+                with self.assertRaisesRegex(ValueError, "Incomplete recovery bundle"):
+                    boot.unpack(missing, hashlib.sha256(missing).hexdigest(), code)
+                self.assertFalse(code.exists())
             boot.unpack(data, expected, code)
             with self.assertRaises(FileExistsError):
                 boot.unpack(data, expected, code)
             subprocess.run([sys.executable, "-I", "-B", "-c", """
 import sys
 sys.path.insert(0, sys.argv[1])
+import cloud_https, cloud_peer, cloud_server
+from jwt.algorithms import get_default_algorithms
+assert cloud_https.Stream is cloud_server.Stream
+assert cloud_server.cloud_peer is cloud_peer
+assert "RS256" in get_default_algorithms()
 from dispatch_fence import Authority
 from dispatch_transport import serve_one
 from pilot_engine import dispatch

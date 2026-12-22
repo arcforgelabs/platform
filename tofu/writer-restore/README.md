@@ -93,6 +93,14 @@ tools, client pins or listener are supplied. The boot checks must never
 invoke either adapter. Leave the dispatch unit masked pending separate
 review of transport, network isolation and service wiring.
 
+The disabled dispatch account also imports the private HTTPS handler
+and Google peer verifier. The Ubuntu 26.04 image installs python3-jwt
+alongside python3-cryptography for RS256. Check both against the real
+image before activation. No private key, bearer or Google credentials
+ship in the bundle. No listener starts. The tailnet still refuses
+inbound connections. The presence of the shared cloud modules gives
+this host no signer identity or access to Google KMS.
+
 The local client in scripts/runner-canary/fence_socket.py uses one Unix
 SEQPACKET connection per lease at /run/writer-supervisor/fence.sock.
 The kernel supplies credentials on connection and on each packet. The
