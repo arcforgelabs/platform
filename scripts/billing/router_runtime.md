@@ -38,7 +38,8 @@ readers are server-only dependencies, never client assertions.
 
 ## Dispatch and accounting
 
-The wallet must call payer_mapping.resolve_reservation under its reservation
+Use prepaid_wallet.Wallet.reserve(job, revision, quote) as the only admission
+path. The wallet calls verify_grant, which must call payer_mapping.resolve_reservation under its reservation
 lock with the trusted account, project, key ID and reservedAt // 1000. Save
 the returned ownership evidence, customer, contract and grant ID atomically
 with the hold. Do not resolve historical holds against a later inventory.
@@ -60,6 +61,50 @@ or a change during the day requires manual reconciliation. Independently
 verify that all calls for the key were captured, reconcile the supplier's
 final daily costs and prevent overlap with the existing policy meter.
 A daily total does not prove each request's final price.
+
+## Shared prepaid writer
+
+All four services must use this same durable database and exclusive grant.
+This first integration covers organisations with a dedicated OpenAI binding.
+The AI grant check alone does not establish eligibility for another service.
+quote_verified must authenticate the service-specific contract and meter,
+the server-issued immutable request and reservation IDs, resource ownership,
+exact operation and payload binding, model, price version, interval and
+maximum possible debit including conversion. No caller-set price or time.
+Require one stable identity per machine-hour, bucket allocation, seat
+interval or AI request. A free service needs no paid reservation here.
+Amounts are integer hundred-millionths of AUD. AI ceilings are rounded up
+in micro USD, including a combined 100,000 per grant per UTC month across
+all its policies. Keep tighter policy limits in payer. Reject intervals
+crossing a policy boundary and keep each quote within its UTC month.
+
+Use authenticated inventory(at) and grant readers from verify_prepaid.
+Take now_ms from the trusted UTC clock. Reject missing history, snapshot
+rollback or unexplained changes. Bootstrap only from a reconciled baseline
+with no outside writers or missing holds. The grant reader supplies cumulative
+reflectedIds since that baseline using reservationId as settlement ID.
+Zero-cost final receipts must stay out of reflectedIds.
+Only exact acknowledged reductions remove local deductions. A verified
+insufficient balance or cap maps to 402. Reject access violations at the
+authentication layer. Treat unavailable evidence, lock errors and uncertain
+commits as unavailable, never dispatch or release on exception.
+
+reserve only locks funds. Before inference, claim_ai checks the saved quote,
+active revision, freeze and expiry again. claim_verified must recheck the
+current payment, policy, resource, operation and original proof. Use the
+returned claim once over authenticated transport. The serving edge still
+must atomically reject duplicate IDs, expired claims, stale revisions,
+changed freeze epochs and fallback before using the dedicated credential.
+Lost claims leave funds held. Never regenerate IDs on retry.
+
+For settle, authenticate must verify the original supplier evidence and
+final_verified must match its source ID, payer, interval, immutable price,
+actual amount and rounded-up cap usage to that reservation and recorded
+usage. A forecast or aggregate alone is insufficient. Unconfirmed,
+over-ceiling and contradictory receipts require investigation and a
+serving freeze. Never release on timeout. The persisted final receipt is
+the only candidate for billing. A separate single writer must validate
+and deduplicate it before delivery. There is no sender or activation here.
 
 Run python3 -B -m unittest discover -s scripts/billing on Linux. Tests use
 disposable local data and a synthetic authority. They cannot prove live
