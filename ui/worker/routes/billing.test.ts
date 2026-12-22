@@ -127,6 +127,12 @@ async function call(
 describe('billing portal', () => {
   it('opens the portal for the Owner of a one-box account, with an audit row', async () => {
     await order('o-a', 'cs_a')
+    await order('o-test', 'cs_test')
+    await db
+      .prepare(
+        "UPDATE checkout_orders SET origin = 'sandbox-order', request_livemode = 0 WHERE id = 'o-test'"
+      )
+      .run()
     const res = await call('owner')
     expect(res).toEqual({ status: 200, body: { url: portalUrl } })
     expect(opened).toEqual(['cus_a https://console.example/billing'])

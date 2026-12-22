@@ -19,6 +19,42 @@
 # the apply env: a restricted key and the webhook endpoint's signing secret
 # (tofu/stripe).
 
+# One reviewed order. The runner independently requires the same order ID,
+# account and a verified candidate. No order or test keys on ordinary installs.
+variable "sandbox_order" {
+  type    = object({ account = string, buyer = string, order = string, price = string })
+  default = null
+  validation {
+    condition = var.sandbox_order == null ? true : (
+      contains(jsondecode(file("../../catalogue/test-accounts.json")), var.sandbox_order.account) &&
+      can(regex("^[a-f0-9]{64}$", var.sandbox_order.buyer)) &&
+      can(regex("^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$", var.sandbox_order.order)) &&
+      can(regex("^price_[a-zA-Z0-9]+$", var.sandbox_order.price))
+    )
+    error_message = "Use an approved account, owner email SHA256, new order UUIDv4 and sandbox price ID."
+  }
+}
+
+variable "sandbox_checkout_key" {
+  type      = string
+  sensitive = true
+  default   = ""
+  validation {
+    condition     = var.sandbox_checkout_key == "" || can(regex("^rk_test_[A-Za-z0-9]{20,200}$", var.sandbox_checkout_key))
+    error_message = "Sandbox Checkout requires a restricted test key."
+  }
+}
+
+variable "sandbox_webhook_secret" {
+  type      = string
+  sensitive = true
+  default   = ""
+  validation {
+    condition     = var.sandbox_webhook_secret == "" || can(regex("^whsec_[A-Za-z0-9]{20,200}$", var.sandbox_webhook_secret))
+    error_message = "Use the signing secret of the hosted sandbox endpoint."
+  }
+}
+
 variable "checkout_open" {
   type        = bool
   description = "Open the console checkout: bindings, Turnstile, rate limiter and the public paths."
@@ -225,6 +261,9 @@ locals {
     { type = "plain_text", name = "PORTAL_CONFIGURATION", text = coalesce(var.portal_configuration, "unset"), set = var.portal_configuration != null },
     { type = "plain_text", name = "TURNSTILE_SITE_KEY", text = one(cloudflare_turnstile_widget.checkout[*].sitekey) },
     { type = "secret_text", name = "TURNSTILE_SECRET_KEY", text = one(cloudflare_turnstile_widget.checkout[*].secret) },
+    { type = "plain_text", name = "SANDBOX_ORDER", text = jsonencode(var.sandbox_order), set = var.sandbox_order != null },
+    { type = "secret_text", name = "SANDBOX_CHECKOUT_KEY", text = var.sandbox_checkout_key, set = var.sandbox_order != null && nonsensitive(var.sandbox_checkout_key != "") },
+    { type = "secret_text", name = "SANDBOX_WEBHOOK_SECRET", text = var.sandbox_webhook_secret, set = var.sandbox_order != null && nonsensitive(var.sandbox_webhook_secret != "") },
     { type = "secret_text", name = "STRIPE_SECRET_KEY", text = var.stripe_secret_key, set = nonsensitive(var.stripe_secret_key != "") },
     { type = "secret_text", name = "STRIPE_WEBHOOK_SECRET", text = var.stripe_webhook_secret, set = nonsensitive(var.stripe_webhook_secret != "") },
     # An empty Stripe value (a hand plan: the values are in the apply env

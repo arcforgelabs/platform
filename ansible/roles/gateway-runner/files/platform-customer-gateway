@@ -10,7 +10,7 @@
     platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw|roboforge-client-refresh c235hc <40-character commit on main>
     platform-customer-gateway roboforge-groups-inspect|roboforge-groups-recover-drained c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
-    platform-customer-gateway apply|restore-test <box id> <commit> --data <commit>   (root: the order runner)
+    platform-customer-gateway apply|restore-test|backup-now <box id> <commit> --data <commit>   (root: the order runner)
     platform-customer-gateway git-check c235hc <40-character commit on main>
     platform-customer-gateway git-repair c235hc <40-character commit on main> <64-character plan hash>
     platform-customer-gateway bubblewrap-only|bubblewrap-audit|bubblewrap-profile c235hc <40-character commit on main>
@@ -2062,8 +2062,8 @@ def team_layout(dest: str, env: dict) -> int:
 
 # The order runner's stage 8 (docs/releasing.md, Order builds): the code of
 # the promoted cut with the customer files of the order's merge commit (the
-# data commit, docs/code-data-contract.md). Root only, two modes, full commits.
-DATA_MODES = ("apply", "restore-test", "users", *ARCHIVE_MODES)
+# data commit, docs/code-data-contract.md). Root only, full commits. Final test-order backups use the build code too.
+DATA_MODES = ("backup-now", "apply", "restore-test", "users", *ARCHIVE_MODES)
 
 
 def split_data(argv: list[str]) -> tuple[list[str], str]:

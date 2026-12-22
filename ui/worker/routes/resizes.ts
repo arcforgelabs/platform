@@ -80,7 +80,7 @@ async function current(db: ConsoleDb, box: string, account: string) {
     .prepare(
       `SELECT o.id, o.sku FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
         WHERE r.box_id = ?1 AND r.state = 'built' AND o.account_id = ?2
-          AND o.paid_at IS NOT NULL`
+          AND o.paid_at IS NOT NULL AND COALESCE(o.request_livemode, 1) <> 0`
     )
     .bind(box, account)
     .first<{ id: string; sku: string }>()

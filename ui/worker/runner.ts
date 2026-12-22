@@ -416,7 +416,7 @@ async function openOrders(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
-              o.sku, o.agent_name, o.paid_at,
+              o.sku, o.agent_name, o.paid_at, o.request_livemode,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
@@ -437,6 +437,7 @@ async function openOrders(db: ConsoleDb) {
     sku: r.sku,
     agent_name: r.agent_name,
     paid_at: r.paid_at,
+    ...(r.request_livemode === 0 ? { sandbox: true } : {}),
     subscription_id: r.subscription_id ?? null,
     runner:
       r.state === null || r.state === undefined
@@ -584,7 +585,7 @@ async function openRemovals(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
-              d.requested_by, d.requested_at, o.sku,
+              d.requested_by, d.requested_at, o.sku, o.request_livemode,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id
@@ -600,6 +601,7 @@ async function openRemovals(db: ConsoleDb) {
     box_id: r.box_id,
     order_id: r.order_id,
     sku: r.sku,
+    ...(r.request_livemode === 0 ? { sandbox: true } : {}),
     subscription_id: r.subscription_id ?? null,
     requested_by: r.requested_by,
     requested_at: r.requested_at,

@@ -1125,6 +1125,10 @@ class PlaceKeyTests(unittest.TestCase):
 
     def test_key_files_of_root_jobs(self):
         stripe = "rk_live_" + "A1b2" * 8
+        for slot in ("read", "cancel"):
+            target = "order-runner/stripe-sandbox-" + slot
+            self.assertNotEqual(self.run_main([target], "rk_live_" + "A1b2" * 8)[0], 0)
+            self.assertEqual(self.run_main([target], "rk_test_" + "A1b2" * 8)[0], 0)
         code, out, _ = self.run_main(["order-runner/stripe-restricted-key"], stripe + "\n")
         self.assertEqual((code, out), (0, "place-key: order-runner/stripe-restricted-key added\n"))
         folder = os.path.join(self.dir, "order-runner")

@@ -361,6 +361,31 @@ run "no_public_checkout_when_off" {
   }
 }
 
+run "isolated_test_order" {
+  command = plan
+  variables {
+    console_bundle_dir     = "tests/fixtures/bundle"
+    order_db               = true
+    order_db_bound         = true
+    checkout_open          = true
+    checkout_price_ids     = { personal = "price_live" }
+    stripe_secret_key      = "rk_live_fixture"
+    stripe_webhook_secret  = "whsec_fixture"
+    sandbox_checkout_key   = "rk_test_${format("%024d", 1)}"
+    sandbox_webhook_secret = "whsec_${format("%024d", 2)}"
+    sandbox_order = {
+      order   = "11111111-1111-4111-8111-111111111111"
+      account = "c0test"
+      buyer   = format("%064d", 3)
+      price   = "price_test"
+    }
+  }
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b.name if b.type == "secret_text" && contains(["SANDBOX_WEBHOOK_SECRET", "SANDBOX_CHECKOUT_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"], b.name)]) == 4
+    error_message = "Separate test credentials must coexist with the two live secrets."
+  }
+}
+
 run "public_checkout_with_every_value" {
   command = plan
   variables {
@@ -380,6 +405,11 @@ run "public_checkout_with_every_value" {
   assert {
     condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "PORTAL_CONFIGURATION"]) == "bpc_fixture1"
     error_message = "The portal binding is tofu/stripe's portal_configuration_id output."
+  }
+
+  assert {
+    condition     = alltrue([for b in cloudflare_workers_script.console["console"].bindings : !startswith(b.name, "SANDBOX_")])
+    error_message = "No sandbox bindings by default."
   }
 
   assert {

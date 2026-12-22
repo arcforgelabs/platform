@@ -214,6 +214,10 @@ KEY_SLOTS = {
     "console-checkout": ("apply/console.env", "TF_VAR_stripe_secret_key"),
     "local-pilot-plan": ("plan/console.env", "TF_VAR_self_hosted_pilot"),
     "local-pilot-apply": ("apply/console.env", "TF_VAR_self_hosted_pilot"),
+    "sandbox-read": ("order-runner/stripe-sandbox-read",),
+    "sandbox-cancel": ("order-runner/stripe-sandbox-cancel",),
+    "sandbox-checkout": ("apply/console.env", "TF_VAR_sandbox_checkout_key"),
+    "sandbox-webhook": ("apply/console.env", "TF_VAR_sandbox_webhook_secret"),
     "runner-stripe": ("order-runner/stripe-restricted-key",),
     "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
     # The Metronome live keys (#1257; Samuel's card, 14 Nov 2026: "Add the two
