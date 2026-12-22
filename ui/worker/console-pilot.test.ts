@@ -89,6 +89,15 @@ it('keeps the pilot behind session, origin, current membership and exact agent c
         member ? [{ id: accountId, role: 'member', name: 'Example' }] : [],
     } as unknown as AccountsDirectory,
   }
+  expect(
+    (
+      await handleApi(
+        new Request(path.replace('/agents', '/systems')),
+        env,
+        deps
+      )
+    ).status
+  ).toBe(404)
   const resolve = (selection = target, from = origin) =>
     handleApi(
       new Request(path + '/resolve', {

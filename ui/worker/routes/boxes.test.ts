@@ -125,6 +125,70 @@ const call = (
   }).then((res) => ({ res, calls }))
 }
 
+describe('managed Systems inventory', () => {
+  const path = '/api/accounts/cqrs00/systems'
+  it('lists assigned computers without backups, links or other accounts', async () => {
+    const { res } = await call(USER, path)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      accountId: 'cqrs00',
+      computers: [
+        {
+          computerId: 'cqrs00',
+          label: 'Quarry',
+          backupClawId: null,
+          capabilities: { resourceHistory: false, desktop: false },
+          history: null,
+          desktop: null,
+        },
+      ],
+    })
+    expect((await call(OUTSIDER, path)).res.status).toBe(404)
+    expect((await call(OWNER, path, 'POST', {})).res.status).toBe(405)
+  })
+  it('returns backup IDs only within management permission', async () => {
+    const e = { ...env(), CHECKOUT_DB: {} as D1Database }
+    for (const uid of [USER, ADMIN, OWNER]) {
+      const { res } = await call(uid, path, 'GET', undefined, e)
+      expect(await res.json()).toMatchObject({
+        computers: expect.arrayContaining([
+          expect.objectContaining({
+            computerId: 'cqrs00',
+            backupClawId: uid === USER ? null : 'cqrs00',
+          }),
+        ]),
+      })
+    }
+  })
+  it('distinguishes blocked, empty and missing inventory', async () => {
+    const blocked = { cqrs00: [ADMIN, USER] }
+    const list = async (uid: string) =>
+      (await call(uid, path, 'GET', undefined, env(), blocked)).res.json()
+    expect(await list(ADMIN)).toMatchObject({
+      computers: [{ computerId: 'b4x9tz' }],
+    })
+    expect(await list(USER)).toEqual({ accountId: 'cqrs00', computers: [] })
+    expect(await list(OWNER)).toMatchObject({
+      computers: [{ computerId: 'cqrs00' }, { computerId: 'b4x9tz' }],
+    })
+    for (const raw of [
+      null,
+      JSON.stringify([...records, records[0]]),
+      JSON.stringify([{ ...records[0], hostname: 'bad hostname' }]),
+      JSON.stringify([
+        ...records,
+        { account: 'cqrs00', hostname: 'valid.example' },
+      ]),
+    ]) {
+      const e = env()
+      e.CLAWS = { get: async () => raw } as unknown as KVNamespace
+      expect((await call(OWNER, path, 'GET', undefined, e)).res.status).toBe(
+        503
+      )
+    }
+  })
+})
+
 describe('box routes', () => {
   it('Owners and Admins see every box of the account with its users', async () => {
     for (const uid of [OWNER, ADMIN]) {

@@ -63,7 +63,7 @@ it('scopes links, paired nodes, backup scope and measurements before search', ()
     cpuPercent: 0,
     storageBytes: 0,
     memoryBytes: null,
-    observedAt: 1,
+    observedAt: read.now,
   }
   const jobs = [
     {
@@ -143,4 +143,64 @@ it('consumes tickets once, separates input and audio and disconnects on revocati
   expect(closed).toBe(2)
   expect(() => b.deliver(actor, id, 'video', send)).toThrow()
   expect(frames).toBe(1)
+})
+
+it('projects only current authorized samples and never exposes paths or invents CPU usage', () => {
+  const stats = {
+    cpuCount: 8,
+    loadAverage: [1, 2, 3],
+    memoryTotalBytes: 100,
+    memoryFreeBytes: 40,
+    diskTotalBytes: 300,
+    diskAvailableBytes: 120,
+    diskPath: '/private',
+    disks: [{ path: '/private' }],
+  }
+  const sample = {
+    ...host,
+    ...context,
+    nodeId: null,
+    observedAt: read.now,
+    stats,
+  }
+  const samples = [
+    { ...sample, observedAt: read.now - 30001 },
+    { ...sample, generation: 1, observedAt: read.now - 1 },
+    { ...sample, accountId: 'other', observedAt: read.now - 2 },
+    sample,
+    sample,
+    { ...sample, nodeId: 'node', observedAt: read.now - 120000 },
+  ]
+  const rows = systems(read, samples, [], () => true)
+  const expected = {
+    observedAt: read.now,
+    cpuPercent: null,
+    cpuCount: 8,
+    loadAverage: [1, 2, 3],
+    memoryBytes: 60,
+    memoryTotalBytes: 100,
+    storageBytes: 180,
+    storageTotalBytes: 300,
+  }
+  expect(rows[0].history).toEqual([expected])
+  expect(rows[0].metrics).toEqual(expected)
+  expect(rows[1].metrics?.observedAt).toBe(read.now - 120000)
+  expect(
+    systems(read, samples, [], (_, action) => action === 'discover')[0]
+  ).toMatchObject({ metrics: null, history: null })
+  expect(
+    systems(
+      read,
+      [sample, { ...sample, stats: { ...stats, memoryFreeBytes: 2 } }],
+      [],
+      () => true
+    )[0].history
+  ).toBeNull()
+  const many = Array.from({ length: 121 }, (_, i) => ({
+    ...sample,
+    observedAt: read.now - i,
+  }))
+  const history = systems(read, many, [], () => true)[0].history
+  expect(history).toHaveLength(120)
+  expect(history?.[0].observedAt).toBe(read.now - 119)
 })

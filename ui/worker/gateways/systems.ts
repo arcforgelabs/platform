@@ -1,16 +1,11 @@
 import { resolvedAgents, visibleHosts, resolveAgentOpen } from './inventory'
+import { resourceHistory, type Measurement } from './resource-history'
 
 type Read = Parameters<typeof visibleHosts>[0]
 type Agent = Parameters<typeof resolveAgentOpen>[1]
 type Host = Pick<Agent, 'computerId' | 'gatewayId' | 'generation'>
 type Machine = Host & { nodeId: string | null }
-type Sample = Machine & {
-  accountId: string
-  observedAt: number
-  cpuPercent: number | null
-  memoryBytes: number | null
-  storageBytes: number | null
-}
+type Sample = Machine & Measurement & { accountId: string }
 type Backup = Host & {
   accountId: string
   retentionDays: number
@@ -57,13 +52,10 @@ export function systems(
             (s) =>
               s.accountId === read.accountId &&
               matches(s, target) &&
-              s.nodeId === nodeId &&
-              Number.isSafeInteger(s.observedAt) &&
-              s.observedAt <= read.now &&
-              read.now - s.observedAt < 180000
+              s.nodeId === nodeId
           )
         : []
-      const sample = evidence.length === 1 ? evidence[0] : null
+      const history = resourceHistory(evidence, read.now, nodeId !== null)
       const jobs =
         nodeId === null && permits(target, 'backups.read')
           ? backups.filter(
@@ -78,17 +70,8 @@ export function systems(
       result.push({
         target,
         agents: nodeId === null ? agents : [],
-        metrics: sample
-          ? {
-              cpuPercent:
-                sample.cpuPercent !== null && sample.cpuPercent <= 100
-                  ? measured(sample.cpuPercent)
-                  : null,
-              memoryBytes: measured(sample.memoryBytes),
-              storageBytes: measured(sample.storageBytes),
-              observedAt: sample.observedAt,
-            }
-          : null,
+        metrics: history?.at(-1) ?? null,
+        history,
         backup: backup
           ? {
               retentionDays: measured(backup.retentionDays),

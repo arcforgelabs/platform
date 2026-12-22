@@ -45,18 +45,25 @@ export type Claw = {
 
 const hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
 
-export function parseClaws(raw: string | null): ClawRecord[] {
+export function parseClaws(
+  raw: string | null,
+  strictAccount?: string
+): ClawRecord[] {
   if (!raw) return []
   const value: unknown = JSON.parse(raw)
   if (!Array.isArray(value)) throw new Error('claws must be a JSON array')
-  return value.filter(
-    (c): c is ClawRecord =>
+  return value.filter((c): c is ClawRecord => {
+    const valid =
       typeof c === 'object' &&
       c !== null &&
       typeof c.name === 'string' &&
       typeof c.hostname === 'string' &&
       hostnamePattern.test(c.hostname)
-  )
+    // Inventory must distinguish a damaged account record from no computers.
+    if (!valid && strictAccount && c?.account === strictAccount)
+      throw new Error('invalid account inventory')
+    return valid
+  })
 }
 
 // A person sees a claw when their email is listed, or their email domain is.

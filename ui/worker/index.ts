@@ -84,6 +84,7 @@ import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
 import { handleSupportAccess } from './routes/support-access'
+import { handleSystems } from './routes/systems'
 import { handleTeam } from './routes/team'
 import { handleTicketAccess } from './routes/ticket-access'
 import { handleTickets } from './routes/tickets'
@@ -476,6 +477,8 @@ async function routeApi(
     )?.[1]
     if (account && account !== ctx.staffAccount && deps.pilot?.enabled(account))
       ctx.grantPolicy = deps.pilot.grantPolicy
+    const systems = await handleSystems(request, ctx, deps.pilot)
+    if (systems) return systems
     const response = await consoleRoute(request, ctx, deps.pilot)
     if (response) return response
     for (const route of routes) {
