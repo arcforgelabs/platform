@@ -28,6 +28,7 @@
 #                                             provision the idle Sydney peer
 #   platform-tofu apply tofu/keycloak <main commit> --sure-only|--sure-personal-only
 #   platform-tofu apply tofu/staff-keycloak <installed commit> --runner-approval-only
+#   platform-tofu apply tofu/staff-keycloak <installed commit> --clawrouter-console-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-dashboard-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-alerts-only
 #   platform-tofu apply tofu/grafana <installed commit> --rehearsal-token-only
@@ -3085,6 +3086,81 @@ print(actions.pop())
 PY
 }
 
+# #1173. Check the saved plan without logging provider values.
+check_clawrouter_console_plan() {
+  python3 -I /dev/fd/3 "$@" 3<<'PY'
+import json
+import sys
+
+
+def require(ok):
+    if not ok:
+        sys.exit("unexpected ClawRouter Staff plan")
+
+
+def verify(plan):
+    client = "keycloak_saml_client.clawrouter_console[0]"
+    scopes = "keycloak_saml_client_default_scopes.clawrouter_console[0]"
+    mapper = "keycloak_saml_user_property_protocol_mapper.clawrouter_staff[0]"
+    require(sys.argv[1:] == ["-target=" + a for a in (client, scopes, mapper)])
+    require(not any(plan.get(k) for k in ("errored", "deferred_changes", "resource_drift")))
+    require(all(out["actions"] == ["no-op"] for out in plan.get("output_changes", {}).values()))
+    rows = {}
+    actions = set()
+    for row in plan["resource_changes"]:
+        address, change = row["address"], row["change"]
+        require(address not in rows and "previous_address" not in row and "deposed" not in row)
+        require(not any(k in change for k in ("importing", "generated_config", "replace_paths")))
+        rows[address] = change
+        if address not in (client, scopes, mapper):
+            require(change["actions"] == ["no-op"] or
+                    (row["mode"] == "data" and change["actions"] == ["read"]))
+            continue
+        require(row["mode"] == "managed" and change["after"]["realm_id"] == "staff")
+        require(change["actions"] in (["create"], ["no-op"]))
+        require(change["before"] == (None if change["actions"] == ["create"] else change["after"]))
+        actions.add(change["actions"][0])
+    require(len(actions) == 1)
+    action = actions.pop()
+    flow = rows["keycloak_authentication_flow.staff_browser"]["after"]
+    step = rows["keycloak_authentication_execution.staff_passkey"]["after"]
+    require(flow["realm_id"] == step["realm_id"] == "staff" and flow["id"])
+    require(step["parent_flow_alias"] == flow["alias"] == "staff-browser")
+    require(step["authenticator"] == "webauthn-authenticator-passwordless" and step["requirement"] == "REQUIRED")
+    app = rows[client]["after"]
+    callback = "https://arcforgelabs.cloudflareaccess.com/cdn-cgi/access/callback"
+    require(app["client_id"] == app["assertion_consumer_post_url"] == callback)
+    require(app["valid_redirect_uris"] == [callback] and app["full_scope_allowed"] is False)
+    require(app["name_id_format"] == "email" and app["signature_algorithm"] == "RSA_SHA256")
+    require(all(app[k] is True for k in ("enabled", "force_name_id_format", "sign_documents",
+                                        "sign_assertions", "force_post_binding", "include_authn_statement")))
+    binding, = app["authentication_flow_binding_overrides"]
+    require(binding["browser_id"] == flow["id"])
+    resources = plan["configuration"]["root_module"]["resources"]
+    for address in (scopes, mapper):
+        expr, = [r["expressions"] for r in resources if r["address"] == address.removesuffix("[0]")]
+        require(expr["client_id"] == {"references": [client.removesuffix("[0]"), "count.index"]})
+        if address == scopes:
+            require(expr["default_scopes"] == {"constant_value": []})
+        child = rows[address]
+        if action == "create":
+            require(child["after"].get("client_id") is None and child["after_unknown"]["client_id"] is True)
+        else:
+            require(app["id"] and child["after"]["client_id"] == app["id"])
+    require(rows[scopes]["after"]["default_scopes"] == [])
+    attr = rows[mapper]["after"]
+    require(attr["user_property"] == "username" and attr["saml_attribute_name"] == "staff_username")
+    require(attr["saml_attribute_name_format"] == "Basic")
+    return action
+
+
+try:
+    print(verify(json.load(sys.stdin)))
+except (KeyError, TypeError, ValueError, AttributeError):
+    sys.exit("invalid ClawRouter Staff plan")
+PY
+}
+
 # Only the retained #2399 cut, under the existing role and stack locks.
 console_2399_receipt() {
   python3 -I - "$TOOLS" "$@" <<'PYTHON'
@@ -3148,6 +3224,12 @@ apply() {
   if [ $# -ne 2 ]; then
     [ $# -eq 3 ] || usage
     case "$1:$3" in
+      tofu/staff-keycloak:--clawrouter-console-only)
+        [ -z "$workspace" ] || usage
+        target=('-target=keycloak_saml_client.clawrouter_console[0]'
+                '-target=keycloak_saml_client_default_scopes.clawrouter_console[0]'
+                '-target=keycloak_saml_user_property_protocol_mapper.clawrouter_staff[0]')
+        check=check_clawrouter_console_plan ;;
       tofu/staff-keycloak:--runner-approval-only)
         [ -z "$workspace" ] || usage
         target=('-target=keycloak_openid_client.runner_canary_approval[0]'
@@ -3303,6 +3385,13 @@ PY
     tofu show -json "$tmp/tfplan" | "$check" "${target[0]#-target=}" || die "fleet plan refused"
   elif [ "$check" = check_clawhub_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
+  elif [ "$check" = check_clawrouter_console_plan ]; then
+    verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "ClawRouter Staff plan refused"
+    case "$verified" in
+      no-op) echo "ClawRouter Staff client, scopes and mapper verified. No apply required."; return ;;
+      create) echo "Verified only the ClawRouter Staff client, scopes and mapper." ;;
+      *) die "unknown ClawRouter Staff plan" ;;
+    esac
   elif [ "$check" = check_runner_approval_plan ]; then
     verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "runner approval plan refused"
     case "$verified" in

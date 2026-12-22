@@ -84,7 +84,13 @@ change box model authentication or give customers an admin role.
    rule. Verify every attached policy and its action before recording that
    exception. Stop on missing evidence or mixed rules. Recheck after apply.
 2. In a reviewed Staff realm change enable clawrouter_console_enabled.
-   Inspect the three additions only. Confirm the Staff user's immutable
+   Use the attended Staff admin token procedure and run
+   `platform-tofu apply tofu/staff-keycloak <installed commit> --clawrouter-console-only`.
+   Inspect the saved plan for exactly the Console client, empty default
+   scopes and username mapper. Decline any other plan. Repeat the same
+   command for a verified no-op, then clear the admin token. Clear it
+   on failure or cancellation too. Never retry with a full realm apply.
+   Confirm the Staff user's immutable
    username, email, enrolled YubiKey and passkey-only client flow. The
    browser must reach Staff privately. Never publish Staff discovery or
    copy a service credential into Chrome.
