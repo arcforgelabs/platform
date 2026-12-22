@@ -571,5 +571,84 @@ class ToolShelfInputs(unittest.TestCase):
                 self.assertTrue(any(p.match(src) for p in pats), src)
 
 
+class RoleParts(unittest.TestCase):
+    def setUp(self):
+        self.repo = "o/r"
+        self.head = "a" * 40
+        self.merge = "b" * 40
+        self.ref = "refs/pull/7/merge"
+        self.parts = ["base", "tool-shelf"]
+        self.keys = {"base": "1" * 40, "tool-shelf": "2" * 40}
+        self.pr = dict(number=7, merge_commit_sha=self.merge, merged_at="now",
+                       head=dict(sha=self.head, repo=dict(full_name=self.repo)),
+                       base=dict(ref="main", repo=dict(full_name=self.repo)))
+        self.run = dict(id=22, run_attempt=1, event="pull_request", path=s.WORKFLOW,
+                        head_sha=self.head, repository=dict(full_name=self.repo),
+                        head_repository=dict(full_name=self.repo), status="completed",
+                        conclusion="success", pull_requests=[self.pr])
+        self.jobs = [dict(id=i, name=f"checks-roles ({p})", run_id=22, run_attempt=1,
+                          head_sha=self.head, labels=["ubuntu-latest"], status="completed",
+                          conclusion="success", steps=[dict(conclusion="success",
+                          name=f"Role inputs v1 {self.ref} {self.keys[p]} {p}")])
+                     for i, p in enumerate(self.parts, 1)]
+        self.api = {f"commits/{sha}/pulls": [self.pr] for sha in (self.head, self.merge)}
+        self.api[f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={self.head}&per_page=100"] = dict(
+            total_count=1, workflow_runs=[self.run])
+        self.api["actions/runs/22/attempts/1"] = self.run
+        self.api["actions/runs/22/attempts/1/jobs?per_page=100"] = dict(total_count=2, jobs=self.jobs)
+        env = mock.patch.dict(os.environ, dict(REPO=self.repo, EVENT="push", HEAD=self.merge, REF=s.TRUSTED_REF,
+                              ROLE_RUNNER="ubuntu-latest", GITHUB_RUN_ID="23", GITHUB_RUN_ATTEMPT="1"), clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def pending(self, reuse=True):
+        with mock.patch.object(s, "role_api", self.api.__getitem__), contextlib.redirect_stderr(io.StringIO()):
+            return s.role_matrix({"checks-roles", "roles-tool-shelf"}, reuse, self.keys)
+
+    def test_merged_pr_with_cleared_run_links_requires_unique_reverse_link(self):
+        self.run["pull_requests"] = []
+        self.assertEqual(self.pending(), [])
+        self.api[f"commits/{self.head}/pulls"] = []
+        self.assertEqual(self.pending(), self.parts)
+
+    def test_retry_keeps_passed_sibling_only(self):
+        os.environ.update(EVENT="pull_request", HEAD_REPO=self.repo, HEAD=self.head, PR_REF=self.ref,
+                          GITHUB_RUN_ID="22", GITHUB_RUN_ATTEMPT="2")
+        self.run["conclusion"] = "failure"
+        self.jobs[0]["conclusion"] = "failure"
+        self.assertEqual(self.pending(), ["base"])
+        os.environ["HEAD_REPO"] = "fork/r"
+        self.assertEqual(self.pending(), self.parts)
+
+    def test_missing_or_wrong_evidence_runs_the_part(self):
+        self.assertEqual(self.pending(False), self.parts)
+        for field, value in (("run_id", 21), ("run_attempt", 2), ("head_sha", self.merge),
+                             ("labels", ["self-hosted"]), ("conclusion", "skipped"), ("steps", [])):
+            with self.subTest(field=field), mock.patch.dict(self.jobs[0], {field: value}):
+                self.assertEqual(self.pending(), ["base"])
+        for field, value in (("path", "other"), ("event", "pull_request_target"),
+                             ("pull_requests", [dict(self.pr, number=8)]),
+                             ("head_repository", dict(full_name="fork/r"))):
+            with self.subTest(field=field), mock.patch.dict(self.run, {field: value}):
+                self.assertEqual(self.pending(), self.parts)
+        self.keys["base"] = "3" * 40
+        self.assertEqual(self.pending(), ["base"])
+        self.api.clear()
+        self.assertEqual(self.pending(), self.parts)
+
+    def test_actual_inputs_include_shared_dependencies_and_exclude_unrelated_docs(self):
+        scopes = s.split_workflow(RealWorkflow.text)[2]
+        empty = s.role_keys(scopes, [])
+        for path in ("scripts/install-ansible", "scripts/runner-canary/test-install-service.py",
+                     "scripts/cloudflare/test-bao-cas-cli", "ansible/roles/gateway-runner/files/platform-stack-keys",
+                     ".github/scripts/ci-scope.py", ".github/workflows/ci.yml"):
+            changed = s.role_keys(scopes, [("100755 blob", path)])
+            self.assertNotEqual(changed["openbao-server"], empty["openbao-server"], path)
+        self.assertEqual(s.role_keys(scopes, [("blob", "docs/unrelated.md")]), empty)
+        changed = s.role_keys(scopes, [("blob", "package.json")])
+        self.assertNotEqual(changed["base"], empty["base"])
+        self.assertEqual(changed["tool-shelf"], empty["tool-shelf"])
+
+
 if __name__ == "__main__":
     unittest.main()
