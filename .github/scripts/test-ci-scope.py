@@ -577,8 +577,8 @@ class RoleParts(unittest.TestCase):
         self.head = "a" * 40
         self.merge = "b" * 40
         self.ref = "refs/pull/7/merge"
-        self.parts = ["base", "tool-shelf"]
-        self.keys = {"base": "1" * 40, "tool-shelf": "2" * 40}
+        self.parts = [*s.BASE_PARTS, "tool-shelf"]
+        self.keys = {part: "1" * 40 for part in self.parts}
         self.pr = dict(number=7, merge_commit_sha=self.merge, merged_at="now",
                        head=dict(sha=self.head, repo=dict(full_name=self.repo)),
                        base=dict(ref="main", repo=dict(full_name=self.repo)))
@@ -595,7 +595,7 @@ class RoleParts(unittest.TestCase):
         self.api[f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={self.head}&per_page=100"] = dict(
             total_count=1, workflow_runs=[self.run])
         self.api["actions/runs/22/attempts/1"] = self.run
-        self.api["actions/runs/22/attempts/1/jobs?per_page=100"] = dict(total_count=2, jobs=self.jobs)
+        self.api["actions/runs/22/attempts/1/jobs?per_page=100"] = dict(total_count=len(self.jobs), jobs=self.jobs)
         env = mock.patch.dict(os.environ, dict(REPO=self.repo, EVENT="push", HEAD=self.merge, REF=s.TRUSTED_REF,
                               ROLE_RUNNER="ubuntu-latest", GITHUB_RUN_ID="23", GITHUB_RUN_ATTEMPT="1"), clear=True)
         env.start()
@@ -632,12 +632,20 @@ class RoleParts(unittest.TestCase):
         draft["conclusion"] = "success"
         self.assertEqual(self.pending(), self.parts)
 
+    def test_all_base_parts_have_independent_evidence(self):
+        self.assertEqual(set(s.BASE_PARTS), {"gateway", "reset", "plans", "guards",
+                                             "deployment", "snapshots", "contracts"})
+        self.assertEqual(s.role_matrix({"checks-roles"}, False, self.keys), list(s.BASE_PARTS))
+        for job, part in zip(self.jobs, self.parts):
+            with self.subTest(part=part), mock.patch.dict(job, conclusion="failure"):
+                self.assertEqual(self.pending(), [part])
+
     def test_retry_keeps_passed_sibling_only(self):
         os.environ.update(EVENT="pull_request", HEAD_REPO=self.repo, HEAD=self.head, PR_REF=self.ref,
                           GITHUB_RUN_ID="22", GITHUB_RUN_ATTEMPT="2")
         self.run["conclusion"] = "failure"
         self.jobs[0]["conclusion"] = "failure"
-        self.assertEqual(self.pending(), ["base"])
+        self.assertEqual(self.pending(), ["gateway"])
         os.environ["HEAD_REPO"] = "fork/r"
         self.assertEqual(self.pending(), self.parts)
 
@@ -646,14 +654,14 @@ class RoleParts(unittest.TestCase):
         for field, value in (("run_id", 21), ("run_attempt", 2), ("head_sha", self.merge),
                              ("labels", ["self-hosted"]), ("conclusion", "skipped"), ("steps", [])):
             with self.subTest(field=field), mock.patch.dict(self.jobs[0], {field: value}):
-                self.assertEqual(self.pending(), ["base"])
+                self.assertEqual(self.pending(), ["gateway"])
         for field, value in (("path", "other"), ("event", "pull_request_target"),
                              ("pull_requests", [dict(self.pr, number=8)]),
                              ("head_repository", dict(full_name="fork/r"))):
             with self.subTest(field=field), mock.patch.dict(self.run, {field: value}):
                 self.assertEqual(self.pending(), self.parts)
-        self.keys["base"] = "3" * 40
-        self.assertEqual(self.pending(), ["base"])
+        self.keys["gateway"] = "3" * 40
+        self.assertEqual(self.pending(), ["gateway"])
         self.api.clear()
         self.assertEqual(self.pending(), self.parts)
 
@@ -667,7 +675,7 @@ class RoleParts(unittest.TestCase):
             self.assertNotEqual(changed["openbao-server"], empty["openbao-server"], path)
         self.assertEqual(s.role_keys(scopes, [("blob", "docs/unrelated.md")]), empty)
         changed = s.role_keys(scopes, [("blob", "package.json")])
-        self.assertNotEqual(changed["base"], empty["base"])
+        self.assertNotEqual(changed["gateway"], empty["gateway"])
         self.assertEqual(changed["tool-shelf"], empty["tool-shelf"])
 
 
