@@ -11,7 +11,7 @@ import { useSectionHeading } from '@/components/layout/section-panel'
 
 type PageProps = {
   title: string
-  pageHeading?: string
+  pageHeading?: boolean
   fluid?: boolean
   mobileTitle?: string
   titleContext?: React.ReactNode
@@ -78,7 +78,7 @@ export function Page({
                       phone && 'sr-only'
                     )}
                   >
-                    {pageHeading ?? title}
+                    {title}
                   </h1>
                   {titleContext}
                   {demo && <Badge variant='outline'>Demo data</Badge>}

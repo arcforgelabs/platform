@@ -138,6 +138,7 @@ export function RecordedSpend() {
           : [
               {
                 date: day.date,
+                dayPending: day.pending,
                 product: t.label,
                 cost: day[t.key]!,
                 units: t.key === 'tokensMinor' ? day.tokenUnits : null,
@@ -175,9 +176,15 @@ export function RecordedSpend() {
       ? ['Recorded total']
       : selected.filter((t) => t.value !== null).map((t) => t.label)
   const csv = [
-    'Date (UTC),Product,Tokens,Cost (AUD)',
+    'Date (UTC),Product,Tokens,Cost (AUD),Day includes pending charges',
     ...events.map((e) =>
-      [e.date, e.product, e.units ?? '', (e.cost / 100).toFixed(2)].join(',')
+      [
+        e.date,
+        e.product,
+        e.units ?? '',
+        (e.cost / 100).toFixed(2),
+        e.dayPending ? 'Yes' : 'No',
+      ].join(',')
     ),
   ].join('\n')
   return (
@@ -370,7 +377,15 @@ export function RecordedSpend() {
               <tbody>
                 {events.map((e) => (
                   <tr className='border-t' key={e.date + e.product}>
-                    <td className='py-3'>{e.date}</td>
+                    <td className='py-3'>
+                      {e.date}
+                      {e.dayPending && (
+                        <span className='ml-1 text-xs text-muted-foreground'>
+                          {' '}
+                          (day pending)
+                        </span>
+                      )}
+                    </td>
                     <td>{e.product}</td>
                     <td className='text-right'>
                       {e.units?.toLocaleString() ?? '\u2014'}

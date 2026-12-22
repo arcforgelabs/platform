@@ -25,7 +25,8 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { More } from '@/components/more'
-import { Page, QueryView } from '@/components/page'
+import { QueryView } from '@/components/page'
+import { UsagePage } from '@/features/usage/usage-page'
 import { RecordedSpend } from './recorded-spend'
 
 export function Usage() {
@@ -34,10 +35,7 @@ export function Usage() {
   const missing = query.error instanceof ApiError && query.error.status === 404
   const d = multiple || blocked ? undefined : query.data
   return (
-    <Page
-      fluid
-      title='Overview'
-      pageHeading='Usage & Billing'
+    <UsagePage
       description={
         !d
           ? 'Credits, tokens and spend across your organisation.'
@@ -51,7 +49,7 @@ export function Usage() {
           {(usage) => <UsageView usage={usage} />}
         </QueryView>
       )}
-    </Page>
+    </UsagePage>
   )
 }
 

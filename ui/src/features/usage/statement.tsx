@@ -148,11 +148,20 @@ export function OrganisationStatement({
   )
   const periods = !overview && first.periods.length > 0 && (
     <div className='text-xs text-muted-foreground'>
-      {first.periods.map((p, idx) => (
-        <p key={p.orderId}>
-          {first.periods.length > 1 && 'Service ' + (idx + 1) + ' - '}Paid
-          through {displayDate(p.paidThrough)} (UTC)
-        </p>
+      {first.periods.map((p) => (
+        <details key={p.orderId}>
+          <summary className='cursor-pointer'>
+            Paid until {displayDate(p.paidThrough)} (UTC)
+          </summary>
+          <p className='mt-1 break-all'>Order {p.orderId}</p>
+          <time dateTime={new Date(p.paidThrough).toISOString()}>
+            {new Date(p.paidThrough)
+              .toISOString()
+              .replace('T', ' ')
+              .slice(0, 19)}{' '}
+            UTC
+          </time>
+        </details>
       ))}
     </div>
   )
