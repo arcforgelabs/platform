@@ -62,6 +62,13 @@ class Runtime:
                 ceiling INTEGER NOT NULL, generation TEXT UNIQUE, usage TEXT,
                 PRIMARY KEY(account,request)) STRICT;
             CREATE UNIQUE INDEX IF NOT EXISTS logical_request ON calls(request);
+            CREATE TABLE IF NOT EXISTS ai_releases(
+                reservation TEXT PRIMARY KEY, evidence TEXT UNIQUE
+            ) STRICT;
+            CREATE VIEW IF NOT EXISTS chargeable_calls AS
+                SELECT * FROM calls WHERE NOT EXISTS (
+                    SELECT 1 FROM ai_releases WHERE ai_releases.reservation=calls.reservation
+                );
         """)
 
     @contextmanager
@@ -118,7 +125,7 @@ class Runtime:
     def frozen_and_drained(self, account):
         row = self._row(account)
         require(row and row["frozen"])
-        require(not self.db.execute("SELECT 1 FROM calls WHERE account=? AND usage IS NULL",
+        require(not self.db.execute("SELECT 1 FROM chargeable_calls WHERE account=? AND usage IS NULL",
                                     (account,)).fetchone())
         job = self._binding(account, row["revision"]) if row["revision"] else None
         observed = self._observe(account, job, frozen=True)
@@ -203,11 +210,13 @@ class Runtime:
                         (a, reservation["requestId"], revision, reservation["reservationId"], at,
                          reservation["policy"], reservation["resource"], reservation["model"], ceiling))
 
-    def record_usage(self, envelope):
+    def record_usage(self, envelope, *, expected_reservation=None):
         """Match a trusted, signed supplier observation to a saved reservation."""
         with self._write():
             event = self.verify_usage(envelope)
-            record = self.db.execute("SELECT * FROM calls WHERE reservation=?",
+            if expected_reservation is not None:
+                require(event["reservationId"] == expected_reservation)
+            record = self.db.execute("SELECT * FROM chargeable_calls WHERE reservation=?",
                                      (event["reservationId"],)).fetchone()
             require(record is not None)
             require(self.db.execute("SELECT 1 FROM claims WHERE reservation=?",
@@ -244,7 +253,7 @@ class Runtime:
             require(scope is not None)
             job = json.loads(scope["binding"])
             require(job["project"] == project)
-            rows = self.db.execute("""SELECT * FROM calls WHERE account=? AND revision=?
+            rows = self.db.execute("""SELECT * FROM chargeable_calls WHERE account=? AND revision=?
                 AND at>=? AND at<? ORDER BY at,request""",
                                    (job["account"], scope["revision"], start, start + 86400000))
             result = []

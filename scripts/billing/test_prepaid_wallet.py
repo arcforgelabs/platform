@@ -103,6 +103,81 @@ class Admission(unittest.TestCase):
         self.g.update(remaining=0)
         self.assertRaises(Insufficient, self.reserve)
 
+    def test_cancel_before_claim_restores_funds_and_cap_once(self):
+        q = dict(self.quote(), ceilingMicros=100000)
+        self.w.reserve(self.job, 1, q)
+        self.assertRaises(Held, self.w.cancel_ai, self.job, 1, dict(q, maximumE8=99))
+        self.assertRaises(Held, self.w.cancel_ai, dict(self.job, keyRef="wrong"), 1, q)
+        self.assertTrue(self.w.cancel_ai(self.job, 1, q))
+        self.f.restart()
+        self.w = Wallet(self.f.runtime, self.r)
+        self.assertFalse(self.w.cancel_ai(self.job, 1, q))
+        self.assertRaises(Held, self.w.claim_ai, self.job, 1, q)
+        self.assertRaises(Held, self.w.reserve, self.job, 1, q)
+        self.assertEqual(self.f.runtime.usage_day(self.job["project"], "key1", AT), [])
+        self.reserve(2, ceilingMicros=100000)
+        self.assertRaises(Insufficient, self.reserve, 3, "compute", 1)
+
+    def test_claimed_requires_terminal_proof_and_never_exports(self):
+        self.reserve()
+        q = self.quote()
+        fence = self.w.claim_ai(self.job, 1, q)
+        proof = dict(requestId="request1", reservationId="hold1", evidence="no_send")
+        def release(e):
+            return self.w.release_ai(self.job, 1, q, e)
+
+        self.assertRaises(Held, self.w.cancel_ai, self.job, 1, q)
+        self.r.no_charge_verified.return_value = False
+        self.assertRaises(Held, release, proof)
+        self.r.no_charge_verified.side_effect = TimeoutError
+        self.assertRaises(Held, release, proof)
+        self.assertRaises(Insufficient, self.reserve, 2, "storage", 1)
+        self.r.no_charge_verified.side_effect = None
+        self.r.no_charge_verified.return_value = True
+        self.assertRaises(Held, release, dict(proof, requestId="other"))
+        self.assertTrue(release(proof))
+        self.r.no_charge_verified.assert_called_with({k: v for k, v in fence.items() if k != "expires"}, proof)
+        self.assertFalse(release(proof))
+        self.assertRaises(Held, release, dict(proof, evidence="different"))
+        self.assertRaises(Held, self.f.runtime.record_usage, router.sign(self.f.event(self.job)))
+        self.assertRaises(Held, self.w.settle, self.cost)
+        self.assertEqual(self.f.runtime.usage_day(self.job["project"], "key1", AT), [])
+        self.reserve(2, "compute", 100)
+        self.f.runtime.freeze_and_drain(self.job["account"])
+
+    def test_claim_and_cancel_cannot_both_win(self):
+        self.reserve()
+
+        def attempt(method):
+            rt = router.Runtime(self.f.path, self.f.edge, router.verify, self.f.runtime.ready,
+                                self.f.runtime.payer, self.f.runtime.verify_usage)
+            try:
+                return bool(method(Wallet(rt, self.r), self.job, 1, self.quote()))
+            except Held:
+                return False
+            finally:
+                rt.close()
+
+        with ThreadPoolExecutor(2) as pool:
+            claimed, cancelled = pool.map(attempt, (Wallet.claim_ai, Wallet.cancel_ai))
+        self.assertNotEqual(claimed, cancelled)
+        if claimed:
+            self.assertRaises(Insufficient, self.reserve, 2, "storage", 1)
+        else:
+            self.reserve(2, "storage", 100)
+
+    def test_observed_usage_requires_final_receipt_even_if_free(self):
+        self.reserve()
+        q = self.quote()
+        self.w.claim_ai(self.job, 1, q)
+        self.f.runtime.record_usage(router.sign(self.f.event(self.job)))
+        self.r.no_charge_verified.return_value = True
+        self.assertRaises(Held, self.w.release_ai, self.job, 1, q,
+                          dict(requestId="request1", reservationId="hold1", evidence="none"))
+        self.assertTrue(self.w.settle(dict(self.cost, amountE8=0, micros=0)))
+        self.assertEqual(len(self.f.runtime.usage_day(self.job["project"], "key1", AT)), 1)
+        self.reserve(2, "storage", 100)
+
     def test_racing_writers(self):
         def run(i):
             rt = router.Runtime(self.f.path, self.f.edge, router.verify, None, None, None)

@@ -106,6 +106,32 @@ serving freeze. Never release on timeout. The persisted final receipt is
 the only candidate for billing. A separate single writer must validate
 and deduplicate it before delivery. There is no sender or activation here.
 
+## Cancelling an AI hold
+
+Use router_dispatch.Dispatch.reserve then send for one operation. A delayed
+result returns through reconcile without sending again. Only an authenticated
+edge that permanently consumes the claim may send. This library does not
+install that edge or enable paid calls. Metronome remains the balance source.
+The local hold covers concurrent requests before deductions appear there.
+
+Only the trusted dispatch owner can call these methods. Use cancel_ai(job,
+revision, quote) before claim. The same writer lock serializes cancellation
+and claim. After claim use release_ai(job, revision, quote, envelope) only
+when the serving edge has permanently barred that claim and a trusted
+receipt proves no billable use. The envelope contains requestId, reservationId
+and a unique immutable evidence ID. The no_charge_verified(dispatch, envelope)
+reader must authenticate that evidence independently against the original
+dispatch including the freeze epoch. Absence of a response, elapsed time,
+an HTTP error or an unchanging balance never proves non-use.
+
+Both methods return true once and false on identical replay. Both restore
+the unused AUD hold and USD cap without sending a credit or a usage event.
+Keep the original IDs permanently. An observed call must instead use settle
+with a verified final receipt, including when its price is zero. Route any
+contradictory observation to investigation and freeze before further use.
+Do not run older writers against this database after enabling releases.
+Keep this logic server-side. Return only available funds to the dashboard.
+
 Run python3 -B -m unittest discover -s scripts/billing on Linux. Tests use
 disposable local data and a synthetic authority. They cannot prove live
 permissions, deployment, provider costs or customer deductions.
