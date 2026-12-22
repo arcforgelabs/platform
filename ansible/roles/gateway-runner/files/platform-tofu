@@ -29,6 +29,7 @@
 #   platform-tofu apply tofu/keycloak <main commit> --sure-only|--sure-personal-only
 #   platform-tofu apply tofu/staff-keycloak <installed commit> --runner-approval-only
 #   platform-tofu apply tofu/staff-keycloak <installed commit> --clawrouter-console-only
+#   platform-tofu apply tofu/keycloak <installed commit> --clawrouter-provider-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-dashboard-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-alerts-only
 #   platform-tofu apply tofu/grafana <installed commit> --rehearsal-token-only
@@ -3144,6 +3145,81 @@ PY
 }
 
 # #1173. Check the saved plan without logging provider values.
+# #1173. This cut never reconciles other Keycloak resources.
+check_clawrouter_provider_plan() {
+  python3 -I /dev/fd/3 "$@" 3<<'PY'
+import hashlib
+import json
+import sys
+from uuid import UUID
+
+
+def require(ok, reason):
+    if not ok:
+        sys.exit("Staff provider refused: " + reason)
+
+
+def verify(plan):
+    target = "cloudflare_zero_trust_access_identity_provider.staff[0]"
+    output = "clawrouter_staff_idp"
+    require(sys.argv[1:] == ["-target=" + target], "target")
+    require(not any(plan.get(k) for k in ("errored", "deferred_changes", "resource_drift")), "plan or drift")
+    row, = plan["resource_changes"]
+    require(row["address"] == target and row["mode"] == "managed" and
+            row["provider_name"] == "registry.opentofu.org/cloudflare/cloudflare", "identity")
+    change = row["change"]
+    require(not any(k in row for k in ("previous_address", "deposed")) and
+            not any(k in change for k in ("importing", "generated_config", "replace_paths")), "ownership")
+    require(change["actions"] in (["create"], ["no-op"]), "action")
+    new = change["actions"] == ["create"]
+    after = change["after"]
+    require(after["account_id"] == "fdc03af65091401927c0557d895df743" and
+            after["name"] == "ClawRouter private Staff" and after["type"] == "saml", "account or type")
+    require(not any(after.get(k) for k in ("zone_id", "read_only", "scim_config", "saml_certificate_set_id")),
+            "additional configuration")
+    config = after["config"]
+    issuer = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
+    require(config["issuer_url"] == issuer and config["sso_target_url"] == issuer + "/protocol/saml", "issuer or SSO")
+    require(config["force_authn"] is True and config["attributes"] == ["staff_username"], "authentication")
+    pem, = config["idp_public_certs"]
+    require(hashlib.sha256(pem.encode("ascii")).hexdigest() ==
+            "25dd1d1f8001877a04047fee7cf70475bb84957729d0a4c56076234da09be3b5", "certificate")
+    fields = {"issuer_url", "sso_target_url", "force_authn", "attributes", "idp_public_certs"}
+    require(after.get("saml_certificate_set") is None, "alternate certificate set")
+    if not new:
+        require(config.get("redirect_url") in (None, "https://arcforgelabs.cloudflareaccess.com/cdn-cgi/access/callback"),
+                "redirect")
+        for flag in ("enable_encryption", "restrict_to_account_members"):
+            require(config.get(flag) is None or config[flag] is False, "unexpected SAML restriction")
+        fields.update(("redirect_url", "enable_encryption", "restrict_to_account_members"))
+    require(all(k in fields or v is None for k, v in config.items()), "unexpected SAML settings")
+    outputs = plan["output_changes"]
+    require(all(k == output or v["actions"] == ["no-op"] for k, v in outputs.items()), "other output")
+    out = outputs[output]
+    require(out["after_sensitive"] is False and out["actions"] == change["actions"], "public output action")
+    if new:
+        require(change["before"] is None and after.get("id") is None and
+                out["before"] is None and out.get("after") is None and out["after_unknown"] is True, "creation")
+        # Pinned Cloudflare 5.27.0 computed values. No unknown trust inputs.
+        require(change["after_unknown"] == dict(
+            id=True, saml_certificate_set=True, scim_config=True,
+            config=dict(attributes=[False], idp_public_certs=[False], enable_encryption=True,
+                        redirect_url=True, restrict_to_account_members=True)), "unknown fields")
+        return "create"
+    uid = after["id"]
+    require(change["before"] == after and change["after_unknown"] == {} and
+            out["after_unknown"] is False and out["before"] == out["after"] == uid, "readback")
+    require(isinstance(uid, str) and UUID(uid).int and str(UUID(uid)) == uid, "public ID")
+    return "verified " + uid
+
+
+try:
+    print(verify(json.load(sys.stdin)))
+except (KeyError, TypeError, ValueError, AttributeError):
+    sys.exit("Staff provider refused: unexpected plan shape")
+PY
+}
+
 check_clawrouter_console_plan() {
   python3 -I /dev/fd/3 "$@" 3<<'PY'
 import json
@@ -3323,6 +3399,10 @@ apply() {
   if [ $# -ne 2 ]; then
     [ $# -eq 3 ] || usage
     case "$1:$3" in
+      tofu/keycloak:--clawrouter-provider-only)
+        [ -z "$workspace" ] || usage
+        target=('-target=cloudflare_zero_trust_access_identity_provider.staff[0]')
+        check=check_clawrouter_provider_plan ;;
       tofu/staff-keycloak:--clawrouter-console-only)
         [ -z "$workspace" ] || usage
         target=('-target=keycloak_saml_client.clawrouter_console[0]'
@@ -3484,6 +3564,13 @@ PY
     tofu show -json "$tmp/tfplan" | "$check" "${target[0]#-target=}" || die "fleet plan refused"
   elif [ "$check" = check_clawhub_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
+  elif [ "$check" = check_clawrouter_provider_plan ]; then
+    verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "Staff provider plan refused"
+    case "$verified" in
+      create) echo "Verified only the ClawRouter Staff identity provider." ;;
+      "verified "*) echo "Staff provider $verified. No apply required."; return ;;
+      *) die "unknown Staff provider plan" ;;
+    esac
   elif [ "$check" = check_clawrouter_console_plan ]; then
     verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "ClawRouter Staff plan refused"
     case "$verified" in

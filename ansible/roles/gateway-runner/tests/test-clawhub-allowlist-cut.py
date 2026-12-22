@@ -222,6 +222,80 @@ apply "$@"
         self.assertIn("ordinary Grafana plan refused", result.stderr)
         self.assertNotIn("tofu apply", result.stdout)
 
+    def test_staff_provider_only(self):
+        args = ("tofu/keycloak", SHA, "--clawrouter-provider-only")
+        address = "cloudflare_zero_trust_access_identity_provider.staff[0]"
+        source = SCRIPT.parents[4] / "tofu/keycloak/clawrouter-staff.auto.tfvars.json"
+        pem = json.loads(source.read_text())["staff_signing_certificate"]
+        issuer = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
+        config = dict(issuer_url=issuer, sso_target_url=issuer + "/protocol/saml",
+                      force_authn=True, attributes=["staff_username"], idp_public_certs=[pem])
+        after = dict(account_id="fdc03af65091401927c0557d895df743", name="ClawRouter private Staff",
+                     type="saml", config=config)
+        unknown = dict(id=True, saml_certificate_set=True, scim_config=True,
+                       config=dict(attributes=[False], idp_public_certs=[False], enable_encryption=True,
+                                   redirect_url=True, restrict_to_account_members=True))
+        change = dict(actions=["create"], before=None, after=after, after_unknown=unknown)
+        row = dict(address=address, mode="managed", provider_name="registry.opentofu.org/cloudflare/cloudflare",
+                   change=change)
+        out = dict(actions=["create"], before=None, after_unknown=True, after_sensitive=False)
+        plan = dict(resource_changes=[row], output_changes=dict(clawrouter_staff_idp=out))
+        created = self.run_apply(plan, *args)
+        self.assertEqual(created.returncode, 0, created.stderr)
+        self.assertEqual(created.stdout.count("-target="), 1)
+        self.assertIn("-target=" + address, created.stdout)
+        self.assertEqual(created.stdout.count("tofu apply -input=false"), 1)
+        self.assertIn("floor " + SHA, created.stdout)
+        self.assertNotIn("tofu apply", self.run_apply(plan, *args, answer="no\n").stdout)
+        self.assertNotEqual(self.run_apply(plan, "tofu/staff-keycloak", *args[1:]).returncode, 0)
+        self.assertNotEqual(self.run_apply(plan, *args, "extra").returncode, 0)
+
+        def refuse(data):
+            result = self.run_apply(data, *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
+            self.assertNotIn("floor ", result.stdout)
+            self.assertNotIn("private-value", result.stderr + result.stdout)
+
+        deletes = [dict(address="keycloak_organization" + suffix + ".golden_test[0]",
+                        mode="managed", change=dict(actions=["delete"])) for suffix in ("", "_memberships")]
+        refuse(dict(plan, resource_changes=[row, *deletes]))
+        refuse(dict(plan, resource_drift=[row]))
+        refuse(dict(plan, deferred_changes=[row]))
+        refuse(dict(plan, output_changes={}))
+        refuse(dict(plan, output_changes=dict(plan["output_changes"], unrelated=out)))
+        refuse(dict(plan, output_changes=dict(clawrouter_staff_idp=dict(out, after_unknown=False))))
+        for invalid in [dict(row, address="other"), dict(row, previous_address="other"),
+                        dict(row, change=dict(change, actions=["update"])),
+                        dict(row, change=dict(change, importing={})),
+                        dict(row, change=dict(change, after_unknown=dict(unknown, type=True))),
+                        dict(row, change=dict(change, after=dict(after, account_id="other")))]:
+            refuse(dict(plan, resource_changes=[invalid]))
+        for field in [dict(issuer_url="private-value"), dict(sso_target_url="private-value"),
+                      dict(force_authn=False), dict(attributes=["email"]), dict(idp_public_certs=["private-value"]),
+                      dict(idp_public_certs=[pem, pem]), dict(extra="private-value")]:
+            bad = dict(after, config=dict(config, **field))
+            refuse(dict(plan, resource_changes=[dict(row, change=dict(change, after=bad))]))
+        uid = "12345678-1234-4321-abcd-1234567890ab"
+        state = dict(after, id=uid)
+        noop = dict(actions=["no-op"], before=state, after=state, after_unknown={})
+        public = dict(actions=["no-op"], before=uid, after=uid, after_unknown=False, after_sensitive=False)
+        done = dict(resource_changes=[dict(row, change=noop)], output_changes=dict(clawrouter_staff_idp=public))
+        result = self.run_apply(done, *args, answer="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(uid, result.stdout)
+        self.assertNotIn("tofu apply", result.stdout)
+        self.assertNotIn("floor ", result.stdout)
+        refuse(dict(done, output_changes=dict(clawrouter_staff_idp=dict(public, after="other"))))
+        refuse(dict(done, resource_drift=[row]))
+        for extra in [dict(redirect_url="private-value"), dict(enable_encryption=True),
+                      dict(restrict_to_account_members=True)]:
+            changed = dict(state, config=dict(config, **extra))
+            refuse(dict(done, resource_changes=[dict(row, change=dict(noop, before=changed, after=changed))]))
+        changed = dict(state, saml_certificate_set={"id": "private-value"})
+        refuse(dict(done, resource_changes=[dict(row, change=dict(noop, before=changed, after=changed))]))
+        refuse(dict(done, resource_changes=[dict(row, change=dict(noop, actions=["update"]))]))
+
     def test_staff_clawrouter_only(self):
         args = ("tofu/staff-keycloak", SHA, "--clawrouter-console-only")
         callback = "https://arcforgelabs.cloudflareaccess.com/cdn-cgi/access/callback"

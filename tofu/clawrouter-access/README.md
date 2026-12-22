@@ -113,7 +113,13 @@ change box model authentication or give customers an admin role.
    copy a service credential into Chrome.
 3. Verify the active Staff signing certificate via the Staff owner and
    pin its public PEM as staff_signing_certificate in tofu/keycloak,
-   which already owns Cloudflare identity providers. Refuse other changes.
+   which already owns Cloudflare identity providers. Use only
+   `platform-tofu apply tofu/keycloak <installed commit> --clawrouter-provider-only`.
+   Inspect one Staff SAML provider creation and its public ID output.
+   Decline other changes. Repeat for a no-op and matching public UUID.
+   Never use a full stack apply to recover from a refusal. The isolated
+   check leaves unrelated state untouched and cannot certify that state.
+   Recheck the pinned PEM hash in the guard and test on rotation.
    Verify the issued provider ID, private issuer, SSO URL, certificate,
    force authentication and staff_username in Cloudflare. Test the sign-in
    with the Staff YubiKey. Recheck unrelated applications before proceeding.
