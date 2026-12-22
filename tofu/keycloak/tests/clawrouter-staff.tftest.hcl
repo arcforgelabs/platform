@@ -8,11 +8,11 @@ variables {
 run "staff_connection" {
   command = plan
   plan_options { target = [cloudflare_zero_trust_access_identity_provider.staff] }
-  variables {
-    staff_signing_certificate = "-----BEGIN CERTIFICATE-----\n${join("", [for i in range(10) : "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"])}\n-----END CERTIFICATE-----"
-  }
   assert {
     condition = (
+      # SHA256 of the exact PEM input, without a trailing newline.
+      sha256(var.staff_signing_certificate) == "25dd1d1f8001877a04047fee7cf70475bb84957729d0a4c56076234da09be3b5" &&
+      length(cloudflare_zero_trust_access_identity_provider.staff) == 1 &&
       cloudflare_zero_trust_access_identity_provider.staff[0].type == "saml" &&
       cloudflare_zero_trust_access_identity_provider.staff[0].config.force_authn &&
       cloudflare_zero_trust_access_identity_provider.staff[0].config.issuer_url == "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff" &&
