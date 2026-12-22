@@ -36,9 +36,9 @@ export function Header({
             size='icon'
             data-slot='sidebar-trigger'
             onClick={toggleSidebar}
-            className='pointer-events-auto size-10 rounded-full border-0 bg-[var(--bg-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)] [&_svg]:size-5'
+            className='pointer-events-auto size-10 rounded-full border-0 bg-[var(--bg-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
           >
-            <Menu />
+            <Menu className='size-5' />
             <span className='sr-only'>Open navigation</span>
           </Button>
         </div>

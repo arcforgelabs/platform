@@ -143,11 +143,6 @@ header [data-slot='sidebar-trigger'] {
   min-height: 40px;
 }
 
-header [data-slot='sidebar-trigger'] > svg {
-  width: 20px;
-  height: 20px;
-}
-
 /* OpenClaw phone rail measurements. Keep the organisation and footer
    controls outside this rule and preserve the labels in the drawer. */
 [data-mobile='true'] [data-sidebar='content'] [data-sidebar='menu-button'] {
