@@ -304,8 +304,23 @@ apply "$@"
         for field in disabled:
             refuse(readback(scim_config=dict(disabled, **{field: "private-value"})))
         for value in [dict(enabled=False), dict(disabled, enabled=True), dict(disabled, enabled=0),
-                      dict(disabled, extra=None), dict(disabled, user_deprovision=False), {}]:
+                      dict(disabled, extra=None), {}]:
             refuse(readback(scim_config=value))
+        for seat in (None, False):
+            for user in (None, False):
+                flags = dict(disabled, seat_deprovision=seat, user_deprovision=user)
+                checked = self.run_apply(readback(scim_config=flags), *args, answer="")
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                self.assertIn(uid, checked.stdout)
+                self.assertNotIn("tofu apply", checked.stdout)
+                self.assertNotIn("floor ", checked.stdout)
+                for field in ("seat_deprovision", "user_deprovision"):
+                    self.assertIn(field + (" off" if flags[field] is False else " unset"), checked.stderr)
+        for field in ("seat_deprovision", "user_deprovision"):
+            for invalid in (0, True, "false", [], {}):
+                refuse(readback(scim_config=dict(flags, **{field: invalid})))
+            refuse(readback(scim_config={k: v for k, v in flags.items() if k != field}))
+        refuse(dict(plan, resource_changes=[dict(row, change=dict(change, after=dict(after, scim_config=flags)))]))
         for fields in [dict(zone_id="private-value"), dict(read_only=True),
                        dict(saml_certificate_set_id="private-value")]:
             refuse(readback(**fields))
