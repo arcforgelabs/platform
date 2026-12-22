@@ -35,6 +35,7 @@ locals {
     "pilot_removal.py",
     "plan_guard.py",
     "recovery.py",
+    "release_snapshot.py",
     "removal_permit.py",
     "reply_drop.py",
     "restore_barrier.py",

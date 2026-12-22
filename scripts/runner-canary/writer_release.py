@@ -1,5 +1,7 @@
 """Credential-free dispatch check. Only reviewed source can add a release."""
+from contextvars import ContextVar
 import os
+import sys
 import re
 import time
 
@@ -18,26 +20,51 @@ VERIFY_LOGINS = ()
 PILOT = "a12170db-2a1a-414b-8b88-96a48d72b2c1"
 
 
+# Scope the snapshot to the synchronous owner call. No ambient release is
+# installed on other threads or left available to callbacks after return.
+_active = ContextVar("pilot_snapshot", default=None)
+
+
+def current(source, *, dispatch=None, api=None):
+    binding = _active.get()
+    if binding is None:
+        return sys.modules[__name__]
+    if not binding.open or binding.release.source != source:
+        raise ValueError("Inactive release or source mismatch")
+    if dispatch is not None and (binding.job is not dispatch or dispatch.source != source):
+        raise ValueError("Dispatch mismatch")
+    if api is not None and (binding.api is not api or binding.job is not None):
+        raise ValueError("Unbound removal interface")
+    return binding
+
+
 def check(grant, digest, operation, compute, now, *, probe="", probe_end=""):
+    return _check(grant, digest, operation, compute, now, probe, probe_end,
+                  RELEASES, VERIFY_LOGINS, ISSUER_QUALIFICATION, DELEGATION_SHA256,
+                  REMOVAL_DATABASE_SHA256, REMOVAL_OBSERVATION_SHA256)
+
+
+def _check(grant, digest, operation, compute, now, probe, probe_end,
+           releases, logins, qualification, delegation, database, observation):
     if (grant != PILOT or not re.fullmatch("[0-9a-f]{64}", digest)
             or operation not in ("create", "reconcile", "verify", "remove") or compute not in ("github", "blacksmith")):
         raise ValueError("Unexpected pilot request")
-    if operation == "remove" and (compute != "github" or len(RELEASES) != 1
-            or not isinstance(REMOVAL_OBSERVATION_SHA256, str)
-            or not re.fullmatch("[0-9a-f]{64}", REMOVAL_OBSERVATION_SHA256)
-            or not isinstance(REMOVAL_DATABASE_SHA256, str)
-            or not re.fullmatch("[0-9a-f]{64}", REMOVAL_DATABASE_SHA256)
-            or not isinstance(DELEGATION_SHA256, str) or not re.fullmatch("[0-9a-f]{64}", DELEGATION_SHA256)):
+    if operation == "remove" and (compute != "github" or len(releases) != 1
+            or not isinstance(observation, str)
+            or not re.fullmatch("[0-9a-f]{64}", observation)
+            or not isinstance(database, str)
+            or not re.fullmatch("[0-9a-f]{64}", database)
+            or not isinstance(delegation, str) or not re.fullmatch("[0-9a-f]{64}", delegation)):
         raise ValueError("Removal needs its own GitHub release and pinned delegation")
-    if operation != "verify" and (probe != "" or probe_end != "" or VERIFY_LOGINS):
+    if operation != "verify" and (probe != "" or probe_end != "" or logins):
         raise ValueError("An access check cannot authorize a box action")
-    if any(r[2] == "verify" for r in RELEASES):
-        if (operation != "verify" or compute != "github" or len(RELEASES) != 1
-                or len(VERIFY_LOGINS) != 2 or len(set(VERIFY_LOGINS)) != 2 or probe not in VERIFY_LOGINS
-                or any(not re.fullmatch("[0-9a-f]{64}", value) for value in VERIFY_LOGINS)
-                or not isinstance(DELEGATION_SHA256, str) or not re.fullmatch("[0-9a-f]{64}", DELEGATION_SHA256)):
+    if any(r[2] == "verify" for r in releases):
+        if (operation != "verify" or compute != "github" or len(releases) != 1
+                or len(logins) != 2 or len(set(logins)) != 2 or probe not in logins
+                or any(not re.fullmatch("[0-9a-f]{64}", value) for value in logins)
+                or not isinstance(delegation, str) or not re.fullmatch("[0-9a-f]{64}", delegation)):
             raise ValueError("Verification needs a dedicated release and pinned delegation")
-    matches = [r for r in RELEASES if r[:4] == (grant, digest, operation, compute)]
+    matches = [r for r in releases if r[:4] == (grant, digest, operation, compute)]
     if len(matches) != 1:
         raise ValueError("Missing unique reviewed issuer release for this plan and runner")
     _, _, _, _, deploy, receipt, start, end = matches[0]
@@ -48,7 +75,7 @@ def check(grant, digest, operation, compute, now, *, probe="", probe_end=""):
     if operation == "verify" and (not re.fullmatch(r"[1-9][0-9]{0,9}", probe_end)
                                   or not now < int(probe_end) <= end):
         raise ValueError("Verification job deadline missing or expired")
-    if receipt != ISSUER_QUALIFICATION:
+    if receipt != qualification:
         raise ValueError("No matching independently verified issuer")
     return receipt
 

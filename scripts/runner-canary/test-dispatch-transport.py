@@ -16,6 +16,7 @@ import dispatch_fence as lock
 import dispatch_transport as transport
 import fence_socket as wire
 import pilot_engine as engine
+import release_snapshot as rs
 
 
 def certificate(root, name):
@@ -75,7 +76,26 @@ class Boundary(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     self.invoke(pool, who, scope)
         self.service.approved.assert_not_called()
+        self.service.reviewed_release.assert_not_called()
         self.service.api.post.assert_not_called()
+
+    def test_unqualified_or_wrong_review(self):
+        with ThreadPoolExecutor() as pool, patch.object(transport, "Client") as client:
+            with self.assertRaises(RuntimeError):
+                self.invoke(pool, 0, self.scope)
+            self.service.approved.assert_not_called()
+            self.service.reviewed_release.assert_not_called()
+            with (patch.object(engine.writer_release, "DELEGATION_SHA256", self.pin),
+                  patch.object(engine.writer_release, "ISSUER_QUALIFICATION", self.installed["qualification"])):
+                for receipt in (None, rs.Review("f"*64, 1, 2, 3, "c"*64, None)):
+                    self.service.reviewed_release.return_value = receipt
+                    with self.assertRaises(RuntimeError):
+                        self.invoke(pool, 0, self.scope)
+                self.service.reviewed_release.assert_called_with(self.scope)
+            self.service.api.get.assert_not_called()
+            self.service.api.post.assert_not_called()
+            client.assert_not_called()
+            self.assertFalse(list(self.service.journal.iterdir()))
 
     def test_create(self):
         self.allowed()
@@ -98,8 +118,16 @@ class Boundary(unittest.TestCase):
 
     def allowed(self):
         start = int(time.time()) - 1
-        release = (engine.PILOT, self.plan, self.operation, "github", 1,
-                   self.installed["qualification"], start, start + 60)
+        removal = self.operation == "remove"
+        if not removal:
+            self.inputs.update(manifest=dict(deploy=1), settings=dict(deploy=1, runtime_sha=self.source))
+        release = rs.Release(self.source, self.pin, self.operation, self.plan, 1, self.installed["qualification"],
+                             start, start + 60, "d"*64 if removal else None,
+                             engine.digest(self.inputs["observed"]) if removal else None)
+        # Repository provenance is exercised by test-release-snapshot. This
+        # transport fixture stops at the authenticated supervisor boundary.
+        receipt = rs.Review(self.scope, 1, 2, 3, engine.digest(asdict(release)), release.database)
+        self.service.reviewed_release.return_value = receipt
         uid = os.geteuid()
         accounts = {"writer-supervisor": uid, "writer-dispatch": uid, "writer-restore": uid+1}
         def accept():
@@ -110,9 +138,7 @@ class Boundary(unittest.TestCase):
         with (patch.object(wire, "PATH", self.path), patch.object(wire, "account", accounts.__getitem__),
               patch.object(engine.writer_release, "DELEGATION_SHA256", self.pin),
               patch.object(engine.writer_release, "ISSUER_QUALIFICATION", self.installed["qualification"]),
-              patch.object(engine.writer_release, "RELEASES", (release,)),
-              patch.object(engine.writer_release, "REMOVAL_DATABASE_SHA256", "d"*64),
-              patch.object(engine.writer_release, "REMOVAL_OBSERVATION_SHA256", "c"*64),
+              patch.object(rs, "reviewed", return_value=release) as reviewed,
               patch.object(engine, "dispatch_" + self.operation, side_effect=StopBeforeProvider),
               wire.listener() as listener, ThreadPoolExecutor() as pool):
             listener.settimeout(5)
@@ -121,6 +147,10 @@ class Boundary(unittest.TestCase):
                 self.invoke(pool, 0, self.scope)
             serving.result(timeout=6)
         self.service.approved.assert_called_once_with(self.scope, "local-approval")
+        self.service.reviewed_release.assert_called_with(self.scope)
+        terms = engine.WriterInputs(engine.PILOT, self.plan, self.operation, "github")
+        reviewed.assert_called_once_with(self.service.api.get, self.source, self.installed, terms,
+                                         1, 2, 3, receipt.reviewed_sha256)
         self.service.api.post.assert_not_called()
         with self.authority.transaction() as (db, _):
             self.assertEqual(db.execute("SELECT target,scope,released FROM attempts").fetchall(),

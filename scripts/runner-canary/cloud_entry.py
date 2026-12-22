@@ -13,6 +13,7 @@ import time
 from uuid import UUID
 
 import cloud_connect
+import cloud_release
 import cloud_transport
 from github_writer_dispatch import Dispatch, SOURCE, positive_int
 from install_service import NODES, require
@@ -59,7 +60,9 @@ def _order(service, lane, execution, identity):
             and receipt["source"] == job.source and os.environ["CLOUD_RUN_EXECUTION"] == execution)
     now = time.time()
     require(receipt["start"] <= now < receipt["start"] + 45)
-    require(writer_release.check(inputs.grant, inputs.plan_sha256, inputs.operation, "github", now)
+    release = writer_release.current(job.source, dispatch=job)
+    require(release is writer_release or getattr(release, "worker", False) is True)
+    require(release.check(inputs.grant, inputs.plan_sha256, inputs.operation, "github", now)
             == installed["qualification"])
     scope = digest(dict(source=job.source, delegation=pin, inputs=asdict(inputs)))
     require(set(key) == {"scope", "fence", "generation", "pause_id"} and key["scope"] == scope
@@ -74,13 +77,11 @@ def _order(service, lane, execution, identity):
 def _run(lane):
     require(lane in SERVICES and type(DISPATCH_KEY) is bytes and len(DISPATCH_KEY) == 32
             and re.fullmatch("[0-9a-f]{64}", NETWORK_PIN) and callable(CONNECT))
-    require(len(writer_release.RELEASES) == 1 and re.fullmatch("[0-9a-f]{64}", writer_release.DELEGATION_SHA256))
-    grant, plan, operation, compute = writer_release.RELEASES[0][:4]
-    require(operation in ("create", "remove") and compute == "github")
-    writer_release.check(grant, plan, operation, compute, time.time())
+    prepared = cloud_release.preflight(lane)
     submitted = False
     with cloud_transport.connected(lane, NETWORK_PIN, CERT_PIN, DISPATCH_KEY) as channel, \
-            CONNECT(lane, channel.call("input", None), channel.call) as service:
+            CONNECT(lane, channel.call("input", None), channel.call) as service, \
+            cloud_release.bind(prepared, service):
         execution, identity = channel.peer["execution"], channel.peer["identity"]
         order = _order(service, lane, execution, identity)
         channel.bind(order)

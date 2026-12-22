@@ -23,6 +23,15 @@ def read(journal, name):
 
 
 def dispatch(service, installed, source, operation, plan, inputs, approval):
+    return _dispatch(service, installed, source, operation, plan, inputs, approval, False)
+
+
+def dispatch_reviewed(service, installed, source, operation, plan, inputs, approval):
+    """Reviewed transport entry. Live use still requires pinned installation and approval."""
+    return _dispatch(service, installed, source, operation, plan, inputs, approval, True)
+
+
+def _dispatch(service, installed, source, operation, plan, inputs, approval, reviewed):
     """One persistent namespace for this pilot, independent of source, plan or generation."""
     pin = digest(installed)
     require(operation in ("create", "remove") and pin == writer_release.DELEGATION_SHA256
@@ -38,7 +47,20 @@ def dispatch(service, installed, source, operation, plan, inputs, approval):
     if operation == "remove":
         require((journal / "complete-create").is_file())
     require(service.approved(scope, approval) is True)
-    writer_release.check(PILOT, plan, operation, "github", time.time())
+    if reviewed:
+        if (journal / ("release-" + operation)).exists():
+            raise FileExistsError("release already reserved")
+        import release_snapshot
+        with release_snapshot.owner(service, installed, source, terms, scope, inputs) as binding:
+            return _execute(service, installed, order, terms, inputs, approval, binding)
+    require(writer_release.current(source) is writer_release)
+    return _execute(service, installed, order, terms, inputs, approval, writer_release)
+
+
+def _execute(service, installed, order, terms, inputs, approval, release):
+    source, pin, scope = order["source"], order["delegation"], digest(order)
+    operation, plan, journal = terms.operation, terms.plan_sha256, service.journal
+    release.check(PILOT, plan, operation, "github", time.time())
     with service.exclusive(pin, scope) as fence:
         require(fence.check() is True and type(fence.generation) is int and fence.generation > 0
                 and UUID(fence.pause_id).int and str(UUID(fence.pause_id)) == fence.pause_id)
@@ -70,13 +92,16 @@ def dispatch(service, installed, source, operation, plan, inputs, approval):
                 require(not sent and path == DISPATCH_PATH and canonical(body) == canonical(terms.dispatch_body()))
                 sent = True
                 require(service.api.get("commits/main")["sha"] == source)
-                writer_release.check(PILOT, plan, operation, "github", time.time())
+                release.check(PILOT, plan, operation, "github", time.time())
                 current()
+                if release is not writer_release:
+                    release.claim()
+                    current()
                 record(journal, "intent-" + operation, dict(order=order, key=key))
                 require(service.consume(key, approval) is True)
                 require(service.api.get("commits/main")["sha"] == source)
                 current()
-                writer_release.check(PILOT, plan, operation, "github", time.time())
+                release.check(PILOT, plan, operation, "github", time.time())
                 return service.api.post(DISPATCH_PATH, terms.dispatch_body())
 
         if operation == "create":
@@ -84,13 +109,18 @@ def dispatch(service, installed, source, operation, plan, inputs, approval):
             job = dispatch_create(Bound(), source, **inputs)
         else:
             require(set(inputs) == {"created", "observed", "saved", "state", "inspect_saved"})
-            job = dispatch_remove(Bound(), source, installed=installed, journal=journal, **inputs)
+            api = Bound()
+            if release is not writer_release:
+                release.api = api
+            job = dispatch_remove(api, source, installed=installed, journal=journal, **inputs)
         current()
         run = str(job.run)
         require(sent and job.inputs == terms and job.source == source)
         record(journal, "dispatch-" + operation, dict(key=key, run=run, order=order))
         if operation == "remove":
             require(run != prior["run"])
+        if release is not writer_release:
+            release.job = job
         service.await_pending(key, job)
         current()
         window, approved = service.window(key, job)
