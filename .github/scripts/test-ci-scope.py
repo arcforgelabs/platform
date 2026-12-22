@@ -611,6 +611,27 @@ class RoleParts(unittest.TestCase):
         self.api[f"commits/{self.head}/pulls"] = []
         self.assertEqual(self.pending(), self.parts)
 
+    def test_only_skipped_draft_sibling_can_be_ignored(self):
+        draft = dict(self.run, id=21, conclusion="failure")
+        key = f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={self.head}&per_page=100"
+        self.api[key] = dict(total_count=2, workflow_runs=[draft, self.run])
+        base = dict(run_id=21, run_attempt=1, head_sha=self.head, status="completed")
+        jobs = [dict(base, name="platform/ci-gate", conclusion="failure"),
+                dict(base, name="preflight", conclusion="skipped"),
+                dict(base, name="checks-roles", conclusion="skipped")]
+        listing = dict(total_count=len(jobs), jobs=jobs)
+        self.api["actions/runs/21/attempts/1/jobs?per_page=100"] = listing
+        self.assertEqual(self.pending(), [])
+        for row in jobs[1:]:
+            row["conclusion"] = "success"
+            self.assertEqual(self.pending(), self.parts)
+            row["conclusion"] = "skipped"
+        listing["total_count"] += 1
+        self.assertEqual(self.pending(), self.parts)
+        listing["total_count"] -= 1
+        draft["conclusion"] = "success"
+        self.assertEqual(self.pending(), self.parts)
+
     def test_retry_keeps_passed_sibling_only(self):
         os.environ.update(EVENT="pull_request", HEAD_REPO=self.repo, HEAD=self.head, PR_REF=self.ref,
                           GITHUB_RUN_ID="22", GITHUB_RUN_ATTEMPT="2")
