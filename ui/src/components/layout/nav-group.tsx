@@ -1,7 +1,8 @@
-import { type ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Search } from 'lucide-react'
 import { useMe } from '@/lib/api'
+import { useSearch } from '@/context/search-provider'
 import {
   Collapsible,
   CollapsibleContent,
@@ -38,7 +39,8 @@ import {
 } from './types'
 
 export function NavGroup({ title, items, place }: NavGroupProps) {
-  const { state, isMobile } = useSidebar()
+  const { state, isMobile, setOpenMobile } = useSidebar()
+  const { setOpen } = useSearch()
   const href = useLocation({ select: (location) => location.href })
   const me = useMe().data
   const staff = me?.staff === true
@@ -54,7 +56,33 @@ export function NavGroup({ title, items, place }: NavGroupProps) {
             const key = `${item.title}-${item.url}`
 
             if (item.menu === 'notifications')
-              return me?.pilotAccount ? null : <NotificationsButton key={key} />
+              return (
+                <Fragment key={key}>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      tooltip='Search'
+                      aria-label='Search'
+                      aria-haspopup='dialog'
+                      aria-keyshortcuts='Control+k Meta+k'
+                      onClick={() => {
+                        if (isMobile) setOpenMobile(false)
+                        setOpen(true)
+                      }}
+                    >
+                      <Search />
+                      <span>Search</span>
+                      {!isMobile && state === 'expanded' && (
+                        <kbd className='ms-auto text-xs text-muted-foreground'>
+                          {/Mac|iPhone|iPad/.test(navigator.platform)
+                            ? '⌘ K'
+                            : 'Ctrl K'}
+                        </kbd>
+                      )}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  {!me?.pilotAccount && <NotificationsButton />}
+                </Fragment>
+              )
 
             if (!item.items)
               return <SidebarMenuLink key={key} item={item} href={href} />

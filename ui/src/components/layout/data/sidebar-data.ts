@@ -35,6 +35,13 @@ export const sidebarData: SidebarData = {
           icon: Users,
           match: ['/team', '/activity'],
         },
+        { title: 'Support', url: '/support', icon: LifeBuoy },
+        {
+          title: 'Usage',
+          url: '/usage',
+          icon: BarChart3,
+          match: ['/usage', '/billing'],
+        },
       ],
     },
     {
@@ -47,13 +54,6 @@ export const sidebarData: SidebarData = {
           icon: Wrench,
           match: ['/staff'],
           staffOnly: true,
-        },
-        { title: 'Support', url: '/support', icon: LifeBuoy },
-        {
-          title: 'Usage',
-          url: '/usage',
-          icon: BarChart3,
-          match: ['/usage', '/billing'],
         },
         {
           title: 'Settings',

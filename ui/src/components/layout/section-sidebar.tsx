@@ -1,8 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { LogOut, PanelLeft, SearchIcon } from 'lucide-react'
+import { LogOut, PanelLeft } from 'lucide-react'
 import { useMe } from '@/lib/api'
-import { useSearch } from '@/context/search-provider'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { sectionOf } from './data/sidebar-data'
@@ -163,7 +162,6 @@ export function SectionPanelProvider({
 }
 
 export function SectionSidebar() {
-  const { setOpen: openSearch } = useSearch()
   const { section, open, setOpen, preview, leave, cancel, close, panel } =
     useSectionPanel()
   if (!section || (!open && !preview)) return null
@@ -194,9 +192,6 @@ export function SectionSidebar() {
           <h2 className='me-auto text-base font-semibold whitespace-nowrap text-strong'>
             {section.title}
           </h2>
-          <HeadButton label='Search' onClick={() => openSearch(true)}>
-            <SearchIcon />
-          </HeadButton>
           <HeadButton
             label={`${open ? 'Hide' : 'Pin'} ${section.title}`}
             onClick={() => setOpen(!open)}

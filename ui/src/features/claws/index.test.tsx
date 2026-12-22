@@ -335,10 +335,16 @@ describe('Agents page', () => {
     await userEvent.keyboard('{Escape}')
     const nav = s.getByRole('button', { name: 'Open navigation' })
     if (nav.elements().length) await nav.click()
-    await s
+    const inbox = s
       .getByRole('button', { name: 'Inbox, 1 notification' })
       .first()
-      .click()
+    const search = s
+      .getByRole('button', { name: 'Search', exact: true })
+      .first()
+    expect(inbox.element().closest('li')?.previousElementSibling).toBe(
+      search.element().closest('li')
+    )
+    await inbox.click()
     await expect
       .element(s.getByText('Connection lost', { exact: true }))
       .toBeVisible()

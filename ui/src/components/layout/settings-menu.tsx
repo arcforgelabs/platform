@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Bell } from 'lucide-react'
+import { Inbox } from 'lucide-react'
 import { useClaws } from '@/lib/api'
 import {
   DropdownMenu,
@@ -47,7 +47,7 @@ export function NotificationsButton() {
             aria-label={'Inbox, ' + title}
             className='relative'
           >
-            <Bell />
+            <Inbox />
             <span>Inbox</span>
             {issues.length > 0 && (
               <i
