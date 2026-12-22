@@ -1224,6 +1224,15 @@ placement or verification fails, revoke the new key at OpenAI, verify
 revocation and keep provisioning disabled. Do not overwrite a working key
 unless its previous version is recoverable through approved custody.
 
+For first placement use the installed operator route in a private terminal
+with no input recording. Check the installed release and confirm the approved
+organisation, permissions and expiry before opening the key form. Run
+`sudo -n /usr/local/sbin/place-key billing/openai-provisioner --private-terminal`.
+Complete Staff approval. Wait for the hidden OpenAI admin key prompt before
+creating the key. Paste only into that prompt and press Enter once. Stop if
+the terminal echoes input or the command does not confirm root 0600. Keep
+the receipt free of secrets. This command never activates provisioning.
+
 ## Internal activation inputs
 
 Use the existing `place-key` owner for non-secret deployment inputs.

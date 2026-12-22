@@ -13,6 +13,7 @@
     <value> | sudo place-key clawrouter/metronome-key [--replace]
     <value> | sudo place-key billing/cloudflare-reader [--replace]
     <value> | sudo place-key billing/openai-provisioner [--replace]
+              sudo place-key billing/openai-provisioner --private-terminal
     <value> | sudo place-key clawrouter/openai-boxes-key [--replace]
     <value> | sudo place-key clawrouter/baseten-boxes-key [--replace]
     <value> | sudo place-key clawrouter/meta-boxes-key [--replace]
@@ -48,12 +49,14 @@ takes), so two runs at once cannot lose a line; a second run stops and says
 so (#375). The value is never printed and never in argv.
 """
 import fcntl
+import getpass
 import json
 import os
 import re
 import stat
 import sys
 import tempfile
+import warnings
 
 SECRETS = "/etc/arcforge/secrets/platform"
 # The stacks that main switched to OpenBao (gateway-runner role, names only).
@@ -674,6 +677,8 @@ def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
         except FileNotFoundError:
             action = "added"
         write(path, text)
+        if target == "billing/openai-provisioner":
+            check_file(path)
     finally:
         os.close(held)
     return action
@@ -839,7 +844,35 @@ def require_local_owner_slot():
     mint_module().master_from_openbao(path="kv-admin/data/platform/stack-write")
 
 
+def private_openai_input(secrets):
+    target = "billing/openai-provisioner"
+    if not sys.stdin.isatty() or not sys.stderr.isatty():
+        die("private terminal required")
+    require_local_owner_slot()
+    # Only prompt after approval. Refuse a second placement before the owner
+    # creates a key. place_key_file rechecks under the directory lock.
+    check_folder(secrets)
+    folder = os.path.join(secrets, "billing")
+    if os.path.lexists(folder):
+        check_folder(folder)
+    if os.path.lexists(os.path.join(secrets, target)):
+        die("provisioner already exists, no change")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass("Staff approved. OpenAI admin key (hidden): ")
+    except (getpass.GetPassWarning, EOFError, OSError, KeyboardInterrupt):
+        die("private input unavailable or cancelled")
+
+
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
+    if "--private-terminal" in argv:
+        if argv != ["billing/openai-provisioner", "--private-terminal"] or stdin is not None:
+            die("private terminal is for first OpenAI provisioner placement only")
+        data = private_openai_input(secrets)
+        action = place_key_file(secrets, argv[0], data, False)
+        print(f"place-key: {argv[0]} {action}, root 0600 verified")
+        return
     if "--preflight" in argv:
         args = [a for a in argv if a != "--preflight"]
         if len(args) == 2 and args[0] == "--migrate-openbao":
