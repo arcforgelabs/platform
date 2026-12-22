@@ -15,7 +15,7 @@ class Evidence(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.s = Mock()
         for check in ("project_allowed", "authoritative_time", "active_version",
-                      "verified_reservation", "complete_key_day", "rate_and_unit_verified"):
+                      "verified_reservation", "complete_key_day", "rate_and_unit_verified", "snapshot_verified"):
             getattr(self.s, check).return_value = True
         self.owner = dict(account="c00001", customer="customer", contract="contract",
                           purchase="purchase", grantId="grant")
@@ -37,7 +37,7 @@ class Evidence(unittest.TestCase):
                           metric="shared_aud_usage", service="ai", aggregation="SUM",
                           property="amount_aud_1e8", group="service", rounding=None,
                           operation="divide", divisor=100000000, unitRate=1, eligible=True,
-                          original=5000000000, remaining=4000000000)
+                          original=5000000000, remaining=4000000000, reflectedIds=["settlement_1"])
         self.s.purchase.return_value = self.payment
         self.s.metronome.return_value = self.grant
 
@@ -67,12 +67,29 @@ class Evidence(unittest.TestCase):
 
     def test_wrong_grant_or_expired_payment(self):
         for record, key, bad in ((self.payment, "refunded", True), (self.payment, "expires", 1001),
-                                 (self.grant, "remaining", 0), (self.grant, "grantId", "other"),
+                                 (self.grant, "remaining", -1), (self.grant, "grantId", "other"),
                                  (self.grant, "operation", "multiply"), (self.grant, "mode", "sandbox")):
             old = record[key]
             record[key] = bad
             self.assertRaises(ValueError, self.reserve)
             record[key] = old
+
+    def test_snapshot_is_fixed_and_requires_authenticated_receipts(self):
+        proof = self.reserve()
+        self.grant["reflectedIds"].append("settlement_1")
+        self.assertEqual(proof.reflected_ids, ("settlement_1",))
+        self.assertEqual((proof.remaining_e8, proof.observed_at, proof.expires, proof.balance_evidence),
+                         (4000000000, 1000, 1500, "ledger"))
+        self.assertRaises(ValueError, self.reserve)
+        self.grant["reflectedIds"] = []
+        self.s.snapshot_verified.return_value = False
+        self.assertRaises(ValueError, self.reserve)
+        self.s.snapshot_verified.return_value = True
+        self.assertEqual(self.reserve().reflected_ids, ())
+
+    def test_exhausted_is_verified_but_cannot_fund_a_new_hold(self):
+        self.grant["remaining"] = 0
+        self.assertEqual(self.reserve().remaining_e8, 0)
 
     def test_mismatched_dispatch_or_missing_remote_coverage(self):
         self.call["grantId"] = "other"
