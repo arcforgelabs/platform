@@ -12,6 +12,32 @@ stay in that repo. The root [AGENTS.md](../AGENTS.md) rules apply here, and
 Address: `platform.arcforge.au`. Account pages live at `accounts.arcforge.au`
 (the self-hosted Keycloak sign-in service).
 
+## Start a local console
+
+From the Platform root on Windows with Ubuntu on WSL2, run this in PowerShell.
+
+    wsl -d Ubuntu -- bash ui/preview
+
+On Ubuntu, run `bash ui/preview`. Open [the preview](http://127.0.0.1:32883/).
+The first run needs curl, tar, xz, flock and network access to Node and npm.
+The script checks the Node and pnpm downloads, uses the frozen dependency lock
+and builds in the Linux user cache. It needs no cloud credentials.
+It uses the code in your checkout. After a pull or edits, stop with Ctrl+C
+and rerun. Unchanged inputs reuse the build. No Git operations run at startup.
+
+Append `--check` to run the fixture and HTTP checks and exit. Stop the server
+first or set PORT to another free port. The default database resets on restart.
+Use `--persist` to retain data for that build and port, or `--bare` to skip the
+catalogue. The cache under `$XDG_CACHE_HOME/arc-console` (default
+`~/.cache/arc-console`) contains builds and any persistent databases.
+
+The GET-only server uses selected Worker handlers, PGlite and synthetic provider
+records. Visit `/review-mode?member` or `/review-mode?team` to switch accounts.
+The role cookie is for local testing only. Keep the server private.
+The frozen ClawHub catalogue in `e2e/fixtures/catalog.json` contains list,
+detail and icon responses from the local preview cache, keyed by request path.
+It does not track live catalogue changes.
+
 ## How sign-in works
 
 ```

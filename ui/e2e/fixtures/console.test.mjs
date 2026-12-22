@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { openConsole } from './console.mjs'
+
+test('Local console follows Postgres records, account policies and Worker reads', async (t) => {
+  const app = await openConsole()
+  t.after(() => app.close())
+  const get = (path, mode) => app.read(new URL(path, 'http://localhost'), mode)
+  const read = async (path) => {
+    const res = await get(path)
+    assert.equal(res.status, 200, path)
+    return res.json()
+  }
+  const north = '/api/accounts/c7k2mq/',
+    studio = '/api/accounts/c235hc/'
+  const sessions =
+    'session-activity?from=' + (Date.now() - 86400000) + '&until=' + Date.now()
+  assert.equal((await read(north + sessions)).total, 2)
+  assert.equal((await read(north + sessions + '&person=member')).total, 0)
+  assert.equal((await read(studio + sessions)).total, 0)
+  for (const resource of [
+    'team',
+    'systems',
+    'activity',
+    'tickets',
+    'boxes',
+    'spend',
+    'preferences',
+  ]) {
+    const result = await read(studio + resource)
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /Scout|Luna|Alex Chen|North Shore|bbc123|bef456|c7k2mq/
+    )
+    assert.equal((await get(studio + resource, 'solo')).status, 404)
+  }
+  assert.equal((await get(studio + 'tickets/sa00000000')).status, 404)
+  assert.equal((await get(north + 'billing/usage', 'member')).status, 403)
+  assert.equal((await get(north + 'billing/funding', 'member')).status, 404)
+  assert.equal((await get(studio + 'billing/funding')).status, 404)
+  assert.equal((await read(north + 'billing/statement')).state, 'review')
+  assert.equal((await read(north + 'billing/usage?range=7')).days.length, 7)
+  assert.equal(
+    (await read(north + 'billing/usage?range=7')).days.at(-1).tokensMinor,
+    null
+  )
+  assert.equal((await get(north + 'billing/usage?range=15')).status, 400)
+  assert.equal((await read('/api/backups')).length, 2)
+  assert.equal((await read('/api/claws/bbc123/support')).events.length, 1)
+  await app.pg.exec(
+    "update fixture.agent set label='Renamed' where id='bbc123'; update console.support_tickets set title='Updated ticket' where id='sa00000000'; update fixture.funding set wallet=jsonb_set(wallet,'{prepaidE8}','6000000000') where account='c7k2mq'"
+  )
+  for (const path of [
+    '/api/me/claws',
+    '/api/backups',
+    north + 'team',
+    north + 'systems',
+    north + 'boxes',
+  ])
+    assert.match(JSON.stringify(await read(path)), /Renamed/)
+  assert.equal(
+    (await read(north + 'tickets/sa00000000')).ticket.title,
+    'Updated ticket'
+  )
+  assert.equal((await read(north + 'billing/funding')).availableE8, 5750000000)
+  assert.deepEqual((await read(studio + 'systems')).computers, [])
+})

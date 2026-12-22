@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Keep Linux dependencies and generated files out of Windows and Git checkouts.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+if (( $# > 1 )); then echo "Choose one preview option" >&2; exit 2; fi
+case ${1:-} in
+  ''|--check|--persist|--bare) ;;
+  *) echo 'Usage: bash ui/preview [--check|--persist|--bare]' >&2; exit 2 ;;
+esac
+case $(uname -sm) in
+  'Linux x86_64') arch=x64; digest=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;;
+  'Linux aarch64') arch=arm64; digest=89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;;
+  *) echo 'Run in Ubuntu or Ubuntu on WSL2.' >&2; exit 1 ;;
+esac
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/arc-console/$arch"
+mkdir -p "$cache"
+tmp=$(mktemp -d "$cache/start.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+exec 9>"$cache/install.lock"
+flock 9
+
+install_tool() {
+  local name=$1 url=$2 hash=$3
+  [[ ! -d "$cache/$name" ]] || return 0
+  echo "Installing $name"
+  curl --fail --silent --show-error --location --retry 3 "$url" -o "$tmp/package"
+  echo "$hash  $tmp/package" | sha256sum --check -
+  mkdir "$tmp/$name"
+  tar xf "$tmp/package" --strip-components=1 -C "$tmp/$name"
+  mv "$tmp/$name" "$cache/$name"
+}
+install_tool node-26.13.1 "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$arch.tar.xz" "$digest"
+install_tool pnpm-10.28.0 https://registry.npmjs.org/pnpm/-/pnpm-10.28.0.tgz 9b0b04e6e79945566917f8411bb6f65fd2f3e1590426904e8500e1acc4b33561
+export PATH="$cache/node-26.13.1/bin:$PATH"
+pnpm="$cache/pnpm-10.28.0/bin/pnpm.cjs"
+# Capture edits too. Do not copy .env files, credentials or installed modules.
+tar --sort=name --mtime=@0 --owner=0 --group=0 --exclude=node_modules --exclude='.env*' \
+  --exclude='.dev.vars*' -cf "$tmp/ui.tar" src public worker vendor e2e/fixtures \
+  index.html package.json pnpm-lock.yaml pnpm-workspace.yaml theme/package.json \
+  tsconfig*.json vite.config.ts preview
+key=$(sha256sum "$tmp/ui.tar" | cut -d' ' -f1)
+app="$cache/$key"
+if [[ ! -d "$app" ]]; then
+  mkdir "$tmp/ui"
+  tar xf "$tmp/ui.tar" -C "$tmp/ui"
+  (
+    cd "$tmp/ui"
+    node "$pnpm" install --frozen-lockfile --ignore-scripts --prefer-offline --reporter=append-only --loglevel=warn
+    node "$pnpm" exec vite build --logLevel warn
+  )
+  mv "$tmp/ui" "$app"
+fi
+flock -u 9
+rm -f "$tmp/ui.tar"
+cd "$app"
+if [[ ${1:-} == --check ]]; then
+  node --test e2e/fixtures/console.test.mjs
+fi
+if [[ ${1:-} == --persist ]]; then
+  # Lock before PGlite opens its files. Reject aliases for the same port.
+  port=${PORT-32883}
+  [[ $port =~ ^[1-9][0-9]{3,4}$ ]] && ((port >= 1024 && port <= 65535)) ||
+    { echo "Invalid PORT" >&2; exit 1; }
+  exec 8>".preview-pg-$port.lock"
+  flock -n 8 || { echo "Persistent preview already running on $port" >&2; exit 1; }
+fi
+node e2e/fixtures/preview.cjs "$@"
