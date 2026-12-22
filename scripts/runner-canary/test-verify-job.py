@@ -98,8 +98,27 @@ class AccessProof(TestCase):
                 release.check(*ENTRY[:4], NOW, probe=PROBE, probe_end=end)
         self.assertEqual(release.check(*ENTRY[:4], NOW, probe=PROBE, probe_end="1250"), ENTRY[5])
         workflow = (Path(__file__).resolve().parents[2] / WORKFLOW_PATH).read_text()
-        preflight = workflow.split("uses: tailscale/github-action@", 1)[0]
-        self.assertEqual(preflight.count("PROBE_END: " + "${{ inputs.probe_end }}"), 2)
+        _, jobs = workflow.split("\n  release:\n", 1)
+        private, jobs = jobs.split("\n  static_release:\n", 1)
+        static, writer = jobs.split("\n  writer:\n", 1)
+        action = "uses: tailscale/github-action@"
+        verify = "inputs.operation == 'verify' || inputs.operation == 'reconcile'"
+        writes = "inputs.operation == 'create' || inputs.operation == 'remove'"
+        deadline = "PROBE_END: " + "${{ inputs.probe_end }}"
+        guard = "run: python3 -I -B scripts/runner-canary/writer_release.py"
+        self.assertIn(verify, static)
+        self.assertNotIn(action, static)
+        self.assertIn(writes, private)
+        self.assertNotIn(verify, private)
+        self.assertEqual(private.count(action), 1)
+        before, private_join, verify_join = writer.split(action)
+        self.assertIn(writes, private_join.split("with:", 1)[0])
+        self.assertNotIn(verify, private_join.split("with:", 1)[0])
+        self.assertIn(verify, verify_join.split("with:", 1)[0])
+        # Both checks for the probe must precede its own network connection.
+        for stage in (static, before + private_join, private):
+            self.assertEqual(stage.count(guard), 1)
+            self.assertEqual(stage.split(guard, 1)[0].count(deadline), 1)
 
     def test_expires_in_flight(self):
         def late(*args, **kwargs):
