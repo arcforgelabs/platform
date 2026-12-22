@@ -460,12 +460,7 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None):
         receipt = f"Role inputs v1 {ref or TRUSTED_REF} {keys[part]} {part}"
         if part == NATIVE:
             receipt = f"Native inputs v1 {ref or TRUSTED_REF} {keys[part]}"
-            # A receipt alone cannot replace a clean build and package verification.
-            required = ("Test CI owner at its source boundaries", "Test binary-safe package verification",
-                        "Public pinned preparation then offline native tests and reproduction",
-                        "Verify reproduced package against source pins", "Retain the verified native package and proof")
-            if any([s["conclusion"] for s in job["steps"] if s["name"] == step] != ["success"]
-                   for step in required):
+            if not native_steps(jobs, job, receipt):
                 continue
         if (job["run_id"] == rid and job["run_attempt"] == number and job["head_sha"] == head
                 and job["status"] == "completed" and job["conclusion"] == "success"
@@ -473,6 +468,26 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None):
                                                    if step["name"] == receipt] == ["success"]):
             passed[part] = f"{rid}/{number}/{int(job['id'])}"
     return passed, "missing-or-mismatched-job"
+
+
+def native_steps(jobs, final, receipt):
+    def successful(job, steps):
+        return all([s["conclusion"] for s in job["steps"] if s["name"] == step] == ["success"]
+                   for step in steps)
+
+    for label in ("a", "b"):
+        matches = [j for j in jobs if j["name"] == f"native-build ({label})"]
+        if len(matches) != 1:
+            return False
+        build = matches[0]
+        if any(build[k] != final[k] for k in ("run_id", "run_attempt", "head_sha", "labels", "status", "conclusion")):
+            return False
+        if not successful(build, (receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
+                                  "Build and test offline with freshly verified inputs", "Verify this package against source pins",
+                                  "Stage verified bytes for comparison")):
+            return False
+    return successful(final, ("Download both verified builds from this run", "Compare every file and the complete packages",
+                              "Verify reproduced package against source pins", "Retain the verified native package and proof"))
 
 
 def native_pass(key, commits):

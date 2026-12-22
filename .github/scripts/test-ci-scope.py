@@ -634,16 +634,22 @@ class RoleParts(unittest.TestCase):
 
     def test_native_proof_requires_the_exact_successful_build_and_upload(self):
         key = "f" * 40
-        steps = [f"Native inputs v1 {self.ref} {key}", "Test CI owner at its source boundaries",
-                 "Test binary-safe package verification", "Public pinned preparation then offline native tests and reproduction",
+        receipt = f"Native inputs v1 {self.ref} {key}"
+        builds = [receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
+                  "Build and test offline with freshly verified inputs", "Verify this package against source pins",
+                  "Stage verified bytes for comparison"]
+        steps = [receipt, "Download both verified builds from this run", "Compare every file and the complete packages",
                  "Verify reproduced package against source pins", "Retain the verified native package and proof"]
         job = self.jobs[0]
         job.update(name=s.NATIVE, steps=[dict(name=name, conclusion="success") for name in steps])
+        for i, label in enumerate(("a", "b"), 1):
+            self.jobs[i].update(name=f"native-build ({label})",
+                                steps=[dict(name=name, conclusion="success") for name in builds])
         self.run["pull_requests"] = []
         with mock.patch.object(s, "role_api", self.api.__getitem__):
             self.assertEqual(s.native_pass(key, [self.merge]), "22/1/1")
             self.assertIsNone(s.native_pass("e" * 40, [self.merge]))
-            for step in job["steps"]:
+            for step in [step for j in self.jobs[:3] for step in j["steps"]]:
                 with mock.patch.dict(step, conclusion="skipped"):
                     self.assertIsNone(s.native_pass(key, [self.merge]))
             for field, value in (("labels", ["self-hosted"]), ("head_sha", self.merge),
