@@ -13,6 +13,7 @@ import { pickedAccount } from './console-api'
 export type TicketState = 'open' | 'waiting' | 'closed'
 
 export type Ticket = {
+  receipt?: { messageId: number; unread: boolean } | null
   latest?: Pick<TicketMessage, 'id' | 'kind' | 'body'>
   id: string
   account: string
@@ -76,7 +77,7 @@ export function useTickets(selectedAccount?: string) {
   const account = selectedAccount ?? me.data?.accounts?.[0]?.id
   return useInfiniteQuery({
     queryKey: ['tickets', account],
-    refetchInterval: 60_000,
+    refetchInterval: 15000,
     enabled: demo || !!account,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) =>
@@ -121,7 +122,7 @@ export function useTicket(
   return useInfiniteQuery({
     queryKey: ['ticket', id, account, staff],
     enabled: !!id && !demo,
-    refetchInterval: staff ? false : account === 'cw42km' ? 15000 : 60_000,
+    refetchInterval: staff ? false : 15000,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => {
       const query = pageParam ? `?before=${encodeURIComponent(pageParam)}` : ''

@@ -31,8 +31,16 @@ Use `--persist` to retain data for that build and port, or `--bare` to skip the
 catalogue. The cache under `$XDG_CACHE_HOME/arc-console` (default
 `~/.cache/arc-console`) contains builds and any persistent databases.
 
-The GET-only server uses selected Worker handlers, PGlite and synthetic provider
-records. Visit `/review-mode?member` or `/review-mode?team` to switch accounts.
+The server uses selected Worker handlers, PGlite and synthetic provider
+records. Its only write is a same-origin PUT to a local ticket's read endpoint.
+The local Chatwoot adapter models the API inbox, contact and conversation
+last-seen timestamp in a separate Postgres schema. It never calls the network.
+Open Support in two browser profiles using the same server and team. Open
+Connecting my laptop in one. The unread dot clears in the other on refresh
+or within the 15-second foreground poll. Mark as unread to restore it.
+The reminder belongs to the viewer and leaves Chatwoot's timestamp intact.
+
+Visit `/review-mode?member` or `/review-mode?team` to switch accounts.
 The role cookie is for local testing only. Keep the server private.
 The frozen ClawHub catalogue in `e2e/fixtures/catalog.json` contains list,
 detail and icon responses from the local preview cache, keyed by request path.

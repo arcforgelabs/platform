@@ -11,6 +11,7 @@ export type ChatwootConversation = {
   verifiedIdentifier: string | null
   channel: string | null
   externalAddress?: string
+  contactLastSeen?: number
   emailSubject?: string
 }
 
@@ -340,6 +341,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       throw new ChatwootDestinationChanged(
         'Platform inbox must require identity verification'
       )
+    return inbox.inbox_identifier
   }
 
   async function findContact(identifier: string): Promise<number | undefined> {
@@ -465,6 +467,9 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         inboxId: payload.inbox_id,
         state,
         updatedAt: payload.updated_at,
+        ...(timestamp(payload.contact_last_seen_at)
+          ? { contactLastSeen: payload.contact_last_seen_at }
+          : {}),
         lastMessageAt: timestamp(payload.last_message_at)
           ? payload.last_message_at
           : null,
@@ -660,6 +665,63 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         throw new ChatwootApiError(409, 'Chatwoot conversation lookup changed')
       if (total === 1)
         return verifyProvisionedConversation(object(result.payload[0]), input)
+    },
+    // The account endpoint updates an agent's last-seen. Customer receipts
+    // use the API inbox's contact endpoint and its own signed identity.
+    async markContactSeen(
+      link: LinkedChatwootConversation,
+      identityKey: string,
+      messageId: number
+    ) {
+      const identifier = link.expectedIdentifier
+      if (!identifier || !PLATFORM_CONTACT.test(identifier))
+        throw new ChatwootDestinationChanged()
+      const inbox = await requirePlatformInbox(link.inboxId)
+      const row = await request(conversationPath(link))
+      const meta = object(row.meta),
+        sender = object(meta.sender)
+      const last = object(row.last_non_activity_message ?? {})
+      const source = object(
+        object(last.conversation ?? {}).contact_inbox ?? {}
+      ).source_id
+      if (
+        row.id !== link.conversationId ||
+        row.account_id !== link.accountId ||
+        row.inbox_id !== link.inboxId ||
+        sender.id !== link.contactId ||
+        sender.identifier !== identifier ||
+        meta.hmac_verified !== true ||
+        meta.channel !== 'Channel::Api' ||
+        typeof inbox !== 'string' ||
+        !/^[a-zA-Z0-9_-]+$/.test(inbox) ||
+        typeof source !== 'string' ||
+        !/^[a-zA-Z0-9_:-]+$/.test(source)
+      )
+        throw new ChatwootDestinationChanged()
+      if (last.id !== messageId)
+        throw new ChatwootApiError(409, 'Conversation changed')
+      const path =
+        '/public/api/v1/inboxes/' +
+        inbox +
+        '/contacts/' +
+        encodeURIComponent(source) +
+        '/conversations/' +
+        link.conversationId +
+        '/update_last_seen'
+      const response = await fetchImpl(new URL(path, base), {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier_hash: await hmac(identityKey, identifier),
+        }),
+        signal: AbortSignal.timeout(10000),
+      })
+      if (!response.ok)
+        throw new ChatwootApiError(
+          response.status,
+          'Unable to mark conversation read'
+        )
     },
     async provisionedReference(ref: ChatwootSyncHint) {
       const row = await request(conversationPath(ref))

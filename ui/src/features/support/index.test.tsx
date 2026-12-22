@@ -118,11 +118,14 @@ describe('Support page', () => {
       state: 'open',
       latest: { id: 23, kind: 'staff', body: 'A response' },
     })
-    localStorage.removeItem(
-      'support-read/' + me.email + '/cqrs00/' + request.id
-    )
-    vi.stubGlobal('fetch', async (path: string) =>
-      Response.json(
+    request.receipt = null
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/read')) {
+        expect(init?.method).toBe('PUT')
+        request.receipt = JSON.parse(String(init?.body))
+        return Response.json(request.receipt)
+      }
+      return Response.json(
         path.endsWith(request.id)
           ? {
               ticket: request,
@@ -132,7 +135,7 @@ describe('Support page', () => {
             }
           : { tickets: [request] }
       )
-    )
+    })
     const s = await renderRoute('/support', { me })
     const row = s.getByRole('button', { name: /Agent stopped answering/ })
     await expect.element(row).toHaveTextContent('Unread')
@@ -144,6 +147,9 @@ describe('Support page', () => {
     await expect.element(row).not.toHaveTextContent('Unread')
     await row.click()
     await s.getByRole('button', { name: 'Mark as unread' }).click()
+    await expect
+      .element(s.getByRole('button', { name: 'Mark as read' }))
+      .toBeVisible()
     await s.getByRole('button', { name: 'Back to requests' }).click()
     await expect.element(row).toHaveTextContent('Unread')
     await row.click()

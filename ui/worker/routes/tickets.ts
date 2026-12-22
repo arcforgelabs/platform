@@ -35,6 +35,7 @@ import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
 import { invitation } from '../reef-chat'
 import { authorizeStaff } from '../staff'
+import { setReceipt, withReceipts } from '../support-read'
 import {
   BODY_MAX,
   createTicket,
@@ -113,9 +114,11 @@ export const handleTickets: Route = async (request, ctx) => {
   }
   const staff = STAFF.exec(path)
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3])
-  const m = ACCOUNT.exec(path)
+  const receipt = path.endsWith('/read')
+  const m = ACCOUNT.exec(receipt ? path.slice(0, -5) : path)
+  if (receipt && (!m?.[2] || m[3])) return null
   if (!m) return null
-  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4])
+  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4], receipt)
 }
 
 async function recoveryRoute(request: Request, ctx: RouteContext) {
@@ -270,7 +273,8 @@ async function customerRoute(
   account: string,
   ticketId: string | undefined,
   messages: boolean,
-  sessionMessageId?: string
+  sessionMessageId?: string,
+  receipt = false
 ): Promise<Response> {
   if (!ctx.dir || !ctx.data) return json({ error: 'not connected' }, 404)
   const role = await authorize(
@@ -281,6 +285,8 @@ async function customerRoute(
   )
   const uid = ctx.identity.uid
   const db = await ctx.data.forAccount(account)
+  const attach = (tickets: Ticket[]) =>
+    withReceipts(ctx.data!.system(), uid, tickets)
   // Owners see every box; others lose the boxes they are blocked from.
   const blocked = new Map<string, Promise<boolean>>()
   let groupPaths: Promise<ReadonlySet<string>> | undefined
@@ -341,7 +347,7 @@ async function customerRoute(
           if (tickets.length === 200) {
             const last = tickets[199]
             return json({
-              tickets,
+              tickets: await attach(tickets),
               role,
               creationKeys,
               nextCursor: btoa(last.id + '|' + last.updated),
@@ -350,7 +356,12 @@ async function customerRoute(
           tickets.push(t)
         }
         if (rows.length < 100)
-          return json({ tickets, role, creationKeys, nextCursor: null })
+          return json({
+            tickets: await attach(tickets),
+            role,
+            creationKeys,
+            nextCursor: null,
+          })
         after = rows[rows.length - 1]
       }
     }
@@ -419,6 +430,23 @@ async function customerRoute(
 
   const ticket = await getTicket(db, ticketId)
   if (!ticket || !(await mayRead(ticket))) throw new HttpError(404, 'not found')
+  if (receipt) {
+    if (request.method !== 'PUT')
+      return json({ error: 'method not allowed' }, 405)
+    const v = await readBody(
+      request,
+      ['messageId', 'unread'],
+      'Send a read position.'
+    )
+    if (
+      typeof v.messageId !== 'number' ||
+      !Number.isSafeInteger(v.messageId) ||
+      v.messageId <= 0 ||
+      typeof v.unread !== 'boolean'
+    )
+      throw new HttpError(400, 'Invalid read position.')
+    return setReceipt(ctx.data.system(), ctx, ticket, v.messageId, v.unread)
+  }
   const maySeeBox = async (box: string) => !(await hidden(box))
   if (sessionMessageId)
     return openTicketSession(
@@ -469,7 +497,7 @@ async function customerRoute(
   }
   if (request.method === 'GET')
     return json({
-      ticket,
+      ticket: (await attach([ticket]))[0],
       ...((await acceptsReplyKeys(db)) ? { replyKeys: true } : {}),
       ...(await ticketMessagePage(
         db,

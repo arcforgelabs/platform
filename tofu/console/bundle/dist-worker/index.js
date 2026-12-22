@@ -2384,6 +2384,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       throw new ChatwootDestinationChanged(
         "Platform inbox must require identity verification"
       );
+    return inbox2.inbox_identifier;
   }
   __name(requirePlatformInbox, "requirePlatformInbox");
   async function findContact(identifier) {
@@ -2460,6 +2461,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
         inboxId: payload.inbox_id,
         state,
         updatedAt: payload.updated_at,
+        ...timestamp(payload.contact_last_seen_at) ? { contactLastSeen: payload.contact_last_seen_at } : {},
         lastMessageAt: timestamp(payload.last_message_at) ? payload.last_message_at : null,
         contactId: sender.id,
         channel,
@@ -2599,6 +2601,39 @@ function createChatwootReader(config, fetchImpl = fetch) {
         throw new ChatwootApiError(409, "Chatwoot conversation lookup changed");
       if (total === 1)
         return verifyProvisionedConversation(object(result.payload[0]), input2);
+    },
+    // The account endpoint updates an agent's last-seen. Customer receipts
+    // use the API inbox's contact endpoint and its own signed identity.
+    async markContactSeen(link, identityKey, messageId) {
+      const identifier = link.expectedIdentifier;
+      if (!identifier || !PLATFORM_CONTACT.test(identifier))
+        throw new ChatwootDestinationChanged();
+      const inbox2 = await requirePlatformInbox(link.inboxId);
+      const row = await request(conversationPath(link));
+      const meta = object(row.meta), sender = object(meta.sender);
+      const last = object(row.last_non_activity_message ?? {});
+      const source = object(
+        object(last.conversation ?? {}).contact_inbox ?? {}
+      ).source_id;
+      if (row.id !== link.conversationId || row.account_id !== link.accountId || row.inbox_id !== link.inboxId || sender.id !== link.contactId || sender.identifier !== identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || typeof inbox2 !== "string" || !/^[a-zA-Z0-9_-]+$/.test(inbox2) || typeof source !== "string" || !/^[a-zA-Z0-9_:-]+$/.test(source))
+        throw new ChatwootDestinationChanged();
+      if (last.id !== messageId)
+        throw new ChatwootApiError(409, "Conversation changed");
+      const path2 = "/public/api/v1/inboxes/" + inbox2 + "/contacts/" + encodeURIComponent(source) + "/conversations/" + link.conversationId + "/update_last_seen";
+      const response = await fetchImpl(new URL(path2, base), {
+        method: "POST",
+        redirect: "manual",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          identifier_hash: await hmac2(identityKey, identifier)
+        }),
+        signal: AbortSignal.timeout(1e4)
+      });
+      if (!response.ok)
+        throw new ChatwootApiError(
+          response.status,
+          "Unable to mark conversation read"
+        );
     },
     async provisionedReference(ref2) {
       const row = await request(conversationPath(ref2));
@@ -4087,6 +4122,96 @@ async function delayCheck(db, messageId, now) {
 }
 __name(delayCheck, "delayCheck");
 
+// worker/support-read.ts
+function beforeMigration(error) {
+  return error instanceof Error && /no such table: support_read_positions|relation "support_read_positions" does not exist/i.test(
+    error.message
+  );
+}
+__name(beforeMigration, "beforeMigration");
+async function withReceipts(db, viewer4, tickets) {
+  if (!tickets.length) return tickets;
+  try {
+    const { results } = await db.prepare(
+      `SELECT r.ticket_id,r.message_id,r.unread FROM support_read_positions r
+ JOIN support_tickets t ON t.id=r.ticket_id WHERE t.account_id=? AND r.viewer=?`
+    ).bind(tickets[0].account, viewer4).all();
+    const positions = new Map(
+      results.map((r) => [
+        r.ticket_id,
+        { messageId: r.message_id, unread: r.unread === 1 }
+      ])
+    );
+    for (const t of tickets) t.receipt = positions.get(t.id) ?? null;
+  } catch (error) {
+    if (!beforeMigration(error)) throw error;
+  }
+  return tickets;
+}
+__name(withReceipts, "withReceipts");
+async function importContactSeen(db, ticket, viewer4, seen) {
+  try {
+    await db.prepare(
+      `INSERT INTO support_read_positions(ticket_id,viewer,message_id,unread)
+ SELECT m.ticket_id,?,m.id,0 FROM support_messages m
+ WHERE m.ticket_id=? AND m.author_kind='staff' AND m.at<=?
+ AND (m.chatwoot_message_id IS NOT NULL OR EXISTS (SELECT 1 FROM support_chatwoot_delivery d WHERE d.message_id=m.id AND d.remote_message_id IS NOT NULL))
+ AND m.id=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)
+ ON CONFLICT(ticket_id,viewer) DO UPDATE SET message_id=excluded.message_id,unread=0
+ WHERE support_read_positions.message_id<>excluded.message_id`
+    ).bind(viewer4, ticket, Math.floor(seen) * 1e3, ticket).run();
+  } catch (error) {
+    if (!beforeMigration(error)) throw error;
+  }
+}
+__name(importContactSeen, "importContactSeen");
+async function setReceipt(db, ctx, t, messageId, unread) {
+  const viewer4 = ctx.identity.uid;
+  if (!viewer4) return json({ error: "Not found" }, 404);
+  const row = await db.prepare(
+    `SELECT m.id,m.author_kind,COALESCE(m.chatwoot_message_id,d.remote_message_id) AS chatwoot_message_id,l.account_id,l.inbox_id,l.conversation_id,l.contact_id,l.destination_blocked
+ FROM support_messages m LEFT JOIN support_chatwoot_delivery d ON d.message_id=m.id LEFT JOIN support_chatwoot_links l ON l.ticket_id=m.ticket_id
+ WHERE m.ticket_id=? ORDER BY m.at DESC,m.id DESC LIMIT 1`
+  ).bind(t.id).first();
+  if (!row || row.id !== messageId)
+    return json({ error: "Conversation changed. Refresh and try again." }, 409);
+  if (!unread && viewer4 === t.openedBy && row.author_kind === "staff" && row.chatwoot_message_id && row.account_id && !t.channel) {
+    const desk = ctx.chatwootClaims?.();
+    if (!desk?.provision || row.destination_blocked || desk.accountId !== row.account_id || desk.provision.inboxId !== row.inbox_id)
+      return json({ error: "Unable to update read status." }, 503);
+    try {
+      await desk.reader.markContactSeen(
+        {
+          accountId: row.account_id,
+          inboxId: row.inbox_id,
+          conversationId: row.conversation_id,
+          contactId: row.contact_id,
+          expectedIdentifier: await platformContactIdentifier(
+            t.account,
+            viewer4
+          )
+        },
+        desk.provision.identityKey,
+        row.chatwoot_message_id
+      );
+    } catch (e) {
+      return json(
+        { error: "Unable to update read status." },
+        e instanceof ChatwootApiError && e.status === 409 ? 409 : 502
+      );
+    }
+  }
+  const saved = await db.prepare(
+    `INSERT INTO support_read_positions(ticket_id,viewer,message_id,unread)
+ SELECT ?,?,?,? WHERE ?=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)
+ ON CONFLICT(ticket_id,viewer) DO UPDATE SET message_id=excluded.message_id,unread=excluded.unread`
+  ).bind(t.id, viewer4, messageId, unread ? 1 : 0, messageId, t.id).run();
+  if (saved.meta.changes !== 1)
+    return json({ error: "Conversation changed. Refresh and try again." }, 409);
+  return json({ messageId, unread });
+}
+__name(setReceipt, "setReceipt");
+
 // worker/chatwoot-sync.ts
 var CHATWOOT_INBOUND_CRON = "* * * * *";
 function referenceValues3(ref2) {
@@ -4295,6 +4420,13 @@ async function processChatwootInbound(db, reader, platformInboxId) {
       )
     });
     await applySnapshot(db, claim3, link, snapshot2, Date.now());
+    if (claim3.inboxId === platformInboxId && snapshot2.channel === "Channel::Api" && snapshot2.contactLastSeen)
+      await importContactSeen(
+        db,
+        link.ticket_id,
+        link.opened_by,
+        snapshot2.contactLastSeen
+      );
     await completeChatwootConversation(db, claim3);
     return "processed";
   } catch (error) {
@@ -32907,6 +33039,23 @@ CREATE POLICY member_visibility ON support_tickets AS RESTRICTIVE FOR SELECT TO 
     ((box_id IS NULL OR box_id = ANY (app_boxes()))
       AND (origin_box IS NULL OR origin_box = ANY (app_boxes()))));
 `
+  },
+  {
+    version: 27,
+    d1: ["0051"],
+    sql: `
+CREATE TABLE support_read_positions (
+  ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+  viewer TEXT NOT NULL,
+  message_id BIGINT NOT NULL,
+  unread BIGINT NOT NULL CHECK (unread IN (0,1)),
+  PRIMARY KEY (ticket_id, viewer)
+);
+ALTER TABLE support_read_positions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_read_positions FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_read_positions TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_read_positions TO console_system;
+`
   }
 ];
 
@@ -37869,9 +38018,11 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   const staff = STAFF.exec(path2);
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3]);
-  const m = ACCOUNT6.exec(path2);
+  const receipt2 = path2.endsWith("/read");
+  const m = ACCOUNT6.exec(receipt2 ? path2.slice(0, -5) : path2);
+  if (receipt2 && (!m?.[2] || m[3])) return null;
   if (!m) return null;
-  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4]);
+  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4], receipt2);
 }, "handleTickets");
 async function recoveryRoute(request, ctx) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
@@ -37989,7 +38140,7 @@ async function openTicketSession(request, ctx, db, ticket, messageId, maySeeBox)
   });
 }
 __name(openTicketSession, "openTicketSession");
-async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId) {
+async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId, receipt2 = false) {
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const role = await authorize(
     ctx.dir,
@@ -37999,6 +38150,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   );
   const uid2 = ctx.identity.uid;
   const db = await ctx.data.forAccount(account2);
+  const attach = /* @__PURE__ */ __name((tickets) => withReceipts(ctx.data.system(), uid2, tickets), "attach");
   const blocked = /* @__PURE__ */ new Map();
   let groupPaths;
   const hidden4 = /* @__PURE__ */ __name(async (box5) => {
@@ -38049,7 +38201,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
           if (tickets.length === 200) {
             const last = tickets[199];
             return json({
-              tickets,
+              tickets: await attach(tickets),
               role,
               creationKeys,
               nextCursor: btoa(last.id + "|" + last.updated)
@@ -38058,7 +38210,12 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
           tickets.push(t);
         }
         if (rows2.length < 100)
-          return json({ tickets, role, creationKeys, nextCursor: null });
+          return json({
+            tickets: await attach(tickets),
+            role,
+            creationKeys,
+            nextCursor: null
+          });
         after = rows2[rows2.length - 1];
       }
     }
@@ -38123,6 +38280,18 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
+  if (receipt2) {
+    if (request.method !== "PUT")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await readBody(
+      request,
+      ["messageId", "unread"],
+      "Send a read position."
+    );
+    if (typeof v2.messageId !== "number" || !Number.isSafeInteger(v2.messageId) || v2.messageId <= 0 || typeof v2.unread !== "boolean")
+      throw new HttpError(400, "Invalid read position.");
+    return setReceipt(ctx.data.system(), ctx, ticket, v2.messageId, v2.unread);
+  }
   const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden4(box5), "maySeeBox");
   if (sessionMessageId)
     return openTicketSession(
@@ -38168,7 +38337,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   if (request.method === "GET")
     return json({
-      ticket,
+      ticket: (await attach([ticket]))[0],
       ...await acceptsReplyKeys(db) ? { replyKeys: true } : {},
       ...await ticketMessagePage(
         db,

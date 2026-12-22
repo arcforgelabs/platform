@@ -144,7 +144,15 @@ export function TicketBody({
   const unavailable =
     thread.error instanceof ApiError && [403, 404].includes(thread.error.status)
   const ticket = unavailable ? undefined : thread.data?.ticket
-  const { unread, markRead, markUnread } = useReadState(
+  const {
+    unread,
+    markRead,
+    markUnread,
+    enabled,
+    isPending,
+    error: readError,
+    retry,
+  } = useReadState(
     staff || thread.isError ? undefined : ticket,
     messages?.[messages.length - 1],
     !staff
@@ -154,10 +162,11 @@ export function TicketBody({
   const endLabel = closed ? 'Reopen request' : 'End Conversation'
   const controls = ticket && !staff && (
     <div className='ms-auto flex items-center gap-3 text-muted-foreground'>
-      {latest != null && (
+      {enabled && (
         <button
           type='button'
           className='rounded-md p-1.5 hover:bg-muted hover:text-foreground'
+          disabled={isPending}
           aria-label={readLabel}
           title={readLabel}
           onClick={unread ? markRead : markUnread}
@@ -239,6 +248,14 @@ export function TicketBody({
             : 'space-y-4 px-4 pb-4'
         }
       >
+        {readError && (
+          <p role='alert' className='text-xs text-muted-foreground'>
+            Could not sync read status.{' '}
+            <button className='underline' onClick={retry}>
+              Try again
+            </button>
+          </p>
+        )}
         {unavailable ? (
           <p role='alert' className='text-sm text-muted-foreground'>
             This support request is unavailable.

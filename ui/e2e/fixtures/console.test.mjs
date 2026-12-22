@@ -43,6 +43,55 @@ test('Local console follows Postgres records, account policies and Worker reads'
     kind: last.kind,
     body: last.body.slice(0, 160),
   })
+  const receipt = (prefix, unread, messageId = last.id) =>
+    app.read(
+      new URL(prefix + 'tickets/sa00000000/read', 'http://localhost'),
+      'team',
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messageId, unread }),
+      }
+    )
+  const position = async () =>
+    (await read(north + 'tickets/sa00000000')).ticket.receipt
+  assert.equal((await receipt(studio, false)).status, 404)
+  assert.equal((await receipt(north, false, last.id - 1)).status, 409)
+  assert.equal(await position(), null)
+  assert.equal((await receipt(north, false)).status, 200)
+  assert.ok(
+    (
+      await app.pg.query(
+        'select contact_last_seen_at from chatwoot.conversations'
+      )
+    ).rows[0].contact_last_seen_at
+  )
+  await app.pg.exec('delete from console.support_read_positions')
+  assert.deepEqual(await position(), { messageId: last.id, unread: false })
+  assert.equal((await receipt(north, true)).status, 200)
+  assert.deepEqual(await position(), { messageId: last.id, unread: true })
+  // Replies originating in Platform have a delivery id instead of an imported id.
+  await app.pg.query(
+    "insert into console.support_chatwoot_delivery(message_id,source_id,remote_message_id) select id,'test-origin',chatwoot_message_id from console.support_messages where id=$1",
+    [last.id]
+  )
+  await app.pg.query(
+    'update console.support_messages set chatwoot_message_id=null where id=$1',
+    [last.id]
+  )
+  await app.pg.exec(
+    'update chatwoot.conversations set contact_last_seen_at=null'
+  )
+  assert.equal((await receipt(north, false)).status, 200)
+  assert.ok(
+    (
+      await app.pg.query(
+        'select contact_last_seen_at from chatwoot.conversations'
+      )
+    ).rows[0].contact_last_seen_at
+  )
+  await app.pg.exec('delete from console.support_read_positions')
+  assert.deepEqual(await position(), { messageId: last.id, unread: false })
   assert.equal((await get(studio + 'tickets/sa00000000')).status, 404)
   assert.equal((await get(north + 'billing/usage', 'member')).status, 403)
   assert.equal((await get(north + 'billing/funding', 'member')).status, 404)

@@ -28,7 +28,7 @@ import { useOrganisation } from '@/components/layout/use-organisation'
 import { QueryView } from '@/components/page'
 import { ClaimRequest } from './claim-request'
 import { NewRequest } from './new-request'
-import { useReadState } from './read-state'
+import { isUnread, useReadState } from './read-state'
 import { RequestChannel, StateBadge, TicketBody } from './ticket'
 
 const route = getRouteApi('/_authenticated/support')
@@ -160,7 +160,8 @@ function ConversationRow({
   selected: boolean
   open: (ticket: Ticket) => void
 }) {
-  const { unread, markRead } = useReadState(t)
+  const unread = isUnread(t)
+  const { markRead } = useReadState(selected ? t : undefined)
   return (
     <li>
       <button
@@ -168,7 +169,7 @@ function ConversationRow({
         aria-current={selected ? 'true' : undefined}
         className='w-full space-y-1.5 rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-muted aria-[current=true]:bg-foreground/[0.08] aria-[current=true]:inset-ring aria-[current=true]:inset-ring-foreground/10'
         onClick={() => {
-          if (selected) markRead()
+          if (selected && unread) markRead()
           open(t)
         }}
       >

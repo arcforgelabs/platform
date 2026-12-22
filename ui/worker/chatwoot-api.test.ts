@@ -46,6 +46,46 @@ function message(id: number, attributes: Record<string, unknown> = {}) {
 }
 
 describe('Chatwoot conversation reader', () => {
+  it.each(['contact', 'inbox', 'message', 'verification'])(
+    'does not send last seen after a change in %s',
+    async (field) => {
+      const identifier = 'arcforge-' + 'a'.repeat(64)
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          Response.json({
+            id: 7,
+            channel_type: 'Channel::Api',
+            hmac_mandatory: true,
+            inbox_identifier: 'api',
+          })
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            ...conversation,
+            inbox_id: field === 'inbox' ? 8 : 7,
+            meta: {
+              ...conversation.meta,
+              hmac_verified: field !== 'verification',
+              sender: { identifier, id: field === 'contact' ? 35 : 34 },
+            },
+            last_non_activity_message: {
+              id: field === 'message' ? 99 : 98,
+              conversation: { contact_inbox: { source_id: 'contact' } },
+            },
+          })
+        )
+      await expect(
+        createChatwootReader(config, fetcher).markContactSeen(
+          { ...ref, contactId: 34, expectedIdentifier: identifier },
+          'key',
+          98
+        )
+      ).rejects.toThrow()
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    }
+  )
+
   it('gets current status and the inbox-verified identifier without customer contact details', async () => {
     const fetcher = vi
       .fn<typeof fetch>()

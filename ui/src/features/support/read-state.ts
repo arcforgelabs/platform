@@ -1,69 +1,82 @@
-import { useEffect, useSyncExternalStore } from 'react'
-import { useMe } from '@/lib/api'
+import { useEffect } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { sendJson } from '@/lib/api'
 import type { Ticket } from '@/lib/support-api'
 
-// Device-local read position. Never store message text or change workflow state.
-const changed = 'support-read-change'
-const memory = new Map<string, string>()
-function subscribe(notify: () => void) {
-  window.addEventListener(changed, notify)
-  window.addEventListener('storage', notify)
-  return () => {
-    window.removeEventListener(changed, notify)
-    window.removeEventListener('storage', notify)
-  }
+export function isUnread(ticket: Ticket, latest = ticket.latest) {
+  return (
+    !!latest &&
+    (ticket.receipt?.messageId === latest.id
+      ? ticket.receipt.unread
+      : latest.kind === 'staff')
+  )
 }
-function get(key: string) {
-  if (memory.has(key)) return memory.get(key)
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-function save(key: string, value: string) {
-  if (!key || get(key) === value) return
-  try {
-    localStorage.setItem(key, value)
-    memory.delete(key)
-  } catch {
-    memory.set(key, value)
-  }
-  window.dispatchEvent(new Event(changed))
-}
+
 export function useReadState(
   ticket?: Ticket,
   latest = ticket?.latest,
   opened = false
 ) {
-  const me = useMe().data
-  const key =
-    ticket && me
-      ? ['support-read', me.uid ?? me.email, ticket.account, ticket.id].join(
-          '/'
-        )
-      : ''
-  const value = useSyncExternalStore(subscribe, () => get(key))
-  const id = latest && String(latest.id)
+  const client = useQueryClient()
+  const account = ticket?.account
+  const id = ticket?.id
+  const messageId = latest?.id
+  const unread = !!ticket && isUnread(ticket, latest)
+  const enabled =
+    !!account && !!id && !!messageId && ticket?.receipt !== undefined
+  const { mutate, isPending, error, variables } = useMutation({
+    mutationFn: async ({
+      value,
+      messageId,
+    }: {
+      value: boolean
+      messageId: number
+    }) => {
+      if (!enabled) return
+      const result = await sendJson<Ticket['receipt']>(
+        'PUT',
+        '/api/accounts/' + account + '/tickets/' + id + '/read',
+        { messageId, unread: value }
+      )
+      if (result?.messageId !== messageId || result.unread !== value)
+        throw Error('Read status was not saved.')
+    },
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['tickets', account] }),
+        client.invalidateQueries({ queryKey: ['ticket', id, account, false] }),
+      ]),
+  })
   useEffect(() => {
-    if (!opened || !key || !id) return
+    if (!opened || !enabled || !unread || !messageId) return
     const read = () => {
       if (!document.hidden) {
-        save(key, id)
+        mutate({ value: false, messageId })
         document.removeEventListener('visibilitychange', read)
       }
     }
     document.addEventListener('visibilitychange', read)
     read()
     return () => document.removeEventListener('visibilitychange', read)
-  }, [opened, key, id])
+    // A manual reminder must survive refetches while the same message is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened, enabled, account, id, messageId, mutate])
   return {
-    unread:
-      !!id &&
-      (value === 'unread/' + id || (latest?.kind === 'staff' && value !== id)),
-    markRead: () => {
-      if (id) save(key, id)
+    unread,
+    enabled,
+    isPending,
+    error:
+      variables?.messageId !== messageId || unread === variables?.value
+        ? null
+        : error,
+    retry: () => {
+      if (variables && variables.messageId === messageId) mutate(variables)
     },
-    markUnread: () => save(key, 'unread/' + id),
+    markRead: () => {
+      if (messageId) mutate({ value: false, messageId })
+    },
+    markUnread: () => {
+      if (messageId) mutate({ value: true, messageId })
+    },
   }
 }
