@@ -87,8 +87,10 @@ http.createServer((req, res) => {
     fs.appendFileSync(modelLog, body + "\n");
     const j = JSON.parse(body), last = j.messages.at(-1);
     const text = (m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content));
-    const first = j.messages.find((m) => m.role === "user");
-    const label = first ? (text(first).match(/E2E-FILL (\w+):/) ?? [])[1] : undefined;
+    // OpenClaw can prepend runtime context as a separate user message.
+    // Only the current proof turn carries the synthetic marker.
+    const turn = j.messages.findLast((m) => m.role === "user" && /E2E-FILL (allow|deny):/.test(text(m)));
+    const label = turn && text(turn).match(/E2E-FILL (allow|deny):/)[1];
     const prev = [...j.messages].reverse().find((m) => m.role === "assistant" && m.tool_calls?.length)?.tool_calls[0]?.function?.name;
     const call = (name, args) => ({ role: "assistant", content: null, tool_calls: [{ index: 0, id: `call_${crypto.randomUUID()}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
     let delta, finish = "tool_calls";
