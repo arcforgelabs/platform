@@ -13,6 +13,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, NoEncryption, PublicFormat
 
+import cloud_jobs
 import cloud_https as front
 import cloud_transport as client
 from cloud_server import Stream
@@ -68,10 +69,11 @@ class Boundary(TestCase):
         services = Mock()
         services.current.return_value = True
         services.sign.side_effect = secret.sign
-        order = dict(lane="inspector", network="a"*64, payload="b"*64, receipt="c"*64,
-                     delegation="d"*64, identity="writer-inspector@arcforge-runner-2059.iam.gserviceaccount.com",
-                     execution="writer-inspector-abc")
         pins = {lane: f"sha256:{i:064x}" for i, lane in enumerate(client.SERVICES, 1)}
+        template = cloud_jobs.requests(pins)["inspector"][1]["template"]["template"]
+        order = dict(lane="inspector", network="a"*64, payload="b"*64, receipt="c"*64,
+                     delegation="d"*64, identity=template["serviceAccount"],
+                     execution="writer-inspector-abc")
         stream = Stream(self.root, order, "deviceid123", "123456789012345678901", "uid", pins,
                         public, bytes(32), services)
         def connect(conn):
