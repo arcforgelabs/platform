@@ -381,7 +381,11 @@ describe('Agents page', () => {
     })
     await expect
       .element(s.getByText('Connection lost · Settings read-only'))
-      .toBeVisible()
+      .not.toBeInTheDocument()
+    await s.getByRole('button', { name: /^Connection lost\. Settings/ }).hover()
+    await expect
+      .element(s.getByRole('tooltip'))
+      .toHaveTextContent('Settings are read-only until the agent reconnects.')
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
     await expect
       .element(s.getByRole('menuitem', { name: 'Rename' }))

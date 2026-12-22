@@ -53,6 +53,8 @@ import { MascotPicker } from './mascot-picker'
 import { ResizeBox } from './resize-box'
 import { useRename } from './use-agent-rename'
 
+const SHOW_STATUS_HISTORY = false
+
 // The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
 // box's latest checks in a fixed number of marks, newest on the right. Green
 // is online, yellow is "could not tell", red is offline. Marks with no check
@@ -328,7 +330,7 @@ export function ClawCard({
           </div>
         )}
       </CardPicture>
-      <StatusStrip claw={claw} row={row} />
+      {SHOW_STATUS_HISTORY && <StatusStrip claw={claw} row={row} />}
       <div
         className={
           row
@@ -363,14 +365,6 @@ export function ClawCard({
               </h3>
             )}
           </div>
-          {readOnly && (
-            <p className='mt-1 text-xs text-muted-foreground'>
-              {claw.connection === 'stale'
-                ? 'Connection lost'
-                : 'Awaiting report'}{' '}
-              · Settings read-only
-            </p>
-          )}
           {claw.nameUpdate && (
             <p
               className='mt-1 flex items-center gap-1.5 text-xs text-muted-foreground'
@@ -467,9 +461,13 @@ function StatusIcon({ claw }: { claw: Claw }) {
       : claw.status === 'offline'
         ? 'down'
         : lastState(claw)
-  return (
-    <AgentStatus label={healthLabel[state]} detail={detail} state={state} />
-  )
+  const label =
+    claw.connection === 'stale'
+      ? 'Connection lost. Settings are read-only until the agent reconnects.'
+      : claw.connection === 'unknown'
+        ? 'Settings are read-only until the agent checks in.'
+        : healthLabel[state]
+  return <AgentStatus label={label} detail={detail} state={state} />
 }
 
 // A small tag for Home, as Blacksmith's "Peak" and "Coming soon" tags.
