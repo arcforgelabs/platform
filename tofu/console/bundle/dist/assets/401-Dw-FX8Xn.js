@@ -1,0 +1,1 @@
+import{t as e}from"./unauthorized-error-DFKID5Rb.js";var t=e;export{t as component};

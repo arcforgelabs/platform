@@ -13,6 +13,7 @@ import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { OrganisationStatement } from './statement'
 
 type Day = {
@@ -39,7 +40,7 @@ type Spend = {
 export function RecordedSpend() {
   const me = useMe()
   const [range, setRange] = useState('30')
-  const current = me.data?.accounts?.[0]
+  const { active: current } = useOrganisation()
   const id = !me.isError && current?.role === 'owner' ? current.id : undefined
   const q = useInfiniteQuery({
     queryKey: ['spend', id, range],

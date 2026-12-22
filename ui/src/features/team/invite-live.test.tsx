@@ -44,7 +44,11 @@ function worker(
       })
     }
     if (path === '/api/me')
-      return new Response(JSON.stringify({ accounts: [team(role).account] }))
+      return new Response(
+        JSON.stringify({
+          accounts: [team(role).account, { id: 'c9zzzz', name: 'Other', role }],
+        })
+      )
     const t = team(role)
     return new Response(
       JSON.stringify({
@@ -59,6 +63,39 @@ function worker(
 }
 
 describe('Live invites', () => {
+  it('invites into the saved organisation on a bare team URL', async () => {
+    const writes = worker('admin')
+    const key = 'selected-organisation:invite-test'
+    sessionStorage.setItem(key, 'c9zzzz')
+    try {
+      const s = await renderRoute('/team', {
+        me: {
+          uid: 'invite-test',
+          accounts: [
+            team('admin').account,
+            { id: 'c9zzzz', name: 'Other', role: 'admin' },
+          ],
+        },
+        team: team('admin'),
+      })
+      await userEvent.click(
+        s.getByRole('button', { name: 'Invite', exact: true })
+      )
+      await userEvent.fill(
+        s.getByRole('textbox', { name: 'Email' }),
+        'lou@acme.example'
+      )
+      await userEvent.click(s.getByRole('button', { name: 'Send invite' }))
+      await expect
+        .poll(() => writes)
+        .toEqual([
+          'POST /api/accounts/c9zzzz/invites {"email":"lou@acme.example"}',
+        ])
+    } finally {
+      sessionStorage.removeItem(key)
+    }
+  })
+
   it('sends an email-only invite to the Worker', async () => {
     const writes = worker('admin')
     const s = await renderRoute('/team', { team: team('admin') })

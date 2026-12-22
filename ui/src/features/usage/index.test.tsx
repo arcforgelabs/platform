@@ -54,6 +54,12 @@ describe('Usage page before usage is connected', () => {
     expect(requests.some((url) => url.includes('/accounts/c9zzzz/'))).toBe(
       false
     )
+    await s.router.navigate({ to: '/usage', search: { account: 'c9zzzz' } })
+    await expect
+      .poll(() =>
+        requests.some((url) => url.includes('/accounts/c9zzzz/billing/usage'))
+      )
+      .toBe(true)
   })
   it('reads recorded days for the selected period and account', async () => {
     const paths: string[] = []

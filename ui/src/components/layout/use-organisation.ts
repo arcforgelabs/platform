@@ -7,9 +7,13 @@ import { useMe } from '@/lib/api'
 export function useOrganisation() {
   const { data: me, error } = useMe()
   const { pathname, search } = useLocation()
-  const scoped = ['/team', '/activity', '/support', '/systems'].includes(
-    pathname
-  )
+  const scoped = [
+    '/team',
+    '/activity',
+    '/support',
+    '/systems',
+    '/usage',
+  ].includes(pathname)
   const accounts = error ? [] : (me?.accounts ?? [])
   const key = me?.uid ? 'selected-organisation:' + me.uid : undefined
   const linked =
@@ -18,7 +22,9 @@ export function useOrganisation() {
     typeof search.account === 'string' &&
     /^c[0-9a-hjkmnp-tv-z]{5}$/.test(search.account)
       ? search.account
-      : undefined
+      : pathname === '/systems' && 'account' in search
+        ? ''
+        : undefined
   let saved: string | null = null
   try {
     if (key) saved = sessionStorage.getItem(key)
