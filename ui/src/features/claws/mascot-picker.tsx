@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { toast } from 'sonner'
+import { illustrations, useIllustration } from '@/lib/agent-palette'
 import { type Claw, demo, sendJson } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import {
@@ -54,8 +55,47 @@ export function MascotPicker({
   onOpenChange: (open: boolean) => void
   onCloseAutoFocus?: (e: Event) => void
 }) {
+  const illustration = useIllustration(claw)
   const current = mascotOf(claw)
   const setMascot = useSetMascot(claw)
+  if (claw.appearance?.style !== 'pixel')
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          className='flex max-h-[85svh] flex-col gap-4 sm:max-w-2xl'
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
+          <DialogHeader>
+            <DialogTitle>Choose an avatar for {claw.label}</DialogTitle>
+            <DialogDescription>Saved in this browser.</DialogDescription>
+          </DialogHeader>
+          <div className='grid min-h-0 grid-cols-3 gap-2 overflow-y-auto overscroll-contain p-1 sm:grid-cols-5'>
+            {illustrations.map((id) => (
+              <button
+                type='button'
+                key={id}
+                aria-pressed={id === illustration.id}
+                className='relative flex min-w-0 flex-col items-center gap-2 rounded-xl border bg-muted/40 px-1 py-3 text-xs hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary/10'
+                onClick={() => {
+                  if (illustration.choose(id)) onOpenChange(false)
+                  else toast.error('This browser could not save the avatar.')
+                }}
+              >
+                <img
+                  alt=''
+                  className='size-14'
+                  src={'/lobsterdex/' + id + '.svg'}
+                />
+                <span className='max-w-full truncate capitalize'>{id}</span>
+                {illustration.id === id && (
+                  <Check className='absolute end-1 top-1 size-4 text-primary' />
+                )}
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+    )
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent

@@ -13,7 +13,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react'
-import { agentPalette } from '@/lib/agent-palette'
+import { useIllustration } from '@/lib/agent-palette'
 import { type AgentPicture, useBlobMotion } from '@/lib/agent-picture'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { CHECKS_MAX, type Claw, demo, useMe } from '@/lib/api'
@@ -145,6 +145,7 @@ function CardPicture({
   pointer: React.RefObject<Pointer>
   children: React.ReactNode
 }) {
+  const illustration = useIllustration(claw)
   const lobster = picture === 'lobsterdex'
   const drift = useBlobMotion() === 'drift'
   return (
@@ -154,7 +155,7 @@ function CardPicture({
           ? {
               backgroundColor:
                 'color-mix(in srgb, ' +
-                agentPalette(claw).shell +
+                illustration.shell +
                 ' 10%, transparent)',
             }
           : undefined
