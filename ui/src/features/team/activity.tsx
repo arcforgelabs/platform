@@ -49,7 +49,16 @@ export function Activity() {
                 viewer={me.data?.uid}
               />
             )}
-            {audit ? (
+            {audit && sessions ? (
+              <details key={'audit-' + audit.id} className='border-t pt-4'>
+                <summary className='cursor-pointer text-sm font-medium'>
+                  Organisation changes
+                </summary>
+                <div className='mt-3'>
+                  <History id={audit.id} embedded />
+                </div>
+              </details>
+            ) : audit ? (
               <History key={'audit-' + audit.id} id={audit.id} />
             ) : (
               !sessions && (
@@ -100,7 +109,7 @@ function Sessions({
   )
 }
 
-function History({ id }: { id: string }) {
+function History({ id, embedded }: { id: string; embedded?: boolean }) {
   const [search, setSearch] = useState('')
   const query = useQuery({
     queryKey: ['account-activity', id],
@@ -119,13 +128,15 @@ function History({ id }: { id: string }) {
         )
         return (
           <div className='space-y-4'>
-            <h2 className='flex flex-wrap items-center gap-2 text-base font-semibold'>
-              <Pulse className='size-4' />
-              Organisation changes
-              <span className='text-xs text-muted-foreground'>
-                Latest {activity.length}
-              </span>
-            </h2>
+            {!embedded && (
+              <h2 className='flex flex-wrap items-center gap-2 text-base font-semibold'>
+                <Pulse className='size-4' />
+                Organisation changes
+                <span className='text-xs text-muted-foreground'>
+                  Latest {activity.length}
+                </span>
+              </h2>
+            )}
             <Input
               type='search'
               aria-label='Search activity'

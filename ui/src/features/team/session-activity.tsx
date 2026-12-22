@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { ChevronDown } from 'lucide-react'
+import { Activity, Bot, ChevronDown, RefreshCw, Search } from 'lucide-react'
 import { ApiError, getJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 
@@ -46,6 +46,7 @@ function History({
   const [person, choosePerson] = useState('')
   const [agent, chooseAgent] = useState('')
   const [days, range] = useState(7)
+  const [search, setSearch] = useState('')
   const [current, showCurrent] = useState(false)
   const [until, refresh] = useState(() => Date.now() + 1)
   useEffect(() => {
@@ -86,30 +87,72 @@ function History({
   if (!query.data) return <p role='status'>Loading activity…</p>
   const first = query.data.pages[0]
   const rows = query.data.pages.flatMap((p) => p.sessions)
-  const max = Math.max(1, ...Object.values(first.counts))
+  const max = Math.max(0, ...Object.values(first.counts))
   const people = members.filter((m) => first.present.includes(m.id))
+  const dateLabel = (at: number) =>
+    new Date(at).toLocaleDateString('en-AU', {
+      timeZone: 'UTC',
+      day: 'numeric',
+      month: 'short',
+    })
+  const term = search.trim().toLowerCase()
+  const grouped = new Map<
+    string,
+    { row: Page['sessions'][number]; name: string; by: string }[]
+  >()
+  for (const row of rows) {
+    const name = agents.find((a) => a.id === row.agentId)?.name ?? 'Agent'
+    const by =
+      row.actor === 'automation'
+        ? 'Automation'
+        : (members.find((m) => m.id === row.memberId)?.name ?? 'Unknown')
+    if (
+      ![name, by, row.status].some((text) => text.toLowerCase().includes(term))
+    )
+      continue
+    const date = new Date(row.lastActivity).toISOString().slice(0, 10)
+    if (!grouped.has(date)) grouped.set(date, [])
+    grouped.get(date)?.push({ row, name, by })
+  }
   return (
-    <section className='space-y-5' aria-label='Activity'>
-      <header className='flex flex-wrap items-center justify-between gap-2'>
-        <h2 className='text-xl font-semibold'>Agent activity</h2>
-        <Button variant='outline' onClick={() => refresh(Date.now() + 1)}>
-          Refresh
-        </Button>
-      </header>
-      <div className='flex flex-wrap items-center gap-2'>
+    <section className='space-y-4' aria-label='Activity'>
+      <header className='flex flex-wrap items-center gap-2 border-b'>
         {['Sessions', 'Current work'].map((label, i) => (
-          <Button
+          <button
+            type='button'
             key={label}
             aria-pressed={current === !!i}
-            variant={current === !!i ? 'default' : 'outline'}
+            className='border-b-2 border-transparent px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground'
             onClick={() => showCurrent(!!i)}
           >
             {label}
-          </Button>
+          </button>
         ))}
-        <span className='relative inline-flex max-w-full items-center'>
+        <Button
+          variant='ghost'
+          size='icon'
+          className='ms-auto'
+          aria-label='Refresh'
+          onClick={() => refresh(Date.now() + 1)}
+        >
+          <RefreshCw />
+        </Button>
+      </header>
+      <div className='flex flex-wrap items-center gap-2'>
+        <label className='flex h-9 min-w-0 basis-full items-center gap-2 rounded-lg border bg-card px-3 text-sm sm:flex-1 sm:basis-48'>
+          <Search className='size-4 shrink-0 text-muted-foreground' />
+          <input
+            type='search'
+            className='min-w-0 flex-1 bg-transparent'
+            aria-label='Search loaded sessions'
+            placeholder='Search loaded sessions…'
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:flex-1'>
           <select
-            className='max-w-full appearance-none truncate rounded-lg border bg-card py-2 ps-3 pe-9 text-sm'
+            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full'
             aria-label='Person'
             value={person}
             onChange={(e) => choosePerson(e.target.value)}
@@ -128,12 +171,16 @@ function History({
             className='pointer-events-none absolute end-3 size-4 text-muted-foreground'
           />
         </span>
-        <span className='relative inline-flex max-w-full items-center'>
+        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:flex-1'>
           <select
-            className='max-w-full appearance-none truncate rounded-lg border bg-card py-2 ps-3 pe-9 text-sm'
+            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full'
             aria-label='Agent'
             value={agent}
-            onChange={(e) => chooseAgent(e.target.value)}
+            onChange={(e) => {
+              chooseAgent(e.target.value)
+              choosePerson('')
+              setSearch('')
+            }}
           >
             <option value=''>All agents</option>
             {agents.map((m) => (
@@ -147,9 +194,9 @@ function History({
             className='pointer-events-none absolute end-3 size-4 text-muted-foreground'
           />
         </span>
-        <span className='relative inline-flex max-w-full items-center'>
+        <span className='relative inline-flex max-w-full min-w-0 items-center max-sm:flex-1'>
           <select
-            className='max-w-full appearance-none truncate rounded-lg border bg-card py-2 ps-3 pe-9 text-sm'
+            className='h-9 max-w-full min-w-0 appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm max-sm:w-full'
             aria-label='Period'
             value={days}
             onChange={(e) => range(Number(e.target.value))}
@@ -166,34 +213,66 @@ function History({
           />
         </span>
       </div>
-      <figure className='space-y-3 rounded-xl border p-4'>
-        <figcaption>
-          {first.total} {first.total === 1 ? 'session' : 'sessions'} by last
-          activity · UTC
+      <figure className='rounded-2xl border bg-card px-4 py-3 text-xs text-muted-foreground'>
+        <figcaption className='flex flex-wrap items-center gap-2'>
+          <Activity className='size-4 text-primary' />
+          <strong className='font-medium text-foreground'>
+            {current ? 'Current work' : 'Sessions by last activity'}
+          </strong>
+          <span className='ms-auto'>
+            {first.total} {first.total === 1 ? 'session' : 'sessions'} · UTC
+          </span>
         </figcaption>
-        {first.total > 0 && (
-          <div className='flex h-24 items-end gap-1'>
+        {!current && first.total > 0 && max > 0 && (
+          <div className='mt-7 mb-1 flex h-9 items-end gap-0.5 border-b'>
             {Array.from({ length: days }, (_, i) => {
               const date = new Date(start + i * day).toISOString().slice(0, 10)
               const n = first.counts[date] ?? 0
               return (
-                <span
+                <div
                   key={date}
+                  className='flex h-full min-w-0 flex-1 items-end justify-center'
                   title={date + ' · ' + n}
-                  className='max-w-10 flex-1 rounded-t bg-primary'
-                  style={{ height: (100 * n) / max + '%' }}
                 >
-                  <span className='sr-only'>
-                    {date} · {n}
-                  </span>
-                </span>
+                  <div
+                    className='relative w-full max-w-14 rounded-t-sm bg-primary/50 hover:bg-primary data-[today=true]:bg-primary'
+                    data-today={i === days - 1}
+                    style={{ height: (100 * n) / max + '%' }}
+                  >
+                    <span className='sr-only'>
+                      {date} · {n}
+                    </span>
+                    {n > 0 && (days <= 7 || (n === max && days <= 30)) && (
+                      <span
+                        aria-hidden
+                        className='absolute -top-5 left-1/2 -translate-x-1/2 text-foreground'
+                      >
+                        {n}
+                      </span>
+                    )}
+                  </div>
+                </div>
               )
             })}
           </div>
         )}
-        <p className='text-sm text-muted-foreground'>
-          Last sync {new Date(first.observedAt).toLocaleString()}
-        </p>
+        <div className='mt-2 flex items-center justify-between gap-2'>
+          {!current && (
+            <span>
+              {dateLabel(start)}
+              {days > 1 ? ' – ' + dateLabel(until - 1) : ''}
+            </span>
+          )}
+          <span>
+            Last sync{' '}
+            {new Date(first.observedAt).toLocaleTimeString('en-AU', {
+              hour: '2-digit',
+              minute: '2-digit',
+              timeZone: 'UTC',
+            })}{' '}
+            UTC
+          </span>
+        </div>
       </figure>
       {people.length > 0 && (
         <div className='flex flex-wrap items-center gap-2 text-sm'>
@@ -221,30 +300,77 @@ function History({
           ))}
         </div>
       )}
-      {!rows.length && <p role='status'>No matching sessions.</p>}
-      <ol className='divide-y'>
-        {rows.map((row) => (
-          <li
-            key={row.sessionId}
-            className='flex flex-wrap justify-between gap-2 py-3 text-sm'
-          >
-            <div>
-              <strong>
-                {agents.find((a) => a.id === row.agentId)?.name ?? 'Agent'}
-              </strong>{' '}
-              ·{' '}
-              {row.actor === 'automation'
-                ? 'Automation'
-                : (members.find((m) => m.id === row.memberId)?.name ??
-                  'Unknown')}
-              <p>{row.status}</p>
-            </div>
-            <time dateTime={new Date(row.lastActivity).toISOString()}>
-              {new Date(row.lastActivity).toLocaleString()}
-            </time>
-          </li>
-        ))}
-      </ol>
+      {!grouped.size && (
+        <p
+          role='status'
+          className='py-6 text-center text-sm text-muted-foreground'
+        >
+          {term
+            ? 'No matching sessions.'
+            : current
+              ? 'No work running right now.'
+              : 'No sessions in this period.'}
+        </p>
+      )}
+      {Array.from(grouped, ([date, items]) => (
+        <section
+          key={date}
+          className='overflow-hidden rounded-2xl border bg-card'
+        >
+          <h2 className='border-b px-4 py-3 text-sm font-medium'>
+            {new Date(date).toLocaleDateString('en-AU', {
+              dateStyle: 'long',
+              timeZone: 'UTC',
+            })}{' '}
+            <span className='ms-1 text-xs font-normal text-muted-foreground'>
+              UTC
+            </span>
+          </h2>
+          <ol className='divide-y'>
+            {items.map(({ row, name, by }) => (
+              <li
+                key={row.sessionId}
+                className='flex items-center gap-3 p-4 text-sm'
+              >
+                <span
+                  aria-hidden
+                  className='grid size-9 shrink-0 place-items-center rounded-full bg-muted'
+                >
+                  {row.actor === 'member' ? (
+                    by.slice(0, 1).toUpperCase()
+                  ) : (
+                    <Bot className='size-4' />
+                  )}
+                </span>
+                <div className='min-w-0 flex-1'>
+                  <strong className='block truncate text-[15px] font-medium'>
+                    {name}
+                  </strong>
+                  <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
+                    <span className='truncate'>{by}</span>·
+                    <span
+                      data-state={row.status}
+                      className='capitalize data-[state=failed]:text-destructive data-[state=running]:text-ok'
+                    >
+                      {row.status}
+                    </span>
+                  </div>
+                </div>
+                <time
+                  className='text-xs text-muted-foreground tabular-nums'
+                  dateTime={new Date(row.lastActivity).toISOString()}
+                >
+                  {new Date(row.lastActivity).toLocaleTimeString('en-AU', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    timeZone: 'UTC',
+                  })}
+                </time>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
       {query.hasNextPage && (
         <Button
           disabled={query.isFetchingNextPage}
