@@ -163,6 +163,12 @@ class Boat(unittest.TestCase):
  def test_running_worker_deadline(self):
   with patch.dict(route.os.environ,self.env,clear=True),patch.object(route,"peer",return_value=123),patch.object(route,"jobs",return_value=[self.worker|dict(status="in_progress")]),patch.object(route.time,"monotonic",side_effect=[0,1,2,303]),patch.object(route.time,"sleep"):
    self.assertIsNone(route.route(False))
+ def test_provider_already_skipped(self):
+  with patch.dict(route.os.environ,self.env,clear=True),patch.object(route,"peer",return_value=123),patch.object(route,"jobs",return_value=[dict(name="boat unresolved",conclusion="skipped")]),patch.object(route.time,"sleep",side_effect=AssertionError):
+   self.assertIsNone(route.route(False))
+ def test_wait_for_superseded_ci_cancellation(self):
+  with patch.dict(route.os.environ,self.env,clear=True),patch.object(route,"peer",return_value=42),patch.object(route,"jobs",side_effect=[[],[dict(name="native-build (a)",status="queued")]]),patch.object(route.time,"monotonic",side_effect=[0,1,2,305]),patch.object(route.time,"sleep"):
+   self.assertEqual(route.route(True),42)
  def test_queued_and_unavailable(self):
   for status in ("queued","waiting"):
    self.assertIsNone(self.receive(self.worker|dict(status=status)))

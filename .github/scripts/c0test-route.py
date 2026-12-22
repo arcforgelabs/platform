@@ -41,10 +41,15 @@ def jobs(run):
 
 
 def requested(run):
-    for job in jobs(run):
+    current = jobs(run)
+    # GitHub may spend five minutes cancelling a superseded PR before
+    # preflight even appears. Only the optional dispatcher waits for it.
+    if not current:
+        return "pending"
+    for job in current:
         if job["name"] == "native-build (a)" and job["status"] in ("queued", "in_progress", "waiting"):
             return True
-        if job["name"] == "native-build" and job["conclusion"] == "skipped":
+        if job["name"].startswith("native-build") and job["conclusion"] == "skipped":
             return False
 
 
@@ -70,6 +75,7 @@ def route(request):
         return
     run = None
     deadline = time.monotonic() + (75 if request else 45)
+    pending = False
     started = False
     while time.monotonic() < deadline:
         try:
@@ -78,17 +84,30 @@ def route(request):
             time.sleep(3)
             continue
         if run and request:
-            needed = requested(run)
+            try:
+                needed = requested(run)
+            except OSError:
+                time.sleep(3)
+                continue
+            if needed == "pending":
+                if not pending:
+                    deadline = time.monotonic() + 375
+                    pending = True
+                time.sleep(6)
+                continue
             if needed is not None:
                 return run if needed else None
         elif run:
             name = f"boat {os.environ['GITHUB_RUN_ID']} {os.environ['GITHUB_SHA']} {os.environ['COPY']}"
             try:
-                matches = [job for job in jobs(run) if job["name"] == name]
+                workers = jobs(run)
+                matches = [job for job in workers if job["name"] == name]
             except OSError:
                 time.sleep(3)
                 continue
             if not matches and not started:
+                if any(j["name"].startswith("boat ") and j["conclusion"] == "skipped" for j in workers):
+                    return
                 run = None
             if len(matches) == 1:
                 state = result(matches[0])
