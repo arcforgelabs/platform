@@ -24,6 +24,7 @@ from writer_release import PILOT
 
 def prior_job(created, observed, installed, journal):
     """Only the independent issuer can read the append-only job journal."""
+    require(digest(observed) == writer_release.REMOVAL_OBSERVATION_SHA256)
     run = observed["run"]
     require(re.fullmatch("[1-9][0-9]{0,19}", run) and observed["retired"] is True
             and observed["status"] == "completed" and observed["create_receipt"] == digest(created)
@@ -129,7 +130,10 @@ def admit_once(dispatch, get, *, approved, verify_staff, **inputs):
 
 def checked_bundle(record, run, source, plan):
     """Reject a surplus credential or wrong recipient before issuing or consuming custody."""
-    require(set(record) == {"removal", "created", "observed", "database", "expires_at", "source", "run", "operation"})
+    from github_plan import check_pointer
+    from github_writer import LINODE_INPUT, TAILSCALE_INPUT, PROVIDER_ENV, PLAN_INPUTS, inputs, require_pilot_access
+    require(set(record) == {"removal", "created", "observed", "database", "expires_at", "source", "run",
+                            "operation", "plan_pointer", "plan_env", "read_env", "write_env"})
     removal = record["removal"]
     db = record["database"]
     require(set(removal) == {"operation", "grant", "run", "source", "environment", "observed",
@@ -146,6 +150,21 @@ def checked_bundle(record, run, source, plan):
             and re.fullmatch(r"[!-~]{1,1024}", db["password"]))
     current(plan, removal["expires"])
     require(record["expires_at"] <= writer_release.RELEASES[0][7])
+    observed = record["observed"]
+    require(digest(observed) == writer_release.REMOVAL_OBSERVATION_SHA256
+            and observed["retired"] is True and observed["status"] == "completed"
+            and observed["run"] != run and SOURCE.fullmatch(observed["staff_request"]["source"]))
+    pointer = record["plan_pointer"]
+    require(set(pointer) == {"grant_id", "plan_sha256", "expires_at", "download_url"}
+            and removal["expires"] <= pointer["expires_at"] <= record["expires_at"])
+    check_pointer(pointer, PILOT, plan)
+    keys = PROVIDER_ENV | {LINODE_INPUT, TAILSCALE_INPUT}
+    read, write = (inputs(record[k], keys, keys) for k in ("read_env", "write_env"))
+    require(all(read[k] != write[k] for k in keys))
+    fields = inputs(record["plan_env"], PLAN_INPUTS - {"TF_VAR_customers_dir"},
+                    {"TF_VAR_state_passphrase", "TF_VAR_runner_canary_access"})
+    require_pilot_access(json.loads(fields["TF_VAR_runner_canary_access"]),
+                         record["created"]["account"], record["created"]["slot"], PILOT)
     identity = database_identity(db["user"])
     require(identity and identity[1] and identity[0] == record["observed"]["admission"]["writer"]
             and digest([db["host"], identity[1], identity[0]]) == writer_release.REMOVAL_DATABASE_SHA256)
@@ -209,7 +228,7 @@ def receive(env, opener):
     return record
 
 
-def execute(record, *, env, workspace, saved, read_env, write_env,
+def execute(record, *, env, workspace, saved, read_env, write_env, tofu,
             authorize, observe, retired, confirm_absent):
     """Only the protected runner may call this with independently authenticated services."""
     run, source = runner_identity(env)
@@ -227,6 +246,6 @@ def execute(record, *, env, workspace, saved, read_env, write_env,
         pg_environment(record["database"], credentials, "writer")
         permit = RemovalPermit(credentials=credentials, created=record["created"], observed=record["observed"])
         return pilot_removal.run(record["created"], record["observed"], removal,
-                                 workspace=workspace, tofu=Path("/usr/bin/tofu"), saved=saved,
+                                 workspace=workspace, tofu=tofu, saved=saved,
                                  read_env=read_env, write_env=write_env, authorize=allowed, reserve=permit,
                                  observe=observe, retired=retired, confirm_absent=confirm_absent)
