@@ -427,3 +427,20 @@
     or (openclaw_gateway_workshop_repair | default(false) | bool and not ansible_check_mode)
     or openclaw_gateway_archive_action | default('') == 'archive-restore'
   changed_when: true
+
+# The installer stages a replacement until the next start. A config write
+# already performed the stop/start above.
+- name: Activate managed plugin replacements when config was unchanged
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'restart'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  when:
+    - not ansible_check_mode
+    - managed_install is defined and managed_install is changed
+    - openclaw_gateway_upgrade_plugins | default(false) | bool
+    - not (openclaw_gateway_config_write is changed)
+    - not (openclaw_gateway_workshop_repair | default(false) | bool)
+    - openclaw_gateway_archive_action | default('') != 'archive-restore'
+  changed_when: true

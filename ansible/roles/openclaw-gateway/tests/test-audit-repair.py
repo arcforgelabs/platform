@@ -46,6 +46,7 @@ def run(tasks, findings, check=False, extra=None, audit_rc=0):
             f"    print(json.dumps({{'findings': {findings!r}}}) if {audit_rc} == 0 else 'no config yet')\n"
             f"    sys.exit({audit_rc})\n"
             "elif sys.argv[1:3] == ['plugins', 'list']: print(json.dumps({'plugins': [{'id': 'lossless-claw', 'version': '1.2.0'}]}))\n"
+            "elif sys.argv[1:3] == ['plugins', 'inspect']: print(json.dumps({'install': {'source': 'npm', 'resolvedName': '@martian-engineering/lossless-claw', 'version': '1.2.0'}}))\n"
         )
         play = root / "play.yml"
         play.write_text(yaml.safe_dump([{

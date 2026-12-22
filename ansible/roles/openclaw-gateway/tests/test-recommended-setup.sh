@@ -20,10 +20,19 @@ echo "OpenClaw: $("${openclaw[@]}" --version 2>/dev/null | tail -n 1)"
 base="$work/base"
 mkdir -p "$base/.openclaw"
 printf '{}\n' > "$base/.openclaw/openclaw.json"
-lossless_version="$(awk '$1 == "openclaw_gateway_lossless_version:" {gsub(/"/, "", $2); print $2}' "$role/defaults/main.yml")"
+read -r lossless_version local_browser_version < <(python3 - "$role" "$version" <<'PYTHON'
+import json, sys
+from pathlib import Path
+role = Path(sys.argv[1])
+sys.path.insert(0, str(role / 'filter_plugins'))
+from managed_plugins import targets
+selected = targets(json.loads((role / 'files/managed-plugins.json').read_text()), sys.argv[2])
+print(selected['lossless-claw'], selected['arcforgelabs-robo-local-browser'])
+PYTHON
+)
 HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
-  "${openclaw[@]}" plugins install "npm:@martian-engineering/lossless-claw@$lossless_version" \
-  --force --pin --no-enable --accept-capabilities >/dev/null
+  "${openclaw[@]}" plugins install "clawhub:@martian-engineering/lossless-claw@$lossless_version" \
+  --no-enable --accept-capabilities >/dev/null
 # Box stats (defaults/main.yml): the stock diagnostics-otel plugin at the
 # box's own OpenClaw version, as tasks/plugins.yml installs it.
 HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
@@ -33,7 +42,6 @@ HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.o
 HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
   "${openclaw[@]}" plugins install "npm:@openclaw/parallel-plugin@$version" \
   --force --pin --no-enable --accept-capabilities >/dev/null
-local_browser_version="$(awk '$1 == "openclaw_gateway_local_browser_version:" {print $2}' "$role/defaults/main.yml" | tr -d "'")"
 HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
   "${openclaw[@]}" plugins install "clawhub:@arcforgelabs/openclaw-robo-local-browser@$local_browser_version" \
   --no-enable --accept-capabilities >/dev/null

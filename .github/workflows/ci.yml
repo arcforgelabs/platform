@@ -1123,6 +1123,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-public-guard.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-fergus-release-token.py
         python3 -I scripts/plugin-release/test-release.py
+        python3 -I scripts/plugin-release/test-managed.py
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-preflight.py
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-http.py
     - name: Org Actions pin writes only the ClawHub entry (#1644)
@@ -1656,6 +1657,7 @@ jobs:
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-plugin-drift.py
     - name: Customer checks for internal
       if: matrix.part == 'internal'
       run: |

@@ -105,3 +105,71 @@ jobs:
             "Opened by the OpenClaw stable workflow (.github/workflows/openclaw-stable.yml).")
           gh pr create --draft --base main --head "$branch" \
             --title "chore(gateway): new boxes install OpenClaw $LATEST" --body "$body"
+
+  plugins:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /ansible/roles/openclaw-gateway/files/managed-plugins.json
+            /scripts/plugin-release/managed.py
+          sparse-checkout-cone-mode: false
+      - name: Compare stable releases with the shared catalog
+        id: pin
+        run: |
+          set -euo pipefail
+          python3 -I scripts/plugin-release/managed.py
+          file=ansible/roles/openclaw-gateway/files/managed-plugins.json
+          if ! git diff --quiet -- "$file"; then
+            echo "latest=$(git hash-object "$file")" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token
+        if: steps.pin.outputs.latest != '' && vars.GH_APP_ID != ''
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token-fallback
+        if: steps.pin.outputs.latest != '' && steps.app-token.outcome == 'failure' && vars.GH_APP_ID_FALLBACK != ''
+        with:
+          app-id: ${{ vars.GH_APP_ID_FALLBACK }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Propose one reviewed list for all managed Gateways
+        if: steps.pin.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token || github.token }}
+          HASH: ${{ steps.pin.outputs.latest }}
+        run: |
+          set -euo pipefail
+          file=ansible/roles/openclaw-gateway/files/managed-plugins.json
+          branch="bot/managed-plugins-$HASH"
+          if [[ -n $(gh pr list --head "$branch" --state all --json number --jq '.[0].number // empty') ]]; then
+            exit 0
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --silent 2>/dev/null; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$GITHUB_SHA" --silent
+          fi
+          blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$branch" --jq .sha)
+          if [[ "$blob" != "$HASH" ]]; then
+            test "$blob" = "$(git rev-parse "HEAD:$file")"
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$file" -f branch="$branch" \
+              -f sha="$blob" -f message="Update managed plugin releases" \
+              -f content="$(base64 -w0 "$file")" --silent
+          fi
+          gh pr create --draft --base main --head "$branch" \
+            --title "Review stable managed plugin releases" \
+            --body "Check publisher, capabilities, release notes, and compatibility floors before approval. Earlier releases remain available for older hosts. Deployment uses the next approved maintenance job."

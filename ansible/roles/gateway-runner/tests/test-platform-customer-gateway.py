@@ -1407,6 +1407,7 @@ tofu() {
         # A short job: the config (current storage keys first), the backup and the checks, never a --check run.
         self.assertEqual(seen["cmd"][4:], ["--tags", "preflight,config,backups,checks"])
         extra = json.loads(seen["cmd"][3])
+        self.assertNotIn("openclaw_gateway_upgrade_plugins", extra)
         self.assertIs(extra["openclaw_gateway_backup_now"], True)
         self.assertIn(("customer-c0test", False), rs.locks)
         self.assertNotIn("openclaw_gateway_restore_test", extra)
@@ -2287,6 +2288,7 @@ tofu() {
             if mode == "users":
                 self.assertEqual(seen["cmd"][1], "playbooks/customer-gateway-users.yml")
                 self.assertEqual(seen["cmd"][6:], [])
+            self.assertEqual(bool(json.loads(seen["cmd"][3]).get("openclaw_gateway_upgrade_plugins")), mode in ("apply", "check"))
             if mode == "apply":
                 self.assertEqual(len(seen["cmd"]), 6, "apply runs the whole playbook")
         self.assertEqual(seen["cmd"][6:], ["--check", "--diff"])
@@ -2294,6 +2296,7 @@ tofu() {
     def test_update_runs_stock_update_then_our_box_settings_on_a_customer_box_only(self):
         code, seen, kc, rs = self.run_v2("update")
         self.assertEqual(code, 0)
+        self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_upgrade_plugins"], True)
         self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_update_now"], True)
         self.assertEqual(seen["cmd"][6:], ["--tags", "preflight,update,config,checks"])
         self.assertIn(("customer-b4x9tz", False), rs.locks)
