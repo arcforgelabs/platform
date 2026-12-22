@@ -69,3 +69,38 @@ Run python3 -I -B tofu/writer-restore/test-firstboot.py from the repository
 root with OpenTofu 1.13.1, PyYAML and systemd-analyze. This uses a dummy
 join value and no backend. Run python3 -B scripts/runner-canary/test-fence-socket.py
 for kernel socket checks with a synthetic account map.
+
+## Observer evidence contract
+
+The disabled observer imports restore_collector.Collector. Its audit method
+implements the existing service.audit(pin, nonce, fence) call. Only trusted
+host wiring may select the active installation digest, lock identity,
+pause UUID, start time and public key pins. The restore client receives
+only the aggregate isolation statement. No signer or transport is enabled.
+
+For every sample, collect(challenge) must obtain one signed statement per
+source in parallel within the five-second budget. Return pairs of source
+name and (canonical JSON bytes, Ed25519 signature). Preserve duplicates
+so the collector can reject them. Use independent audit
+identities for github, issuer, requester, verifier, publisher, cleanup,
+inspector and openbao. Their public pins are distinct from the aggregate
+audit pin. Never reuse workload signing keys or trust client-supplied pins.
+
+Each source signs the exact challenge including installation, fence,
+pause_id, since, as_of, nonce and a new collection UUID. Include the source name.
+Set complete and cumulative to true. Require empty interruptions, pending
+and uncertain arrays. Report last_expiry with nonnegative Unix seconds
+for assertions, sessions and providers. Use zero only for verified absence.
+The seven channels must attest continuous pause. The separate OpenBao
+source must attest continuous absence of the exact delegated GitHub policy.
+Sign the canonical bytes after the writer-2059/isolation-source prefix
+and one NUL byte. The collector verifies every reply before requesting
+the aggregate signature under the distinct writer-2059/isolation domain.
+
+Any failed sample stops this collector. Reconcile before a fresh wait.
+The highest expiry per category controls the existing 490-second barrier.
+These statements require independent continuous history. A snapshot of
+current status cannot establish coverage. This contract does not authorize
+sign-out, retirement or supervisor release.
+
+Run python3 -B scripts/runner-canary/test-restore-collector.py offline.

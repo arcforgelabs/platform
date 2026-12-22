@@ -20,7 +20,7 @@ def unpack(raw, expected, root):
     if hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError("Recovery bundle digest mismatch")
     files = json.loads(raw)
-    if not isinstance(files, dict) or not {"restore_service.py", "dispatch_fence.py",
+    if not isinstance(files, dict) or not {"restore_service.py", "restore_collector.py", "dispatch_fence.py",
                                             "openbao/oidc-role.json"} <= files.keys():
         raise ValueError("Incomplete recovery bundle")
     root.mkdir(mode=0o755)
@@ -61,9 +61,10 @@ def check(account):
     if account == "writer-supervisor":
         from dispatch_fence import Authority
         return Authority.release, serve
-    from restore_service import Observer, restore
     if account == "writer-observer":
-        return Observer
+        from restore_collector import Collector
+        return Collector
+    from restore_service import restore
     from writer_control import role
     role("00000000-0000-4000-8000-000000000001", "100.64.0.10", "restore")
     return restore
