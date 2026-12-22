@@ -78,6 +78,11 @@ in the check and ignored as a list for updates. If the check fails, stop,
 reconcile the single live setting and run a fresh plan. Do not remove the
 check or replace the bindings list to clear a mismatch.
 
+Keep refresh enabled. Cloudflare provider 5.30.0 reads changes to existing
+plaintext bindings from the API. Version 5.27.0 could keep the old team
+domain in state after a dashboard rename. If the live value is already
+correct, check the provider lock and refresh settings before any edits.
+
 The admin token hash `CLAWROUTER_ADMIN_TOKEN_SHA256` and the other vars
 (`CLAWROUTER_ACCESS_AUD`, admin emails, default tenant, content
 retention, deploy env) were set by hand. `keep_bindings` keeps them on each
