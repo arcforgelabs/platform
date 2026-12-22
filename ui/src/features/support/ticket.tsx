@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Bot, Mail, MessageSquare } from 'lucide-react'
 import { ApiError } from '@/lib/api'
 import { since } from '@/lib/format'
@@ -116,6 +116,13 @@ export function TicketBody({
   onClose?: () => void
 }) {
   const thread = useTicket(ref, staff)
+  const log = useRef<HTMLOListElement>(null)
+  const messages = thread.data?.messages
+  const latest = messages?.[messages.length - 1]?.id
+  const inline = !!onClose
+  useLayoutEffect(() => {
+    if (inline && log.current) log.current.scrollTop = log.current.scrollHeight
+  }, [latest, inline])
   const decision = useTicketAction(ref, staff, thread.data?.replyKeys)
   const unavailable =
     thread.error instanceof ApiError && [403, 404].includes(thread.error.status)
@@ -128,10 +135,23 @@ export function TicketBody({
     <Container
       role={onClose ? 'dialog' : undefined}
       aria-label={onClose ? (ticket?.title ?? 'Support request') : undefined}
-      className='min-w-0 overflow-auto'
+      className={
+        onClose
+          ? 'mx-auto flex h-full max-w-3xl min-w-0 flex-col px-4 pb-5 md:px-6'
+          : 'min-w-0 overflow-auto'
+      }
     >
-      <Header className='space-y-2 p-4'>
-        <Title className='font-semibold wrap-anywhere'>
+      <Header
+        className={
+          onClose ? 'relative space-y-1 border-b py-4 pe-16' : 'space-y-2 p-4'
+        }
+      >
+        <Title
+          className={cn(
+            'font-semibold wrap-anywhere',
+            onClose && 'text-xl text-strong'
+          )}
+        >
           {ticket?.title ?? 'Support request'}
         </Title>
         {ticket && (
@@ -146,12 +166,23 @@ export function TicketBody({
           </Description>
         )}
         {onClose && (
-          <Button variant='ghost' size='sm' onClick={onClose}>
+          <Button
+            className='absolute end-0 top-4'
+            variant='ghost'
+            size='sm'
+            onClick={onClose}
+          >
             Close
           </Button>
         )}
       </Header>
-      <div className='space-y-4 px-4 pb-4'>
+      <div
+        className={
+          onClose
+            ? 'flex min-h-0 flex-1 flex-col gap-3 overflow-auto pt-3 [&>[data-slot=badge]]:self-start'
+            : 'space-y-4 px-4 pb-4'
+        }
+      >
         {unavailable ? (
           <p role='alert' className='text-sm text-muted-foreground'>
             This support request is unavailable.
@@ -192,13 +223,26 @@ export function TicketBody({
                       )}
                     </div>
                   )}
-                  <ol className='space-y-3'>
+                  <ol
+                    ref={log}
+                    aria-label='Conversation'
+                    className={
+                      onClose
+                        ? 'min-h-28 flex-1 space-y-6 overflow-y-auto px-1 py-3'
+                        : 'space-y-3'
+                    }
+                  >
                     {messages.map((m) => (
                       <li
                         key={m.id}
                         className={cn(
-                          'rounded-lg border p-3 text-sm',
-                          m.kind === 'staff' && 'bg-muted'
+                          onClose
+                            ? 'max-w-[82%] text-sm leading-relaxed wrap-anywhere'
+                            : 'rounded-lg border p-3 text-sm',
+                          onClose &&
+                            m.kind === 'customer' &&
+                            'ms-auto [&>div]:justify-end [&>p]:rounded-2xl [&>p]:rounded-ee-md [&>p]:bg-card [&>p]:px-4 [&>p]:py-3',
+                          !onClose && m.kind === 'staff' && 'bg-muted'
                         )}
                       >
                         <div className='mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground'>
@@ -305,24 +349,45 @@ function ReplyForm({
   const closed = ticket.state === 'closed'
   return (
     <form
-      className='space-y-3'
+      className={
+        staff
+          ? 'space-y-3'
+          : 'space-y-2 rounded-2xl border bg-card p-3 focus-within:border-ring'
+      }
       onSubmit={(e) => {
         e.preventDefault()
         if (body.trim()) run({ body: body.trim() }, true)
       }}
     >
-      <Label htmlFor='ticket-reply'>Reply</Label>
+      <Label className={staff ? '' : 'sr-only'} htmlFor='ticket-reply'>
+        Reply
+      </Label>
       <Textarea
         id='ticket-reply'
-        rows={4}
+        rows={staff ? 4 : 2}
+        placeholder={staff ? undefined : 'Reply to Arc Forge…'}
+        className={
+          staff
+            ? undefined
+            : 'min-h-14 resize-none border-none bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent'
+        }
         maxLength={4000}
         value={body}
         onChange={(e) => setBody(e.target.value)}
       />
-      <FutureAction>Attach a file</FutureAction>
+      {staff && <FutureAction>Attach a file</FutureAction>}
       {error && <p className='text-sm text-destructive'>{error}</p>}
-      <div className='flex flex-wrap gap-2'>
-        <Button type='submit' disabled={!body.trim() || act.isPending}>
+      <div className='flex flex-wrap items-center gap-2'>
+        {!staff && (
+          <div className='me-auto'>
+            <FutureAction>Attach a file</FutureAction>
+          </div>
+        )}
+        <Button
+          className={staff ? undefined : 'order-last rounded-full'}
+          type='submit'
+          disabled={!body.trim() || act.isPending}
+        >
           {staff ? 'Send to customer' : closed ? 'Send and open again' : 'Send'}
         </Button>
         {staff && (

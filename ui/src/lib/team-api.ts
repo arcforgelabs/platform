@@ -13,12 +13,12 @@ export type InviteInput = {
 // Live: the Worker checks the caller's role and sends the Keycloak invite
 // (email only; the person joins as a User, and box access is set after they
 // join). Demo: the cache holds a preview and nothing is sent.
-export function useInvite() {
+export function useInvite(displayed: Team) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (input: InviteInput) => {
       if (!demo) {
-        const team = client.getQueryData<Team>(teamKey(pickedAccount()))
+        const team = displayed
         if (!team?.account)
           throw new Error('The team list is unavailable. Reload and try again.')
         await sendJson('POST', `/api/accounts/${team.account.id}/invites`, {

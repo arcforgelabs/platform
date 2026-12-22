@@ -1,5 +1,5 @@
 import { Blocks, Calendar, Mail, MessageSquare } from 'lucide-react'
-import { FutureAction } from '@/components/future-action'
+import { SoonLabel } from '@/components/future-action'
 import { ContentSection, SettingsCard } from '../components/content-section'
 
 // Integrations sit in Settings, as the Blacksmith console (Samuel, 25 Nov
@@ -30,7 +30,7 @@ const ROWS = [
 
 export function SettingsIntegrations() {
   return (
-    <ContentSection title='Integrations'>
+    <ContentSection title='Integrations' tag={<SoonLabel />}>
       <SettingsCard>
         {ROWS.map((r) => (
           <div
@@ -44,7 +44,6 @@ export function SettingsIntegrations() {
               <p className='text-sm font-medium text-strong'>{r.name}</p>
               <p className='text-sm text-muted-foreground'>{r.text}</p>
             </div>
-            <FutureAction>{`Connect ${r.name}`}</FutureAction>
           </div>
         ))}
       </SettingsCard>

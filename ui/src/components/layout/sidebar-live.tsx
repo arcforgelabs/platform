@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
 import { Bot } from 'lucide-react'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { type Claw, useClaws } from '@/lib/api'
@@ -19,78 +18,83 @@ export function SidebarLive() {
   const down = known - online
   const shown = known ? String(online) : '–'
   const docked = state === 'collapsed' && !isMobile
-  const ok = !isError && known > 0 && down === 0
+  const ok = !isError && total > 0 && online === total
   const line =
     isError || (total > 0 && known === 0)
       ? 'Status unknown'
       : total === 0
         ? 'No agents yet'
         : down === 0
-          ? 'All agents online'
+          ? known === total
+            ? 'All agents online'
+            : total - known + ' unreported'
           : `${down} ${down === 1 ? 'agent' : 'agents'} offline`
 
   const panel = <LivePanel {...{ claws, shown, ok, line, docked }} />
 
-  if (docked) return <RailLive {...{ shown, line, ok, panel }} />
+  if (isMobile) return panel
 
-  return panel
+  // Both desktop states reserve the same space. Keep the text at its final
+  // width while the sidebar animates so it cannot wrap and push links up.
+  return (
+    <div className='flex h-22 shrink-0 flex-col justify-center'>
+      {docked ? (
+        <RailLive {...{ shown, line, ok, claws }} />
+      ) : (
+        <div className='overflow-hidden'>
+          <div className='min-w-44 whitespace-nowrap'>{panel}</div>
+        </div>
+      )}
+    </div>
+  )
 }
 
-// Anchor the drawer to the viewport corner, where the rail meets the edge.
-// Render it inside the sidebar so it uses the full sidebar width.
+// Keep the existing icon stack in place and reveal its labels beside it.
 function RailLive({
   shown,
   line,
   ok,
-  panel,
+  claws,
 }: {
   shown: string
   line: string
   ok: boolean
-  panel: React.ReactNode
+  claws: Claw[] | undefined
 }) {
   const [open, setOpen] = useState(false)
-  const hoverOpened = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
+  const hide = () => {
+    clearTimeout(timer.current)
+    setOpen(false)
+  }
   const enter = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return
     clearTimeout(timer.current)
-    if (!open) {
-      timer.current = setTimeout(() => {
-        hoverOpened.current = true
-        setOpen(true)
-      }, 150)
-    }
-  }
-  const leave = (event: PointerEvent) => {
-    if (event.pointerType !== 'mouse') return
-    clearTimeout(timer.current)
-    if (open && hoverOpened.current) {
-      timer.current = setTimeout(() => setOpen(false), 150)
-    }
+    timer.current = setTimeout(() => setOpen(true), 150)
   }
   return (
-    <Dialog.Root
-      modal={false}
-      open={open}
-      onOpenChange={(next) => {
-        clearTimeout(timer.current)
-        if (next) hoverOpened.current = false
-        setOpen(next)
+    <div
+      className='relative isolate w-8'
+      onPointerEnter={enter}
+      onPointerLeave={hide}
+      onPointerCancel={hide}
+      onBlur={(event) => {
+        if (!event.currentTarget.matches(':hover')) hide()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') hide()
       }}
     >
-      <Dialog.Trigger
-        onPointerEnter={enter}
-        onPointerLeave={leave}
-        onClick={(event) => {
-          if (!open || !hoverOpened.current) return
-          event.preventDefault()
-          clearTimeout(timer.current)
-          hoverOpened.current = false
+      <div
+        role='status'
+        tabIndex={0}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(':focus-visible')) setOpen(true)
         }}
-        aria-label={`${shown} agents online. ${line}. Show status.`}
-        className='flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
+        data-state={open ? 'open' : 'closed'}
+        aria-label={`${shown} ${shown === '1' ? 'agent' : 'agents'} online. ${line}.`}
+        className='relative z-10 flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring data-[state=open]:hover:bg-transparent'
       >
         <Bot className='size-4' />
         <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
@@ -99,21 +103,31 @@ function RailLive({
         <span
           className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
         />
-      </Dialog.Trigger>
-      <Dialog.Content
-        aria-describedby={undefined}
-        className='fixed bottom-0 left-0 z-20 w-(--sidebar-width) border-e border-t border-sidebar-border bg-sidebar px-4 py-3 outline-hidden focus-visible:ring-1 focus-visible:ring-sidebar-ring focus-visible:ring-inset motion-safe:animate-[sidebar-status-reveal_180ms_ease-out_both]'
-        onPointerEnter={enter}
-        onPointerLeave={leave}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => {
-          if (hoverOpened.current) e.preventDefault()
-        }}
-      >
-        <Dialog.Title className='sr-only'>Agent status</Dialog.Title>
-        {panel}
-      </Dialog.Content>
-    </Dialog.Root>
+      </div>
+      {open && (
+        <div
+          role='tooltip'
+          aria-label='Agent status'
+          className='absolute inset-y-0 start-0 flex w-56 flex-col justify-center gap-1 rounded-lg bg-sidebar ps-10 pe-3 text-xs whitespace-nowrap text-muted-foreground shadow-lg ring-1 ring-sidebar-border outline-hidden motion-safe:animate-[sidebar-status-reveal_180ms_ease-out_both]'
+        >
+          <span className='flex h-4 items-center font-medium text-strong'>
+            Agents online
+          </span>
+          <span aria-hidden className='flex h-5 items-center gap-0.5'>
+            {claws?.map((c) => (
+              <span
+                key={c.name}
+                className={cn(
+                  'h-1 min-w-0 flex-1 rounded-full',
+                  lineColor[lastState(c)]
+                )}
+              />
+            ))}
+          </span>
+          <span className='mt-1 flex h-1.5 items-center'>{line}</span>
+        </div>
+      )}
+    </div>
   )
 }
 

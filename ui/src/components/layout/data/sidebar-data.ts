@@ -1,5 +1,8 @@
 import {
   Activity,
+  Server,
+  Grid2x2Plus,
+  UserRound,
   BarChart3,
   Bell,
   Bot,
@@ -24,11 +27,20 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'Home', url: '/', icon: House },
         { title: 'Agents', url: '/agents', icon: Bot },
+        { title: 'Customize', url: '/customize', icon: Grid2x2Plus },
+        { title: 'Systems', url: '/systems', icon: Server },
         {
           title: 'People',
           url: '/team',
           icon: Users,
           match: ['/team', '/activity'],
+        },
+        { title: 'Support', url: '/support', icon: LifeBuoy },
+        {
+          title: 'Usage',
+          url: '/usage',
+          icon: BarChart3,
+          match: ['/usage', '/billing'],
         },
       ],
     },
@@ -42,13 +54,6 @@ export const sidebarData: SidebarData = {
           icon: Wrench,
           match: ['/staff'],
           staffOnly: true,
-        },
-        { title: 'Support', url: '/support', icon: LifeBuoy },
-        {
-          title: 'Usage',
-          url: '/usage',
-          icon: BarChart3,
-          match: ['/usage', '/billing'],
         },
         {
           title: 'Settings',
@@ -88,7 +93,7 @@ export const sidebarData: SidebarData = {
       title: 'Usage & Billing',
       paths: ['/usage', '/billing'],
       items: [
-        { title: 'Usage', url: '/usage', icon: BarChart3 },
+        { title: 'Overview', url: '/usage', icon: BarChart3 },
         { title: 'Billing', url: '/billing', icon: CreditCard },
       ],
     },
@@ -97,11 +102,13 @@ export const sidebarData: SidebarData = {
       paths: ['/settings'],
       items: [
         { title: 'General', url: '/settings/general', icon: SlidersHorizontal },
+        { title: 'Account', url: '/settings/account', icon: UserRound },
         {
           title: 'Security and login',
           url: '/settings/security',
           icon: ShieldCheck,
         },
+        { title: 'Notifications', url: '/settings/notifications', icon: Bell },
         { title: 'Appearance', url: '/settings/appearance', icon: Palette },
         // Each product's settings, under the product's own rail icon and
         // name (Samuel, 25 Nov 2026).

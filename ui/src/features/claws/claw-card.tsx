@@ -13,12 +13,8 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react'
-import { agentPalette } from '@/lib/agent-palette'
-import {
-  type AgentPicture,
-  useAgentPicture,
-  useBlobMotion,
-} from '@/lib/agent-picture'
+import { useIllustration, rememberAgent } from '@/lib/agent-palette'
+import { type AgentPicture, useBlobMotion } from '@/lib/agent-picture'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { CHECKS_MAX, type Claw, demo, useMe } from '@/lib/api'
 import {
@@ -29,7 +25,7 @@ import {
 } from '@/lib/console-api'
 import { since } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
   DropdownMenu,
@@ -38,7 +34,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { AgentAvatar } from '@/components/agent-avatar'
 import { AsciiArt } from '@/components/ascii-art'
 import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
@@ -53,6 +48,7 @@ import {
 import { AgentNameInput } from './agent-name'
 import { ArchiveBox } from './archive-box'
 import { DeleteBox } from './delete-box'
+import { LobsterPortrait } from './lobster-portrait'
 import { MascotPicker } from './mascot-picker'
 import { ResizeBox } from './resize-box'
 import { useRename } from './use-agent-rename'
@@ -131,11 +127,7 @@ function BackupStatus({
   )
 }
 
-// The card picture, as Settings, Appearance sets it. ASCII art and the pixel
-// mascot come from the agent's name; Lobsterdex is the agent's assigned
-// lobster on its shell colour. The OpenClaw profile picture is not readable
-// yet, so it shows the ASCII art. In every layout the pixel mascot gets
-// the hover rain (PixelRain).
+// Keep each agent’s assigned artwork when the global picture chooser is absent.
 function CardPicture({
   claw,
   picture,
@@ -153,32 +145,31 @@ function CardPicture({
   pointer: React.RefObject<Pointer>
   children: React.ReactNode
 }) {
+  const illustration = useIllustration(claw)
   const lobster = picture === 'lobsterdex'
   const drift = useBlobMotion() === 'drift'
   return (
     <div
       style={
         lobster
-          ? {
-              backgroundColor:
-                'color-mix(in srgb, ' +
-                agentPalette(claw).shell +
-                ' 10%, transparent)',
-            }
+          ? ({
+              '--artwork-shell':
+                illustration.id === 'mood' ? '#7f77dd' : illustration.shell,
+            } as React.CSSProperties)
           : undefined
       }
       className={cn(
-        'relative flex items-center justify-center overflow-hidden',
+        'agent-artwork relative flex items-center justify-center overflow-hidden',
         lobster
-          ? ''
+          ? 'artwork-illustrated'
           : picture === 'pixel'
-            ? 'bg-primary/10 text-primary'
-            : 'bg-primary/5 text-primary/70',
+            ? 'text-primary'
+            : 'artwork-ascii text-primary/70',
         row ? 'h-32 shrink-0 sm:w-40' : tall ? 'h-56' : 'h-36'
       )}
     >
       {lobster ? (
-        <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
+        <LobsterPortrait palette={illustration.id} small={row} />
       ) : picture === 'pixel' ? (
         <PixelRain
           mascot={mascotOf(claw)}
@@ -198,6 +189,14 @@ function CardPicture({
     </div>
   )
 }
+
+// Keep the rain behind a solid surface, even while the icon changes colour.
+const artworkControl =
+  'artwork-control rounded-full bg-card dark:bg-card transition-colors hover:bg-card dark:hover:bg-card hover:border-primary/60 hover:text-primary focus-visible:border-primary/60 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:text-primary motion-reduce:transition-none'
+
+// Only hide controls when the pointer can reveal them. Keep keyboard and menu access.
+const revealOnCard =
+  'opacity-0 group-hover/card:opacity-100 group-has-[:focus-visible]/card:opacity-100 group-has-[[data-state=open]]/card:opacity-100 [@media(hover:none)]:opacity-100 [@media(any-pointer:coarse)]:opacity-100'
 
 // The agent card: generated ASCII art from the agent's name on a faint accent
 // band (Samuel, 24 Nov 2026: one consistent style, the Lobsterdex art moves to
@@ -227,7 +226,10 @@ export function ClawCard({
   const rename = useRename(claw)
   const [editingName, setEditingName] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
-  const picture = useAgentPicture()
+  const picture: AgentPicture =
+    claw.appearance?.style === 'pixel' ? 'pixel' : 'lobsterdex'
+  const openLink = useRef<HTMLAnchorElement>(null)
+  const [nearOpen, setNearOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
   const actions = (
@@ -247,13 +249,30 @@ export function ClawCard({
         pointer.current.inside = true
         setHover(true)
       }}
+      onPointerCancel={() => setNearOpen(false)}
       onPointerLeave={() => {
+        setNearOpen(false)
         pointer.current.inside = false
         setHover(false)
       }}
       // On the Card, so the mascot follows the pointer anywhere on the card
       // (Samuel, 24 Nov 2026).
       onPointerMove={(e) => {
+        const link = openLink.current
+        if (link && e.pointerType === 'mouse') {
+          // Anchor to the icon, not the expanding edge, to avoid flicker.
+          // Portalled menus can bubble pointer events from outside this card.
+          const mark = link.querySelector('svg')?.getBoundingClientRect()
+          if (mark) {
+            const dx = e.clientX - (mark.left + mark.width / 2)
+            const dy = e.clientY - (mark.top + mark.height / 2)
+            setNearOpen(
+              e.currentTarget.contains(e.target as Node) &&
+                (link.contains(e.target as Node) ||
+                  dx * dx + dy * dy <= 64 * 64)
+            )
+          }
+        }
         const pic = e.currentTarget.querySelector('canvas[data-mascot]')
         if (!pic) return
         const r = pic.getBoundingClientRect()
@@ -276,8 +295,38 @@ export function ClawCard({
         hover={hover}
         pointer={pointer}
       >
+        {/* Only the explicit link opens the agent. */}
+        {(!claw.archive || claw.archive === 'available') && (
+          <a
+            ref={openLink}
+            data-near={nearOpen}
+            href={claw.url}
+            onClick={() => rememberAgent(claw)}
+            target='_blank'
+            rel='noopener noreferrer'
+            aria-label={`Open ${claw.label}`}
+            className={cn(
+              buttonVariants({ variant: 'outline', size: 'icon' }),
+              artworkControl,
+              revealOnCard,
+              'group/open absolute start-4 bottom-4 z-[2] w-auto gap-0 px-[9px] duration-200'
+            )}
+          >
+            <OpenClawMark outline className='size-4 shrink-0' />
+            <span
+              aria-hidden
+              className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 group-data-[near=true]/open:ms-1.5 group-data-[near=true]/open:me-1 group-data-[near=true]/open:max-w-16 group-data-[near=true]/open:opacity-100 motion-reduce:transition-none [@media(any-pointer:coarse)]:ms-1.5 [@media(any-pointer:coarse)]:me-1 [@media(any-pointer:coarse)]:max-w-16 [@media(any-pointer:coarse)]:opacity-100'
+            >
+              Open
+            </span>
+          </a>
+        )}
         {/* The more menu at the top right. */}
-        {!row && <div className='absolute inset-0'>{actions}</div>}
+        {!row && (
+          <div className='pointer-events-none absolute inset-0 [&>span]:pointer-events-auto'>
+            {actions}
+          </div>
+        )}
       </CardPicture>
       <StatusStrip claw={claw} row={row} />
       <div
@@ -289,26 +338,6 @@ export function ClawCard({
       >
         <div className={cn('min-w-0', row && 'flex-1')}>
           <div className='flex min-w-0 items-center gap-3'>
-            {/* Only this button opens the agent; the card does not
-                (Samuel, 25 Nov 2026). At rest the grey OpenClaw mark; on
-                card hover, keyboard focus, or touch it says Open. */}
-            {(!claw.archive || claw.archive === 'available') && (
-              <a
-                href={claw.url}
-                target='_blank'
-                rel='noopener noreferrer'
-                aria-label={`Open ${claw.label}`}
-                className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none group-hover/card:border-primary/60 group-hover/card:bg-primary/15 group-hover/card:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
-              >
-                <OpenClawMark outline className='size-4 shrink-0' />
-                <span
-                  aria-hidden
-                  className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/card:ms-1.5 group-hover/card:me-1 group-hover/card:max-w-16 group-hover/card:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 [@media(hover:none)]:ms-1.5 [@media(hover:none)]:me-1 [@media(hover:none)]:max-w-16 [@media(hover:none)]:opacity-100'
-                >
-                  Open
-                </span>
-              </a>
-            )}
             {editingName && !readOnly ? (
               <AgentNameInput
                 claw={claw}
@@ -478,12 +507,7 @@ function Corner({
   children: React.ReactNode
 }) {
   return split ? (
-    <span
-      className={cn(
-        'absolute top-4 z-[2] opacity-80 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100',
-        at
-      )}
-    >
+    <span className={cn('absolute top-4 z-[2]', revealOnCard, at)}>
       {children}
     </span>
   ) : (
@@ -554,7 +578,7 @@ function ClawActions({
               ref={menuButton}
               variant='outline'
               size='icon'
-              className='rounded-full'
+              className={artworkControl}
               aria-label={`More for ${claw.label}`}
             >
               <Ellipsis />

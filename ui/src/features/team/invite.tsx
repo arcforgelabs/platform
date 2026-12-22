@@ -42,7 +42,7 @@ export function Invite({ team }: { team: Team }) {
 }
 
 function InviteForm({ team, done }: { team: Team; done: () => void }) {
-  const invite = useInvite()
+  const invite = useInvite(team)
   const [email, setEmail] = useState('')
   const [claws, setClaws] = useState(team.claws.map((c) => c.name))
   const [role, setRole] = useState<'member' | 'admin'>('member')

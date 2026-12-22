@@ -3,6 +3,7 @@ import { Link, useSearch } from '@tanstack/react-router'
 import {
   Cable,
   ChevronDown,
+  Funnel,
   Laptop,
   LayoutGrid,
   List,
@@ -15,13 +16,14 @@ import {
   type SelfHostedGateway,
   useSelfHostedGateways,
 } from '@/lib/local-gateways-api'
-import { matches } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -30,9 +32,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
+import { CollectionToolbar } from '@/components/collection-toolbar'
 import { EmptyState } from '@/components/empty-state'
-import { FutureAction } from '@/components/future-action'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
@@ -71,11 +72,13 @@ export function Claws() {
   const selfHosted = useSelfHostedGateways(
     backup || tool === 'import' ? [] : (accounts ?? [])
   )
-  const [search, setSearch] = useState('')
+
   const [view, setView] = useState<View>(savedView)
   const [filter, setFilter] = useState<Filter>('all')
   const [pairOpen, setPairOpen] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
+
+  const list = useAgentList(query.data ?? [], selfHosted.gateways, filter)
 
   function pick(v: string) {
     if (v !== 'cards' && v !== 'list') return
@@ -89,72 +92,82 @@ export function Claws() {
 
   if (backup || tool === 'import')
     return (
-      <Page title='Agents'>
+      <Page title={backup ? 'Backups' : 'Agents'}>
         {backup ? <AgentBackups agent={backup} /> : <AgentImport />}
       </Page>
     )
 
   return (
-    <Page title='Agents'>
+    <Page
+      title='Agents'
+      toolbar={
+        <CollectionToolbar
+          status={
+            <StatusFilter
+              counts={list.counts}
+              filter={filter}
+              onFilter={setFilter}
+            />
+          }
+          action={
+            <div className='flex'>
+              <Button asChild className='rounded-e-none'>
+                <Link to='/create-agent'>
+                  <Plus /> Create agent
+                </Link>
+              </Button>
+              <DropdownMenu modal={false}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        size='icon'
+                        aria-label='More ways to add an agent'
+                        className='rounded-s-none border-s border-primary-foreground/20'
+                      >
+                        <ChevronDown />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side='bottom'>
+                    More ways to add
+                  </TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align='end' className='w-52'>
+                  <DropdownMenuItem asChild>
+                    <Link to='/agents' search={{ tool: 'import' }}>
+                      <Upload /> Import agent
+                    </Link>
+                  </DropdownMenuItem>
+                  {!!accounts?.length && (
+                    <DropdownMenuItem onSelect={() => setConnectOpen(true)}>
+                      <Laptop /> Connect a computer
+                    </DropdownMenuItem>
+                  )}
+                  {!!accounts?.length && (
+                    <DropdownMenuItem onSelect={() => setPairOpen(true)}>
+                      <Cable /> Pair a Local Gateway
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          }
+        >
+          <Tabs value={view} onValueChange={pick}>
+            <TabsList aria-label='View'>
+              <ViewTab value='cards' label='Cards'>
+                <LayoutGrid />
+              </ViewTab>
+              <ViewTab value='list' label='List'>
+                <List />
+              </ViewTab>
+            </TabsList>
+          </Tabs>
+        </CollectionToolbar>
+      }
+    >
       <TwoStepNudge />
-      <CollectionToolbar
-        search={search}
-        onSearch={setSearch}
-        label='Search agents by name or address'
-        action={
-          <div className='flex'>
-            <Button asChild className='rounded-e-none'>
-              <Link to='/create-agent'>
-                <Plus /> Create agent
-              </Link>
-            </Button>
-            <DropdownMenu modal={false}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      size='icon'
-                      aria-label='More ways to add an agent'
-                      className='rounded-s-none border-s border-primary-foreground/20'
-                    >
-                      <ChevronDown />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side='bottom'>More ways to add</TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align='end' className='w-52'>
-                <DropdownMenuItem asChild>
-                  <Link to='/agents' search={{ tool: 'import' }}>
-                    <Upload /> Import agent
-                  </Link>
-                </DropdownMenuItem>
-                {!!accounts?.length && (
-                  <DropdownMenuItem onSelect={() => setConnectOpen(true)}>
-                    <Laptop /> Connect a computer
-                  </DropdownMenuItem>
-                )}
-                {!!accounts?.length && (
-                  <DropdownMenuItem onSelect={() => setPairOpen(true)}>
-                    <Cable /> Pair a Local Gateway
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        }
-      >
-        <Tabs value={view} onValueChange={pick}>
-          <TabsList aria-label='View'>
-            <ViewTab value='cards' label='Cards'>
-              <LayoutGrid />
-            </ViewTab>
-            <ViewTab value='list' label='List'>
-              <List />
-            </ViewTab>
-          </TabsList>
-        </Tabs>
-      </CollectionToolbar>
       {!!accounts?.length && (
         <ConnectComputerDialog
           accounts={accounts}
@@ -175,26 +188,13 @@ export function Claws() {
         </p>
       )}
       <QueryView query={query} what='The agent list'>
-        {(claws) => (
-          <>
-            <Agents
-              claws={claws}
-              selfHosted={selfHosted.gateways}
-              pending={selfHosted.pending}
-              search={search}
-              view={view}
-              filter={filter}
-              onFilter={setFilter}
-            />
-            {claws.some(
-              (c) => c.account && accounts?.some((a) => a.id === c.account)
-            ) && (
-              <div className='mt-6 flex flex-wrap gap-3'>
-                <FutureAction>Systems</FutureAction>
-                <FutureAction>Customize an agent</FutureAction>
-              </div>
-            )}
-          </>
+        {() => (
+          <Agents
+            list={list}
+            pending={selfHosted.pending}
+            view={view}
+            filter={filter}
+          />
         )}
       </QueryView>
     </Page>
@@ -229,23 +229,11 @@ function ViewTab({
   )
 }
 
-function Agents({
-  claws,
-  selfHosted,
-  pending,
-  search,
-  view,
-  filter,
-  onFilter,
-}: {
-  claws: Claw[]
-  selfHosted: SelfHostedGateway[]
-  pending: boolean
-  search: string
-  view: View
+function useAgentList(
+  claws: Claw[],
+  selfHosted: SelfHostedGateway[],
   filter: Filter
-  onFilter: (f: Filter) => void
-}) {
+) {
   const [now, setNow] = useState(Date.now)
   const nextExpiry = selfHosted.reduce(
     (earliest, { remote }) =>
@@ -290,22 +278,6 @@ function Agents({
       }
     }),
   ]
-  if (!agents.length)
-    return pending ? (
-      <p role='status'>Loading Local agents…</p>
-    ) : (
-      <EmptyAgents />
-    )
-  const found = agents.filter((agent) =>
-    agent.kind === 'native'
-      ? matches(
-          search,
-          agent.claw.label,
-          agent.claw.name,
-          new URL(agent.claw.url).host
-        )
-      : matches(search, agent.gateway.name, agent.gateway.accountName)
-  )
   // An agent with no status has not reported one: not offline, but
   // Unknown (Samuel, 25 Nov 2026: All 2 with Online 0 and Offline 0).
   const stateOf = (agent: Agent): Filter => {
@@ -317,7 +289,35 @@ function Agents({
     const status = agent.claw.status
     return !status ? 'unknown' : status === 'online' ? 'online' : 'offline'
   }
-  const shown = found.filter((c) => filter === 'all' || stateOf(c) === filter)
+  const shown = agents.filter((c) => filter === 'all' || stateOf(c) === filter)
+  const counts: Record<Filter, number> = {
+    all: agents.length,
+    online: 0,
+    offline: 0,
+    unknown: 0,
+  }
+  for (const agent of agents) counts[stateOf(agent)]++
+  return { empty: agents.length === 0, counts, shown }
+}
+
+function Agents({
+  list,
+  pending,
+  view,
+  filter,
+}: {
+  list: ReturnType<typeof useAgentList>
+  pending: boolean
+  view: View
+  filter: Filter
+}) {
+  const { empty, shown } = list
+  if (empty)
+    return pending ? (
+      <p role='status'>Loading Local agents…</p>
+    ) : (
+      <EmptyAgents />
+    )
   const row = view === 'list'
   const renderAgent = (agent: Agent) =>
     agent.kind === 'native' ? (
@@ -327,19 +327,7 @@ function Agents({
     )
   return (
     <>
-      <StatusChips
-        filter={filter}
-        onFilter={onFilter}
-        counts={{
-          all: found.length,
-          online: found.filter((c) => stateOf(c) === 'online').length,
-          offline: found.filter((c) => stateOf(c) === 'offline').length,
-          unknown: found.filter((c) => stateOf(c) === 'unknown').length,
-        }}
-      />
-      {found.length === 0 ? (
-        <NoMatch search={search} />
-      ) : shown.length === 0 ? (
+      {shown.length === 0 ? (
         <EmptyState
           item='ghost'
           shape='cards'
@@ -356,7 +344,8 @@ function Agents({
           ))}
         </ul>
       ) : (
-        <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
+        // Keep the four-column card width (64rem less three 1rem gaps).
+        <div className='grid auto-rows-fr grid-cols-[repeat(auto-fit,min(100%,15.25rem))] justify-center gap-4'>
           {shown.map((agent) => (
             <div key={agent.id} className='[&>*]:h-full'>
               {renderAgent(agent)}
@@ -368,9 +357,13 @@ function Agents({
   )
 }
 
-// As Blacksmith's Run History chips: a count per state, one picked at a
-// time. Pick the picked chip again to show all.
-function StatusChips({
+const statuses: { key: Filter; label: string; dot?: string }[] = [
+  { key: 'all', label: 'All agents' },
+  { key: 'online', label: 'Online', dot: 'bg-ok' },
+  { key: 'offline', label: 'Offline', dot: 'bg-warn' },
+  { key: 'unknown', label: 'Unknown', dot: 'bg-muted-foreground' },
+]
+function StatusFilter({
   filter,
   onFilter,
   counts,
@@ -379,49 +372,58 @@ function StatusChips({
   onFilter: (f: Filter) => void
   counts: Record<Filter, number>
 }) {
-  const chips: { key: Filter; label: string; dot?: string }[] = [
-    { key: 'all', label: 'All' },
-    { key: 'online', label: 'Online', dot: 'bg-ok' },
-    { key: 'offline', label: 'Offline', dot: 'bg-warn' },
-    // Shown only while some agent has no status yet.
-    ...(counts.unknown > 0 || filter === 'unknown'
-      ? [
-          {
-            key: 'unknown' as const,
-            label: 'Unknown',
-            dot: 'bg-muted-foreground/60',
-          },
-        ]
-      : []),
-  ]
+  const active = statuses.find((s) => s.key === filter)!
   return (
-    <div className='mb-4 flex flex-wrap gap-2' role='group' aria-label='Status'>
-      {chips.map((c) => {
-        const on = filter === c.key
-        return (
-          <button
-            key={c.key}
-            type='button'
-            aria-pressed={on}
-            onClick={() => onFilter(on ? 'all' : c.key)}
-            className={cn(
-              'flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors',
-              on
-                ? 'border-foreground/40 bg-muted text-strong'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {c.dot && (
-              <span
-                aria-hidden
-                className={cn('size-1.5 rounded-full', c.dot)}
-              />
-            )}
-            {c.label}
-            <span className='font-mono tabular-nums'>{counts[c.key]}</span>
-          </button>
-        )
-      })}
-    </div>
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant='ghost'
+          size='icon'
+          title={
+            filter === 'all'
+              ? 'Filter by status'
+              : active.label + ' · ' + counts[filter]
+          }
+          className={cn(
+            'relative shrink-0 text-muted-foreground data-[state=open]:bg-accent',
+            filter !== 'all' && 'bg-accent text-strong'
+          )}
+          aria-label={`Filter by status, ${active.label} ${counts[filter]}`}
+        >
+          <Funnel />
+          {active.dot && (
+            <span
+              aria-hidden
+              className={cn(
+                'absolute end-1 top-1 size-1.5 rounded-full',
+                active.dot
+              )}
+            />
+          )}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align='end' className='w-48'>
+        <DropdownMenuRadioGroup
+          value={filter}
+          onValueChange={(value) => onFilter(value as Filter)}
+          aria-label='Agent status'
+        >
+          {statuses.map(({ key, label, dot }) => (
+            <DropdownMenuRadioItem key={key} value={key} className='gap-2 py-2'>
+              {label}
+              <span className='ms-auto flex items-center gap-2 text-muted-foreground tabular-nums'>
+                {dot && (
+                  <span
+                    aria-hidden
+                    className={cn('size-1.5 rounded-full', dot)}
+                  />
+                )}
+                {counts[key]}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

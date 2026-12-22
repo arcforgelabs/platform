@@ -137,7 +137,30 @@
   }
 }
 
-/* The phone header pill holds icon buttons only, 39 by 39 pixels, as in the
+/* Match the phone header grid on touch screens as well as narrow windows. */
+header [data-slot='sidebar-trigger'] {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+/* OpenClaw phone rail measurements. Keep the organisation and footer
+   controls outside this rule and preserve the labels in the drawer. */
+[data-mobile='true'] [data-sidebar='content'] [data-sidebar='menu-button'] {
+  height: 36px;
+  min-height: 36px;
+  gap: 10px;
+}
+
+[data-mobile='true']
+  [data-sidebar='content']
+  [data-sidebar='menu-button']
+  > svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2;
+}
+
+/* The phone header pill holds icon buttons only, 40 by 40 pixels, as in the
    OpenClaw Control UI floating header. Unlayered, so it wins over the button
    utilities. The label stays as the accessible name. */
 [data-header-actions] :is(a, button) {
@@ -145,10 +168,10 @@
   align-items: center;
   justify-content: center;
   gap: 0;
-  width: 39px;
-  min-width: 39px;
-  height: 39px;
-  min-height: 39px;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);
@@ -164,7 +187,7 @@
 [data-header-actions] :is(a, button) svg {
   width: 20px;
   height: 20px;
-  stroke-width: 1.75;
+  stroke-width: 2;
 }
 
 /* A new check in the agent status timeline fades in on the right-hand mark
@@ -219,10 +242,10 @@
 
 @keyframes sidebar-status-reveal {
   from {
-    clip-path: inset(0 72% 0 0);
+    clip-path: inset(-1px calc(100% - 2rem) -1px -1px round 0.5rem);
   }
   to {
-    clip-path: inset(0);
+    clip-path: inset(-1px round 0.5rem);
   }
 }
 @media (prefers-reduced-motion: reduce) {

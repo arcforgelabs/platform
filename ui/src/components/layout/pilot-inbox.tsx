@@ -18,7 +18,9 @@ export function PilotInbox() {
   return session ? (
     <Inbox key={JSON.stringify(session)} session={session} />
   ) : picker?.inboxPlanned ? (
-    <FutureAction>Incident history</FutureAction>
+    <div className='group-data-[collapsible=icon]:hidden'>
+      <FutureAction>Incident history</FutureAction>
+    </div>
   ) : null
 }
 

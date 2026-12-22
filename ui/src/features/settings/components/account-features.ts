@@ -10,8 +10,13 @@ type Features = {
 }
 export function useAccountFeatures(account?: string) {
   const query = useMe()
-  if (!account || query.error || !query.data?.uid) return
-  const me = query.data as Me & { accountFeatures?: Record<string, Features> }
+  return accountFeatures(query.error ? undefined : query.data, account)
+}
+export function accountFeatures(
+  me: (Me & { accountFeatures?: Record<string, Features> }) | undefined,
+  account?: string
+) {
+  if (!account || !me?.uid) return
   if (!me.accounts?.some((a) => a.id === account)) return
   return me.accountFeatures?.[account]
 }

@@ -3,7 +3,7 @@ import { render, type RenderResult } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
 import { SearchProvider } from '@/context/search-provider'
 
-const COMMAND_MENU_PLACEHOLDER = 'Type a command or search...'
+const COMMAND_MENU_PLACEHOLDER = 'Search…'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -17,6 +17,8 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
     useNavigate: () => mocks.navigate,
   }
 })
+
+vi.mock('@/lib/api', () => ({ useMe: () => ({ data: { staff: false } }) }))
 
 vi.mock('@/context/theme-provider', () => ({
   useTheme: () => ({ setMode: mocks.setMode }),
@@ -69,10 +71,14 @@ describe('SearchProvider and CommandMenu', () => {
     await expect
       .element(getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .toBeInTheDocument()
+    await expect.element(getByText('Navigation')).toBeVisible()
+    await expect.element(getByText('Staff')).not.toBeInTheDocument()
     await expect.element(getByText('Theme')).toBeInTheDocument()
     await expect.element(getByText('Light')).toBeInTheDocument()
     await expect.element(getByText('Dark')).toBeInTheDocument()
-    await expect.element(getByText('System')).toBeInTheDocument()
+    await expect
+      .element(getByText('System', { exact: true }))
+      .toBeInTheDocument()
     await expect
       .element(getByRole('option', { name: 'Agents', exact: true }))
       .toBeInTheDocument()
@@ -127,9 +133,7 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    await userEvent.click(
-      getByRole('option', { name: 'Usage & Billing Billing', exact: true })
-    )
+    await userEvent.click(getByRole('option', { name: 'Billing', exact: true }))
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/billing' })
     await expect

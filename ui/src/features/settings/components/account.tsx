@@ -119,7 +119,7 @@ export function AccountPage({
   title: string
   description: string
   done?: Done
-  clearDone: () => void
+  clearDone?: () => void
   children: (a: MeAccount) => React.ReactNode
 }) {
   const { data, error, isError, isPending } = useMeAccount()
@@ -130,7 +130,7 @@ export function AccountPage({
     if (done === 'success') toast.success(shown.success)
     else if (done === 'cancelled') toast(shown.cancelled)
     else if (done !== 'sign-in') toast.error(shown[done])
-    clearDone()
+    clearDone?.()
   }, [done, clearDone])
 
   return (

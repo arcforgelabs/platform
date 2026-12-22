@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { UserRoundMinus } from 'lucide-react'
 import { toast } from 'sonner'
 import { getJson, sendJson } from '@/lib/api'
 import type { Team, TeamMember } from '@/lib/console-api'
@@ -47,6 +48,12 @@ export function ManageAccess({
 }) {
   const [open, setOpen] = useState(false)
   const [change, setChange] = useState<Change>()
+  const roleChoice = change?.kind === 'role' ? change.role : member.role
+  const defaultAccess = account.staffRoster
+    ? 'No access'
+    : member.role === 'admin'
+      ? 'Admin'
+      : 'Operator'
   const client = useQueryClient()
   const base = '/api/accounts/' + account.id
   const boxes = useQuery({
@@ -131,21 +138,23 @@ export function ManageAccess({
     >
       <DialogTrigger asChild>
         <Button
-          className='sm:w-20'
+          className='justify-self-end'
           variant='outline'
           size='sm'
-          aria-label={'Manage ' + member.name}
+          aria-label={'Manage access for ' + member.name}
         >
-          Manage
+          Manage access
         </Button>
       </DialogTrigger>
-      <DialogContent className='top-[10dvh] max-h-[80dvh] translate-y-0 overflow-y-auto rounded-2xl'>
-        <DialogHeader>
+      <DialogContent className='max-h-[90dvh] gap-5 overflow-y-auto rounded-2xl p-5 sm:max-w-xl sm:p-6'>
+        <DialogHeader className='text-left'>
           <DialogTitle>
             {removing ? 'Remove member?' : 'Manage access'}
           </DialogTitle>
           <DialogDescription className='break-words'>
-            {member.name} · {member.email} · {account.name}
+            <span className='font-medium text-foreground'>{member.name}</span> ·{' '}
+            {account.name}
+            <span className='block text-xs'>{member.email}</span>
           </DialogDescription>
         </DialogHeader>
         {removing ? (
@@ -165,20 +174,18 @@ export function ManageAccess({
               <legend className='mb-2 text-sm font-medium'>
                 Organisation role
               </legend>
-              <div className='inline-flex rounded-lg bg-muted p-1'>
+              <div className='grid grid-cols-2 gap-2'>
                 {(['member', 'admin'] as const).map((role) => {
-                  const active =
-                    (change?.kind === 'role' ? change.role : member.role) ===
-                    role
+                  const active = roleChoice === role
                   return (
                     <button
                       type='button'
                       key={role}
                       className={
-                        'rounded-md px-3 py-1 text-sm ' +
+                        'rounded-xl border p-3 text-start text-sm disabled:cursor-not-allowed ' +
                         (active
-                          ? 'bg-background font-semibold'
-                          : 'text-muted-foreground')
+                          ? 'border-primary/70 bg-primary/5'
+                          : 'border-border hover:bg-muted')
                       }
                       aria-pressed={active}
                       onClick={() =>
@@ -189,16 +196,39 @@ export function ManageAccess({
                         )
                       }
                     >
-                      {role === 'admin' ? 'Admin' : 'Member'}
+                      <span className='flex items-center justify-between font-medium'>
+                        {role === 'admin' ? 'Admin' : 'Member'}
+                        <span
+                          aria-hidden
+                          className={
+                            active
+                              ? 'size-3.5 rounded-full border-4 border-primary bg-background'
+                              : 'size-3.5 rounded-full border border-muted-foreground'
+                          }
+                        />
+                      </span>
+                      <span
+                        aria-hidden
+                        className='mt-1 block text-xs font-normal text-muted-foreground'
+                      >
+                        {role === 'admin'
+                          ? 'Manage members and access'
+                          : 'Use permitted computers'}
+                      </span>
                     </button>
                   )
                 })}
               </div>
-              <p className='mt-2 text-xs text-muted-foreground'>
-                {account.role === 'owner'
-                  ? 'Admins can manage members and computer access.'
-                  : 'Only owners can change organisation roles.'}
-              </p>
+              {account.role !== 'owner' && (
+                <p className='mt-2 text-xs text-muted-foreground'>
+                  Only owners can change organisation roles.
+                </p>
+              )}
+              {account.versionedGrants && account.role === 'owner' && (
+                <p className='mt-2 text-xs text-muted-foreground'>
+                  Save role changes before editing computer access.
+                </p>
+              )}
             </fieldset>
             {account.versionedGrants ? (
               <ComputerGrants
@@ -215,14 +245,25 @@ export function ManageAccess({
             ) : (
               <fieldset disabled={save.isPending || change?.kind === 'role'}>
                 <legend className='text-sm font-medium'>Computer access</legend>
-                {!account.staffRoster && account.role === 'owner' && (
-                  <FutureAction>Set access for future computers</FutureAction>
-                )}
-                <p className='my-2 text-xs text-muted-foreground'>
-                  {account.staffRoster
-                    ? 'Staff need an explicit computer assignment.'
-                    : 'Customer accounts default to Operator for members and Admin for admins.'}{' '}
-                  Blocking hides the computer and removes its assignment.
+                <p className='my-2 grid text-sm' role='status'>
+                  <span
+                    className={
+                      'col-start-1 row-start-1 text-muted-foreground' +
+                      (change?.kind === 'role' ? ' invisible' : '')
+                    }
+                  >
+                    {account.staffRoster
+                      ? 'Staff need an explicit assignment.'
+                      : 'Computers inherit the organisation role unless you override it.'}
+                  </span>
+                  <span
+                    className={
+                      'col-start-1 row-start-1' +
+                      (change?.kind === 'role' ? '' : ' invisible')
+                    }
+                  >
+                    Save the role change before editing computer access.
+                  </span>
                 </p>
                 {boxes.isFetching ? (
                   <p role='status'>Loading computers…</p>
@@ -247,7 +288,7 @@ export function ManageAccess({
                     return (
                       <label
                         key={box.id}
-                        className='flex items-center justify-between gap-3 py-2 text-sm'
+                        className='flex flex-wrap items-center justify-between gap-2 border-t py-3 text-sm'
                       >
                         <span className='min-w-0 truncate'>
                           {box.label}
@@ -257,7 +298,7 @@ export function ManageAccess({
                         </span>
                         <select
                           aria-label={box.label + ' access'}
-                          className='rounded-md border bg-background px-2 py-1.5 disabled:opacity-50'
+                          className='h-9 max-w-full rounded-lg border bg-card px-2 text-sm disabled:opacity-50'
                           disabled={!!change && !editing}
                           value={editing ? change.level : current}
                           onChange={(e) => {
@@ -274,7 +315,9 @@ export function ManageAccess({
                         >
                           {!blocked && (
                             <>
-                              <option value='none'>Use default</option>
+                              <option value='none'>
+                                {defaultAccess} (default)
+                              </option>
                               {(account.staffRoster ||
                                 member.role === 'member') && (
                                 <option value='operate'>Operator</option>
@@ -284,12 +327,29 @@ export function ManageAccess({
                           )}
                           <option value='blocked'>Blocked</option>
                           {blocked && (
-                            <option value='unblock'>Restore default</option>
+                            <option value='unblock'>
+                              Restore default ({defaultAccess})
+                            </option>
                           )}
                         </select>
                       </label>
                     )
                   })
+                )}
+                {ready && !!boxes.data?.boxes.length && (
+                  <p className='border-t pt-3 text-xs text-muted-foreground'>
+                    Blocking hides a computer and removes its assignment.
+                  </p>
+                )}
+                {!account.staffRoster && account.role === 'owner' && (
+                  <div className='mt-3'>
+                    <FutureAction>Set access for future computers</FutureAction>
+                  </div>
+                )}
+                {change?.kind === 'computer' && (
+                  <p role='status' className='mt-2 text-sm'>
+                    Save this change before editing another computer.
+                  </p>
                 )}
               </fieldset>
             )}
@@ -301,15 +361,16 @@ export function ManageAccess({
             access.
           </p>
         )}
-        <DialogFooter className='border-t pt-4'>
-          {!account.staffRoster && !account.versionedGrants && !change && (
+        <DialogFooter className='flex-row flex-wrap items-center justify-end border-t pt-4'>
+          {!account.staffRoster && !account.versionedGrants && !removing && (
             <Button
-              disabled={save.isPending}
-              variant='ghost'
-              className='text-destructive sm:me-auto'
+              disabled={save.isPending || !!change}
+              variant='outline'
+              className='me-auto w-full border-rose-600/35 text-rose-700 hover:bg-rose-50 hover:text-rose-800 focus-visible:ring-rose-500/40 sm:w-auto dark:border-rose-400/35 dark:bg-transparent dark:text-rose-300 dark:hover:bg-rose-400/10 dark:hover:text-rose-200'
               onClick={() => setChange({ kind: 'remove' })}
             >
-              Remove
+              <UserRoundMinus aria-hidden />
+              Remove from organisation
             </Button>
           )}
           <Button

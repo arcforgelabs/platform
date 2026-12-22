@@ -113,11 +113,15 @@ describe('Security page', () => {
     ])
   })
 
-  it('opens Settings on General, with your name and email', async () => {
+  it('opens Settings on General', async () => {
     const s = await renderRoute('/settings', { 'me-account': account })
     await expect
       .element(s.getByRole('heading', { name: 'General' }))
       .toBeVisible()
+  })
+
+  it('shows your name and email under Account', async () => {
+    const s = await renderRoute('/settings/account', { 'me-account': account })
     await expect.element(s.getByText('Jordan Lee')).toBeVisible()
     await expect.element(s.getByText('jordan@acme.example')).toBeVisible()
     await expect

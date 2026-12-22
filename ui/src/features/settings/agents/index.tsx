@@ -1,4 +1,3 @@
-import { AgentPictures } from '../appearance/appearance-form'
 import { ContentSection, SettingsCard } from '../components/content-section'
 import { SupportAccess } from './support-access'
 
@@ -7,9 +6,6 @@ import { SupportAccess } from './support-access'
 export function SettingsAgents() {
   return (
     <ContentSection title='Agents'>
-      <SettingsCard>
-        <AgentPictures />
-      </SettingsCard>
       <SettingsCard>
         <SupportAccess />
       </SettingsCard>

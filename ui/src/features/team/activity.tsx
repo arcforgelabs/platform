@@ -1,62 +1,100 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
 import { Activity as Pulse } from 'lucide-react'
 import { getJson, useMe } from '@/lib/api'
+import { useTeam } from '@/lib/console-api'
 import { Input } from '@/components/ui/input'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
+import { accountFeatures } from '../settings/components/account-features'
+import { SessionActivity } from './session-activity'
 
 type Event = { by: string; target: string; action: string; at: number }
-const route = getRouteApi('/_authenticated/activity')
 export function Activity() {
   const me = useMe()
-  const { account } = route.useSearch()
-  const navigate = route.useNavigate()
-  const allowed =
-    me.data?.accounts?.filter(
-      (a) => a.role === 'owner' || a.role === 'admin'
-    ) ?? []
-  const active =
-    account === undefined ? allowed[0] : allowed.find((a) => a.id === account)
+  const { requested: account } = useOrganisation()
+  const accounts = me.error ? [] : (me.data?.accounts ?? [])
+  const allowed = accounts.filter(
+    (a) => a.role === 'owner' || a.role === 'admin'
+  )
+  const selected =
+    account === undefined ? accounts[0] : accounts.find((a) => a.id === account)
+  const sessions = accountFeatures(me.data, selected?.id)?.activity
+  const audit = allowed.find((a) => a.id === selected?.id)
   return (
-    <Page
-      title='Activity'
-      description='Recent organisation changes'
-      actions={
-        allowed.length > 1 && (
-          <select
-            aria-label='Organisation'
-            className='rounded-md border bg-background p-2 text-sm'
-            value={active?.id ?? ''}
-            onChange={(e) =>
-              void navigate({ search: { account: e.target.value } })
-            }
-          >
-            {!active && <option value=''>Select organisation</option>}
-            {allowed.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        )
-      }
-    >
+    <Page title='Activity' mobileTitle='People'>
       <QueryView query={me} what='Organisations'>
-        {() =>
-          active ? (
-            <History key={active.id} id={active.id} name={active.name} />
-          ) : (
-            <p role='status'>
-              Activity is available to organisation owners and admins.
-            </p>
-          )
-        }
+        {() => (
+          <div className='space-y-8'>
+            {sessions && selected && (
+              <Sessions
+                key={'sessions-' + selected.id}
+                id={selected.id}
+                agents={sessions.agents}
+                viewer={me.data?.uid}
+              />
+            )}
+            {audit && sessions ? (
+              <details key={'audit-' + audit.id} className='border-t pt-4'>
+                <summary className='cursor-pointer text-sm font-medium'>
+                  Organisation changes
+                </summary>
+                <div className='mt-3'>
+                  <History id={audit.id} embedded />
+                </div>
+              </details>
+            ) : audit ? (
+              <History key={'audit-' + audit.id} id={audit.id} />
+            ) : (
+              !sessions && (
+                <p role='status'>
+                  Activity is available to organisation owners and admins.
+                </p>
+              )
+            )}
+          </div>
+        )}
       </QueryView>
     </Page>
   )
 }
-function History({ id, name }: { id: string; name: string }) {
+
+function Sessions({
+  id,
+  agents,
+  viewer,
+}: {
+  id: string
+  agents: { id: string; name: string }[]
+  viewer?: string
+}) {
+  const team = useTeam(id)
+  const data = team.data
+  if (
+    team.error ||
+    !data ||
+    data.account?.id !== id ||
+    !viewer ||
+    data.me !== viewer
+  )
+    return (
+      <p role='status'>
+        {team.isPending ? 'Loading sessions…' : 'Session history unavailable.'}
+      </p>
+    )
+  return (
+    <SessionActivity
+      account={id}
+      viewer={viewer}
+      agents={agents}
+      members={data.members.flatMap((m) =>
+        m.uid && !m.invited ? [{ id: m.uid, name: m.name }] : []
+      )}
+    />
+  )
+}
+
+function History({ id, embedded }: { id: string; embedded?: boolean }) {
   const [search, setSearch] = useState('')
   const query = useQuery({
     queryKey: ['account-activity', id],
@@ -75,6 +113,15 @@ function History({ id, name }: { id: string; name: string }) {
         )
         return (
           <div className='space-y-4'>
+            {!embedded && (
+              <h2 className='flex flex-wrap items-center gap-2 text-base font-semibold'>
+                <Pulse className='size-4' />
+                Organisation changes
+                <span className='text-xs text-muted-foreground'>
+                  Latest {activity.length}
+                </span>
+              </h2>
+            )}
             <Input
               type='search'
               aria-label='Search activity'
@@ -82,13 +129,6 @@ function History({ id, name }: { id: string; name: string }) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <h2 className='flex items-center gap-2 text-sm font-medium'>
-              <Pulse className='size-4' />
-              {name}
-              <span className='text-xs text-muted-foreground'>
-                Latest {activity.length}
-              </span>
-            </h2>
             {shown.length === 0 ? (
               <p role='status'>
                 {activity.length

@@ -34,6 +34,7 @@ type Sent = { url: string; method: string; body: unknown }
 function worker(list: ClawBackups[] = backups) {
   const sent: Sent[] = []
   vi.spyOn(window, 'fetch').mockImplementation(async (input, init) => {
+    if (String(input) === '/api/me/claws') return Response.json({ claws: [] })
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     if (method !== 'GET') sent.push({ url: String(input), method, body })
@@ -59,7 +60,9 @@ describe('Agent tools', () => {
     await expect.element(s.getByText('2 h ago')).toBeVisible()
     await expect.element(s.getByText('Older backups (2)')).toBeVisible()
     await expect
-      .element(s.getByText('Deleted with the claw if the plan ends.').first())
+      .element(
+        s.getByText('Saved backups are deleted when the plan ends.').first()
+      )
       .toBeVisible()
     expect(document.body.textContent).not.toMatch(/passphrase|secret/i)
   })
@@ -104,7 +107,7 @@ describe('Agent tools', () => {
   it('offers no restore button: support restores in V0', async () => {
     const s = await renderRoute('/agents?backup=acme', { backups })
     await expect
-      .element(s.getByText(/To restore a backup, contact Arc Forge support/))
+      .element(s.getByText(/To restore a backup, send its date and time/))
       .toBeVisible()
     expect(document.querySelector('[aria-label^="Restore "]')).toBeNull()
   })
@@ -138,6 +141,7 @@ describe('Agent tools', () => {
   it('imports a stock backup file in parts, with the steps for the agent', async () => {
     const sent: { url: string; method: string; type: string | null }[] = []
     vi.spyOn(window, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/me/claws') return Response.json({ claws: [] })
       const url = String(input)
       const method = init?.method ?? 'GET'
       const type = new Headers(init?.headers).get('content-type')

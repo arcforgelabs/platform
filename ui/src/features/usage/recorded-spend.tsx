@@ -13,6 +13,7 @@ import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { OrganisationStatement } from './statement'
 
 type Day = {
@@ -38,13 +39,9 @@ type Spend = {
 }
 export function RecordedSpend() {
   const me = useMe()
-  const [selection, select] = useState<string>()
   const [range, setRange] = useState('30')
-  const allowed = me.data?.accounts?.filter((a) => a.role === 'owner') ?? []
-  const id =
-    selection === undefined
-      ? allowed[0]?.id
-      : allowed.find((a) => a.id === selection)?.id
+  const { active: current } = useOrganisation()
+  const id = !me.isError && current?.role === 'owner' ? current.id : undefined
   const q = useInfiniteQuery({
     queryKey: ['spend', id, range],
     enabled: Boolean(id),
@@ -138,26 +135,20 @@ export function RecordedSpend() {
     <div className='grid min-w-0 gap-6'>
       <Card className='gap-5 rounded-2xl p-5'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
-          {allowed.length === 1 ? (
-            <span className='text-sm'>{allowed[0].name}</span>
-          ) : (
-            <select
-              aria-label='Organisation'
-              className='rounded-lg border bg-background p-2'
-              value={id}
-              onChange={(e) => select(e.target.value)}
-            >
-              {allowed.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <Tabs value={range} onValueChange={setRange}>
+          <div>
+            <h2 className='text-base font-medium'>Usage overview</h2>
+            <p className='text-xs text-muted-foreground'>
+              Prepaid usage · AUD excluding GST · UTC
+            </p>
+          </div>
+          <Tabs
+            className='w-full sm:w-auto'
+            value={range}
+            onValueChange={setRange}
+          >
             <TabsList
               aria-label='Spend period'
-              className='flex h-auto flex-wrap'
+              className='grid h-auto w-full grid-cols-2 sm:flex sm:w-fit'
             >
               {['7', '30', '90', 'all'].map((r) => (
                 <TabsTrigger key={r} value={r}>
@@ -166,12 +157,6 @@ export function RecordedSpend() {
               ))}
             </TabsList>
           </Tabs>
-        </div>
-        <div>
-          <h2 className='text-base font-medium'>Usage overview</h2>
-          <p className='text-xs text-muted-foreground'>
-            Prepaid usage · AUD excluding GST · UTC
-          </p>
         </div>
         {q.isPending ? (
           <p role='status'>Loading spend…</p>

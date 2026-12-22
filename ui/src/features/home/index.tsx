@@ -1,6 +1,11 @@
 import { type CSSProperties, useContext, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
+import {
+  useIllustration,
+  recentAgent,
+  rememberAgent,
+} from '@/lib/agent-palette'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
 import { type Usage, useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
@@ -8,6 +13,7 @@ import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { AgentAvatar } from '@/components/agent-avatar'
 import { GLYPHS } from '@/components/glyphs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -17,6 +23,8 @@ import { PixelGlyph } from '@/components/pixel-glyph'
 import { ClawStatus } from '@/features/claws/claw-card'
 import { AgentPicker } from '@/features/gateways/agent-picker'
 import { GatewayContext } from '@/features/gateways/context'
+import { accountFeatures } from '../settings/components/account-features'
+import { HomeLobster } from './home-lobster'
 
 // Home, measured from the Blacksmith home (Samuel, 24 Nov 2026): an 845 px
 // column in the middle of the window; the greeting; two 300 px cards side
@@ -46,7 +54,10 @@ export function Home() {
           </div>
           <UsageRow />
           {me?.accounts?.some(
-            (a) => a.role === 'owner' || a.role === 'admin'
+            (a) =>
+              a.role === 'owner' ||
+              a.role === 'admin' ||
+              !!accountFeatures(me, a.id)?.activity
           ) && <ActivityRow />}
         </div>
       </Main>
@@ -141,11 +152,26 @@ function FootLink({
 
 // The main agent: the first that is online. The accent tint sits over the
 // card, and the mascot has no fill of its own (the platform mascot rule).
+function HomePortrait({ claw }: { claw: Claw }) {
+  const palette = useIllustration(claw)
+  if (claw.appearance?.style === 'pixel')
+    return <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={9} />
+  if (
+    !palette.saved &&
+    (!claw.appearance?.palette ||
+      ['crimson', 'red'].includes(claw.appearance.palette))
+  )
+    return <HomeLobster />
+  return <AgentAvatar claw={claw} className='size-[108px]' />
+}
 function AgentTile() {
   const { data: claws, isPending, refetch } = useClaws()
   const [retrying, setRetrying] = useState(false)
-  const claw: Claw | undefined =
-    claws?.find((c) => c.status === 'online') ?? claws?.[0]
+  const available =
+    claws?.filter((c) => !c.archive || c.archive === 'available') ?? []
+  const recent = recentAgent(available)
+  const claw =
+    recent ?? available.find((c) => c.status === 'online') ?? available[0]
 
   async function retry() {
     if (retrying) return
@@ -197,8 +223,8 @@ function AgentCard({
     <FootLink
       to='/team'
       glyph={GLYPHS.invite}
-      title='Invite your team'
-      text='Every member can use every agent.'
+      title='People'
+      text='View members and agent access.'
     />
   )
   if (isPending && !retrying)
@@ -248,7 +274,7 @@ function AgentCard({
         className={tint}
         picture={
           <span className='text-primary/40'>
-            <MascotPreview rows={MASCOTS[mascotOf({ name: 'new' })]} cell={9} />
+            <HomeLobster />
           </span>
         }
         title='No agent yet'
@@ -268,7 +294,7 @@ function AgentCard({
       className={tint}
       picture={
         <span className='text-primary'>
-          <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={9} />
+          <HomePortrait claw={claw} />
         </span>
       }
       title={claw.label}
@@ -276,6 +302,7 @@ function AgentCard({
       action={
         <a
           href={claw.url}
+          onClick={() => rememberAgent(claw)}
           target='_blank'
           rel='noopener noreferrer'
           className={cn(pill, 'bg-primary text-primary-foreground')}
@@ -511,7 +538,7 @@ function ActivityRow() {
       pulseGlyph
       title='Activity'
       to='/activity'
-      text='Review recent organisation changes.'
+      text='Review sessions and organisation changes.'
       picture={<ActivityMonitor />}
     />
   )

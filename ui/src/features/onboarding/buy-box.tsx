@@ -11,6 +11,8 @@ import { ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { SoonLabel } from '@/components/future-action'
+import { COAST_PALETTE, paintCoast, type CoastOption } from './coast-plan-art'
 import { readPurchaseIntent, readPurchaseSelection } from './purchase-intent'
 
 // A$ with cents only when there are cents: A$865, A$951.50.
@@ -46,6 +48,7 @@ export function BuyBox({ account }: { account?: string }) {
   const navigate = useNavigate()
   const products = useProducts(account)
   const [saved] = useState(() => readPurchaseSelection(account))
+  const [planning, setPlanning] = useState(Boolean(saved?.sku))
   const [picked, setPicked] = useState(saved?.sku ?? '')
   const [name, setName] = useState(saved?.accountName ?? '')
   const [agentName, setAgentName] = useState(saved?.agentName ?? '')
@@ -122,15 +125,30 @@ export function BuyBox({ account }: { account?: string }) {
   }
 
   return (
-    <main id='content' className='flex flex-1 justify-center p-4 sm:p-8'>
+    <div className='mt-7'>
       <form
-        className='flex w-full max-w-sm flex-col gap-4'
+        className='flex w-full flex-col gap-5'
         onSubmit={(e) => {
           e.preventDefault()
-          void pay()
+          if (!planning) {
+            setPlanning(true)
+            return
+          }
+          if (sku && !busy) void pay()
         }}
       >
-        <h1 className='text-xl font-semibold'>Create an agent</h1>
+        <ol className='flex items-center gap-3 text-sm text-muted-foreground'>
+          {['Name', 'Plan', 'Pay'].map((label, i) => (
+            <li
+              key={label}
+              aria-current={i === Number(planning) ? 'step' : undefined}
+              className='flex items-center gap-3 aria-[current=step]:font-semibold aria-[current=step]:text-foreground'
+            >
+              {i > 0 && <span className='h-px w-8 bg-border' />}
+              {label}
+            </li>
+          ))}
+        </ol>
         {notConnected ? (
           <p className='text-sm text-muted-foreground'>
             Buying is not connected yet.
@@ -143,139 +161,238 @@ export function BuyBox({ account }: { account?: string }) {
           </p>
         ) : (
           <>
-            <fieldset className='flex flex-col gap-3'>
-              <legend className='sr-only'>Plan</legend>
-              {list.map((p) => (
-                <label
-                  key={p.sku}
-                  className='flex cursor-pointer flex-col gap-3 rounded-lg border p-4 text-sm has-checked:border-primary has-checked:ring-1 has-checked:ring-primary'
-                >
-                  <span className='flex items-center justify-between gap-3'>
-                    <span
-                      id={`plan-${p.sku}`}
-                      className='text-base font-semibold'
-                    >
-                      {p.label}
-                    </span>
-                    <input
-                      type='radio'
-                      name='sku'
-                      value={p.sku}
-                      checked={sku === p.sku}
-                      onChange={() => setPicked(p.sku)}
-                      aria-labelledby={`plan-${p.sku}`}
-                      aria-describedby={`plan-${p.sku}-terms`}
-                      className='accent-primary'
-                    />
-                  </span>
-                  <span
-                    id={`plan-${p.sku}-terms`}
-                    className='flex flex-col gap-3'
-                  >
-                    {p.price_aud_month != null && (
-                      <span className='block'>
-                        <span className='text-2xl font-semibold tracking-tight'>
-                          {aud(p.price_aud_month)}
-                        </span>
-                        <span className='text-muted-foreground'>
-                          /mo{p.gst_percent ? ' + GST' : ''}
-                        </span>
-                      </span>
-                    )}{' '}
-                    <span className='flex flex-col gap-1.5'>
-                      {[
-                        p.summary?.replace(/\.$/, ''),
-                        p.ai_allowance && 'Monthly AI allowance included',
-                        p.cancel_anytime && 'Cancel any time',
-                      ]
-                        .filter(Boolean)
-                        .map((point) => (
-                          <span key={String(point)} className='flex gap-2'>
-                            <CheckIcon
-                              aria-hidden
-                              className='mt-0.5 size-4 shrink-0 text-primary'
-                            />
-                            {point}{' '}
-                          </span>
-                        ))}
-                    </span>{' '}
-                    {(gstLine(p) || p.ai_allowance) && (
-                      <span className='block text-xs text-muted-foreground'>
-                        {gstLine(p)}
-                        {p.ai_allowance &&
-                          ' AI use stops when the allowance is used up.'}
-                      </span>
-                    )}
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-            {!account && (
-              <div className='flex flex-col gap-2'>
-                {/* The business or team, not the person (Samuel, 25 Nov
+            <div className='grid items-start gap-6 md:grid-cols-[minmax(15rem,1fr)_2fr]'>
+              <div className='space-y-5 rounded-xl border bg-card p-5'>
+                <div className='flex items-center gap-4'>
+                  <img
+                    src='/lobsterdex/actual.svg'
+                    className='size-14'
+                    alt=''
+                  />
+                  <div className='min-w-0'>
+                    <h2 className='truncate font-semibold'>
+                      {agentName.trim() || 'Default agent'}
+                    </h2>
+                    <p className='text-xs text-muted-foreground'>OpenClaw</p>
+                  </div>
+                </div>
+                {!account && (
+                  <div className='flex flex-col gap-2'>
+                    {/* The business or team, not the person (Samuel, 25 Nov
                     2026): it is the organisation's name everywhere. */}
-                <Label htmlFor='account-name'>Organisation name</Label>
-                <Input
-                  id='account-name'
-                  value={name}
-                  maxLength={60}
-                  required
-                  placeholder='Your business or team'
-                  onChange={(e) => setName(e.target.value)}
-                />
+                    <Label htmlFor='account-name'>Organisation name</Label>
+                    <Input
+                      id='account-name'
+                      value={name}
+                      maxLength={60}
+                      required
+                      placeholder='Your business or team'
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className='flex flex-col gap-2'>
+                  <Label htmlFor='agent-name'>Agent name (optional)</Label>
+                  <Input
+                    id='agent-name'
+                    value={agentName}
+                    maxLength={40}
+                    aria-describedby='agent-name-hint'
+                    onChange={(e) => setAgentName(e.target.value)}
+                  />
+                  <p
+                    id='agent-name-hint'
+                    className='text-xs text-muted-foreground'
+                  >
+                    Leave blank to get an OpenClaw-themed name.
+                  </p>
+                </div>
               </div>
-            )}
-            <div className='flex flex-col gap-2'>
-              <Label htmlFor='agent-name'>Agent name (optional)</Label>
-              <Input
-                id='agent-name'
-                value={agentName}
-                maxLength={40}
-                aria-describedby='agent-name-hint'
-                onChange={(e) => setAgentName(e.target.value)}
-              />
-              <p id='agent-name-hint' className='text-xs text-muted-foreground'>
-                Leave blank to get an OpenClaw-themed name.
-              </p>
+              {!planning ? (
+                <div className='space-y-4'>
+                  <h2 className='text-lg font-medium'>
+                    Choose a starting point
+                  </h2>
+                  <div className='rounded-xl border border-primary bg-primary/5 p-5'>
+                    <div className='flex items-center justify-between font-medium'>
+                      Default agent
+                      <CheckIcon className='size-4 text-primary' />
+                    </div>
+                    <p className='mt-1 text-sm text-muted-foreground'>
+                      Start with the standard OpenClaw setup.
+                    </p>
+                  </div>
+                  <div className='flex flex-wrap items-center gap-3 text-sm text-muted-foreground'>
+                    Templates and profile import <SoonLabel />
+                  </div>
+                  <div className='flex justify-end'>
+                    <Button type='submit' disabled={!account && !name.trim()}>
+                      Choose a plan
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className='space-y-4'>
+                  <h2 className='text-lg font-medium'>Choose a plan</h2>
+                  <fieldset className='grid gap-3 lg:grid-cols-2'>
+                    <legend className='sr-only'>Plan</legend>
+                    {list.map((p) => (
+                      <label
+                        key={p.sku}
+                        className='flex cursor-pointer flex-col gap-3 rounded-lg border p-4 text-sm has-checked:border-primary has-checked:ring-1 has-checked:ring-primary'
+                      >
+                        <PlanArt
+                          art={
+                            p.sku === 'ultra'
+                              ? 'cluster'
+                              : p.sku === 'team'
+                                ? 'large'
+                                : 'small'
+                          }
+                        />
+                        <span className='flex items-center justify-between gap-3'>
+                          <span
+                            id={`plan-${p.sku}`}
+                            className='text-base font-semibold'
+                          >
+                            {p.label}
+                          </span>
+                          <input
+                            type='radio'
+                            name='sku'
+                            value={p.sku}
+                            checked={sku === p.sku}
+                            onChange={() => setPicked(p.sku)}
+                            aria-labelledby={`plan-${p.sku}`}
+                            aria-describedby={`plan-${p.sku}-terms`}
+                            className='accent-primary'
+                          />
+                        </span>
+                        <span
+                          id={`plan-${p.sku}-terms`}
+                          className='flex flex-col gap-3'
+                        >
+                          {p.price_aud_month != null && (
+                            <span className='block'>
+                              <span className='text-2xl font-semibold tracking-tight'>
+                                {aud(p.price_aud_month)}
+                              </span>
+                              <span className='text-muted-foreground'>
+                                /mo{p.gst_percent ? ' + GST' : ''}
+                              </span>
+                            </span>
+                          )}{' '}
+                          <span className='flex flex-col gap-1.5'>
+                            {[
+                              p.summary?.replace(/\.$/, ''),
+                              p.ai_allowance && 'Monthly AI allowance included',
+                              p.cancel_anytime && 'Cancel any time',
+                            ]
+                              .filter(Boolean)
+                              .map((point) => (
+                                <span
+                                  key={String(point)}
+                                  className='flex gap-2'
+                                >
+                                  <CheckIcon
+                                    aria-hidden
+                                    className='mt-0.5 size-4 shrink-0 text-primary'
+                                  />
+                                  {point}{' '}
+                                </span>
+                              ))}
+                          </span>{' '}
+                          {(gstLine(p) || p.ai_allowance) && (
+                            <span className='block text-xs text-muted-foreground'>
+                              {gstLine(p)}
+                              {p.ai_allowance &&
+                                ' AI use stops when the allowance is used up.'}
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  {error && (
+                    <p className='text-sm text-destructive' role='alert'>
+                      {error}
+                    </p>
+                  )}
+                  <div className='flex flex-wrap justify-between gap-3'>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={busy}
+                      onClick={() => {
+                        setPlanning(false)
+                        setError('')
+                      }}
+                    >
+                      Back
+                    </Button>
+                    <Button
+                      type='submit'
+                      disabled={busy || !sku || (!account && !name.trim())}
+                    >
+                      Continue to payment
+                    </Button>
+                  </div>{' '}
+                  {canResume && (
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={busy}
+                      onClick={() => void pay(true)}
+                    >
+                      Resume previous checkout
+                    </Button>
+                  )}
+                  {priced && (
+                    <p className='text-center text-xs text-muted-foreground'>
+                      Billed monthly. By continuing you agree to the{' '}
+                      <a
+                        href={TERMS}
+                        target='_blank'
+                        rel='noreferrer'
+                        className='underline underline-offset-2 hover:text-foreground'
+                      >
+                        Terms
+                      </a>
+                      .
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
-            {error && (
-              <p className='text-sm text-destructive' role='alert'>
-                {error}
-              </p>
-            )}
-            <Button
-              type='submit'
-              disabled={busy || !sku || (!account && !name.trim())}
-            >
-              Continue to payment
-            </Button>
-            {canResume && (
-              <Button
-                type='button'
-                variant='outline'
-                disabled={busy}
-                onClick={() => void pay(true)}
-              >
-                Resume previous checkout
-              </Button>
-            )}
-            {priced && (
-              <p className='text-center text-xs text-muted-foreground'>
-                Billed monthly. By continuing you agree to the{' '}
-                <a
-                  href={TERMS}
-                  target='_blank'
-                  rel='noreferrer'
-                  className='underline underline-offset-2 hover:text-foreground'
-                >
-                  Terms
-                </a>
-                .
-              </p>
-            )}
           </>
         )}
       </form>
-    </main>
+    </div>
+  )
+}
+
+export function PlanArt({ art }: { art: CoastOption }) {
+  const pixels: React.ReactNode[] = []
+  paintCoast(art, (x, y, width, height, ink) =>
+    pixels.push(
+      <rect
+        key={pixels.length}
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        fill={COAST_PALETTE[ink]}
+      />
+    )
+  )
+  return (
+    <svg
+      viewBox='0 0 40 28'
+      aria-hidden='true'
+      shapeRendering='crispEdges'
+      className='mx-auto h-24 w-32 shrink-0 max-sm:h-16 max-sm:w-20'
+    >
+      {pixels}
+    </svg>
   )
 }

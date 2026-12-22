@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { getRouteApi } from '@tanstack/react-router'
 import { ArrowDownUp, Filter, Search } from 'lucide-react'
 import { ApiError } from '@/lib/api'
 import {
@@ -20,44 +19,24 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { NoMatch } from '@/components/collection-toolbar'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
-import { useAccountFeatures } from '../settings/components/account-features'
 import { Invite, InviteActions } from './invite'
 import { ManageAccess } from './manage-access'
-import { SessionActivity } from './session-activity'
 
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
-const route = getRouteApi('/_authenticated/team')
 const keyOf = (m: TeamMember) => m.uid ?? m.inviteId ?? m.email
 
 export function Team() {
-  const { account } = route.useSearch()
-  const navigate = route.useNavigate()
+  const { requested: account } = useOrganisation()
   const query = useTeam(account)
   const team = query.error ? undefined : query.data
-  const activity = useAccountFeatures(team?.account?.id)?.activity
   return (
     <Page
       title='Members'
-      description={team?.account?.name}
+      mobileTitle='People'
       actions={
         <>
-          {team?.accounts && team.accounts.length > 1 && (
-            <select
-              aria-label='Organisation'
-              className='max-w-40 rounded-md border bg-background px-2 text-sm'
-              value={team.account?.id}
-              onChange={(e) =>
-                void navigate({ search: { account: e.target.value } })
-              }
-            >
-              {team.accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          )}
           {team &&
             !team.account?.staffRoster &&
             team.account?.role !== 'member' && (
@@ -72,21 +51,7 @@ export function Team() {
         <p role='alert'>This organisation is unavailable.</p>
       ) : (
         <QueryView query={query} what='The team list'>
-          {(data) => (
-            <>
-              <People key={data.account?.id} team={data} />
-              {data.account && data.me && activity && (
-                <SessionActivity
-                  account={data.account.id}
-                  viewer={data.me}
-                  agents={activity.agents}
-                  members={data.members.flatMap((m) =>
-                    m.uid && !m.invited ? [{ id: m.uid, name: m.name }] : []
-                  )}
-                />
-              )}
-            </>
-          )}
+          {(data) => <People key={data.account?.id} team={data} />}
         </QueryView>
       )}
     </Page>
@@ -109,8 +74,15 @@ function People({ team }: { team: TeamData }) {
     .filter((m) => matches(search, m.name, m.email))
     .sort((a, b) => a.name.localeCompare(b.name) * (desc ? -1 : 1))
 
+  const columns = manager
+    ? '@2xl:grid-cols-[minmax(0,1.4fr)_6rem_minmax(0,1fr)_9rem]'
+    : '@2xl:grid-cols-[minmax(0,1fr)_6rem]'
+  const layout = cn(
+    'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-4 text-start',
+    columns
+  )
   return (
-    <div className='overflow-hidden rounded-lg border bg-card'>
+    <div className='@container overflow-hidden rounded-lg border bg-card'>
       <div className='flex items-center gap-1 border-b p-2'>
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -172,11 +144,16 @@ function People({ team }: { team: TeamData }) {
       ) : (
         <>
           {manager && (
-            <div className='hidden items-center gap-3 border-b px-4 py-3 text-xs text-muted-foreground sm:flex'>
-              <span className='flex-1'>Member</span>
-              <span className='w-20'>Role</span>
-              <span className='w-[32%]'>Computer access</span>
-              <span className='w-20' />
+            <div
+              className={cn(
+                layout,
+                'hidden border-b py-3 text-xs text-muted-foreground @2xl:grid'
+              )}
+            >
+              <span>Member</span>
+              <span>Role</span>
+              <span>Computer access</span>
+              <span className='text-end'>Permissions</span>
             </div>
           )}
           <ul>
@@ -196,31 +173,46 @@ function People({ team }: { team: TeamData }) {
               )
               const row = (
                 <>
-                  <span className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold'>
-                    {initials(m.name)}
-                  </span>
-                  <span className='min-w-0 flex-1'>
-                    <span className='block truncate text-sm font-medium text-strong'>
-                      {m.name}
+                  <span className='flex min-w-0 items-center gap-3'>
+                    <span className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold'>
+                      {initials(m.name)}
                     </span>
-                    {m.email && m.email !== m.name && (
-                      <span className='block truncate text-xs text-muted-foreground'>
-                        {m.email}
+                    <span className='min-w-0 flex-1'>
+                      <span className='block truncate text-sm font-medium text-strong'>
+                        {m.name}
                       </span>
-                    )}
+                      {m.email && m.email !== m.name && (
+                        <span className='block truncate text-xs text-muted-foreground'>
+                          {m.email}
+                        </span>
+                      )}
+                    </span>
                   </span>
-                  <span className='text-sm sm:w-20'>
+                  <span className='text-sm'>
                     {m.invited ? 'Invited' : roleLabel[m.role]}
                   </span>
                   {manager && (
-                    <span className='hidden w-[32%] truncate text-sm text-muted-foreground sm:block'>
+                    <span
+                      className='min-w-0 truncate ps-11 text-sm text-muted-foreground @2xl:ps-0'
+                      title={computers.map((c) => c.label).join(', ')}
+                    >
                       {!m.invited &&
                         (computers.map((c) => c.label).join(', ') ||
                           'No assignments')}
                     </span>
                   )}
                   {manager && !editable && (
-                    <span className='hidden w-20 sm:block' />
+                    <span className='justify-self-end text-xs text-muted-foreground'>
+                      {invite
+                        ? open
+                          ? 'Hide invite'
+                          : 'View invite'
+                        : m.uid && m.uid === me
+                          ? 'Your account'
+                          : m.role === 'owner'
+                            ? 'Protected owner'
+                            : 'Read only'}
+                    </span>
                   )}
                 </>
               )
@@ -231,12 +223,12 @@ function People({ team }: { team: TeamData }) {
                       type='button'
                       aria-expanded={open}
                       onClick={() => setOpenRow(open ? null : keyOf(m))}
-                      className='flex min-h-16 w-full items-center gap-3 px-4 text-start hover:bg-accent/40'
+                      className={cn(layout, 'hover:bg-accent/40')}
                     >
                       {row}
                     </button>
                   ) : (
-                    <div className='flex min-h-16 items-center gap-3 px-4'>
+                    <div className={layout}>
                       {row}
                       {editable && m.uid && (
                         <ManageAccess
