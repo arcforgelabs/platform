@@ -172,6 +172,20 @@ class BoxSettings(unittest.TestCase):
         self.assertFalse(get(pilot, 'tools.elevated.enabled'))
         self.assertTrue(get(pilot, 'agents.defaults.sandbox.browser.noVncEnabled'))
 
+    def test_limited_tools_keep_role_boundaries(self):
+        saved = {'gateway': {'auth': {'mode': 'trusted-proxy'}},
+                 'agents': {'defaults': {'sandbox': {'docker': {'network': 'bridge'}}}}}
+        other = self.merge(saved, limited=True)['want']
+        self.assertEqual(get(other, 'agents.defaults.sandbox.docker.network'), 'bridge')
+        want = self.merge(saved, limited=True, existing_tools=True, existing_browser=True)['want']
+        self.assertEqual(get(want, 'agents.defaults.sandbox.docker.network'), 'arc-sandbox-web')
+        self.assertEqual(get(want, 'agents.defaults.sandbox.mode'), 'off')
+        for role in ('member', 'observer'):
+            self.assertEqual(get(want, f'gateway.roles.definitions.{role}.sandbox'), 'required')
+        self.assertTrue(get(want, 'agents.defaults.sandbox.browser.noVncEnabled'))
+        self.assertFalse(get(want, 'tools.elevated.enabled'))
+        self.assertEqual(get(want, 'tools.profile'), 'full')
+
     def test_a_box_can_disable_search_and_the_browser(self):
         saved = {
             'tools': {'web': {'search': {'enabled': False}},
