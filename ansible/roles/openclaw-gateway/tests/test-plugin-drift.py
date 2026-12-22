@@ -18,10 +18,13 @@ class PluginDrift(unittest.TestCase):
             ("c235hc", "1.2.0", None, None, None, "2026.12.1", False),
             ("c235hc", None, None, "npm:@martian-engineering/lossless-claw@1.2.0", None, "2026.12.4", False),
             ("b2ka0z", "1.3.0", "clawhub", None, None, "2026.12.8", True),
+            ("cw42km", "1.3.0", "clawhub", None, None, "2026.12.8", True),
             ("b2ka0z", "1.3.0", "npm", None, "ClawHub provenance does not match", "2026.12.8", False),
+            ("cw42km", "1.3.0", "npm", None, "ClawHub provenance does not match", "2026.12.8", False),
             ("b2ka0z", "1.2.0", None, None, None, "2026.12.4-beta.1", False),
             ("b2ka0z", "1.2.0", None, None, None, "2026.12.4-1", False),
             ("b2ka0z", None, None, "clawhub:@martian-engineering/lossless-claw@1.3.0", None, "2026.12.8", False),
+            ("cw42km", None, None, "clawhub:@martian-engineering/lossless-claw@1.3.0", None, "2026.12.8", False),
         ):
             with self.subTest(box=box, installed=installed, source=source), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
