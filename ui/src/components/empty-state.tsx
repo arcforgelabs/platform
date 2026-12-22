@@ -2,21 +2,14 @@ import { cn } from '@/lib/utils'
 import { PixelIcon } from '@/components/pixel-icon'
 import { type SPRITES } from '@/components/pixel-sprites'
 
-// The one empty state of the console, from the Agents page (Samuel, 25 Nov
-// 2026: it fills the space; a plain dashed box is the old pattern). Faded
-// shapes of what will come here, cards or rows, then a pixel item and the
-// words in the middle. The shapes are hidden from screen readers.
 export function EmptyState({
   item,
-  art,
   title,
   children,
   shape = 'rows',
   className,
 }: {
-  // A pixel item, or own 12 by 12 rows (art).
   item?: keyof typeof SPRITES
-  art?: string[]
   title: string
   children?: React.ReactNode
   // What the page shows here when it has data.
@@ -28,13 +21,16 @@ export function EmptyState({
       {shape === 'cards' ? <GhostCards /> : <GhostRows />}
       <div className='absolute inset-0 grid place-items-center px-6'>
         <div className='flex flex-col items-center gap-3 rounded-lg bg-background/85 px-8 py-6 text-center shadow-[0_0_40px_24px_var(--background)] backdrop-blur-sm'>
-          <PixelIcon
-            name={item ?? title}
-            item={item}
-            rows={art}
-            bare
-            className='size-14 text-primary'
-          />
+          {shape === 'cards' ? (
+            <img src='/lobsterdex/crimson.svg' className='size-16' alt='' />
+          ) : (
+            <PixelIcon
+              name={item ?? title}
+              item={item}
+              bare
+              className='size-14 text-primary'
+            />
+          )}
           <div className='space-y-1'>
             <p className='font-medium text-strong'>{title}</p>
             {children && (
@@ -47,7 +43,7 @@ export function EmptyState({
   )
 }
 
-const ghosts = ['rocket', 'cat', 'star', 'mug'] as const
+const ghosts = ['blue', 'bee', 'aurora', 'banana'] as const
 
 function GhostCards() {
   return (
@@ -61,11 +57,10 @@ function GhostCards() {
           className='rounded-lg bg-foreground/[0.03] max-sm:[&:nth-child(n+2)]:hidden sm:max-xl:[&:nth-child(n+3)]:hidden'
         >
           <div className='grid h-36 place-items-center'>
-            <PixelIcon
-              name={item}
-              item={item}
-              bare
-              className='size-12 text-foreground/15'
+            <img
+              src={'/lobsterdex/' + item + '.svg'}
+              className='size-14 opacity-25'
+              alt=''
             />
           </div>
           <div className='space-y-2 p-4'>

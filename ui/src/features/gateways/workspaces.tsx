@@ -23,12 +23,12 @@ const areas = [
 export function CustomizeWorkspace() {
   const { section } = useSearch({ from: '/_authenticated/customize' })
   const data = useContext(GatewayContext)
+  if (section === 'templates' && !data?.denied && !data?.unavailable)
+    return <TemplateBrowser />
   return (
     <Page title='Customize'>
       {data?.denied || data?.unavailable ? (
         <p role='status'>Agent settings are unavailable.</p>
-      ) : section === 'templates' ? (
-        <TemplateBrowser />
       ) : data?.customize ? (
         data.agents.some((a) => a.canOpen) ? (
           <Customize

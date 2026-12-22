@@ -112,3 +112,10 @@
     flex: none;
   }
 }
+
+.template-detail > header .template-icon {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 1rem;
+  flex-shrink: 0;
+}

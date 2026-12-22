@@ -332,7 +332,6 @@ function Agents({
     <>
       {shown.length === 0 ? (
         <EmptyState
-          item='ghost'
           shape='cards'
           title={
             filter === 'unknown'

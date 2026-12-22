@@ -38,24 +38,20 @@ export function SidebarLive() {
   // width while the sidebar animates so it cannot wrap and push links up.
   return (
     <div className='flex h-22 shrink-0 flex-col justify-center'>
-      {docked ? (
-        <RailLive {...{ shown, line, ok, claws }} />
-      ) : (
-        <div className='overflow-hidden'>
-          <div className='min-w-44 whitespace-nowrap'>{panel}</div>
-        </div>
-      )}
+      <RailLive expanded={!docked} {...{ shown, line, ok, claws }} />
     </div>
   )
 }
 
 // Keep the existing icon stack in place and reveal its labels beside it.
 function RailLive({
+  expanded,
   shown,
   line,
   ok,
   claws,
 }: {
+  expanded: boolean
   shown: string
   line: string
   ok: boolean
@@ -69,7 +65,7 @@ function RailLive({
     setOpen(false)
   }
   const enter = (event: PointerEvent) => {
-    if (event.pointerType !== 'mouse') return
+    if (expanded || event.pointerType !== 'mouse') return
     clearTimeout(timer.current)
     timer.current = setTimeout(() => setOpen(true), 150)
   }
@@ -90,9 +86,10 @@ function RailLive({
         role='status'
         tabIndex={0}
         onFocus={(e) => {
-          if (e.currentTarget.matches(':focus-visible')) setOpen(true)
+          if (!expanded && e.currentTarget.matches(':focus-visible'))
+            setOpen(true)
         }}
-        data-state={open ? 'open' : 'closed'}
+        data-state={expanded || open ? 'open' : 'closed'}
         aria-label={`${shown} ${shown === '1' ? 'agent' : 'agents'} online. ${line}.`}
         className='relative z-10 flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring data-[state=open]:hover:bg-transparent'
       >
@@ -104,29 +101,37 @@ function RailLive({
           className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
         />
       </div>
-      {open && (
-        <div
-          role='tooltip'
-          aria-label='Agent status'
-          className='absolute inset-y-0 start-0 flex w-56 flex-col justify-center gap-1 rounded-lg bg-sidebar ps-10 pe-3 text-xs whitespace-nowrap text-muted-foreground shadow-lg ring-1 ring-sidebar-border outline-hidden motion-safe:animate-[sidebar-status-reveal_180ms_ease-out_both]'
-        >
-          <span className='flex h-4 items-center font-medium text-strong'>
-            Agents online
-          </span>
-          <span aria-hidden className='flex h-5 items-center gap-0.5'>
-            {claws?.map((c) => (
-              <span
-                key={c.name}
-                className={cn(
-                  'h-1 min-w-0 flex-1 rounded-full',
-                  lineColor[lastState(c)]
-                )}
-              />
-            ))}
-          </span>
-          <span className='mt-1 flex h-1.5 items-center'>{line}</span>
-        </div>
-      )}
+      <div
+        role={open && !expanded ? 'tooltip' : undefined}
+        aria-label={open && !expanded ? 'Agent status' : undefined}
+        aria-hidden={expanded || !open}
+        className={cn(
+          'absolute inset-y-0 start-0 flex w-48 flex-col justify-center gap-1 rounded-lg bg-sidebar ps-10 pe-3 text-xs whitespace-nowrap text-muted-foreground ring-1 ring-sidebar-border motion-safe:transition-[clip-path] motion-safe:duration-200',
+          open && !expanded ? 'shadow-lg' : 'pointer-events-none'
+        )}
+        style={{
+          clipPath:
+            expanded || open
+              ? 'inset(-1px round .5rem)'
+              : 'inset(-1px 100% -1px -1px round .5rem)',
+        }}
+      >
+        <span className='flex h-4 items-center font-medium text-strong'>
+          Agents online
+        </span>
+        <span aria-hidden className='flex h-5 items-center gap-0.5'>
+          {claws?.map((c) => (
+            <span
+              key={c.name}
+              className={cn(
+                'h-1 min-w-0 flex-1 rounded-full',
+                lineColor[lastState(c)]
+              )}
+            />
+          ))}
+        </span>
+        <span className='mt-1 flex h-1.5 items-center'>{line}</span>
+      </div>
     </div>
   )
 }
