@@ -83,7 +83,7 @@ class PublicInputs(unittest.TestCase):
 class ScopeAndProof(unittest.TestCase):
  def setUp(self):self.workflow=(ROOT/'.github/workflows/ci.yml').read_text();self.parts=scope.split_workflow(self.workflow);self.assertIsNotNone(self.parts);self.scopes=self.parts[2];self.lane='checks-c0test-native'
  def test_native_and_owner_paths_select_lane(self):
-  for name in ['scripts/c0test-package/verify.py','scripts/c0test-package/pins.json','scripts/c0test-native/source-files.sha256','scripts/c0test-native/internal/c0testnative/inspect.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py']:
+  for name in ['scripts/c0test-package/verify.py','scripts/c0test-package/pins.json','scripts/c0test-native/source-files.sha256','scripts/c0test-native/internal/c0testnative/inspect.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py','.github/scripts/c0test-route.py','.github/scripts/c0test-parallel.py','.github/workflows/native-boat.yml']:
    self.assertTrue(any(scope.regex(glob).match(name) for glob in self.scopes[self.lane]),name)
   self.assertFalse(any(scope.regex(glob).match('docs/unrelated.md') for glob in self.scopes[self.lane]))
  def test_package_tests_run_in_existing_lane(self):
@@ -95,7 +95,7 @@ class ScopeAndProof(unittest.TestCase):
   self.assertIn(self.lane,scope.selected_jobs(self.workflow,self.scopes,{self.lane}));gate=self.parts[1]['ci-gate'];self.assertIn('- checks-c0test-native',gate)
  def test_fingerprint_changes_for_entire_source_and_ci_owner(self):
   part=scope.lane_parts(self.workflow,self.scopes)[self.lane]
-  names=['scripts/c0test-package/verify.py','scripts/c0test-package/pins.json','scripts/c0test-native/source-lock.json','scripts/c0test-native/internal/c0testnative/schema.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py','.github/scripts/ci-scope.py']
+  names=['scripts/c0test-package/verify.py','scripts/c0test-package/pins.json','scripts/c0test-native/source-lock.json','scripts/c0test-native/internal/c0testnative/schema.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py','.github/scripts/c0test-route.py','.github/scripts/c0test-parallel.py','.github/workflows/native-boat.yml','.github/scripts/ci-scope.py']
   original=[('blob1',name) for name in names];before=scope.fingerprint(self.scopes[self.lane],original,part)
   for name in names:self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],[('blob2' if p==name else h,p) for h,p in original],part),name)
   self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],original,part+'# changed owner job'))
@@ -145,4 +145,58 @@ class ScopeAndProof(unittest.TestCase):
     (root/label/'platform-c0test-inspect-linux-amd64.tar.gz').write_bytes(b'package')
    result=c.compare(root/'a',root/'b');self.assertEqual(len(result),6);(root/'b/artifact/modules.txt').write_bytes(b'wrong')
    with self.assertRaises(c.Refused):c.compare(root/'a',root/'b')
+route=load('route',HERE/'c0test-route.py')
+parallel=load('parallel',HERE/'c0test-parallel.py')
+
+class Boat(unittest.TestCase):
+ def setUp(self):
+  self.env=dict(GITHUB_RUN_ATTEMPT="1",GITHUB_REPOSITORY=route.REPO,GITHUB_EVENT_NAME="push",
+                HEAD_REPO=route.REPO,GITHUB_RUN_ID="42",GITHUB_SHA="abcdef",COPY="a")
+  self.worker=dict(name="boat 42 abcdef a",labels=["boat-large"],status="completed",conclusion="success",
+                   steps=[dict(name=s,conclusion="success") for s in ("Check exact source",route.BUILD,route.VERIFY,route.STAGE)])
+ def receive(self,worker,env=None):
+  with patch.dict(route.os.environ,env or self.env,clear=True),patch.object(route,"peer",return_value=123),patch.object(route,"jobs",return_value=[worker]),patch.object(route.time,"monotonic",side_effect=[0,1,46]),patch.object(route.time,"sleep"):
+   return route.route(False)
+ def test_retry_lookup_and_ignore_old_run(self):
+  with patch.dict(route.os.environ,self.env,clear=True),patch.object(route,"peer",side_effect=[OSError(),122,123]),patch.object(route,"jobs",side_effect=[[],[self.worker]]),patch.object(route.time,"sleep"):
+   self.assertEqual(route.route(False),123)
+ def test_running_worker_deadline(self):
+  with patch.dict(route.os.environ,self.env,clear=True),patch.object(route,"peer",return_value=123),patch.object(route,"jobs",return_value=[self.worker|dict(status="in_progress")]),patch.object(route.time,"monotonic",side_effect=[0,1,2,303]),patch.object(route.time,"sleep"):
+   self.assertIsNone(route.route(False))
+ def test_provider_already_skipped(self):
+  with patch.dict(route.os.environ,self.env,clear=True),patch.object(route,"peer",return_value=123),patch.object(route,"jobs",return_value=[dict(name="boat unresolved",conclusion="skipped")]),patch.object(route.time,"sleep",side_effect=AssertionError):
+   self.assertIsNone(route.route(False))
+ def test_wait_for_superseded_ci_cancellation(self):
+  with patch.dict(route.os.environ,self.env,clear=True),patch.object(route,"peer",return_value=42),patch.object(route,"jobs",side_effect=[[],[dict(name="native-build (a)",status="queued")]]),patch.object(route.time,"monotonic",side_effect=[0,1,2,305]),patch.object(route.time,"sleep"):
+   self.assertEqual(route.route(True),42)
+ def test_queued_and_unavailable(self):
+  for status in ("queued","waiting"):
+   self.assertIsNone(self.receive(self.worker|dict(status=status)))
+  self.assertIsNone(self.receive(self.worker|dict(conclusion="failure",steps=[])))
+ def test_only_same_run_and_copy(self):
+  self.assertEqual(self.receive(self.worker),123)
+  for key in ("GITHUB_RUN_ATTEMPT","HEAD_REPO","GITHUB_RUN_ID","GITHUB_SHA","COPY"):
+   self.assertIsNone(self.receive(self.worker,self.env|{key:"other"}))
+  with self.assertRaises(ValueError):self.receive(self.worker|dict(labels=["other"]))
+ def test_red_checks_do_not_fall_back(self):
+  for name in (route.BUILD,route.VERIFY):
+   with self.assertRaises(SystemExit):
+    self.receive(self.worker|dict(conclusion="failure",steps=[dict(name=name,conclusion="failure")]))
+ def test_raw_shards_partition_all_cases(self):
+  import re
+  cases=parallel.patterns([parallel.RAW,"TestNew"])
+  self.assertIn("^TestNew$",cases)
+  for char in "abcdefghijklmnopqrstuvwxyz_012ABC":
+   self.assertEqual(sum(bool(re.match(p.split("/")[1],char)) for p in cases if "/" in p),1)
+ def test_runner_boundary(self):
+  env=self.env|dict(GITHUB_ACTIONS="true",RUNNER_ENVIRONMENT="self-hosted",RUNNER_OS="Linux",RUNNER_ARCH="X64",GITHUB_JOB="boat",GITHUB_WORKFLOW_REF=route.REPO+"/.github/workflows/native-boat.yml@refs/heads/main")
+  with patch.object(c.os,"sched_getaffinity",return_value=set(range(8))):
+   c.hosted(env,True)
+   for change in [dict(GITHUB_JOB="other"),dict(GITHUB_WORKFLOW_REF="other"),dict(GH_TOKEN="dummy")]:
+    with self.assertRaises(c.Refused):c.hosted(env|change,True)
+ def test_worker_source_and_no_credentials(self):
+  worker=(ROOT/".github/workflows/native-boat.yml").read_text().split("  boat:"+chr(10),1)[1]
+  for required in ["runs-on: boat-large","copy: [a, b]","persist-credentials: false","--mode build --boat",route.BUILD,route.VERIFY,route.STAGE]:self.assertIn(required,worker)
+  for forbidden in ["github.token","secrets.","actions/cache","write-all","actions: write"]:self.assertNotIn(forbidden,worker)
+
 if __name__=='__main__':unittest.main(verbosity=2)

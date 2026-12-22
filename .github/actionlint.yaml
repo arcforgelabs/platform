@@ -1,4 +1,7 @@
 # actionlint settings.
+self-hosted-runner:
+  labels:
+    - boat-large
 paths:
   # Intended: the single quotes hold a PowerShell script for pwsh.
   .github/workflows/ci.yml:

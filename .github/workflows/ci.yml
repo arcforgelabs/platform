@@ -143,7 +143,7 @@ jobs:
         REF: ${{ github.ref }}
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
-        SCOPES: '{"checks-c0test-native": ["scripts/c0test-package/**", "scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
+        SCOPES: '{"checks-c0test-native": ["scripts/c0test-package/**", "scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py", ".github/scripts/c0test-parallel.py", ".github/scripts/c0test-route.py", ".github/workflows/native-boat.yml"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
@@ -907,12 +907,12 @@ jobs:
         copy: [a, b]
     needs: preflight
     if: needs.preflight.outputs.checks_c0test_native == 'true'
-    # Existing GitHub-hosted fallback only: never route this secretless build
-    # to the box, a production Gateway or another supplier. No shared cache.
+    # Keep the gate and the artifact handoff on GitHub. The worker has no credentials injected
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
+      actions: read
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -923,8 +923,37 @@ jobs:
       run: python3 -I .github/scripts/test-c0test-native-ci.py
     - name: Test binary-safe package verification
       run: python3 -B -I scripts/c0test-package/test-verify.py
+    - name: Wait for this copy on Boat or use GitHub
+      id: route
+      env:
+        READ_ACTIONS: ${{ github.token }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        DISABLED: ${{ vars.PLATFORM_NATIVE_BOAT }}
+        COPY: ${{ matrix.copy }}
+      run: python3 -I .github/scripts/c0test-route.py receive
+    - name: Fetch this run's verified Boat copy
+      if: steps.route.outputs.peer != ''
+      id: fetch
+      continue-on-error: true
+      timeout-minutes: 1
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        github-token: ${{ github.token }}
+        run-id: ${{ steps.route.outputs.peer }}
+        name: boat-${{ github.run_id }}-${{ matrix.copy }}
+        path: ${{ runner.temp }}/boat
     - name: Build and test offline with freshly verified inputs
-      run: python3 -I .github/scripts/c0test-native-ci.py --mode build --work "$RUNNER_TEMP/native"
+      env:
+        FETCH: ${{ steps.fetch.outcome }}
+      run: |
+        if [ "$FETCH" = success ]; then
+          mkdir "$RUNNER_TEMP/native"
+          mv "$RUNNER_TEMP/boat" "$RUNNER_TEMP/native/build"
+        else
+          echo "Building independently on GitHub"
+          python3 -I .github/scripts/c0test-native-ci.py --mode build --work "$RUNNER_TEMP/native"
+        fi
     - name: Verify this package against source pins
       run: python3 -B -I scripts/c0test-package/verify.py "$RUNNER_TEMP/native/build/platform-c0test-inspect-linux-amd64.tar.gz"
     - name: Stage verified bytes for comparison
