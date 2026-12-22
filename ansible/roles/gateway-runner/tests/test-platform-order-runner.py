@@ -3354,6 +3354,7 @@ class RemoveBox(unittest.TestCase):
             return tree()
 
         return {"api": api, "gh": gh, "tofu": tofu, "state": tempfile.mkdtemp(),
+                "retire_router": mock.Mock(),
                 "stripe": lambda path: sub, "owner": lambda account, uid: owner and (account, uid) == ("c7k2mq", OWNER_UID),
                 "cancel": cancel,
                 "gateway": lambda mode, box, sha: self.ran.append((mode, box, sha)),
@@ -3563,6 +3564,7 @@ class RemoveBox(unittest.TestCase):
 
         with mock.patch.object(r, "pull_request", side_effect=pending_once):
             r.remove_box(pending, deps, MAIN)
+        deps["retire_router"].assert_called_once_with("c7k2mq", "c7k2mq")
         self.assertEqual(slept, [10])
         self.assertEqual(self.ran, [("backup-now", "c7k2mq", MAIN)])
         self.assertEqual(self.cancelled, ["sub_12345678"])
@@ -3587,7 +3589,13 @@ class RemoveBox(unittest.TestCase):
         tofu = FakeTofu({"tofu/customers@box-c7k2mq": [], "tofu/console": []},
                         listed=[{"name": "b4x9tz", "account": "c7k2mq"}])
         api = RemovalAPI()
-        r.remove_box(removal_row(stage=6, state="removing"), self.deps(gh, tofu, api, sub={"status": "canceled", "metadata": {"order_id": ORDER_A}}), MAIN)
+        deps = self.deps(gh, tofu, api, sub={"status": "canceled", "metadata": {"order_id": ORDER_A}})
+        deps["retire_router"].side_effect = [Refused("readback lost"), None]
+        with self.assertRaises(Refused):
+            r.remove_box(removal_row(stage=6, state="removing"), deps, MAIN)
+        self.assertNotIn(("removed", 8), api.removal_reports)
+        r.remove_box(removal_row(stage=6, state="removing"), deps, MAIN)
+        self.assertEqual(deps["retire_router"].call_count, 2)
         self.assertEqual((self.ran, self.cancelled, gh.pr), ([], [], None))
         self.assertNotIn(("tofu/customers@box-c7k2mq", "apply"), tofu.calls)
         self.assertEqual(api.removal_reports[-1], ("removed", 8))

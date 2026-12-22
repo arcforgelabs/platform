@@ -2,6 +2,18 @@
 
 ## Existing subscription boxes
 
+After confirmed host removal and before console unlisting, the order runner
+rechecks the request and retires only `box_<box>` and its `_key` credential.
+Both inventories must agree with the removed box and its account. A box with
+neither record needs no write. Conflicts or uncertain readback stop completion.
+Resume at the recorded stage after reconciliation. Never repeat host deletion.
+Keep the user, account grants, sibling boxes and usage records. Keep retired
+IDs reserved. Neither refresh nor provisioning may turn disabled policies on.
+The gateway locks the ClawRouter state directory across every box policy
+write, including payment retries. Preserve its empty `retired-<box>` files
+across recovery. Drain older writers before installing the new runner and
+router together. Missing activation or an unavailable router holds completion.
+
 Only an explicit Owner box confirmation through the fresh sign-in route can request a paid box removal. Removing an agent, including the last agent, conveys no VPS deletion authority. The legacy queue has no agent membership snapshot or immutable provider generation. Never project shared compute or a PAYG request into its ten-field subscription row.
 
 After both halt checks, the order runner prioritizes eligible removals before builds. The timer schedules a check 45 seconds after inactivity with up to 10 seconds of jitter, one-second accuracy and a five-minute boot delay. While the customer PR is pending, the runner polls every ten seconds for up to one minute per pass. A worker takes at most one completed removal per pass. Backup, Stripe, the customer-file PR and subsequent infrastructure work can extend that delay indefinitely. The queue message is a hint. The billing watch reports overdue boxes separately and cannot authorize customer deletion.
