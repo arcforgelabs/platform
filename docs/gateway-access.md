@@ -1265,6 +1265,17 @@ untouched. No replacement, ordinary stdin, customer distribution or automatic
 activation. On failure stop and check placement before revoking an unused
 token. Keep the files on tools rollback. Only one sender may own a usage period.
 
+### Verify the production Metronome product and metric
+
+Use the attended Samuel lane `order-setup.metronome-catalogue` after verifying
+the production Reader role, installed shelf and full commit. Run
+`sudo -n /usr/local/sbin/platform-order-setup metronome-catalogue SHA`
+with that commit. Only the installed Reader file is opened. The fixed
+product lookup checks the divisor and service grouping. The metric lookup
+checks the event filter, sum and four services. Stop on any mismatch.
+Success does not verify the rate card, customer eligibility, balance or sender.
+No identifiers, raw provider responses or credentials belong in the receipt.
+
 ### Read OpenAI reporting totals
 
 After installing the reviewed full role and verifying the register and tool
