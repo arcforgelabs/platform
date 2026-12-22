@@ -183,7 +183,7 @@ class EnsureBox(unittest.TestCase):
         self.assertNotIn("/v1/admin/policies/box_c235hc", [x[1] for x in fake.calls])
 
     def test_a_missing_or_bad_openai_key_stops_before_the_policy(self):
-        for openai in (None, "sk-short", OPENAI + "\n" + OPENAI):
+        for openai in (None, "sk-short", "sk-admin-" + "x" * 48, OPENAI + "\n" + OPENAI):
             fake = FakeRouter([TEMPLATE])
             with self.subTest(openai=openai), self.assertRaises(c.Refused) as refused:
                 self.run_ensure(fake, openai=openai)
@@ -443,7 +443,7 @@ class ResetGrants(unittest.TestCase):
         self.assertEqual(note, "OpenAI grant set again for 3 accounts")
 
     def test_a_bad_key_stops_before_any_write_and_a_stop_says_how_far(self):
-        for openai in (None, "sk-short"):
+        for openai in (None, "sk-short", "sk-admin-" + "x" * 48):
             fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc"}])
             with self.assertRaises(c.Refused) as refused:
                 self.run_reset(fake, openai)

@@ -183,7 +183,7 @@ GRANT_LABEL = "Arc Forge boxes (OpenAI project arcforge boxes)"
 # key file (place-key clawrouter/<provider>-boxes-key), grant label and key
 # form. A template provider with no row here gets no grant from this job.
 UPSTREAMS = {
-    "openai": ("OpenAI", OPENAI_KEY, GRANT_LABEL, re.compile(r"sk-[A-Za-z0-9_-]{20,400}")),
+    "openai": ("OpenAI", OPENAI_KEY, GRANT_LABEL, re.compile(r"sk-(?!admin-)[A-Za-z0-9_-]{20,400}")),
     "baseten": ("Baseten", SECRETS + "/baseten-boxes-key", "Arc Forge boxes (Baseten)",
                 re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}")),
     "meta": ("Meta", SECRETS + "/meta-boxes-key", "Arc Forge boxes (Meta)",
@@ -349,7 +349,7 @@ def key_text(provider: str, path: str) -> str:
     except FileNotFoundError:
         raise Refused(f"no {name} boxes key (place-key clawrouter/{provider}-boxes-key places it)") from None
     value = text.strip("\n")
-    if not form.fullmatch(value):
+    if value.startswith("sk-admin-") or not form.fullmatch(value):
         raise Refused(f"the {name} boxes key file is not one key")
     return value
 
