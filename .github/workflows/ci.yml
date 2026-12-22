@@ -1228,13 +1228,16 @@ jobs:
         key: ci-promtool-v1-${{ steps.promtool.outputs.digest }}
     - name: OpenBao snapshot freshness after leader failover (native PromQL)
       if: matrix.part == 'snapshots'
+      env:
+        PROMTOOL_DIGEST: ${{ steps.promtool.outputs.digest }}
+        PROMTOOL_VERSION: ${{ steps.promtool.outputs.version }}
       run: |
         # Extract only the test tool: no package install or daemon start.
         promtool_dir="$(mktemp -d "$RUNNER_TEMP/promtool.XXXXXX")"
         deb="$RUNNER_TEMP/promtool.deb"
-        verify() { echo "${{ steps.promtool.outputs.digest }}  $deb" | sha256sum -c --quiet; }
+        verify() { echo "$PROMTOOL_DIGEST  $deb" | sha256sum -c --quiet; }
         if ! test -f "$deb" || ! verify; then
-          (cd "$promtool_dir" && apt-get download "promtool=${{ steps.promtool.outputs.version }}" && mv ./*.deb "$deb")
+          (cd "$promtool_dir" && apt-get download "promtool=$PROMTOOL_VERSION" && mv ./*.deb "$deb")
           verify
         fi
         dpkg-deb -x "$deb" "$promtool_dir"
