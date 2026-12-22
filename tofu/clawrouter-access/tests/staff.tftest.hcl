@@ -87,7 +87,7 @@ run "verified_staff_console" {
 run "wrong_staff_name" {
   command = plan
   variables {
-    samuel_email = "another@arcforge.au"
+    samuel_email = join("@", ["wrong-user", "arcforge.au"])
   }
   expect_failures = [cloudflare_zero_trust_access_policy.samuel]
 }
