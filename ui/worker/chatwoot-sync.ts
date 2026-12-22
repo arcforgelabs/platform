@@ -30,6 +30,7 @@ import {
 } from './chatwoot-status'
 import type { ChatwootSyncHint } from './chatwoot-webhook'
 import type { ConsoleDb } from './db'
+import { importContactSeen } from './support-read'
 
 type Reader = ReturnType<typeof createChatwootReader>
 type Snapshot = Awaited<ReturnType<typeof readLinkedChatwootConversation>>
@@ -290,6 +291,17 @@ export async function processChatwootInbound(
           ),
     })
     await applySnapshot(db, claim, link, snapshot, Date.now())
+    if (
+      claim.inboxId === platformInboxId &&
+      snapshot.channel === 'Channel::Api' &&
+      snapshot.contactLastSeen
+    )
+      await importContactSeen(
+        db,
+        link.ticket_id,
+        link.opened_by,
+        snapshot.contactLastSeen
+      )
     await completeChatwootConversation(db, claim)
     return 'processed'
   } catch (error) {

@@ -1,7 +1,8 @@
-// Local GET-only console. Load Worker modules without deploying or contacting providers.
+// Local console with isolated read receipts. Load Worker modules without deploying or contacting providers.
 import { createServer } from 'vite'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { localChatwoot } from './chatwoot.mjs'
 
 export async function openConsole(dataDir) {
   const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -67,7 +68,17 @@ export async function openConsole(dataDir) {
   )
   const json = Response.json
   const missing = () => json({ error: 'Not found' }, { status: 404 })
-  async function read(url, mode) {
+  const desk = await localChatwoot(pg, load, data)
+  async function read(url, mode, init) {
+    if (
+      init &&
+      (init.method !== 'PUT' ||
+        !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/read$/.test(
+          url.pathname
+        ))
+    )
+      return missing()
+    if (url.pathname.includes('/tickets')) await desk.reconcile()
     const path = url.pathname
     const viewer = await one(
       "select v.*,p.email,p.first,p.last,concat_ws(' ',p.first,p.last) as name from fixture.viewer v join fixture.person p using(uid) where mode=$1",
@@ -159,11 +170,12 @@ export async function openConsole(dataDir) {
       identity,
       claws,
       data,
+      chatwootClaims: desk.config,
       checkout: { BILLING_SHADOW: account?.shadow },
     }
     if (account || path.startsWith('/api/claws/') || path === '/api/backups') {
       for (const route of routes) {
-        const res = await route(new Request(url), ctx)
+        const res = await route(new Request(url, init), ctx)
         if (res) return res
       }
     }
@@ -387,9 +399,9 @@ export async function openConsole(dataDir) {
       await pg.close()
       await server.close()
     },
-    read(url, mode = 'team') {
+    read(url, mode = 'team', init) {
       const result = tail
-        .then(() => read(url, mode))
+        .then(() => read(url, mode, init))
         .catch((e) => {
           if (e.status) return json({ error: e.message }, { status: e.status })
           console.error(e)

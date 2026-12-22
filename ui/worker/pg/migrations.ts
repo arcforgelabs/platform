@@ -681,4 +681,21 @@ CREATE POLICY member_visibility ON support_tickets AS RESTRICTIVE FOR SELECT TO 
       AND (origin_box IS NULL OR origin_box = ANY (app_boxes()))));
 `,
   },
+  {
+    version: 27,
+    d1: ['0051'],
+    sql: `
+CREATE TABLE support_read_positions (
+  ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+  viewer TEXT NOT NULL,
+  message_id BIGINT NOT NULL,
+  unread BIGINT NOT NULL CHECK (unread IN (0,1)),
+  PRIMARY KEY (ticket_id, viewer)
+);
+ALTER TABLE support_read_positions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_read_positions FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_read_positions TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_read_positions TO console_system;
+`,
+  },
 ]

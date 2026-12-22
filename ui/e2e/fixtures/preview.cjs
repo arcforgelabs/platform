@@ -50,11 +50,32 @@ async function start() {
         !['127.0.0.1:' + port, 'localhost:' + port].includes(
           req.headers.host
         ) ||
-        req.method !== 'GET'
+        !['GET', 'PUT'].includes(req.method)
       )
         return res.writeHead(403).end('Method not allowed')
       const u = new URL(req.url, 'http://127.0.0.1:' + port),
         s = u.pathname
+      let init
+      if (req.method === 'PUT') {
+        if (
+          !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/read$/.test(
+            s
+          ) ||
+          req.headers.origin !== 'http://' + req.headers.host ||
+          req.headers['content-type'] !== 'application/json'
+        )
+          return res.writeHead(403).end()
+        let body = ''
+        for await (const chunk of req) {
+          body += chunk
+          if (body.length > 256) return res.writeHead(413).end()
+        }
+        init = {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body,
+        }
+      }
       res.setHeader('cache-control', 'no-store')
       res.setHeader(
         'Content-Security-Policy',
@@ -78,7 +99,7 @@ async function start() {
       if (
         ['/api/', '/auth/', '/checkout/'].some((prefix) => s.startsWith(prefix))
       ) {
-        const response = await app.read(u, mode)
+        const response = await app.read(u, mode, init)
         return res
           .writeHead(response.status, Object.fromEntries(response.headers))
           .end(Buffer.from(await response.arrayBuffer()))

@@ -727,7 +727,7 @@ def verify_archive_migrator(dest):
 
 # Fixed observer in the installed owner. Never execute a candidate migrator
 # or ask the write job for a dry run. The plan slot is the only credential.
-D1_HISTORY_MANIFEST = "7e0531301c18e9d4364fb6dae6040950e37e9deb157d1f47163c40c273a439ad"
+D1_HISTORY_MANIFEST = "3ad7635934bb5a0466d6860f3e707f024eaeed528a14ad462b6ea5873d87e5c0"
 D1_PLAN = "/etc/arcforge/secrets/platform/plan/console.env"
 
 
@@ -738,7 +738,7 @@ def history_manifest(dest):
     executor = (root / "scripts/console/migrate.py").read_bytes()
     if (hashlib.sha256(manifest).hexdigest() != D1_HISTORY_MANIFEST
             or hashlib.sha256(executor).hexdigest() != CONSOLE_0041_MIGRATOR_SHA256):
-        raise Refused("D1 history requires the reviewed 0050 manifest and executor")
+        raise Refused("D1 history requires the reviewed 0051 manifest and executor")
     account = re.search(rb'^ACCOUNT = "([0-9a-f]{32})"$', executor, re.MULTILINE)[1].decode()
     entries = [line.split("  ") for line in manifest.decode().splitlines()]
     names = [name for _, name in entries]

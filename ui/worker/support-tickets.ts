@@ -13,6 +13,7 @@ export type TicketState = 'open' | 'waiting' | 'closed'
 export type AuthorKind = 'customer' | 'staff' | 'agent'
 
 export type Ticket = {
+  receipt?: { messageId: number; unread: boolean } | null
   latest?: Pick<TicketMessage, 'id' | 'kind' | 'body'>
   id: string
   account: string
