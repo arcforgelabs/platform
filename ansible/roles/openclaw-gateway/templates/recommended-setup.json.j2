@@ -118,7 +118,9 @@
     with internet. Administrators (box-roles.yml) chat on the host. -#}
 {%- if openclaw_gateway_limited_access | default(false) | bool -%}
 {%- set _ = setup.agents.defaults.sandbox.update({'mode': 'off'}) -%}
+{%- if not openclaw_gateway_seed_existing_sandbox_tools | default(false) | bool -%}
 {%- set _ = setup.agents.defaults.sandbox.docker.update({'network': 'bridge'}) -%}
+{%- endif -%}
 {%- set _ = setup.gateway.roles.definitions.member.update({'sandbox': 'required'}) -%}
 {%- set _ = setup.gateway.roles.definitions.observer.update({'sandbox': 'required'}) -%}
 {%- endif -%}
