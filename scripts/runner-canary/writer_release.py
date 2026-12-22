@@ -10,14 +10,21 @@ ISSUER_QUALIFICATION = None
 # Only pin a digest after independent qualification of the one-time installation.
 DELEGATION_SHA256 = None
 RELEASES = ()
+# Host, branch and admitted database writer identity for removal only.
+REMOVAL_DATABASE_SHA256 = None
 VERIFY_LOGINS = ()
 PILOT = "a12170db-2a1a-414b-8b88-96a48d72b2c1"
 
 
 def check(grant, digest, operation, compute, now, *, probe="", probe_end=""):
     if (grant != PILOT or not re.fullmatch("[0-9a-f]{64}", digest)
-            or operation not in ("create", "reconcile", "verify") or compute not in ("github", "blacksmith")):
+            or operation not in ("create", "reconcile", "verify", "remove") or compute not in ("github", "blacksmith")):
         raise ValueError("Unexpected pilot request")
+    if operation == "remove" and (compute != "github" or len(RELEASES) != 1
+            or not isinstance(REMOVAL_DATABASE_SHA256, str)
+            or not re.fullmatch("[0-9a-f]{64}", REMOVAL_DATABASE_SHA256)
+            or not isinstance(DELEGATION_SHA256, str) or not re.fullmatch("[0-9a-f]{64}", DELEGATION_SHA256)):
+        raise ValueError("Removal needs its own GitHub release and pinned delegation")
     if operation != "verify" and (probe != "" or probe_end != "" or VERIFY_LOGINS):
         raise ValueError("An access check cannot authorize a box action")
     if any(r[2] == "verify" for r in RELEASES):

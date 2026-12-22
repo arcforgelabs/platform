@@ -31,7 +31,7 @@ ENVIRONMENT = "runner-canary-writer-production"
 ENVIRONMENT_PATH = f"environments/{ENVIRONMENT}"
 SOURCE = re.compile(r"[0-9a-f]{40}")
 REVISION = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
-OPERATIONS = ("create", "reconcile", "verify")
+OPERATIONS = ("create", "reconcile", "verify", "remove")
 HOSTED_WRITER = f"github-actions:{REPOSITORY}"
 
 
@@ -45,6 +45,8 @@ class WriterInputs:
     probe_end: str = ""
 
     def __post_init__(self):
+        if self.operation == "remove" and self.compute != "github":
+            raise Refused("removal requires the protected GitHub runner")
         if self.operation == "verify":
             if (self.compute != "github" or not matches(SHA256, self.probe_sha256)
                     or not matches(re.compile("[1-9][0-9]{9}"), self.probe_end)):

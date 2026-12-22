@@ -1,0 +1,232 @@
+"""Private issuer and runner boundaries. No release or live transport by default."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import tempfile
+import time
+
+import pilot_removal
+import writer_release
+from supervised_install import digest as installation_digest
+from github_plan import metadata, oidc_url
+from github_writer import AUDIENCE, database_identity, job_identity, pg_environment
+from github_writer_dispatch import (
+    DISPATCH_PATH, SOURCE, WORKFLOW_PATH, WriterInputs, bind_dispatch, platform_repository,
+    protected_environment, verify_pending,
+)
+from pilot_removal import digest, require
+from removal_permit import RemovalPermit
+from staff_approval import CONFIG
+from writer import PostgresPermit
+from writer_release import PILOT
+
+
+def prior_job(created, observed, installed, journal):
+    """Only the independent issuer can read the append-only job journal."""
+    run = observed["run"]
+    require(re.fullmatch("[1-9][0-9]{0,19}", run) and observed["retired"] is True
+            and observed["status"] == "completed" and observed["create_receipt"] == digest(created)
+            and created["grant"] == observed["grant"] == PILOT)
+    entries = [json.loads((journal / (prefix + run)).read_bytes())
+               for prefix in ("reserved-", "watching-", "staged-", "retired-")]
+    previous = entries[0]
+    require(all(digest(entry) == digest(previous) for entry in entries)
+            and previous["operation"] == "create" and previous["run"] == run
+            and all(previous[k] == installed[k] for k in ("proof", "cluster", "store"))
+            and all(flag + run not in {p.name for p in journal.iterdir()}
+                    for flag in ("uncertain-", "reconcile-")))
+    staff = observed["staff_request"]
+    require(staff["github_run_id"] == run and staff["github_workflow_sha"] == previous["source"]
+            and type(staff["github_run_attempt"]) is int and staff["github_run_attempt"] == 1
+            and staff["github_workflow"] == WORKFLOW_PATH and staff["github_operation"] == "create"
+            and staff["github_compute"] == "github")
+    return previous
+
+
+def current(plan, expires):
+    now = time.time()
+    writer_release.check(PILOT, plan, "remove", "github", now)
+    require(type(expires) is int and now < expires <= min(now + 300, writer_release.RELEASES[0][7]))
+
+
+def dispatch_remove(api, source, *, created, observed, installed, journal, saved, state, inspect_saved):
+    """Single attended dispatch only. An ambiguous response requires reconciliation."""
+    require(SOURCE.fullmatch(source) and api.get("commits/main")["sha"] == source
+            and installation_digest(installed) == observed["delegation"] == writer_release.DELEGATION_SHA256)
+    prior_job(created, observed, installed, journal)
+    terms = WriterInputs(PILOT, sha256(saved).hexdigest(), "remove", "github")
+    require(terms.plan_sha256 != created["plan_sha256"])
+    pilot_removal.footprint(created, observed, state, inspect_saved(saved))
+    environment = protected_environment(api.get)
+    writer_release.check(PILOT, terms.plan_sha256, "remove", "github", time.time())
+    body = terms.dispatch_body()
+    response = api.post(DISPATCH_PATH, body)
+    return bind_dispatch(body, response, expected=terms, source=source, environment=environment)
+
+
+def request(dispatch, get, *, created, observed, installed, journal, state, plan,
+            saved, inspect_saved, expires):
+    """Build the private request for a separate Staff decision, never approval."""
+    delegation = installation_digest(installed)
+    require(delegation == writer_release.DELEGATION_SHA256)
+    terms = dispatch.inputs
+    require(terms.operation == "remove" and terms.compute == "github" and terms.grant == PILOT
+            and terms.plan_sha256 == sha256(saved).hexdigest() != created["plan_sha256"]
+            and observed["delegation"] == delegation and re.fullmatch("[a-f0-9]{64}", delegation))
+    current(terms.plan_sha256, expires)
+    previous = prior_job(created, observed, installed, journal)
+    require(get("commits/main")["sha"] == dispatch.source)
+    verify_pending(dispatch, get)
+    first = get("actions/runs/" + observed["run"])
+    require(str(first["id"]) == observed["run"] != str(dispatch.run)
+            and first["head_sha"] == previous["source"] and first["head_branch"] == "main"
+            and first["path"] == WORKFLOW_PATH and first["event"] == "workflow_dispatch"
+            and first["workflow_id"] == get("actions/runs/" + str(dispatch.run))["workflow_id"]
+            and platform_repository(first["repository"]) and platform_repository(first["head_repository"])
+            and type(first["run_attempt"]) is int and first["run_attempt"] == 1
+            and first["status"] == "completed" and first["conclusion"] == "success")
+    require(digest(inspect_saved(saved)) == digest(plan))
+    footprint = pilot_removal.footprint(created, observed, state, plan)
+    require(observed["staff_request"]["github_environment_id"] == dispatch.environment.id
+            and observed["staff_request"]["github_environment_revision"] == dispatch.environment.updated_at)
+    current(terms.plan_sha256, expires)
+    return dict(operation="remove", grant=PILOT, run=str(dispatch.run), source=dispatch.source,
+                environment=dispatch.environment.id, observed=digest(observed), delegation=delegation,
+                plan_sha256=terms.plan_sha256, footprint=footprint, expires=expires)
+
+
+def admit_once(dispatch, get, *, approved, verify_staff, **inputs):
+    """Independent issuer only. Reconcile a lost SQL response, never retry or upsert."""
+    approval = digest(approved)
+
+    def recheck():
+        require(verify_staff(approval) is True)
+        require(digest(request(dispatch, get, **inputs)) == approval == digest(approved))
+        current(approved["plan_sha256"], approved["expires"])
+
+    recheck()
+    observed = inputs["observed"]
+    client = PostgresPermit(Path("/usr/bin/psql"), {
+        "PATH": "/usr/bin:/bin", "PGSERVICE": "canary_admitter",
+        "PGSERVICEFILE": str(CONFIG / "admitter-pg-service"),
+        "PGPASSFILE": str(CONFIG / "admitter-pg-pass"),
+    })
+    require(client._request("""
+        WITH inserted AS (
+            INSERT INTO runner_canary.removal
+                (grant_id, effect_id, provider_id, state_lineage, approval_sha256, expires_at)
+            VALUES (:'grant'::uuid, :'effect'::uuid, :'provider'::bigint, :'lineage'::uuid,
+                    :'approval', to_timestamp(:'expires'::bigint))
+            RETURNING 1
+        )
+        SELECT EXISTS (SELECT FROM inserted);
+    """, grant=PILOT, effect=observed["effect"], provider=observed["provider_id"],
+        lineage=observed["state_lineage"], approval=approval, expires=approved["expires"]) is True)
+    recheck()
+    return approval
+
+
+def checked_bundle(record, run, source, plan):
+    """Reject a surplus credential or wrong recipient before issuing or consuming custody."""
+    require(set(record) == {"removal", "created", "observed", "database", "expires_at", "source", "run", "operation"})
+    removal = record["removal"]
+    db = record["database"]
+    require(set(removal) == {"operation", "grant", "run", "source", "environment", "observed",
+                             "delegation", "plan_sha256", "footprint", "expires"}
+            and removal["operation"] == record["operation"] == "remove"
+            and removal["run"] == record["run"] == run and removal["source"] == record["source"] == source
+            and removal["grant"] == record["created"]["grant"] == record["observed"]["grant"] == PILOT
+            and removal["plan_sha256"] == plan and removal["delegation"] == writer_release.DELEGATION_SHA256
+            and removal["delegation"] == record["observed"]["delegation"]
+            and digest(record["created"]) == record["observed"]["create_receipt"]
+            and digest(record["observed"]) == removal["observed"]
+            and type(record["expires_at"]) is int and removal["expires"] <= record["expires_at"]
+            and set(db) == {"host", "user", "password"} and re.fullmatch(r"[a-z0-9.-]+\.psdb\.cloud", db["host"])
+            and re.fullmatch(r"[!-~]{1,1024}", db["password"]))
+    current(plan, removal["expires"])
+    require(record["expires_at"] <= writer_release.RELEASES[0][7])
+    identity = database_identity(db["user"])
+    require(identity and identity[1] and identity[0] == record["observed"]["admission"]["writer"]
+            and digest([db["host"], identity[1], identity[0]]) == writer_release.REMOVAL_DATABASE_SHA256)
+    return removal
+
+
+def publication_terms(dispatch, installed, receipt, record, approval):
+    """Bind the independent admission to the exact private bundle without exposing it."""
+    removal = checked_bundle(record, str(dispatch.run), dispatch.source, dispatch.inputs.plan_sha256)
+    require(dispatch.inputs.operation == "remove" and dispatch.inputs.grant == PILOT
+            and digest(removal) == approval and dispatch.environment.id == removal["environment"]
+            and installation_digest(installed) == removal["delegation"] and record["expires_at"] <= receipt["end"])
+    return dict(operation="remove", run=str(dispatch.run), source=dispatch.source, approval=receipt["approval"],
+                plan_sha256=removal["plan_sha256"], staff_sha256=approval, bundle_sha256=digest(record))
+
+
+def publish(dispatch, get, installed, receipt, api, inspector, publisher, record, approval):
+    """After independent SQL and Staff verification. No second write on an uncertain response."""
+    from github_custody import create_once
+    from job_delegation import verify_admission
+    require(inspector and publisher and inspector != publisher)
+
+    def check():
+        return verify_admission(dispatch, get, installed, receipt, inspector, api, time.time())
+
+    admission, target = check()
+    expected = publication_terms(dispatch, installed, receipt, record, approval)
+    observed = api("GET", admission, publisher)["data"]
+    require(observed["metadata"]["version"] == 1 and not observed["metadata"]["destroyed"]
+            and observed["data"] == expected)
+    require((admission, target) == check()
+            and publication_terms(dispatch, installed, receipt, record, approval) == expected)
+    create_once(api, publisher, target, record)
+
+
+def runner_identity(env):
+    run, source = job_identity(env)
+    require(env["GITHUB_WORKFLOW_REF"] == f"arcforgelabs/platform/{WORKFLOW_PATH}@refs/heads/main"
+            and env["GITHUB_WORKFLOW_SHA"] == source and env["GITHUB_JOB"] == "writer"
+            and env["OPERATION"] == "remove" and env["COMPUTE"] == "github"
+            and env["RUNNER_ENVIRONMENT"] == "github-hosted" and env["GRANT"] == PILOT)
+    writer_release.check(PILOT, env["PLAN_SHA256"], "remove", "github", time.time())
+    return run, source
+
+
+def receive(env, opener):
+    """Use the existing one-run path only. Never fall back to a gateway or owner login."""
+    from job_delegation import custody
+    run, source = runner_identity(env)
+    identity = metadata(opener, oidc_url(env["ACTIONS_ID_TOKEN_REQUEST_URL"], AUDIENCE),
+                        "removal identity", headers={
+                            "Authorization": "Bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"],
+                        })["value"]
+
+    def recheck():
+        require(runner_identity(env) == (run, source))
+
+    record = custody(opener, identity, run, source, metadata, operation="remove", recheck=recheck)
+    recheck()
+    checked_bundle(record, run, source, env["PLAN_SHA256"])
+    return record
+
+
+def execute(record, *, env, workspace, saved, read_env, write_env,
+            authorize, observe, retired, confirm_absent):
+    """Only the protected runner may call this with independently authenticated services."""
+    run, source = runner_identity(env)
+    removal = checked_bundle(record, run, source, env["PLAN_SHA256"])
+
+    def allowed(approval):
+        current(removal["plan_sha256"], removal["expires"])
+        require(authorize(approval) is True)
+        current(removal["plan_sha256"], removal["expires"])
+        return True
+
+    current(removal["plan_sha256"], removal["expires"])
+    with tempfile.TemporaryDirectory() as directory:
+        credentials = Path(directory)
+        pg_environment(record["database"], credentials, "writer")
+        permit = RemovalPermit(credentials=credentials, created=record["created"], observed=record["observed"])
+        return pilot_removal.run(record["created"], record["observed"], removal,
+                                 workspace=workspace, tofu=Path("/usr/bin/tofu"), saved=saved,
+                                 read_env=read_env, write_env=write_env, authorize=allowed, reserve=permit,
+                                 observe=observe, retired=retired, confirm_absent=confirm_absent)

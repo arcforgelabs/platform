@@ -895,3 +895,56 @@ Run test-writer-control.py like test-job-delegation.py in an isolated network.
 This test uses fake discovery and login responses, disposable service tokens
 and a simulated pause. It waits for an old GitHub token to expire. It does
 not prove hardware, live IP checks, independent rollback or key custody.
+
+### Held pilot removal adapter
+
+The protected workflow still cannot dispatch removal. Keep releases, issuer,
+delegation and removal database pins empty. Do not create a pilot until the
+separate removal route has been qualified. A read or reconciliation does
+not count as the second write.
+
+The private issuer in hosted_removal.py checks the first run, its Staff
+request, the cleanup journal, installed delegation and exact saved plan.
+One GitHub dispatch requires a dedicated removal release. The new request
+binds a different run and needs a fresh Staff decision. Verify the independent
+signer, admission database permissions and first-job retirement before
+issuing anything. Never reuse a provider credential. The reviewed database
+pin covers the host, branch and admitted writer role only.
+
+Use admit_once only from the isolated admitter. The separate verifier must
+attest the exact publication terms before publish. The hosted runner checks
+the bundle again on receipt and before using the one-time SQL reservation.
+An interrupted dispatch, admission, publication or write must be reconciled
+before any further action. Preserve the immutable receipts and verify that
+the provider, state and cleanup evidence agree. No live service, protected
+workflow, database migration, owner access or grants are enabled here.
+
+### Disabled writer engine
+
+The independent host owns the dispatch journal. Keep one journal for the
+pilot across releases. A create and its separately approved removal each
+reserve an intent before their single GitHub POST. A missing reply leaves
+that reservation in place. Investigate the original run and provider state
+before any further action. Never delete or replace the journal to resume.
+
+Each Google worker must run under its assigned account. The inspector
+checks the installed policy. The requester obtains native Staff approval
+before the verifier records admission. The publisher compares that first
+version before writing the private bundle. Cleanup starts first and stays
+active through expiry and independent provider retirement. The existing
+45 second staging window includes Staff approval. An expired approval
+stops the run. It does not permit a retry.
+
+Keep the dispatch authority on the independent host, separate from the
+attempt journal. Use a single provisioned database for all writers covered
+by one control plan. Distinct configured targets can proceed concurrently.
+A restore excludes every target. A timeout or process exit never releases
+the reservation. The independent observer must sign retirement after the
+executor has stopped. Do not copy a database to another active authority.
+
+The service boundary still needs authenticated transport, independent
+observation, provider issuance and retirement, and workflow deployment.
+No module here is a release or a substitute for native approvals. Record
+each GitHub run link only after provider and state readback, sign-out,
+credential retirement and independent audit. Confirm that the same pilot
+instance is gone after removal.
