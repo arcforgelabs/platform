@@ -43,25 +43,46 @@ def play(work, tasks, extra_vars, env=None):
 
 
 class RelayAuth(unittest.TestCase):
-    def want(self, saved, new_box=False):
+    def want(self, saved, new_box=False, pending=False, **extra):
         tasks = yaml.safe_load((ROLE / 'tasks/recommended-setup.yml').read_text())
         names = [t.get('name') for t in tasks]
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
         (work / '.openclaw').mkdir()
         (work / '.openclaw/openclaw.json').write_text(json.dumps(saved))
+        if pending:
+            (work / '.arcforge-name-pending').touch()
         tasks = tasks[:names.index(RELAY) + 1]
         fact = tasks[0]['ansible.builtin.set_fact']
         fact['openclaw_gateway_recommended_setup'] = fact['openclaw_gateway_recommended_setup'].replace(
             "'recommended-setup.json.j2'", repr(str(ROLE / 'templates/recommended-setup.json.j2')))
         out = work / 'want.json'
         tasks.append({'ansible.builtin.copy': {'dest': str(out), 'content': '{{ openclaw_gateway_config_want | to_json }}'}})
-        run = play(work, tasks, {'openclaw_gateway_home': str(work), 'openclaw_gateway_new_box': new_box})
+        run = play(work, tasks, {'openclaw_gateway_home': str(work), 'openclaw_gateway_new_box': new_box, **extra})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return json.loads(out.read_text())
 
     def relay(self, want):
         return want.get('browser', {}).get('extensionRelay', {})
+
+    def test_native_updates_default_only_at_customer_onboarding(self):
+        expected = {'checkOnStart': True, 'auto': {'enabled': True}}
+        self.assertEqual(self.want(TOKEN, new_box=True)['update'], expected)
+        self.assertEqual(self.want(TOKEN, pending=True)['update'], expected)
+        for saved in (TOKEN, PROXY):
+            self.assertNotIn('update', self.want(saved))
+        for profile in ('team', 'maintenance'):
+            self.assertNotIn('update', self.want(TOKEN, new_box=True, openclaw_gateway_profile=profile))
+        self.assertNotIn('update', self.want(TOKEN, pending=True, openclaw_gateway_archive_action='archive-restore'))
+        self.assertNotIn('update', self.want(TOKEN, pending=True, openclaw_gateway_imported_agent={'content': 'bWFpbg=='}))
+
+    def test_native_updates_keep_customer_preferences(self):
+        choices = {'checkOnStart': False, 'auto': {'enabled': False}, 'channel': 'beta'}
+        self.assertEqual(self.want({**TOKEN, 'update': choices}, pending=True)['update'], choices)
+        self.assertEqual(self.want({**PROXY, 'update': choices})['update'], choices)
+        configured = self.want(TOKEN, new_box=True, openclaw_gateway_update_channel='beta')
+        self.assertEqual(configured['update']['channel'], 'beta')
+        self.assertIs(configured['update']['auto']['enabled'], True)
 
     def test_a_first_setup_takes_v2_only(self):
         # Onboarded in this run, or a first build that stopped after onboarding.

@@ -49,13 +49,19 @@
   when: openclaw_gateway_seeded_raw.content is defined
   no_log: true
 
-- name: Clear the first display name marker
-  ansible.builtin.file:
-    path: "{{ openclaw_gateway_home }}/.arcforge-name-pending"
-    state: absent
+# Only a fresh customer install or its interrupted onboarding gets this
+# default. Token auth alone is not evidence of a new box. The normal merge
+# preserves saved choices, including an explicit opt-out.
+- name: Recommend native OpenClaw automatic updates during customer onboarding
+  ansible.builtin.set_fact:
+    openclaw_gateway_recommended_setup: >-
+      {{ openclaw_gateway_recommended_setup
+         | combine({'update': {'checkOnStart': true, 'auto': {'enabled': true}}}, recursive=true) }}
   when:
     - openclaw_gateway_profile == 'customer'
-    - openclaw_gateway_name_pending.stat.exists
+    - openclaw_gateway_new_box | default(false) | bool or openclaw_gateway_name_pending.stat.exists
+    - openclaw_gateway_archive_action | default('') != 'archive-restore'
+    - openclaw_gateway_imported_agent.content | default('') | b64decode | trim == ''
 
 # Stock onboarding has token auth. A build retried before our first config
 # write also needs first-setup defaults.
@@ -378,6 +384,15 @@
   environment: "{{ openclaw_gateway_env }}"
   changed_when: false
   check_mode: false
+
+# Retain the onboarding marker through a failed first config write.
+- name: Clear the first display name marker
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.arcforge-name-pending"
+    state: absent
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_name_pending.stat.exists
 
 # Box keys left the state folder (platform#1052): every backup takes
 # ~/.openclaw, so the old copy goes once the valid config names ~/.arcforge.
