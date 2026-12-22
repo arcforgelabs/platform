@@ -5,6 +5,7 @@ No checkout, credit creation, wallet change, event ingestion or inference.
 Balances use integer 1e-8 AUD only after verifying the provider pricing unit.
 """
 from dataclasses import dataclass
+from copy import deepcopy
 import re
 
 
@@ -23,6 +24,10 @@ class GrantProof:
     at: int
     expires: int
     evidence: tuple[str, ...]
+    remaining_e8: int
+    observed_at: int
+    balance_evidence: str
+    reflected_ids: tuple[str, ...]
 
 
 def verify_grant(mapping, inventory, binding, at, readers):
@@ -55,14 +60,14 @@ def verify_grant(mapping, inventory, binding, at, readers):
     # Authenticate runtime owner, revision, identity and enforcement of the
     # current non-frozen, exclusive grant under the same reservation lock.
     need(readers.active_version(dict(binding), at) is True)
-    payment = readers.purchase(account, binding["purchase"])
-    grant = readers.metronome(payer.customer, payer.contract, payer.grant_id, at)
+    payment = deepcopy(readers.purchase(account, binding["purchase"]))
+    grant = deepcopy(readers.metronome(payer.customer, payer.contract, payer.grant_id, at))
     for row in (payment, grant):
         need(row["verified"] is True and row["mode"] == "production" and row["currency"] == "AUD")
         need(all(row[k] == binding[k] for k in ("account","customer","contract","grantId","purchase")))
         need(identifier(row["evidence"]))
         need(type(row["observedAt"]) is int and type(row["expires"]) is int
-             and row["observedAt"] <= at < row["expires"])
+             and 0 < row["observedAt"] <= at < row["expires"] <= 2**53 - 1)
     need(payment["paid"] is True and payment["disputed"] is False and payment["refunded"] is False)
     need(re.fullmatch(r"cs_live_[a-zA-Z0-9]+", payment["session"]))
     need(type(payment["creditCents"]) is int and payment["creditCents"] > 0)
@@ -75,12 +80,19 @@ def verify_grant(mapping, inventory, binding, at, readers):
     need(grant["operation"] in ("divide","DIVIDE") and type(grant["divisor"]) is int
          and grant["divisor"] == 100_000_000 and type(grant["unitRate"]) is int
          and grant["unitRate"] == 1 and grant["eligible"] is True)
-    need(readers.rate_and_unit_verified(dict(grant), at) is True)
+    need(readers.rate_and_unit_verified(deepcopy(grant), at) is True)
     need(type(grant["original"]) is int and grant["original"] == payment["creditCents"] * 1_000_000)
-    need(type(grant["remaining"]) is int and 0 < grant["remaining"] <= grant["original"])
+    need(type(grant["remaining"]) is int and 0 <= grant["remaining"] <= grant["original"] <= 2**53 - 1)
+    # Only confirmed deductions in this exact balance observation can
+    # release locally reserved spend. No matching by time or amount.
+    reflected = grant["reflectedIds"]
+    need(type(reflected) in (tuple, list) and all(identifier(item) for item in reflected))
+    need(len(set(reflected)) == len(reflected))
+    need(readers.snapshot_verified(deepcopy(grant), dict(binding), at) is True)
     # The wallet checks remaining minus all other holds and unacknowledged
     # deductions at commit. No free balance is inferred from this proof.
     return GrantProof(account, project, key, binding["serviceAccountId"], payer.customer, payer.contract, payer.grant_id,
                       binding["purchase"], binding["version"], binding["revision"], at,
                       min(payment["expires"], grant["expires"]),
-                      (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]))
+                      (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]),
+                      grant["remaining"], grant["observedAt"], grant["evidence"], tuple(sorted(reflected)))

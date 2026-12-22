@@ -26,6 +26,26 @@ The wallet still subtracts outstanding holds and settlements not yet
 reflected in the grant, each exactly once. This first version handles one
 verified grant, without pooling or automatic rollover.
 
+The production grant reader must include reflectedIds, a list of stable
+settlement IDs proven to have reduced this exact balance. An empty list
+acknowledges nothing. snapshot_verified(grant, binding, at) must verify
+the trusted source and exact grant, account, currency, remaining amount,
+observation time, expiration, evidence ID and every reflected ID against
+the authenticated ledger. Check transaction amounts and the absence of
+reversals. Never treat a successful ingest response as a balance receipt.
+Reject stale or rolled-back snapshots and contradictory evidence.
+
+GrantProof.remaining_e8 is the provider balance before local deductions.
+A verified zero proves exhaustion and allows final acknowledgement. It
+cannot fund a new hold. Missing evidence is unavailable, never zero.
+Require cumulative reflected IDs for this grant and exact net reductions.
+observed_at and expires are UTC milliseconds. balance_evidence identifies
+the same provider observation and reflected_ids is an immutable tuple.
+Commit these fields with the reservation. Compare a new observation with
+the last accepted one inside the same wallet transaction. An unknown ID,
+changed evidence at the same revision or unexplained balance drift must
+stop admission for reconciliation.
+
 ## After a closed UTC day
 
 Use openai_reconciliation.compare with a private durable SQLite database
