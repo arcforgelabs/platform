@@ -17,7 +17,8 @@
 # R2 bucket, the queues themselves, and clawrouter-private.
 
 locals {
-  bundle = "${path.module}/bundle"
+  bundle             = "${path.module}/bundle"
+  access_team_domain = "arcforgelabs.cloudflareaccess.com"
 }
 
 resource "cloudflare_workers_script" "edge" {
@@ -51,6 +52,7 @@ resource "cloudflare_workers_script" "edge" {
   # sent. A newer upstream migration goes here with old_tag = "v5".
 
   bindings = [
+    { type = "plain_text", name = "CLAWROUTER_ACCESS_TEAM_DOMAIN", text = local.access_team_domain },
     { type = "assets", name = "ASSETS" },
     { type = "durable_object_namespace", name = "BUDGET_LEDGER", class_name = "BudgetLedgerObject" },
     { type = "durable_object_namespace", name = "USAGE_LEDGER", class_name = "UsageLedgerObject" },
@@ -62,8 +64,8 @@ resource "cloudflare_workers_script" "edge" {
     { type = "queue", name = "USAGE_QUEUE", queue_name = "clawrouter-usage" },
   ]
 
-  # The admin token hash (CLAWROUTER_ADMIN_TOKEN_SHA256) and the vars
-  # (Access team domain and audience tag, admin emails, default tenant,
+  # The admin token hash (CLAWROUTER_ADMIN_TOKEN_SHA256) and the other vars
+  # (Access audience tag, admin emails, default tenant,
   # content retention, deploy env) were set by hand and stay as they are on
   # each upload, as upstream's keep_vars = true does. The audience tag must
   # stay the tag of the Access app in tofu/clawrouter-access. Moving the vars
@@ -77,10 +79,20 @@ resource "cloudflare_workers_script" "edge" {
   # drop the vars from state. Cloudflare also fills in the Durable Object
   # namespace ids, which the provider then plans as unknown (as in
   # tofu/clawsweeper-worker, Deploy #517). The list above is the set that
-  # live has besides the vars. Moving the vars into this stack (in name
+  # live has besides the remaining vars. Moving those into this stack (in name
   # order, then this ignore removed) is a follow-up.
   lifecycle {
     ignore_changes = [bindings]
+
+    # Check the refreshed list by name even when ignoring positional changes.
+    # A stale issuer makes every Staff login fail after Access accepts it.
+    postcondition {
+      condition = try([
+        for b in self.bindings : b.type == "plain_text" && b.text == local.access_team_domain
+        if b.name == "CLAWROUTER_ACCESS_TEAM_DOMAIN"
+      ] == [true], false)
+      error_message = "ClawRouter requires exactly one plaintext Access team domain matching the reviewed issuer. Reconcile the live binding before deploying."
+    }
   }
 }
 
