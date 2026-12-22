@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganisation } from '@/components/layout/use-organisation'
+import { Credits } from '@/features/onboarding/cloud-agent'
 import { OrganisationStatement } from './statement'
 
 type Day = {
@@ -133,6 +134,7 @@ export function RecordedSpend() {
   )
   return (
     <div className='grid min-w-0 gap-6'>
+      <Credits key={id} account={id} />
       <Card className='gap-5 rounded-2xl p-5'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
           <div>
@@ -285,7 +287,7 @@ export function RecordedSpend() {
           Only recorded charges are included. Unavailable costs are excluded.
         </p>
       </Card>
-      <OrganisationStatement key={id} accountId={id} />
+      <OrganisationStatement key={'statement-' + id} accountId={id} />
     </div>
   )
 }

@@ -5,7 +5,9 @@ import { useAccounts } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
 import { Header } from '@/components/layout/header'
 import { BuyBox, PlanArt } from '@/features/onboarding/buy-box'
+import { CloudAgent } from '@/features/onboarding/cloud-agent'
 import { LocalGateway } from '@/features/onboarding/local-gateway'
+import { readPurchaseSelection } from '@/features/onboarding/purchase-intent'
 
 export const Route = createFileRoute('/_authenticated/create-agent')({
   validateSearch: (search: Record<string, unknown>): { account?: string } => ({
@@ -102,7 +104,11 @@ function Setup({
         ))}
       </div>
       <div hidden={mode !== 'cloud'}>
-        <BuyBox account={account} />
+        {account && !readPurchaseSelection(account)?.sku ? (
+          <CloudAgent key={account} account={account} name={name} />
+        ) : (
+          <BuyBox account={account} />
+        )}
       </div>
       {mode === 'local' && (
         <div className='mt-7 space-y-6'>
