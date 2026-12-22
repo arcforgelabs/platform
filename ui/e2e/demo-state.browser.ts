@@ -23,7 +23,15 @@ test('an invite preview survives stale navigation until reload', async ({
   await page.waitForTimeout(11_500)
   await page.getByRole('link', { name: 'Usage', exact: true }).click()
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
-  await page.getByRole('heading', { name: /^Billing/ }).waitFor()
+  await expect(
+    page.getByRole('heading', { name: 'Usage & Billing', level: 1 })
+  ).toBeVisible()
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Usage and billing' })
+      .getByRole('link', { name: 'Billing' })
+  ).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('#section-panel')).toHaveCount(0)
   await page.getByRole('link', { name: 'People', exact: true }).click()
   await page.waitForLoadState('networkidle')
   await expect(

@@ -1,0 +1,1 @@
+import{h as e}from"./index-ChgSDK3h.js";var t=e;export{t as component};

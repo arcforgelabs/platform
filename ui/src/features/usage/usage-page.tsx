@@ -9,7 +9,7 @@ export function UsagePage({
   children: React.ReactNode
   description: string
 }) {
-  const { active, requested } = useOrganisation()
+  const { requested } = useOrganisation()
   return (
     <Page fluid title='Usage & Billing' pageHeading description={description}>
       <div className='mx-auto w-full max-w-[1080px]'>
@@ -21,7 +21,7 @@ export function UsagePage({
             <Link
               key={to}
               to={to}
-              search={{ account: requested ?? active?.id }}
+              search={{ account: requested }}
               className='-mb-px border-b-2 border-transparent pb-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current=page]:border-foreground aria-[current=page]:text-foreground'
               activeOptions={{ includeSearch: false }}
             >
