@@ -1,5 +1,6 @@
 import { useContext, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import {
   Cpu,
   HardDrive,
@@ -9,13 +10,16 @@ import {
   Server,
   DatabaseBackup,
 } from 'lucide-react'
-import { useBackups, type ClawBackups } from '@/lib/console-api'
+import { type Claw, demo, getJson, useMe } from '@/lib/api'
+import { type ClawBackups } from '@/lib/console-api'
+import { demoBackups } from '@/lib/demo-data'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
 import { SoonLabel } from '@/components/future-action'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryView } from '@/components/page'
+import { OrganisationPicker } from '@/features/team/organisation'
 import { GatewayContext, type Picker } from './context'
 
 type Machine = NonNullable<Picker['machines']>[number]
@@ -30,7 +34,7 @@ export function SystemsWorkspace() {
       <Header title='Systems' />
       <Main fluid>
         {!data ? (
-          <BackupInventory />
+          <ManagedInventory />
         ) : data.denied || data.unavailable || !data.machines ? (
           <div className='mx-auto max-w-5xl'>
             <h1 className='text-xl max-md:sr-only'>Systems</h1>
@@ -59,8 +63,73 @@ export function SystemsWorkspace() {
   )
 }
 
-function BackupInventory() {
-  const query = useBackups()
+const route = getRouteApi('/_authenticated/systems')
+function ManagedInventory() {
+  const me = useMe()
+  const { account } = route.useSearch()
+  const navigate = route.useNavigate()
+  return (
+    <QueryView query={me} what='Organisations'>
+      {(viewer) => {
+        const accounts = viewer.accounts ?? []
+        const active =
+          account === undefined && accounts.length === 1
+            ? accounts[0]
+            : accounts.find((a) => a.id === account)
+        return (
+          <div className='space-y-4'>
+            <div className='flex flex-wrap items-center gap-2'>
+              <h1 className='text-xl max-md:sr-only'>Systems</h1>
+              <OrganisationPicker
+                accounts={accounts}
+                active={active}
+                onChange={(id) => void navigate({ search: { account: id } })}
+              />
+            </div>
+            {!accounts.length ? (
+              <p role='status'>No organisation is available.</p>
+            ) : !active ? (
+              <p role='status'>
+                {account === undefined
+                  ? 'Select an organisation to view its systems.'
+                  : 'This organisation is unavailable. Select another organisation.'}
+              </p>
+            ) : (
+              <BackupInventory
+                key={JSON.stringify([viewer.uid ?? viewer.email, active.id])}
+                viewer={viewer.uid ?? viewer.email}
+                account={active.id}
+              />
+            )}
+          </div>
+        )
+      }}
+    </QueryView>
+  )
+}
+function BackupInventory({
+  viewer,
+  account,
+}: {
+  viewer: string
+  account: string
+}) {
+  // Backup rows carry no account. Only show an unambiguous, authorised match.
+  const query = useQuery({
+    queryKey: ['systems-backups', viewer, account],
+    gcTime: 0,
+    queryFn: async () => {
+      if (demo) return demoBackups
+      const [{ claws }, rows] = await Promise.all([
+        getJson<{ claws: Claw[] }>('/api/me/claws'),
+        getJson<ClawBackups[]>('/api/backups'),
+      ])
+      const scope = new Map<string, string | undefined>()
+      for (const claw of claws)
+        scope.set(claw.name, scope.has(claw.name) ? undefined : claw.account)
+      return rows.filter((row) => scope.get(row.claw) === account)
+    },
+  })
   return (
     <QueryView query={query} what='Backup records'>
       {(rows) => (
@@ -94,9 +163,11 @@ function Inventory({
   return (
     <div className='grid min-w-0 gap-5 md:grid-cols-[14rem_minmax(0,1fr)]'>
       <aside className='min-w-0 md:min-h-[calc(100svh-4rem)] md:border-e md:pe-4'>
-        <h1 className='mb-4 text-lg font-semibold text-strong max-md:sr-only'>
-          Systems
-        </h1>
+        {!backupOnly && (
+          <h1 className='mb-4 text-lg font-semibold text-strong max-md:sr-only'>
+            Systems
+          </h1>
+        )}
         <div className='relative'>
           <Search className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
           <Input
