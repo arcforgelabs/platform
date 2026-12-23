@@ -10,6 +10,8 @@ from verify_prepaid import verify_grant
 
 
 class Evidence(unittest.TestCase):
+    account = "c00001"
+
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
@@ -17,7 +19,7 @@ class Evidence(unittest.TestCase):
         for check in ("project_allowed", "authoritative_time", "active_version",
                       "verified_reservation", "complete_key_day", "rate_and_unit_verified", "snapshot_verified"):
             getattr(self.s, check).return_value = True
-        self.owner = dict(account="c00001", customer="customer", contract="contract",
+        self.owner = dict(account=self.account, customer="customer", contract="contract",
                           purchase="purchase", grantId="grant")
         self.binding = dict(self.owner, project="proj_fixture", serviceAccountId="svc",
                             keyRef="key", version=1, revision=1)
@@ -33,7 +35,7 @@ class Evidence(unittest.TestCase):
         self.payment = dict(row, paid=True, disputed=False, refunded=False, evidence="paid",
                             session="cs_live_fixture", creditCents=5000)
         self.grant = dict(row, evidence="ledger", type="PREPAID", accessType="SPEND", active=True,
-                          voided=False, archived=False, exclusive=True, alias="c00001",
+                          voided=False, archived=False, exclusive=True, alias=self.account,
                           metric="shared_aud_usage", service="ai", aggregation="SUM",
                           property="amount_aud_1e8", group="service", rounding=None,
                           operation="divide", divisor=100000000, unitRate=1, eligible=True,
@@ -44,8 +46,8 @@ class Evidence(unittest.TestCase):
     def inventory(self, end):
         window = m.Period(0, end)
         key = m.Resource("openai", "proj_fixture", "api_key", "key")
-        return m.Inventory(window, (m.Ownership("c00001", key, window, "installed", True),),
-                           (m.Payer("c00001", "customer", "contract", "grant", window, "payer", True),), True)
+        return m.Inventory(window, (m.Ownership(self.account, key, window, "installed", True),),
+                           (m.Payer(self.account, "customer", "contract", "grant", window, "payer", True),), True)
 
     def reserve(self):
         return verify_grant(m, self.inventory(2), dict(self.binding, provider="openai"), 1001, self.s)
