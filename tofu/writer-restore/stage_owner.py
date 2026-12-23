@@ -24,6 +24,7 @@ ROOT = Path("/var/lib/platform-writer-stage")
 # the environment, an uploaded payload or caller-controlled configuration.
 SOURCE = DIGEST = AUTHORITY = RETIREMENT = PRIVATE_PLAN = PLAN_LINK = None
 require = delivery.require
+PURCHASE = {"plan-claimed", "plan-bound", "spend-claimed", "post-verified"}
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,11 @@ def _directory(fd):
 
 
 def route():
+    from stage_link import Link, SPEND
+    if SPEND is not None:
+        require(PRIVATE_PLAN is None and type(PLAN_LINK) is Link and PLAN_LINK.policy is SPEND)
+        if AUTHORITY is not None:
+            PLAN_LINK.separate(AUTHORITY, RETIREMENT)
     require((callable(PRIVATE_PLAN) and PLAN_LINK is None)
             or (PRIVATE_PLAN is None and callable(PLAN_LINK)))
     return PRIVATE_PLAN, PLAN_LINK
@@ -56,6 +62,8 @@ class _Owner:
     def __init__(self, handles):
         self.handles = handles
         self.legacy, self.link = route()
+        if self.link is not None:
+            self.link.separate(AUTHORITY, RETIREMENT, self)
         self.attempt = None
         self.lost = False
         self.records = {}
@@ -152,9 +160,13 @@ class _Owner:
         legacy, link = route()
         require(legacy is self.legacy and link is self.link and delivery.freeze(ticket) == original)
         if link is not None:
-            link(self, ticket, original)
-            raise RuntimeError("Private review cannot establish boot")
-        require(legacy(attempt, dict(ticket)) is True and self.current(attempt.nonce)
+            from stage_link import Link
+            if not (type(link) is Link and link(self, ticket, original) is True
+                    and link.completed and PURCHASE <= self.records.keys()):
+                raise RuntimeError("Private review cannot establish boot")
+        else:
+            require(legacy(attempt, dict(ticket)) is True)
+        require(self.current(attempt.nonce)
                 and AUTHORITY.boot_verified(attempt) is True)
         self._record("boot-verified")
         return True
@@ -178,7 +190,12 @@ def deliver():
             complete = False
             attempt = owner.begin()
             try:
+                legacy, link = route()
+                require(legacy is owner.legacy and link is owner.link)
                 with AUTHORITY.credentials(attempt) as pair:
+                    if owner.link is not None:
+                        delivery.check_pair(attempt.path, *pair)
+                        owner.reader_end = pair[1].expires
                     complete = delivery.stage(DIGEST, *pair, owner, owner.consume,
                                               nonce=attempt.nonce) is True
             finally:
@@ -186,7 +203,8 @@ def deliver():
             require(complete and not owner.lost and
                     set(owner.records) == {"intent", "reserved", "probe", "qualified",
                                            "offered", "boot-verified", "deleting",
-                                           "object-absent", "credentials-retired"})
+                                           "object-absent", "credentials-retired"} |
+                                          (PURCHASE if owner.link is not None else set()))
         return True
     except Exception:
         pass
