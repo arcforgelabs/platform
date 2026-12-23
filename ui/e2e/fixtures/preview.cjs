@@ -4,19 +4,23 @@ const fs = require('fs'),
 const base = p.resolve(__dirname, '../..')
 const root = p.resolve(base, 'dist')
 const real = process.argv.includes('--real-lab')
+const billing = process.argv.includes('--billing-lab')
 const lab = real || process.argv.includes('--support-lab')
-const port = Number(process.env.PORT || (real ? 32886 : lab ? 32885 : 32883))
+const port = Number(process.env.PORT || (billing ? 32887 : real ? 32886 : lab ? 32885 : 32883))
+if (billing && (lab || port !== 32887 || process.argv.includes('--persist') || process.argv.includes('--check')))
+  throw Error('Billing Lab requires its own disposable preview')
 if (lab && (port!==(real?32886:32885) || process.argv.includes('--persist') || process.argv.includes('--check'))) throw Error('Use a separate in-memory Support Lab port')
 if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw Error('Invalid PORT')
-if (!lab || real) fs.accessSync(p.join(root, 'index.html'))
+if ((!lab || real) && !billing) fs.accessSync(p.join(root, 'index.html'))
 async function start() {
   const { openConsole } = await import('./console.mjs')
-  const hub=lab||process.argv.includes('--bare')||process.argv.includes('--check')?null:require('./clawhub.cjs').clawHubPreview()
+  const balances = billing ? await (await import('./billing-lab.mjs')).billingLab() : null
+  const hub=billing||lab||process.argv.includes('--bare')||process.argv.includes('--check')?null:require('./clawhub.cjs').clawHubPreview()
   const app = await openConsole(
     process.argv.includes('--persist')
       ? p.join(base, '.preview-pg-' + port)
-      : undefined,hub,lab,real
+      : undefined,hub,lab,real, billing ? () => balances.get('reflected') : undefined
   )
   const snapshot = p.join(__dirname, 'catalog.json')
   if (!lab && !hub && !process.argv.includes('--bare')) {
@@ -59,6 +63,7 @@ async function start() {
         return res.writeHead(403).end('Method not allowed')
       const u = new URL(req.url, 'http://127.0.0.1:' + port),
         s = u.pathname
+      if (billing && req.method !== 'GET') return res.writeHead(403).end()
       let init
       if (req.method !== 'GET') {
         if (
@@ -111,7 +116,7 @@ async function start() {
           .writeHead(response.status, Object.fromEntries(response.headers))
           .end(Buffer.from(await response.arrayBuffer()))
       }
-      if (lab && !real) {
+      if (billing || (lab && !real)) {
         // Reuse only public static files. Never proxy headers, API requests or writes.
         if(req.method!=='GET')return res.writeHead(403).end()
         const asset=p.extname(s)?s:'/index.html'

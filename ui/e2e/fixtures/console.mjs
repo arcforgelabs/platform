@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { localChatwoot } from './chatwoot.mjs'
 
-export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false) {
+export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false,billingSnapshot) {
+  if (billingSnapshot && (dataDir || real || supportLabEnabled || hub))
+    throw Error('Billing Lab requires an isolated in-memory console')
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const server = await createServer({
     root,
@@ -581,6 +583,15 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       if (!row?.wallet) return missing()
       const prepaidE8 = (await creditLeftCents(await data.forAccount(id),id,asOf)) * 1_000_000
       const w = {...row.wallet,prepaidE8}
+      if (billingSnapshot) {
+        const snapshot = billingSnapshot(id)
+        if (!snapshot || snapshot.account !== id) return missing()
+        for (const field of ['prepaidE8', 'heldE8', 'settledNotPostedE8']) {
+          if (!Number.isSafeInteger(snapshot[field]) || snapshot[field] < 0) return missing()
+          w[field] = snapshot[field]
+        }
+        if (w.prepaidE8 < w.heldE8 + w.settledNotPostedE8) return missing()
+      }
       return json({
         ...w,
         accountId: id,
