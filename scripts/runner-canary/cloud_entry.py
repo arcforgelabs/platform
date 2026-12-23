@@ -5,7 +5,6 @@ Install modules in the isolated interpreter. Copy this file to exactly one
 A separate reviewed release must pin the signer endpoints and dispatch key.
 """
 from dataclasses import asdict
-from hashlib import sha256
 import os
 import re
 import sys
@@ -50,11 +49,7 @@ def _payload(service, lane, operation):
     # Paths, callbacks and the cleanup journal are trusted local capabilities.
     # Bind the exact data consumed by each worker without exporting the data.
     if lane == "requester":
-        data = service.inputs
-        if operation == "create":
-            return digest([data["manifest"], data["plan_receipt"]])
-        return digest([data["created"], data["observed"], data["state"], data["plan"],
-                       sha256(data["saved"]).hexdigest(), data["expires"]])
+        return digest(service.inputs)
     if lane == "publisher":
         return digest([service.admission, service.bundle, service.settings])
     if lane == "verifier":

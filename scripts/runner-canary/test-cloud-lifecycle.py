@@ -50,7 +50,7 @@ class Lifecycle(unittest.TestCase):
         self.owner = SimpleNamespace(authority=f.local, dispatcher=f.local, exchange=None, invocation="7"*32,
             address="100.64.0.1", context=ctx, subjects=subjects, project_number="12345",
             owner_ready=Mock(), github_ready=Mock(), current=lambda pin: pin == digest(self.common),
-            prepare=self.prepare, stopped=Mock(return_value=True))
+            requester_socket=Mock(), prepare=self.prepare, stopped=Mock(return_value=True))
         self.enterContext(patch.object(mod, "INSTALLATION", self.owner))
         self.enterContext(patch.object(mod, "serve", return_value=nullcontext(self.receive)))
         self.original_launch = mod.cloud_assignment.launch
@@ -62,9 +62,9 @@ class Lifecycle(unittest.TestCase):
     def hub(self):
         return self.owner.exchange
 
-    def prepare(self, lane, receipt, claims, row):
+    def prepare(self, lane, receipt, claims, row, *, requester_digest=None):
         task = self.fixture.task(lane, "create")
-        order = dict(self.common, lane=lane, voter=1, payload="7"*64, identity=task["template"]["serviceAccount"],
+        order = dict(self.common, lane=lane, voter=1, payload=requester_digest or "7"*64, identity=task["template"]["serviceAccount"],
                      execution=task["name"].split("/")[-1])
         services = SimpleNamespace(current=lambda pin: pin == digest(order), order=order,
             owner_reader=Mock(), github_reader=Mock(), proof=mod.cloud_readers.proof)
@@ -95,6 +95,7 @@ class Lifecycle(unittest.TestCase):
     def test_order_and_retirement(self):
         # The fixture's launch uses the same accepted-receipt and dispatch checks.
         self.prepare_accepted()
+        self.enterContext(patch.object(mod._Run, "_projection", return_value={"fixture": True}))
         with self.run_context() as session:
             for lane in mod._SEQUENCE:
                 claims = mod.claim(lane, self.row, int(time.time()))
@@ -134,6 +135,7 @@ class Lifecycle(unittest.TestCase):
         self.prepare_accepted()
         owner, bound = self.owner, self.bound
         self.enterContext(patch.object(mod, "_ready"))
+        self.enterContext(patch.object(mod, "_issuer_peer", return_value=(101, 102, 103)))
         inventory = {}
         for lane in mod._SEQUENCE:
             inventory[lane] = dict(name=mod.cloud_jobs.PARENT + "/jobs/writer-" + lane,
