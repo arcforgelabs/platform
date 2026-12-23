@@ -146,7 +146,19 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(outbound, [{"src": [tag], "dst": ["tag:openbao"], "ip": ["tcp:8200"]}, exchange])
         inbound = [g for g in rules["grants"] if "tag:writer-restore" in g["dst"] or "*" in g["dst"]]
         proof = {"src": ["tag:writer-proof"], "dst": ["tag:writer-restore"], "ip": ["tcp:9444"]}
-        self.assertEqual(inbound, [exchange, proof])
+        xforge = {"src": ["100.110.10.90"], "dst": ["tag:writer-restore"], "ip": ["tcp:9445"]}
+        self.assertEqual(inbound, [exchange, proof, xforge])
+
+    def test_only_xforge_windows_has_the_private_writer_route(self) -> None:
+        rules = policy()
+        address = "100.110.10.90"
+        route = {"src": [address], "dst": ["tag:writer-restore"], "ip": ["tcp:9445"]}
+        self.assertEqual([g for g in rules["grants"] if address in g["src"]], [route])
+        self.assertEqual([g for g in rules["grants"] if "tcp:9445" in g.get("ip", [])], [route])
+        target = "tag:writer-restore:9445"
+        self.assertEqual([t["src"] for t in rules["tests"] if target in t.get("accept", [])], [address])
+        for other in ("tag:gateway", "tag:writer-signers", "tag:writer-proof", "tag:runner-canary-plan"):
+            self.assertTrue(any(t["src"] == other and target in t.get("deny", []) for t in rules["tests"]))
 
     def test_proof_and_plan_tags_have_separate_routes(self) -> None:
         rules = policy()

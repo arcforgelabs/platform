@@ -102,6 +102,12 @@
       "ip": ["tcp:9444"],
     },
     {
+      // #2059 XForge Windows only. The service separately verifies one approved job at a time.
+      "src": ["100.110.10.90"],
+      "dst": ["tag:writer-restore"],
+      "ip": ["tcp:9445"],
+    },
+    {
       // Dedicated restore host. OpenBao also pins the device address.
       "src": ["tag:writer-restore"],
       "dst": ["tag:openbao"],
@@ -404,6 +410,15 @@
   "ssh": [],
 
   "tests": [
+    {
+      "src": "100.110.10.90",
+      "accept": ["tag:writer-restore:9445"],
+      "deny": ["tag:writer-restore:9443", "tag:writer-restore:9444", "tag:writer-restore:22", "tag:writer-restore:2222"],
+    },
+    {"src": "tag:gateway", "deny": ["tag:writer-restore:9445"]},
+    {"src": "tag:writer-signers", "deny": ["tag:writer-restore:9445"]},
+    {"src": "tag:writer-proof", "deny": ["tag:writer-restore:9445"]},
+    {"src": "tag:runner-canary-plan", "deny": ["tag:writer-restore:9445"]},
     {
       "src": "tag:writer-signers",
       "accept": ["tag:openbao:8200", "tag:writer-restore:9443"],
