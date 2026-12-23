@@ -14,7 +14,7 @@ box or console (proxy key clawrouter-live-...)
 
 Wrangler created the Worker in October 2026 (health 0.4.0, migration
 tag v5). The original adoption targeted v0.5.0 (#1276, #1279).
-The current bundle targets v0.6.0 on that same Worker.
+The current bundle targets upstream main at `2572a527` on that same Worker.
 A clean start on the same Worker is not possible: its Durable Object state
 stays.
 
@@ -37,7 +37,7 @@ source never builds on the gateway or a workstation with keys. To move to a
 new release: change `tag` and `commit` in `RELEASE`, take the artifact of the
 failing check, commit it, and read the upstream migrations first.
 
-The release is pinned to upstream v0.6.0. The build compiles the provider
+The release is pinned to upstream main at `2572a527`. The build compiles the provider
 snapshot and admin assets, then bundles `worker/index.ts` with the bundler
 from the locked Wrangler dependency. It retains the five existing Durable
 Object exports. The upstream example configuration in the artifact is for
@@ -47,7 +47,7 @@ The Worker-only patch keeps the internal runtime endpoint closed and uses
 normal ingress without a pool. Keep existing request limits.
 
 GPT-6.2 is now upstream. The Baseten and Meta pricing overlay still applies.
-Before updating the release, verify the peeled tag, update both the build
+Before updating the release, verify the tag or main ancestry, update both the build
 guard and RELEASE, review every patch and check the object exports. Fetch
 only the hosted build artifact and verify SHA256SUMS. Require a matching
 second build and review the live plan separately before activation.
@@ -108,6 +108,15 @@ now in `main.tf`: the hand-set 30 s CPU limit, and a `bindings` list that
 diffed by position against the imported one (other order, hand-set vars
 in it). The upload now sends the bindings in state (`ignore_changes`), so
 it keeps every live binding and var.
+
+## Usage history
+
+The [usage ledger](https://github.com/openclaw/clawrouter/blob/2572a527bde4b06fff48be66e2844b3de4f90b06/docs/personal-usage-reporting.md)
+folds individual records older than 24 hours into 15-minute totals. Reports
+cover 30 days. Verify daily per-policy costs across the transition before
+sending deltas. Never reset the meter checkpoint. Keep existing accounts,
+grants and policies. The snapshot cannot recover individual usage rows.
+A pre-transition Worker can miss compacted usage and duplicate receipts.
 
 ## Rollback
 

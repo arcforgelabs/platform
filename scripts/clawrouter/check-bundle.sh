@@ -65,14 +65,18 @@ if "$stage"; then
   git -C "$work/src" apply "$extra"
 fi
 
-# The v0.6.0 default wrapper adds a separate container runtime. Build
+# The upstream default wrapper adds a separate container runtime. Build
 # the canonical Worker entry directly, as in staging, plus the console.
-[[ "$repo" = openclaw/clawrouter && "$tag" = v0.6.0 && "$commit" = f39c7dc32f0aebfbf9925bcf6d322b76b2a556b9 ]]
+[[ "$repo" = openclaw/clawrouter && "$tag" = main && "$commit" = 2572a527bde4b06fff48be66e2844b3de4f90b06 ]]
 (
   cd "$work/src"
   pnpm install --frozen-lockfile >/dev/null
   pnpm provider:compile -- --output worker/generated/provider-snapshot.json
   pnpm --dir admin build
+  # The new usage ledger folds older detail. Test the patched source before packaging.
+  node --test worker/test/usage-tier-*.test.mjs worker/test/grant-usage.test.mjs \
+    worker/test/grant-scope.test.mjs worker/test/budget-scope.test.mjs \
+    worker/test/budget-lifecycle.test.mjs worker/test/openai-default-tier.test.mjs
   node --input-type=module <<'JS'
 import { createRequire } from 'node:module'
 const { build } = createRequire(import.meta.resolve('wrangler/package.json'))('esbuild')
