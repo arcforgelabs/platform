@@ -54,7 +54,8 @@ sudo bash scripts/support-lab/lab stop
 Chatwoot, the OpenClaw gateway and its tools stay in their local lab boundaries.
 The gateway sends requests to a private loopback relay. The relay alone reads
 the provider key and can connect only to the resolved OpenAI API addresses.
-The relay uses GPT-6.2 Sol with low reasoning and sends text only. Each relay
+The relay uses GPT-6.2 Sol with low reasoning and sends only the
+current turn's signed conversation evidence and published articles. Each relay
 launch allows 24 attempts, reserves at most 240,000 input bytes including
 request overhead, and limits each response to 640 completion tokens. The
 relay journal reports duration and token counts without prompts or keys.
