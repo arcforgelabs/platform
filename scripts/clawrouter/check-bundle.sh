@@ -65,6 +65,24 @@ if "$stage"; then
   git -C "$work/src" apply "$extra"
 fi
 
+# Outside automatic patch discovery. Enabling this requires a reviewed RELEASE
+# change, a SQLite object migration and the private service bindings.
+case "$(value prepaid_overlay)" in
+  "") ;;
+  v1)
+    [[ "$stage" == false && "${GITHUB_ACTIONS:-}" == true ]]
+    extra="$(realpath scripts/clawrouter/prepaid-overlay.patch)"
+    git -C "$work/src" apply --check "$extra"
+    git -C "$work/src" apply "$extra"
+    for name in route dispatch send fence; do
+      module="prepaid-$name.mjs"
+      test ! -e "$work/src/worker/$module"
+      cp "scripts/clawrouter/$module" "$work/src/worker/$module"
+    done
+    ;;
+  *) echo "bad prepaid_overlay in RELEASE" >&2; exit 1 ;;
+esac
+
 # The upstream default wrapper adds a separate container runtime. Build
 # the canonical Worker entry directly, as in staging, plus the console.
 [[ "$repo" = openclaw/clawrouter && "$tag" = main && "$commit" = 2572a527bde4b06fff48be66e2844b3de4f90b06 ]]

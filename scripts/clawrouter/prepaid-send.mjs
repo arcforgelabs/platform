@@ -33,7 +33,7 @@ export function operationBytes(model, input, outputLimit) {
 
 // Construct once with trusted object-local dependencies. Never take binding,
 // key, account, clock, fetch or policy state from the request.
-export function dedicatedSender({ storage, account, walletPublicKey, current, transport = fetch }) {
+export function dedicatedSender({ storage, account, walletPublicKey, current, prepare, transport = fetch }) {
   need(typeof account === 'string' && /^c[0-9a-hjkmnp-tv-z]{5}$/.test(account) && account !== 'c8g5zq')
   need(walletPublicKey.type === 'public' && walletPublicKey.algorithm.name === 'Ed25519')
 
@@ -46,12 +46,15 @@ export function dedicatedSender({ storage, account, walletPublicKey, current, tr
       need(signature instanceof Uint8Array && signature.length === 64)
       need(await crypto.subtle.verify('Ed25519', walletPublicKey, new Uint8Array(signature), message))
 
+      // The object can load private custody only after authenticating the ticket.
+      // The synchronous transaction below must recheck its installed revision.
+      const material = prepare ? await prepare(c) : undefined
       let key
       const authority = {
         currentAndVerified(checked, digest) {
           need(digest === sha256)
           // Synchronous within the same transaction as the irreversible fence.
-          const state = current(checked.policy, checked.resource)
+          const state = current(checked.policy, checked.resource, material)
           need(state.mode === 'dedicated' && state.active === true && state.frozen === false &&
             state.fallback === false && state.priceId === priceId && state.model === checked.model)
           need(identity.every(k => checked[k] === state[k]))

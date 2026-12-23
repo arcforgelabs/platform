@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
+import { prepaidObject } from './prepaid-dispatch.mjs'
+import { prepaidRoute } from './prepaid-route.mjs'
 import { installFence } from './prepaid-fence.mjs'
 import { admissionBytes, dedicatedSender, operationBytes } from './prepaid-send.mjs'
 
@@ -40,7 +42,7 @@ async function fixture(t) {
       if (state.lost) throw Error('private transport detail')
       return new Response('ok', { status: state.status ?? 200 })
     } })
-  return { send, state, ticket, calls, sign }
+  return { send, state, ticket, calls, sign, db }
 }
 
 test('canonical signer fixture and exact single egress', async t => {
@@ -93,3 +95,137 @@ for (const scenario of [{ lost: true }, { status: 307 }, { status: 503 }]) {
     assert.equal(calls.length, 1)
   })
 }
+
+test('box routing requires explicit ownership and sends only the claimed text operation', async t => {
+  const { send, state, ticket, calls, sign } = await fixture(t)
+  Object.assign(ticket.claim, { policy: 'box_b00001', resource: 'b00001' })
+  Object.assign(state, ticket.claim)
+  ticket.signature = await sign(ticket)
+  const catalog = 'openai/model.1'
+  const auth = { policyId: state.policy, authType: 'proxy_key', credentialId: state.policy + '_key',
+    policy: { generation: 'one', enabled: true, tokenRole: 'service',
+      tenantId: state.account, providers: ['openai'], models: [catalog] } }
+  const select = () => ({ catalog, model: state.model,
+    request: new Request('https://router.invalid/v1/responses', {
+      method: 'POST', headers: { 'idempotency-key': 'r1' },
+    }),
+    body: { input: ticket.input, model: catalog, max_output_tokens: 32 },
+  })
+  let mode = 'dedicated'
+  let result = { status: 'claimed', ticket }
+  const operations = []
+  const env = {
+    ARC_PREPAID_WALLET: { classify: () => mode, admit(op) { operations.push(op); return result } },
+    ARC_PREPAID_DISPATCH: { getByName: account => account === state.account && { dispatch: send } },
+  }
+  assert.equal((await prepaidRoute({}, auth, select)).status, 503)
+  assert.equal((await prepaidRoute(env, auth)).status, 403)
+  assert.equal((await prepaidRoute(env, { ...auth, authType: 'access' }, select)).status, 403)
+  assert.equal((await prepaidRoute(env, auth, () => ({ ...select(), body: {
+    ...select().body, background: true,
+  } }))).status, 403)
+  mode = 'pending'
+  assert.equal((await prepaidRoute(env, auth, select)).status, 503)
+  mode = 'legacy'
+  assert.equal(await prepaidRoute(env, auth, select), null)
+  mode = 'dedicated'
+  assert.equal(operations.length, 0)
+  for (const [status, code] of [['insufficient', 402], ['duplicate', 409], ['unverified', 503]]) {
+    result = { status }
+    assert.equal((await prepaidRoute(env, auth, select)).status, code)
+  }
+  result = { status: 'claimed', ticket: { ...ticket, input: 'different' } }
+  assert.equal((await prepaidRoute(env, auth, select)).status, 503)
+  assert.equal(calls.length, 0)
+  result = { status: 'claimed', ticket }
+  const replies = await Promise.all([prepaidRoute(env, auth, select), prepaidRoute(env, auth, select)])
+  assert.deepEqual(replies.map(r => r.status).sort(), [200, 503])
+  assert.equal(calls.length, 1)
+  assert.deepEqual(operations.at(-1), { account: 'c00001', policy: 'box_b00001',
+    generation: 'one', credentialId: 'box_b00001_key', resource: 'b00001', requestId: 'r1',
+    catalog, model: 'model.1', input: 'hello', outputLimit: 32 })
+})
+
+async function objectFixture(t) {
+  const { state, ticket, db } = await fixture(t)
+  const { credential, ...metadata } = state
+  const identity = { ...metadata, expires: Date.now() + 60000, identityVerified: true, responsesOnly: true }
+  const storage = {
+    sql: { exec(query, ...args) {
+      const stmt = db.prepare(query)
+      return stmt.columns().length ? stmt.all(...args) : stmt.run(...args)
+    } },
+    transactionSync(fn) {
+      db.exec('BEGIN IMMEDIATE')
+      try { fn(); db.exec('COMMIT') } catch (e) { db.exec('ROLLBACK'); throw e }
+    },
+  }
+  const ctx = { storage, id: { equals: name => name === state.account } }
+  const change = values => db.prepare('INSERT OR REPLACE INTO prepaid_identity VALUES(?, ?, ?)')
+    .run(state.policy, state.resource, JSON.stringify({ ...identity, ...values }))
+  let reads = 0, sends = 0
+  const reply = { object: 'response', id: 'resp_fixture', model: state.model, status: 'completed',
+    error: null, output: 'private response',
+    usage: { input_tokens: 50, output_tokens: 20, total_tokens: 70, input_tokens_details: { cached_tokens: 5 } } }
+  const env = {
+    ARC_PREPAID_DISPATCH: { idFromName: name => name },
+    ARC_PREPAID_VERIFY_KEY: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('hex'),
+    ARC_PREPAID_CUSTODY: { readDedicated(owner) {
+      reads++
+      return { ...owner, credential, responsesOnly: true }
+    } },
+  }
+  class Base { constructor(ctx, env) { this.ctx = ctx; this.env = env } }
+  const ObjectClass = prepaidObject(Base, () => {
+    sends++
+    return Response.json(reply, { headers: { 'x-request-id': 'req_test' } })
+  })
+  const open = () => new ObjectClass(ctx, env)
+  const object = open()
+  change({})
+  const usage = () => open().usage(state.account, ticket.claim.requestId, ticket.claim.reservationId)
+  return { object, open, ticket, change, env, reply, usage, reads: () => reads, sends: () => sends }
+}
+
+test('private object commits one usage receipt and supports restart and repeat read', async t => {
+  const f = await objectFixture(t)
+  const replies = await Promise.allSettled([f.object.dispatch(f.ticket), f.object.dispatch(f.ticket)])
+  assert.equal(replies.filter(item => item.status === 'fulfilled').length, 1)
+  await assert.rejects(f.open().dispatch(f.ticket), /held/)
+  assert.equal(f.sends(), 1)
+  const { expires, freezeId, ...expected } = f.ticket.claim
+  const receipt = f.usage()
+  assert.deepEqual(receipt, { status: 'observed', sha256: f.ticket.sha256, providerRequest: 'req_test',
+    event: { ...expected, generationId: 'resp_fixture', input: 50, output: 20, cached: 5 } })
+  assert.deepEqual(f.usage(), receipt)
+  assert.throws(() => f.object.usage('c00002', 'r1', 'hold1'), /held/)
+  assert.deepEqual(f.object.usage('c00001', 'other', 'hold1'), { status: 'held' })
+})
+
+test('ambiguous response leaves consumed ticket held without a usage receipt', async t => {
+  const f = await objectFixture(t)
+  f.reply.usage.input_tokens_details.cached_tokens = 51
+  await assert.rejects(f.object.dispatch(f.ticket), /held/)
+  assert.deepEqual(f.usage(), { status: 'held' })
+  await assert.rejects(f.open().dispatch(f.ticket), /held/)
+  assert.equal(f.sends(), 1)
+})
+
+test('tenant, expiry, freeze and mid-lookup revision changes cannot send', async t => {
+  const f = await objectFixture(t)
+  for (const stale of [{ expires: Date.now() }, { frozen: true }, { project: 'proj_other' }]) {
+    f.change(stale)
+    await assert.rejects(f.object.dispatch(f.ticket), /held/)
+  }
+  assert.equal(f.reads(), 0)
+  f.change({})
+  const read = f.env.ARC_PREPAID_CUSTODY.readDedicated
+  f.env.ARC_PREPAID_CUSTODY.readDedicated = owner => {
+    f.change({ revision: 3 })
+    return read(owner)
+  }
+  await assert.rejects(f.object.dispatch(f.ticket), /held/)
+  assert.equal(f.reads(), 1)
+  assert.equal(f.sends(), 0)
+  assert.deepEqual(f.usage(), { status: 'held' })
+})
