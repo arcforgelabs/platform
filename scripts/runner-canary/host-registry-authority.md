@@ -27,3 +27,35 @@ enroll=False. No read-only session can claim or commit. On either side any
 missing evidence, timeout, tamper, identity drift or disconnect requires a
 hold and independent reconciliation. A local commit does not prove listener
 removal or authorize service activation, purchases or policy changes.
+
+## Connecting the two private processes
+
+The disabled host_registry_pair module provides the authenticated local link.
+It never starts a service or decides whether registration is approved. The
+independent launcher must provision /run/writer-registration as a new private
+directory with mode 2710, owner writer-supervisor and group writer-dispatch,
+without extra ACLs. Both processes must see the same directory. Set umask
+0077. Give each role its own persistent registry directory named registry
+under its normal /var/lib account directory with mode 0700. Never reset these
+directories on a later boot.
+
+Keep each account's own primary GID. The existing disabled supervisor template
+sets Group=writer-fence and cannot run this adapter unchanged. Keep the
+enrollment pair separate from the usual supervisor and its fence socket.
+
+Pass a Peer with the original peer PID and retained non-inheritable pidfd to
+each new single-threaded process. Start both with independent approved pins.
+The supervisor calls supervise with enroll=True and signals readiness through
+the launcher's private pipe only after binding. The dispatcher calls register
+once after readiness. A successful enrollment requires clean exit of both
+processes and the same authenticated digest on both sides. A later dispatcher
+bootstrap calls bind with a fresh pair and enroll=False on the supervisor.
+Keep each process under the external deadline and require independent proof
+of closure and freshness before enabling work. Never start a listener after
+an error, a timeout, a missing receipt or a mismatched digest.
+
+The socket crosses the two local network namespaces without exposing an IP
+port. The Windows connection still needs the original approved private path,
+independently verified host and client certificates and exact device check.
+This module does not lift shields-up, provision TLS, sign a setup list,
+enable a unit or grant authority.

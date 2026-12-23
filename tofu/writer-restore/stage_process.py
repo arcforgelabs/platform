@@ -1,5 +1,5 @@
 """Run one pinned provider command inside the active watchdog's peer tree."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import os
 import subprocess
 import time
@@ -20,11 +20,9 @@ def _stop(group, kill, events):
     require(deadline._read(group, "cgroup.procs") == b"" and not leftover)
 
 
-def invoke(reader, args, env, timeout, *, show=False, saved=False):
-    """Single-threaded root planner in supervisor, after the watch is armed."""
-    require(len(os.listdir("/proc/self/task")) == 1 and 0 < timeout <= 120
-            and args[0] in ("init", "plan", "show", "apply")
-            and show is (args[0] == "show") and saved is (args[0] != "init"))
+@contextmanager
+def supervised(*, deadline_ns=None, end=None):
+    require(len(os.listdir("/proc/self/task")) == 1)
     with ExitStack() as stack:
         parent, _ = deadline._open_tree(stack)
         # Exclusive creation. Never adopt or kill an unknown/stale group.
@@ -38,12 +36,23 @@ def invoke(reader, args, env, timeout, *, show=False, saved=False):
         move = deadline._keep(stack, os.open("cgroup.procs", os.O_WRONLY | os.O_NOFOLLOW, dir_fd=group))
 
         def enter():
-            # Called after fork, before exec. Never pass a cgroup fd to tofu.
+            # Enter the watched group before executing any tool.
             if os.write(move, b"0") != 1:
                 os._exit(125)
             os.close(move)
+            if deadline_ns is not None and (time.monotonic_ns() >= deadline_ns or time.time() >= end):
+                os._exit(125)
 
         stack.callback(_stop, group, kill, events)
+        yield enter
+
+
+def invoke(reader, args, env, timeout, *, show=False, saved=False):
+    """Single-threaded root planner in supervisor, after the watch is armed."""
+    require(len(os.listdir("/proc/self/task")) == 1 and 0 < timeout <= 120
+            and args[0] in ("init", "plan", "show", "apply")
+            and show is (args[0] == "show") and saved is (args[0] != "init"))
+    with supervised() as enter:
         result = subprocess.run([reader.core, *args], env=env, cwd=reader.cwd,
                                 stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE if show else subprocess.DEVNULL,
