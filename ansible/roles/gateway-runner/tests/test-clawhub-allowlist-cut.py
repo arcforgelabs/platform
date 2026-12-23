@@ -49,7 +49,7 @@ class FleetSnapshot(unittest.TestCase):
         exec(code, m)
         panels = [dict(id=i + 1) for i in range(9)]
         panels[-1]["targets"] = [dict(refId="A", expr="retained" + m["TERM"])]
-        self.live = dict(uid=m["UID"], panels=panels, version=1, schemaVersion=42, links=[])
+        self.live = dict(uid=m["UID"], panels=panels, version=1, schemaVersion=39)
         m["BASE"] = m["digest"](self.live)
         m["PANELS"] = m["digest"](panels)
         m["ACCESS"] = m["digest"]([[["Admin", "", "Admin", False, False]]] * 2)
@@ -139,6 +139,16 @@ class FleetSnapshot(unittest.TestCase):
         drift["change"]["after"]["version"] = 3
         self.assertRaises(ValueError, self.owner["reconcile"], self.plan, refresh)
 
+    def test_refuse_viewer_migration(self):
+        for side in ("before", "after"):
+            for extra in ({"schemaVersion": 42}, {"links": []}):
+                with self.subTest(side=side, extra=extra):
+                    plan = copy.deepcopy(self.plan)
+                    resource = plan["resource_changes"][0]["change"][side]
+                    resource["config_json"] = json.dumps(dict(json.loads(resource["config_json"]), **extra))
+                    self.assertRaises(ValueError, self.owner["run"], plan, [])
+        self.assertFalse(self.writes)
+
     def test_snapshot_refusals(self):
         run = self.owner["run"]
         self.assertRaises(ValueError, run, self.plan, ["wrong"])
@@ -155,11 +165,14 @@ class FleetSnapshot(unittest.TestCase):
         self.permission = "Edit"
         self.assertRaises(ValueError, run, self.plan, [])
         self.permission = "Admin"
-        for key, value in (("schemaVersion", 39), ("version", 2), ("links", ["other"])):
+        for key, value in (("schemaVersion", 42), ("version", 2)):
             old = self.live[key]
             self.live[key] = value
             self.assertRaises(ValueError, run, self.plan, [])
             self.live[key] = old
+        self.live["links"] = ["other"]
+        self.assertRaises(ValueError, run, self.plan, [])
+        del self.live["links"]
         self.live["panels"][0]["id"] = 99
         self.assertRaises(ValueError, run, self.plan, [])
         self.assertFalse(self.writes)

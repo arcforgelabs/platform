@@ -2536,7 +2536,8 @@ import sys
 UID = "managed-box-health"
 FOLDER = "arcforge-box"
 PATH = "/api/dashboards/uid/" + UID
-BASE = "f1f9c5836f4f8015f5bc62d5836a2ffce8f77a6a0b330f73b4a69fc25b87beff"
+# Revision 1 from PATH (classic schema 39), excluding only its numeric dashboard ID.
+BASE = "5a130d77124a903718a486a1dfbe04d27d737304c0e7a52877039387526f5d63"
 PANELS = "58b17435f7408c62ac8daaf57fa02fbdaf55b5e271d914a3e14a0ad8cee63570"
 TERM = ' or label_replace(vector(1), "box", "c235hc", "", "^$")'
 

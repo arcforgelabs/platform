@@ -97,6 +97,9 @@ run "fleet_uses_status_inventory_without_archived_or_opted_out_boxes" {
 
   assert {
     condition = (
+      jsondecode(grafana_dashboard.fleet.config_json).schemaVersion == 39 &&
+      !can(jsondecode(grafana_dashboard.fleet.config_json).templating.list[0].options) &&
+      !can(jsondecode(grafana_dashboard.fleet.config_json).annotations) &&
       length(jsondecode(grafana_dashboard.fleet.config_json).panels) == 9 &&
       jsondecode(grafana_dashboard.fleet.config_json).panels[8].targets[0].expr == local.missing_now &&
       !strcontains(grafana_dashboard.fleet.config_json, "bquiet") &&
