@@ -20,6 +20,7 @@ import stage_channels as channels
 import stage_runtime as runtime
 import stage_sessions
 import stage_denial
+from stage_readback import Readback
 from stage_vault import Vault
 from stage_runtime import ipc, provider, stage_launch
 from stage_ledger import require
@@ -46,7 +47,7 @@ class Runtime(unittest.TestCase):
             self.grants[self.parent] = dict(self.body, id=self.parent, status="active")
         else:
             self.grants.clear()
-        return fixture.Provider.request(self, None, method, path)
+        return fixture.Provider.request(self, self.local.api, method, path)
 
     def report(self, binding, phase, nonce):
         fields = dict(binding=binding, phase=phase, nonce=nonce, principal=self.principal,
@@ -123,8 +124,10 @@ class Runtime(unittest.TestCase):
         def install(window, attempt, end):
             if role == "watch":
                 with self.directory("reservation") as first, self.directory("cutoff") as second:
+                    self.local.api.request = self.inventory
+                    inventory = Readback(window, attempt, self.local.mint, self.local.api)
                     yield SimpleNamespace(reservation_dir=first, cutoff_dir=second,
-                                          inventory=SimpleNamespace(request=self.inventory),
+                                          inventory=SimpleNamespace(matches=inventory.matches),
                                           evidence=SimpleNamespace(read=self.report),
                                           operator=self.operator)
             elif role == "broker":

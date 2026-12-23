@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 import stage_watch as watch
+from stage_readback import Readback
 from stage_vault import OwnerPort
 
 fixture = import_module("test-stage-provider").Provider
@@ -39,8 +40,7 @@ class Death(unittest.TestCase):
         self.broker = self.local.broker = watch.provider.Resident(
             self.local.window, self.local.attempt, self.local.mint, self.local.api,
             endpoint, self.local.source)
-        inventory = Mock()
-        inventory.request.side_effect = lambda *args: self.request(None, *args)
+        inventory = Readback(self.local.window, self.local.attempt, self.local.mint, self.local.api)
         self.evidence = Mock()
         self.evidence.read.side_effect = self.report
         self.trusted = self.denial = True
@@ -214,7 +214,7 @@ class Death(unittest.TestCase):
         self.fault = "scope"
         with self.assertRaises(ValueError):
             watch.provider._Expiry(self.local).issue()
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(RuntimeError, "^Staging refused$"):
             self.lost()
         self.assertEqual(self.deletes, [])
         self.assertNotIn("watch-active", self.local.ledger.records)

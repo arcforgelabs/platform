@@ -16,7 +16,7 @@ from stage_ledger import canonical, require
 class Watch:
     """Construct only inside the protected reservation service.
 
-    inventory exposes independent fixed GETs. evidence authenticates custody
+    inventory exposes only independent comparison results. evidence authenticates custody
     statements. broker is the resident owner, never the attended caller.
     """
     def __init__(self, directory, window, attempt, owner_pid, inventory, evidence, broker):
@@ -46,19 +46,15 @@ class Watch:
             end=self.ledger.window.end, **expected)))
 
     def _inventory(self, parent=None):
-        rows = provider._inventory(self.api)
-        expected = set(self.ledger.before)
-        if parent is not None:
-            expected.add(parent)
-        require(set(rows) == expected and {k for k,v in rows.items() if v == self.body["name"]}
-                == (set() if parent is None else {parent}))
+        phase = "active" if parent is not None else "before" if self.parent is None else "removed"
+        candidate = self.parent if parent is None else parent
+        require(self.api.matches(self.binding, phase, candidate) is True)
 
     def _owned(self, parent):
         require(provider._id(parent) not in self.ledger.before and self.parent in (None, parent)
                 and self.ledger.parent in (None, parent))
         self._receipt("created", dict(parent=parent, request_verified=True, exclusive=True))
         self._inventory(parent)
-        provider._readback(self.api, parent, self.body)
         self.parent = parent
 
     # Reservation calls these four methods under its lock. Never expose them.
