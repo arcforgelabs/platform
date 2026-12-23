@@ -97,7 +97,8 @@ class Reader:
 
     def check(self):
         locked()
-        require(INSTALLATION is self.owner and self.source == self.owner.source == self.attempt.source
+        require(self.owner.matches(self.ticket) is True
+                and INSTALLATION is self.owner and self.source == self.owner.source == self.attempt.source
                 and self.bundle == self.owner.bundle == self.attempt.digest == self.ticket["digest"]
                 and self.core == self.owner.core and self.sha == self.owner.core_sha256
                 and Path.cwd() == self.cwd
@@ -106,6 +107,7 @@ class Reader:
                 and Path(self.core).is_absolute() and digest(Path(self.core).read_bytes()) == self.sha
                 and digest(Path("versions.tf").read_bytes()) == VERSIONS
                 and self.owner.current(self.source, self.bundle, self.binding, self.plan) is True
+                and self.owner.matches(self.ticket) is True
                 and INSTALLATION is self.owner and time.monotonic() < self.limit
                 and 0 <= time.time() - self.issued < 300)
         locked()
@@ -119,7 +121,9 @@ class Reader:
             env.update({k:v for k,v in self.env.items() if k.startswith("AWS_")})
         if plan:
             env.update(self.env)
-            env["TF_VAR_boot_ticket"] = canonical(self.ticket).decode()
+            ticket = dict(self.ticket)
+            require(self.owner.matches(ticket) is True)
+            env["TF_VAR_boot_ticket"] = canonical(ticket).decode()
         result = subprocess.run([self.core, *args], env=env, stdin=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, stdout=subprocess.PIPE if show else subprocess.DEVNULL,
                                 timeout=min(120, self.limit-time.monotonic()), check=False,
@@ -136,7 +140,7 @@ class Reader:
         fcntl.fcntl(self.fd, fcntl.F_ADD_SEALS, SEALS)
         self.saved = sealed(self.fd)
         self.plan = digest(self.saved)
-        require(self.owner.bind(self.binding, self.plan) is True)
+        require(self.owner.bind(self.binding, self.plan, self.fd) is True)
         self.check()
 
     def current(self, source, bundle, binding, plan):

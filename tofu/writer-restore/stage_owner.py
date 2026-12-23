@@ -22,7 +22,7 @@ import stage_bundle as delivery
 ROOT = Path("/var/lib/platform-writer-stage")
 # Provision separately under review. Never load any of these from argv,
 # the environment, an uploaded payload or caller-controlled configuration.
-SOURCE = DIGEST = AUTHORITY = RETIREMENT = PRIVATE_PLAN = None
+SOURCE = DIGEST = AUTHORITY = RETIREMENT = PRIVATE_PLAN = PLAN_LINK = None
 require = delivery.require
 
 
@@ -46,9 +46,16 @@ def _directory(fd):
         require(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022)
 
 
+def route():
+    require((callable(PRIVATE_PLAN) and PLAN_LINK is None)
+            or (PRIVATE_PLAN is None and callable(PLAN_LINK)))
+    return PRIVATE_PLAN, PLAN_LINK
+
+
 class _Owner:
     def __init__(self, handles):
         self.handles = handles
+        self.legacy, self.link = route()
         self.attempt = None
         self.lost = False
         self.records = {}
@@ -132,6 +139,7 @@ class _Owner:
             raise
 
     def consume(self, ticket):
+        original = delivery.freeze(ticket)
         attempt = self.attempt
         require(self.current(attempt.nonce) and set(ticket) == {"issued", "key_id", "session_token", "signature", "digest"}
                 and ticket["digest"] == attempt.digest and "qualified" in self.records
@@ -141,7 +149,12 @@ class _Owner:
         require(self.current(attempt.nonce) and 0 <= time.time() - issued.timestamp() < 300)
         # Private plan owner must enforce the saved-plan and purchase gates.
         # A plan or successful apply alone cannot attest a verified first boot.
-        require(PRIVATE_PLAN(attempt, dict(ticket)) is True and self.current(attempt.nonce)
+        legacy, link = route()
+        require(legacy is self.legacy and link is self.link and delivery.freeze(ticket) == original)
+        if link is not None:
+            link(self, ticket, original)
+            raise RuntimeError("Private review cannot establish boot")
+        require(legacy(attempt, dict(ticket)) is True and self.current(attempt.nonce)
                 and AUTHORITY.boot_verified(attempt) is True)
         self._record("boot-verified")
         return True
@@ -158,7 +171,7 @@ def deliver():
     try:
         require(type(SOURCE) is str and re.fullmatch("[a-f0-9]{40}", SOURCE)
                 and type(DIGEST) is str and re.fullmatch("[a-f0-9]{64}", DIGEST)
-                and callable(PRIVATE_PLAN) and AUTHORITY is not None
+                and route() and AUTHORITY is not None
                 and RETIREMENT is not None and RETIREMENT is not AUTHORITY)
         with ExitStack() as handles:
             owner = _Owner(handles)
