@@ -127,28 +127,44 @@ export async function realChatwoot(load, data) {
       )
       .bind(ticket, accountId, inboxId)
       .first()
+  function target(binding, conversation, conversationScope) {
+    const key = (...parts) =>
+      createHmac('sha256', identityKey)
+        .update(JSON.stringify(parts))
+        .digest('hex')
+    return {
+      conversation,
+      thread: key('thread', accountId, inboxId, conversation),
+      owner: key(
+        'owner',
+        binding.staffAccount,
+        binding.agent,
+        conversationScope
+      ),
+    }
+  }
+  async function ticketScope(ticket, row) {
+    const scope = await platformContactIdentifier(
+      row.account_id,
+      JSON.stringify([row.opened_by, row.box_id])
+    )
+    return platformContactIdentifier(
+      scope,
+      JSON.stringify([
+        ticket,
+        accountId,
+        inboxId,
+        row.conversation_id,
+        row.contact_id,
+      ])
+    )
+  }
   // Only accept a complete public transcript of this verified Platform ticket.
   // The signed event triggers the read but contributes no text or identities.
   async function publicHistory(ticket, input) {
     const row = await link(ticket)
     if (!row || row.conversation_id !== input.conversation) return null
-    const scope = await platformContactIdentifier(
-      row.account_id,
-      JSON.stringify([row.opened_by, row.box_id])
-    )
-    if (
-      input.conversationScope !==
-      (await platformContactIdentifier(
-        scope,
-        JSON.stringify([
-          ticket,
-          accountId,
-          inboxId,
-          row.conversation_id,
-          row.contact_id,
-        ])
-      ))
-    )
+    if (input.conversationScope !== (await ticketScope(ticket, row)))
       return null
     const snapshot = await readLinkedChatwootConversation(reader, {
       accountId,
@@ -164,9 +180,10 @@ export async function realChatwoot(load, data) {
     if (
       snapshot.channel !== 'Channel::Api' ||
       snapshot.state !== 'open' ||
-      latest?.id !== input.message ||
-      latest.direction !== 'incoming' ||
-      latest.text !== input.question
+      (!input.mirror &&
+        (latest?.id !== input.message ||
+          latest.direction !== 'incoming' ||
+          latest.text !== input.question))
     )
       return null
     const { results } = await db
@@ -192,7 +209,14 @@ export async function realChatwoot(load, data) {
           history.push({ role: 'customer', text: m.text })
       } else {
         if (!m.staffName?.trim()) return null
-        history.push({ role: 'staff', name: m.staffName, text: m.text })
+        history.push({
+          role: 'staff',
+          private: false,
+          id: m.id,
+          staffId: m.staffId,
+          name: m.staffName,
+          text: m.text,
+        })
       }
     }
     // Never silently drop a correction from a long conversation.
@@ -262,8 +286,50 @@ export async function realChatwoot(load, data) {
           account: accountId,
         }
     },
-    listen: (draft) =>
-      listen({ load, db, reader, accountId, inboxId, webhookSecret, draft }),
+    listen: (draft, base) =>
+      listen({
+        load,
+        db,
+        reader,
+        accountId,
+        inboxId,
+        webhookSecret,
+        draft,
+        async mirror(conversation, id) {
+          const binding = await base.binding('cstaf0')
+          if (binding?.agent !== 'blab01' || binding.staffAccount !== 'cstaf0')
+            return
+          const ticket = (
+            await db
+              .prepare(
+                'SELECT ticket_id FROM support_chatwoot_links WHERE account_id=? AND inbox_id=? AND conversation_id=? AND destination_blocked=0'
+              )
+              .bind(accountId, inboxId, conversation)
+              .first()
+          )?.ticket_id
+          if (!ticket) return
+          const row = await link(ticket)
+          if (!row || row.conversation_id !== conversation) return
+          const conversationScope = await ticketScope(ticket, row)
+          const history = await publicHistory(ticket, {
+            conversation,
+            conversationScope,
+            mirror: true,
+          })
+          if (!history?.some((m) => m.role === 'staff' && m.id === id)) return
+          const ok = await generate({
+            ...target(binding, conversation, conversationScope),
+            history,
+            mirror: true,
+          })
+          console.log(
+            'Local staff mirror',
+            conversation,
+            id,
+            ok === true ? 'ok' : 'withheld'
+          )
+        },
+      }),
     runtime(base, ticket) {
       return {
         ...base,
@@ -277,23 +343,12 @@ export async function realChatwoot(load, data) {
             return null
           const { conversationScope, ...turn } = input
           if (!/^arcforge-[0-9a-f]{64}$/.test(conversationScope)) return null
-          // Re-seeding a desk must never attach its recycled numeric IDs to older transcripts.
-          const key = (...parts) =>
-            createHmac('sha256', identityKey)
-              .update(JSON.stringify(parts))
-              .digest('hex')
           const history = await publicHistory(ticket, input)
           if (!history) return null
           const text = await generate({
             history,
             ...turn,
-            thread: key('thread', accountId, inboxId, turn.conversation),
-            owner: key(
-              'owner',
-              binding.staffAccount,
-              binding.agent,
-              conversationScope
-            ),
+            ...target(binding, turn.conversation, conversationScope),
           })
           if (
             JSON.stringify(history) !==

@@ -115,7 +115,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
   if (real && lab) await desk.listen(ticket => read(
     new URL('/api/staff/tickets/'+ticket+'/draft-note','http://127.0.0.1:32886'),
     'staff', {method:'POST',headers:{'content-type':'application/json'},body:'{}'}
-  ))
+  ),lab.runtime)
   async function read(url, mode, init) {
     const noteRoute = lab && /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/draft-note$/.exec(url.pathname)
     if (noteRoute && mode !== 'staff') return missing()

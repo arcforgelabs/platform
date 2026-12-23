@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Load only the dedicated lab channel in the local Support Lab service.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $EUID == 0 ]]
+unit=arc-support-lab-ui
+systemctl is-active --quiet "$unit"
+opts=(--quiet --pipe --wait --collect -p DynamicUser=yes -p User="$unit" -p StateDirectory="$unit"
+  -p StateDirectoryMode=0700 -p WorkingDirectory="/var/lib/$unit" -p UMask=0077)
+tar -C extensions/chatwoot --mode=600 -cf - index.mjs staff.mjs package.json openclaw.plugin.json |
+  systemd-run "${opts[@]}" /bin/bash -ec 'mkdir -p .openclaw/extensions/arcforgelabs-chatwoot; tar xf - --no-same-owner -C .openclaw/extensions/arcforgelabs-chatwoot'
+systemd-run "${opts[@]}" /usr/bin/python3 -I - <<'PY'
+from pathlib import Path
+import json
+p = Path('.openclaw/openclaw.json')
+c = json.loads(p.read_text())
+assert c['gateway']['bind']=='loopback' and c['gateway']['port']==18941
+assert set(c['agents']['entries'])=={'support-lab'} and c['tools']['deny']==['*']
+assert c['plugins']['slots']['memory']=='none'
+entry = 'arcforgelabs-chatwoot'
+entries = c['plugins'].setdefault('entries', {})
+if entry not in entries:
+    entries[entry] = {'enabled': True}
+    tmp = p.with_suffix('.channel.tmp')
+    tmp.write_text(json.dumps(c,indent=2))
+    tmp.replace(p)
+PY
+systemctl restart "$unit"
+for i in {1..45}; do
+  if curl -fsS -o /dev/null http://127.0.0.1:18941/healthz 2>/dev/null; then exit 0; fi
+  sleep 1
+done
+exit 1

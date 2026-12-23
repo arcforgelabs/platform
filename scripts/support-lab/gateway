@@ -6,8 +6,8 @@ cd "$(dirname "$0")/../.."
 [[ $EUID == 0 ]] || exit 1
 unit=arc-support-lab-ui
 if systemctl is-active --quiet "$unit"; then
-  echo 'Support Lab already running.'
-  exit 0
+  bash scripts/support-lab/channel
+  exec bash scripts/support-lab/lab preview
 fi
 if systemctl cat "$unit" &>/dev/null; then
   echo 'An existing unit owns this profile. Start it separately.'
@@ -48,6 +48,7 @@ systemd-run --quiet --collect --unit="$unit" "${opts[@]}" -E OLLAMA_API_KEY=loca
   "$root/node" "$root/node_modules/openclaw/openclaw.mjs" gateway run --port 18941 --bind loopback
 for i in {1..90}; do
   if curl -fsS -o /dev/null http://127.0.0.1:18941/healthz 2>/dev/null; then
+    bash scripts/support-lab/channel
     echo 'Open http://127.0.0.1:18941/chat/support-lab'
     exec bash scripts/support-lab/lab preview
   fi

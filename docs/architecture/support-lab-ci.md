@@ -6,7 +6,7 @@ Use [the opt-in driver](../../scripts/support-lab/ci.py) on a prepared, disposab
 
 The [UI checks](../../.github/workflows/ci.yml) run the Worker and PostgreSQL test projects, browser tests, demo state and the bundle comparison when their paths match. The [ticket tests](../../ui/worker/routes/tickets.test.ts) cover permission checks, simulated draft delivery and stale inputs. The model-backed cases are opt-in. A green PR does not prove real Chatwoot callbacks, model recall or two-person handover. Changes confined to `scripts/support-lab/` do not select the UI lane.
 
-The new driver is outside the required gate. Its offline guard tests work without a prepared lab.
+The extensions job runs the Chatwoot channel tests and offline driver checks. The full model run stays outside the required gate. To check the driver locally, run the following command.
 
 ```sh
 python3 -B -I scripts/support-lab/ci_test.py

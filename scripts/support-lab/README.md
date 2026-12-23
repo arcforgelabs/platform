@@ -52,7 +52,7 @@ or existing OpenClaw agent are required.
    their question. Do not send a public reply. Edit published English articles
    under the lab Help Center to test different answers.
 3. With the dashboard running, open [Support Lab](http://127.0.0.1:18941/chat/support-lab).
-   Choose the Chatwoot conversation and message number in Sessions. The main
+   Choose the Chatwoot conversation number in Sessions. The main
    session stays separate. Each verified conversation gets one gateway session.
    Follow-ups reuse the customer questions and private drafts in that session.
    New tickets start fresh, including for the same user. Legacy message
@@ -85,13 +85,17 @@ staff messages are the only public replies and that separate tickets, users
 and accounts do not receive these codes. Test staff credentials stay outside
 the preview profile in a root-only file and go to the test driver via stdin.
 
-For manual testing, send a public reply from the local Chatwoot dashboard,
-then ask a follow-up from Platform. At draft time the bridge reads the
-verified public text history in order, including staff display names. Staff
+The gateway launcher installs the [Chatwoot channel](../../extensions/chatwoot/README.md)
+and restarts the dedicated Support Lab service and its preview. To test live
+delivery, open the matching session first. Send a public staff reply in the
+synthetic Chatwoot conversation. It should appear as a separate named message
+before you ask a follow-up in Platform. The bridge checks the verified public
+history again before each draft. Without the gateway, the disposable sandbox
+receives the public snapshot at draft time only. Staff
 messages alone do not run the model. Chatwoot private notes are excluded.
 The model can still see its own earlier drafts in its session. Check the
 draft against the actual replies before using it. If the history changes
-during generation, exceeds 20,000 UTF-8 bytes or cannot be verified, the
+during generation, exceeds 20,000 UTF-8 bytes or the 200-record session window, or cannot be verified, the
 bridge withholds the draft for human handling.
 
 ## Commands

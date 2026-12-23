@@ -2427,7 +2427,7 @@ function textMessage(row, privateNote = false) {
     direction,
     text: text6,
     createdAt: created_at,
-    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name } : {},
+    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name, staffId: row.sender.id } : {},
     ...Array.isArray(row.attachments) && row.attachments.some((a) => a?.file_type === "image") ? { hasImage: true } : {},
     ...platformSource ? { sourceId } : {}
   };

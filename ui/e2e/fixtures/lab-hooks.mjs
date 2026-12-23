@@ -61,6 +61,7 @@ export async function listen({
   inboxId,
   webhookSecret,
   draft,
+  mirror,
 }) {
   const { handleChatwootInbound } = await load('chatwoot-inbound')
   const { processChatwootInbound } = await load('chatwoot-sync')
@@ -76,7 +77,7 @@ export async function listen({
     if (
       event.event !== 'message_created' ||
       event.private !== false ||
-      event.message_type !== 'incoming' ||
+      !['incoming', 'outgoing'].includes(event.message_type) ||
       event.account?.id !== accountId ||
       event.conversation?.inbox_id !== inboxId ||
       !Number.isSafeInteger(id) ||
@@ -86,6 +87,10 @@ export async function listen({
       return
     active.add(id)
     try {
+      if (event.message_type === 'outgoing') {
+        if (gateway) await mirror(conversation, id)
+        return
+      }
       // Delivery can commit just after the signed callback. Never take text or customer identity from the event.
       for (let i = 0; i < 12; i++) {
         await sleep(500)

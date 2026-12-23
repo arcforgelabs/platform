@@ -20,6 +20,7 @@ export type ChatwootConversation = {
 
 export type ChatwootPublicMessage = {
   staffName?: string
+  staffId?: number
   id: number
   direction: 'incoming' | 'outgoing'
   text: string
@@ -241,7 +242,7 @@ function textMessage(
     positiveId(row.sender.id) &&
     'name' in row.sender &&
     typeof row.sender.name === 'string'
-      ? { staffName: row.sender.name }
+      ? { staffName: row.sender.name, staffId: row.sender.id }
       : {}),
     ...(Array.isArray(row.attachments) &&
     row.attachments.some((a) => a?.file_type === 'image')
