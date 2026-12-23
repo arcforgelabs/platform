@@ -1594,7 +1594,7 @@ def credit_parser(approved, sha):
     pins = {
         "approved_credit": "6bb3183a88b42f592058f908979c15f365ef3b890d4ea1168828a67e8d6144d7",
         "metronome_award": "316e87b9bafaa7a641b1d144122f5a960d252867f7de1826f4ed2883cb79702e",
-        "customer_credit": "dbce934e6c112fd68913ac84d75a486718cf18bb3be581b9ca3720d1e3a61ed8",
+        "customer_credit": "9ce4ae1ba43e402d420ec7db5a4fb18e7148cf4ecbe18be65775f1d197fb8a88",
     }
     root = Path(approved.snapshot(sha)) / "scripts/billing"
     sources = {}
@@ -1694,9 +1694,18 @@ def metronome_credit(approved, sha):
             stage = {"/v2/contracts/list": "CONTRACT",
                      "/v1/contracts/getContractRateSchedule": "RATE",
                      "/v1/contracts/customerBalances/list": "BALANCE"}[path]
-            return read(path, json.dumps(payload))
+            try:
+                return read(path, json.dumps(payload))
+            except Refused as error:
+                if stage == "CONTRACT" and str(error).startswith("Metronome catalogue HTTP "):
+                    stage = "CONTRACT_HTTP"
+                raise
 
-        credit = parser.read_credit(query, scope, now)
+        def mark(label):
+            nonlocal stage
+            stage = label
+
+        credit = parser.read_credit(query, scope, now, stage=mark)
         stage = "FRESHNESS"
         until = min(credit.valid_until, now + 60_000)
         if credit.remaining_e8 <= 0 or not now <= time.time_ns() // 1_000_000 < until:
@@ -1855,7 +1864,9 @@ def guarded(argv):
             return main(argv)
         except CreditHeld as exc:
             if exc.stage in ("PARSER", "INPUT", "READER", "CATALOGUE", "AUD", "ALIAS",
-                              "CUSTOMER", "CONTRACT", "RATE", "BALANCE", "FRESHNESS"):
+                              "CUSTOMER", "CONTRACT", "RATE", "BALANCE", "FRESHNESS",
+                              "CONTRACT_HTTP", "CONTRACT_ENVELOPE", "CONTRACT_ID", "CONTRACT_WINDOW",
+                              "CONTRACT_FREQUENCY", "CONTRACT_COLLECTION", "CONTRACT_CHARGES", "CONTRACT_MORE"):
                 stage = exc.stage
         except (Exception, SystemExit):
             pass
