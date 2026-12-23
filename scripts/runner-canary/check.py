@@ -23,10 +23,10 @@ def check(account):
     sys.path.insert(0, str(CODE))
     from fence_socket import Client, serve
     if account == "writer-issuer":
-        import issuer_projection, issuer_service
+        import issuer_projection, issuer_service, requester_peer
         if issuer_projection.PREVIEW is not None or issuer_service.INSTALLATION is not None:
             raise PermissionError("Unexpected issuer binding during sealed check")
-        return issuer_projection.serve, issuer_service.main
+        return requester_peer.issuer, issuer_projection.serve, issuer_service.main
     if account == "writer-jwks":
         from jwks_service import factory
         return factory()

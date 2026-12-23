@@ -62,6 +62,7 @@ locals {
     "release_snapshot.py",
     "removal_permit.py",
     "reply_drop.py",
+    "requester_peer.py",
     "restore_barrier.py",
     "restore_collector.py",
     "restore_service.py",

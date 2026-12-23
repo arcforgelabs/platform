@@ -92,7 +92,7 @@ before joining. It follows no redirects. The installer checks length
 and the reviewed SHA-256 before unpacking. It never executes remote
 installer code. No reusable R2 signing credential goes to the host.
 
-Before joining the tailnet, the installer masks all five units and creates
+Before joining the tailnet, the installer masks all six units and creates
 locked system accounts with private state directories. It runs import
 checks as those users. The units have no install target, refuse manual
 start and end in failure even if someone removes a mask. No listener,

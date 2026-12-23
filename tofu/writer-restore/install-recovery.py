@@ -29,7 +29,7 @@ def unpack(raw, expected, root):
     if not isinstance(files, dict) or not {"restore_service.py", "restore_collector.py", "dispatch_fence.py",
         "cloud_listener.py", "cloud_readers.py", "cloud_assignment.py", "cloud_responder.py",
         "cloud_https.py", "cloud_relay.py", "cloud_peer.py", "dispatch_transport.py", "pilot_engine.py",
-        "issuer_projection.py", "issuer_release.py", "issuer_journal.py", "issuer_service.py",
+        "requester_peer.py", "issuer_projection.py", "issuer_release.py", "issuer_journal.py", "issuer_service.py",
         "release_snapshot.py", "check.py", "dispatch_jwks.py", "jwks_service.py", *data_files} <= files.keys():
         raise ValueError("Incomplete recovery bundle")
     root.mkdir(mode=0o755)

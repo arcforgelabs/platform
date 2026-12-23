@@ -28,7 +28,7 @@ class Scope:
     inputs: dict
 
 
-def read(nonce):
+def read(nonce, *, expected_scope=None):
     """Installed authenticated issuer IPC only. The challenge selects no job or file."""
     issuer.journal._uid()
     local, config = PREVIEW, issuer.INSTALLATION
@@ -39,6 +39,8 @@ def read(nonce):
             and type(row.dispatch.inputs) is gh.WriterInputs and gh.positive_int(row.dispatch.run)
             and digest(row.installed) == config.delegation == writer_release.DELEGATION_SHA256)
     job, installed, key, receipt = row.dispatch, row.installed, row.key, row.receipt
+    require(expected_scope is None or (gh.matches(gh.SHA256, expected_scope)
+                                       and expected_scope == key["scope"] == row.review.scope))
     binding = digest([asdict(job), installed, key, receipt])
     review = digest(asdict(row.review))
 
@@ -91,7 +93,7 @@ def read(nonce):
         current()
         return canonical(dict(nonce=nonce, inputs=result))
 
-def serve(conn):
+def serve(conn, *, expected_scope):
     """One already connected private socket. No endpoint or retry operation."""
     with conn:
         uid = issuer.journal._uid()
@@ -103,5 +105,6 @@ def serve(conn):
         conn.settimeout(10)
         row = fence_socket.receive(conn, expected)
         require(set(row) == {"nonce"})
-        raw = read(row["nonce"])
+        require(gh.matches(gh.SHA256, expected_scope))
+        raw = read(row["nonce"], expected_scope=expected_scope)
         require(len(raw) <= 32768 and conn.send(raw) == len(raw))

@@ -211,7 +211,7 @@ resource "terraform_data" "fixture" {
             self.assertFalse(code.exists())
             for name in ("cloud_listener.py", "cloud_readers.py", "cloud_assignment.py", "cloud_responder.py",
                          "dispatch_transport.py", "cloud_https.py", "cloud_peer.py", "cloud_relay.py", "release_snapshot.py",
-                         "issuer_projection.py", "issuer_release.py", "issuer_journal.py", "issuer_service.py",
+                         "requester_peer.py", "issuer_projection.py", "issuer_release.py", "issuer_journal.py", "issuer_service.py",
                          "check.py", "dispatch_jwks.py", "jwks_service.py"):
                 incomplete = json.loads(data)
                 del incomplete[name]
