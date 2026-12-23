@@ -30,6 +30,9 @@ class Context(unittest.TestCase):
         self.assertEqual(len(list(self.out.iterdir())), 5)
         for lane, (_, job) in cloud_jobs.requests(pins).items():
             directory = self.out / ("writer-" + lane)
+            modules = {p.stem for p in (directory / "modules").glob("*.py")}
+            self.assertIn("cloud_release", modules)
+            self.assertTrue({"dispatch_channel", "dispatch_jwks", "dispatch_launch"}.isdisjoint(modules))
             spec = (directory / "Dockerfile").read_text()
             args = json.loads(spec.split("ENTRYPOINT ")[1])
             self.assertEqual(args, job["template"]["template"]["containers"][0]["command"])

@@ -344,17 +344,33 @@ def stage(dispatch, get, window, installed, approved, journal, arm, exchange, *,
         raise
 
 
+class CleanupChannel:
+    """Worker-local operation capability, never a filesystem path."""
+    def __init__(self, invoke, fingerprint):
+        self.invoke, self.fingerprint = invoke, fingerprint
+
+    def checkpoint(self, receipt, step):
+        require(digest(receipt) == self.fingerprint)
+        require(self.invoke("checkpoint", dict(receipt=self.fingerprint, step=step)) is True)
+
+
 def arm_cleanup(receipt, journal, request):
     """Run on the independent timer host before acknowledging receipt."""
     import json
     run = receipt["run"]
-    require(json.loads((journal / ("reserved-" + run)).read_bytes()) == receipt)
+    if type(journal) is CleanupChannel:
+        journal.checkpoint(receipt, "reserved")
+    else:
+        require(json.loads((journal / ("reserved-" + run)).read_bytes()) == receipt)
     active(request, receipt["cluster"])
     require(receipt["start"] <= time.time() < receipt["start"] + 60
             and 290 <= receipt["end"] - receipt["start"] <= 300)
     for key in paths(run, receipt["source"]):
         absent(request, key.replace("/data/", "/metadata/"))
-    record(journal, "watching-" + run, receipt)
+    if type(journal) is CleanupChannel:
+        journal.checkpoint(receipt, "watching")
+    else:
+        record(journal, "watching-" + run, receipt)
     return digest(receipt)
 
 
@@ -365,8 +381,14 @@ def supervise(receipt, journal, request, ready, evidence):
     run = receipt["run"]
     keys = [p.replace("/data/", "/metadata/") for p in paths(run, receipt["source"])]
 
-    def check(name):
-        require(json.loads((journal / (name + "-" + run)).read_bytes()) == receipt)
+    remote = type(journal) is CleanupChannel
+
+    def check():
+        if remote:
+            journal.checkpoint(receipt, "check")
+        else:
+            for name in ("reserved", "watching", "staged"):
+                require(json.loads((journal / (name + "-" + run)).read_bytes()) == receipt)
 
     def check_version(path, proof):
         from datetime import datetime, timedelta
@@ -401,21 +423,29 @@ def supervise(receipt, journal, request, ready, evidence):
         for path in keys:
             check_version(path, proof)
         for path in reversed(keys):
-            for name in ("reserved", "watching", "staged"):
-                check(name)
+            check()
             current()
             check_version(path, proof)
             current()
-            for name in ("reserved", "watching", "staged"):
-                check(name)
-            require("uncertain-" + run not in {p.name for p in journal.iterdir()})
-            record(journal, "deleting-" + digest(path), receipt)
+            if remote:
+                journal.checkpoint(receipt, "deleting")
+                current()
+            else:
+                check()
+                require("uncertain-" + run not in {p.name for p in journal.iterdir()})
+                record(journal, "deleting-" + digest(path), receipt)
             require(request("DELETE", path, None) == (204, None))
             absent(request, path)
             removed.append(path)
-        record(journal, "retired-" + run, receipt)
+        if remote:
+            journal.checkpoint(receipt, "complete")
+        else:
+            record(journal, "retired-" + run, receipt)
     except Exception:
-        record(journal, "reconcile-" + run, dict(approval=receipt["approval"], removed=removed))
+        # A disconnected worker cannot certify its own partial progress.
+        # The issuer retains its exclusive hold and every deletion intent.
+        if not remote:
+            record(journal, "reconcile-" + run, dict(approval=receipt["approval"], removed=removed))
         raise
 
 

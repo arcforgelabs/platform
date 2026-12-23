@@ -23,7 +23,7 @@ class Owner(unittest.TestCase):
         self.auth = Mock()
         self.retirement = Mock()
         self.retirement.verified.return_value = True
-        for name in ("reserve", "exclusive", "conditional_delete_verified", "boot_verified", "absent"):
+        for name in ("reserve", "exclusive", "boot_verified", "absent"):
             getattr(self.auth, name).return_value = True
         self.auth.credentials.return_value = nullcontext(("fixture", "fixture"))
         self.plan = Mock(return_value=True)
@@ -38,7 +38,7 @@ class Owner(unittest.TestCase):
         self.http.getresponse.return_value.read.return_value = body
         self.deny = self.enterContext(patch.object(stage, "_request", return_value=(404,)))
         self.obj = self.enterContext(patch.object(stage, "_Object")).return_value
-        self.obj.ticket.return_value = dict(key_id="b"*32, signature="c"*64,
+        self.obj.ticket.return_value = dict(session_token="r"*32, key_id="b"*32, signature="c"*64,
             issued=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         self.events = []
         self.etag = '"' + "d"*32 + '"'
@@ -49,8 +49,18 @@ class Owner(unittest.TestCase):
                 self.assertEqual(headers["If-None-Match"], "*")
                 self.assertEqual(data, body)
                 self.nonce = headers[stage.OWNER]
-                return (200,)
+                return (200, None, self.etag, b"")
+            if method == "DELETE" and headers["If-Match"] != self.etag:
+                self.events[-1] = "PROBE"
+                evidence = json.loads((self.root / "probe").read_bytes())
+                self.assertEqual(evidence["mismatch"], headers["If-Match"])
+                self.assertEqual(evidence["etag"], self.etag)
+                self.assertEqual(evidence["nonce"], self.nonce)
+                self.assertFalse((self.root / "qualified").exists())
+                return (412,)
             if method == "DELETE":
+                self.assertTrue((self.root / "deleting").exists())
+                self.assertEqual(json.loads((self.root / "qualified").read_bytes())["status"], 412)
                 self.assertEqual(headers, {"If-Match": self.etag})
                 return (204,)
             if "DELETE" in self.events:
@@ -64,7 +74,7 @@ class Owner(unittest.TestCase):
 
     def test_happy_and_durable(self):
         self.assertTrue(owner.deliver())
-        self.assertEqual(self.events, ["PUT", "GET", "GET", "DELETE", "GET"])
+        self.assertEqual(self.events, ["PUT", "GET", "PROBE", "GET", "GET", "DELETE", "GET"])
         attempt = self.auth.reserve.call_args.args[0]
         self.auth.credentials.assert_called_once_with(attempt)
         self.retirement.verified.assert_called_once_with(attempt)
@@ -77,11 +87,36 @@ class Owner(unittest.TestCase):
         self.auth.credentials.assert_called_once()
 
     def test_no_conditional_proof(self):
-        self.auth.conditional_delete_verified.return_value = False
+        original = self.obj.send.side_effect
+        def lost(*args):
+            result = original(*args)
+            if self.events[-1] == "PROBE":
+                raise TimeoutError("private")
+            return result
+        self.obj.send.side_effect = lost
         self.refused()
-        self.assertFalse(self.events)
         self.refused()
+        self.assertEqual(self.events, ["PUT", "GET", "PROBE"])
+        self.assertTrue((self.root / "probe").exists())
+        self.assertFalse((self.root / "qualified").exists())
+        self.assertFalse((self.root / "deleting").exists())
+        self.obj.ticket.assert_not_called()
+        self.plan.assert_not_called()
         self.auth.reserve.assert_called_once()
+        self.retirement.verified.assert_called_once()
+
+    def test_failed_probe_record_stops_before_delete(self):
+        original = owner._Owner._record
+        def fail(instance, name, **fields):
+            if name == "probe":
+                raise OSError("disk")
+            original(instance, name, **fields)
+        with patch.object(owner._Owner, "_record", fail):
+            self.refused()
+        self.refused()
+        self.assertEqual(self.events, ["PUT", "GET"])
+        self.retirement.verified.assert_called_once()
+        self.obj.ticket.assert_not_called()
 
     def test_lost_issuance_persisted_before_call(self):
         seen = []

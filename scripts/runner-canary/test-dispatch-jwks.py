@@ -5,13 +5,33 @@ import socket
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import dispatch_jwks as keys
+import jwks_service
 from supervised_install import canonical
 
 
 KEY = dict(kid="fixture", kty="RSA", use="sig", n="a"*342, e="AQAB")
+
+
+class Service(unittest.TestCase):
+    def test_factory_does_not_bind_or_accept_shared_groups(self):
+        helper = SimpleNamespace(pw_uid=9001, pw_gid=9001, pw_shell="/usr/sbin/nologin")
+        with (patch.object(keys, "_directory", return_value=(9001, 9002)),
+              patch.object(keys, "listener") as listen,
+              patch.object(jwks_service.pwd, "getpwnam", return_value=helper),
+              patch.object(os.path, "lexists", return_value=False),
+              patch.object(os, "getgid", return_value=9001),
+              patch.object(os, "getegid", return_value=9001),
+              patch.object(os, "getgroups", return_value=[9001]) as groups):
+            service = jwks_service.factory()
+            listen.assert_not_called()
+            groups.return_value = [9001, 9002]
+            with self.assertRaises(RuntimeError):
+                service()
+            listen.assert_not_called()
 
 
 class Route(unittest.TestCase):

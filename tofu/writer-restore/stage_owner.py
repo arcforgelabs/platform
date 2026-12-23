@@ -2,7 +2,7 @@
 
 The installed owner must pin the reviewed source and payload and isolate
 the authority from the plan consumer. The authority verifies independent
-continuous custody and exact conditional deletion support for this target.
+continuous custody. Qualify deletion on the single authorized file only.
 A local directory lock cannot establish exclusive provider access.
 """
 from contextlib import ExitStack
@@ -52,15 +52,16 @@ class _Owner:
         self.attempt = None
         self.lost = False
         self.records = {}
+        self.etag = None
         self.directory = os.open(ROOT, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
         handles.callback(os.close, self.directory)
         _directory(self.directory)
         fcntl.flock(self.directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(not os.listdir(self.directory))
 
-    def _record(self, name):
+    def _record(self, name, **proof):
         # One permanent reservation for the host, even across source changes.
-        data = json.dumps(vars(self.attempt), sort_keys=True).encode("ascii")
+        data = json.dumps(dict(vars(self.attempt), **proof), sort_keys=True).encode("ascii")
         fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=self.directory)
         self.handles.callback(os.close, fd)
@@ -82,6 +83,23 @@ class _Owner:
     def reserve(self, digest, nonce):
         require(digest == self.attempt.digest and self.current(nonce))
         self._record("reserved")
+        return self.current(nonce)
+
+    def probe(self, nonce, etag, mismatch):
+        require(self.current(nonce) and self.records.keys() == {"intent", "reserved"}
+                and self.etag is None and mismatch == delivery._different(etag))
+        self._record("probe", etag=etag, mismatch=mismatch)
+        self.etag = etag
+        return self.current(nonce)
+
+    def qualified(self, nonce, etag):
+        require(self.current(nonce) and "probe" in self.records and self.etag == etag)
+        self._record("qualified", etag=etag, status=412)
+        return self.current(nonce)
+
+    def deleting(self, nonce, etag):
+        require(self.current(nonce) and "qualified" in self.records and self.etag == etag)
+        self._record("deleting", etag=etag)
         return self.current(nonce)
 
     def confirm_retired(self):
@@ -107,8 +125,7 @@ class _Owner:
                         and stat.S_IMODE(st.st_mode) == 0o600
                         and os.path.samestat(st, os.stat(name, dir_fd=self.directory, follow_symlinks=False))
                         and os.pread(fd, len(data)+1, 0) == data)
-            require(AUTHORITY.exclusive(self.attempt) is True
-                    and AUTHORITY.conditional_delete_verified(self.attempt) is True)
+            require(AUTHORITY.exclusive(self.attempt) is True)
             return True
         except BaseException:
             self.lost = True
@@ -116,8 +133,9 @@ class _Owner:
 
     def consume(self, ticket):
         attempt = self.attempt
-        require(self.current(attempt.nonce) and set(ticket) == {"issued", "key_id", "signature", "digest"}
-                and ticket["digest"] == attempt.digest and "offered" not in self.records)
+        require(self.current(attempt.nonce) and set(ticket) == {"issued", "key_id", "session_token", "signature", "digest"}
+                and ticket["digest"] == attempt.digest and "qualified" in self.records
+                and not {"offered", "deleting"}.intersection(self.records))
         issued = datetime.strptime(ticket["issued"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         self._record("offered")
         require(self.current(attempt.nonce) and 0 <= time.time() - issued.timestamp() < 300)
@@ -129,9 +147,8 @@ class _Owner:
         return True
 
     def cleared(self, nonce):
-        # Object retirement is separate from a successful boot. Cleanup also
-        # runs on a lost PUT reply, a rejected plan or uncertain host outcome.
-        require(self.current(nonce) and AUTHORITY.absent(self.attempt) is True)
+        # Never report absence from an uncertain or unqualified attempt.
+        require(self.current(nonce) and "deleting" in self.records and AUTHORITY.absent(self.attempt) is True)
         self._record("object-absent")
         return self.current(nonce)
 
@@ -154,7 +171,8 @@ def deliver():
             finally:
                 owner.confirm_retired()
             require(complete and not owner.lost and
-                    set(owner.records) == {"intent", "reserved", "offered", "boot-verified",
+                    set(owner.records) == {"intent", "reserved", "probe", "qualified",
+                                           "offered", "boot-verified", "deleting",
                                            "object-absent", "credentials-retired"})
         return True
     except Exception:

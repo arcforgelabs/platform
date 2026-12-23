@@ -18,7 +18,7 @@ from github_plan import (
     fetch, metadata, oidc_url,
 )
 from recovery import NoRedirect, Recovery
-from reply_drop import Relay, listen
+from reply_drop import INSTANCE, Relay, _object, listen
 from runner_client import CLAIM
 from service import LINODE_INPUT, PROVIDER_ENV, PROVIDER_IDENTITIES, TAILSCALE_INPUT
 from staff_approval import OPERATION, SCOPE_FIELDS, verify_plan_receipt
@@ -212,6 +212,60 @@ def prepare_workspace(workspace, tofu, environment):
     )
 
 
+def _create_relay(env, run_id, grant, digest, worker, token, scope, commit):
+    # Capture only the already checked binding. The loopback thread cannot
+    # acquire or refresh a GitHub release or select a response mode.
+    if reviewed_create(env, run_id, grant, digest) is not worker or time.time() >= scope["expires_at"]:
+        raise Refused("Create approval expired or changed before apply")
+
+    def receipt(identity):
+        if commit(identity) is not True:
+            raise Refused("provider receipt did not match the reserved create")
+
+    settings = dict(label=scope["linode_label"], region=scope["linode_region"],
+                    size=scope["linode_size"], record=receipt)
+    if worker is None:
+        return Relay(token, **settings)
+
+    class Production(Relay):
+        acknowledged = None
+        uncertain = False
+
+        def _active(self):
+            if (self.uncertain or worker.open is not True
+                    or time.time() >= min(worker.release.end, scope["expires_at"])):
+                raise Refused("Create authorization is no longer available")
+
+        def route(self, *args, **kwargs):
+            try:
+                self._active()
+                return super().route(*args, **kwargs)
+            except Exception:
+                self.uncertain = True
+                raise
+
+        def _created(self, identity, status, body):
+            if status not in (200, 201):
+                raise Refused("Uncertain provider create status")
+            self.record(identity)
+            self._active()
+            self.acknowledged = identity
+            return status, body
+
+        def _read_instance(self, path, headers):
+            if self.acknowledged is None or path != f"{INSTANCE}/{self.acknowledged}":
+                return 403, b""
+            status, body = self.forward("GET", path, None, headers)
+            row = _object(body)
+            if (status != 200 or type(row["id"]) is not int or row["id"] != self.acknowledged
+                    or any(row.get(key) != value for key, value in self.expected.items())):
+                raise Refused("Provider readback differs from the recorded instance")
+            self._active()
+            return status, body
+
+    return Production(token, **settings)
+
+
 def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, opener=None):
     if not GRANT_ID.fullmatch(grant) or not SHA256.fullmatch(digest):
         raise Refused("an exact grant and saved-plan digest are required")
@@ -286,17 +340,15 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
         size=scope["linode_size"], read_token=readonly[LINODE_INPUT], creates=scope["creates"],
     )
 
+    active_relay = None
+
     def relay(holder, generation):
-        reviewed_create(env, run_id, grant, digest)
-        if time.time() >= scope["expires_at"]:
-            raise Refused("Staff approval expired before apply")
-
-        def record_instance(identity):
-            if not permit.record_provider_receipt(approval, holder, generation, identity):
-                raise Refused("provider receipt did not match the reserved create")
-
-        return listen(Relay(writable[LINODE_INPUT], label=scope["linode_label"], region=scope["linode_region"],
-                            size=scope["linode_size"], record=record_instance))
+        nonlocal active_relay
+        if active_relay is not None:
+            raise Refused("Create relay already used")
+        active_relay = _create_relay(env, run_id, grant, digest, worker, writable[LINODE_INPUT], scope,
+            lambda identity: permit.record_provider_receipt(approval, holder, generation, identity))
+        return listen(active_relay)
 
     writer = Writer(
         approval, permit, tofu, workspace, plan, apply_environment, recovery,
@@ -312,7 +364,14 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
     generation = claim(runner_env, grant)
     if generation is None:
         return "waiting"
-    return (writer.create if operation == "create" else writer.reconcile)(runner, generation)
+    if operation != "create":
+        return writer.reconcile(runner, generation)
+    result = writer.create(runner, generation)
+    if worker is not None and result == "verify":
+        if (active_relay is None or active_relay.acknowledged is None or active_relay.uncertain
+                or reviewed_create(env, run_id, grant, digest) is not worker):
+            return "hold"
+    return result
 
 
 def main():

@@ -1,13 +1,15 @@
 variable "boot_ticket" {
   default     = null
-  type        = object({ digest = string, issued = string, key_id = string, signature = string })
+  type        = object({ digest = string, issued = string, key_id = string, session_token = string, signature = string })
   sensitive   = true
   description = "Private parameters for the single-object 900 second R2 GET. No secret signing key."
   validation {
     condition = var.boot_ticket == null ? true : (
       can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", var.boot_ticket.issued)) &&
       can(formatdate("YYYY", var.boot_ticket.issued)) &&
-      can(regex("^[0-9a-f]{32}$", var.boot_ticket.key_id)) &&
+      can(regex("^[a-zA-Z0-9_-]{16,128}$", var.boot_ticket.key_id)) &&
+      can(regex("^[a-zA-Z0-9._~+/=-]{16,}$", var.boot_ticket.session_token)) &&
+      length(var.boot_ticket.session_token) <= 2048 &&
       can(regex("^[0-9a-f]{64}$", var.boot_ticket.digest)) &&
       can(regex("^[0-9a-f]{64}$", var.boot_ticket.signature))
     )

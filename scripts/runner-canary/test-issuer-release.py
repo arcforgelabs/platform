@@ -32,6 +32,12 @@ class Issuer(unittest.TestCase):
         self.enterContext(patch.multiple(pins, DELEGATION_SHA256=digest(f.installed),
                                         ISSUER_QUALIFICATION=f.installed["qualification"]))
         self.enterContext(patch.multiple(issuer, READ=lambda run, source: self.approval, GET=f.api.get))
+        runtime = f.journal / "runtime"
+        runtime.mkdir(mode=0o700)
+        self.db = dict(host="pilot.psdb.cloud", user="pscale_api_pilot.abcdefghijkl", password="fixture")
+        self.login = issuer.AdmissionLogin(self.db["host"], "abcdefghijkl", "pscale_api_pilot",
+                                           lambda *_: dict(database=self.db), lambda *_: True)
+        self.enterContext(patch.multiple(issuer, LOGIN=self.login, RUNTIME=runtime))
         self.create = self.enterContext(patch.object(issuer, "admit", return_value=True))
         self.remove = self.enterContext(patch.object(issuer.remove.PostgresPermit, "_request", return_value=True))
         self.enterContext(patch.object(gh.subprocess, "run")).return_value.returncode = 0
@@ -94,6 +100,22 @@ class Issuer(unittest.TestCase):
         key = dict(scope=scope, generation=1, pause_id=str(uuid4()), fence="e"*64)
         self.approval = issuer.Approval(dispatch, review, digest(receipt), sha256(proof).hexdigest(), digest(fields), key)
         self.args = dispatch, installed, receipt, proof
+
+    def test_wrong_admission_user(self):
+        self.begin("create")
+        self.db["user"] = "pscale_api_other.abcdefghijkl"
+        with self.assertRaises(RuntimeError):
+            self.action(*self.args, **self.inputs)
+        self.create.assert_not_called()
+        self.assertFalse(any(issuer.RUNTIME.iterdir()))
+
+    def test_removed_admission_access(self):
+        self.begin("remove")
+        with patch.object(issuer, "LOGIN", replace(self.login, current=lambda *_: False)):
+            with self.assertRaises(RuntimeError):
+                self.action(*self.args, **self.inputs)
+        self.remove.assert_not_called()
+        self.assertFalse(any(issuer.RUNTIME.iterdir()))
 
     def test_pair(self):
         for op in ("create", "remove"):

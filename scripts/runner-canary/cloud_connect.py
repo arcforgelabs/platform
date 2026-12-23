@@ -14,11 +14,11 @@ from types import SimpleNamespace
 
 import github_writer_dispatch as gh
 from install_service import NODES, require
-from job_delegation import PILOT, SERVICES
+from job_delegation import CleanupChannel, PILOT, SERVICES
 from supervised_install import canonical, digest
 
 # Image-owned local capabilities only. No default journal or plan inspector.
-# A private mount must expose the same durable journal the issuer uses.
+# Removal requester only. Cleanup always uses the authenticated channel.
 JOURNAL = None
 CHECKOUT = None
 CREATE_PLAN = None
@@ -145,8 +145,7 @@ def connect(lane, data, call):
                 require(data["settings"] is None)
             service.bundle, service.settings = data["bundle"], data["settings"]
     elif lane == "cleanup":
-        require(JOURNAL is not None)
-        service.journal = JOURNAL
+        service.journal = CleanupChannel(invoke, fingerprint)
 
         def ready(ack):
             require(ack == fingerprint)

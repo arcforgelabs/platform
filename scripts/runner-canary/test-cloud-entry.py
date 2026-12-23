@@ -119,9 +119,25 @@ class Signer(unittest.TestCase):
         self.workers[2].assert_not_called()
         self.service.finish.assert_not_called()
 
+    def test_immutable_qualification(self):
+        with self.assertRaises(RuntimeError):
+            entry.qualified()
+        identity = entry.cloud_jobs.Identity("1"*64, entry.NETWORK_PIN, entry.CERT_PIN, entry.DISPATCH_KEY,
+                                             b"o"*32, entry.writer_release.DELEGATION_SHA256)
+        with patch.object(entry.cloud_jobs, "IDENTITY", identity), patch.object(entry, "_TRUST", identity), \
+                patch.object(entry.writer_release, "RELEASES", ()), \
+                patch.multiple(entry.cloud_release.cloud_proof, OWNER=Mock(), GITHUB=Mock(),
+                               OWNER_KEY=b"a"*32, GITHUB_KEY=b"b"*32):
+            self.assertEqual(entry.qualified(), entry.NETWORK_PIN)
+            for name in ("GITHUB", "OWNER"):
+                with patch.object(entry.cloud_release.cloud_proof, name, None), self.assertRaises(RuntimeError):
+                    entry.qualified()
+            with patch.object(entry, "CERT_PIN", "2"*64), self.assertRaises(RuntimeError):
+                entry.qualified()
+
     def test_image_path_and_args(self):
         path = "/opt/writer/writer-cleanup"
-        with patch.object(entry, "__file__", path), patch.object(entry, "_run") as run, \
+        with patch.object(entry, "__file__", path), patch.object(entry, "_run") as run, patch.object(entry, "qualified"), \
                 patch.object(entry.sys, "flags", SimpleNamespace(isolated=1, dont_write_bytecode=1)):
             with patch.object(entry.sys, "argv", [path, "--other"]):
                 with self.assertRaises(SystemExit):

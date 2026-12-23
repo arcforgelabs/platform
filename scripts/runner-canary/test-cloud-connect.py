@@ -91,7 +91,8 @@ class Connect(unittest.TestCase):
                 self.assertEqual(hasattr(worker, "bundle"), lane == "publisher")
             with self.assertRaises(Exception):
                 worker.reserve(lane, "13", pin)
-        with patch.object(adapter, "JOURNAL", object()), adapter.connect("cleanup", data, self.call) as worker:
+        with patch.object(adapter, "JOURNAL", None), adapter.connect("cleanup", data, self.call) as worker:
+            self.assertIs(type(worker.journal), adapter.CleanupChannel)
             worker.ready(pin)
             self.call.return_value = {"receipt": pin}
             self.assertEqual(worker.evidence(data["receipt"]), {"receipt": pin})

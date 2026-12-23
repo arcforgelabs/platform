@@ -68,7 +68,7 @@ def _query(domain, key, fetch, *args):
     return data
 
 
-def reader(dispatch_key, review_key, fetch_dispatch, fetch_review):
+def reader(dispatch_key, review_key, fetch_dispatch, fetch_review, *, expected_fence=None):
     """Construct github_release.READ with installation-pinned raw public keys."""
     require(type(dispatch_key) is type(review_key) is bytes and dispatch_key != review_key)
     first, second = map(Ed25519PublicKey.from_public_bytes, (dispatch_key, review_key))
@@ -78,7 +78,8 @@ def reader(dispatch_key, review_key, fetch_dispatch, fetch_review):
         require(gh.positive_int(run) and gh.matches(gh.SOURCE, source))
         data = _query(_DISPATCH, first, fetch_dispatch)
         require(set(data) == {"order", "run", "environment", "review", "release", "fence"}
-                and gh.matches(gh.SHA256, data["fence"]))
+                and gh.matches(gh.SHA256, data["fence"])
+                and (expected_fence is None or data["fence"] == expected_fence))
         order = data["order"]
         terms = gh.WriterInputs(**order["inputs"])
         require(terms.operation in ("create", "remove") and terms.compute == "github"
