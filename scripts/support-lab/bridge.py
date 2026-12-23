@@ -1,7 +1,6 @@
 """Single-operation local bridge. Only the dedicated gateway user reads its state."""
-import base64
 import hashlib
-import hmac
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -27,6 +26,18 @@ process.argv = [process.execPath, cli, 'gateway','call',process.argv[1],
   '--expect-final','--params',readFileSync(0,'utf8')]
 await import(cli)
 """
+
+
+def stage_api_turn(token, run_id, evidence):
+    conn = HTTPConnection("127.0.0.1", 32904, timeout=5)
+    try:
+        conn.request("POST", "/turn", json.dumps({"id": run_id, "evidence": evidence},
+                                                ensure_ascii=False).encode(),
+                     {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        if conn.getresponse().status != 204:
+            raise ValueError("API turn admission")
+    finally:
+        conn.close()
 
 
 def call(method, **params):
@@ -161,15 +172,11 @@ def draft(conversation, thread, owner, history, message=None, question=None, gui
     if provider == "support-lab-api":
         # Bind just this turn's verified evidence to the loopback relay. The
         # gateway still stores the raw question and the named Chatwoot messages.
-        staff_replies = [entry for entry in history if entry["role"] == "staff"]
-        evidence = json.dumps({
+        stage_api_turn(provider_config["apiKey"], run_id, {
             "customer": customer, "question": question,
-            "customerMessages": [entry for entry in history if entry["role"] == "customer"],
-            "publicStaffReplies": staff_replies, "articles": articles,
-        }, ensure_ascii=False, separators=(",", ":")).encode()
-        envelope = base64.urlsafe_b64encode(evidence).decode()
-        tag = hmac.digest(provider_config["apiKey"].encode(), evidence, "sha256").hex()
-        instructions = f"PLATFORM_SUPPORT_LAB_CONTEXT={envelope}.{tag}"
+            "publicConversation": history, "articles": articles,
+        })
+        instructions = f"PLATFORM_SUPPORT_LAB_TURN={run_id}"
     else:
         instructions = (
             "Write only a concise plain text answer for private staff review. Do not search or call tools. "

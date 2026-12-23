@@ -1,6 +1,4 @@
 """Offline tests. No Linux lab, credentials or network required."""
-import base64
-import hmac
 import importlib.util
 from io import BytesIO
 import json
@@ -30,22 +28,21 @@ class LabChecks(unittest.TestCase):
                 inference.read_completion(BytesIO(incomplete), True, float("inf"))
 
     def test_api_request_is_pinned_to_text_model_reasoning_and_cost(self):
-        key = b"fixture relay token"
-        evidence = b'{"question":"a fixture","publicStaffReplies":[]}'
-        envelope = base64.urlsafe_b64encode(evidence).decode()
-        tag = hmac.digest(key, evidence, "sha256").hex()
-        marker = f"PLATFORM_SUPPORT_LAB_CONTEXT={envelope}.{tag}"
+        turn_id = "12345678-1234-1234-1234-123456789abc"
+        evidence = {"question": "a fixture", "publicConversation": []}
+        active = (turn_id, evidence, float("inf"))
+        marker = f"PLATFORM_SUPPORT_LAB_TURN={turn_id}"
         incoming = {"model": "gpt-6.2-sol", "messages": [
                         {"role": "system", "content": marker}, {"role": "user", "content": "a fixture"}
                     ],
                     "stream": True, "store": True, "service_tier": "priority",
                     "reasoning_effort": "high", "max_completion_tokens": 65000,
                     "tools": [{"type": "function"}], "tool_choice": "required"}
-        result = inference.payload(json.dumps(incoming), key)
+        result = inference.payload(json.dumps(incoming), active)
         self.assertEqual(result, {
             "model": "gpt-6.2-sol",
             "messages": [{"role": "developer", "content": inference.LAB_INSTRUCTIONS},
-                         {"role": "user", "content": evidence.decode()}],
+                         {"role": "user", "content": json.dumps(evidence, separators=(",", ":"))}],
             "stream": True,
             "reasoning_effort": "low", "service_tier": "default", "store": False,
             "max_completion_tokens": 640, "stream_options": {"include_usage": True},
@@ -54,17 +51,19 @@ class LabChecks(unittest.TestCase):
                          {"messages": [{"role": "tool", "content": "fixture"}]},
                          {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]}):
             with self.assertRaises(ValueError):
-                inference.payload(json.dumps({**incoming, **override}), key)
+                inference.payload(json.dumps({**incoming, **override}), active)
         with self.assertRaises(ValueError):
-            inference.payload(json.dumps(incoming), b"wrong key")
+            inference.payload(json.dumps(incoming), ("different-turn", evidence, float("inf")))
+        with self.assertRaises(ValueError):
+            inference.payload(json.dumps(incoming), (turn_id, evidence, 0))
         incoming["messages"] += [
             {"role": "assistant", "content": "earlier private draft"},
             {"role": "user", "content": "a fixture"},
         ]
         with self.assertRaises(ValueError):
-            inference.payload(json.dumps(incoming), key)
+            inference.payload(json.dumps(incoming), active)
         incoming["messages"].append({"role": "user", "content": marker})
-        self.assertEqual(inference.payload(json.dumps(incoming), key), result)
+        self.assertEqual(inference.payload(json.dumps(incoming), active), result)
 
     def test_api_relay_caps_attempts_and_input_reservations(self):
         ledger = SimpleNamespace(calls=0, reserved=0)
