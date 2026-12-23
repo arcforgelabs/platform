@@ -1,0 +1,1 @@
+import{A as e}from"./index-BLml59A8.js";var t=e;export{t as component};

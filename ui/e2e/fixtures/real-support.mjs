@@ -43,7 +43,7 @@ export async function localPools(load) {
   }
 }
 
-export async function realChatwoot(load, data) {
+export async function realChatwoot(load, data, profilePhoto) {
   const { accountId, inboxId, token, identityKey, webhookSecret } = profile()
   const {
     createChatwootReader,
@@ -122,7 +122,7 @@ export async function realChatwoot(load, data) {
   const link = async (ticket) =>
     db
       .prepare(
-        `SELECT l.conversation_id,l.contact_id,t.account_id,t.opened_by,t.box_id
+        `SELECT l.conversation_id,l.contact_id,t.account_id,t.opened_by,t.opened_name,t.box_id
     FROM support_chatwoot_links l JOIN support_tickets t ON l.ticket_id=t.id WHERE l.ticket_id=? AND l.account_id=? AND l.inbox_id=? AND l.destination_blocked=0`
       )
       .bind(ticket, accountId, inboxId)
@@ -220,7 +220,9 @@ export async function realChatwoot(load, data) {
       }
     }
     // Never silently drop a correction from a long conversation.
-    return Buffer.byteLength(JSON.stringify(history)) <= 20000 ? history : null
+    return Buffer.byteLength(JSON.stringify(history)) <= 20000
+      ? { history, customer: row.opened_name, photo: await profilePhoto(row.account_id, row.opened_by) }
+      : null
   }
   return {
     config: () => ({ reader, accountId, platformInboxId: inboxId, provision }),
@@ -236,6 +238,26 @@ export async function realChatwoot(load, data) {
         if (result === 'idle') break
         console.log('Local delivery', result)
       }
+    },
+    async details(ticket, base) {
+      const binding = await base.binding('cstaf0')
+      if (binding?.agent !== 'blab01' || binding.staffAccount !== 'cstaf0') return
+      const row = await link(ticket)
+      if (!row) return
+      const scope = await ticketScope(ticket, row)
+      const ref = {
+        accountId, inboxId, conversationId: row.conversation_id, contactId: row.contact_id,
+        expectedIdentifier: await platformContactIdentifier(row.account_id, row.opened_by),
+      }
+      await reader.verifyLinkedContact(ref, await reader.conversation(ref))
+      const result = await generate({
+        ...target(binding, row.conversation_id, scope), details: true,
+        photo: await profilePhoto(row.account_id, row.opened_by),
+      })
+      const current = await link(ticket)
+      if (!current || scope !== await ticketScope(ticket, current) ||
+          result?.conversation !== row.conversation_id || result.privateOnly !== true) return
+      return result
     },
     async note(ticket) {
       const row = await link(ticket)
@@ -311,15 +333,16 @@ export async function realChatwoot(load, data) {
           const row = await link(ticket)
           if (!row || row.conversation_id !== conversation) return
           const conversationScope = await ticketScope(ticket, row)
-          const history = await publicHistory(ticket, {
+          const snapshot = await publicHistory(ticket, {
             conversation,
             conversationScope,
             mirror: true,
           })
-          if (!history?.some((m) => m.role === 'staff' && m.id === id)) return
+          if (!snapshot?.history.some((m) => m.role === 'staff' && m.id === id))
+            return
           const ok = await generate({
             ...target(binding, conversation, conversationScope),
-            history,
+            history: snapshot.history,
             mirror: true,
           })
           console.log(
@@ -343,19 +366,19 @@ export async function realChatwoot(load, data) {
             return null
           const { conversationScope, ...turn } = input
           if (!/^arcforge-[0-9a-f]{64}$/.test(conversationScope)) return null
-          const history = await publicHistory(ticket, input)
-          if (!history) return null
+          const snapshot = await publicHistory(ticket, input)
+          if (!snapshot) return null
           const text = await generate({
-            history,
+            ...snapshot,
             ...turn,
             ...target(binding, turn.conversation, conversationScope),
           })
           if (
-            JSON.stringify(history) !==
+            JSON.stringify(snapshot) !==
             JSON.stringify(await publicHistory(ticket, input))
           )
             return null
-          if (typeof text !== 'string' || !text.trim()) return null
+          if (typeof text !== 'string' || !text.trim() || text.trim() === 'NO_REPLY') return null
           if (/<[^>]+>|tool_calls|function_calls|tool_search/i.test(text))
             return 'Staff review needed.'
           return text

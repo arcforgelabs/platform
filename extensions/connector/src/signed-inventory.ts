@@ -1,4 +1,4 @@
-import { sign, type KeyObject } from "node:crypto";
+import { createHash, sign, type KeyObject } from "node:crypto";
 
 type Host = { computerId: string; gatewayId: string; generation: number };
 type Gateway = Host & { scope: "gateway" };
@@ -9,7 +9,9 @@ type Request = { version: 1; accountId: string; challenge: string } & (
 );
 export type Rename = {
   version: 1;
-  action: "agent.name";
+  action: "agent.name" | "agent.picture";
+  picture?: string;
+  avatar?: string;
   accountId: string;
   target: Agent;
   actorId: string;
@@ -20,7 +22,7 @@ export type Rename = {
   expiresAt: number;
   name: string;
 };
-type Entry = { name?: string; identity?: { name?: string } };
+type Entry = { name?: string; identity?: { name?: string; avatar?: string } };
 type Profile = { entries: Record<string, Entry>; revision: string };
 type Authority = Host & {
   accountId: string;
@@ -191,14 +193,41 @@ function projection(q: Request, v: unknown) {
       if (!object(entry)) return null;
       const n = object(entry.identity) ? (entry.identity.name ?? entry.name) : entry.name;
       if (n === undefined) return { name: null };
-      return name(n) ? { name: n } : null;
+      const picture = object(entry.identity) ? pictureHash(entry.identity.avatar) : undefined;
+      return name(n) ? { name: n, ...(picture ? { picture } : {}) } : null;
     }
   }
 }
 
+export function pictureHash(value: unknown) {
+  if (
+    typeof value !== "string" ||
+    value.length > 16000 ||
+    !/^data:image\/(?:png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+  )
+    return;
+  const body = value.split(",")[1];
+  const bytes = Buffer.from(body, "base64");
+  if (bytes.length < 12 || bytes.toString("base64") !== body) return;
+  if (
+    value.startsWith("data:image/webp")
+      ? bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WEBP"
+      : value.startsWith("data:image/png")
+        ? !body.startsWith("iVBORw0KGgo")
+        : !body.startsWith("/9j/")
+  )
+    return;
+  return createHash("sha256").update(value).digest("hex");
+}
+
 function matchesName(c: Rename, value: unknown) {
   const result = projection({ ...c, kind: "profile.read", challenge: "local" }, value);
-  return result && "name" in result && result.name === c.name;
+  return (
+    result &&
+    "name" in result &&
+    result.name === c.name &&
+    (c.action === "agent.name" || ("picture" in result && result.picture === c.picture))
+  );
 }
 function fields(c: Rename) {
   return [
@@ -212,6 +241,7 @@ function fields(c: Rename) {
     c.expectedRevision,
     c.expiresAt,
     c.name,
+    ...(c.action === "agent.picture" ? [c.picture] : []),
   ];
 }
 
@@ -278,7 +308,9 @@ export function signedInventory(port: ConnectorPort, key: KeyObject) {
       if (
         !port.commit ||
         c?.version !== 1 ||
-        c.action !== "agent.name" ||
+        (c.action === "agent.picture"
+          ? !c.picture || pictureHash(c.avatar) !== c.picture
+          : c.action !== "agent.name") ||
         c.target?.scope !== "agent" ||
         !name(c.name) ||
         ![c.operationId, c.expectedRevision, c.healthRevision, c.grantRevision, c.actorId].every(id) ||
@@ -318,8 +350,13 @@ export function signedInventory(port: ConnectorPort, key: KeyObject) {
         const k = c.target.upstreamAgentId;
         if (!Object.hasOwn(profile.entries, k)) return null;
         const entry = profile.entries[k];
-        entry.name = c.name;
-        entry.identity = { ...entry.identity, name: c.name };
+        if (c.action === "agent.picture") {
+          if ((entry.identity?.name ?? entry.name) !== c.name) return null;
+          entry.identity = { ...entry.identity, avatar: c.avatar };
+        } else {
+          entry.name = c.name;
+          entry.identity = { ...entry.identity, name: c.name };
+        }
         started = now;
         applied = nextRevision;
         return c.expiresAt;

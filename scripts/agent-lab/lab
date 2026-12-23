@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+[[ $EUID == 0 ]]
+for host in bbc123 bef456; do
+  unit=arc-agent-lab-$host
+  if [[ ${1:-} == stop ]]; then
+    systemctl stop "$unit" || true
+    continue
+  fi
+  port=18951
+  [[ $host != bef456 ]] || port=18952
+  if ! systemctl is-active --quiet "$unit"; then
+    if systemctl cat "$unit" &>/dev/null; then echo "Existing unit: $unit" >&2; exit 1; fi
+    user=${LAB_USER:-arcforge-local-pilot}
+    [[ $(id -u "$user") != 0 ]]
+    home=$(getent passwd "$user" | cut -d: -f6)
+    dir=/var/lib/$unit
+    opts=(-p DynamicUser=yes -p User="$unit" -p StateDirectory="$unit" -p StateDirectoryMode=0700
+      -p WorkingDirectory="$dir" -p UMask=0077 -p PrivateTmp=yes -p PrivateDevices=yes
+      -p ProtectHome=yes -p IPAddressDeny=any -p IPAddressAllow=localhost -p NoNewPrivileges=yes)
+    runtime=/opt/arc-agent-lab
+    if [[ ! -d $runtime ]]; then
+      tmp=$(mktemp -d /opt/arc-agent-lab.XXXXXXXX)
+      chown "$user" "$tmp"
+      runuser -u "$user" -- cp -a "$home/.cache/arc-console/x64/node-26.13.1/bin/node" "$home/.cache/arc-support-deps/node_modules" "$tmp/"
+      chown -hR root:root "$tmp"
+      chmod -R go+rX,go-w "$tmp"
+      mv -T "$tmp" "$runtime"
+    fi
+    plugin=$(bash install)
+    systemd-run --quiet --wait --pipe --collect "${opts[@]}" /usr/bin/python3 -I - "$port" "$plugin" < profile.py
+    systemd-run --quiet --collect --unit="$unit" "${opts[@]}" -E HOME="$dir" \
+      "$runtime/node" "$runtime/node_modules/openclaw/openclaw.mjs" gateway run --port "$port" --bind loopback
+  fi
+done
+if [[ ${1:-} != stop ]];then
+  for port in 18951 18952; do
+    for i in {1..90}; do
+      if curl -fsS -o /dev/null http://127.0.0.1:$port/healthz 2>/dev/null; then break; fi
+      sleep 1
+    done
+    curl -fsS -o /dev/null http://127.0.0.1:$port/healthz
+  done
+fi

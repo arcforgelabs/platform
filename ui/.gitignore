@@ -9,6 +9,7 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-local
 dist-ssr
 *.local
 
@@ -49,3 +50,5 @@ dist-e2e
 e2e/results
 e2e/report
 .crabbox/
+.preview-pg-*/
+.preview-export-*/

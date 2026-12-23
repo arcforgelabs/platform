@@ -2,13 +2,15 @@ const fs = require('fs'),
   p = require('path'),
   http = require('http')
 const base = p.resolve(__dirname, '../..')
-const root = p.resolve(base, 'dist')
+const agents = process.argv.includes('--agent-lab')
+const root = p.resolve(base, 'dist-local')
 const real = process.argv.includes('--real-lab')
 const billing = process.argv.includes('--billing-lab')
 const lab = real || process.argv.includes('--support-lab')
-const port = Number(process.env.PORT || (billing ? 32887 : real ? 32886 : lab ? 32885 : 32883))
+const port = Number(process.env.PORT || (agents ? 32888 : billing ? 32887 : real ? 32886 : lab ? 32885 : 32883))
 if (billing && (lab || port !== 32887 || process.argv.includes('--persist') || process.argv.includes('--check')))
   throw Error('Billing Lab requires its own disposable preview')
+if (agents && (billing || lab || port !== 32888)) throw Error('Use a separate Agents lab port')
 if (lab && (port!==(real?32886:32885) || process.argv.includes('--persist') || process.argv.includes('--check'))) throw Error('Use a separate in-memory Support Lab port')
 if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw Error('Invalid PORT')
@@ -16,14 +18,14 @@ if ((!lab || real) && !billing) fs.accessSync(p.join(root, 'index.html'))
 async function start() {
   const { openConsole } = await import('./console.mjs')
   const balances = billing ? await (await import('./billing-lab.mjs')).billingLab() : null
-  const hub=billing||lab||process.argv.includes('--bare')||process.argv.includes('--check')?null:require('./clawhub.cjs').clawHubPreview()
+  const hub=agents||billing||lab||process.argv.includes('--bare')||process.argv.includes('--check')?null:require('./clawhub.cjs').clawHubPreview()
   const app = await openConsole(
     process.argv.includes('--persist')
       ? p.join(base, '.preview-pg-' + port)
-      : undefined,hub,lab,real, billing ? () => balances.get('reflected') : undefined
+      : undefined,hub,lab,real, billing ? () => balances.get('reflected') : undefined,agents
   )
   const snapshot = p.join(__dirname, 'catalog.json')
-  if (!lab && !hub && !process.argv.includes('--bare')) {
+  if (!agents && !lab && !hub && !process.argv.includes('--bare')) {
     const rows = JSON.parse(fs.readFileSync(snapshot, 'utf8'))
     await app.pg.transaction(async (tx) => {
       await tx.exec('delete from fixture.catalog')
@@ -64,10 +66,13 @@ async function start() {
       const u = new URL(req.url, 'http://127.0.0.1:' + port),
         s = u.pathname
       if (billing && req.method !== 'GET') return res.writeHead(403).end()
+      if(s.startsWith('/api/preview/open/') && (!agents || req.method!=='GET' ||
+        req.headers['sec-fetch-site']!=='same-origin' || req.headers['sec-fetch-mode']!=='navigate' ||
+        req.headers['sec-fetch-user']!=='?1' || req.headers['sec-fetch-dest']!=='document'))return res.writeHead(403).end()
       let init
       if (req.method !== 'GET') {
         if (
-          req.method==='PUT' && !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
+          req.method==='PUT' && !(agents && /^\/api\/claws\/[bc][a-z0-9]{5}\/(?:label|avatar)$/.test(s)) && !/^\/api\/accounts\/c[a-z0-9]{5}\/primary-agent$/.test(s) && !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
             s
           ) ||
           req.headers.origin !== 'http://' + req.headers.host ||
@@ -77,7 +82,7 @@ async function start() {
         let body = ''
         for await (const chunk of req) {
           body += chunk
-          if (body.length > (req.method==='POST'?(s.endsWith('/messages')?3000000:524288):2048)) return res.writeHead(413).end()
+          if (body.length > (req.method==='POST'?(s.endsWith('/messages')?3000000:524288):agents && s.endsWith('/avatar') ? 16500 : 2048)) return res.writeHead(413).end()
         }
         init = {
           method: req.method,

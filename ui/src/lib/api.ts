@@ -32,6 +32,7 @@ export type Me = {
 }
 
 export type Claw = {
+  primary?: boolean
   archive?:
     | 'available'
     | 'archiving'
@@ -42,6 +43,8 @@ export type Claw = {
     | 'archive-cancel-blocked'
     | 'restore-blocked'
   appearance?: {
+    syncAvatar?: boolean
+    illustration?: string
     avatar?: string
     style: 'lobster' | 'pixel'
     palette: string
@@ -176,6 +179,15 @@ function demoCheck(claw: Claw): Claw {
     status:
       state === 'ok' ? 'online' : state === 'down' ? 'offline' : undefined,
   }
+}
+
+export function homeAgent(rows: Claw[] = []) {
+  const available = rows.filter((c) => !c.archive || c.archive === 'available')
+  return (
+    available.find((c) => c.primary) ??
+    available.find((c) => c.status === 'online') ??
+    available[0]
+  )
 }
 
 export function useClaws(enabled = true) {

@@ -54,7 +54,9 @@ or existing OpenClaw agent are required.
 3. With the dashboard running, open [Support Lab](http://127.0.0.1:18941/chat/support-lab).
    Choose the Chatwoot conversation number in Sessions. The main
    session stays separate. Each verified conversation gets one gateway session.
-   Follow-ups reuse the customer questions and private drafts in that session.
+   New turns show customer and staff names beside the message text. Model
+   instructions and articles are supplied separately. Previous transcripts
+   are unchanged. Follow-ups reuse customer questions and private drafts.
    New tickets start fresh, including for the same user. Legacy message
    sessions are never imported by label. The next turn starts a verified session.
    The bridge keeps opaque owner and thread keys in conversation-sessions.sqlite
@@ -144,3 +146,14 @@ Keep logs private. Check platform-lab-preview in the systemd journal on failure.
   kit uses disposable Bubblewrap runs without continuity or dashboard history.
   Both use one local Ollama model. Neither proves production tenant isolation.
 - The original simulator runs independently. No production connection is needed.
+
+### Compare conversation details locally
+
+After gateway setup, select **Panels → Support details** on a mirrored
+OpenClaw session. In the same local preview browser, visit
+http://127.0.0.1:32886/review-mode?staff then open the matching ticket in
+Support and choose **Details**. Check the Chatwoot number and participant
+roles. Return to /review-mode?team and reload the ticket for customer tests.
+This switches the synthetic preview cookie across tabs on the same host.
+The staff-only endpoint is GET /api/staff/tickets/{ticket}/support-details.
+See extensions/chatwoot/README.md for data limits and refresh intervals.

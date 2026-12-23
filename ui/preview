@@ -5,8 +5,8 @@ umask 077
 cd "$(dirname "$0")"
 if (( $# > 1 )); then echo "Choose one preview option" >&2; exit 2; fi
 case ${1:-} in
-  ''|--check|--persist|--bare|--real-lab) ;;
-  *) echo 'Usage: bash ui/preview [--check|--persist|--bare|--real-lab]' >&2; exit 2 ;;
+  ''|--check|--persist|--bare|--export|--real-lab) ;;
+  *) echo 'Usage: bash ui/preview [--check|--persist|--bare|--export|--real-lab]' >&2; exit 2 ;;
 esac
 case $(uname -sm) in
   'Linux x86_64') arch=x64; digest=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;;
@@ -51,12 +51,24 @@ if [[ ! -d "$app" ]]; then
   (
     cd "$tmp/ui"
     node "$pnpm" install --frozen-lockfile --ignore-scripts --prefer-offline --reporter=append-only --loglevel=warn
-    node "$pnpm" exec vite build --mode console-preview --logLevel warn
+    node "$pnpm" run build:local --logLevel warn
   )
   mv "$tmp/ui" "$app"
 fi
 flock -u 9
 rm -f "$tmp/ui.tar"
+# Export only the public preview to the checkout for native Windows servers.
+if [[ ${1:-} == --export ]]; then
+  staging=$(mktemp -d .preview-export.XXXXXXXX)
+  cp -R "$app/dist-local" "$staging/new"
+  if [[ -e dist-local ]]; then mv dist-local "$staging/old"; fi
+  if ! mv "$staging/new" dist-local; then
+    if [[ -d "$staging/old" ]]; then mv "$staging/old" dist-local; fi
+    exit 1
+  fi
+  rm -rf -- "$staging"
+  exit
+fi
 cd "$app"
 if [[ ${1:-} == --check ]]; then
   node --test e2e/fixtures/console.test.mjs

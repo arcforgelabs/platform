@@ -1,7 +1,10 @@
 import { defineChannelPluginEntry } from 'openclaw/plugin-sdk/channel-core'
 import { appendSessionTranscriptMessageByIdentityStrict } from 'openclaw/plugin-sdk/session-transcript-runtime'
 import { DatabaseSync } from 'node:sqlite'
-import { staffMessage } from './staff.mjs'
+import { staffMessage, customerMessage } from './staff.mjs'
+
+import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime'
+import { supportDetails } from './details.mjs'
 
 const id = 'arcforgelabs-chatwoot'
 const name = 'Platform Chatwoot'
@@ -40,6 +43,46 @@ export default defineChannelPluginEntry({
     },
   },
   registerFull(api) {
+    api.registerGatewayMethod(id + '.details', async ({params, respond}) => {
+      try {
+        const {sessionKey} = params
+        if (!/^agent:support-lab:dashboard:[a-f0-9-]{36}$/.test(sessionKey))
+          throw Error('Invalid session')
+        const db = new DatabaseSync(store, {readOnly:true})
+        let row
+        try {
+          row = db.prepare('SELECT t.*,p.png FROM threads t LEFT JOIN profile_photos p ON t.thread=p.thread AND t.owner=p.owner WHERE t.session_key=?').get(sessionKey)
+        } finally { db.close() }
+        if (!row) throw Error('No binding')
+        const history = await dispatchGatewayMethod('chat.history', { sessionKey, limit: 200 })
+        if (!history.ok) throw Error('History unavailable')
+        respond(true, supportDetails(row, history.payload))
+      } catch (error) {
+        api.logger.warn('Chatwoot details withheld: ' + error.name)
+        respond(false, undefined, { code:'INVALID_REQUEST', message:'Support details unavailable' })
+      }
+    }, {scope:'operator.admin'})
+    api.on('before_message_write', ({ message }, { sessionKey }) => {
+      if (
+        message.role !== 'user' ||
+        !sessionKey?.startsWith('agent:support-lab:dashboard:') ||
+        !message.idempotencyKey?.endsWith(':user')
+      )
+        return
+      const db = new DatabaseSync(store, { readOnly: true })
+      try {
+        const pending = db
+          .prepare(
+            `SELECT p.*,t.session_key FROM pending_customer p JOIN threads t
+          ON t.thread=p.thread AND t.session_id=p.session_id AND t.owner=p.owner
+          WHERE t.session_key=? AND p.run_id=?`,
+          )
+          .get(sessionKey, message.idempotencyKey.slice(0, -5))
+        return customerMessage(message, sessionKey, pending)
+      } finally {
+        db.close()
+      }
+    })
     api.registerGatewayMethod(
       id + '.staff',
       async ({ params, respond }) => {

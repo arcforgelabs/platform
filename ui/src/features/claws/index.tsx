@@ -4,6 +4,7 @@ import {
   Cable,
   Columns3,
   ContactRound,
+  LayoutGrid,
   ChevronDown,
   ListFilter,
   RotateCcw,
@@ -14,7 +15,7 @@ import {
   Search,
   Upload,
 } from 'lucide-react'
-import { type Claw, useClaws } from '@/lib/api'
+import { type Claw, homeAgent, useClaws } from '@/lib/api'
 import { consolePreview } from '@/lib/console-preview'
 import {
   type SelfHostedGateway,
@@ -314,11 +315,12 @@ function useAgentList(
     }
   }, [nextExpiry])
 
+  const primary = homeAgent(claws)
   const agents: Agent[] = [
     ...claws.map((claw): Agent => ({
       kind: 'native',
       id: `native:${claw.account ?? ''}:${claw.name}`,
-      claw,
+      claw: claw === primary ? { ...claw, primary: true } : claw,
     })),
     ...selfHosted.map((gateway): Agent => {
       const { remote } = gateway
@@ -374,6 +376,7 @@ function useAgentList(
 
 const concepts = [
   ['Directory', ContactRound],
+  ['Portfolio', LayoutGrid],
   ['Board', Columns3],
 ] as const
 type Concept = (typeof concepts)[number][0]
@@ -507,7 +510,7 @@ function Agents({
         <div
           className={cn(
             'grid auto-rows-fr gap-4',
-            !concept
+            concept !== 'Directory'
               ? 'grid-cols-[repeat(auto-fit,min(100%,15.25rem))] justify-center'
               : 'grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))]'
           )}

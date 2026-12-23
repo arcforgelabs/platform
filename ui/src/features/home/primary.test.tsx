@@ -1,20 +1,26 @@
 import '@/styles/index.css'
 import { renderRoute } from '@/test/render-route'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { Claw } from '@/lib/api'
 import { demoUsage } from '@/lib/demo-data'
 
 const first = 'c7k2mq'
 const second = 'c7k2mr'
 const user = 'primary-test'
-const key = (kind: string) => JSON.stringify(['home-agent', user, first, kind])
+const save = vi.fn(async () => Response.json({ agent: 'luna' }))
 const agents = ['Luna', 'Scout', 'Nova'].map((label, i) => ({
   label,
   name: label.toLowerCase(),
   url: 'https://' + label.toLowerCase() + '.example.test/',
   status: i === 1 ? 'online' : 'offline',
 }))
-function show(path: string, uid = user, account = first, rows = agents) {
-  vi.stubGlobal('fetch', async () => Response.json({}))
+function show(
+  path: string,
+  uid = user,
+  account = first,
+  rows: Claw[] = agents
+) {
+  vi.stubGlobal('fetch', save)
   return renderRoute(path, {
     me: {
       uid,
@@ -30,42 +36,51 @@ function show(path: string, uid = user, account = first, rows = agents) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  localStorage.removeItem(key('primary'))
-  localStorage.removeItem(key('recent'))
+  save.mockClear()
 })
 
-it('keeps a primary agent ahead of recent opens and scoped to one viewer and account', async () => {
+it('shows the automatic primary as disabled and only offers a replacement on other agents', async () => {
   const list = await show('/agents')
-  await list.getByRole('button', { name: 'More for Luna' }).click()
-  await list.getByRole('menuitem', { name: 'Set as primary' }).click()
-  expect(localStorage.getItem(key('primary'))).toBe('luna')
+  await list.getByRole('button', { name: 'More for Scout' }).click()
+  await expect
+    .element(list.getByRole('menuitem', { name: 'Primary agent' }))
+    .toHaveAttribute('aria-disabled', 'true')
   await list.unmount()
-  localStorage.setItem(key('recent'), 'nova')
-  for (const [uid, org, name] of [
-    [user, first, 'Luna'],
-    ['different-user', first, 'Scout'],
-    [user, second, 'Scout'],
-  ]) {
-    const home = await show('/', uid, org)
-    await expect.element(home.getByRole('heading', { name })).toBeVisible()
-    await home.unmount()
-  }
-  const again = await show('/agents')
-  await again.getByRole('button', { name: 'More for Luna' }).click()
-  await again.getByRole('menuitem', { name: 'Remove primary' }).click()
-  expect(localStorage.getItem(key('primary'))).toBeNull()
+  const other = await show('/agents')
+  await other.getByRole('button', { name: 'More for Luna' }).click()
+  await other.getByRole('menuitem', { name: 'Set as primary' }).click()
+  await expect
+    .element(other.getByRole('menuitem', { name: 'Set as primary' }))
+    .not.toBeInTheDocument()
+  await expect
+    .element(other.getByRole('img', { name: 'Luna is your primary agent' }))
+    .toBeVisible()
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role=menu]')).toBeNull()
+  )
+  await vi.waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      '/api/accounts/' + first + '/primary-agent',
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ agent: 'luna' }),
+      })
+    )
+  )
+  await other.getByRole('button', { name: 'More for Luna' }).click()
+  await expect
+    .element(other.getByRole('menuitem', { name: 'Primary agent' }))
+    .toHaveAttribute('aria-disabled', 'true')
 })
 
-it('skips missing and archived choices before falling back to online or first available', async () => {
-  localStorage.setItem(key('primary'), 'luna')
-  localStorage.setItem(key('recent'), 'nova')
-  const archived = { ...agents[0], archive: 'archived' }
+it('uses the server selection even offline and skips archived choices', async () => {
+  const saved = { ...agents[0], primary: true }
   for (const [rows, name] of [
-    [[archived, agents[1], agents[2]], 'Nova'],
-    [[archived, agents[1]], 'Scout'],
-    [[{ ...agents[0], name: 'other', label: 'Other' }], 'Other'],
+    [[saved, agents[1]], 'Luna'],
+    [[{ ...saved, archive: 'archived' }, agents[1]], 'Scout'],
+    [[agents[2]], 'Nova'],
   ] as const) {
-    const home = await show('/', user, first, [...rows])
+    const home = await show('/', user, second, [...rows])
     await expect.element(home.getByRole('heading', { name })).toBeVisible()
     await home.unmount()
   }

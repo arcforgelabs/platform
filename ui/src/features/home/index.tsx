@@ -1,8 +1,8 @@
 import { type CSSProperties, useContext, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
-import { useIllustration, useHomeAgent } from '@/lib/agent-palette'
-import { type Claw, demo, useMe, useClaws } from '@/lib/api'
+import { useIllustration } from '@/lib/agent-palette'
+import { type Claw, homeAgent, demo, useMe, useClaws } from '@/lib/api'
 import { type Usage, useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
 import { useScope } from '@/lib/organisation-context'
@@ -154,6 +154,7 @@ function HomePortrait({ claw }: { claw: Claw }) {
   if (claw.appearance?.style === 'pixel')
     return <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={9} />
   if (
+    !claw.appearance?.avatar &&
     !palette.saved &&
     (!claw.appearance?.palette ||
       ['crimson', 'red'].includes(claw.appearance.palette))
@@ -164,17 +165,7 @@ function HomePortrait({ claw }: { claw: Claw }) {
 function AgentTile() {
   const { data: claws, isPending, refetch } = useClaws()
   const [retrying, setRetrying] = useState(false)
-  const available =
-    claws?.filter((c) => !c.archive || c.archive === 'available') ?? []
-  const { primary, recent } = useHomeAgent(
-    useMe().data?.uid,
-    available[0]?.account
-  )
-  const claw =
-    available.find((c) => c.name === primary) ??
-    available.find((c) => c.name === recent) ??
-    available.find((c) => c.status === 'online') ??
-    available[0]
+  const claw = homeAgent(claws)
 
   async function retry() {
     if (retrying) return
@@ -222,7 +213,6 @@ function AgentCard({
   retry: () => void
 }) {
   const { canCreate } = useOrganisation()
-  const { remember } = useHomeAgent(useMe().data?.uid, claw?.account)
   const tint = 'bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
   const foot = (
     <FootLink
@@ -309,7 +299,6 @@ function AgentCard({
       action={
         <a
           href={claw.url}
-          onClick={() => remember(claw.name)}
           target='_blank'
           rel='noopener noreferrer'
           className={cn(pill, 'bg-primary text-primary-foreground')}

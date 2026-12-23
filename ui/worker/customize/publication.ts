@@ -19,12 +19,13 @@ type Applied = Pick<
   Change,
   'version' | 'accountId' | 'operationId' | 'target'
 > & { appliedRevision: string; verifiedAt: number }
-type Operation = { change: Change; name: string }
+type Operation = { change: Change; name: string; picture?: string }
 type State = {
   ctx: CustomizeContext
   evidence: Evidence
   signalsEnabled: boolean
   exactAgentRename: boolean
+  exactAgentPicture?: boolean
 }
 
 // Persist the full canonical operation under (account,actor,operationId).
@@ -54,7 +55,9 @@ function authorize(state: State, op: Operation) {
   if (!Number.isSafeInteger(c.expiresAt) || c.expiresAt <= ctx.now)
     return 'expired'
   if (
-    !state.exactAgentRename ||
+    (op.picture !== undefined
+      ? !state.exactAgentPicture || !/^[a-f0-9]{64}$/.test(op.picture)
+      : !state.exactAgentRename) ||
     !ctx.access.capabilities.includes('agent.edit') ||
     !c.grantRevision ||
     ctx.access.grantRevision !== c.grantRevision
@@ -123,13 +126,14 @@ export async function advanceRename(
       t.generation !== c.target.generation ||
       t.agentId !== c.target.agentId ||
       t.upstreamAgentId !== c.target.upstreamAgentId ||
+      approved.patch['agent.picture'] !== op.picture ||
       approved.patch['agent.name'] !== name
     )
       return { ok: false, code: 'conflict' } as const
     const replay = await store.lookup(op)
     if (replay === 'conflict') return { ok: false, code: 'conflict' } as const
     if (replay) return { ok: true, status: 'applied', result: replay } as const
-    const draft = draftAgentName(ctx, { ...c, name })
+    const draft = draftAgentName(ctx, { ...c, name, picture: op.picture })
     if (!draft.ok) return draft
     const admission = await checkWrite(
       fence,
@@ -153,7 +157,8 @@ export async function advanceRename(
       status: 'dispatch',
       command: {
         version: 1,
-        action: 'agent.name',
+        action: op.picture ? 'agent.picture' : 'agent.name',
+        ...(op.picture ? { picture: op.picture } : {}),
         target: draft.draft.target,
         accountId: c.accountId,
         actorId: c.actorId,
@@ -213,7 +218,7 @@ export async function confirmRename(
     !key ||
     !(await verifyLocalProof(key, signature, [
       'customize.applied.v1',
-      'agent.name',
+      op.picture ? 'agent.picture' : 'agent.name',
       ...identity(request),
       c.actorId,
       operationId,
@@ -222,6 +227,7 @@ export async function confirmRename(
       c.expectedRevision,
       c.expiresAt,
       name,
+      ...(op.picture ? [op.picture] : []),
       revision,
       completedAt,
     ]))
@@ -234,6 +240,7 @@ export async function confirmRename(
     !profile ||
     profile.revision !== revision ||
     profile.observedAt < completedAt ||
+    (op.picture && profile.data.picture !== op.picture) ||
     profile.data.name !== name
   )
     return pending
