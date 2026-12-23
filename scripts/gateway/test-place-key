@@ -997,6 +997,22 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(self.run_main([apply, field, "--replace"], "bad\nOTHER=bad")[0], 1)
             self.assertEqual(self.run_main(["--copy", apply, plan, field], "")[0], 1)
 
+    def test_support_runtime_pins(self):
+        value = '{"connector_access_aud":"' + 'a' * 64 + '","portal":"help","locale":"en","agent_id":"support","box":"b4x9tz"}'
+        for target in ("plan/console.env", "apply/console.env"):
+            file = os.path.join(self.dir, target)
+            os.makedirs(os.path.dirname(file), mode=0o700, exist_ok=True)
+            with open(file, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(file, 0o600)
+            args = [target, pk.SUPPORT_RUNTIME]
+            self.assertEqual(self.run_main(args, value)[0], 0)
+            for bad in (value.replace("b4x9tz", "*"), value.replace("help", "../help"),
+                        value[:-1] + ',"service":"other"}', value + "\nOTHER=bad"):
+                self.assertEqual(self.run_main(args + ["--replace"], bad)[0], 1)
+            self.assertEqual(self.run_main(args + ["--replace"], "null")[0], 0)
+        self.assertEqual(self.run_main(["apply/tailscale.env", pk.SUPPORT_RUNTIME], value)[0], 1)
+
     def test_chatwoot_bridge_key_changes_require_owner_approval(self):
         apply = "apply/console.env"
         plan = "plan/console.env"

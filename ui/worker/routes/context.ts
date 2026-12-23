@@ -34,6 +34,7 @@ export type RouteContext = {
   // Its members are staff; the staff roster owns its member list.
   usesVersionedGrants?: (account: string) => boolean
   draftPortal?: { slug: string; locale: string }
+  supportDraftBox?: string
   supportRuntime?: import('./support-draft').SupportRuntime
   staffAccount?: string
   reefDiagnostics?: boolean

@@ -9,7 +9,7 @@ export function localSupport(
 ): SupportRuntime {
   let active: Awaited<ReturnType<SupportRuntime['binding']>> = null
   return {
-    async connect(staffAccount, agent) {
+    async bindAgent(staffAccount, agent) {
       if (staffAccount !== staff || agent !== provisioned)
         throw new Error('Unknown identity')
       active = {

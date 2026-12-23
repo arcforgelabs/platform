@@ -196,7 +196,17 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.chatwoot_bridge_bindings, local.chatwoot_bridge_destination_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings, local.self_hosted_bindings)
+  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.chatwoot_bridge_bindings, local.chatwoot_bridge_destination_bindings, local.support_runtime_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings, local.self_hosted_bindings)
+
+  lifecycle {
+    precondition {
+      condition = var.support_runtime == null ? true : try(one([
+        for box in jsondecode(cloudflare_workers_kv.claws.value) : box.account
+        if box.name == var.support_runtime.box
+      ]) == var.staff_account_id, false)
+      error_message = "The draft box must identify exactly one computer in the staff account inventory."
+    }
+  }
 }
 
 # Error reports: the page and the Worker send errors to Sentry through the

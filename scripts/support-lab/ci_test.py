@@ -1,0 +1,70 @@
+"""Offline tests. No Linux lab, credentials or network required."""
+import importlib.util
+from pathlib import Path
+import stat
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("lab_ci", Path(__file__).with_name("ci.py"))
+ci = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ci)
+
+
+class LabChecks(unittest.TestCase):
+    def test_context(self):
+        event = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",
+                     GITHUB_REPOSITORY="arcforgelabs/platform", GITHUB_REF="refs/heads/main",
+                     GITHUB_REF_PROTECTED="true", RUNNER_ENVIRONMENT="self-hosted",
+                     GITHUB_SHA="a" * 40)
+        self.assertTrue(ci.eligible({}))
+        self.assertTrue(ci.eligible(event))
+        self.assertFalse(ci.eligible({"CI": "true"}))
+        for key in event:
+            self.assertFalse(ci.eligible({**event, key: ""}), key)
+        for name in ("pull_request", "pull_request_target", "push", "workflow_run"):
+            self.assertFalse(ci.eligible({**event, "GITHUB_EVENT_NAME": name}))
+
+    def test_no_implicit_launch(self):
+        with patch.object(ci.sys, "argv", ["ci.py"]), patch.object(ci.subprocess, "run") as run:
+            with self.assertRaises(SystemExit):
+                ci.main()
+            run.assert_not_called()
+
+    def test_private_profiles(self):
+        def accepted(mode, uid=0):
+            return ci.private_file(SimpleNamespace(st_mode=mode, st_uid=uid), 0)
+        self.assertTrue(accepted(stat.S_IFREG | 0o600))
+        self.assertFalse(accepted(stat.S_IFREG | 0o640))
+        self.assertFalse(accepted(stat.S_IFREG | 0o600, 1000))
+        self.assertFalse(accepted(stat.S_IFLNK | 0o600))
+
+    @patch.object(ci.subprocess, "run")
+    def test_both_real_drivers_are_required(self, run):
+        run.side_effect = [
+            SimpleNamespace(returncode=0, stdout=b"Verified follow-up recall and separate user, account and ticket drafts.\n"),
+            SimpleNamespace(returncode=0, stdout=b"Verified separate ticket, member and account drafts.\n"),
+        ]
+        ci.checks("node")
+        private, multiplayer = run.call_args_list
+        self.assertEqual(private.args[0], ["node", "ui/e2e/fixtures/support-lab-check.mjs", "--real"])
+        self.assertEqual(private.kwargs["stdin"], ci.subprocess.DEVNULL)
+        self.assertEqual(multiplayer.args[0], ["/usr/bin/python3", "-I", "scripts/support-lab/multiplayer.py"])
+        self.assertIs(multiplayer.kwargs["stdin"], ci.sys.stdin)
+
+    @patch.object(ci.subprocess, "run")
+    def test_requires_full_proof_and_sanitizes_children(self, run):
+        for status, output in [(1, b"done"), (0, b"short run")]:
+            run.return_value = SimpleNamespace(returncode=status, stdout=output)
+            with self.assertRaises(SystemExit):
+                ci.run("fixture", ["test"], b"done")
+        run.return_value = SimpleNamespace(returncode=0, stdout=b"done\n")
+        ci.run("fixture", ["test"], b"done")
+        self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
+        self.assertEqual(run.call_args.kwargs["stdin"], ci.subprocess.DEVNULL)
+        ci.run("fixture", ["test"], b"done", staff=True)
+        self.assertIs(run.call_args.kwargs["stdin"], ci.sys.stdin)
+
+
+if __name__ == "__main__":
+    unittest.main()

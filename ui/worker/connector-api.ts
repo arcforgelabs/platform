@@ -30,10 +30,31 @@ import {
 import { consoleData, type DataEnv } from './data'
 import { json } from './routes/context'
 
+type DraftJob = {
+  job: string
+  revision: string
+  agent: string
+  question: string
+  guide: string
+}
+interface DraftTransport {
+  claim(account: string, box: string, agentId: string): Promise<DraftJob | null>
+  complete(
+    account: string,
+    box: string,
+    input: Pick<DraftJob, 'job' | 'revision' | 'agent'> & { draft: string }
+  ): Promise<boolean>
+}
+
 export interface ConnectorEnv extends DataEnv, ChatwootProvisionEnv {
   ACCESS_TEAM_DOMAIN: string
   // The connector Access app's audience. Unset: the API answers 404.
   CONNECTOR_ACCESS_AUD?: string
+  STAFF_ACCOUNT_ID?: string
+  SUPPORT_DRAFT_BOX?: string
+  SUPPORT_DRAFT_AGENT_ID?: string
+  SUPPORT_RUNTIME?: import('./routes/support-draft').SupportRuntime &
+    Partial<DraftTransport>
   CLAWS: KVNamespace
 }
 
@@ -67,12 +88,15 @@ export async function handleConnector(
   if (!row) return json({ error: 'forbidden' }, 403)
   const box = row.box_id
   // From here on the box sees only its own account's rows.
-  const account = parseClaws(await env.CLAWS.get('claws')).find(
+  const matches = parseClaws(await env.CLAWS.get('claws')).filter(
     (r) => r.name === box
-  )?.account
+  )
+  const account = matches.length === 1 ? matches[0].account : undefined
   if (!account) return json({ error: 'forbidden' }, 403)
-  const db = await data.forAccount(account)
   const url = new URL(request.url)
+  if (url.pathname.startsWith('/api/connector/support/'))
+    return support(request, env, account, box, url.pathname)
+  const db = await data.forAccount(account)
   if (url.pathname.startsWith('/api/connector/tickets'))
     return handleConnectorTickets(
       request,
@@ -134,4 +158,62 @@ export async function handleConnector(
   }
 
   return json({ error: 'not found' }, 404)
+}
+
+async function support(
+  req: Request,
+  env: ConnectorEnv,
+  account: string,
+  box: string,
+  path: string
+) {
+  const runtime = env.SUPPORT_RUNTIME
+  const id = env.SUPPORT_DRAFT_AGENT_ID
+  const claim = path === '/api/connector/support/claim'
+  if (
+    !runtime?.claim ||
+    !runtime.complete ||
+    !id ||
+    !env.SUPPORT_DRAFT_BOX ||
+    (!claim && path !== '/api/connector/support/complete')
+  )
+    return json({ error: 'not found' }, 404)
+  if (account !== env.STAFF_ACCOUNT_ID || box !== env.SUPPORT_DRAFT_BOX)
+    return json({ error: 'forbidden' }, 403)
+  if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
+  if (req.headers.get('content-type')?.split(';')[0] !== 'application/json')
+    return json({ error: 'unsupported media type' }, 415)
+  const size = Number(req.headers.get('content-length'))
+  if (!Number.isSafeInteger(size) || size <= 0 || size > 32768)
+    return json({ error: 'invalid size' }, 413)
+  const body = await req.json<Record<string, unknown>>().catch(() => null)
+  const invalid = () => json({ error: 'invalid job' }, 400)
+  if (!body || body.agent !== box) return invalid()
+  const empty = () => new Response(null, { status: 204 })
+  if (claim) {
+    if (body.agentId !== id || Object.keys(body).length !== 2) return invalid()
+    const item = await runtime.claim(account, box, id)
+    if (!item) return empty()
+    const { agent, job, revision, question, guide } = item
+    if (agent !== box) return json({ error: 'stale job' }, 409)
+    return json({ agent, job, revision, question, guide })
+  }
+  const { job, revision, draft } = body
+  const valid = (s: unknown, max: number): s is string =>
+    typeof s === 'string' && !!s.trim() && s.length <= max
+  if (
+    Object.keys(body).length !== 4 ||
+    !valid(job, 256) ||
+    !valid(revision, 256) ||
+    !valid(draft, 4000)
+  )
+    return invalid()
+  return (await runtime.complete(account, box, {
+    job,
+    revision,
+    agent: box,
+    draft,
+  }))
+    ? empty()
+    : json({ error: 'stale job' }, 409)
 }

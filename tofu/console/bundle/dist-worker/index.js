@@ -29330,12 +29330,15 @@ async function handleConnector(request, env, deps = {}) {
   const row = await data.system().prepare("SELECT box_id FROM box_connectors WHERE client_id = ?").bind(clientId).first();
   if (!row) return json({ error: "forbidden" }, 403);
   const box5 = row.box_id;
-  const account2 = parseClaws(await env.CLAWS.get("claws")).find(
+  const matches2 = parseClaws(await env.CLAWS.get("claws")).filter(
     (r) => r.name === box5
-  )?.account;
+  );
+  const account2 = matches2.length === 1 ? matches2[0].account : void 0;
   if (!account2) return json({ error: "forbidden" }, 403);
-  const db = await data.forAccount(account2);
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/connector/support/"))
+    return support(request, env, account2, box5, url.pathname);
+  const db = await data.forAccount(account2);
   if (url.pathname.startsWith("/api/connector/tickets"))
     return handleConnectorTickets(
       request,
@@ -29392,6 +29395,44 @@ async function handleConnector(request, env, deps = {}) {
   return json({ error: "not found" }, 404);
 }
 __name(handleConnector, "handleConnector");
+async function support(req, env, account2, box5, path2) {
+  const runtime = env.SUPPORT_RUNTIME;
+  const id3 = env.SUPPORT_DRAFT_AGENT_ID;
+  const claim3 = path2 === "/api/connector/support/claim";
+  if (!runtime?.claim || !runtime.complete || !id3 || !env.SUPPORT_DRAFT_BOX || !claim3 && path2 !== "/api/connector/support/complete")
+    return json({ error: "not found" }, 404);
+  if (account2 !== env.STAFF_ACCOUNT_ID || box5 !== env.SUPPORT_DRAFT_BOX)
+    return json({ error: "forbidden" }, 403);
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  if (req.headers.get("content-type")?.split(";")[0] !== "application/json")
+    return json({ error: "unsupported media type" }, 415);
+  const size2 = Number(req.headers.get("content-length"));
+  if (!Number.isSafeInteger(size2) || size2 <= 0 || size2 > 32768)
+    return json({ error: "invalid size" }, 413);
+  const body8 = await req.json().catch(() => null);
+  const invalid2 = /* @__PURE__ */ __name(() => json({ error: "invalid job" }, 400), "invalid");
+  if (!body8 || body8.agent !== box5) return invalid2();
+  const empty = /* @__PURE__ */ __name(() => new Response(null, { status: 204 }), "empty");
+  if (claim3) {
+    if (body8.agentId !== id3 || Object.keys(body8).length !== 2) return invalid2();
+    const item = await runtime.claim(account2, box5, id3);
+    if (!item) return empty();
+    const { agent: agent2, job: job2, revision: revision2, question, guide } = item;
+    if (agent2 !== box5) return json({ error: "stale job" }, 409);
+    return json({ agent: agent2, job: job2, revision: revision2, question, guide });
+  }
+  const { job, revision, draft } = body8;
+  const valid = /* @__PURE__ */ __name((s, max) => typeof s === "string" && !!s.trim() && s.length <= max, "valid");
+  if (Object.keys(body8).length !== 4 || !valid(job, 256) || !valid(revision, 256) || !valid(draft, 4e3))
+    return invalid2();
+  return await runtime.complete(account2, box5, {
+    job,
+    revision,
+    agent: box5,
+    draft
+  }) ? empty() : json({ error: "stale job" }, 409);
+}
+__name(support, "support");
 
 // worker/account/preferences.ts
 var categories = [
@@ -38325,7 +38366,7 @@ async function provisioned(ctx, agent2) {
   const matches2 = parseClaws(await ctx.claws.get("claws")).filter(
     (r) => r.name === agent2
   );
-  if (typeof agent2 !== "string" || matches2.length !== 1 || matches2[0].account !== ctx.staffAccount)
+  if (typeof agent2 !== "string" || ctx.supportDraftBox && agent2 !== ctx.supportDraftBox || matches2.length !== 1 || matches2[0].account !== ctx.staffAccount)
     unavailable2();
   return agent2;
 }
@@ -38381,7 +38422,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     if (req.method !== "PUT") throw new HttpError(405, "method not allowed");
     const body8 = await readBody(req, ["agent"], "Select a staff agent.");
     const agent2 = await provisioned(ctx, body8.agent);
-    const b3 = await runtime.connect(account2, agent2);
+    const b3 = await runtime.bindAgent(account2, agent2);
     if (b3.staffAccount !== account2 || b3.agent !== agent2 || b3.mode !== "isolated-drafts" || !b3.revision)
       unavailable2();
     await audit(ctx, account2, "support.agent.connect", agent2);
@@ -39907,11 +39948,11 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
     case "GET support": {
       await staff("staff.read");
       const all = ctx.staffAccount;
-      const [members, support] = await Promise.all([
+      const [members, support2] = await Promise.all([
         ctx.dir.members(all),
         ctx.dir.groupMemberIds(all, SUPPORT_GROUP)
       ]);
-      const on = new Set(support);
+      const on = new Set(support2);
       return json({
         staff: members.map((p) => ({
           uid: p.uid,
@@ -41893,6 +41934,7 @@ async function routeApi(request, env, url, identity3, deps) {
     checkout: env,
     usesVersionedGrants: /* @__PURE__ */ __name((account2) => !!deps.pilot?.enabled(account2), "usesVersionedGrants"),
     supportRuntime: env.SUPPORT_RUNTIME,
+    supportDraftBox: env.SUPPORT_DRAFT_BOX,
     draftPortal: env.SUPPORT_DRAFT_PORTAL && env.SUPPORT_DRAFT_LOCALE ? { slug: env.SUPPORT_DRAFT_PORTAL, locale: env.SUPPORT_DRAFT_LOCALE } : void 0,
     staffAccount: env.STAFF_ACCOUNT_ID || void 0,
     reefDiagnostics: env.REEF_DIAGNOSTICS === "cw42km",

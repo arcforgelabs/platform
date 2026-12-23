@@ -161,7 +161,7 @@ NAMES = (
     # Chatwoot website inbox's identity validation key, copied from the
     # inbox's settings. Only apply/console.env accepts it.
     "TF_VAR_chatwoot_identity_key",
-    "TF_VAR_chatwoot_bridge", "TF_VAR_chatwoot_bridge_webhook_secret",
+    "TF_VAR_support_runtime", "TF_VAR_chatwoot_bridge", "TF_VAR_chatwoot_bridge_webhook_secret",
     "TF_VAR_chatwoot_bridge_api_token", "TF_VAR_chatwoot_bridge_platform_identity_key",
     # tofu/console online light (ui/worker/box-status.ts): tofu/grafana's
     # box-status-read token as JSON, placed by `platform-console
@@ -238,7 +238,8 @@ CHATWOOT_BRIDGE_SECRETS = (
     "TF_VAR_chatwoot_bridge_api_token",
     "TF_VAR_chatwoot_bridge_platform_identity_key",
 )
-CHATWOOT_BRIDGE_FIELDS = (CHATWOOT_BRIDGE_CONFIG, *CHATWOOT_BRIDGE_SECRETS)
+SUPPORT_RUNTIME = "TF_VAR_support_runtime"
+CHATWOOT_BRIDGE_FIELDS = (SUPPORT_RUNTIME, CHATWOOT_BRIDGE_CONFIG, *CHATWOOT_BRIDGE_SECRETS)
 for field in CHATWOOT_BRIDGE_SECRETS:
     VALUE_RES[field] = re.compile(r"\A[A-Za-z0-9._-]{24,200}\Z")
 VALUE_RES["TF_VAR_self_hosted_pilot"] = re.compile(
@@ -516,7 +517,7 @@ def check_name(target: str, name: str) -> None:
     if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_portal_configuration",
                 "TF_VAR_metronome_config", "TF_VAR_self_hosted_pilot") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
-    if name in ("TF_VAR_credit_packs", CHATWOOT_BRIDGE_CONFIG) and target not in CONSOLE_ENV_FILES:
+    if name in ("TF_VAR_credit_packs", CHATWOOT_BRIDGE_CONFIG, SUPPORT_RUNTIME) and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
 
 
@@ -534,6 +535,22 @@ def check_value(target: str, name: str, value: str) -> None:
             valid = False
         if not valid:
             die("stdin did not hold a valid SSH support membership list")
+    elif name == SUPPORT_RUNTIME:
+        if value == "null":
+            return
+        patterns = {"connector_access_aud": "[0-9a-f]{64}", "portal": "[a-zA-Z0-9_-]{1,120}",
+                    "locale": "[a-z]{2,3}(-[a-zA-Z]{2,4})?", "agent_id": "[a-z0-9][a-z0-9_-]{0,63}",
+                    "box": "b[0-9a-hjkmnp-tv-z]{5}"}
+        try:
+            config = json.loads(value)
+            valid = (isinstance(config, dict) and config.keys() == patterns.keys()
+                     and json.dumps(config, separators=(",", ":")) == value
+                     and all(isinstance(config[k], str) and re.fullmatch(v, config[k])
+                             for k, v in patterns.items()))
+        except ValueError:
+            valid = False
+        if not valid:
+            die("Expected one pinned support runtime configuration")
     elif name == CHATWOOT_BRIDGE_CONFIG:
         if not valid_chatwoot_bridge(value):
             die("stdin did not hold one Chatwoot Cloud account and approved inbox list")

@@ -17,7 +17,7 @@
     "test:browser:install": "playwright install chromium",
     "build:worker": "wrangler deploy --dry-run --outdir dist-worker",
     "dev:worker": "wrangler dev",
-    "test:worker": "vitest run --project worker --project worker-pg",
+    "test:worker": "tsc -p support-broker/tsconfig.json && node --test support-broker/test.mjs && vitest run --project worker --project worker-pg",
     "test:sign-in": "playwright test --config e2e/playwright.config.ts",
     "test:checkout:embedded": "playwright test --config e2e/embedded-checkout.config.ts"
   },

@@ -162,7 +162,6 @@ export interface Env
     SupportDeskEnv {
   SUPPORT_DRAFT_PORTAL?: string
   SUPPORT_DRAFT_LOCALE?: string
-  SUPPORT_RUNTIME?: import('./routes/support-draft').SupportRuntime
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
@@ -470,6 +469,7 @@ async function routeApi(
     checkout: env,
     usesVersionedGrants: (account) => !!deps.pilot?.enabled(account),
     supportRuntime: env.SUPPORT_RUNTIME,
+    supportDraftBox: env.SUPPORT_DRAFT_BOX,
     draftPortal:
       env.SUPPORT_DRAFT_PORTAL && env.SUPPORT_DRAFT_LOCALE
         ? { slug: env.SUPPORT_DRAFT_PORTAL, locale: env.SUPPORT_DRAFT_LOCALE }

@@ -111,7 +111,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
   const missing = () => json({ error: 'Not found' }, { status: 404 })
   const desk = kit?await kit.realChatwoot(load,data):await localChatwoot(pg, load, data)
   const lab = supportLabEnabled ? await (await load('routes/support-lab.fixture')).supportLab('cstaf0','blab01',new Map()) : null
-  if (lab) await lab.runtime.connect('cstaf0','blab01')
+  if (lab) await lab.runtime.bindAgent('cstaf0','blab01')
   if (real && lab) await desk.listen(ticket => read(
     new URL('/api/staff/tickets/'+ticket+'/draft-note','http://127.0.0.1:32886'),
     'staff', {method:'POST',headers:{'content-type':'application/json'},body:'{}'}

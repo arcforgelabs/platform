@@ -15,7 +15,7 @@ type Binding = {
 // Private RPC only. The broker authenticates the provisioned agent and must
 // reject stale revisions before forwarding anything to a fresh sandbox.
 export interface SupportRuntime {
-  connect(staffAccount: string, agent: string): Promise<Binding>
+  bindAgent(staffAccount: string, agent: string): Promise<Binding>
   disconnect(staffAccount: string): Promise<void>
   binding(staffAccount: string): Promise<Binding | null>
   guidedDraft?(
@@ -43,6 +43,7 @@ async function provisioned(ctx: RouteContext, agent: unknown) {
   )
   if (
     typeof agent !== 'string' ||
+    (ctx.supportDraftBox && agent !== ctx.supportDraftBox) ||
     matches.length !== 1 ||
     matches[0].account !== ctx.staffAccount
   )
@@ -126,7 +127,7 @@ export const supportDraft: Route = async (req, ctx) => {
     if (req.method !== 'PUT') throw new HttpError(405, 'method not allowed')
     const body = await readBody(req, ['agent'], 'Select a staff agent.')
     const agent = await provisioned(ctx, body.agent)
-    const b = await runtime.connect(account, agent)
+    const b = await runtime.bindAgent(account, agent)
     if (
       b.staffAccount !== account ||
       b.agent !== agent ||
