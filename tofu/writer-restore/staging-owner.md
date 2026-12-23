@@ -11,7 +11,8 @@ Pin SOURCE to the installed full main commit and DIGEST to the independently
 reviewed payload digest. Provision a fresh persistent root-only directory
 at /var/lib/platform-writer-stage with mode 0700 under trusted parents.
 Protect it from rollback. Never create an empty replacement after a failure.
-Records hold only the source, object identity and attempt nonce. A reservation
+Records hold only the source, object identity, attempt nonce and conditional
+deletion evidence (ETags and result). A reservation
 blocks re-entry even after a verified deletion. Lost access to this directory
 requires independent reconciliation.
 
@@ -22,7 +23,7 @@ The operator must independently review all components.
 * Before issuance the owner writes a unique attempt with source, digest,
   fixed object path and nonce, then syncs the record and its directory.
   AUTHORITY.credentials(attempt) checks the approved scope before
-  yielding only a temporary staging pair through a private context manager.
+  yielding only separate single-object staging and download sessions through a private context manager.
   Revoke access and verify retirement independently on every outcome. Do not
   use state credentials or release exclusive control on context exit.
   The same nonce must identify issuance, staging, first boot and retirement.
@@ -35,10 +36,16 @@ The operator must independently review all components.
   uninterrupted sole writer control for that exact tuple, including across
   crashes. A lease renewed after loss is insufficient. The authority must
   keep the key reserved through ticket expiry and independent reconciliation.
-* AUTHORITY.conditional_delete_verified(attempt) must verify actual R2
-  If-Match enforcement for the exact endpoint and object class before PUT.
-  Sending a conditional header alone is insufficient. Never issue a probe
-  write or unconditional deletion as a fallback.
+* Perform one signed create-only PUT. Verify the returned ETag against a GET
+  of the exact nonce and payload. Under continuous custody, persist probe
+  with the original ETag and one different valid ETag before sending one
+  signed If-Match DELETE with that different value. Only HTTP 412 followed
+  by the exact original bytes, nonce and ETag permits a durable qualified
+  record. Only then may the operator sign a ticket or open a plan.
+  If R2 ignores the condition it may delete the approved boot file.
+  A missing reply, changed readback or other status requires reconciliation.
+  Do not create another file, repeat the request or try a matching deletion.
+  Keep the reservation and retire staging credentials on every outcome.
 * PRIVATE_PLAN(attempt, ticket) receives only the one in-memory delivery
   ticket. It must verify the digest, exact encrypted plan, Staff approval,
   cost decision, freshness, current custody and private first-boot receipt.
@@ -48,8 +55,10 @@ The operator must independently review all components.
   AUTHORITY.absent(attempt) independently confirms object absence. Both
   checks must return literal True. Neither confirms credential retirement.
 
-The original staging transport verifies the owner nonce, bytes and ETag,
-requires a conditional deletion and checks the signed URL no longer works.
+After qualification, recheck ownership, bytes and the original ETag before
+persisting deleting and attempting one signed DELETE with the matching ETag.
+Require HTTP 204, an absent object, independent confirmation of absence
+and denial of any issued signed URL. Never fall back to unconditional DELETE.
 A failed or refused plan may still leave a verified absence record. Missing
 proof, ownership loss or uncertain status requires reconciliation without
 re-running delivery. Never undo an uncertain host purchase automatically.

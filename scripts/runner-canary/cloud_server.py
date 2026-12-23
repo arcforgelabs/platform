@@ -122,6 +122,9 @@ class Stream:
                 result = True if action == "pending" else local()
                 if action not in ("input", "get"):
                     require(result is True)
+                if action == "checkpoint":
+                    statement = canonical(dict(request=request, order=self.pin))
+                    result = b64encode(self.services.sign(b"writer-2059/cloud-cleanup\0" + statement)).decode()
                 reply = dict(request=request, result=result)
             self._current()
             encoded = canonical(reply)

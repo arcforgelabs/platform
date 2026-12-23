@@ -116,11 +116,11 @@ def admit_once(dispatch, get, *, approved, verify_staff, **inputs):
 
     recheck()
     observed = inputs["observed"]
-    client = PostgresPermit(Path("/usr/bin/psql"), {
+    legacy = {
         "PATH": "/usr/bin:/bin", "PGSERVICE": "canary_admitter",
         "PGSERVICEFILE": str(CONFIG / "admitter-pg-service"),
         "PGPASSFILE": str(CONFIG / "admitter-pg-pass"),
-    })
+    } if owner is writer_release else None
     query = """
         WITH inserted AS (
             INSERT INTO runner_canary.removal
@@ -134,7 +134,8 @@ def admit_once(dispatch, get, *, approved, verify_staff, **inputs):
     from contextlib import nullcontext
     values = dict(grant=PILOT, effect=observed["effect"], provider=observed["provider_id"],
                   lineage=observed["state_lineage"], approval=approval, expires=approved["expires"])
-    with nullcontext() if owner is writer_release else owner.once(approval):
+    with (nullcontext(legacy) if owner is writer_release else owner.once(approval)) as env:
+        client = PostgresPermit(Path("/usr/bin/psql"), env)
         require(client._request(query, **values) is True)
         recheck()
     return approval

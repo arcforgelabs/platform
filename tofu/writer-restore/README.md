@@ -42,24 +42,32 @@ This uses synthetic credentials, real SDK signatures and simulated storage.
 Never ship the signing SDK, credentials or staging code in the host payload.
 
 Cloudflare documents conditional PUT but does not promise conditional DELETE
-in https://developers.cloudflare.com/r2/api/s3/api/. Require independent
-proof of conditional deletion and uninterrupted exclusive ownership before
-staging. Never drop the condition after a refusal. Keep the same key vacant
-until the ticket expires. This format cannot carry an STS session token.
+in https://developers.cloudflare.com/r2/api/s3/api/. Require uninterrupted
+exclusive ownership before staging. After the single create-only PUT, verify
+the original nonce, bytes and quoted ETag. On this one file only, send one
+signed DELETE with a deliberately mismatched If-Match value. Require HTTP 412
+and an unchanged readback before signing a ticket or opening the private plan.
+If the condition is ignored, the boot file may be gone. Stop and reconcile
+any failure without a retry or matching delete. See staging-owner.md for the
+durable records. Keep the object reserved through expiry of both temporary
+sessions and the ticket. Follow stage-custody.md for the separate staging
+and download credentials. Never give the host the staging session or parent.
 
 Before production, authorize temporary object staging separately. Place
 only boot/<digest>.json in the existing private writer-restore bucket.
 Keep the state key and lock out of scope. Sign a 900-second path-style
 R2 GET for that exact object with auto region and only host signed.
-Pass the digest, UTC issue time, key ID and signature through private
-encrypted plan inputs. The signature is a bearer secret and remains
-in metadata, cloud-init cache and encrypted state beyond expiry. Never
-print it. Do not enable debug or trace logging, shell tracing, raw JSON
+Pass the digest, UTC issue time, download key ID, GET-only session token
+and signature through private encrypted plan inputs. These link components
+remain in metadata, cloud-init cache and encrypted state beyond expiry.
+Treat the link and token as secrets. Never print either. Do not enable debug or trace logging, shell tracing, raw JSON
 output, plan dumps, provider request logging or cloud-init log export.
 Encrypted state does not protect logs. Only report redacted outcomes. Reject a bad digest, stale plan or unverified object before
 apply. Check all three resources after interruption. Do not retry.
-Remove the object and retire all temporary staging and enrollment
-permissions on success or failure. Verify absence independently.
+After successful qualification, remove the unchanged object conditionally
+under continuous custody and verify absence independently. On every outcome
+retire all temporary staging and enrollment permissions. An unresolved file
+or host stays held for independent reconciliation.
 
 Boot metadata is immutable and ignored after creation. The delivery
 ticket is optional only for read-only planning. Before retiring the
@@ -84,7 +92,7 @@ before joining. It follows no redirects. The installer checks length
 and the reviewed SHA-256 before unpacking. It never executes remote
 installer code. No reusable R2 signing credential goes to the host.
 
-Before joining the tailnet, the installer masks all four units and creates
+Before joining the tailnet, the installer masks all five units and creates
 locked system accounts with private state directories. It runs import
 checks as those users. The units have no install target, refuse manual
 start and end in failure even if someone removes a mask. No listener,
@@ -97,6 +105,27 @@ these checks. Replacing the disabled units requires a new reviewed change.
 | writer-supervisor | Own the sole SQLite authority under /var/lib/writer-supervisor. Verify signed release separately. |
 | writer-restore | Hold the global lock during one attended restore. Keep its private journal outside the database directory. |
 | writer-dispatch | Request the pilot lease after authenticating the operation and validating the order digest. |
+| writer-jwks | Return only GitHub's public verification keys to the authenticated dispatch process. |
+
+The import checker now travels in the same digest-verified private bundle.
+The privileged installer runs it only as each locked account. The new
+account uses its own private primary group and no supplementary groups.
+The tmpfiles rule creates /run/writer-jwks with mode 2750, owned by
+writer-jwks with group writer-dispatch. The group inherits access to
+keys.sock at mode 0660. Dispatch cannot replace directory entries. The
+helper gets no membership in writer-dispatch or writer-fence.
+
+The masked helper unit calls the factory check only. It denies IP access
+and network binds and allows only local sockets. No listener starts.
+The four existing units retain their original network restrictions.
+Before live use verify the account lock, directory ownership and group
+inheritance after boot, the two real UIDs and the dispatch peer check.
+Review an isolated outbound route for the helper to resolve and verify
+https://token.actions.githubusercontent.com/.well-known/jwks on TLS 443
+without a proxy, redirect or credentials. Verify the system trust roots
+and denial of other destinations. Provide a separately reviewed service
+entry point and lifecycle before enabling the bounded serve loop. Keep
+the original dispatch sandbox offline.
 
 The dispatch account checks that dispatch_transport.serve_one and the
 pilot engine load from the sealed bundle before enrollment. Their imports
@@ -197,7 +226,7 @@ failed check abandon the connection. Disconnect never frees the attempt.
 There is no release request on this socket.
 
 Before activation, verify the actual plain metadata size and one-time delivery,
-the four kernel identities and isolation on the chosen image. Provide
+the five kernel identities and isolation on the chosen image. Provide
 the independent audit feed, approved public pins, Staff approval adapter,
 host address check, durable journal, and supervisor process that binds
 the socket and proves the old executor stopped before accepting signed

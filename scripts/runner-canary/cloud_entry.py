@@ -13,6 +13,7 @@ import time
 from uuid import UUID
 
 import cloud_connect
+import cloud_jobs
 import cloud_release
 import cloud_transport
 from github_writer_dispatch import Dispatch, SOURCE, positive_int
@@ -28,9 +29,21 @@ import writer_release
 # CONNECT(lane, authenticated_inputs, call) returns a local context manager.
 # It must decode a fixed schema and provide lane-specific callbacks via call.
 CONNECT = cloud_connect.connect
-CERT_PIN = None
-DISPATCH_KEY = None
-NETWORK_PIN = None
+_TRUST = None if cloud_jobs.IDENTITY is None else cloud_jobs.identity()
+CERT_PIN = _TRUST.certificate if _TRUST else None
+DISPATCH_KEY = _TRUST.dispatch if _TRUST else None
+NETWORK_PIN = _TRUST.network if _TRUST else None
+
+
+def qualified():
+    """Check immutable bindings before release reads, metadata and sign-in."""
+    trusted = cloud_jobs.identity()
+    require(trusted == _TRUST and (CERT_PIN, DISPATCH_KEY, NETWORK_PIN) ==
+            (trusted.certificate, trusted.dispatch, trusted.network))
+    require(writer_release.DELEGATION_SHA256 == trusted.delegation and not writer_release.RELEASES
+            and cloud_release.READ is cloud_release.GET is None
+            and cloud_release.cloud_proof.configured() == trusted)
+    return trusted.network
 
 
 def _payload(service, lane, operation):
@@ -77,9 +90,8 @@ def _order(service, lane, execution, identity):
 def _run(lane):
     require(lane in SERVICES and type(DISPATCH_KEY) is bytes and len(DISPATCH_KEY) == 32
             and re.fullmatch("[0-9a-f]{64}", NETWORK_PIN) and callable(CONNECT))
-    prepared = cloud_release.preflight(lane)
     submitted = False
-    with cloud_transport.connected(lane, NETWORK_PIN, CERT_PIN, DISPATCH_KEY) as channel, \
+    with cloud_transport.worker(lane, NETWORK_PIN, CERT_PIN, DISPATCH_KEY) as (channel, prepared), \
             CONNECT(lane, channel.call("input", None), channel.call) as service, \
             cloud_release.bind(prepared, service):
         execution, identity = channel.peer["execution"], channel.peer["identity"]
@@ -125,6 +137,7 @@ def main():
     try:
         paths = {"/opt/writer/writer-" + name: name for name in SERVICES}
         require(sys.flags.isolated and sys.flags.dont_write_bytecode and sys.argv == [__file__])
+        qualified()
         _run(paths[__file__])
     except Exception:
         raise SystemExit("Signer incomplete. Reconcile before proceeding.") from None

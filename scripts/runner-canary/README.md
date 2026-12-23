@@ -129,8 +129,11 @@ For create, it also names the exact presigned R2 object. The saved-plan
 source can remain an ancestor of the runtime commit when main moves.
 The writer reconstructs that exact source and checks the approved backend
 and configuration digests. PostgreSQL checks the Staff deadline again
-at reservation. A Runner A apply keeps the deliberate one-time reply
-drop and durable provider receipt. A hard process loss before exit
+at reservation. The authenticated dynamic GitHub writer returns a
+matching Linode create response only after Postgres confirms the exact
+provider receipt. It permits GET of that one recorded instance and
+checks its ID, label, region and size. The static rehearsal and
+service.py keep the deliberate one-time reply drop. A hard process loss before exit
 recording holds the job for reconciliation. A new run cannot repeat
 its create. Runner B finishes only after the provider result and the
 isolated OpenTofu state agree.
@@ -153,7 +156,8 @@ table. Only the writer has provider write access.
    it can submit one provider create. An uncertain database or provider
    response keeps the permit spent. A new runner cannot spend it again.
    The relay commits the returned Linode ID in Postgres against the original
-   grant, effect and generation before dropping the reply. After OpenTofu
+   grant, effect and generation before acknowledging the create or
+   dropping the rehearsal reply. After OpenTofu
    exits and the relay has drained, the writer records that
    generation's exit. Lease expiry alone cannot permit a takeover while
    the old apply is active. An interrupted writer or unconfirmed exit
@@ -287,7 +291,7 @@ API calls. Review the candidate against a fresh state pull before any
 approved push. Keep OpenTofu locking and lineage checks in force, and
 require an unchanged plan before marking completion.
 
-During the one approved apply, the service binds a short-lived loopback
+During the service.py rehearsal, the service binds a short-lived loopback
 relay and directs the Linode provider to it. The relay checks the writer's
 pilot credential, permits only the matching firewall and one matching
 instance create, and uses Linode's fixed HTTPS API upstream. It records
@@ -335,7 +339,8 @@ their hosts.
    slot is in flight. Remove the grant from gateway timer inventory.
 2. Save the reviewed Staff grant and the exact one-box plan. Record the
    account, grant, slot, effect ID, plan digests, allowed provider changes,
-   quote, cap, state scope and expiry. Include the deliberate reply drop.
+   quote, cap, state scope and expiry. Include the deliberate reply drop
+   only for the static or service rehearsal.
 3. Use the existing attended hardware approval to bind that exact plan
    and cost to the named writer. A separate authorized operator verifies
    the approval before populating the admission row for that slot. The same

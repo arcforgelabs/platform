@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, NoEncryption, PublicFormat
 
 import cloud_jobs
+from install_service import record
 import cloud_https as front
 import cloud_transport as client
 
@@ -34,8 +35,11 @@ class Boundary(TestCase):
             with self.assertRaises(RuntimeError):
                 front._addresses(self.conn, self.server)
 
-    def exchange(self, **changes):
-        common = dict(receipt="b"*64, dispatch="c"*64, delegation="d"*64, network="e"*64,
+    def exchange(self, *, trusted_key=b"d"*32, **changes):
+        receipt = dict(run="13", source="a"*40)
+        if not (self.root / "reserved-13").exists():
+            record(self.root, "reserved-13", receipt)
+        common = dict(project_number="1234", receipt=front.digest(receipt), dispatch="c"*64, delegation="d"*64, network="e"*64,
                       key=dict(generation=1, fence="f"*64, scope="1"*64,
                                pause_id="00000000-0000-0000-0000-000000000001"))
         pins = {name: f"sha256:{i:064x}" for i, name in enumerate(cloud_jobs.LANES, 1)}
@@ -43,19 +47,59 @@ class Boundary(TestCase):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
         ctx.num_tickets = 0
-        args = dict(subjects=subjects, pins=pins, dispatch_key=b"d"*32, observer_key=b"o"*32)
+        args = dict(subjects=subjects, pins=pins, dispatch_key=trusted_key, observer_key=b"o"*32)
+        inventory = cloud_jobs.inventory("1234", subjects)
+        identity = cloud_jobs.Identity(inventory, common["network"], "2"*64, args["dispatch_key"],
+                                       args["observer_key"], common["delegation"])
+        self.enterContext(patch.object(cloud_jobs, "IDENTITY", identity))
+        self.enterContext(patch.object(front, "REGISTRY", front.digest([inventory, pins])))
         hub = front.Exchange(self.root, self.server, changes.pop("context", ctx), **(args | changes), **common)
+        common.pop("project_number")
         services = Mock()
         services.current.return_value = True
+        def proof(stream):
+            relay = object.__new__(front.Relay)
+            relay.stream, relay.dispatch = stream, common["dispatch"]
+            relay.paths, relay.held, relay.count = [None]*9, False, 0
+            return relay
+        services.proof.side_effect = proof
         def worker(i):
             lane = cloud_jobs.LANES[i]
             account = cloud_jobs.requests(pins)[lane][1]["template"]["template"]["serviceAccount"]
             order = dict(common, lane=lane, voter=1, payload="9"*64, identity=account,
                          execution="writer-" + lane + "-123")
+            step = front.Cleanup(self.root, receipt, order, Mock()) if lane == "cleanup" else Mock()
             return dict(lane=lane, order=order, address="100.100.0." + str(2+i),
                         device="deviceid123" + str(i), uid="uid-" + str(i), services=services,
-                        next_step=Mock())
+                        next_step=step)
         return hub, worker, subjects
+
+    def test_distinct_but_unreviewed_inventory(self):
+        _, _, subjects = self.exchange()
+        replaced = dict(subjects, requester="12121212121")
+        pins = {lane: f"sha256:{i:064x}" for i, lane in enumerate(cloud_jobs.LANES, 42)}
+        for override in (dict(subjects=replaced), dict(pins=pins),
+                         dict(dispatch_key=b"x"*32), dict(observer_key=b"y"*32)):
+            with self.assertRaises(RuntimeError):
+                self.exchange(**override)
+
+    def test_deployment_uses_same_registry_as_exchange(self):
+        hub, _, subjects = self.exchange()
+        pins = hub._pins.copy()
+        jobs = {}
+        for lane, (_, request) in front.deployment("1234", subjects, pins).items():
+            jobs[lane] = dict(request, name=cloud_jobs.PARENT + "/jobs/writer-" + lane,
+                              generation="1", observedGeneration="1", uid="uid-" + lane,
+                              terminalCondition=dict(state="CONDITION_SUCCEEDED"))
+        self.assertTrue(front.readback("1234", subjects, pins, jobs))
+        changed = pins | {"cleanup": "sha256:" + "a"*64}
+        with self.assertRaises(RuntimeError):
+            front.deployment("1234", subjects, changed)
+        with self.assertRaises(RuntimeError):
+            front.readback("1234", subjects, changed, jobs)
+        jobs["cleanup"]["uid"] = jobs["publisher"]["uid"]
+        with self.assertRaises(RuntimeError):
+            front.readback("1234", subjects, pins, jobs)
 
     def test_five_prebound_routes(self):
         hub, worker, subjects = self.exchange()
@@ -127,13 +171,14 @@ class Boundary(TestCase):
         key.write_bytes(secret.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
         ctx = front.server_context(pem, key)
         trust = ssl.create_default_context(cafile=str(pem))
-        hub, worker, _ = self.exchange(context=ctx, dispatch_key=public)
+        hub, worker, _ = self.exchange(context=ctx, trusted_key=public)
         args = worker(cloud_jobs.LANES.index("inspector"))
         args["services"].sign.side_effect = secret.sign
         choose = args["next_step"]
         choose.return_value = ("challenge", None, None)
         hub.bind(**args)
         stream = hub._workers["inspector"]
+        stream.relay.paths.clear()  # This fixture starts after the nine signed reads.
         def connect(conn):
             conn.sock = trust.wrap_socket(local, server_hostname=client.HOST)
             conn.sock.settimeout(4)

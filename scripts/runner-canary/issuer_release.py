@@ -22,11 +22,59 @@ from install_service import require
 import issuer_journal
 import job_delegation as jobs
 import release_snapshot as rs
-from staff_approval import CONFIG
+import os
+import stat
+import tempfile
+from github_writer import pg_environment, database_identity
+from github_evidence import _deadline
 from supervised_install import canonical, digest
 import writer_release as pins
 
 READ = GET = None
+
+
+@dataclass(frozen=True)
+class AdmissionLogin:
+    host: str
+    branch: str
+    username: str
+    acquire: object
+    current: object
+
+
+# Only the isolated issuer receives this installed client. No administrative
+# provider token, caller-selected database or permanent password files.
+LOGIN = None
+RUNTIME = Path("/run/writer-issuer")
+
+
+@contextmanager
+def _connection(run, operation, evidence, owned):
+    cfg = LOGIN
+    require(type(cfg) is AdmissionLogin and RUNTIME.resolve(strict=True) == RUNTIME)
+    info = RUNTIME.lstat()
+    require(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
+            and info.st_uid == issuer_journal._uid() and not any(RUNTIME.iterdir()))
+    require(owned() is True)
+    stamp = digest(evidence)
+    with _deadline():
+        bundle = cfg.acquire(str(run), operation, stamp)
+    require(type(bundle) is dict and set(bundle) == {"database"})
+    db = dict(bundle["database"])
+    require(db["host"] == cfg.host and cfg.branch
+            and database_identity(db["user"]) == (cfg.username, cfg.branch))
+
+    def fresh():
+        require(LOGIN is cfg and owned() is True)
+        with _deadline():
+            require(cfg.current(str(run), operation, stamp, digest(dict(database=db))) is True)
+
+    with tempfile.TemporaryDirectory(dir=RUNTIME) as directory:
+        env = pg_environment(db, Path(directory), "admission")
+        env.update(PGGSSENCMODE="disable", PGSSLMINPROTOCOLVERSION="TLSv1.2")
+        fresh()
+        yield env
+        fresh()
 
 
 @dataclass(frozen=True)
@@ -94,6 +142,7 @@ def _bind(dispatch, installed, receipt, proof):
                     and receipt["start"] <= time.time() < min(receipt["start"] + 45, staff["expires_at"]))
             return snapshot.check(source, rs.PUBLIC_PINS, terms, review.deploy, time.time())
 
+        @contextmanager
         def once(self, admission):
             require(admission == self.admission and pins.current(source, dispatch=dispatch) is self)
             evidence = dict(approval=expected, admission=admission, attempt=digest(key), scope=scope,
@@ -103,7 +152,9 @@ def _bind(dispatch, installed, receipt, proof):
                 self.check(terms.grant, terms.plan_sha256, terms.operation, terms.compute, time.time())
                 return True
 
-            return issuer_journal.once(terms.operation, run, evidence, owned)
+            with issuer_journal.once(terms.operation, run, evidence, owned):
+                with _connection(run, terms.operation, evidence, owned) as env:
+                    yield env
 
         def recheck(self):
             proposal = jobs.proposal_for(dispatch, GET, installed)
@@ -151,11 +202,8 @@ def admit_create(dispatch, installed, receipt, proof, *, manifest, plan_receipt,
             owner.recheck()
             return fields
 
-        environment = {"PATH": "/usr/bin:/bin", "PGSERVICE": "canary_admitter",
-                       "PGSERVICEFILE": str(CONFIG / "admitter-pg-service"),
-                       "PGPASSFILE": str(CONFIG / "admitter-pg-pass")}
         fields = recheck()
-        with owner.once(digest(fields)):
+        with owner.once(digest(fields)) as environment:
             require(admit(Path("/usr/bin/psql"), environment, fields) is True)
             recheck()
         return owner.admission

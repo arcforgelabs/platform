@@ -3,10 +3,20 @@ locals {
   recovery_files = [
     "admit.py",
     "bridge.py",
+    "check.py",
+    "cloud_assignment.py",
+    "cloud_cleanup.py",
     "cloud_https.py",
+    "cloud_invoke.py",
     "cloud_jobs.py",
+    "cloud_listener.py",
     "cloud_network.py",
     "cloud_peer.py",
+    "cloud_proof.py",
+    "cloud_readers.py",
+    "cloud_relay.py",
+    "cloud_release.py",
+    "cloud_responder.py",
     "cloud_server.py",
     "cloud_signer.py",
     "cloud_transport.py",
@@ -35,6 +45,7 @@ locals {
     "install_service.py",
     "job_delegation.py",
     "dispatch_jwks.py",
+    "jwks_service.py",
     "kms_exchange.py",
     "openbao/approver.hcl",
     "openbao/oidc-role.json",
@@ -81,7 +92,7 @@ locals {
     tailscale_version     = "1.104.4"
     ticket                = var.boot_ticket == null ? "" : base64encode(jsonencode({ for k, v in var.boot_ticket : k => v if k != "digest" }))
     bundle_sha256         = sha256(local.recovery_bundle)
-    installer             = file("${path.module}/install-recovery.py")
+    installer             = base64gzip(file("${path.module}/install-recovery.py"))
     unit                  = file("${path.module}/recovery.service.in")
   }
   recovery_inputs = merge(local.boot_config, { authkey = tailscale_tailnet_key.join.key })

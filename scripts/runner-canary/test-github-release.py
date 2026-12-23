@@ -4,10 +4,12 @@ from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
+import json
 import sys
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from reply_drop import FIREWALL, INSTANCE
 
 import github_release as gate
 import github_writer as writer
@@ -112,6 +114,77 @@ class GitHub(unittest.TestCase):
                         GITHUB_WORKFLOW_REF=f"{gh.REPOSITORY}/{gh.WORKFLOW_PATH}@refs/heads/main",
                         GITHUB_JOB="writer", RUNNER_ENVIRONMENT="github-hosted",
                         OPERATION=operation, GRANT=pins.PILOT, COMPUTE="github", PLAN_SHA256=terms.plan_sha256)
+
+    def production(self, worker, commit):
+        fields = dict(label="pilot", region="ap-southeast", type="g6-standard-1")
+        scope = dict(linode_label=fields["label"], linode_region=fields["region"],
+                     linode_size=fields["type"], expires_at=int(time.time())+60)
+        relay = writer._create_relay(self.env, str(self.job.run), pins.PILOT, self.job.inputs.plan_sha256,
+                                      worker, "fixture", scope, commit)
+        relay.forward = Mock(return_value=(200, b'{"id":61}'))
+        relay.route("POST", FIREWALL, "Bearer fixture", b'{"label":"pilot-fw","rules":{"inbound_policy":"DROP"}}')
+        self.body = json.dumps(dict(fields, id=901)).encode()
+        self.payload = json.dumps(dict(fields, firewall_id=61)).encode()
+        relay.forward.return_value = (201, self.body)
+        return relay
+
+    def test_production_receipt_before_ack_and_exact_get(self):
+        with gate.bind(self.env, "writer") as worker:
+            def commit(identity):
+                self.assertEqual(identity, 901)
+                self.assertIsNone(relay.acknowledged)
+                return True
+            relay = self.production(worker, commit)
+            path = INSTANCE + "/901"
+            self.assertEqual(relay.route("GET", path, "Bearer fixture")[0], 403)
+            self.assertEqual(relay.route("POST", INSTANCE, "Bearer fixture", self.payload), (201, self.body))
+            self.assertEqual(relay.route("POST", INSTANCE, "Bearer fixture", self.payload)[0], 409)
+            for bad in (INSTANCE, path+"/ips", path+"?query=1", INSTANCE+"/902"):
+                self.assertEqual(relay.route("GET", bad, "Bearer fixture")[0], 403)
+            relay.forward.return_value = (200, self.body)
+            self.assertEqual(relay.route("GET", path, "Bearer fixture"), (200, self.body))
+            self.assertEqual(relay.forward.call_count, 3)
+            relay.forward.return_value = (200, self.body.replace(b"901", b"902"))
+            with self.assertRaises(writer.Refused):
+                relay.route("GET", path, "Bearer fixture")
+            self.assertTrue(relay.uncertain)
+
+    def test_production_refuses_uncertain_receipts_and_stale_jobs(self):
+        with gate.bind(self.env, "writer") as worker:
+            with self.assertRaises(writer.Refused):
+                self.production(None, Mock())
+            for result in (False, None, 1):
+                commit = Mock(return_value=result)
+                relay = self.production(worker, commit)
+                for _ in range(2):
+                    with self.assertRaises(writer.Refused):
+                        relay.route("POST", INSTANCE, "Bearer fixture", self.payload)
+                commit.assert_called_once_with(901)
+                self.assertIsNone(relay.acknowledged)
+                self.assertEqual(relay.forward.call_count, 2)
+            relay = self.production(worker, Mock())
+        with self.assertRaises(writer.Refused):
+            relay.route("POST", INSTANCE, "Bearer fixture", self.payload)
+        self.assertEqual(relay.forward.call_count, 1)
+
+    def test_production_denies_ambiguous_provider_identity(self):
+        with gate.bind(self.env, "writer") as worker:
+            for change in ("duplicate", "accepted", "wrong-region"):
+                commit = Mock(return_value=True)
+                relay = self.production(worker, commit)
+                if change == "duplicate":
+                    relay.forward.return_value = (201, b'{"id":9,' + self.body[1:])
+                elif change == "accepted":
+                    relay.forward.return_value = (202, self.body)
+                else:
+                    relay.forward.return_value = (201, self.body.replace(b"ap-southeast", b"other"))
+                try:
+                    self.assertEqual(relay.route("POST", INSTANCE, "Bearer fixture", self.payload)[0], 502)
+                except writer.Refused:
+                    self.assertTrue(relay.uncertain)
+                commit.assert_not_called()
+                self.assertIsNone(relay.acknowledged)
+                self.assertEqual(relay.forward.call_count, 2)
 
     def test_same_delegation_new_release(self):
         pin = pins.DELEGATION_SHA256
