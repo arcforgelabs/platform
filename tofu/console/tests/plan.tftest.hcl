@@ -1023,6 +1023,127 @@ run "chatwoot_bridge_binds_the_destination_key_as_a_secret" {
   }
 }
 
+run "bind_private_support_runtime" {
+  command = plan
+  variables {
+    order_db           = true
+    order_db_bound     = true
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg_setup   = false
+    chatwoot_bridge = {
+      account_id        = 42
+      inbox_ids         = [7, 8]
+      platform_inbox_id = 7
+    }
+    support_runtime = {
+      connector_access_aud = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      portal               = "help"
+      locale               = "en-AU"
+      agent_id             = "staff-assistant"
+      box                  = "bvmb6e"
+    }
+    keycloak_admin_origin                 = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret                = "synthetic"
+    keycloak_access_client_id             = "synthetic"
+    keycloak_access_client_secret         = "synthetic"
+    chatwoot_bridge_webhook_secret        = "synthetic"
+    chatwoot_bridge_api_token             = "synthetic"
+    chatwoot_bridge_platform_identity_key = "synthetic"
+  }
+
+  assert {
+    condition = one([
+      for b in cloudflare_workers_script.console["console"].bindings :
+      b.type == "service" && b.service == "arcforge-support-broker" && b.entrypoint == null
+      if b.name == "SUPPORT_RUNTIME"
+    ])
+    error_message = "Private drafts use the broker's default service entrypoint."
+  }
+  assert {
+    condition = alltrue([for name, value in {
+      CONNECTOR_ACCESS_AUD   = var.support_runtime.connector_access_aud
+      SUPPORT_DRAFT_PORTAL   = "help"
+      SUPPORT_DRAFT_LOCALE   = "en-AU"
+      SUPPORT_DRAFT_AGENT_ID = "staff-assistant"
+      SUPPORT_DRAFT_BOX      = "bvmb6e"
+    } : one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == name && b.type == "plain_text"]) == value])
+    error_message = "The connector and private notes must use the configured audience, agent, box, portal and locale."
+  }
+}
+
+run "support_runtime_without_apply_credentials_stays_off" {
+  command = plan
+  variables {
+    order_db           = true
+    order_db_bound     = true
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg_setup   = false
+    chatwoot_bridge = {
+      account_id        = 42
+      inbox_ids         = [7, 8]
+      platform_inbox_id = 7
+    }
+    support_runtime = {
+      connector_access_aud = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      portal               = "help"
+      locale               = "en-AU"
+      agent_id             = "staff-assistant"
+      box                  = "bvmb6e"
+    }
+  }
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if startswith(b.name, "SUPPORT_DRAFT_") || contains(["SUPPORT_RUNTIME", "CONNECTOR_ACCESS_AUD"], b.name)]) == 0
+    error_message = "Missing account or bridge credentials must leave the connector and RPC disabled."
+  }
+}
+
+run "support_runtime_rejects_customer_box" {
+  command = plan
+  variables {
+    order_db           = true
+    order_db_bound     = true
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg_setup   = false
+    chatwoot_bridge = {
+      account_id        = 42
+      inbox_ids         = [7, 8]
+      platform_inbox_id = 7
+    }
+    support_runtime = {
+      connector_access_aud = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      portal               = "help"
+      locale               = "en-AU"
+      agent_id             = "staff-assistant"
+      box                  = "b23456"
+    }
+  }
+  expect_failures = [cloudflare_workers_script.console]
+}
+
+run "support_runtime_requires_step_up" {
+  command = plan
+  variables {
+    order_db           = true
+    order_db_bound     = true
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg_setup   = false
+    chatwoot_bridge = {
+      account_id        = 42
+      inbox_ids         = [7, 8]
+      platform_inbox_id = 7
+    }
+    support_runtime = {
+      connector_access_aud = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      portal               = "help"
+      locale               = "en-AU"
+      agent_id             = "staff-assistant"
+      box                  = "bvmb6e"
+    }
+    staff_step_up = false
+  }
+  expect_failures = [var.support_runtime]
+}
+
 run "support_desk_url_is_an_origin" {
   command = plan
 

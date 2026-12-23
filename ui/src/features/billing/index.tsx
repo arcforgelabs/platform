@@ -46,7 +46,7 @@ export function Billing() {
   const query = useBilling(!restricted)
   if (restricted)
     return (
-      <UsagePage description='Your plan, payment details and invoices.'>
+      <UsagePage description='Credits, payment details and invoices.'>
         <p>Organisation billing is unavailable for this account.</p>
       </UsagePage>
     )
@@ -56,7 +56,7 @@ export function Billing() {
     (requested !== undefined && (!active || active.id !== accounts[0]?.id))
   const missing = query.error instanceof ApiError && query.error.status === 404
   return (
-    <UsagePage description='Your plan, payment details and invoices.'>
+    <UsagePage description='Credits, payment details and invoices.'>
       {missing || other ? (
         <AccountBilling />
       ) : (

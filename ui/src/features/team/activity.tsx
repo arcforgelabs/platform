@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link, useSearch } from '@tanstack/react-router'
 import { Activity as Pulse } from 'lucide-react'
 import { getJson, useMe } from '@/lib/api'
 import { useTeam } from '@/lib/console-api'
@@ -11,6 +12,7 @@ import { SessionActivity } from './session-activity'
 
 type Event = { by: string; target: string; action: string; at: number }
 export function Activity() {
+  const { person } = useSearch({ from: '/_authenticated/activity' })
   const me = useMe()
   const { requested: account } = useOrganisation()
   const accounts = me.error ? [] : (me.data?.accounts ?? [])
@@ -21,29 +23,48 @@ export function Activity() {
     account === undefined ? accounts[0] : accounts.find((a) => a.id === account)
   const sessions = accountFeatures(me.data, selected?.id)?.activity
   const audit = allowed.find((a) => a.id === selected?.id)
+  if (person)
+    return (
+      <Page narrow title='Activity' mobileTitle='People' hideHeading>
+        <Link
+          className='inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground'
+          to='/activity'
+          search={{ account }}
+        >
+          &lsaquo; Activity
+        </Link>
+        {selected && sessions && account === selected.id ? (
+          <Sessions
+            key={selected.id + person}
+            id={selected.id}
+            viewer={me.data?.uid}
+            agents={sessions.agents}
+            person={person}
+          />
+        ) : (
+          <p className='mt-6'>
+            {me.isPending
+              ? 'Loading activity...'
+              : 'Member activity unavailable.'}
+          </p>
+        )}
+      </Page>
+    )
   return (
-    <Page title='Activity' mobileTitle='People'>
+    <Page narrow title='Activity' mobileTitle='People'>
       <QueryView query={me} what='Organisations'>
         {() => (
           <div className='space-y-8'>
             {sessions && selected && (
               <Sessions
                 key={'sessions-' + selected.id}
+                audit={audit && <History id={audit.id} embedded />}
                 id={selected.id}
                 agents={sessions.agents}
                 viewer={me.data?.uid}
               />
             )}
-            {audit && sessions ? (
-              <details key={'audit-' + audit.id} className='border-t pt-4'>
-                <summary className='cursor-pointer text-sm font-medium'>
-                  Organisation changes
-                </summary>
-                <div className='mt-3'>
-                  <History id={audit.id} embedded />
-                </div>
-              </details>
-            ) : audit ? (
+            {!sessions && audit ? (
               <History key={'audit-' + audit.id} id={audit.id} />
             ) : (
               !sessions && (
@@ -63,7 +84,11 @@ function Sessions({
   id,
   agents,
   viewer,
+  person,
+  audit,
 }: {
+  audit?: React.ReactNode
+  person?: string
   id: string
   agents: { id: string; name: string }[]
   viewer?: string
@@ -78,15 +103,35 @@ function Sessions({
     data.me !== viewer
   )
     return (
-      <p role='status'>
-        {team.isPending ? 'Loading sessions…' : 'Session history unavailable.'}
-      </p>
+      <>
+        <p role='status'>
+          {team.isPending
+            ? 'Loading sessions…'
+            : 'Session history unavailable.'}
+        </p>
+        {!team.isPending && audit && <History id={id} />}
+      </>
     )
+  if (person) {
+    const member = data.members.find((m) => m.uid === person && !m.invited)
+    return member ? (
+      <SessionActivity
+        account={id}
+        viewer={viewer}
+        agents={agents}
+        members={[]}
+        profile={{ id: person, name: member.name, role: member.role }}
+      />
+    ) : (
+      <p className='mt-6'>Member activity unavailable.</p>
+    )
+  }
   return (
     <SessionActivity
       account={id}
       viewer={viewer}
       agents={agents}
+      audit={audit}
       members={data.members.flatMap((m) =>
         m.uid && !m.invited ? [{ id: m.uid, name: m.name }] : []
       )}

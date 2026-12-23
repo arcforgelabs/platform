@@ -1,6 +1,14 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { notifications } from '../account/delivery'
 import {
   noticeStore,
@@ -8,9 +16,11 @@ import {
   savePreference,
 } from '../account/notice-store'
 import { supportNotices } from '../account/support-notices'
+import { platformContactIdentifier } from '../chatwoot-api'
 import { d1Data } from '../db'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
+import { localSupport } from './local-support.fixture'
 
 const OWNER = '11111111-1111-4111-8111-111111111111'
 const ADMIN = '22222222-2222-4222-8222-222222222222'
@@ -65,7 +75,16 @@ beforeAll(async () => {
         .map((s) => db.prepare(s))
     )
   }
-  const schema = readFileSync('worker/migrations/0049_account.sql', 'utf8')
+  const schema = [
+    '0032_chatwoot_delivery.sql',
+    '0039_chatwoot_link_destination.sql',
+    '0053_support_draft.sql',
+    '0049_account.sql',
+    '0051_support_read_positions.sql',
+    '0052_support_image.sql',
+  ]
+    .map((file) => readFileSync('worker/migrations/' + file, 'utf8'))
+    .join('\n')
   const pg = db as unknown as {
     alterTestSchema?: (sql: string) => Promise<void>
   }
@@ -84,6 +103,8 @@ afterAll(async () => {
 beforeEach(async () => {
   await db.batch([
     db.prepare('DELETE FROM account_audit'),
+    db.prepare('DELETE FROM support_chatwoot_delivery'),
+    db.prepare('DELETE FROM support_chatwoot_links'),
     db.prepare('DELETE FROM support_messages'),
     db.prepare('DELETE FROM support_tickets'),
   ])
@@ -98,11 +119,13 @@ const roles: Record<string, Role> = {
 // USER2 is on the no-access list of box bqrs01.
 const dir = {
   roleOf: async (account: string, uid: string) =>
-    account === ACC
-      ? (roles[uid] ?? null)
-      : account === STAFF_ACC && uid === STAFF
-        ? 'owner'
-        : null,
+    account === 'cxthr0' && uid === USER
+      ? 'member'
+      : account === ACC
+        ? (roles[uid] ?? null)
+        : account === STAFF_ACC && uid === STAFF
+          ? 'owner'
+          : null,
   inGroup: async (account: string, uid: string, group: string) =>
     account === ACC && uid === USER2 && group === 'boxes/bqrs01/blocked',
 } as unknown as AccountsDirectory
@@ -124,7 +147,9 @@ async function call(
   uid: string,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  overrides: Partial<Env> = {},
+  fresh = false
 ): Promise<{ status: number; data: Wire }> {
   const text = body === undefined ? undefined : JSON.stringify(body)
   const res = await handleApi(
@@ -139,13 +164,16 @@ async function call(
           }
         : { origin: ORIGIN },
     }),
-    env(),
+    { ...env(), ...overrides },
     {
       verify: async () => ({
         email: `${uid.slice(0, 4)}@quarry.example`,
         name: uid.slice(0, 4),
         uid,
         orgs: [ACC],
+        ...(fresh
+          ? { amr: ['hwk'], authTime: Math.floor(Date.now() / 1000) }
+          : {}),
       }),
       directory: dir,
     }
@@ -481,3 +509,420 @@ describe('support tickets, staff side', () => {
     ).toBe(400)
   })
 })
+it('enrols only staff agents with step-up, scopes drafts to the opener and drops late suggestions', async () => {
+  const agent = 'babc12'
+  const admin = '/api/staff/high/support-agent'
+  const scope = await platformContactIdentifier(
+    ACC,
+    JSON.stringify([USER, null])
+  )
+  let takeover = false
+  const open = async (uid: string) =>
+    (await call(uid, 'POST', base, { body: 'How do I pair?' })).data.ticket.id
+  const first = await open(USER)
+  const other = await open(USER2)
+  const secondOrg = (
+    await call(USER, 'POST', '/api/accounts/cxthr0/tickets', {
+      body: 'How do I pair?',
+    })
+  ).data.ticket.id
+  const tagged = (
+    await call(USER, 'POST', base, { body: 'How do I pair?', box: 'bqrs01' })
+  ).data.ticket.id
+  const runtime = localSupport(
+    STAFF_ACC,
+    agent,
+    new Map([[scope, 'Use the blue device.']]),
+    async () => {
+      if (takeover)
+        expect(
+          (
+            await call(
+              STAFF,
+              'POST',
+              '/api/staff/tickets/' + first + '/messages',
+              { body: 'Taking over' }
+            )
+          ).status
+        ).toBe(201)
+    }
+  )
+  const bindings = {
+    STEP_UP_AUD: 'step',
+    SUPPORT_RUNTIME: runtime,
+    CLAWS: {
+      get: async () =>
+        JSON.stringify([
+          ...records,
+          {
+            name: agent,
+            account: STAFF_ACC,
+            label: 'Helper',
+            hostname: 'help.example',
+          },
+        ]),
+    } as unknown as KVNamespace,
+  }
+  const draft = (id: string, uid = STAFF, params = {}) =>
+    call(uid, 'POST', '/api/staff/tickets/' + id + '/draft', params, bindings)
+  expect((await call(STAFF, 'PUT', admin, { agent }, bindings)).status).toBe(
+    403
+  )
+  expect(
+    (await call(STAFF, 'PUT', admin, { agent: 'bqrs01' }, bindings, true))
+      .status
+  ).toBe(409)
+  expect(
+    (await call(STAFF, 'PUT', admin, { agent }, bindings, true)).status
+  ).toBe(200)
+  expect((await draft(first, USER)).status).toBe(404)
+  expect(
+    (
+      await call(
+        USER,
+        'POST',
+        '/api/staff/tickets/' + first + '/draft-note',
+        {},
+        bindings
+      )
+    ).status
+  ).toBe(404)
+  expect((await draft(other, STAFF, { scope })).status).toBe(400)
+  expect((await draft(other)).status).toBe(409)
+  expect((await draft(secondOrg)).status).toBe(409)
+  expect((await draft(tagged)).status).toBe(409)
+  expect((await draft(first)).data.draft).toBe('Use the blue device.')
+  expect(
+    (await call(USER, 'GET', base + '/' + first)).data.messages
+  ).toHaveLength(1)
+  takeover = true
+  expect((await draft(first)).status).toBe(409)
+  expect(
+    (await call(STAFF, 'DELETE', admin, undefined, bindings, true)).status
+  ).toBe(200)
+  expect(await runtime.binding(STAFF_ACC)).toBeNull()
+})
+
+const liveInbox = process.env.ARC_CATO_CHECK === '1'
+it.skipIf(!liveInbox && process.env.ARC_CATO_CHECK !== 'local')(
+  liveInbox
+    ? 'checks the live support inbox and drafts locally with Cato'
+    : 'drafts locally with Cato without contacting Chatwoot',
+  async () => {
+    const { catoSupport, verifyCatoInbox } = await import('./cato.fixture')
+    if (liveInbox)
+      await verifyCatoInbox(process.env.CHATWOOT_BRIDGE_API_TOKEN ?? '')
+    const agent = 'babc12'
+    const scope = await platformContactIdentifier(
+      ACC,
+      JSON.stringify([USER, null])
+    )
+    const runtime = catoSupport(STAFF_ACC, agent, scope)
+    const bindings = {
+      STEP_UP_AUD: 'step',
+      SUPPORT_RUNTIME: runtime,
+      CLAWS: {
+        get: async () =>
+          JSON.stringify([
+            {
+              name: agent,
+              account: STAFF_ACC,
+              label: 'Cato',
+              hostname: 'local.example',
+            },
+          ]),
+      } as unknown as KVNamespace,
+    }
+    expect(
+      (
+        await call(
+          STAFF,
+          'PUT',
+          '/api/staff/high/support-agent',
+          { agent },
+          bindings,
+          true
+        )
+      ).status
+    ).toBe(200)
+    const id = (
+      await call(USER, 'POST', base, { body: 'How do I pair a laptop?' })
+    ).data.ticket.id
+    const result = await call(
+      STAFF,
+      'POST',
+      '/api/staff/tickets/' + id + '/draft',
+      {},
+      bindings
+    )
+    expect(result.status).toBe(200)
+    expect(result.data.draft).toMatch(/pair/i)
+    expect(result.data.draft).toMatch(/devices/i)
+    expect(
+      (await call(USER, 'GET', base + '/' + id)).data.messages
+    ).toHaveLength(1)
+  },
+  125000
+)
+
+it.skipIf(process.env.ARC_SUPPORT_LAB !== '1')(
+  'isolates Support Lab knowledge between users and customers',
+  async () => {
+    const { supportLab, question } = await import('./support-lab.fixture')
+    const agent = 'blab01'
+    const cases = [
+      [ACC, USER],
+      [ACC, USER2],
+      ['cxthr0', USER],
+    ]
+    const notes = new Map<string, string>()
+    for (const [account, user] of cases) {
+      const scope = await platformContactIdentifier(
+        account,
+        JSON.stringify([user, null])
+      )
+      notes.set(
+        scope,
+        'LAB-' +
+          String(
+            (notes.size + 1) * 100000 +
+              (crypto.getRandomValues(new Uint32Array(1))[0] % 100000)
+          )
+      )
+    }
+    expect(new Set(notes.values()).size).toBe(3)
+    const lab = await supportLab(STAFF_ACC, agent, notes)
+    try {
+      const bindings = {
+        STEP_UP_AUD: 'step',
+        SUPPORT_RUNTIME: lab.runtime,
+        CLAWS: {
+          get: async () =>
+            JSON.stringify([
+              ...records,
+              {
+                name: agent,
+                account: STAFF_ACC,
+                label: 'Support Lab',
+                hostname: 'lab.example',
+              },
+            ]),
+        } as unknown as KVNamespace,
+      }
+      expect(
+        (
+          await call(
+            STAFF,
+            'PUT',
+            '/api/staff/high/support-agent',
+            { agent },
+            bindings,
+            true
+          )
+        ).status
+      ).toBe(200)
+      for (const [scope, code] of notes) {
+        expect(await lab.retrieve(scope)).toEqual([code])
+        expect(await lab.retrieve()).toEqual([])
+      }
+      expect(await lab.retrieve('unknown')).toEqual([])
+      for (const [account, user] of cases) {
+        const path = '/api/accounts/' + account + '/tickets'
+        const id = (await call(user, 'POST', path, { body: question })).data
+          .ticket.id
+        const result = await call(
+          STAFF,
+          'POST',
+          '/api/staff/tickets/' + id + '/draft',
+          {},
+          bindings
+        )
+        expect(result.status).toBe(200)
+        expect(result.data.draft).toBe(
+          notes.get(
+            await platformContactIdentifier(
+              account,
+              JSON.stringify([user, null])
+            )
+          )
+        )
+        expect(
+          (await call(user, 'GET', path + '/' + id)).data.messages
+        ).toHaveLength(1)
+      }
+      expect(lab.sessions.size).toBe(3)
+    } finally {
+      await lab.close()
+    }
+  },
+  390000
+)
+
+it('delivers a cited staff-only note once and stops on changed inputs or uncertain delivery', async () => {
+  const agent = 'blab01',
+    staffPath = '/api/staff/high/support-agent'
+  const { supportLab, question } = await import('./support-lab.fixture')
+  const lab =
+    process.env.ARC_SUPPORT_LAB === '1'
+      ? await supportLab(STAFF_ACC, agent, new Map())
+      : null
+  const code = 'Open Devices and select Pair. Enter LAB-765432.'
+  const guidedDraft = vi.fn(
+    async (_b: unknown, input: { question: string; guide: string }) =>
+      input.guide
+  )
+  const runtime = lab?.runtime ?? {
+    ...localSupport(STAFF_ACC, agent, new Map()),
+    guidedDraft,
+  }
+  const bindings = {
+    STEP_UP_AUD: 'step',
+    SUPPORT_RUNTIME: runtime,
+    CLAWS: {
+      get: async () =>
+        JSON.stringify([
+          {
+            name: agent,
+            account: STAFF_ACC,
+            label: 'Lab',
+            hostname: 'lab.example',
+          },
+        ]),
+    } as unknown as KVNamespace,
+    CHATWOOT_BRIDGE_URL: 'https://desk.example',
+    CHATWOOT_BRIDGE_ACCOUNT_ID: '42',
+    CHATWOOT_BRIDGE_INBOX_IDS: '7',
+    CHATWOOT_BRIDGE_PLATFORM_INBOX_ID: '7',
+    CHATWOOT_WEBHOOK_SECRET: 'fixture',
+    CHATWOOT_BRIDGE_API_TOKEN: 'fixture',
+    CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY: 'fixture',
+    SUPPORT_DRAFT_PORTAL: 'help',
+    SUPPORT_DRAFT_LOCALE: 'en',
+  }
+  const identifier = await platformContactIdentifier(ACC, USER)
+  let contact = 34,
+    newer = false,
+    issue = false,
+    withdraw = false,
+    reads = 0
+  const posts: Record<string, unknown>[] = []
+  const msg = {
+    id: 91,
+    content_type: 'text',
+    content: question,
+    message_type: 0,
+    private: false,
+    created_at: 1797089000,
+    inbox_id: 7,
+    conversation_id: 113,
+  }
+  const fetchMock = async (url: URL, init: RequestInit) => {
+    const path = url.pathname
+    if (path.endsWith('/articles'))
+      return Response.json({
+        meta: { published_count: 1, current_page: '1' },
+        payload: [
+          {
+            account_id: 42,
+            id: 2,
+            status: withdraw && ++reads === 2 ? 'draft' : 'published',
+            updated_at: 123,
+            title: 'Pairing code',
+            content: code,
+            slug: 'pair',
+            locale: 'en',
+          },
+        ],
+      })
+    if (path.endsWith('/inboxes/7'))
+      return Response.json({
+        id: 7,
+        channel_type: 'Channel::Api',
+        hmac_mandatory: true,
+      })
+    if (path.endsWith('/conversations/113'))
+      return Response.json({
+        account_id: 42,
+        id: 113,
+        inbox_id: 7,
+        status: 'open',
+        updated_at: 1797089000,
+        meta: {
+          hmac_verified: true,
+          channel: 'Channel::Api',
+          sender: { id: contact, identifier },
+        },
+      })
+    if (path.endsWith('/messages') && init.method === 'GET')
+      return Response.json({
+        payload: newer ? [msg, { ...msg, id: 92, message_type: 1 }] : [msg],
+      })
+    if (path.endsWith('/messages') && init.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)))
+      if (issue) throw new Error('lost receipt')
+      return Response.json({ ...msg, id: 95, private: true, message_type: 1 })
+    }
+    throw new Error('Unexpected request')
+  }
+  try {
+    vi.stubGlobal('fetch', fetchMock)
+    expect(
+      (await call(STAFF, 'PUT', staffPath, { agent }, bindings, true)).status
+    ).toBe(200)
+    const id = (await call(USER, 'POST', base, { body: question })).data.ticket
+      .id
+    const route = '/api/staff/tickets/' + id + '/draft-note'
+    const send = () => call(STAFF, 'POST', route, {}, bindings)
+    await db
+      .prepare(
+        'INSERT INTO support_chatwoot_links(ticket_id,account_id,inbox_id,conversation_id,contact_id) VALUES(?,42,7,113,34)'
+      )
+      .bind(id)
+      .run()
+    await db
+      .prepare(
+        "INSERT INTO support_chatwoot_delivery(message_id,source_id,remote_message_id) SELECT id,'synthetic',91 FROM support_messages WHERE ticket_id=?"
+      )
+      .bind(id)
+      .run()
+    expect((await call(USER, 'POST', route, {}, bindings)).status).toBe(404)
+    contact = 99
+    expect((await send()).status).toBe(502)
+    contact = 34
+    newer = true
+    expect((await send()).status).toBe(502)
+    newer = false
+    withdraw = true
+    expect((await send()).status).toBe(409)
+    withdraw = false
+    expect(posts).toHaveLength(0)
+    expect((await send()).data.privateNote).toBe(95)
+    expect((await send()).status).toBe(409)
+    expect(posts).toEqual([
+      {
+        private: true,
+        content_type: 'text',
+        message_type: 'outgoing',
+        content: expect.stringMatching(
+          /^Draft for staff review\n\n[\s\S]*LAB-765432[\s\S]*\n\nHelp Center: https:\/\/desk\.example\/hc\/help\/articles\/pair$/
+        ),
+      },
+    ])
+    expect(
+      (await call(USER, 'GET', base + '/' + id)).data.messages
+    ).toHaveLength(1)
+    // Simulate a separate unattempted fixture for a lost receipt.
+    await db
+      .prepare(
+        'UPDATE support_chatwoot_delivery SET draft_attempted_at=NULL,draft_note_id=NULL'
+      )
+      .run()
+    issue = true
+    expect((await send()).status).toBe(502)
+    expect((await send()).status).toBe(409)
+    expect(posts).toHaveLength(2)
+  } finally {
+    vi.unstubAllGlobals()
+    await lab?.close()
+  }
+}, 370000)

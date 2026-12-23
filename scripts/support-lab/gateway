@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Optional local dashboard. Run after lab up. Leave existing services alone.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+[[ $EUID == 0 ]] || exit 1
+unit=arc-support-lab-ui
+if systemctl is-active --quiet "$unit"; then
+  bash scripts/support-lab/channel
+  exec bash scripts/support-lab/lab preview
+fi
+if systemctl cat "$unit" &>/dev/null; then
+  echo 'An existing unit owns this profile. Start it separately.'
+  exit 1
+fi
+user=${LAB_USER:-${SUDO_USER:-arcforge-local-pilot}}
+[[ $(id -u "$user") != 0 ]]
+home=$(getent passwd "$user" | cut -d: -f6)
+opts=(-p DynamicUser=yes -p User="$unit" -p StateDirectory="$unit" -p StateDirectoryMode=0700
+  -p WorkingDirectory="/var/lib/$unit" -p UMask=0077 -p PrivateTmp=yes -p PrivateDevices=yes
+  -p ProtectHome=yes -p IPAddressDeny=any -p IPAddressAllow=localhost -p NoNewPrivileges=yes)
+# Copy only pinned dependencies, under the service identity.
+root=/var/lib/$unit/runtime
+runuser -u "$user" -- tar cf - -C "$home/.cache/arc-console/x64/node-26.13.1/bin" node -C "$home/.cache/arc-support-deps" node_modules |
+  systemd-run --quiet --wait --pipe --collect "${opts[@]}" /bin/bash -ec 'mkdir -p runtime; tar xf - -C runtime --no-same-owner'
+systemd-run --quiet --wait --pipe --collect "${opts[@]}" /usr/bin/python3 -I - <<'PY'
+from pathlib import Path
+import secrets, json
+p = Path('.openclaw/openclaw.json')
+p.parent.mkdir(mode=0o700, exist_ok=True)
+model = 'muse-glimmer-1.5:30b-q4_K'
+if not p.exists():
+    with p.open('x') as f:
+        json.dump(dict(
+            gateway=dict(mode='local', bind='loopback', port=18941,
+                         auth=dict(mode='token', token=secrets.token_hex(32)),
+                         controlUi=dict(allowedOrigins=['http://127.0.0.1:18941'])),
+            agents=dict(defaults=dict(systemAgent=dict(agentId='support-lab'), skipBootstrap=True,
+                                      model=dict(primary='ollama/'+model)),
+                        ownership='explicit', entries={'support-lab':dict(name='Support Lab')}),
+            plugins=dict(slots=dict(memory='none')), tools=dict(deny=['*']),
+            browser=dict(enabled=False), discovery=dict(mdns=dict(mode='off')),
+            models=dict(providers=dict(ollama=dict(baseUrl='http://127.0.0.1:11434',api='ollama',
+                                                   models=[dict(id=model,name=model)])))
+        ), f)
+PY
+systemd-run --quiet --collect --unit="$unit" "${opts[@]}" -E OLLAMA_API_KEY=local -E HOME="/var/lib/$unit" \
+  "$root/node" "$root/node_modules/openclaw/openclaw.mjs" gateway run --port 18941 --bind loopback
+for i in {1..90}; do
+  if curl -fsS -o /dev/null http://127.0.0.1:18941/healthz 2>/dev/null; then
+    bash scripts/support-lab/channel
+    echo 'Open http://127.0.0.1:18941/chat/support-lab'
+    exec bash scripts/support-lab/lab preview
+  fi
+  sleep 1
+done
+exit 1

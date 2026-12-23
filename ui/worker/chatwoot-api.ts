@@ -1,5 +1,7 @@
 import type { ChatwootSyncHint } from './chatwoot-webhook'
 import { deskOrigin, hmac } from './support-desk'
+import { findGuide } from './support-guides'
+import { decodeImage } from './support-image'
 import { TITLE_MAX, type TicketState } from './support-tickets'
 
 export type ChatwootConversation = {
@@ -12,15 +14,18 @@ export type ChatwootConversation = {
   channel: string | null
   externalAddress?: string
   contactLastSeen?: number
+  platformTitle?: string
   emailSubject?: string
 }
 
 export type ChatwootPublicMessage = {
   staffName?: string
+  staffId?: number
   id: number
   direction: 'incoming' | 'outgoing'
   text: string
   createdAt: number
+  hasImage?: boolean
   sourceId?: string
 }
 
@@ -82,6 +87,7 @@ type ConversationAddress = Omit<ChatwootSyncHint, 'inboxId'> & {
 }
 
 export type ChatwootPlatformMessage = {
+  image?: string
   sourceId: string
   text: string
   direction: 'incoming' | 'outgoing'
@@ -107,6 +113,7 @@ export async function platformContactIdentifier(
 }
 
 type PlatformConversationRequest = {
+  agent?: { id: string; name: string }
   inboxId: number
   contactId: number
   identifier: string
@@ -235,7 +242,11 @@ function textMessage(
     positiveId(row.sender.id) &&
     'name' in row.sender &&
     typeof row.sender.name === 'string'
-      ? { staffName: row.sender.name }
+      ? { staffName: row.sender.name, staffId: row.sender.id }
+      : {}),
+    ...(Array.isArray(row.attachments) &&
+    row.attachments.some((a) => a?.file_type === 'image')
+      ? { hasImage: true }
       : {}),
     ...(platformSource ? { sourceId } : {}),
   }
@@ -309,15 +320,22 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     return `${accountPath}/conversations/${ref.conversationId}`
   }
 
-  async function request(path: string, body?: object) {
+  async function request(path: string, body?: object, ignoreBody = false) {
     const response = await fetchImpl(new URL(path, base), {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${config.token}`,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(body === undefined || body instanceof FormData
+          ? {}
+          : { 'Content-Type': 'application/json' }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body:
+        body instanceof FormData
+          ? body
+          : body === undefined
+            ? undefined
+            : JSON.stringify(body),
       // Workers supports manual redirects. A 3xx fails the status check below.
       redirect: 'manual',
       signal: AbortSignal.timeout(15_000),
@@ -326,7 +344,9 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       throw new ChatwootRateLimit(retryAt(response.headers.get('retry-after')))
     if (!response.ok)
       throw new ChatwootApiError(response.status, 'Chatwoot request failed')
-    return object(await response.json())
+    return ignoreBody
+      ? ({} as Record<string, unknown>)
+      : object(await response.json())
   }
 
   async function requirePlatformInbox(inboxId: number) {
@@ -413,6 +433,72 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
   }
 
   const reader = {
+    publishedGuide(portal: string, locale: string, question: string) {
+      return findGuide(
+        request,
+        base.origin,
+        config.accountId,
+        portal,
+        locale,
+        question
+      )
+    },
+    async checkDraft(
+      link: LinkedChatwootConversation,
+      remote: number,
+      question: string
+    ) {
+      if (!link.expectedIdentifier || !question.trim())
+        throw new ChatwootApiError(409, 'Unverified draft')
+      const current = await reader.conversation(link)
+      await verifyLinkedContact(link, current)
+      const path = conversationPath(link) + '/messages'
+      const page = await request(path)
+      const rows = Array.isArray(page.payload) ? page.payload.map(object) : []
+      const latest = rows.find((row) => row.id === remote)
+      if (
+        current.state !== 'open' ||
+        !latest ||
+        rows.some((row) => !positiveId(row.id) || row.id > remote) ||
+        latest.inbox_id !== link.inboxId ||
+        latest.conversation_id !== link.conversationId ||
+        (latest.account_id !== undefined &&
+          latest.account_id !== link.accountId) ||
+        textMessage(latest)?.direction !== 'incoming' ||
+        latest.content !== question
+      )
+        throw new ChatwootApiError(409, 'Draft no longer current')
+    },
+    async privateDraft(
+      link: LinkedChatwootConversation,
+      remote: number,
+      question: string,
+      text: string,
+      reserve: () => Promise<boolean>
+    ) {
+      await reader.checkDraft(link, remote, question)
+      if (!text.trim() || !(await reserve()))
+        throw new ChatwootApiError(409, 'Draft already claimed')
+      const path = conversationPath(link) + '/messages'
+      const result = await request(path, {
+        message_type: 'outgoing',
+        content_type: 'text',
+        private: true,
+        content: text,
+      })
+      if (
+        !positiveId(result.id) ||
+        result.private !== true ||
+        result.message_type !== 1 ||
+        result.status === 'failed' ||
+        result.inbox_id !== link.inboxId ||
+        result.conversation_id !== link.conversationId ||
+        (result.account_id !== undefined &&
+          result.account_id !== link.accountId)
+      )
+        throw new ChatwootApiError(502, 'Check private note receipt')
+      return result.id
+    },
     destinationProof,
     verifyLinkedContact,
     async conversation(
@@ -463,7 +549,13 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         typeof emailSubject === 'string'
           ? emailSubject.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX).trim()
           : ''
+      const customTitle = object(
+        payload.custom_attributes ?? {}
+      ).arcforge_ticket_title
       return {
+        ...(typeof customTitle === 'string'
+          ? { platformTitle: customTitle }
+          : {}),
         inboxId: payload.inbox_id,
         state,
         updatedAt: payload.updated_at,
@@ -630,6 +722,10 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         additional_attributes: {
           arcforge_ticket_ref: input.reference,
           arcforge_ticket_title: title,
+          ...(input.agent && {
+            arcforge_agent_id: input.agent.id,
+            arcforge_agent_name: input.agent.name,
+          }),
         },
         status: DESK_STATE[state],
       })
@@ -748,6 +844,28 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         )
       return { ...verified, reference, identifier: contact.identifier }
     },
+    // Only for a verified Platform API inbox with server-side merge support.
+    // Creation attributes remain the original receipt. Never copy other fields back.
+    async syncPlatformTitle(
+      link: LinkedChatwootConversation,
+      title: string,
+      beforeSend: () => Promise<boolean>
+    ) {
+      if (!link.expectedIdentifier || !title.trim() || title.length > TITLE_MAX)
+        throw new ChatwootApiError(400, 'Invalid Platform metadata')
+      const current = await reader.conversation(link)
+      await verifyLinkedContact(link, current)
+      if (current.platformTitle === title || !(await beforeSend())) return
+      await request(
+        conversationPath(link) + '/custom_attributes',
+        { merge: true, custom_attributes: { arcforge_ticket_title: title } },
+        true
+      )
+      const confirmed = await reader.conversation(link)
+      await verifyLinkedContact(link, confirmed)
+      if (confirmed.platformTitle !== title)
+        throw new ChatwootApiError(502, 'Chatwoot title not confirmed')
+    },
     async setPlatformStatus(
       link: LinkedChatwootConversation,
       state: TicketState,
@@ -789,13 +907,26 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         )
       if (beforeSend && !(await beforeSend()))
         throw new ChatwootApiError(409, 'Platform message is already claimed')
-      const result = await request(`${conversationPath(link)}/messages`, {
+      const fields = {
         content: message.text,
         content_type: 'text',
         message_type: message.direction,
         private: privateNote,
         source_id: message.sourceId,
-      })
+      }
+      let payload: object = fields
+      if (message.image) {
+        const form = new FormData()
+        for (const [key, value] of Object.entries(fields))
+          form.set(key, String(value))
+        const file = decodeImage(message.image)
+        form.append('attachments[]', file, 'image.' + file.type.slice(6))
+        payload = form
+      }
+      const result = await request(
+        conversationPath(link) + '/messages',
+        payload
+      )
       const posted = textMessage(result, privateNote)
       if (
         result.inbox_id !== link.inboxId ||
@@ -803,6 +934,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         (result.account_id !== undefined &&
           result.account_id !== link.accountId) ||
         posted?.sourceId !== message.sourceId ||
+        (message.image && !posted?.hasImage) ||
         posted?.direction !== message.direction
       )
         throw new ChatwootApiError(502, 'unexpected Chatwoot message receipt')
@@ -827,6 +959,7 @@ export function findPlatformMessage(
     matchingSource.length !== 1 ||
     !existing ||
     existing.direction !== message.direction ||
+    (message.image && !existing.hasImage) ||
     existing.text !== message.text
   )
     throw new ChatwootApiError(409, 'ambiguous Chatwoot message receipt')

@@ -37,6 +37,7 @@ function worker(
 ) {
   const writes: string[] = []
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (path === '/api/me/claws') return Response.json({ claws: [] })
     if (init?.method) {
       writes.push(`${init.method} ${path} ${init.body ?? ''}`)
       return new Response(JSON.stringify(error ? { error } : { ok: true }), {

@@ -1,16 +1,20 @@
-import { useRef, useState } from 'react'
-import { getRouteApi } from '@tanstack/react-router'
-import { PanelRight, MessagesSquare, Search } from 'lucide-react'
-import { useMe } from '@/lib/api'
+import { useEffect, useRef, useState } from 'react'
+import { useQueries } from '@tanstack/react-query'
+import { Link, getRouteApi } from '@tanstack/react-router'
+import { ListFilter, MessagesSquare, Pin, Search } from 'lucide-react'
+import { ApiError, getJson, useMe } from '@/lib/api'
 import { since } from '@/lib/format'
 import { matches } from '@/lib/search'
 import {
   requestChannelLabel,
   type Ticket,
+  type TicketThread,
+  threadPath,
   useTicket,
   useTickets,
 } from '@/lib/support-api'
 import { usePhoneHeader } from '@/hooks/use-mobile'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useSidebar } from '@/components/ui/sidebar'
 import {
@@ -27,21 +31,31 @@ import { useSectionHeading } from '@/components/layout/section-panel'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { QueryView } from '@/components/page'
 import { ClaimRequest } from './claim-request'
-import { NewRequest } from './new-request'
+import { DetailsToggle, RequestDetails } from './details'
+import { NewRequest, RequestComposer } from './new-request'
+import { usePins } from './pins'
 import { isUnread, useReadState } from './read-state'
+import { RequestActions } from './request-actions'
 import { RequestChannel, StateBadge, TicketBody } from './ticket'
 
 const route = getRouteApi('/_authenticated/support')
 
 export function Support() {
   const { requested: account, active } = useOrganisation()
-  return <SupportWorkspace key={active?.id ?? account} account={account} />
+  return (
+    <SupportWorkspace
+      key={active?.id ?? account}
+      account={account ?? active?.id}
+    />
+  )
 }
 export function Requests({
+  header,
   account,
   ticket,
   onSelect,
 }: {
+  header?: (filter: React.ReactNode) => React.ReactNode
   account: string
   ticket?: string
   onSelect?: () => void
@@ -49,113 +63,186 @@ export function Requests({
   const navigate = route.useNavigate()
   const query = useTickets(account)
   const me = useMe()
+  const { pinned } = usePins(account)
+  // Restore pins outside the loaded list without pulling every page or marking messages read.
+  const older = useQueries({
+    queries: pinned
+      .filter(
+        (id) => query.hasNextPage && !query.data?.some((t) => t.id === id)
+      )
+      .map((id) => ({
+        queryKey: ['ticket', id, account, 'pin', me.data?.uid],
+        retry: false,
+        queryFn: async () => {
+          const { ticket: t, messages } = await getJson<TicketThread>(
+            threadPath({ account, id }, false)
+          )
+          if (t.id !== id || t.account !== account) return null
+          return { ...t, latest: messages[messages.length - 1] }
+        },
+      })),
+  })
+
   const selected = me.data?.accounts?.find((entry) => entry.id === account)
   const [search, setSearch] = useState('')
-  const open = (t: Ticket) => {
-    void navigate({
-      to: '/support',
-      search: { account: t.account, ticket: t.id },
-    })
-  }
+
   const [filter, setFilter] = useState<'All' | 'Open' | 'Resolved'>('Open')
-  return (
-    <div className='space-y-3 pt-3'>
-      {me.data?.supportClaims && selected && (
-        <ClaimRequest
-          key={selected.id}
-          account={selected.id}
-          accountName={selected.name}
-          onClaim={(id) => {
-            onSelect?.()
-            void navigate({ to: '/support', search: { account, ticket: id } })
-          }}
-        />
+  const [expanded, setExpanded] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const filtered = !!search.trim() || filter !== 'Open'
+  const toggle = (
+    <Button
+      ref={trigger}
+      type='button'
+      variant='ghost'
+      size='icon'
+      className='relative size-8 text-muted-foreground aria-expanded:bg-accent'
+      aria-label='Filter requests'
+      title='Filter requests'
+      aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}
+    >
+      <ListFilter aria-hidden className='size-4' />
+      {filtered && (
+        <span className='absolute end-1 top-1 size-1.5 rounded-full bg-primary' />
       )}
-      <div className='relative'>
-        <Search className='absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
-        <Input
-          className='ps-9 shadow-none'
-          type='search'
-          aria-label='Search requests'
-          placeholder='Search requests...'
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </div>
-      <div className='flex gap-1 rounded-lg bg-background p-1'>
-        {(['All', 'Open', 'Resolved'] as const).map((value) => (
+    </Button>
+  )
+  return (
+    <>
+      {header ? (
+        header(toggle)
+      ) : (
+        <div className='flex items-center gap-0.5 px-1'>
+          <h2 className='me-auto text-sm font-semibold'>Requests</h2>
+          {toggle}
+          <NewRequest account={account} />
+        </div>
+      )}
+      <div className='space-y-3 pt-1'>
+        {me.data?.supportClaims && selected && (
+          <ClaimRequest
+            key={selected.id}
+            account={selected.id}
+            accountName={selected.name}
+            onClaim={(id) => {
+              onSelect?.()
+              void navigate({ to: '/support', search: { account, ticket: id } })
+            }}
+          />
+        )}
+        {expanded && (
+          <div
+            className='space-y-2 py-1'
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                setExpanded(false)
+                trigger.current?.focus()
+              }
+            }}
+          >
+            <div className='relative'>
+              <Search className='absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
+              <Input
+                className='ps-9 shadow-none'
+                type='search'
+                autoFocus
+                aria-label='Search requests'
+                placeholder='Search requests...'
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className='flex gap-1 rounded-lg bg-background p-1'>
+              {(['All', 'Open', 'Resolved'] as const).map((value) => (
+                <button
+                  type='button'
+                  className='flex-1 rounded-md py-1 text-xs aria-pressed:bg-muted aria-pressed:shadow-sm'
+                  key={value}
+                  aria-pressed={value === filter}
+                  onClick={() => setFilter(value)}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <QueryView query={query} what='The support list'>
+          {(tickets) => {
+            const all = [
+              ...tickets,
+              ...older.flatMap((q) => (q.data && !q.isError ? [q.data] : [])),
+            ]
+            const shown = all.filter(
+              (t) =>
+                (filter === 'All' ||
+                  (!filtered && pinned.includes(t.id)) ||
+                  (t.state === 'closed') === (filter === 'Resolved')) &&
+                matches(
+                  search,
+                  t.title,
+                  t.latest?.body ?? '',
+                  t.box ?? '',
+                  t.openedName,
+                  requestChannelLabel(t),
+                  t.channel ?? ''
+                )
+            )
+            const rows = [
+              ...pinned.flatMap((id) => shown.filter((t) => t.id === id)),
+              ...shown.filter((t) => !pinned.includes(t.id)),
+            ]
+            return rows.length ? (
+              <ul>
+                {rows.map((t) => (
+                  <ConversationRow
+                    key={t.id}
+                    t={t}
+                    pinned={pinned.includes(t.id)}
+                    selected={ticket === t.id}
+                    open={() => {
+                      onSelect?.()
+                    }}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p role='status' className='p-4 text-sm text-muted-foreground'>
+                {search
+                  ? 'No matching requests.'
+                  : filter === 'Open'
+                    ? 'No open requests'
+                    : 'No requests to show.'}
+              </p>
+            )
+          }}
+        </QueryView>
+        {query.hasNextPage && (
           <button
             type='button'
-            className='flex-1 rounded-md py-1 text-xs aria-pressed:bg-muted aria-pressed:shadow-sm'
-            key={value}
-            aria-pressed={value === filter}
-            onClick={() => setFilter(value)}
+            className='w-full rounded-lg border p-2 text-sm'
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
           >
-            {value}
+            {query.isFetchingNextPage
+              ? 'Loading requests...'
+              : 'Show earlier requests'}
           </button>
-        ))}
+        )}
       </div>
-      <QueryView query={query} what='The support list'>
-        {(tickets) => {
-          const shown = tickets.filter(
-            (t) =>
-              (filter === 'All' ||
-                (t.state === 'closed') === (filter === 'Resolved')) &&
-              matches(
-                search,
-                t.title,
-                t.latest?.body ?? '',
-                t.box ?? '',
-                t.openedName,
-                requestChannelLabel(t),
-                t.channel ?? ''
-              )
-          )
-          return shown.length ? (
-            <ul>
-              {shown.map((t) => (
-                <ConversationRow
-                  key={t.id}
-                  t={t}
-                  selected={ticket === t.id}
-                  open={() => {
-                    onSelect?.()
-                    open(t)
-                  }}
-                />
-              ))}
-            </ul>
-          ) : (
-            <p role='status' className='p-4 text-sm text-muted-foreground'>
-              {search
-                ? 'No matching requests.'
-                : filter === 'Open'
-                  ? 'No open requests'
-                  : 'No requests to show.'}
-            </p>
-          )
-        }}
-      </QueryView>
-      {query.hasNextPage && (
-        <button
-          type='button'
-          className='w-full rounded-lg border p-2 text-sm'
-          disabled={query.isFetchingNextPage}
-          onClick={() => void query.fetchNextPage()}
-        >
-          {query.isFetchingNextPage
-            ? 'Loading requests...'
-            : 'Show earlier requests'}
-        </button>
-      )}
-    </div>
+    </>
   )
 }
 function ConversationRow({
+  pinned,
   t,
   selected,
   open,
 }: {
+  pinned?: boolean
   t: Ticket
   selected: boolean
   open: (ticket: Ticket) => void
@@ -164,17 +251,26 @@ function ConversationRow({
   const { markRead } = useReadState(selected ? t : undefined)
   return (
     <li>
-      <button
-        type='button'
+      <Link
+        to='/support'
+        search={{ account: t.account, ticket: t.id }}
+        activeProps={{ 'aria-current': 'page' }}
         aria-current={selected ? 'true' : undefined}
-        className='w-full space-y-1.5 rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-muted aria-[current=true]:bg-foreground/[0.08] aria-[current=true]:inset-ring aria-[current=true]:inset-ring-foreground/10'
-        onClick={() => {
+        className='block w-full space-y-1.5 rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-muted aria-[current]:bg-foreground/[0.08] aria-[current]:inset-ring aria-[current]:inset-ring-foreground/10'
+        onClick={(e) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
           if (selected && unread) markRead()
           open(t)
         }}
       >
         <span className='flex items-start justify-between gap-2'>
-          <span className='line-clamp-2 text-sm font-medium wrap-anywhere'>
+          {pinned && (
+            <Pin
+              aria-label='Pinned'
+              className='mt-1 size-3.5 shrink-0 fill-current text-muted-foreground'
+            />
+          )}
+          <span className='me-auto line-clamp-2 text-sm font-medium wrap-anywhere'>
             {t.title}
           </span>
           <time
@@ -193,176 +289,179 @@ function ConversationRow({
           )}
           <span className='truncate'>{t.latest?.body}</span>
         </span>
-      </button>
+      </Link>
     </li>
   )
 }
 function SupportWorkspace({ account }: { account?: string }) {
-  const { ticket: requested } = route.useSearch()
-  const ticket = account ? requested : undefined
+  const {
+    ticket: requested,
+    compose: explicit,
+    agent,
+    requests,
+  } = route.useSearch()
   const navigate = route.useNavigate()
   const phone = usePhoneHeader()
   const { isMobile } = useSidebar()
   const selected = useOrganisation().active
+  const viewer = useMe().data?.uid
+  const key =
+    viewer && account && selected?.id === account
+      ? 'support:last:' + viewer + ':' + account
+      : undefined
+  const listOnly = isMobile && requests
+  let remembered: string | undefined
+  if (key && !explicit && !requested && !listOnly) {
+    try {
+      const stored = localStorage.getItem(key)
+      if (stored && /^s[0-9a-hjkmnp-tv-z]{9}$/.test(stored)) remembered = stored
+    } catch {
+      /* Browser storage is optional. */
+    }
+  }
+  const ticket = account ? (requested ?? remembered) : undefined
+  const compose = !ticket && !listOnly
   const thread = useTicket(account && ticket ? { account, id: ticket } : null)
   const current = thread.isError ? undefined : thread.data?.ticket
   const subject =
     current && current.account === account && current.id === ticket
       ? current.title
       : undefined
+  useEffect(() => {
+    if (!key || !ticket) return
+    if (subject !== undefined) {
+      try {
+        localStorage.setItem(key, ticket)
+      } catch {
+        /* Storage disabled. */
+      }
+      if (remembered)
+        void navigate({ search: { account, ticket }, replace: true })
+    } else if (
+      thread.error instanceof ApiError &&
+      [403, 404].includes(thread.error.status)
+    ) {
+      try {
+        if (localStorage.getItem(key) === ticket) localStorage.removeItem(key)
+      } catch {
+        /* Storage disabled. */
+      }
+      if (remembered)
+        void navigate({ search: { account, compose: true }, replace: true })
+    }
+  }, [key, account, ticket, remembered, subject, thread.error, navigate])
+  const [details, setDetails] = useState(false)
+  const detailProps =
+    subject && thread.data && !compose
+      ? {
+          thread: thread.data,
+          earlier: thread.hasNextPage,
+          open: details,
+          toggle: setDetails,
+        }
+      : undefined
+  const menu =
+    !compose && subject && current ? (
+      <RequestActions
+        key={account + '/' + current.id}
+        ticket={current}
+        latest={thread.data?.messages.slice(-1)[0]}
+        details={details}
+        toggleDetails={() => setDetails(!details)}
+      />
+    ) : null
   const heading = useSectionHeading('Support')
-  const newRequest = (
-    <NewRequest key={selected?.id} account={account ?? selected?.id} />
+  const cancel = isMobile && compose && (
+    <Button asChild size='icon' variant='ghost'>
+      <Link
+        to='/support'
+        search={{ account, requests: true }}
+        aria-label='View requests'
+      >
+        <MessagesSquare />
+      </Link>
+    </Button>
   )
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
-  const [details, setDetails] = useState(true)
-  const restoreToggleFocus = useRef(false)
-  const toggle = (
-    <button
-      type='button'
-      aria-label='Request details'
-      aria-expanded={details}
-      ref={(button) => {
-        if (button && restoreToggleFocus.current) {
-          restoreToggleFocus.current = false
-          button.focus({ preventScroll: true })
-        }
-      }}
-      onClick={(event) => {
-        restoreToggleFocus.current =
-          event.currentTarget.matches(':focus-visible')
-        setDetails(!details)
-      }}
-      className='hidden rounded-md p-2 text-muted-foreground hover:bg-muted @min-[600px]/content:block'
-    >
-      <PanelRight size={18} />
-    </button>
-  )
-  const close = () => void navigate({ search: { account }, replace: true })
+  const close = () =>
+    void navigate({ search: { account, requests: true }, replace: true })
   return (
-    <div className='flex min-h-0 flex-1'>
-      <div className='flex min-w-0 flex-1 flex-col'>
-        <div
-          className={
-            phone
-              ? 'relative shrink-0'
-              : 'flex min-h-11 shrink-0 items-center justify-between gap-2 ps-4 pe-2'
-          }
-        >
-          <Header title='Support'>{newRequest}</Header>
-          {!phone && (
-            <h1
-              className={
-                subject
-                  ? 'truncate text-sm font-medium'
-                  : (heading ?? 'text-sm font-medium')
-              }
-            >
-              {subject || 'Support'}
-            </h1>
-          )}
-          <div className='ms-auto flex shrink-0 items-center gap-1'>
-            {!phone && <div ref={setActions} />}
-            {!phone && newRequest}
-            {!isMobile && selected && !details && toggle}
-          </div>
+    <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
+      <div
+        className={
+          phone
+            ? 'relative shrink-0'
+            : 'flex min-h-11 shrink-0 items-center justify-between gap-2 ps-4 pe-2'
+        }
+      >
+        <Header title={compose ? 'New request' : subject || 'Support'}>
+          {cancel}
+          {phone && menu}
+          {phone && detailProps && <DetailsToggle {...detailProps} />}
+        </Header>
+        {!phone && (
+          <h1
+            className={
+              subject
+                ? 'truncate text-sm font-medium'
+                : (heading ?? 'text-sm font-medium')
+            }
+          >
+            {compose ? 'New request' : subject || 'Support'}
+          </h1>
+        )}
+        {!phone && menu}
+        <div className='ms-auto flex shrink-0 items-center gap-1'>
+          {!phone && <div ref={setActions} />}
+          {!phone && cancel}
+          {!phone && detailProps && <DetailsToggle {...detailProps} />}
         </div>
-        <Main fixed fluid className='p-0 md:p-0'>
-          <div className='relative flex min-h-0 flex-1'>
-            {isMobile && selected && !ticket && (
-              <aside aria-label='Requests' className='w-full overflow-auto p-3'>
-                <Requests account={selected.id} />
-              </aside>
-            )}
-            <div
-              className={`min-w-0 flex-1 overflow-auto ${!ticket ? (isMobile ? 'hidden' : 'grid place-items-center') : ''}`}
-            >
-              {account && ticket ? (
-                <TicketBody
-                  key={account + '/' + ticket}
-                  ticket={{ account, id: ticket }}
-                  staff={false}
-                  actions={actions}
-                  onClose={close}
-                />
-              ) : (
-                <div className='flex flex-col items-center gap-3 p-6 text-center text-sm text-muted-foreground'>
-                  <MessagesSquare className='mx-auto size-8' />
-                  Select a request or choose New request.
-                </div>
-              )}
-            </div>
-          </div>
-        </Main>
       </div>
-      {!isMobile && details && selected && (
-        <Details
-          account={selected.id}
-          id={ticket}
-          thread={thread}
-          toggle={toggle}
-        />
-      )}
+      <Main fixed fluid className='p-0 md:p-0'>
+        <div className='@container/chat relative flex min-h-0 flex-1 overflow-hidden'>
+          {isMobile && selected && !ticket && !compose && (
+            <aside aria-label='Requests' className='w-full overflow-auto p-3'>
+              <Requests account={selected.id} />
+            </aside>
+          )}
+          <div
+            className={`min-w-0 flex-1 overflow-auto ${!ticket && !compose ? (isMobile ? 'hidden' : 'grid place-items-center') : ''}`}
+          >
+            {compose ? (
+              <RequestComposer
+                key={agent}
+                initialAgent={agent}
+                account={account ?? selected?.id}
+                done={(id, account) =>
+                  void navigate({
+                    search: { account, ticket: id },
+                    replace: true,
+                  })
+                }
+              />
+            ) : account && ticket ? (
+              <TicketBody
+                key={account + '/' + ticket}
+                ticket={{ account, id: ticket }}
+                staff={false}
+                actions={actions}
+                onClose={close}
+              />
+            ) : null}
+          </div>
+          {detailProps && (
+            <RequestDetails
+              {...detailProps}
+              busy={thread.isFetching}
+              refresh={() => void thread.refetch()}
+            />
+          )}
+        </div>
+      </Main>
     </div>
   )
 }
 
-function Details({
-  toggle,
-  account,
-  id,
-  thread,
-}: {
-  account: string
-  id?: string
-  toggle: React.ReactNode
-  thread: ReturnType<typeof useTicket>
-}) {
-  const ticket = thread.isError ? undefined : thread.data?.ticket
-  return (
-    <aside
-      aria-label='Request details'
-      className='section-surface hidden w-60 shrink-0 flex-col border-s border-border/50 text-sm @min-[600px]/content:flex'
-    >
-      <header className='flex h-11 shrink-0 items-center justify-between border-b border-border/50 ps-4 pe-2'>
-        <h2 className='font-medium'>Request details</h2>
-        {toggle}
-      </header>
-      <div className='min-h-0 overflow-auto px-4 pb-4'>
-        {ticket && ticket.account === account && ticket.id === id ? (
-          <dl className='mt-5 space-y-4 wrap-anywhere'>
-            {[
-              ['Status', <StateBadge key='status' state={ticket.state} />],
-              ['Opened by', ticket.openedName],
-              ['Channel', requestChannelLabel(ticket)],
-              ['Agent', ticket.box],
-              ['Created', since(ticket.created)],
-              ['Last update', since(ticket.updated)],
-            ].map(
-              ([label, value]) =>
-                value && (
-                  <div key={String(label)}>
-                    <dt className='mb-1 text-xs text-muted-foreground'>
-                      {label}
-                    </dt>
-                    <dd>{value}</dd>
-                  </div>
-                )
-            )}
-          </dl>
-        ) : (
-          <p className='mt-3 text-muted-foreground'>
-            {!id
-              ? 'Select a request to see its details.'
-              : thread.isPending
-                ? 'Loading details...'
-                : 'Details unavailable.'}
-          </p>
-        )}
-      </div>
-    </aside>
-  )
-}
 export function TicketTable({
   tickets,
   onOpen,

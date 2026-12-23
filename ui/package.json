@@ -17,7 +17,7 @@
     "test:browser:install": "playwright install chromium",
     "build:worker": "wrangler deploy --dry-run --outdir dist-worker",
     "dev:worker": "wrangler dev",
-    "test:worker": "vitest run --project worker --project worker-pg",
+    "test:worker": "tsc -p support-broker/tsconfig.json && node --test support-broker/test.mjs && vitest run --project worker --project worker-pg",
     "test:sign-in": "playwright test --config e2e/playwright.config.ts",
     "test:checkout:embedded": "playwright test --config e2e/embedded-checkout.config.ts"
   },
@@ -98,7 +98,8 @@
     "vite": "^8.0.8",
     "vitest": "^4.1.4",
     "vitest-browser-react": "^2.2.0",
-    "wrangler": "^4.40.0"
+    "wrangler": "^4.40.0",
+    "yaml": "2.9.1"
   },
   "license": "MIT",
   "description": "Arc Forge Platform console: claws, care plans, support, seats, usage and billing.",

@@ -6,6 +6,7 @@ import { createConsoleClient, runTicketAction, type TicketAccess, type TicketPar
 import { EVERY_MS, syncOnce, type Box } from "./service.js";
 import { readSessionRevision, registerSupportSession } from "./support-session.js";
 import type { BoxConfig } from "./sync.js";
+import { registerSupportDrafts } from "./support-drafts.js";
 
 const PLUGIN_ID = "arcforgelabs-connector";
 const secretRef = Type.Object({ source: Type.Union([Type.Literal("env"), Type.Literal("file"), Type.Literal("exec"), Type.Literal("store")]), provider: Type.String(), id: Type.String() }, { additionalProperties: false });
@@ -17,6 +18,11 @@ const configSchema = Type.Object(
     consoleUrl: Type.Optional(Type.String({ pattern: "^https://", description: "The Arc Forge console. Default https://platform.arcforge.au." })),
     accessClientId: Type.Optional(Type.String({ minLength: 1, description: "This box's connector Access service token client ID." })),
     accessClientSecret: Type.Optional(Type.Union([Type.String({ minLength: 1 }), secretRef], { description: "This box's connector Access service token secret. Store it as a SecretRef." })),
+    supportDrafts: Type.Optional(Type.Object({
+      enabled: Type.Boolean(),
+      agent: Type.String({ pattern: "^[bc][0-9a-hjkmnp-tv-z]{5}$" }),
+      agentId: Type.String({ pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" }),
+    }, { additionalProperties: false })),
     tickets: Type.Optional(
       Type.Object(
         {
@@ -160,6 +166,7 @@ const register = entry.register;
 entry.register = (api) => {
   register(api);
   registerSupportSession(api);
+  registerSupportDrafts(api, PLUGIN_ID);
   const a = api as unknown as Api;
   const box = boxOf(a);
   let timers: ReturnType<typeof setTimeout>[] = [];

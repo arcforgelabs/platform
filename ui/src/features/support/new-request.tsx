@@ -1,183 +1,217 @@
 import { useState } from 'react'
-import { SquarePen } from 'lucide-react'
-import { type Claw, useClaws } from '@/lib/api'
-import { useCreateTicket } from '@/lib/support-api'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { useNavigate } from '@tanstack/react-router'
 import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-  SheetTrigger,
-} from '@/components/ui/sheet'
+  ArrowUp,
+  Bot,
+  CircleHelp,
+  LoaderCircle,
+  SquarePen,
+  X,
+} from 'lucide-react'
+import { useClaws } from '@/lib/api'
+import { consolePreview } from '@/lib/console-preview'
+import { useCreateTicket, useTickets } from '@/lib/support-api'
+import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+} from '@/components/ui/tooltip'
+import { AgentAvatar } from '@/components/agent-avatar'
+import { localTitle } from '../../../worker/account/local-title'
 
-export function NewRequest({ account }: { account?: string }) {
-  const [open, setOpen] = useState(false)
+export function NewRequest({
+  account,
+  composing = false,
+  onSelect,
+}: {
+  account?: string
+  composing?: boolean
+  onSelect?: () => void
+}) {
+  const navigate = useNavigate()
+  const label = composing ? 'Cancel new request' : 'New request'
+  const Icon = composing ? X : SquarePen
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
+    <Tooltip>
+      <TooltipTrigger asChild>
         <Button
+          type='button'
+          onClick={() => {
+            onSelect?.()
+            void navigate({
+              to: '/support',
+              search: { account, compose: composing ? undefined : true },
+            })
+          }}
           variant='ghost'
-          size='sm'
-          className='text-muted-foreground hover:text-foreground'
+          size='icon'
+          aria-label={label}
+          className='size-8 rounded-full bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
         >
-          <SquarePen /> New request
+          <Icon aria-hidden className='size-[18px]' />
         </Button>
-      </SheetTrigger>
-      <RequestSheet open={open} account={account} done={() => setOpen(false)} />
-    </Sheet>
+      </TooltipTrigger>
+      <TooltipContent side='bottom'>{label}</TooltipContent>
+    </Tooltip>
   )
 }
 
-// Contact support, from an agent card's menu (Samuel, 25 Nov 2026): the same
-// form, about this one agent. The ticket stores the agent's box ID and the
-// account, so staff see which box needs help. Access for staff is not set
-// here.
-export function ContactSupport({
-  agent,
-  open,
-  onOpenChange,
-  onCloseAutoFocus,
-}: {
-  agent: Claw
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onCloseAutoFocus?: (e: Event) => void
-}) {
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <RequestSheet
-        open={open}
-        agent={agent}
-        done={() => onOpenChange(false)}
-        onCloseAutoFocus={onCloseAutoFocus}
-      />
-    </Sheet>
-  )
-}
-
-function RequestSheet({
-  open,
-  agent,
+export function RequestComposer({
   account,
-  done,
-  onCloseAutoFocus,
-}: {
-  open: boolean
-  agent?: Claw
-  account?: string
-  done: () => void
-  onCloseAutoFocus?: (e: Event) => void
-}) {
-  return (
-    <SheetContent
-      className='w-full overflow-y-auto sm:max-w-md'
-      onCloseAutoFocus={onCloseAutoFocus}
-    >
-      <SheetHeader>
-        <SheetTitle>
-          {agent ? 'Contact support' : 'New support request'}
-        </SheetTitle>
-        <SheetDescription>
-          Arc Forge support reads it and answers on the Support page. Do not
-          enter passwords or keys.
-        </SheetDescription>
-      </SheetHeader>
-      <div className='px-4 pb-4'>
-        {open && <RequestForm agent={agent} account={account} done={done} />}
-      </div>
-    </SheetContent>
-  )
-}
-
-function RequestForm({
-  agent,
-  account,
+  initialAgent,
   done,
 }: {
-  agent?: Claw
   account?: string
-  done: () => void
+  initialAgent?: string
+  done: (id: string, account: string) => void
 }) {
   const claws = useClaws()
+  const agents =
+    claws.data?.filter((c) => !c.account || c.account === account) ?? []
   const create = useCreateTicket()
+  const tickets = useTickets(account)
   const [body, setBody] = useState('')
-  const [box, setBox] = useState(agent?.name ?? '')
-  const ready = body.trim()
+  const [box, setBox] = useState(initialAgent ?? 'none')
+  const [topic, setTopic] = useState('General')
+  const ready =
+    body.trim() &&
+    !create.isPending &&
+    !tickets.isPending &&
+    (box === 'none' || agents.some((c) => c.name === box))
+  const trigger =
+    'h-8 min-w-0 max-w-full gap-1.5 rounded-full border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-foreground/5 hover:text-foreground dark:bg-transparent'
   return (
-    <form
-      className='space-y-5'
-      onSubmit={(e) => {
-        e.preventDefault()
-        // A box with an account goes to that account, with the box set. A
-        // legacy box has no account: the ticket names it in the text.
-        const legacy = agent && !agent.account
-        create.mutate(
-          {
-            body: legacy
-              ? `${body.trim()}\n\nAgent: ${agent.name} (${new URL(agent.url).host})`
-              : body.trim(),
-            box: legacy ? null : box || null,
-            account: agent?.account ?? account,
-          },
-          { onSuccess: done }
-        )
-      }}
-    >
-      <div className='space-y-2'>
-        <Label htmlFor='support-details'>What went wrong?</Label>
+    <section className='mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center px-4 pt-8 pb-[10vh] sm:px-6'>
+      <h2 className='mb-6 text-center text-2xl font-semibold tracking-tight'>
+        How can we help?
+      </h2>
+      <form
+        className='rounded-3xl border border-foreground/10 bg-card p-3 shadow-sm transition-colors focus-within:border-foreground/20'
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!ready) return
+          const target = agents?.find((c) => c.name === box)
+          const message =
+            target && !target.account
+              ? body.trim() +
+                '\n\nAgent: ' +
+                target.name +
+                ' (' +
+                new URL(target.url).host +
+                ')'
+              : body.trim()
+          create.mutate(
+            {
+              body: message,
+              account,
+              box: target?.account ? box : null,
+              ...(topic === 'General'
+                ? consolePreview
+                  ? { title: localTitle(body.trim()) }
+                  : {}
+                : { title: topic + ' \u00b7 ' + localTitle(body.trim()) }),
+            },
+            { onSuccess: ({ ticket }) => done(ticket.id, ticket.account) }
+          )
+        }}
+      >
         <Textarea
-          id='support-details'
+          autoFocus
+          aria-label='What went wrong?'
+          placeholder='Message Arc Forge support...'
           maxLength={4000}
-          rows={6}
+          rows={2}
+          className='max-h-[35vh] min-h-16 resize-none border-0 bg-transparent px-2 py-1 shadow-none focus-visible:ring-0 dark:bg-transparent'
+          disabled={create.isPending}
           value={body}
           onChange={(e) => setBody(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
+            }
+          }}
         />
-      </div>
-      {agent ? (
-        <div className='space-y-1 rounded-md border bg-muted/40 p-3'>
-          <p className='text-xs text-muted-foreground'>About this agent</p>
-          <p className='font-medium text-strong'>{agent.label}</p>
-          <p className='font-mono text-xs text-muted-foreground'>
-            {new URL(agent.url).host}
-          </p>
-        </div>
-      ) : (
-        <div className='space-y-2'>
-          <Label htmlFor='support-claw'>Agent</Label>
-          <select
-            id='support-claw'
-            className='block w-full rounded-md border bg-background p-2'
-            value={box}
-            onChange={(e) => setBox(e.target.value)}
+        <div className='mt-2 flex items-end gap-2'>
+          <div className='flex min-w-0 flex-1 flex-wrap items-center gap-1'>
+            <Select
+              value={topic}
+              onValueChange={setTopic}
+              disabled={create.isPending}
+            >
+              <SelectTrigger aria-label='Topic' className={trigger}>
+                <CircleHelp />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {['General', 'Technical', 'Billing', 'Account access'].map(
+                  (t) => (
+                    <SelectItem key={t} value={t}>
+                      {t}
+                    </SelectItem>
+                  )
+                )}
+              </SelectContent>
+            </Select>
+            <Select
+              value={box}
+              onValueChange={setBox}
+              disabled={create.isPending}
+            >
+              <SelectTrigger aria-label='Agent' className={trigger}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='none'>
+                  <Bot />
+                  No agent
+                </SelectItem>
+                {agents.map((c) => (
+                  <SelectItem key={c.name} value={c.name}>
+                    <AgentAvatar claw={c} className='size-5' />
+                    <span className='truncate'>{c.label}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <Button
+            type='submit'
+            size='icon'
+            className='size-9 shrink-0 rounded-full'
+            aria-label='Send request'
+            title='Send request'
+            disabled={!ready}
           >
-            <option value=''>Not about one agent</option>
-            {(claws.data ?? [])
-              .filter((c) => !account || c.account === account)
-              .map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.label}
-                </option>
-              ))}
-          </select>
+            {create.isPending ? (
+              <LoaderCircle className='animate-spin' />
+            ) : (
+              <ArrowUp className='size-5' />
+            )}
+          </Button>
         </div>
-      )}
-
+      </form>
       {create.error && (
-        <p role='alert' className='text-sm text-destructive'>
+        <p role='alert' className='mt-2 text-center text-sm text-destructive'>
           {create.error.message}
         </p>
       )}
-      <Button
-        type='submit'
-        className='w-full'
-        disabled={!ready || create.isPending}
-      >
-        {create.isPending ? 'Please wait' : 'Send request'}
-      </Button>
-    </form>
+      <p className='mt-3 text-center text-xs text-muted-foreground'>
+        Keep passwords and API keys out of your message.
+      </p>
+    </section>
   )
 }

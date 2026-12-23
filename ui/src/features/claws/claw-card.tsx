@@ -1,4 +1,5 @@
 import { type RefObject, useRef, useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import {
   Archive,
   ArchiveRestore,
@@ -11,10 +12,12 @@ import {
   Maximize2,
   Pencil,
   Smile,
+  Star,
   Trash2,
   Undo2,
 } from 'lucide-react'
-import { useIllustration, rememberAgent } from '@/lib/agent-palette'
+import { toast } from 'sonner'
+import { useIllustration, useHomeAgent } from '@/lib/agent-palette'
 import { type AgentPicture, useBlobMotion } from '@/lib/agent-picture'
 import { agentNotice, lastState } from '@/lib/agent-status'
 import { type Claw, demo, useMe } from '@/lib/api'
@@ -41,13 +44,13 @@ import { AsciiArt } from '@/components/ascii-art'
 import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
-import { ContactSupport } from '@/features/support/new-request'
 import {
   AgentKind,
   AgentStatus,
   CopyAgentUrl,
   MetadataIcon,
 } from './agent-card-metadata'
+import { archiveLabel } from './agent-labels'
 import { AgentNameInput } from './agent-name'
 import { ArchiveBox } from './archive-box'
 import { DeleteBox } from './delete-box'
@@ -56,7 +59,7 @@ import { MascotPicker } from './mascot-picker'
 import { ResizeBox } from './resize-box'
 import { useRename } from './use-agent-rename'
 
-function BackupStatus({
+export function BackupStatus({
   backup,
   pending,
 }: {
@@ -124,7 +127,16 @@ function CardPicture({
             : 'h-36'
       )}
     >
-      {lobster ? (
+      {lobster && claw.appearance?.avatar && !illustration.saved ? (
+        <img
+          alt=''
+          className={cn(
+            'object-contain transition-transform motion-safe:group-hover/card:scale-110',
+            row ? 'size-12' : 'size-24'
+          )}
+          src={claw.appearance.avatar}
+        />
+      ) : lobster ? (
         <LobsterPortrait palette={illustration.id} small={row} />
       ) : picture === 'pixel' ? (
         <PixelRain
@@ -157,14 +169,17 @@ const revealOnCard =
 export function ClawCard({
   claw,
   layout = 'poster',
+  details = false,
 }: {
   claw: Claw
+  details?: boolean
   // feature: the poster with a taller picture, for the main agent on Home.
   layout?: 'poster' | 'row' | 'feature'
 }) {
   const row = layout === 'row'
   const { data: me } = useMe()
   const readOnly = claw.connection && claw.connection !== 'connected'
+  const { remember } = useHomeAgent(me?.uid, claw.account)
   const canRename =
     demo ||
     me?.accounts?.some(
@@ -195,13 +210,13 @@ export function ClawCard({
       onRename={canRename ? () => setEditingName(true) : undefined}
     />
   )
-  const nameSize = row ? 'text-lg' : 'text-xl'
+  const nameSize = row ? 'text-base font-medium' : 'text-xl'
   const openButton = (!claw.archive || claw.archive === 'available') && (
     <a
       ref={openLink}
       data-near={nearOpen}
       href={claw.url}
-      onClick={() => rememberAgent(claw)}
+      onClick={() => remember(claw.name)}
       target='_blank'
       rel='noopener noreferrer'
       aria-label={`Open ${claw.label}`}
@@ -209,7 +224,9 @@ export function ClawCard({
         buttonVariants({ variant: 'outline', size: 'icon' }),
         artworkControl,
         'group/open w-auto gap-0 px-[9px] duration-200',
-        row ? 'row-open' : [revealOnCard, 'absolute start-4 bottom-4 z-[2]']
+        row || details
+          ? 'row-open'
+          : [revealOnCard, 'absolute start-4 bottom-4 z-[2]']
       )}
     >
       <OpenClawMark outline className='size-4 shrink-0' />
@@ -255,7 +272,7 @@ export function ClawCard({
             setNearOpen(
               e.currentTarget.contains(e.target as Node) &&
                 (link.contains(e.target as Node) ||
-                  dx * dx + dy * dy <= 64 * 64)
+                  dx * dx + dy * dy <= 136 * 136)
             )
           }
         }
@@ -270,7 +287,9 @@ export function ClawCard({
       onBlur={() => setHover(false)}
       className={cn(
         'group/card relative gap-0 overflow-hidden py-0 transition-colors hover:border-foreground/20',
-        row && 'flex-row'
+        row && 'flex-row',
+        row &&
+          'items-center gap-3 p-3 [&_.agent-artwork]:size-16 [&_.agent-artwork]:min-h-0 [&_.agent-artwork]:self-center [&_.agent-artwork]:rounded-xl'
       )}
     >
       <CardPicture
@@ -282,7 +301,7 @@ export function ClawCard({
         hover={hover}
         pointer={pointer}
       >
-        {!row && openButton}
+        {!row && !details && openButton}
         {/* The more menu at the top right. */}
         {!row && (
           <div className='pointer-events-none absolute inset-0 [&>span]:pointer-events-auto'>
@@ -293,16 +312,11 @@ export function ClawCard({
       <div
         className={
           row
-            ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 p-3 sm:gap-x-6 sm:p-4'
+            ? 'flex min-w-0 flex-1 flex-wrap items-center justify-between gap-1'
             : 'flex flex-1 flex-col p-5'
         }
       >
-        <div
-          className={cn(
-            'min-w-0',
-            row ? 'flex flex-[1_1_7rem] flex-col items-start gap-2' : 'flex-1'
-          )}
-        >
+        <div className={cn('min-w-0', row ? 'flex-1 basis-20' : 'flex-1')}>
           <div className='flex w-full min-w-0 items-center gap-3'>
             {editingName && !readOnly ? (
               <AgentNameInput
@@ -329,7 +343,6 @@ export function ClawCard({
               </h3>
             )}
           </div>
-          {row && openButton}
           {claw.nameUpdate?.state === 'pending' && (
             <p
               className='mt-1 flex items-center gap-1.5 text-xs text-muted-foreground'
@@ -351,26 +364,24 @@ export function ClawCard({
             row ? 'gap-0 sm:gap-1' : 'mt-3'
           )}
         >
-          <StatusIcon claw={claw} />
-          <AgentKind />
-          <CopyAgentUrl key={claw.url} url={claw.url} label={claw.label} />
-          <BackupStatus backup={backup} pending={backupsPending} />
+          {details && claw.archive && claw.archive !== 'available' && (
+            <StatusIcon claw={claw} />
+          )}
+          {!details && (
+            <>
+              <StatusIcon claw={claw} />
+              <AgentKind />
+              <CopyAgentUrl key={claw.url} url={claw.url} label={claw.label} />
+              <BackupStatus backup={backup} pending={backupsPending} />
+            </>
+          )}
+          {(row || details) && openButton}
           {row && actions}
         </div>
       </div>
     </Card>
   )
 }
-
-const archiveLabel = {
-  archiving: 'Archiving',
-  archived: 'Archived',
-  unarchiving: 'Unarchiving',
-  'archive-blocked': 'Archive interrupted',
-  'archive-cancelling': 'Cancelling archive',
-  'archive-cancel-blocked': 'Archive cancellation interrupted',
-  'restore-blocked': 'Unarchive interrupted',
-} as const
 
 const healthLabel = {
   ok: 'Online',
@@ -379,7 +390,7 @@ const healthLabel = {
   off: 'Off',
 } as const
 
-function StatusIcon({ claw }: { claw: Claw }) {
+export function StatusIcon({ claw }: { claw: Claw }) {
   const detail = claw.version ? `Version ${claw.version}` : undefined
   const archive = claw.archive
   if (archive && archive !== 'available') {
@@ -504,6 +515,8 @@ function ClawActions({
   onRename?: () => void
 }) {
   const { data: me } = useMe()
+  const { primary, setPrimary } = useHomeAgent(me?.uid, claw.account)
+  const pinned = primary === claw.name
   const owner =
     Boolean(claw.account) &&
     me?.accounts?.some((a) => a.id === claw.account && a.role === 'owner')
@@ -519,7 +532,7 @@ function ClawActions({
   const openResize =
     resizes.data?.resize && resizes.data.resize.state !== 'resized'
   const canResize = canDelete && sizes.length > 0 && !openResize
-  const [supportOpen, setSupportOpen] = useState(false)
+  const navigate = useNavigate()
   const [avatarOpen, setAvatarOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [resizeOpen, setResizeOpen] = useState(false)
@@ -557,6 +570,9 @@ function ClawActions({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
+            className='w-56 max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5 shadow-xl [&_[role=menuitem]]:min-h-10 [&_[role=menuitem]]:gap-3 [&_[role=menuitem]]:rounded-lg [&_[role=menuitem]]:px-3 [&_[role=menuitem]]:text-sm'
+            sideOffset={6}
+            collisionPadding={12}
             align='end'
             onCloseAutoFocus={(e) => {
               if (renameSelected.current) {
@@ -574,7 +590,6 @@ function ClawActions({
                 return
               }
               if (
-                supportOpen ||
                 avatarOpen ||
                 deleteOpen ||
                 resizeOpen ||
@@ -586,6 +601,26 @@ function ClawActions({
           >
             {/* View backups and Update OpenClaw are off the menu for now
                 (Samuel, 24 Nov 2026); their routes stay. */}
+            {me?.uid && active && (
+              <>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    if (!setPrimary(pinned ? null : claw.name))
+                      toast.error('Could not save your Home preference.')
+                    else
+                      toast.success(
+                        pinned
+                          ? 'Home will choose an agent automatically.'
+                          : claw.label + ' is now your primary agent.'
+                      )
+                  }}
+                >
+                  <Star className={cn(pinned && 'fill-primary text-primary')} />
+                  {pinned ? 'Remove primary' : 'Set as primary'}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className='mx-2 my-1' />
+              </>
+            )}
             {onRename && (
               <DropdownMenuItem
                 disabled={renamePending}
@@ -601,7 +636,18 @@ function ClawActions({
                 <Smile /> Avatar
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
+            <DropdownMenuItem
+              onSelect={() =>
+                void navigate({
+                  to: '/support',
+                  search: {
+                    account: claw.account ?? undefined,
+                    compose: true,
+                    agent: claw.name,
+                  },
+                })
+              }
+            >
               <LifeBuoy /> Support
             </DropdownMenuItem>
             {canResize && (
@@ -648,12 +694,6 @@ function ClawActions({
           onCloseAutoFocus={backToMenu}
         />
       )}
-      <ContactSupport
-        agent={claw}
-        open={supportOpen}
-        onOpenChange={setSupportOpen}
-        onCloseAutoFocus={backToMenu}
-      />
       {canResize && (
         <ResizeBox
           claw={claw}

@@ -114,6 +114,7 @@ beforeAll(async () => {
     '0021_ticket_agent_access.sql',
     '0029_support_message_sessions.sql',
     '0033_chatwoot_provision.sql',
+    '0052_support_image.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /--.*$/gm,

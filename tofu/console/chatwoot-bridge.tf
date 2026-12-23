@@ -6,6 +6,8 @@ variable "chatwoot_bridge" {
     account_id        = number
     inbox_ids         = list(number)
     platform_inbox_id = optional(number)
+    # Enable only after confirming POST custom_attributes supports merge on this desk.
+    title_merge = optional(bool, false)
   })
   default = null
 
@@ -51,6 +53,7 @@ resource "random_password" "chatwoot_bridge_destination" {
 locals {
   chatwoot_bridge_on = var.chatwoot_bridge != null
   chatwoot_bridge_bindings = [for binding in [
+    { type = "plain_text", name = "CHATWOOT_BRIDGE_TITLE_MERGE", text = "true", set = try(var.chatwoot_bridge.title_merge, false) },
     { type = "plain_text", name = "CHATWOOT_BRIDGE_URL", text = try(var.chatwoot_bridge.origin, "") },
     { type = "plain_text", name = "CHATWOOT_BRIDGE_ACCOUNT_ID", text = tostring(try(var.chatwoot_bridge.account_id, "")) },
     { type = "plain_text", name = "CHATWOOT_BRIDGE_INBOX_IDS", text = join(",", try(var.chatwoot_bridge.inbox_ids, [])) },

@@ -1,4 +1,5 @@
 import { authorize, HttpError } from '../authz'
+import { contractUsage } from '../billing/contract-usage'
 import { pilotFor } from '../billing/reconcile'
 import { usagePage } from '../billing/usage'
 import type { ConsoleDb } from '../db'
@@ -86,6 +87,15 @@ export const handleSpend: Route = async (request, ctx) => {
     now = cursor - 1
   }
   const account = await ctx.data.forAccount(m[1])
+  if (usage && ctx.sharedUsage) {
+    try {
+      return json(
+        await contractUsage(account, m[1], now, range, ctx.sharedUsage)
+      )
+    } catch {
+      return json({ error: 'Usage unavailable' }, 503)
+    }
+  }
   const page = await computerDays(account, m[1], range, now)
   if (!usage) return json(page)
   const rated =

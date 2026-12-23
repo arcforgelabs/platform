@@ -72,6 +72,8 @@ Only usage aggregation columns have account-scoped read privileges. Event keys a
 | 0049 | 25       | Account #2396   | Recipient preferences and delivery receipts    |
 | 0050 | 26       | Access #2391    | Member activity index and scoped reads         |
 | 0051 | 27       | Support         | Customer conversation read positions           |
+| 0052 | 28       | Support         | Message images                                 |
+| 0053 | 29       | Support         | Private draft attempts and note receipts       |
 
 Supply table definitions and denial cases to Access before integration.
 Access reconciles new main migrations and changes this list if order changes.

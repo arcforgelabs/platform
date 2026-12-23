@@ -74,6 +74,42 @@ it('retains the selected organisation between People pages and resets audit sear
   expect(paths.some((path) => path.includes('session-activity'))).toBe(false)
 })
 
+it.each([
+  ['team', 503],
+  ['session-activity', 403],
+  ['session-activity', 503],
+] as const)(
+  'keeps the organisation audit available when %s returns %i',
+  async (route, status) => {
+    const viewer = {
+      ...me,
+      uid: 'owner',
+      accountFeatures: { c7k2mq: { activity: { agents: [] } } },
+    }
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/api/me') return Response.json(viewer)
+      if (path.split('?')[0].endsWith('/' + route))
+        return Response.json({ error: 'unavailable' }, { status })
+      if (path.endsWith('/team'))
+        return Response.json({ role: 'owner', members: [], boxes: [] })
+      if (path === '/api/accounts/c7k2mq/activity')
+        return Response.json({ activity: [] })
+      throw Error('Unexpected request')
+    })
+    const s = await renderRoute('/activity', { me: viewer, claws: [] })
+    await expect.element(s.getByText('No changes recorded.')).toBeVisible()
+    await expect
+      .element(
+        s.getByText(
+          route === 'session-activity' && status === 503
+            ? 'Reload activity'
+            : 'Session history unavailable.'
+        )
+      )
+      .toBeVisible()
+  }
+)
+
 it('removes session rows when switching from sessions and audit to audit only', async () => {
   const viewer = {
     ...me,
@@ -86,7 +122,13 @@ it('removes session rows when switching from sessions and audit to audit only', 
   vi.stubGlobal('fetch', async (path: string) => {
     if (path === '/api/me') return Response.json(viewer)
     if (path.endsWith('/team'))
-      return Response.json({ role: 'owner', boxes: [], members: [] })
+      return Response.json({
+        account: viewer.accounts[0],
+        me: viewer.uid,
+        role: 'owner',
+        boxes: [],
+        members: [],
+      })
     if (path.includes('session-activity'))
       return Response.json({
         sessions: [
@@ -109,8 +151,9 @@ it('removes session rows when switching from sessions and audit to audit only', 
   })
   const screen = await renderRoute('/activity', { me: viewer, claws: [] })
 
-  const agent = screen.getByRole('combobox', { name: 'Agent' })
-  await agent.selectOptions('a1')
+  const agent = screen.getByRole('combobox', { name: 'Sessions' })
+  await agent.click()
+  await screen.getByRole('option', { name: 'Scout' }).click()
   await expect
     .element(screen.getByText('completed', { exact: true }))
     .toBeVisible()
@@ -120,5 +163,5 @@ it('removes session rows when switching from sessions and audit to audit only', 
     .element(screen.getByText('completed', { exact: true }))
     .not.toBeInTheDocument()
   await switchOrganisation(screen, 'West', 'Acme')
-  await expect.element(agent).toHaveValue('')
+  await expect.element(agent).toHaveTextContent('All sessions')
 })

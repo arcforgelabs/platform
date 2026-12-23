@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
+  ArrowDown,
   Bot,
+  Paperclip,
+  X,
   Mail,
   MessageSquare,
   MailOpen,
@@ -11,6 +14,7 @@ import { createPortal } from 'react-dom'
 import { ApiError } from '@/lib/api'
 import { since } from '@/lib/format'
 import {
+  threadPath,
   requestChannelLabel,
   type Ticket,
   type TicketState,
@@ -127,15 +131,52 @@ export function TicketBody({
   onClose?: () => void
 }) {
   const thread = useTicket(ref, staff)
-  const log = useRef<HTMLOListElement>(null)
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
+  const following = useRef(true)
+  const [showLatest, setShowLatest] = useState(false)
+  function jumpToLatest() {
+    following.current = true
+    setShowLatest(false)
+    if (viewport) viewport.scrollTo(0, viewport.scrollHeight)
+  }
   const messages = thread.data?.messages
-  const latest = messages?.[messages.length - 1]?.id
   const inline = !!onClose
   const drawer = useDrawerLayout()
   const phone = usePhoneHeader()
   useLayoutEffect(() => {
-    if (inline && log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [latest, inline])
+    if (!viewport || !inline) return
+    following.current = true
+    let previousTop = viewport.scrollTop
+    const sync = () => {
+      if (following.current) viewport.scrollTo(0, viewport.scrollHeight)
+      previousTop = viewport.scrollTop
+      if (viewport.scrollHeight <= viewport.clientHeight) {
+        following.current = true
+        setShowLatest(false)
+      }
+    }
+    const scroll = () => {
+      // A scroll event from the last automatic jump can arrive after another
+      // image expands. Only moving up should detach a reader from the end.
+      const top = viewport.scrollTop
+      if (viewport.scrollHeight - viewport.clientHeight - top <= 24)
+        following.current = true
+      else if (top < previousTop) following.current = false
+      previousTop = top
+      setShowLatest(!following.current)
+    }
+    sync()
+    // Images may decode after the message arrives. The composer also resizes
+    // the viewport when a preview is added or removed.
+    const observer = new ResizeObserver(sync)
+    observer.observe(viewport)
+    observer.observe(viewport.firstElementChild!)
+    viewport.addEventListener('scroll', scroll)
+    return () => {
+      observer.disconnect()
+      viewport.removeEventListener('scroll', scroll)
+    }
+  }, [viewport, inline])
   const decision = useTicketAction(
     thread.data?.ticket ?? ref,
     staff,
@@ -195,16 +236,14 @@ export function TicketBody({
       role={onClose ? 'dialog' : undefined}
       aria-label={onClose ? (ticket?.title ?? 'Support request') : undefined}
       className={
-        onClose
-          ? 'mx-auto flex h-full max-w-3xl min-w-0 flex-col px-4 pb-5 md:px-6'
-          : 'min-w-0 overflow-auto'
+        onClose ? 'flex h-full min-w-0 flex-col pb-5' : 'min-w-0 overflow-auto'
       }
     >
       <Header
         className={
           onClose
             ? cn(
-                'relative flex flex-wrap items-center gap-1',
+                'relative mx-auto flex w-full max-w-3xl flex-wrap items-center gap-1 px-4 md:px-6',
                 drawer && 'pt-12'
               )
             : 'space-y-2 p-4'
@@ -244,7 +283,7 @@ export function TicketBody({
       <div
         className={
           onClose
-            ? 'flex min-h-0 flex-1 flex-col gap-3 overflow-auto pt-3 [&>[data-slot=badge]]:self-start'
+            ? 'flex min-h-0 flex-1 flex-col gap-3 overflow-auto pt-3 [&>[data-slot=badge]]:self-start [&>form]:mx-auto [&>form]:w-[calc(100%-2rem)] [&>form]:max-w-[45rem] md:[&>form]:w-[calc(100%-3rem)]'
             : 'space-y-4 px-4 pb-4'
         }
       >
@@ -298,60 +337,112 @@ export function TicketBody({
                       )}
                     </div>
                   )}
-                  <ol
-                    ref={log}
-                    aria-label='Conversation'
-                    className={
-                      onClose
-                        ? 'min-h-28 flex-1 space-y-6 overflow-y-auto px-1 py-3'
-                        : 'space-y-3'
-                    }
+                  <div
+                    className={inline ? 'relative min-h-28 flex-1' : 'contents'}
                   >
-                    {messages.map((m) => (
-                      <li
-                        key={m.id}
-                        className={cn(
+                    <div
+                      ref={setViewport}
+                      className={
+                        inline
+                          ? 'absolute inset-0 overflow-y-auto overscroll-contain'
+                          : 'contents'
+                      }
+                    >
+                      <ol
+                        aria-label='Conversation'
+                        className={
                           onClose
-                            ? 'max-w-[82%] text-sm leading-relaxed wrap-anywhere'
-                            : 'rounded-lg border p-3 text-sm',
-                          onClose &&
-                            m.kind === 'customer' &&
-                            'ms-auto [&>div]:justify-end [&>p]:rounded-2xl [&>p]:rounded-ee-md [&>p]:bg-card [&>p]:px-4 [&>p]:py-3',
-                          !onClose && m.kind === 'staff' && 'bg-muted'
-                        )}
+                            ? 'mx-auto w-full max-w-3xl space-y-6 px-4 py-3 md:px-6'
+                            : 'space-y-3'
+                        }
                       >
-                        <div className='mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground'>
-                          {m.kind === 'agent' &&
-                            (m.sessionLink ? (
-                              <Badge asChild variant='outline'>
-                                <a
-                                  href={m.sessionLink}
-                                  target='_blank'
-                                  rel='noreferrer'
-                                  aria-label='Open the original OpenClaw session in a new tab'
-                                >
-                                  <Bot aria-hidden='true' />
-                                  Sent by OpenClaw
-                                </a>
-                              </Badge>
-                            ) : (
-                              <Badge variant='outline'>
-                                <Bot aria-hidden='true' />
-                                Sent by OpenClaw
-                              </Badge>
-                            ))}
-                          <span>
-                            {m.kind === 'staff'
-                              ? `Arc Forge support · ${m.author}`
-                              : m.author}
-                            {m.originBox && ` · Box ${m.originBox}`} ·{' '}
-                            {since(m.at)}
-                          </span>
-                        </div>
-                        <p className='whitespace-pre-wrap'>{m.body}</p>
-                      </li>
-                    ))}
-                  </ol>
+                        {messages.map((m) => (
+                          <li
+                            key={m.id}
+                            className={cn(
+                              onClose
+                                ? 'max-w-[82%] text-sm leading-relaxed wrap-anywhere'
+                                : 'rounded-lg border p-3 text-sm',
+                              onClose &&
+                                m.kind === 'customer' &&
+                                'ms-auto [&>a]:ms-auto [&>div]:justify-end [&>p]:rounded-2xl [&>p]:rounded-ee-md [&>p]:bg-card [&>p]:px-4 [&>p]:py-3',
+                              !onClose && m.kind === 'staff' && 'bg-muted'
+                            )}
+                          >
+                            <div className='mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground'>
+                              {m.kind === 'agent' &&
+                                (m.sessionLink ? (
+                                  <Badge asChild variant='outline'>
+                                    <a
+                                      href={m.sessionLink}
+                                      target='_blank'
+                                      rel='noreferrer'
+                                      aria-label='Open the original OpenClaw session in a new tab'
+                                    >
+                                      <Bot aria-hidden='true' />
+                                      Sent by OpenClaw
+                                    </a>
+                                  </Badge>
+                                ) : (
+                                  <Badge variant='outline'>
+                                    <Bot aria-hidden='true' />
+                                    Sent by OpenClaw
+                                  </Badge>
+                                ))}
+                              <span>
+                                {m.kind === 'staff'
+                                  ? `Arc Forge support · ${m.author}`
+                                  : m.author}
+                                {m.originBox && ` · Box ${m.originBox}`} ·{' '}
+                                {since(m.at)}
+                              </span>
+                            </div>
+                            {m.hasImage && (
+                              <a
+                                href={
+                                  threadPath(live, staff) +
+                                  '/messages/' +
+                                  m.id +
+                                  '/image'
+                                }
+                                target='_blank'
+                                rel='noopener noreferrer'
+                                className='block w-fit max-w-full overflow-hidden rounded-xl [&+p]:mt-2'
+                              >
+                                <img
+                                  loading='lazy'
+                                  alt='Attached image'
+                                  className='block h-auto max-h-64 w-auto max-w-full object-contain'
+                                  src={
+                                    threadPath(live, staff) +
+                                    '/messages/' +
+                                    m.id +
+                                    '/image'
+                                  }
+                                />
+                              </a>
+                            )}
+                            {(!m.hasImage || m.body !== '[Image]') && (
+                              <p className='whitespace-pre-wrap'>{m.body}</p>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                    {inline && showLatest && (
+                      <Button
+                        type='button'
+                        size='icon'
+                        variant='outline'
+                        className='absolute bottom-1 left-1/2 size-9 -translate-x-1/2 rounded-full bg-background text-muted-foreground shadow-md hover:text-foreground dark:bg-background'
+                        aria-label='Jump to latest'
+                        title='Jump to latest'
+                        onClick={jumpToLatest}
+                      >
+                        <ArrowDown className='size-4' />
+                      </Button>
+                    )}
+                  </div>
                   {!staff &&
                     live.account === 'cw42km' &&
                     live.box === 'cw42km' &&
@@ -380,7 +471,14 @@ export function TicketBody({
                         />
                       </>
                     )}
-                  <ReplyForm ticket={live} staff={staff} act={decision} />
+                  <ReplyForm
+                    onSent={jumpToLatest}
+                    key={live.id}
+                    allowImage={!staff && !!thread.data?.replyKeys}
+                    ticket={live}
+                    staff={staff}
+                    act={decision}
+                  />
                 </>
               )
             }}
@@ -392,19 +490,48 @@ export function TicketBody({
 }
 
 function ReplyForm({
+  onSent,
+  allowImage,
   ticket,
   staff,
   act,
 }: {
   ticket: Ticket
   staff: boolean
+  onSent: () => void
+  allowImage: boolean
   act: ReturnType<typeof useTicketAction>
 }) {
   const [body, setBody] = useState('')
+  const picker = useRef<HTMLInputElement>(null)
+  const [image, setImage] = useState<string>()
+  const [reading, setReading] = useState(false)
+  const [error, setError] = useState('')
+  function attach(file: File) {
+    if (reading || act.isPending) return
+    setError('')
+    if (
+      !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
+      file.size > 1_400_000
+    ) {
+      setError('Choose a PNG, JPEG or WebP image up to 1.4 MB.')
+      return
+    }
+    setReading(true)
+    const reader = new FileReader()
+    reader.onloadend = () => {
+      setReading(false)
+      if (typeof reader.result === 'string') setImage(reader.result)
+      else setError('Could not read this image.')
+    }
+    reader.readAsDataURL(file)
+  }
 
   const run = (input: Parameters<typeof act.mutate>[0], clear = false) => {
     act.mutate(input, {
       onSuccess: () => {
+        if (clear) onSent()
+        if (clear) setImage(undefined)
         if (clear) setBody((current) => (current === body ? '' : current))
       },
     })
@@ -419,9 +546,38 @@ function ReplyForm({
       }
       onSubmit={(e) => {
         e.preventDefault()
-        if (body.trim()) run({ body: body.trim() }, true)
+        if (!reading && !act.isPending && (body.trim() || image))
+          run({ body: body.trim() || '[Image]', image }, true)
       }}
     >
+      {image && (
+        <div className='relative w-fit'>
+          <img
+            className='size-20 rounded-xl object-cover'
+            alt='Image preview'
+            src={image}
+          />
+          <Button
+            type='button'
+            aria-label='Remove image'
+            variant='secondary'
+            size='icon'
+            className='absolute -end-1 -top-1 size-6 rounded-full'
+            disabled={act.isPending || reading}
+            onClick={() => {
+              setImage(undefined)
+              setError('')
+            }}
+          >
+            <X />
+          </Button>
+        </div>
+      )}
+      {error && (
+        <p role='alert' className='text-sm text-destructive'>
+          {error}
+        </p>
+      )}
       <Label className={staff ? '' : 'sr-only'} htmlFor='ticket-reply'>
         Reply
       </Label>
@@ -434,6 +590,13 @@ function ReplyForm({
             ? undefined
             : 'min-h-14 resize-none border-none bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent'
         }
+        onPaste={(e) => {
+          const file = e.clipboardData.files[0]
+          if (allowImage && file) {
+            e.preventDefault()
+            attach(file)
+          }
+        }}
         maxLength={4000}
         value={body}
         onChange={(e) => setBody(e.target.value)}
@@ -445,10 +608,37 @@ function ReplyForm({
         </p>
       )}
       <div className='flex flex-wrap items-center gap-2'>
+        {allowImage && (
+          <>
+            <input
+              hidden
+              ref={picker}
+              type='file'
+              accept='image/png,image/jpeg,image/webp'
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (file) attach(file)
+              }}
+            />
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              aria-label='Attach image'
+              title='Attach image'
+              className='size-9 rounded-full text-muted-foreground'
+              disabled={act.isPending || reading}
+              onClick={() => picker.current?.click()}
+            >
+              <Paperclip />
+            </Button>
+          </>
+        )}
         <Button
           className={staff ? undefined : 'order-last ms-auto rounded-full'}
           type='submit'
-          disabled={!body.trim() || act.isPending}
+          disabled={(!body.trim() && !image) || reading || act.isPending}
         >
           {staff ? 'Send to customer' : closed ? 'Send and reopen' : 'Send'}
         </Button>

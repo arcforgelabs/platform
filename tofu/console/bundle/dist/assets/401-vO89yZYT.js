@@ -1,0 +1,1 @@
+import{t as e}from"./unauthorized-error-BL5EE6pJ.js";var t=e;export{t as component};

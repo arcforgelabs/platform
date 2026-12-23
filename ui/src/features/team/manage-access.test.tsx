@@ -10,7 +10,8 @@ function directory(
   status = 200,
   blocked = false,
   staffRoster = false,
-  versionedGrants = false
+  versionedGrants = false,
+  assigned = false
 ) {
   const seen: string[] = []
   const account = { id: 'c7k2mq', name: 'Acme', role }
@@ -30,11 +31,16 @@ function directory(
     {
       id: 'b7k2mq',
       label: 'Sales',
-      users: staffRoster ? [{ uid: 'admin', level: 'operate' }] : [],
+      users: staffRoster
+        ? [{ uid: 'admin', level: 'operate' }]
+        : assigned
+          ? [{ uid: target, level: 'operate' }]
+          : [],
       blocked: blocked ? [target] : [],
     },
   ]
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (path === '/api/me/claws') return Response.json({ claws: [] })
     if (init?.method) {
       seen.push([init.method, path, init.body].join(' '))
       if (versionedGrants)
@@ -70,6 +76,34 @@ function directory(
   return seen
 }
 describe('Computer access', () => {
+  it('opens the permissions card and removes inherited access with None', async () => {
+    const seen = directory('owner', 200, false, false, false, true)
+    const s = await renderRoute('/team', {})
+    await s.getByRole('button', { name: /Agent permissions for Lee/ }).click()
+    const panel = s.getByRole('complementary', { name: 'Manage permissions' })
+    await expect.element(s.getByRole('dialog')).not.toBeInTheDocument()
+    await expect
+      .element(panel.getByRole('button', { name: 'Member', exact: true }))
+      .toHaveAttribute('aria-pressed', 'true')
+    await expect
+      .element(panel.getByRole('button', { name: 'Member actions' }))
+      .toBeVisible()
+    const role = panel.getByRole('combobox', { name: 'Sales access' })
+    await expect.element(role).toHaveTextContent('Operator')
+    await role.click()
+    expect(
+      s
+        .getByRole('option')
+        .elements()
+        .map((el) => el.textContent)
+    ).toEqual(['None', 'Operator', 'Admin'])
+    await s.getByRole('option', { name: 'None' }).click()
+    await panel.getByRole('button', { name: 'Save changes' }).click()
+    await expect
+      .poll(() => seen.filter((x) => x.startsWith('PUT')))
+      .toEqual(['PUT ' + base + '/boxes/b7k2mq/blocked/' + target + ' {}'])
+    await expect.element(panel).not.toBeInTheDocument()
+  })
   it('saves a revision-bound empty assignment for both siblings without writing legacy grants', async () => {
     const seen = directory('owner', 200, false, false, true)
     const s = await renderRoute('/team', {})
@@ -99,10 +133,12 @@ describe('Computer access', () => {
     await userEvent.click(
       s.getByRole('button', { name: 'Manage access for Jo' })
     )
-    const dialog = s.getByRole('dialog')
-    await expect.element(dialog.getByRole('combobox')).toHaveValue('operate')
+    const panel = s.getByRole('complementary', { name: 'Manage permissions' })
     await expect
-      .element(dialog.getByRole('button', { name: 'Remove from organisation' }))
+      .element(panel.getByRole('combobox'))
+      .toHaveTextContent('Operator')
+    await expect
+      .element(panel.getByRole('button', { name: 'Member actions' }))
       .not.toBeInTheDocument()
     await expect
       .element(s.getByRole('button', { name: 'Add member' }))
@@ -125,9 +161,11 @@ describe('Computer access', () => {
     await expect
       .element(s.getByRole('button', { name: 'Admin', exact: true }))
       .toBeDisabled()
-    await s
-      .getByRole('combobox', { name: 'Sales access' })
-      .selectOptions('operate')
+    await expect
+      .element(s.getByRole('combobox', { name: 'Sales access' }))
+      .toHaveTextContent('None')
+    await s.getByRole('combobox', { name: 'Sales access' }).click()
+    await s.getByRole('option', { name: 'Operator' }).click()
     await userEvent.click(s.getByRole('button', { name: 'Save changes' }))
     await expect
       .poll(() => seen)
@@ -142,9 +180,8 @@ describe('Computer access', () => {
     await userEvent.click(
       s.getByRole('button', { name: 'Manage access for Lee' })
     )
-    await s
-      .getByRole('combobox', { name: 'Sales access' })
-      .selectOptions('unblock')
+    await s.getByRole('combobox', { name: 'Sales access' }).click()
+    await s.getByRole('option', { name: 'Operator' }).click()
     await userEvent.click(s.getByRole('button', { name: 'Save changes' }))
     await expect
       .element(s.getByRole('alert'))
@@ -176,9 +213,19 @@ describe('Computer access', () => {
     await userEvent.click(
       s.getByRole('button', { name: 'Manage access for Lee' })
     )
-    await userEvent.click(
-      s.getByRole('button', { name: 'Remove from organisation', exact: true })
-    )
+    const openRemoval = async () => {
+      await s.getByRole('button', { name: 'Member actions' }).click()
+      await s
+        .getByRole('menuitem', { name: 'Remove from organisation' })
+        .click()
+      await expect.element(s.getByRole('alertdialog')).toHaveTextContent('Lee')
+    }
+    await openRemoval()
+    await expect
+      .element(s.getByRole('button', { name: 'Cancel' }))
+      .toHaveFocus()
+    await s.getByRole('button', { name: 'Cancel' }).click()
+    await openRemoval()
     expect(seen.some((x) => x.startsWith('DELETE'))).toBe(false)
     await userEvent.click(s.getByRole('button', { name: 'Confirm removal' }))
     await expect

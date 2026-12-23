@@ -1,11 +1,7 @@
 import { type CSSProperties, useContext, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
-import {
-  useIllustration,
-  recentAgent,
-  rememberAgent,
-} from '@/lib/agent-palette'
+import { useIllustration, useHomeAgent } from '@/lib/agent-palette'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
 import { type Usage, useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
@@ -151,7 +147,7 @@ function FootLink({
   )
 }
 
-// The main agent: the first that is online. The accent tint sits over the
+// The accent tint sits over the
 // card, and the mascot has no fill of its own (the platform mascot rule).
 function HomePortrait({ claw }: { claw: Claw }) {
   const palette = useIllustration(claw)
@@ -170,9 +166,15 @@ function AgentTile() {
   const [retrying, setRetrying] = useState(false)
   const available =
     claws?.filter((c) => !c.archive || c.archive === 'available') ?? []
-  const recent = recentAgent(available)
+  const { primary, recent } = useHomeAgent(
+    useMe().data?.uid,
+    available[0]?.account
+  )
   const claw =
-    recent ?? available.find((c) => c.status === 'online') ?? available[0]
+    available.find((c) => c.name === primary) ??
+    available.find((c) => c.name === recent) ??
+    available.find((c) => c.status === 'online') ??
+    available[0]
 
   async function retry() {
     if (retrying) return
@@ -220,6 +222,7 @@ function AgentCard({
   retry: () => void
 }) {
   const { canCreate } = useOrganisation()
+  const { remember } = useHomeAgent(useMe().data?.uid, claw?.account)
   const tint = 'bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
   const foot = (
     <FootLink
@@ -306,7 +309,7 @@ function AgentCard({
       action={
         <a
           href={claw.url}
-          onClick={() => rememberAgent(claw)}
+          onClick={() => remember(claw.name)}
           target='_blank'
           rel='noopener noreferrer'
           className={cn(pill, 'bg-primary text-primary-foreground')}

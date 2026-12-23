@@ -42,6 +42,7 @@ export type Claw = {
     | 'archive-cancel-blocked'
     | 'restore-blocked'
   appearance?: {
+    avatar?: string
     style: 'lobster' | 'pixel'
     palette: string
     mascot?: string | null

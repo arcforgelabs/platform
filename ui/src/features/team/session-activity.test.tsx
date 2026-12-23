@@ -1,6 +1,5 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
 
 afterEach(() => vi.unstubAllGlobals())
 const account = { id: 'c00001', name: 'Test organisation', role: 'member' }
@@ -23,7 +22,13 @@ it('uses scoped session history and removes prior rows when permission ends', as
   vi.stubGlobal('fetch', async (path: string) => {
     if (path === '/api/me') return Response.json(me)
     if (path.endsWith('/team'))
-      return Response.json({ role: 'member', boxes: [], members: [] })
+      return Response.json({
+        account,
+        me: me.uid,
+        role: 'member',
+        boxes: [],
+        members: [],
+      })
     if (!path.includes('session-activity')) throw Error('Unexpected request')
     paths.push(path)
     if (path.includes('current=1'))
@@ -51,19 +56,16 @@ it('uses scoped session history and removes prior rows when permission ends', as
     claws: [],
   })
   await expect.element(s.getByText('completed', { exact: true })).toBeVisible()
-  await userEvent.selectOptions(
-    s.getByRole('combobox', { name: 'Person' }),
-    'automation'
-  )
+  await s.getByRole('combobox', { name: 'Sessions' }).click()
+  await s.getByRole('option', { name: 'Automation' }).click()
   await expect
     .poll(() => paths.some((p) => p.includes('actor=automation')))
     .toBe(true)
-  await userEvent.selectOptions(
-    s.getByRole('combobox', { name: 'Agent' }),
-    'a2'
-  )
+  await s.getByRole('combobox', { name: 'Sessions' }).click()
+  await s.getByRole('option', { name: 'Writer' }).click()
   await expect.poll(() => paths.some((p) => p.includes('agent=a2'))).toBe(true)
-  await s.getByRole('button', { name: 'Current work' }).click()
+  await s.getByRole('combobox', { name: 'Sessions' }).click()
+  await s.getByRole('option', { name: 'Current work' }).click()
   await expect.poll(() => paths.some((p) => p.includes('current=1'))).toBe(true)
   await expect
     .element(s.getByText('completed', { exact: true }))

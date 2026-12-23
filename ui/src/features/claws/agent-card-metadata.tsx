@@ -12,7 +12,7 @@ import {
   CircleMinus,
   CirclePause,
   Cloud,
-  Link2,
+  Copy,
   Monitor,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -29,11 +29,13 @@ function CardTooltip({
   summary,
   className,
   onAction,
+  previewOnTouch = true,
 }: {
   children: ReactElement
   summary: string
   content: ReactNode | ((touchPreview: boolean) => ReactNode)
   className?: string
+  previewOnTouch?: boolean
   onAction?: () => void
 }) {
   const [mode, setMode] = useState<'standard' | 'hover' | 'touch' | null>(null)
@@ -71,7 +73,7 @@ function CardTooltip({
           press.current = null
           const priorMode = pointer ? pointer.mode : mode
           if (onAction) {
-            if (!pointer?.touch) {
+            if (!pointer?.touch || !previewOnTouch) {
               onAction()
               return
             }
@@ -188,7 +190,15 @@ export function AgentStatus({
   )
 }
 
-export function CopyAgentUrl({ url, label }: { url: string; label: string }) {
+export function CopyAgentUrl({
+  url,
+  label,
+  showHost = false,
+}: {
+  url: string
+  label: string
+  showHost?: boolean
+}) {
   const [feedback, setFeedback] = useState<{ copied: boolean }>()
   useEffect(() => {
     if (!feedback) return
@@ -196,7 +206,7 @@ export function CopyAgentUrl({ url, label }: { url: string; label: string }) {
     return () => window.clearTimeout(timeout)
   }, [feedback])
 
-  const Icon = feedback ? (feedback.copied ? Check : CircleAlert) : Link2
+  const Icon = feedback ? (feedback.copied ? Check : CircleAlert) : Copy
   const message = feedback
     ? feedback.copied
       ? 'Link copied'
@@ -217,6 +227,7 @@ export function CopyAgentUrl({ url, label }: { url: string; label: string }) {
       <CardTooltip
         summary={message || 'Copy link'}
         onAction={copy}
+        previewOnTouch={!showHost}
         className='max-w-[min(24rem,calc(100vw-2rem))] text-start wrap-anywhere'
         content={(touchPreview) => (
           <>
@@ -232,16 +243,26 @@ export function CopyAgentUrl({ url, label }: { url: string; label: string }) {
           size='icon'
           variant='ghost'
           aria-label={`Copy URL for ${label}`}
-          className='size-8 cursor-pointer text-muted-foreground any-pointer-coarse:size-11'
+          className={
+            showHost
+              ? 'h-8 w-full cursor-pointer justify-start gap-4 rounded-lg px-2 font-normal text-foreground transition-colors hover:bg-foreground/10 hover:text-primary focus-visible:bg-foreground/10 any-pointer-coarse:h-11'
+              : 'size-8 cursor-pointer text-muted-foreground any-pointer-coarse:size-11'
+          }
         >
           <Icon
             aria-hidden
             className={cn(
+              showHost && !feedback && 'text-muted-foreground',
               feedback &&
                 'motion-safe:animate-in motion-safe:duration-150 motion-safe:zoom-in-75',
               feedback && (feedback.copied ? 'text-ok' : 'text-destructive')
             )}
           />
+          {showHost && (
+            <span className='truncate'>
+              {url.split('://').pop()?.split(/[/?#]/)[0]}
+            </span>
+          )}
         </Button>
       </CardTooltip>
       <span className='sr-only' role='status'>

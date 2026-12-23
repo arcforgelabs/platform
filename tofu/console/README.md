@@ -430,6 +430,57 @@ Without the token: no widget, no desk page, and the page policy as before.
 The key comes from the inbox's settings in Chatwoot:
 `scripts/gateway/place-copied apply/console.env TF_VAR_chatwoot_identity_key`.
 
+### Private support drafts
+
+The [support runtime](support-runtime.tf) is off by default. It binds an
+existing private Worker named `arcforge-support-broker` through the default
+RPC entrypoint. This stack does not create the broker, its job store, the
+connector Access application or the staff OpenClaw installation.
+
+Before activation, verify the following in the reviewed deployment.
+
+- Apply the support schema through D1 0053 or PostgreSQL 29 on the active
+  database before the new Worker. Enable the account routes, staff account,
+  step-up and the [Platform API inbox](#chatwoot-cloud-ticket-bridge).
+- Verify the broker implements the [staff draft RPC](../../ui/worker/routes/support-draft.ts)
+  and [connector claim and completion](../../ui/worker/connector-api.ts)
+  contracts. Keep the broker private and check revision invalidation.
+- Install the reviewed plugin on one registered staff box with an isolated
+  OpenClaw agent. The box ID and the agent ID are separate identifiers.
+  Verify its Access service identity maps to that box in `box_connectors`.
+  Review the dedicated connector Access policy and all existing registrations.
+  Setting `CONNECTOR_ACCESS_AUD` enables the existing connector API too.
+  Use the connector application's audience, never the staff or console audience.
+
+Use the admitted gateway placement route with the same compact JSON for
+`TF_VAR_support_runtime` in `plan/console.env` and `apply/console.env`.
+The five fields are non-secret. The broker name is fixed in source.
+
+| Field | Worker binding | Value |
+| --- | --- | --- |
+| `connector_access_aud` | `CONNECTOR_ACCESS_AUD` | Dedicated Access app audience, 64 lowercase hex characters |
+| `portal` | `SUPPORT_DRAFT_PORTAL` | Published Chatwoot Help Center portal slug |
+| `locale` | `SUPPORT_DRAFT_LOCALE` | Published article locale |
+| `agent_id` | `SUPPORT_DRAFT_AGENT_ID` | Canonical OpenClaw agent ID configured on the plugin |
+| `box` | `SUPPORT_DRAFT_BOX` | Unique box ID in the staff account inventory |
+
+Keep account and bridge credentials in their existing apply-only slots.
+All five text bindings and the `SUPPORT_RUNTIME` service binding are omitted
+when the required credentials are absent. A read-only plan without those
+credentials cannot demonstrate activation. Review the intended six bindings
+against the approved cut and verify the resulting names and service target
+without displaying secret values.
+
+After deployment, a staff administrator with fresh step-up can connect the
+configured box through `PUT /api/staff/high/support-agent` with the box ID
+in the `agent` field. Verify a synthetic ticket in an approved test inbox
+produces one private draft and no public reply. Check that an unrelated
+connector cannot claim the job. To disable, disconnect first through
+`DELETE /api/staff/high/support-agent`, set both runtime inputs to `null`,
+then deploy and verify removal of the six bindings. The separate bridge
+and any previous notes remain. Coordinate the loss of connector access
+with other users of that application.
+
 ### Chatwoot Cloud ticket bridge
 
 The bridge runs with or without the website widget. Start with the Platform API
