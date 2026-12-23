@@ -34,7 +34,22 @@ class Tests(unittest.TestCase):
                                         AUTHORITY=auth, RETIREMENT=Mock(), PLAN_LINK=self.bridge))
         self.enterContext(patch.object(native, "INSTALLATION", self.bridge))
         self.j = owner._Owner(self.enterContext(ExitStack()))
+        if link.SPEND is not None:
+            import stage_linode
+            from stage_linode_ipc import Planner
+            attempt = owner.Attempt(self.pins.source, self.pins.bundle, owner.delivery.HOST,
+                owner.delivery.PREFIX + self.pins.bundle + ".json", "d"*64)
+            peer = object.__new__(Planner)
+            peer.phase, peer.seq, peer.account = "plan", 0, link.SPEND.account
+            peer.pins = Mock(window=auth.window, attempt=attempt)
+            peer.pin = auth.window.check(attempt)
+            peer._check = Mock()
+            link.SPEND.executor.linode = Mock(site=peer)
+            self.enterContext(patch.object(stage_linode,"INSTALLATION", peer))
         self.a = self.j.begin()
+        if link.SPEND is not None:
+            self.assertIs(self.a, attempt)
+            peer._check.assert_called_once_with()
         self.j.reserve(self.a.digest, self.a.nonce)
         self.etag = '"' + '0'*32 + '"'
         self.j.probe(self.a.nonce, self.etag, owner.delivery._different(self.etag))

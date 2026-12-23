@@ -87,8 +87,24 @@ class _Owner:
 
     def begin(self):
         require(self.attempt is None)
-        self.attempt = Attempt(SOURCE, DIGEST, delivery.HOST, delivery.PREFIX + DIGEST + ".json",
-                               secrets.token_hex(32))
+        # One pre-existing Staff reservation for the supervised path.
+        # Never mint a second nonce after the private Linode channel binds.
+        from stage_link import SPEND
+        if SPEND is None:
+            self.attempt = Attempt(SOURCE, DIGEST, delivery.HOST, delivery.PREFIX + DIGEST + ".json",
+                                   secrets.token_hex(32))
+        else:
+            import stage_linode
+            from stage_linode_ipc import Planner
+            peer = stage_linode.INSTALLATION
+            require(type(peer) is Planner and peer.phase == "plan" and peer.seq == 0
+                    and peer.account == SPEND.account and peer is SPEND.executor.linode.site
+                    and self.link.policy is SPEND and peer.pins.window == AUTHORITY.window)
+            peer._check()
+            candidate = peer.pins.attempt
+            require(type(candidate) is Attempt and candidate.source == SOURCE and candidate.digest == DIGEST
+                    and AUTHORITY.window.check(candidate) == peer.pin)
+            self.attempt = candidate
         self._record("intent")
         # This is a separate durable fence, never released by this process.
         require(AUTHORITY.reserve(self.attempt) is True)

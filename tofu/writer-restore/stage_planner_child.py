@@ -38,6 +38,8 @@ def _child(pins, linode, launcher, watchdog, binding, pipe):
     launch._private()
     for party in parties:
         party.alive()
+    from stage_slots import reserve
+    pins, linode, launcher, watchdog, pipe = reserve(pins, linode, launcher, watchdog, pipe)
     me = Party(os.getpid(), 0, 0, os.pidfd_open(os.getpid()))
     peers = Pins(me, linode, pins.watch, pins.window, pins.attempt, pins.deadline_ns, binding.account)
     with armed_planner(peers, launcher, watchdog, binding) as (receive, accept):

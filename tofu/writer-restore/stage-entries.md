@@ -27,8 +27,8 @@ publishes armed atomically after checking the durable hold. It subsequently
 releases Linode and runs the existing four-worker channel setup unchanged.
 
 The linode entry closes fd 3 before calling the separately bound
-INSTALLATION.linode(window, attempt, deadline_ns, watch_party). It retains
-the watcher pidfd until that call ends. Only literal True permits clean exit.
+INSTALLATION.linode(window, attempt, deadline_ns, watch_party, planner_party). It retains
+both pidfds until that call ends. Only literal True permits clean exit.
 Require separate authenticated Staff and planner channels, fixed account,
 independent retirement and locked local identity. No original IPC socket,
 Cloudflare credential or root handle enters this worker.
