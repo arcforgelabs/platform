@@ -28,6 +28,7 @@ ROUTES = {
     "owner_cutoff": ("owner", "watch"),
     "watch_probes": ("watch", "issuer"),
     "watch_readback": ("watch", "broker"),
+    "watch_parent": ("watch", "issuer"),
 }
 
 

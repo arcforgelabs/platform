@@ -9,6 +9,7 @@ from threading import Lock
 import time
 
 from stage_ledger import canonical, require
+from stage_parent import ParentProbe
 from stage_sessions import BUCKET, delivery
 
 
@@ -106,6 +107,7 @@ class OwnerPort:
         self._lock = Lock()
         self._vault = None
         self._stopped = False
+        self._probe = None
 
     def seal_once(self, binding, pin, parent, end, value):
         with self._lock:
@@ -113,8 +115,26 @@ class OwnerPort:
             self._stopped = True
             self._vault = Vault(self._window, self._attempt, binding, parent, self._authority)
             require(self._vault.seal_once(binding, pin, parent, end, value) is True)
+            try:
+                probe = ParentProbe(self._window, self._attempt, parent, value)
+                require(probe.before() is True)
+                self._probe = probe
+            except BaseException:
+                self._vault.drain(binding)
+                raise
             self._stopped = False
             return True
+
+    def denied(self, pin, parent, nonce):
+        # Called exactly once by the watcher, after drain and confirmed deletion.
+        # No ledger or broker callback while handling this request.
+        with self._lock:
+            probe, self._probe = self._probe, None
+            require(probe is not None and self._stopped and self._vault is not None
+                    and self._vault._stopped and not self._vault._busy and self._vault._value is None
+                    and pin == self._window.check(self._attempt) and parent == self._vault._parent
+                    and re.fullmatch("[a-f0-9]{64}", nonce))
+        return probe.denied() is True
 
     def current(self, binding):
         with self._lock:

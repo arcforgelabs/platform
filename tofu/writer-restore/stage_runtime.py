@@ -67,7 +67,8 @@ def _issuer(ports, local):
     p, s = ports.pins, ports.sockets
     source = OwnerPort(p.window, p.attempt, ipc.issuer_ledger(s["issuer_ledger"], p))
     remote = ipc.issuer_cutoff(s["issuer_cutoff"], p)
-    with ThreadPoolExecutor(1) as pool:
+    with ThreadPoolExecutor(2) as pool:
+        parent_result = pool.submit(ipc.serve_watch_parent, s["watch_parent"], p, source)
         server = pool.submit(ipc.serve_broker_issuer, s["broker_issuer"], p, source)
         # Read only the public ID after the local seal. Leave the separate
         # server available to drain, even on operator or issuer session loss.
@@ -82,7 +83,8 @@ def _issuer(ports, local):
         probes = Probes(p.window, p.attempt, parent, issuer)
         require(local.serve_issuer(p.attempt, issuer.current, probes.credentials) is True and issuer.used)
         require(ipc.serve_watch_probes(s["watch_probes"], p, probes) is True)
-    return source._stopped and source._vault._value is None and not source._vault._busy
+    return (parent_result.result() is True and source._stopped
+            and source._vault._value is None and not source._vault._busy)
 
 
 def _active(monitor, pins):
@@ -125,7 +127,7 @@ def _watch(ports, local):
     p, s = ports.pins, ports.sockets
     monitor = Watch(local.reservation_dir, p.window, p.attempt, p.owner.pid,
                     ipc.watch_readback(s["watch_readback"], p), local.evidence,
-                    ipc.watch_broker(s["watch_broker"], p))
+                    ipc.watch_broker(s["watch_broker"], p), ipc.watch_parent(s["watch_parent"], p))
     p.owner.alive()
     servers = (
         ("broker_ledger", ipc.serve_broker_ledger, monitor.ledger),
@@ -160,6 +162,7 @@ def _watch(ports, local):
                 # while independent cleanup may still be recording deletion.
                 normal = supervision.result(timeout=_left(p))
             finally:
+                _shutdown(s["watch_parent"])
                 for name, _, _ in servers:
                     _shutdown(s[name])
                 _shutdown(s["issuer_cutoff"])

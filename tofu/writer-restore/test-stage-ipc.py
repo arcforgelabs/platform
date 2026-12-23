@@ -14,6 +14,8 @@ import stage_ipc as ipc
 
 class Ports(unittest.TestCase):
     def setUp(self):
+        self.parent_probe = self.enterContext(patch("stage_vault.ParentProbe")).return_value
+        self.parent_probe.before.return_value = self.parent_probe.denied.return_value = True
         now = int(time.time())
         w = ipc.Window("a"*40, "b"*64, 1002, now-1, now+1199)
         d = custody.owner.delivery

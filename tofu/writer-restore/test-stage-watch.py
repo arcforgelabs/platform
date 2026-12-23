@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import stage_watch as watch
 from stage_readback import Readback
@@ -21,6 +21,8 @@ class Death(unittest.TestCase):
     serve = fixture.serve
 
     def setUp(self):
+        self.parent_probe = self.enterContext(patch("stage_vault.ParentProbe")).return_value
+        self.parent_probe.before.return_value = self.parent_probe.denied.return_value = True
         fixture.setUp(self)
         directory = os.open(self.enterContext(tempfile.TemporaryDirectory()), os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, directory)
@@ -43,9 +45,9 @@ class Death(unittest.TestCase):
         inventory = Readback(self.local.window, self.local.attempt, self.local.mint, self.local.api)
         self.evidence = Mock()
         self.evidence.read.side_effect = self.report
-        self.trusted = self.denial = True
+        self.trusted = True
         self.monitor = watch.Watch(directory, self.local.window, self.local.attempt, child.pid,
-                                   inventory, self.evidence, self.broker)
+                                   inventory, self.evidence, self.broker, self.parent_probe)
         self.local.ledger = self.monitor.ledger
         self.local.observer = self.monitor
         self.result = pool.submit(self.monitor.supervise)
@@ -63,7 +65,7 @@ class Death(unittest.TestCase):
         if phase == "drained":
             return dict(result, drained=True, no_reissue=True)
         self.assertEqual(phase, "denied")
-        return dict(result, parent=self.parent, drained=True, explicitly_denied=self.denial,
+        return dict(result, parent=self.parent, drained=True,
                     control_succeeded=True, no_reissue=True)
 
     def lost(self):
@@ -261,7 +263,7 @@ class Death(unittest.TestCase):
 
     def test_absence_is_not_denial(self):
         watch.provider._Expiry(self.local).issue()
-        self.denial = False
+        self.parent_probe.denied.return_value = False
         with self.assertRaises(RuntimeError):
             self.lost()
         self.assertNotIn("closed", self.local.ledger.records)

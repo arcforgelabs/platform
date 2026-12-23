@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 import select
-from threading import Event, get_ident
+from threading import Event, Lock, get_ident
 import time
 
 import stage_provider as provider
@@ -19,10 +19,12 @@ class Watch:
     inventory exposes only independent comparison results. evidence authenticates custody
     statements. broker is the resident owner, never the attended caller.
     """
-    def __init__(self, directory, window, attempt, owner_pid, inventory, evidence, broker):
+    def __init__(self, directory, window, attempt, owner_pid, inventory, evidence, broker, parent_check):
         require(type(window) is provider.custody.Window and 1170 <= window.end - window.start <= 1200
                 and type(owner_pid) is int and owner_pid > 1 and owner_pid != os.getpid()
-                and len({id(inventory), id(evidence), id(broker)}) == 3)
+                and len({id(inventory), id(evidence), id(broker), id(parent_check)}) == 4)
+        self.parent_check, self.probe_lock = parent_check, Lock()
+        self.probed, self.confirmed = False, None
         self.api, self.evidence, self.broker = inventory, evidence, broker
         self.principal = provider._id(provider.PRINCIPAL)
         self.ledger = Reservation(directory, window, attempt, self)
@@ -87,8 +89,16 @@ class Watch:
     def denied(self, binding, parent):
         require(binding == self.binding and parent == self.parent and parent is not None)
         self._inventory()
-        self._receipt("denied", dict(parent=parent, drained=True, explicitly_denied=True,
-                                     control_succeeded=True, no_reissue=True))
+        self._receipt("denied", dict(parent=parent, drained=True, control_succeeded=True, no_reissue=True))
+        require("deleted" in self.ledger.records and self.ledger.parent == parent)
+        # The observer and the final journal close check the same withdrawal.
+        # Consume the only challenge before sending. A lost reply stays held.
+        with self.probe_lock:
+            if not self.probed:
+                self.probed = True
+                require(self.parent_check.denied(self.ledger.pin, parent, secrets.token_hex(32)) is True)
+                self.confirmed = (binding, parent)
+            require(self.confirmed == (binding, parent))
         return True
 
     def read(self, binding, phase, nonce):

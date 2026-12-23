@@ -20,6 +20,7 @@ import stage_channels as channels
 import stage_runtime as runtime
 import stage_sessions
 import stage_denial
+import stage_parent
 from stage_readback import Readback
 from stage_vault import Vault
 from stage_runtime import ipc, provider, stage_launch
@@ -51,7 +52,7 @@ class Runtime(unittest.TestCase):
         if phase == "drained":
             return dict(fields, drained=True, no_reissue=True)
         require(phase == "denied" and self.flags[1] == 1)
-        return dict(fields, parent=self.parent, drained=True, explicitly_denied=True,
+        return dict(fields, parent=self.parent, drained=True,
                     control_succeeded=True, no_reissue=True)
 
     def probe(self, session, nonce):
@@ -102,6 +103,26 @@ class Runtime(unittest.TestCase):
             return next(replies)
         stage_sessions._post = post
         stage_denial._get = self.probe
+        if role == "issuer":
+            def prepare(path, parent, value, end):
+                require(path == self.local.attempt.path and parent == self.parent and end == self.local.window.end)
+                self.flags[8] += 1
+                return str(self.flags[8]), {"x-writer-probe": str(self.flags[8])}, end - 2
+
+            def get(method, path, headers, body):
+                self.flags[9] += 1
+                require(method == "GET" and path == self.local.attempt.path+"?"+str(self.flags[9])
+                        and headers == {"x-writer-probe": str(self.flags[9])} and body is None)
+                if self.flags[9] == 1:
+                    require(self.flags[1] == 0 and self.flags[2] == 0)
+                    return 404, None, None, b"<Error><Code>NoSuchKey</Code></Error>"
+                require(self.flags[9] == 2 and self.flags[1] == 1)
+
+                if self.mode == "parent":
+                    return 403, None, None, b"<Error><Code>AccessDenied</Code></Error>"
+                return 403, None, None, b"<Error><Code>InvalidAccessKeyId</Code></Error>"
+            stage_parent._prepare = prepare
+            stage_parent.delivery._request = get
         if self.mode == "disconnect" and role == "issuer":
             original = Vault.drain
 
@@ -234,7 +255,8 @@ class Runtime(unittest.TestCase):
             self.assertEqual(list(self.flags[5:7]), [1, 1])
             self.assertFalse(self.flags[3])
             self.assertFalse((self.base/"cutoff"/"issued-1").exists())
-        self.assertTrue((self.base/"reservation"/"closed").exists())
+        self.assertEqual(list(self.flags[8:10]), [2, 2])
+        self.assertEqual((self.base/"reservation"/"closed").exists(), mode != "parent")
         if mode in ("normal", "denial"):
             self.assertEqual((self.flags[7], self.flags[4]), (2, 2))
         if mode == "normal":
@@ -256,6 +278,9 @@ class Runtime(unittest.TestCase):
 
     def test_positive(self):
         self.group("normal")
+
+    def test_parent_denial_missing(self):
+        self.group("parent")
 
     def test_missing_denial(self):
         self.group("denial")
