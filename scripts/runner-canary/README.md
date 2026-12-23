@@ -989,3 +989,26 @@ No module here is a release or a substitute for native approvals. Record
 each GitHub run link only after provider and state readback, sign-out,
 credential retirement and independent audit. Confirm that the same pilot
 instance is gone after removal.
+
+### Setup evidence for #2059
+
+These helpers are disabled. Keep them out of the worker images and the permanent
+server payload. They confer no approval, network access or account rights.
+
+* Use owner_inventory only behind a separately authorized metadata reader.
+  Preserve the existing Staff identity and both original policies. An absent
+  binding or store requires separate scope.
+* Have the independent witness record the before state, acknowledgement,
+  readback and audit reference for each change while holding the same fence.
+  reconcile_grant compares these to the reviewed delegation. Any uncertain
+  write stops automatic action. A missing mount inventory needs separate
+  reconciliation. Never repeat a disputed write.
+* Only a reviewed temporary writer-grant-cleanup identity may receive the
+  exact role_cleanup candidate. The broker must check installer shutdown,
+  arm independent expiry, hold exclusive custody and bind the approved digest.
+  Never grant policy deletion, mount changes or job reads. Retire on every
+  outcome and prove denial and unrelated access continuity independently.
+  Removing a role does not retire existing tokens.
+* worker_registration uses authenticated unused Google job records, separately
+  reviewed image digests and fixed public host data. Check the signed list
+  against fresh records before spending the one Windows registration.

@@ -62,3 +62,10 @@ the fixed local account removal. Call stage_withdraw.remove once and confirm
 verified independently. Preserve reservation and hold records. Reconcile any
 partial state against receipts before any further action. Never adopt or
 replay a partial install. A local denial cannot establish provider revocation.
+
+The planner requires a fresh private workspace. The installed parent supplies
+the exact installed source reader and one authenticated main-branch admission
+under the original lock. Verify the entire copy before any provider runs.
+The independent parent must track ownership at creation, supervise process
+exit and remove only that workspace after shutdown on every outcome. Missing
+cleanup evidence blocks further use. No generic operator command is admitted.
