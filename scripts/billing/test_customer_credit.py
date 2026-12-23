@@ -46,6 +46,28 @@ class CustomerCredit(unittest.TestCase):
     def check(self, at=7200001):
         return read_credit(self.read, self.scope, at)
 
+    def test_offsets_and_fractional_boundaries(self):
+        self.contract["starting_at"] = "1970-01-01T12:30:00.000000000+10:30"
+        self.rate["starting_at"] = "1969-12-31T21:00:00-05:00"
+        self.item.update(starting_at="1970-01-01T01:00:00.000000001Z",
+                         ending_before="1970-01-01T03:00:00.123999999+00:00")
+        self.contract["billing_provider_configuration_schedule"] = [
+            dict(effective_at="1970-01-01T02:00:00+00:00", billing_provider_configuration=None)]
+        result = self.check(7200000)
+        self.assertEqual((result.start, result.end), (3600001, 10800123))
+        self.assertRaises(Pending, self.check, 7199999)
+        self.assertRaises(Pending, self.check, 10800123)
+        self.assertEqual(self.check(10800122).valid_until, 10800123)
+        del self.contract["billing_provider_configuration_schedule"]
+        self.contract["starting_at"] = "1970-01-01T02:00:00.000000001Z"
+        self.assertRaises(Pending, self.check, 7200000)
+        self.check(7200001)
+
+    def test_invalid_times(self):
+        for suffix in ("", "-00:00", "+00:60", "+24:00", ".1234567890Z", "Z ", "+0000"):
+            self.contract["starting_at"] = "1970-01-01T01:00:00" + suffix
+            self.assertRaises(Pending, self.check)
+
     def test_normalized_exact_balance_and_override(self):
         receipt = self.check()
         self.assertEqual((receipt.grant_id, receipt.item_id), (key(3), key(8)))

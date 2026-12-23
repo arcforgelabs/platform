@@ -54,14 +54,31 @@ def _one(page, *, cursor=True):
 
 
 def _instant(value):
-    need(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.0+)?Z", value))
-    return int(datetime.fromisoformat(value[:-1] + "+00:00").timestamp()) * 1000
+    """Integer UTC nanoseconds. Reject ambiguous offsets and invalid dates."""
+    need(type(value) is str)
+    match = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}:[0-9]{2}:[0-9]{2})"
+        r"(?:\.([0-9]{1,9}))?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", value)
+    need(match and match[4] != "-00:00")
+    zone = "+00:00" if match[4] in ("Z", "z") else match[4]
+    stamp = datetime.fromisoformat(match[1] + "T" + match[2] + zone)
+    delta = stamp.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (delta.days * 86400 + delta.seconds) * 10**9 + int((match[3] or "").ljust(9, "0"))
 
 
-def _active(row, now):
+def _active(row, now, stage, prefix, *, finite=False):
+    stage(prefix + "_MISSING")
+    need(row.get("starting_at") is not None and (not finite or row.get("ending_before") is not None))
+    stage(prefix + "_PARSE")
     start = _instant(row["starting_at"])
     end = row.get("ending_before")
-    need(start <= now and (end is None or now < _instant(end)))
+    end = None if end is None else _instant(end)
+    stage(prefix + "_START")
+    need(start <= now * 10**6)
+    stage(prefix + "_END")
+    # Only accept a full millisecond before expiry. Round stored limits inward.
+    need(end is None or now < end // 10**6)
+    stage(prefix)
     return start
 
 
@@ -76,7 +93,7 @@ def _contract(row, scope, now, stage):
     need(row["id"] == scope.contract and row["customer_id"] == scope.customer
          and row["rate_card_id"] == scope.rate_card)
     stage("CONTRACT_WINDOW")
-    start = _active(row, now)
+    start = _active(row, now, stage, "CONTRACT")
     stage("CONTRACT_FREQUENCY")
     need(row["usage_statement_schedule"]["frequency"] == "MONTHLY")
     stage("CONTRACT_COLLECTION")
@@ -93,7 +110,7 @@ def _contract(row, scope, now, stage):
         need(type(entry) is dict and set(entry) <= {
             "billing_provider_configuration", "effective_at", "effective_until"})
         need(entry["billing_provider_configuration"] is None and entry.get("effective_until") is None)
-        need(start <= _instant(entry["effective_at"]) <= now)
+        need(start <= _instant(entry["effective_at"]) <= now * 10**6)
     stage("CONTRACT_CHARGES")
     for key in ("commits", "usage_filter", "scheduled_charges", "transitions"):
         need(row[key] == [])
@@ -104,11 +121,11 @@ def _contract(row, scope, now, stage):
     need(all(v is False for v in row.get("has_more", {}).values()))
 
 
-def _rate(row, scope, now):
+def _rate(row, scope, now, stage):
     # Effective entitlement matters even if the base card disables the product.
     need(row["product_id"] == scope.usage_product and row["rate_card_id"] == scope.rate_card
          and row["entitled"] is True and row.get("pricing_group_values") in (None, {}))
-    _active(row, now)
+    _active(row, now, stage, "RATE")
     rate = row["list_rate"] if row.get("override_rate") is None else row["override_rate"]
     need(row.get("billing_frequency", "MONTHLY") == "MONTHLY")
     need(row.get("minimum_config") is None and rate.get("minimum_config") is None)
@@ -117,7 +134,7 @@ def _rate(row, scope, now):
          and rate.get("pricing_group_values") in (None, {}) and aud_e8(rate["price"]) == 100000000)
 
 
-def _credit(row, scope, now, contract, rate):
+def _credit(row, scope, now, contract, rate, stage):
     need(row["type"] == "CREDIT" and row["id"] == scope.grant_id and row.get("rate_type", "LIST_RATE") == "LIST_RATE"
          and row["product"]["id"] == scope.credit_product
          and row.get("customer_id", scope.customer) == scope.customer)
@@ -135,13 +152,13 @@ def _credit(row, scope, now, contract, rate):
     items = schedule["schedule_items"]
     need(type(items) is list and len(items) == 1)
     item = items[0]
-    start = _active(item, now)
-    end = _instant(item["ending_before"])
+    start = (_active(item, now, stage, "BALANCE", finite=True) + 999999) // 10**6
+    end = _instant(item["ending_before"]) // 10**6
     original, remaining = aud_e8(item["amount"]), aud_e8(row["balance"])
     need(original > 0 and original % 1000000 == 0 and remaining <= original)
     # Preserve the original credit schedule for the issuance pin. Never keep
     # a cached observation past the first contract or rate boundary.
-    limits = [_instant(r["ending_before"]) for r in (contract, rate) if r.get("ending_before") is not None]
+    limits = [_instant(r["ending_before"]) // 10**6 for r in (contract, rate) if r.get("ending_before") is not None]
     return Credit(scope.grant_id, uuid(item["id"]), original, remaining, start, end, min([end, *limits]))
 
 
@@ -163,11 +180,11 @@ def read_credit(read, scope, now_ms, *, stage=lambda _: None):
         _contract(contract, scope, now_ms, stage)
         rate = _one(read("/v1/contracts/getContractRateSchedule", dict(customer_id=scope.customer,
                     contract_id=scope.contract, at=at, selectors=[dict(product_id=scope.usage_product)])), cursor=False)
-        _rate(rate, scope, now_ms)
+        _rate(rate, scope, now_ms, stage)
         balance = _one(read("/v1/contracts/customerBalances/list", dict(customer_id=scope.customer,
                        covering_date=at, access_type="SPEND", include_contract_balances=True,
                        include_archived=False, exclude_zero_balances=False, include_balance=True)))
-        return _credit(balance, scope, now_ms, contract, rate)
+        return _credit(balance, scope, now_ms, contract, rate, stage)
     except Exception:
         pass
     raise Pending("customer credit unavailable")
