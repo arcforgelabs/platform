@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Called over Boat SSH by the operator, never by the Actions workflow.
+set -euo pipefail
+umask 077
+[[ $EUID == 0 && $# == 3 && $2 =~ ^[0-9]+$ && $3 =~ ^[0-9a-f]{40}$ ]]
+request=/tmp/support-lab-$2
+result=/run/support-lab-$2
+cd "$result"
+mapfile -t fields <"$request/context"
+[[ ${#fields[@]} == 7 && ${fields[*]} == "true workflow_dispatch arcforgelabs/platform refs/heads/main true self-hosted $3" ]]
+[[ ! -e /opt/support-lab ]]
+[[ $(uname -m) == x86_64 && $(nproc) == 8 && -d /run/systemd/system ]]
+awk '/^MemTotal:/ {ok = $2 >= 12000000 && $2 <= 16777216} END {exit !ok}' /proc/meminfo
+if [[ $1 == claim ]]; then
+  [[ ! -e /var/lib/arc-support-lab && ! -e /var/lib/arc-support-lab-ui ]]
+  openssl rand -hex 32 >"$result/token"
+  # The workstation captures this one-run loopback token directly from SSH.
+  cat "$result/token"
+  exit
+fi
+[[ $1 == run && -f $result/token ]]
+mkdir "$result/running"
+export LAB_USER=supportlab
+finish() {
+  status=$?
+  trap - EXIT
+  rm -f -- "$result/token"
+  if [[ -d /var/lib/arc-support-lab ]] && ! bash scripts/support-lab/lab stop; then status=1; fi
+  if (( status == 0 )); then
+    echo "passed $3" >"$result/outcome"
+  else
+    echo "failed $3" >"$result/outcome"
+  fi
+  chmod 644 "$result/outcome"
+  # The workstation releases success after verifying its own relay.
+  if (( status != 0 )); then mv "$result/outcome" "$result/status"; fi
+  exit "$status"
+}
+trap 'finish "$@"' EXIT
+mkdir -m 755 /opt/support-lab
+cd /opt/support-lab
+# Import objects only. Discard the runner's index, hooks, config and worktree.
+git init -q
+echo "$3" >.git/shallow
+git index-pack --stdin <"$request/source.pack" >/dev/null
+git fsck --no-dangling "$3"
+git checkout -q --detach "$3"
+chmod -R a+rX,go-w "$PWD"
+git diff --quiet HEAD --
+useradd -m -s /bin/bash "$LAB_USER"
+runuser -u "$LAB_USER" -- git config --global --add safe.directory "$PWD"
+export DEBIAN_FRONTEND=noninteractive
+apt-get -qq update
+apt-get -qq install -y podman netavark socat netcat-openbsd bubblewrap python3 curl openssl util-linux xz-utils libatomic1
+bash scripts/support-lab/lab up --api
+bash scripts/support-lab/gateway --boat-relay "$result/token"
+runuser -u "$LAB_USER" -- env -i HOME=/home/supportlab PATH=/usr/bin:/bin CI=true \
+  GITHUB_ACTIONS="${fields[0]}" GITHUB_EVENT_NAME="${fields[1]}" GITHUB_REPOSITORY="${fields[2]}" \
+  GITHUB_REF="${fields[3]}" GITHUB_REF_PROTECTED="${fields[4]}" RUNNER_ENVIRONMENT="${fields[5]}" \
+  GITHUB_SHA="${fields[6]}" /usr/bin/python3 -I scripts/support-lab/ci.py --run-api \
+  </var/lib/arc-support-lab/staff.json

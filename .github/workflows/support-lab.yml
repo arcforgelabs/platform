@@ -1,0 +1,48 @@
+name: Support Lab
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Reviewed main commit
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency: support-lab-live
+jobs:
+  lab:
+    if: >-
+      github.repository == 'arcforgelabs/platform' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.sha == inputs.source_sha && github.run_attempt == '1'
+    runs-on: boat-large
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Wait for the trusted Support Lab launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$RUNNER_ENVIRONMENT" = self-hosted
+          test "$GITHUB_REF_PROTECTED" = true
+          request="/tmp/support-lab-$GITHUB_RUN_ID"
+          mkdir -m 755 "$request"
+          cp scripts/support-lab/boat-host "$request/host"
+          git pack-objects --revs --stdout <<<"$GITHUB_SHA" >"$request/source.pack"
+          printf '%s\n' "$GITHUB_ACTIONS" "$GITHUB_EVENT_NAME" "$GITHUB_REPOSITORY" \
+            "$GITHUB_REF" "$GITHUB_REF_PROTECTED" "$RUNNER_ENVIRONMENT" "$GITHUB_SHA" >"$request/metadata"
+          mv "$request/metadata" "$request/context"
+          result="/run/support-lab-$GITHUB_RUN_ID"
+          for _ in {1..120}; do
+            if [[ -d "$result" ]]; then break; fi
+            sleep 2
+          done
+          test -d "$result" || { echo 'Launcher did not connect in four minutes'; exit 1; }
+          while [[ ! -f "$result/status" ]]; do sleep 3; done
+          test "$(stat -c '%u:%a' "$result")" = 0:755
+          test "$(cat "$result/status")" = "passed $GITHUB_SHA"
+          echo "Private drafts, handover, correction and isolation passed on $GITHUB_SHA"

@@ -14,9 +14,40 @@ spec.loader.exec_module(ci)
 spec = importlib.util.spec_from_file_location("lab_inference", Path(__file__).with_name("inference.py"))
 inference = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inference)
+spec = importlib.util.spec_from_file_location("lab_boat", Path(__file__).with_name("boat.py"))
+boat = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(boat)
 
 
 class LabChecks(unittest.TestCase):
+    def test_boat_requires_the_dispatched_main_revision(self):
+        repo = {"full_name": "arcforgelabs/platform"}
+        run = dict(repository=repo, head_repository=repo, id=42, run_attempt=1,
+                   path=".github/workflows/support-lab.yml", event="workflow_dispatch",
+                   head_branch="main", head_sha="a" * 40, status="in_progress")
+        boat.verify_run(run, 42, "a" * 40)
+        for change in (dict(event="pull_request"), dict(head_branch="fork"), dict(run_attempt=2),
+                       dict(head_sha="b" * 40), dict(path="ci.yml"), dict(id=41),
+                       dict(head_repository={"full_name": "other/platform"})):
+            with self.assertRaises(SystemExit):
+                boat.verify_run(run | change, 42, "a" * 40)
+
+    def test_boat_requires_matching_live_large_job(self):
+        sha = "a" * 40
+        job = dict(run_id=42, id=55, run_attempt=1, head_sha=sha, name="lab", labels=["boat-large"],
+                   status="in_progress", steps=[dict(name=boat.WAIT, status="in_progress")])
+        provider = dict(id="55", runId="42", repo=boat.REPO, headSha=sha, headBranch="main",
+                        state="running", label="boat-large", machineClass="large", sandboxId="bx_example")
+        self.assertEqual(boat.verify_job(job, provider, 42, sha), "bx_example")
+        for change in (dict(labels=["other"]), dict(steps=[]), dict(status="completed")):
+            with self.assertRaises(SystemExit):
+                boat.verify_job(job | change, provider, 42, sha)
+        for change in (dict(id="56"), dict(runId="43"), dict(state="paused"),
+                       dict(headSha="b" * 40), dict(machineClass="xlarge"),
+                       dict(sandboxId="current"), dict(label="boat-large/debug")):
+            with self.assertRaises(SystemExit):
+                boat.verify_job(job, provider | change, 42, sha)
+
     def test_stream_requires_both_a_complete_draft_and_the_terminator(self):
         partial = b'data: {"choices":[{"delta":{"content":"fixture"}}]}\n\n'
         stop = b'data: {"choices":[{"finish_reason":"stop"}]}\n\n'

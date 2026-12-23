@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 unit=arc-support-lab-ui
 mode=local
 if (( $# )); then
-  [[ $# = 2 && $1 = --api ]] || { echo 'Usage: gateway [--api /path/to/root-only-key]' >&2; exit 2; }
+  [[ $# = 2 && ( $1 = --api || $1 = --boat-relay ) ]] || { echo 'Usage: gateway [--api /path/to/root-only-key | --boat-relay /run/token]' >&2; exit 2; }
   mode=api
   key=$2
   [[ -f /var/lib/arc-support-lab/api-mode ]] || { echo 'Prepare an isolated API lab first.' >&2; exit 1; }
@@ -40,12 +40,19 @@ profile_opts=()
 if [[ $mode = api ]]; then
   relay=platform-lab-inference
   ! systemctl is-active --quiet "$relay" || { echo 'API relay already active.' >&2; exit 1; }
-  mapfile -t addresses < <(getent ahostsv4 api.openai.com | awk '$2 == "STREAM" && !seen[$1]++ {print $1}')
-  (( ${#addresses[@]} > 0 ))
-  allow=$(printf '%s/32 ' "${addresses[@]}")
-  token=$(mktemp -p /run arc-support-lab-relay.XXXXXXXX)
-  trap 'rm -f -- "$token"' EXIT
-  openssl rand -hex 32 >"$token"
+  if [[ $1 == --boat-relay ]]; then
+    [[ $key =~ ^/run/support-lab-[0-9]+/token$ ]]
+    token=$key
+    grep -qxE '[0-9a-f]{64}' "$token"
+    curl -fsS --max-time 5 http://127.0.0.1:32905/healthz | grep -qx 'support-lab-api:gpt-6.2-sol:low'
+  else
+    mapfile -t addresses < <(getent ahostsv4 api.openai.com | awk '$2 == "STREAM" && !seen[$1]++ {print $1}')
+    (( ${#addresses[@]} > 0 ))
+    allow=$(printf '%s/32 ' "${addresses[@]}")
+    token=$(mktemp -p /run arc-support-lab-relay.XXXXXXXX)
+    trap 'rm -f -- "$token"' EXIT
+    openssl rand -hex 32 >"$token"
+  fi
   profile_opts+=(-p "LoadCredential=relay-token:$token")
 fi
 # Copy only pinned dependencies, under the service identity.
@@ -88,13 +95,19 @@ elif sys.argv[1] == 'api':
     tmp.write_text(json.dumps(config))
     tmp.replace(p)
 PY
-if [[ $mode = api ]]; then
+if [[ $mode = api && $1 == --boat-relay ]]; then
+  systemd-run --quiet --collect --unit="$relay" -p Type=exec -p DynamicUser=yes \
+    -p IPAddressDeny=any -p IPAddressAllow=localhost -p NoNewPrivileges=yes \
+    -p RuntimeMaxSec=3600 /usr/bin/socat TCP4-LISTEN:32904,bind=127.0.0.1,reuseaddr,fork TCP4:127.0.0.1:32905
+elif [[ $mode = api ]]; then
   systemd-run --quiet --collect --unit="$relay" -p Type=exec -p DynamicUser=yes \
     -p IPAddressDeny=any -p "IPAddressAllow=127.0.0.0/8 $allow" -p NoNewPrivileges=yes \
     -p ProtectHome=yes -p ProtectSystem=strict -p PrivateTmp=yes -p PrivateDevices=yes \
     -p RuntimeMaxSec=3600 -p "LoadCredential=provider-key:$key" -p "LoadCredential=relay-token:$token" \
     -p "LoadCredential=relay-script:$PWD/scripts/support-lab/inference.py" \
     /bin/bash -ec 'exec /usr/bin/python3 -I "$CREDENTIALS_DIRECTORY/relay-script" "$@"' bash "${addresses[@]}"
+fi
+if [[ $mode = api ]]; then
   trap 'systemctl stop "$unit" "$relay" || true; rm -f -- "$token"' EXIT
   systemd-run --quiet --collect --unit="$unit" "${opts[@]}" -E HOME="/var/lib/$unit" \
     -p "BindsTo=$relay.service" -p "After=$relay.service" \
