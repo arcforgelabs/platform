@@ -1,17 +1,127 @@
 """Offline tests. No Linux lab, credentials or network required."""
 import importlib.util
+from io import BytesIO
+import json
 from pathlib import Path
 import stat
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("lab_ci", Path(__file__).with_name("ci.py"))
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
+spec = importlib.util.spec_from_file_location("lab_inference", Path(__file__).with_name("inference.py"))
+inference = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inference)
 
 
 class LabChecks(unittest.TestCase):
+    def test_stream_requires_both_a_complete_draft_and_the_terminator(self):
+        partial = b'data: {"choices":[{"delta":{"content":"fixture"}}]}\n\n'
+        stop = b'data: {"choices":[{"finish_reason":"stop"}]}\n\n'
+        done = b'data: [DONE]\n\n'
+        body, _ = inference.read_completion(BytesIO(partial + stop + done), True, float("inf"))
+        self.assertEqual(body, partial + stop + done)
+        for incomplete in (partial, partial + stop, partial + done):
+            with self.assertRaises(ValueError):
+                inference.read_completion(BytesIO(incomplete), True, float("inf"))
+
+    def test_api_request_is_pinned_to_text_model_reasoning_and_cost(self):
+        turn_id = "12345678-1234-1234-1234-123456789abc"
+        evidence = {"question": "a fixture", "publicConversation": []}
+        active = (turn_id, evidence, float("inf"))
+        marker = f"PLATFORM_SUPPORT_LAB_TURN={turn_id}"
+        incoming = {"model": "gpt-6.2-sol", "messages": [
+                        {"role": "system", "content": marker}, {"role": "user", "content": "a fixture"}
+                    ],
+                    "stream": True, "store": True, "service_tier": "priority",
+                    "reasoning_effort": "high", "max_completion_tokens": 65000,
+                    "tools": [{"type": "function"}], "tool_choice": "required"}
+        result = inference.payload(json.dumps(incoming), active)
+        self.assertEqual(result, {
+            "model": "gpt-6.2-sol",
+            "messages": [{"role": "developer", "content": inference.LAB_INSTRUCTIONS},
+                         {"role": "user", "content": json.dumps(evidence, separators=(",", ":"))}],
+            "stream": True,
+            "reasoning_effort": "low", "service_tier": "default", "store": False,
+            "max_completion_tokens": 640, "stream_options": {"include_usage": True},
+        })
+        for override in ({"model": "other"},
+                         {"messages": [{"role": "tool", "content": "fixture"}]},
+                         {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]}):
+            with self.assertRaises(ValueError):
+                inference.payload(json.dumps({**incoming, **override}), active)
+        with self.assertRaises(ValueError):
+            inference.payload(json.dumps(incoming), ("different-turn", evidence, float("inf")))
+        with self.assertRaises(ValueError):
+            inference.payload(json.dumps(incoming), (turn_id, evidence, 0))
+        incoming["messages"] += [
+            {"role": "assistant", "content": "earlier private draft"},
+            {"role": "user", "content": "a fixture"},
+        ]
+        with self.assertRaises(ValueError):
+            inference.payload(json.dumps(incoming), active)
+        incoming["messages"].append({"role": "user", "content": marker})
+        self.assertEqual(inference.payload(json.dumps(incoming), active), result)
+
+    def test_api_relay_caps_attempts_and_input_reservations(self):
+        ledger = SimpleNamespace(calls=0, reserved=0)
+        for _ in range(inference.MAX_REQUESTS):
+            self.assertTrue(inference.Relay.reserve(ledger, 100))
+        self.assertFalse(inference.Relay.reserve(ledger, 1))
+        ledger.calls = 1
+        ledger.reserved = inference.MAX_INPUT_BUDGET
+        self.assertFalse(inference.Relay.reserve(ledger, 1))
+
+    def test_api_relay_retries_the_same_turn_until_it_completes(self):
+        turn_id = "12345678-1234-1234-1234-123456789abc"
+        active = (turn_id, {"question": "a fixture"}, float("inf"))
+        incoming = json.dumps({
+            "model": inference.MODEL,
+            "messages": [{"role": "user", "content": f"PLATFORM_SUPPORT_LAB_TURN={turn_id}"}],
+        }).encode()
+        handler = inference.Handler.__new__(inference.Handler)
+        handler.path = inference.ROUTE
+        handler.headers = {"Content-Length": str(len(incoming)), "Authorization": "Bearer fixture"}
+        handler.server = SimpleNamespace(token=b"Bearer fixture", active_turn=active, addresses=[], key="fixture",
+                                         calls=0, reserved=0)
+        handler.server.reserve = lambda size: inference.Relay.reserve(handler.server, size)
+        handler.send_error = Mock()
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+        handler.wfile = BytesIO()
+        with patch.object(inference, "ProviderConnection") as provider, patch("builtins.print"):
+            provider.return_value.getresponse.side_effect = [
+                SimpleNamespace(status=429),
+                SimpleNamespace(status=200, read=lambda _: b'{"choices":[{"finish_reason":"stop"}]}'),
+            ]
+            for _ in range(3):
+                handler.rfile = BytesIO(incoming)
+                handler.do_POST()
+        self.assertEqual([call.args for call in handler.send_error.call_args_list], [(429,), (400,)])
+        handler.send_response.assert_called_once_with(200)
+        self.assertEqual(handler.server.calls, 2)
+        self.assertIsNone(handler.server.active_turn)
+
+    def test_paid_checks_require_explicit_api_mode(self):
+        mode = SimpleNamespace(
+            lstat=lambda: SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0),
+            read_text=lambda: "api\n",
+        )
+        with patch.object(ci, "MODE", mode), patch.object(ci, "require_api_relay") as relay:
+            with self.assertRaises(SystemExit):
+                ci.require_mode(False)
+            relay.assert_not_called()
+            ci.require_mode(True)
+            relay.assert_called_once()
+        with patch.object(ci, "MODE") as absent:
+            absent.lstat.side_effect = FileNotFoundError
+            for api in (False, True):
+                with self.assertRaises(SystemExit):
+                    ci.require_mode(api)
+
     def test_context(self):
         event = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",
                      GITHUB_REPOSITORY="arcforgelabs/platform", GITHUB_REF="refs/heads/main",

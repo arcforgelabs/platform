@@ -1,5 +1,6 @@
 """Run both synthetic drivers on an already prepared, single-user lab."""
 import os
+import http.client
 from pathlib import Path
 import platform
 import re
@@ -10,6 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 SOCKET = Path("/run/platform-lab-agent/draft.sock")
 CLIENT = Path("/run/arc-support-lab/client.json")
+MODE = Path("/run/arc-support-lab/inference-mode")
 STAFF = "/var/lib/arc-support-lab/staff.json"
 
 
@@ -60,8 +62,34 @@ def checks(node):
         b"Verified separate ticket, member and account drafts.", staff=True)
 
 
+def require_api_relay():
+    connection = http.client.HTTPConnection("127.0.0.1", 32904, timeout=3)
+    try:
+        connection.request("GET", "/healthz")
+        response = connection.getresponse()
+        require(response.status == 200 and
+                response.read(64) == b"support-lab-api:gpt-6.2-sol:low\n",
+                "Expected the isolated GPT-6.2 Sol relay")
+    finally:
+        connection.close()
+
+
+def require_mode(api):
+    try:
+        info = MODE.lstat()
+    except FileNotFoundError:
+        raise SystemExit("Run the lab preview to prepare its inference mode") from None
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+            "Invalid Support Lab inference mode file")
+    require(MODE.read_text() == ("api\n" if api else "local\n"),
+            "Use --run for local inference or --run-api for the prepared API lab")
+    if api:
+        require_api_relay()
+
+
 def main():
-    require(sys.argv[1:] == ["--run"], "Opt in with --run on a prepared synthetic lab")
+    require(sys.argv[1:] in (["--run"], ["--run-api"]),
+            "Opt in with --run or --run-api on a prepared synthetic lab")
     require(eligible(os.environ), "This CI context is not eligible for Support Lab")
     require(sys.platform == "linux" and platform.machine() == "x86_64" and os.geteuid() != 0,
             "Run as the unprivileged Linux x86-64 lab user")
@@ -84,6 +112,7 @@ def main():
     profile = os.fstat(0)
     require(private_file(profile, 0) and os.readlink("/proc/self/fd/0") == STAFF,
             "Expected the root-owned synthetic staff file on stdin")
+    require_mode(sys.argv[1:] == ["--run-api"])
     # Keep this open for both drivers. They share one lab and one model.
     with CLIENT.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

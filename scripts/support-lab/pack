@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 root=$tmp/platform-support-lab
 mkdir -p "$root"/{scripts/support-lab,tofu/chatwoot-host,ui}
-cp scripts/support-lab/{lab,agent,channel,bridge.py,multiplayer.py,open.py,gateway,config.py,seed.rb,package.json,package-lock.json,README.md,pack} "$root/scripts/support-lab/"
+cp scripts/support-lab/{lab,agent,channel,bridge.py,inference.py,ci.py,multiplayer.py,open.py,gateway,config.py,seed.rb,package.json,package-lock.json,README.md,pack} "$root/scripts/support-lab/"
 mkdir -p "$root/extensions/chatwoot"
 mkdir -p "$root/extensions/chatwoot/browser"
 cp extensions/chatwoot/browser/details.{js,css} "$root/extensions/chatwoot/browser/"

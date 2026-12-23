@@ -5,7 +5,20 @@ umask 077
 cd "$(dirname "$0")/../.."
 [[ $EUID == 0 ]] || exit 1
 unit=arc-support-lab-ui
+mode=local
+if (( $# )); then
+  [[ $# = 2 && $1 = --api ]] || { echo 'Usage: gateway [--api /path/to/root-only-key]' >&2; exit 2; }
+  mode=api
+  key=$2
+  [[ -f /var/lib/arc-support-lab/api-mode ]] || { echo 'Prepare an isolated API lab first.' >&2; exit 1; }
+  [[ $key = /* && $key != *:* && -f $key && ! -L $key && $(stat -c '%u:%a' "$key") = 0:600 ]]
+fi
+if [[ $mode = local && -e /var/lib/arc-support-lab/api-mode ]]; then
+  echo 'This lab retains API-mode data. Start its API gateway.' >&2
+  exit 1
+fi
 if systemctl is-active --quiet "$unit"; then
+  [[ $mode = local ]] || { echo 'Use a separate fresh lab for API mode.' >&2; exit 1; }
   bash scripts/support-lab/channel
   exec bash scripts/support-lab/lab preview
 fi
@@ -16,19 +29,45 @@ fi
 user=${LAB_USER:-${SUDO_USER:-arcforge-local-pilot}}
 [[ $(id -u "$user") != 0 ]]
 home=$(getent passwd "$user" | cut -d: -f6)
+if [[ $mode = api ]]; then
+  runuser -u "$user" -- /usr/bin/env -i HOME="$home" PATH=/usr/local/bin:/usr/bin:/bin \
+    bash ui/preview --prepare-lab
+fi
 opts=(-p DynamicUser=yes -p User="$unit" -p StateDirectory="$unit" -p StateDirectoryMode=0700
   -p WorkingDirectory="/var/lib/$unit" -p UMask=0077 -p PrivateTmp=yes -p PrivateDevices=yes
   -p ProtectHome=yes -p IPAddressDeny=any -p IPAddressAllow=localhost -p NoNewPrivileges=yes)
+profile_opts=()
+if [[ $mode = api ]]; then
+  relay=platform-lab-inference
+  ! systemctl is-active --quiet "$relay" || { echo 'API relay already active.' >&2; exit 1; }
+  mapfile -t addresses < <(getent ahostsv4 api.openai.com | awk '$2 == "STREAM" && !seen[$1]++ {print $1}')
+  (( ${#addresses[@]} > 0 ))
+  allow=$(printf '%s/32 ' "${addresses[@]}")
+  token=$(mktemp -p /run arc-support-lab-relay.XXXXXXXX)
+  trap 'rm -f -- "$token"' EXIT
+  openssl rand -hex 32 >"$token"
+  profile_opts+=(-p "LoadCredential=relay-token:$token")
+fi
 # Copy only pinned dependencies, under the service identity.
 root=/var/lib/$unit/runtime
 runuser -u "$user" -- tar cf - -C "$home/.cache/arc-console/x64/node-26.13.1/bin" node -C "$home/.cache/arc-support-deps" node_modules |
   systemd-run --quiet --wait --pipe --collect "${opts[@]}" /bin/bash -ec 'mkdir -p runtime; tar xf - -C runtime --no-same-owner'
-systemd-run --quiet --wait --pipe --collect "${opts[@]}" /usr/bin/python3 -I - <<'PY'
+systemd-run --quiet --wait --pipe --collect "${opts[@]}" "${profile_opts[@]}" /usr/bin/python3 -I - "$mode" <<'PY'
 from pathlib import Path
-import secrets, json
+import secrets, json, os, sys
 p = Path('.openclaw/openclaw.json')
 p.parent.mkdir(mode=0o700, exist_ok=True)
-model = 'muse-glimmer-1.5:30b-q4_K'
+provider, model = 'ollama', 'muse-glimmer-1.5:30b-q4_K'
+settings = dict(baseUrl='http://127.0.0.1:11434', api='ollama')
+if sys.argv[1] == 'api':
+    provider, model = 'support-lab-api', 'gpt-6.2-sol'
+    settings = dict(baseUrl='http://127.0.0.1:32904/v1', api='openai-completions',
+                    apiKey=(Path(os.environ['CREDENTIALS_DIRECTORY']) / 'relay-token').read_text().strip())
+settings['models'] = [dict(id=model, name=model)]
+if provider == 'support-lab-api':
+    settings['models'][0].update(reasoning=True, compat=dict(supportedReasoningEfforts=['low']))
+if p.exists() and json.loads(p.read_text())['agents']['defaults']['model']['primary'] != provider + '/' + model:
+    raise SystemExit('Use a fresh lab state directory to switch inference modes')
 if not p.exists():
     with p.open('x') as f:
         json.dump(dict(
@@ -36,20 +75,45 @@ if not p.exists():
                          auth=dict(mode='token', token=secrets.token_hex(32)),
                          controlUi=dict(allowedOrigins=['http://127.0.0.1:18941'])),
             agents=dict(defaults=dict(systemAgent=dict(agentId='support-lab'), skipBootstrap=True,
-                                      model=dict(primary='ollama/'+model)),
+                                      model=dict(primary=provider+'/'+model)),
                         ownership='explicit', entries={'support-lab':dict(name='Support Lab')}),
             plugins=dict(slots=dict(memory='none')), tools=dict(deny=['*']),
             browser=dict(enabled=False), discovery=dict(mdns=dict(mode='off')),
-            models=dict(providers=dict(ollama=dict(baseUrl='http://127.0.0.1:11434',api='ollama',
-                                                   models=[dict(id=model,name=model)])))
+            models=dict(providers={provider:settings})
         ), f)
+elif sys.argv[1] == 'api':
+    config = json.loads(p.read_text())
+    config['models']['providers'][provider] = settings
+    tmp = p.with_suffix('.relay.tmp')
+    tmp.write_text(json.dumps(config))
+    tmp.replace(p)
 PY
-systemd-run --quiet --collect --unit="$unit" "${opts[@]}" -E OLLAMA_API_KEY=local -E HOME="/var/lib/$unit" \
-  "$root/node" "$root/node_modules/openclaw/openclaw.mjs" gateway run --port 18941 --bind loopback
+if [[ $mode = api ]]; then
+  systemd-run --quiet --collect --unit="$relay" -p Type=exec -p DynamicUser=yes \
+    -p IPAddressDeny=any -p "IPAddressAllow=127.0.0.0/8 $allow" -p NoNewPrivileges=yes \
+    -p ProtectHome=yes -p ProtectSystem=strict -p PrivateTmp=yes -p PrivateDevices=yes \
+    -p RuntimeMaxSec=3600 -p "LoadCredential=provider-key:$key" -p "LoadCredential=relay-token:$token" \
+    -p "LoadCredential=relay-script:$PWD/scripts/support-lab/inference.py" \
+    /bin/bash -ec 'exec /usr/bin/python3 -I "$CREDENTIALS_DIRECTORY/relay-script" "$@"' bash "${addresses[@]}"
+  trap 'systemctl stop "$unit" "$relay" || true; rm -f -- "$token"' EXIT
+  systemd-run --quiet --collect --unit="$unit" "${opts[@]}" -E HOME="/var/lib/$unit" \
+    -p "BindsTo=$relay.service" -p "After=$relay.service" \
+    "$root/node" "$root/node_modules/openclaw/openclaw.mjs" gateway run --port 18941 --bind loopback
+else
+  systemd-run --quiet --collect --unit="$unit" "${opts[@]}" -E OLLAMA_API_KEY=local -E HOME="/var/lib/$unit" \
+    "$root/node" "$root/node_modules/openclaw/openclaw.mjs" gateway run --port 18941 --bind loopback
+fi
 for i in {1..90}; do
   if curl -fsS -o /dev/null http://127.0.0.1:18941/healthz 2>/dev/null; then
     bash scripts/support-lab/channel
     echo 'Open http://127.0.0.1:18941/chat/support-lab'
+    if [[ $mode = api ]]; then
+      systemctl is-active --quiet "$relay"
+      bash scripts/support-lab/lab preview
+      rm -f -- "$token"
+      trap - EXIT
+      exit
+    fi
     exec bash scripts/support-lab/lab preview
   fi
   sleep 1
