@@ -53,6 +53,11 @@ class LabChecks(unittest.TestCase):
             relay.assert_not_called()
             ci.require_mode(True)
             relay.assert_called_once()
+        with patch.object(ci, "MODE") as absent:
+            absent.lstat.side_effect = FileNotFoundError
+            for api in (False, True):
+                with self.assertRaises(SystemExit):
+                    ci.require_mode(api)
 
     def test_context(self):
         event = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",

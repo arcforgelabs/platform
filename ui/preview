@@ -35,7 +35,8 @@ install_tool pnpm-10.28.0 https://registry.npmjs.org/pnpm/-/pnpm-10.28.0.tgz 9b0
 export PATH="$cache/node-26.13.1/bin:$PATH"
 pnpm="$cache/pnpm-10.28.0/bin/pnpm.cjs"
 if [[ ${1:-} == --prepare-lab ]]; then
-  exec bash ../scripts/support-lab/agent --prepare-only
+  bash ../scripts/support-lab/agent --prepare-only
+  exit
 fi
 if [[ ${1:-} == --real-lab ]]; then
   if [[ ${SUPPORT_LAB_INFERENCE:-} = api ]]; then

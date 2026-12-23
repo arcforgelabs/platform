@@ -24,7 +24,8 @@ case ${1:-up} in
       if systemctl is-active --quiet "$prefix-$unit"; then systemctl stop "$prefix-$unit"; fi
     done
     if systemctl is-active --quiet platform-lab-inference; then
-      systemctl stop arc-support-lab-ui platform-lab-inference
+      if systemctl is-active --quiet arc-support-lab-ui; then systemctl stop arc-support-lab-ui; fi
+      systemctl stop platform-lab-inference
     fi
     for name in "${names[@]}"; do
       if podman container exists "$prefix-$name"; then

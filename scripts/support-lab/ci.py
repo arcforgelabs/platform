@@ -78,8 +78,7 @@ def require_mode(api):
     try:
         info = MODE.lstat()
     except FileNotFoundError:
-        require(not api, "Expected a prepared API lab")
-        return
+        raise SystemExit("Run the lab preview to prepare its inference mode") from None
     require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
             "Invalid Support Lab inference mode file")
     require(MODE.read_text() == ("api\n" if api else "local\n"),
