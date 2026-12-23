@@ -13,6 +13,10 @@ if (( $# )); then
   [[ -f /var/lib/arc-support-lab/api-mode ]] || { echo 'Prepare an isolated API lab first.' >&2; exit 1; }
   [[ $key = /* && $key != *:* && -f $key && ! -L $key && $(stat -c '%u:%a' "$key") = 0:600 ]]
 fi
+if [[ $mode = local && -e /var/lib/arc-support-lab/api-mode ]]; then
+  echo 'This lab retains API-mode data. Start its API gateway.' >&2
+  exit 1
+fi
 if systemctl is-active --quiet "$unit"; then
   [[ $mode = local ]] || { echo 'Use a separate fresh lab for API mode.' >&2; exit 1; }
   bash scripts/support-lab/channel

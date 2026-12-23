@@ -59,6 +59,11 @@ case ${1:-up} in
   *) echo 'Usage: lab up [--api]|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
 esac
 if (( $# > 1 )); then [[ $# = 2 && $1 = up && $2 = --api ]] || exit 2; fi
+if [[ -e $state/api-mode && ${2:-} != --api ]]; then
+  case ${1:-up} in
+    up|db) echo 'This lab retains API-mode data. Use lab up --api.' >&2; exit 1;;
+  esac
+fi
 if [[ ${2:-} = --api && ! -e $state/api-mode ]]; then
   if [[ -e $state/desk.env ]] || systemctl is-active --quiet arc-support-lab-ui; then
     echo 'Use a fresh, separate host for the API lab.' >&2
@@ -78,6 +83,12 @@ fi
 preview(){
   local mode=$1
   local opts=(env -i "HOME=$home" PATH=/usr/local/bin:/usr/bin:/bin PORT=32886)
+  local inference_mode=local
+  if [[ -e $state/api-mode ]]; then
+    systemctl is-active --quiet platform-lab-inference ||
+      { echo 'Start the API gateway before using this lab preview.' >&2; return 1; }
+    inference_mode=api
+  fi
   if [[ $mode = check ]]; then
     runuser -u "$user" -- "${opts[@]}" "$home/.cache/arc-console/x64/node-26.13.1/bin/node" ui/e2e/fixtures/support-lab-check.mjs --real
     return
@@ -98,11 +109,9 @@ preview(){
     done
     [[ -S /run/platform-lab-agent/draft.sock ]] || exit 1
   fi
-  local inference_mode=local
-  if systemctl is-active --quiet platform-lab-inference; then
+  if [[ $inference_mode = api ]]; then
     [[ -S /run/platform-lab-agent/draft.sock ]] || exit 1
     opts+=(SUPPORT_LAB_INFERENCE=api)
-    inference_mode=api
   fi
   printf '%s\n' "$inference_mode" >"$state/inference-mode"
   install -m 644 "$state/inference-mode" /run/arc-support-lab/inference-mode

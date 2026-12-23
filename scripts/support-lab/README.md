@@ -38,7 +38,8 @@ or existing OpenClaw agent are required.
 ## Run without Ollama
 
 Use a fresh, single-user Linux host for the synthetic lab. The API launcher
-leaves an existing Support Lab gateway alone. Put the approved, capped test
+leaves an existing Support Lab gateway alone. An API lab keeps its retained
+data in API mode when it stops. Put the approved, capped test
 key in a root-owned Linux file with mode `0600`. The file contains only the key.
 Keep it outside the checkout and use a short-lived key.
 

@@ -1,5 +1,6 @@
 """Offline tests. No Linux lab, credentials or network required."""
 import importlib.util
+from io import BytesIO
 import json
 from pathlib import Path
 import stat
@@ -16,6 +17,16 @@ spec.loader.exec_module(inference)
 
 
 class LabChecks(unittest.TestCase):
+    def test_stream_requires_both_a_complete_draft_and_the_terminator(self):
+        partial = b'data: {"choices":[{"delta":{"content":"fixture"}}]}\n\n'
+        stop = b'data: {"choices":[{"finish_reason":"stop"}]}\n\n'
+        done = b'data: [DONE]\n\n'
+        body, _ = inference.read_completion(BytesIO(partial + stop + done), True, float("inf"))
+        self.assertEqual(body, partial + stop + done)
+        for incomplete in (partial, partial + stop, partial + done):
+            with self.assertRaises(ValueError):
+                inference.read_completion(BytesIO(incomplete), True, float("inf"))
+
     def test_api_request_is_pinned_to_text_model_reasoning_and_cost(self):
         incoming = {"model": "gpt-6.2-sol", "messages": [{"role": "user", "content": "a fixture"}],
                     "stream": True, "store": True, "service_tier": "priority",

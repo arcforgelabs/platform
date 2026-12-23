@@ -1,6 +1,6 @@
 """Private loopback relay for the synthetic lab's single API model."""
 from hmac import compare_digest
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import ipaddress
 import json
@@ -89,6 +89,41 @@ class Relay(HTTPServer):
         return True
 
 
+def read_completion(response, stream, deadline):
+    """Hold the small private draft until the provider completes its response."""
+    if not stream:
+        body = response.read(MAX_RESPONSE + 1)
+        if len(body) > MAX_RESPONSE:
+            raise ValueError("incomplete completion")
+        item = json.loads(body)
+        if not any(choice.get("finish_reason") == "stop" for choice in item.get("choices", [])):
+            raise ValueError("incomplete completion")
+        return body, item.get("usage")
+    body = bytearray()
+    usage = None
+    finished = False
+    while len(body) < MAX_RESPONSE and time.monotonic() < deadline:
+        line = response.readline(MAX_RESPONSE - len(body))
+        if not line:
+            break
+        body.extend(line)
+        if not line.startswith(b"data:"):
+            continue
+        event = line[5:].strip()
+        if event == b"[DONE]":
+            if finished and line.endswith(b"\n"):
+                return bytes(body) + b"\n", usage
+            break
+        item = json.loads(event)
+        if item.get("error"):
+            break
+        if any(choice.get("finish_reason") == "stop" for choice in item.get("choices", [])):
+            finished = True
+        if isinstance(item.get("usage"), dict):
+            usage = item["usage"]
+    raise ValueError("incomplete stream")
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 50
 
@@ -137,27 +172,24 @@ class Handler(BaseHTTPRequestHandler):
             if response.status != 200:
                 self.send_error(429 if response.status == 429 else 502)
                 return
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream" if request["stream"] else "application/json")
-            self.end_headers()
-            remaining = MAX_RESPONSE
-            while remaining > 0 and time.monotonic() - started < 80:
-                chunk = response.readline(remaining) if request["stream"] else response.read(remaining)
-                if not chunk:
-                    break
-                remaining -= len(chunk)
-                try:
-                    text = chunk.removeprefix(b"data:") if request["stream"] else chunk
-                    count = json.loads(text).get("usage")
-                    if isinstance(count, dict):
-                        usage = {k: count[k] for k in ("prompt_tokens", "completion_tokens")
-                                 if type(count.get(k)) is int and count[k] >= 0}
-                except (ValueError, AttributeError):
-                    pass
-                self.wfile.write(chunk)
-        except OSError:
-            # Close the stream on transport failure. Never forward upstream error text.
-            pass
+            body, count = read_completion(response, request["stream"], started + 80)
+            if isinstance(count, dict):
+                usage = {k: count[k] for k in ("prompt_tokens", "completion_tokens")
+                         if type(count.get(k)) is int and count[k] >= 0}
+        except (HTTPException, OSError, ValueError, AttributeError, TypeError):
+            try:
+                self.send_error(502)
+            except OSError:
+                pass
+        else:
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream" if request["stream"] else "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:
+                pass  # The caller disconnected.
         finally:
             conn.close()
             print(json.dumps({"request": self.server.calls, "seconds": round(time.monotonic() - started, 2),
