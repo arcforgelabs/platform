@@ -141,7 +141,8 @@ class Wallet:
             key = q["reservationId"]
             row = self.db.execute("""SELECT * FROM holds WHERE reservation=? AND service='ai'
                 AND receipt IS NULL""", (key,)).fetchone()
-            require(row and row["quote"] == canonical(q))
+            require(row and row["quote"] == canonical(q) and not row["reflected"]
+                    and row["outstanding"] == q["maximumE8"] and row["micros"] == q["ceilingMicros"])
             call = self.db.execute("SELECT * FROM chargeable_calls WHERE reservation=?", (key,)).fetchone()
             require(call and call["account"] == job["account"] and type(revision) is int
                     and call["revision"] == revision and call["usage"] is None)
@@ -150,9 +151,20 @@ class Wallet:
             require(self.runtime.attested_revision(job["account"], job) == revision
                     and self.runtime.ready(dict(job), revision) is True)
             proof = json.loads(row["proof"])
+            at = amount(self.readers.now_ms())
+            day_end = (q["reservedAt"] // 86400000 + 1) * 86400000
+            expires = min(proof["expires"], q["expires"], day_end)
+            require(q["reservedAt"] <= at < expires)
+            _, current = self._funding(job, revision, "ai", None, at)
+            require(current.grant_id == row["grant_id"])
+            for field in ("account", "customer", "contract", "grant_id", "purchase", "project",
+                          "key_ref", "service_account_id", "version", "revision"):
+                require(proof[field] == getattr(current, field))
+            # The checkpoint already subtracts this reservation. Exact funding is sufficient.
+            require(self._checkpoint(current) >= 0)
             require(self.readers.claim_verified(dict(job, revision=revision), dict(q), proof.copy()) is True)
-            expires = min(proof["expires"], q["expires"])
-            require(q["reservedAt"] <= amount(self.readers.now_ms()) < expires)
+            expires = min(expires, current.expires)
+            require(at <= amount(self.readers.now_ms()) < expires)
             self.db.execute("INSERT INTO claims VALUES(?,?)", (key, state["epoch"]))
             return dict(self.runtime._dispatch(job, call), freezeId=state["epoch"], expires=expires)
 
