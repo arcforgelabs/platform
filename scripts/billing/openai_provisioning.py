@@ -1,4 +1,4 @@
-"""First paid credit -> dedicated OpenAI identity. Private gateway library only.
+"""First verified funding -> dedicated OpenAI identity. Private gateway library only.
 
 No CLI, scheduler, network transport or authority to bootstrap accounts. The
 trusted gateway supplies authenticated readers and a single-attempt writer.
@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import tempfile
+import approved_credit
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -124,13 +125,23 @@ def _locked(s, account, rotate_from):
     row = data["accounts"][account]
     project = s.project
     require(IDENTIFIER.fullmatch(project) and project.startswith("proj_"))
+    # The server's funding selector can return an approved CREDIT as well
+    # as a paid commit. Never synthesize a Stripe session for a gift.
     paid = dict(s.first_paid(account))
+    def funding_valid():
+        if paid["purchase"].startswith("award_"):
+            return (paid.get("source") == "credit" and "session" not in paid
+                    and "paid" not in paid
+                    and approved_credit.verified_award(s.awards, paid, paid["cents"]) is not None)
+        return (paid.get("source", "stripe") == "stripe"
+                and re.fullmatch(r"cs_live_[A-Za-z0-9]+", paid["session"])
+                and paid["paid"] is True and paid["refunded"] is False and paid["disputed"] is False)
+
     require(paid["account"] == account and paid["project"] == project
             and paid["environment"] == "prod" and paid["currency"] == "AUD"
-            and re.fullmatch(r"cs_live_[A-Za-z0-9]+", paid["session"])
             and type(paid["cents"]) is int and paid["cents"] > 0
-            and all(paid[k] is True for k in ("verified", "eligible", "paid", "grantConfirmed"))
-            and paid["refunded"] is False and paid["disputed"] is False)
+            and all(paid[k] is True for k in ("verified", "eligible", "grantConfirmed"))
+            and funding_valid())
     owner = {k: paid[k] for k in ("account", "customer", "contract", "grantId", "purchase", "project")}
     require(all(IDENTIFIER.fullmatch(v) for v in owner.values()))
 
@@ -138,7 +149,7 @@ def _locked(s, account, rotate_from):
 
     def eligible():
         require(s.guard_installed() is True and s.exclusive_payer(dict(owner)) is True
-                and s.first_paid(account) == paid and inventory() == data)
+                and s.first_paid(account) == paid and funding_valid() and inventory() == data)
         if frozen:
             require(s.frozen_and_drained(account) is True)
 
