@@ -8,6 +8,30 @@ from tempfile import TemporaryDirectory
 import release_records as r
 
 
+class MountIdentity(unittest.TestCase):
+    def test_local_mount_only(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)/"entry"
+            path.touch()
+            info = path.lstat()
+            original = r._stat_identity
+
+            def read(child, parent):
+                def view(name, st):
+                    return (*original(name, st)[:2], child if name == path else parent)
+                with patch.object(r, "_stat_identity", view):
+                    return r._birth(path, info)
+
+            self.assertEqual(read(17, 17), read(42, 42))
+            with self.assertRaises(RuntimeError):
+                read(42, 17)
+            moved = Path(folder)/"new"
+            moved.mkdir()
+            before = r._birth(path, info)
+            new = path.rename(moved/path.name)
+            self.assertNotEqual(before, r._birth(new, new.lstat()))
+
+
 @unittest.skipUnless(os.getuid() == 0, "root fixture")
 class RecordsTest(unittest.TestCase):
     def setUp(self):

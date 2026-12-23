@@ -24,7 +24,7 @@ ROOT = Path("/var/lib/writerstage-release")
 _need = service._need
 
 
-def _birth(path, info):
+def _stat_identity(path, info):
     # Linux statx. Directory ctime changes as child files are created.
     data = ctypes.create_string_buffer(256)
     query = ctypes.CDLL(None).statx
@@ -35,7 +35,23 @@ def _birth(path, info):
           and struct.unpack_from("=Q", data, 32)[0] == info.st_ino)
     sec, ns = struct.unpack_from("=qI", data, 80)
     _need(sec > 0 and ns < 10**9)
-    return [sec, ns, struct.unpack_from("=Q", data, 144)[0]]
+    major, minor = struct.unpack_from("=II", data, 136)
+    _need(os.makedev(major, minor) == info.st_dev)
+    return sec, ns, struct.unpack_from("=Q", data, 144)[0]
+
+
+def _birth(path, info):
+    # The sealed supervisor and the withdrawal role may use different
+    # mount namespaces. Check mount equality locally on each read. Bind
+    # the durable receipt to the same object AND its original parent.
+    parent = path.parent.lstat()
+    _need(stat.S_ISDIR(parent.st_mode) and parent.st_dev == info.st_dev)
+    sec, ns, mount = _stat_identity(path, info)
+    start, subsec, parent_mount = _stat_identity(path.parent, parent)
+    _need(mount > 0 and mount == parent_mount
+          and os.path.samestat(path.parent.lstat(), parent)
+          and os.path.samestat(path.lstat(), info))
+    return [sec, ns, parent.st_dev, parent.st_ino, start, subsec]
 
 
 def _pin(value):
