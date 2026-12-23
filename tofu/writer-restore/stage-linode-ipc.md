@@ -22,7 +22,7 @@ Assign Planner(sock, pins) to stage_linode.INSTALLATION. Delegate the Linode
 service's receive_reservation and serve_once to a single Supervisor(sock,pins)
 instance. Use the same pins on the service binding. Close both ends in finally
 including on abandoned purchase, lost planner or failed initialization.
-Keep the supervisor alive until the planner receives the final reply. EOF,
+Keep both peers alive through the final receipt exchange. EOF,
 wrong scope, reordered or duplicate calls, expired time and watch or peer
 death refuse the exchange. The parent service must withdraw on failure and
 the independent guard must reconcile missing proof. Never retry an uncertain
@@ -42,3 +42,24 @@ the spend approval independently before any write login.
 The offline test uses in-process Linux seqpacket endpoints with fixture roles
 and a separate account validation check. No real user or provider grant,
 independent process isolation or deployment was tested.
+
+## Final receipt
+
+The Python interfaces stay unchanged. The plan retirement reply is still
+literal true. On the apply phase only, after verified withdrawal, the
+supervisor sends [true, nonce] using a fresh 32-byte random challenge
+encoded as 64 lowercase hexadecimal characters. The planner verifies
+that exact shape and the live peer, then echoes ["received", nonce] on
+the next sequence in the same phase before returning true to Leases.
+The supervisor waits for that authenticated frame before returning from
+serve_once. Both endpoints advance once for the final acknowledgement.
+Deploy both protocol ends together. No legacy fallback or reconnect.
+
+The supervisor caps the final exchange at three seconds within the
+original deadline. The planner uses its existing deadline. The same
+watcher, peer pidfds and kernel credentials remain required throughout.
+Keep the planner alive for the supervisor's final read and independent
+completion check. On EOF, wrong receipt, timeout, or peer or watcher loss,
+hold and reconcile without repeating withdrawal. An acknowledgement
+proves only that the planner received the reply. It cannot replace the
+independent retirement proof or supervisor completion record.

@@ -86,7 +86,7 @@ Party independently before any connection, including a retained local pidfd.
 No Staff socket, caller-provided target or peer self-description is accepted.
 
 The exact root planner process enters stage_state_channel.listen(window, attempt)
-before Staff startup, then calls the yielded receive_state(pins, planner)
+after watchdog arming and before Staff delivery, then calls the yielded receive_state(pins, planner)
 context factory once after the approved offer is ready. Supply independently
 verified supervisor Pins, broker pidfd, and a local pidfd for the planner.
 Keep the same receive context around the entire fixed plan, attended approval,
@@ -115,3 +115,16 @@ plus the account verification. Longer inventories and boot cleanup still
 need independent scheduling within the original window. No reconnection,
 reissue or replay on disconnect, abort or missing acknowledgement. Keep the
 independent state_gate drain, retirement and explicit denial requirements.
+
+For the five-worker path the planner must be a distinct, newly forked child
+of the service launcher in supervisor after arm. Never move a pre-existing
+outside process into the unit. Enter stage_linode_wire.armed_planner only
+after independent arm validation. The installation must verify the durable
+hold, exact launcher, watchdog, worker cohort, process handles, withdrawal
+marker and both clocks for armed(). Publish listening_once only after both
+listeners are bound. The Staff coordinator must authenticate this original
+planner before sending either wrapper. Linode connects after readiness.
+Keep the planner alive until the Linode supervisor finishes and withdrawal
+of its child logins is independently verified. Finish the state handshake,
+exit the planner, then independently prove drain and withdraw the state key. A missing receipt blocks release. This source
+does not yet launch the planner or provide the installation bindings.
