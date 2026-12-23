@@ -71,20 +71,36 @@ def _unit(row, scope):
     need(unit["id"] == scope.aud_unit and unit["name"] in ("AUD", "AUD (dollars)"))
 
 
-def _contract(row, scope, now):
+def _contract(row, scope, now, stage):
+    stage("CONTRACT_ID")
     need(row["id"] == scope.contract and row["customer_id"] == scope.customer
          and row["rate_card_id"] == scope.rate_card)
-    _active(row, now)
+    stage("CONTRACT_WINDOW")
+    start = _active(row, now)
+    stage("CONTRACT_FREQUENCY")
     need(row["usage_statement_schedule"]["frequency"] == "MONTHLY")
+    stage("CONTRACT_COLLECTION")
     need(row["usage_statement_schedule"].get("minimum_config") is None)
     for key in ("archived_at", "customer_billing_provider_configuration", "hierarchy_configuration", "minimum_config",
                 "prepaid_balance_threshold_configuration", "spend_threshold_configuration"):
         need(row.get(key) is None)
+    # A v2 schedule may explicitly record no billing provider. Require a
+    # single open interval and explicit null, never infer it from missing data.
+    schedule = row.get("billing_provider_configuration_schedule")
+    if schedule not in (None, []):
+        need(type(schedule) is list and len(schedule) == 1)
+        entry = schedule[0]
+        need(type(entry) is dict and set(entry) <= {
+            "billing_provider_configuration", "effective_at", "effective_until"})
+        need(entry["billing_provider_configuration"] is None and entry.get("effective_until") is None)
+        need(start <= _instant(entry["effective_at"]) <= now)
+    stage("CONTRACT_CHARGES")
     for key in ("commits", "usage_filter", "scheduled_charges", "transitions"):
         need(row[key] == [])
     for key in ("credits", "discounts", "subscriptions", "recurring_commits", "recurring_credits", "professional_services",
-                "credit_type_conversion_schedules", "billing_provider_configuration_schedule"):
+                "credit_type_conversion_schedules"):
         need(row.get(key) in (None, []))
+    stage("CONTRACT_MORE")
     need(all(v is False for v in row.get("has_more", {}).values()))
 
 
@@ -129,7 +145,7 @@ def _credit(row, scope, now, contract, rate):
     return Credit(scope.grant_id, uuid(item["id"]), original, remaining, start, end, min([end, *limits]))
 
 
-def read_credit(read, scope, now_ms):
+def read_credit(read, scope, now_ms, *, stage=lambda _: None):
     """UTC milliseconds. Any failure is unavailable, never an inferred zero."""
     try:
         need(type(scope) is Scope and type(now_ms) is int and now_ms > 0)
@@ -140,9 +156,11 @@ def read_credit(read, scope, now_ms):
         customer = read("/v1/customers/" + scope.customer, None)["data"]
         need(customer["id"] == scope.customer and customer["ingest_aliases"] == [scope.account]
              and customer.get("archived_at") is None)
-        contract = _one(read("/v2/contracts/list", dict(customer_id=scope.customer,
-                        covering_date=at, include_archived=False)), cursor=False)
-        _contract(contract, scope, now_ms)
+        page = read("/v2/contracts/list", dict(customer_id=scope.customer,
+                                                covering_date=at, include_archived=False))
+        stage("CONTRACT_ENVELOPE")
+        contract = _one(page, cursor=False)
+        _contract(contract, scope, now_ms, stage)
         rate = _one(read("/v1/contracts/getContractRateSchedule", dict(customer_id=scope.customer,
                     contract_id=scope.contract, at=at, selectors=[dict(product_id=scope.usage_product)])), cursor=False)
         _rate(rate, scope, now_ms)

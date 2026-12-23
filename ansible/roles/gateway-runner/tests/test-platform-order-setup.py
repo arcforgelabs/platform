@@ -97,9 +97,38 @@ class MetronomeCredit(unittest.TestCase):
                 self.assertEqual(out.getvalue(), "METRONOME_CREDIT_HELD " + label + "\n")
         for record, field, value, label in (
                 (self.unit, "is_currency", False, "AUD"), (self.aliases, "next_page", "private", "ALIAS"),
-                (self.contract, "commits", ["private"], "CONTRACT"), (self.rate, "entitled", False, "RATE"),
+                (self.contract, "commits", ["private"], "CONTRACT_CHARGES"), (self.rate, "entitled", False, "RATE"),
                 (self.credit, "type", "PREPAID", "BALANCE"), (self.credit, "balance", 0, "FRESHNESS")):
             with patch.dict(record, {field: value}), self.assertRaises(m.CreditHeld) as error:
+                self.invoke()
+            self.assertEqual(error.exception.stage, label)
+
+    def test_contract_http(self):
+        with patch.object(m, "metronome_reader", return_value=unittest.mock.Mock(
+                side_effect=[*self.pages[:3], m.Refused("Metronome catalogue HTTP 403")])), self.assertRaises(m.CreditHeld) as error:
+            self.invoke()
+        self.assertEqual(error.exception.stage, "CONTRACT_HTTP")
+        self.assertEqual(self.out.getvalue(), "")
+
+    def test_contract_variants(self):
+        empty = dict(effective_at=self.contract["starting_at"], billing_provider_configuration=None)
+        self.contract["billing_provider_configuration_schedule"] = [empty]
+        self.invoke()
+        self.assertIn("verified AUD", self.out.getvalue())
+        for value in ([empty, empty], [dict(empty, billing_provider_configuration={})],
+                      [dict(empty, effective_until="future")], [dict(effective_at=empty["effective_at"])],
+                      [dict(empty, effective_at="2099-01-01T00:00:00Z")]):
+            with patch.dict(self.contract, billing_provider_configuration_schedule=value), self.assertRaises(m.CreditHeld) as error:
+                self.invoke()
+            self.assertEqual(error.exception.stage, "CONTRACT_COLLECTION")
+        for row, change, label in (
+                (self.pages[3], dict(cursor="private"), "CONTRACT_ENVELOPE"),
+                (self.contract, dict(customer_id="other"), "CONTRACT_ID"),
+                (self.contract, dict(ending_before=empty["effective_at"]), "CONTRACT_WINDOW"),
+                (self.contract, dict(usage_statement_schedule={}), "CONTRACT_FREQUENCY"),
+                (self.contract, dict(customer_billing_provider_configuration={}), "CONTRACT_COLLECTION"),
+                (self.contract, dict(has_more={"credits": True}), "CONTRACT_MORE")):
+            with patch.dict(row, change), self.assertRaises(m.CreditHeld) as error:
                 self.invoke()
             self.assertEqual(error.exception.stage, label)
 
