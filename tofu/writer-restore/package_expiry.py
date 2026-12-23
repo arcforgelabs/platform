@@ -153,6 +153,22 @@ def _absent(path):
     return False
 
 
+def _pending():
+    return STAFF.parent / ".writerstage-2059.pending"
+
+
+def _cancel_publication():
+    # The only possible source of the no-replace rename. If the publisher
+    # already won, the final name is withdrawn below. Never skip either.
+    unit._trusted(STAFF.parent)
+    try:
+        unit._pinned(_pending(), STAFF_SHA256)
+        _pending().unlink()
+    except FileNotFoundError:
+        pass
+    unit._absent(_pending())
+
+
 def _staff_off():
     unit._trusted(STAFF.parent)
     if not _absent(STAFF):
@@ -170,6 +186,7 @@ def _stopped():
     unit._effective(unit._manager(), True)
     _NEED(unit.FRAGMENT.lstat().st_uid == 0 and os.readlink(unit.FRAGMENT) == "/dev/null")
     unit._absent(unit.GROUP)
+    unit._absent(_pending())
     unit._absent(STAFF)
     _NEED(service._record(STATE / "denied") == b"held\n")
 
@@ -187,7 +204,10 @@ def emergency():
             _fence()
         finally:
             try:
-                _staff_off()
+                try:
+                    _cancel_publication()
+                finally:
+                    _staff_off()
             finally:
                 if _absent(STATE / "stop-claimed") and _absent(service._CONTROL / "withdraw"):
                     try:
@@ -328,7 +348,19 @@ def arm(local):
                attempt=local.window.check(local.attempt), utc=utc, elapsed=elapsed, mono=mono,
                end=local.window.end)
     _active(row)
-    _claim("deadline", service._line(row))
+    # A tick may run during publication. Never expose an empty deadline.
+    _claim("deadline.pending", service._line(row))
+    import ctypes
+    rename = ctypes.CDLL(None,use_errno=True).renameat2
+    rename.argtypes = (ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    fd = os.open(STATE,os.O_DIRECTORY|os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        _NEED(guarded(local.reservation) is True)
+        _NEED(rename(fd,b"deadline.pending",fd,b"deadline",1)==0)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     _NEED(_plan() == row)
     # Keep the original timer running and wait for its next acknowledgement.
     return True

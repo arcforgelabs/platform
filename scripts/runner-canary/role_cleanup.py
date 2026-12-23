@@ -62,16 +62,19 @@ class RetirementUnproven(RuntimeError):
     """The independent shutdown or actual refusal evidence is missing."""
 
 
-def execute(scope, *, approved, supervisor_key, observer_key, supervisor, observer, channel):
+def execute(scope, *, approved, supervisor_key, observer_key, supervisor, observer, channel, retirement_nonce):
     """One already bound service context. Retirement is tied to the channel,
     never to an input-supplied accessor. The caller must arm a crash watchdog
-    and authorize this exact scope before provisioning the channel.
+    and authorize this exact scope before provisioning the channel. The owner
+    pre-reserves a fresh retirement challenge before issuance and binds its
+    digest to both services. Shutdown must also run for an invalid challenge.
     """
     removed = []
     paths = ()
     pending = None
     completed = False
     try:
+        _hash(retirement_nonce)
         _validate(scope)
         require(type(supervisor_key) is bytes and type(observer_key) is bytes
                 and len(supervisor_key) == len(observer_key) == 32 and supervisor_key != observer_key)
@@ -87,6 +90,7 @@ def execute(scope, *, approved, supervisor_key, observer_key, supervisor, observ
             fresh()
             nonce = secrets.token_hex(32)
             common = dict(scope=approved, phase=phase, path=path, nonce=nonce,
+                          retirement_pin=jobs.digest(retirement_nonce),
                           completed=jobs.digest(removed))
             # The supervisor consumes the attempt once and records each intent
             # durably BEFORE responding. No reopen or resumption after EOF.
@@ -121,14 +125,16 @@ def execute(scope, *, approved, supervisor_key, observer_key, supervisor, observ
         # Called even for rejected scope, disconnected worker and cancellation.
         # The watchdog is external and must remain armed for process loss.
         try:
-            nonce = secrets.token_hex(32)
-            proof = supervisor.retire(nonce)
-            expected = dict(scope=approved, nonce=nonce, account=ACCOUNT, revoked=True,
+            try:
+                proof = supervisor.retire(retirement_nonce)
+                for path in paths:
+                    status, _ = channel("GET", path, None)
+                    require(status == 403)
+            finally:
+                denial = observer.denial(retirement_nonce)
+            _hash(retirement_nonce)
+            expected = dict(scope=approved, nonce=retirement_nonce, account=ACCOUNT, revoked=True,
                             completed=jobs.digest(removed), unresolved=pending, success=completed)
-            for path in paths:
-                status, _ = channel("GET", path, None)
-                require(status == 403)
-            denial = observer.denial(nonce)
             require(supervisor_key != observer_key)
             _proof(supervisor_key, b"grant-cleanup-retirement", proof, expected)
             _proof(observer_key, b"grant-cleanup-denial", denial,

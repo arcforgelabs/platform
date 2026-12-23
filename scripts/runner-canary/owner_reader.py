@@ -57,6 +57,10 @@ def run(plan, approval, directory, supervisor, observer, supervisor_key, observe
         require(supervisor.current(dict(context)) is True)
         check()
 
+    # Require both challenges before arming. Never depend on fresh entropy
+    # during retirement when the login might already be active.
+    close = dict(context, challenge=secrets.token_hex(32))
+    require(close["challenge"] != context["nonce"])
     record(directory, "inventory-reserved", context)
     check()
     try:
@@ -86,7 +90,6 @@ def run(plan, approval, directory, supervisor, observer, supervisor_key, observe
         locked()
         record(directory, "inventory-observed", observation)
     finally:
-        close = dict(context, challenge=secrets.token_hex(32))
         try:
             _proof(supervisor_key, b"inventory-closed", supervisor.retire(dict(close)),
                    dict(close, reader_closed=True, cannot_reissue=True))
