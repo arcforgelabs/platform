@@ -209,10 +209,6 @@ credentials() { # <plan|apply> <stack name> <out file> [backend-only]
   while IFS='=' read -r key value; do
     case "$key" in '' | '#'*) continue ;; esac
     if [ "${4:-}" = backend-only ] && [[ ! "$key" =~ ^AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)$ ]]; then continue; fi
-    if [ "$mode" = writer-restore-review-internal ]; then
-      [[ "$key" =~ ^(AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|TF_VAR_linode_token|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET)$ ]] ||
-        die "unexpected restore plan input"
-    fi
     if [ "$key" = GITHUB_APP_PERMISSIONS ]; then
       if [ "$1" = plan ] && [[ "$value" == *=write* ]]; then
         die "$file asks for a write permission; plan keys are read-only"
@@ -3417,34 +3413,6 @@ except Exception as exc:
             }.get(reason, stage)
     sys.exit("private Console comparison refused [" + stage + "]; reconcile before apply")
 ' "$TOOLS/sbin/platform-reviewed-apply"
-}
-
-# #2059 disabled internal hook. No command dispatch, sudo rule, stack
-# admission or purchase. Only a separately reviewed native owner may wire it.
-writer_restore_review_hold() {
-  local sha="$1" reader="$LIBEXEC/writer-restore/stage_native.py"
-  [ "$#" = 1 ] && [ "$mode" = writer-restore-review-internal ] &&
-    [ "${PLATFORM_TOFU_JOB:-}" = writer-restore-review ] &&
-    [ "${SUDO_USER:-}" = samuel ] && [ -z "$workspace" ] &&
-    [ -z "${PLATFORM_TOFU_OLDER_COMMIT:-}" ] && [ -z "${PLATFORM_TOFU_STATE_LOCK:-}" ] ||
-      die "dedicated attended restore review required"
-  main_commit "$sha"
-  root_only
-  trusted "$reader"
-  trusted "$LIBEXEC/writer-restore/stage_plan.py"
-  lock writer-restore
-  job_check
-  main_source "$sha" tofu/writer-restore strict-main
-  root_tree
-  state_passphrase writer-restore "$tmp/state-passphrase"
-  credentials plan writer-restore "$tmp/provider.env"
-  cd tofu/writer-restore
-  # Review uses only fixed private descriptors. No input file path, ticket,
-  # plan JSON or credential is accepted from the caller or written to a tty.
-  env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$tmp" /usr/bin/python3 -IB "$reader" "$sha" \
-    7<"$tmp/state-passphrase" 8<"$tmp/provider.env" </dev/null >/dev/null 2>&1 ||
-      die "restore review incomplete; reconcile before any further action"
-  die "restore review ended; no purchase route"
 }
 
 apply() {
