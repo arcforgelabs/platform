@@ -108,6 +108,12 @@ class CustomerCredit(unittest.TestCase):
                     row.update(before)
 
     def test_ambiguous_or_missing(self):
+        contracts = self.pages["/v2/contracts/list"]
+        for cursor in ("more", "", False):
+            contracts.update(cursor=cursor)
+            self.assertRaises(Pending, self.check)
+        contracts.update(cursor=None)
+        self.assertEqual(self.check().original_e8, 5000000000)
         for page in list(self.pages.values())[1:]:
             page.update(next_page="more")
             self.assertRaises(Pending, self.check)
