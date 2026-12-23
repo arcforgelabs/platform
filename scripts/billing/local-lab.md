@@ -19,7 +19,7 @@ the provider response, daily report, delivery acknowledgement and updated grant.
 The race tests the isolated fence module, not the published ClawRouter bundle.
 A second independent request simulates a lost reply and remains consumed.
 
-For a browser check, keep the normal Console preview on 127.0.0.1 port 32883
+For a browser check, keep the normal Console preview on 127.0.0.1 port 32886
 running with synthetic data. Start the read-only companion from the repo root.
 
 ```sh
@@ -28,7 +28,7 @@ node ui/e2e/fixtures/preview.cjs --billing-lab
 
 Open http://127.0.0.1:32887/create-agent?account=c7k2mq and enter a fictional
 name. Select **Create** to see the review step. It should show A$49.94.
-The fixture reuses only public assets from port 32883. It rejects writes and
+The fixture reuses only public assets from port 32886. It rejects writes and
 keeps the final funding snapshot only in memory. Other screens still use the
 normal fictional datasets. Stop the companion with Ctrl+C.
 

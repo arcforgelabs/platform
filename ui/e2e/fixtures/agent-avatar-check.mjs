@@ -5,7 +5,7 @@ assert.equal(process.argv[2], '--run')
 const browser = await chromium.launch()
 const page = await browser.newPage()
 const base =
-  process.env.FULL_LAB === '1'
+  process.env.FULL_LAB !== '0'
     ? 'http://127.0.0.1:32886'
     : 'http://127.0.0.1:32888'
 page.setDefaultTimeout(20000)

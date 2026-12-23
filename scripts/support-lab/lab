@@ -2,6 +2,7 @@
 # Local only. No provider profiles, real tokens or production URLs.
 set -euo pipefail
 umask 077
+if (( $# == 0 )); then set -- full; fi
 cd "$(dirname "$0")/../.."
 [[ $EUID = 0 ]] || { echo 'Use sudo for this local Podman kit.' >&2; exit 1; }
 [[ $(uname -m) == x86_64 ]] || { echo 'The pinned Bun and model kit needs x86-64.'; exit 1; }
@@ -121,7 +122,7 @@ preview(){
   # Refreshing the support gateway must preserve an active combined console.
   if [[ $mode == full* ]] || systemctl is-active --quiet "$prefix-gateways"; then
     view=--full-lab
-    bash scripts/agent-lab/lab
+    LAB_USER="$user" bash scripts/agent-lab/lab
   fi
   if systemctl is-active --quiet "$prefix-gateways"; then systemctl stop "$prefix-gateways"; fi
   if [[ $view == --full-lab ]]; then

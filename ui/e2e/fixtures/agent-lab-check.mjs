@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
 const base =
-  process.env.FULL_LAB === '1'
+  process.env.FULL_LAB !== '0'
     ? 'http://127.0.0.1:32886'
     : 'http://127.0.0.1:32888'
 assert.deepEqual(

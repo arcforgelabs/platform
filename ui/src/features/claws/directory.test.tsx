@@ -1,9 +1,8 @@
 import '@/styles/index.css'
 import { renderRoute } from '@/test/render-route'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { page } from 'vitest/browser'
 
-vi.mock('@/lib/console-preview', () => ({ consolePreview: true }))
 it('keeps compact Directory cards at every width and switches to Board', async () => {
   const { innerWidth, innerHeight } = window
   localStorage.setItem('agents-view', 'list')

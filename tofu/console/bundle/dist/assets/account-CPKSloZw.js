@@ -1,1 +1,0 @@
-import{t as e}from"./general-BHyGslUX.js";var t=e;export{t as component};

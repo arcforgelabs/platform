@@ -1,8 +1,8 @@
 # Agents preview gateways
 
 For the [combined console](../../ui/README.md#combined-local-console), run
-`sudo bash scripts/support-lab/lab full` after installing both kits.
-Use port 32886 for all console pages. The agent checks accept `FULL_LAB=1`.
+`sudo bash ui/preview` after installing both kits.
+Use port 32886 for all console pages. Agent checks default to this port. Set `FULL_LAB=0` only for the standalone Agents preview.
 The profile client runs through a private Unix socket restricted to the local
 lab user. Only synthetic accounts belong here. Stop the combined setup with
 `sudo bash scripts/support-lab/lab stop` and `sudo bash scripts/agent-lab/lab stop`.
@@ -21,7 +21,7 @@ wsl -d Ubuntu -- bash preview --export
 node e2e/fixtures/preview.cjs --agent-lab --persist
 ```
 
-Open [Agents](http://127.0.0.1:32888/agents) in the synthetic owner view. Primary choices are stored by viewer and organisation in the preview database. Run `node e2e/fixtures/agent-lab-check.mjs --run` from ui to temporarily rename the seeded Nova, verify the OpenClaw chat and restore the name. Use an idle lab with the original seed names. Nova and Luna share a gateway and have distinct upstream agent IDs.
+For the optional standalone server only, set `FULL_LAB=0`. Open [Agents](http://127.0.0.1:32888/agents) in the synthetic owner view. Primary choices are stored by viewer and organisation in the preview database. Run `node e2e/fixtures/agent-lab-check.mjs --run` from ui to temporarily rename the seeded Nova, verify the OpenClaw chat and restore the name. Use an idle lab with the original seed names. Nova and Luna share a gateway and have distinct upstream agent IDs.
 
 The dedicated transient units arc-agent-lab-bbc123 and arc-agent-lab-bef456 run under separate dynamic users. They bind loopback ports 18951 (Scout, main) and 18952 (Luna, main and Nova, bnv789). Their generated token profiles live in private systemd state directories. External network access is denied by the units. No model credentials or channels are configured and agent tools are denied. This tests profile changes, listing, browser pairing and opening the right chat. Sending model messages requires a separate setup.
 

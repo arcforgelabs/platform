@@ -127,7 +127,7 @@ async function start() {
         if(req.method!=='GET')return res.writeHead(403).end()
         const asset=p.extname(s)?s:'/index.html'
         if(!/^\/[a-zA-Z0-9_./-]+$/.test(asset)||asset.includes('..')||!Object.hasOwn(mime,p.extname(asset)))return res.writeHead(404).end()
-        const upstream=await fetch('http://127.0.0.1:32883'+asset,{redirect:'error',signal:AbortSignal.timeout(5000)})
+        const upstream=await fetch((billing ? 'http://127.0.0.1:32886' : 'http://127.0.0.1:32883')+asset,{redirect:'error',signal:AbortSignal.timeout(5000)})
         if(!upstream.ok)return res.writeHead(404).end()
         return res.writeHead(200,{'content-type':mime[p.extname(asset)]}).end(Buffer.from(await upstream.arrayBuffer()))
       }

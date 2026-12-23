@@ -16,7 +16,6 @@ import {
   Upload,
 } from 'lucide-react'
 import { type Claw, homeAgent, useClaws } from '@/lib/api'
-import { consolePreview } from '@/lib/console-preview'
 import {
   type SelfHostedGateway,
   useSelfHostedGateways,
@@ -395,9 +394,7 @@ function Agents({
   select: (id: string) => void
 }) {
   const { empty, shown } = list
-  const [concept, setConcept] = useState<Concept | null>(
-    consolePreview ? 'Directory' : null
-  )
+  const [concept, setConcept] = useState<Concept>('Directory')
   if (empty)
     return pending ? (
       <p role='status'>Loading Local agents…</p>
@@ -446,26 +443,24 @@ function Agents({
   )
   return (
     <>
-      {consolePreview && (
-        <div
-          role='group'
-          aria-label='Agent layout'
-          className='mb-6 flex flex-wrap items-center gap-x-5 gap-y-1 border-b'
-        >
-          {concepts.map(([name, Icon]) => (
-            <button
-              key={name}
-              type='button'
-              aria-pressed={concept === name}
-              onClick={() => setConcept(name)}
-              className='flex h-10 items-center gap-1.5 border-b-2 border-transparent text-sm text-muted-foreground transition-colors hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground max-sm:text-xs'
-            >
-              <Icon className='size-4 max-sm:hidden' />
-              {name}
-            </button>
-          ))}
-        </div>
-      )}
+      <div
+        role='group'
+        aria-label='Agent layout'
+        className='mb-6 flex flex-wrap items-center gap-x-5 gap-y-1 border-b'
+      >
+        {concepts.map(([name, Icon]) => (
+          <button
+            key={name}
+            type='button'
+            aria-pressed={concept === name}
+            onClick={() => setConcept(name)}
+            className='flex h-10 items-center gap-1.5 border-b-2 border-transparent text-sm text-muted-foreground transition-colors hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground max-sm:text-xs'
+          >
+            <Icon className='size-4 max-sm:hidden' />
+            {name}
+          </button>
+        ))}
+      </div>
       {shown.length === 0 && list.search.trim() ? (
         <NoMatch search={list.search} />
       ) : shown.length === 0 ? (

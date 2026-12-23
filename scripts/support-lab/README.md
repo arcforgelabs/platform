@@ -1,11 +1,13 @@
 # Platform Support Lab
 
 For the [combined console](../../ui/README.md#combined-local-console), run
-`sudo bash scripts/support-lab/lab full` after installing both kits.
-Use port 32886 for all console pages. The agent checks accept `FULL_LAB=1`.
+`sudo bash ui/preview` after installing both kits.
+Use port 32886 for all console pages. Agent checks default to this port. Set `FULL_LAB=0` only for the standalone Agents preview.
 The profile client runs through a private Unix socket restricted to the local
 lab user. Only synthetic accounts belong here. Stop the combined setup with
 `sudo bash scripts/support-lab/lab stop` and `sudo bash scripts/agent-lab/lab stop`.
+
+For a standalone support kit without the agent gateway files, use `sudo bash scripts/support-lab/lab up`.
 
 Run the support path on one x86-64 Linux machine or WSL2 with systemd.
 Use fictional data. Any local user can select the preview's demo staff role.
