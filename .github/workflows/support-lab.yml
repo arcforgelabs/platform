@@ -37,7 +37,7 @@ jobs:
             "$GITHUB_REF" "$GITHUB_REF_PROTECTED" "$RUNNER_ENVIRONMENT" "$GITHUB_SHA" >"$request/metadata"
           mv "$request/metadata" "$request/context"
           result="/run/support-lab-$GITHUB_RUN_ID"
-          for attempt in {1..120}; do
+          for _ in {1..120}; do
             if [[ -d "$result" ]]; then break; fi
             sleep 2
           done
