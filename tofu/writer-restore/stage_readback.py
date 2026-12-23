@@ -41,7 +41,9 @@ class Readback:
 
     def _budget(self):
         end = min(self.end, time.monotonic() + self.window.end - time.time())
-        return provider._BROKER_END.set(int(end * 1e9))
+        deadline = int(end * 1e9)
+        outer = provider._BROKER_END.get()
+        return provider._BROKER_END.set(deadline if outer is None else min(outer, deadline))
 
     def matches(self, binding, phase, parent):
         """Only return a boolean. A failed check cannot certify a later success."""

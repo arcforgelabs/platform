@@ -16,6 +16,7 @@ from stage_custody import Window
 from stage_denial import Probes
 from stage_ledger import Cutoff, canonical, require
 from stage_provider import Resident, _Expiry, _BROKER_END
+from stage_readback import Readback
 from stage_reservation import Reservation
 from stage_vault import OwnerPort
 from stage_watch import Watch
@@ -73,6 +74,7 @@ _ISSUER_CUTOFF = ("issuer", "watch", Cutoff, (
     (Cutoff.current, "pi"), (Cutoff.begin, "pir"), (Cutoff.issued, "pirbu")))
 _OWNER_CUTOFF = ("owner", "watch", Cutoff, ((Cutoff.verified, "p"),))
 _WATCH_PROBES = ("watch", "issuer", Probes, ((Probes.denied, "pibbn"),))
+_WATCH_READBACK = ("watch", "broker", Readback, ((Readback.matches, "baf"),))
 _LIMIT = 192 * 1024
 
 
@@ -80,7 +82,7 @@ def _budget(method):
     # Fixed ceilings, always clipped to the original window. The watcher
     # cannot spend its cleanup path waiting on the owner's expired reply.
     return 1_000_000_000 * {
-        Resident.proposal: 100, Resident.create: 105, Resident.seal: 105,
+        Resident.proposal: 100, Resident.create: 105, Resident.seal: 105, Readback.matches: 150,
         Resident.drain: 150, Resident.revoke: 300, OwnerPort.drain: 8,
         Reservation.revoke_once: 150, Reservation.closed: 90,
         Cutoff.verified: 180, Probes.denied: 45, Watch.read: 150, _Expiry.arm: 115, _Expiry.retire: 750,
@@ -89,6 +91,13 @@ def _budget(method):
 
 def _check(shape, args, pin, end):
     require(len(args) == len(shape))
+    if shape == "baf":
+        binding, phase, parent = args
+        require(type(binding) is str and re.fullmatch("[a-f0-9]{64}", binding)
+                and type(phase) is str and phase in ("before", "active", "removed"))
+        require(parent is None if phase == "before" else
+                type(parent) is str and re.fullmatch("[a-f0-9]{32}", parent))
+        return
     for kind, value in zip(shape, args):
         if kind == "p":
             require(value == pin)
@@ -216,7 +225,7 @@ class _Wire:
                 require(target._window.check(target._attempt) == self.pin)
             elif self.kind is Cutoff:
                 require(target.window == self.pins.window and target.window.uid == self.me.uid)
-            elif self.kind in (Resident, _Expiry, Probes):
+            elif self.kind in (Resident, _Expiry, Probes, Readback):
                 require(target.pin == self.pin)
             else:
                 ledger = target.ledger if self.kind is Watch else target
@@ -243,7 +252,7 @@ class _Wire:
                         else:
                             require(args[1] == target.parent)
                             result = method(target, *args)
-                    elif self.kind is Resident:
+                    elif self.kind in (Resident, Readback):
                         remaining = max(0, self.pins.window.end - time.time())
                         token = _BROKER_END.set(min(end, time.monotonic_ns() + int(remaining*1e9)))
                         try:
@@ -293,6 +302,7 @@ watch_expiry, serve_expiry = _port(_EXPIRY)
 issuer_cutoff, serve_issuer_cutoff = _port(_ISSUER_CUTOFF)
 _owner_cutoff, serve_owner_cutoff = _port(_OWNER_CUTOFF)
 watch_probes, serve_watch_probes = _port(_WATCH_PROBES)
+watch_readback, serve_watch_readback = _port(_WATCH_READBACK)
 
 
 def owner_cutoff(conn, pins):
