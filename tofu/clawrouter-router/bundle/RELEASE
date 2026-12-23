@@ -1,6 +1,6 @@
-# ClawRouter v0.6.0. CI builds worker/index.ts and the admin dashboard.
+# ClawRouter main 2572a527. CI builds worker/index.ts and the admin dashboard.
 # Worker only, no Large HTTP container, migration or new binding.
 # GPT-6.2 is upstream. Keep the local Baseten and Meta pricing patch.
 repo=openclaw/clawrouter
-tag=v0.6.0
-commit=f39c7dc32f0aebfbf9925bcf6d322b76b2a556b9
+tag=main
+commit=2572a527bde4b06fff48be66e2844b3de4f90b06
