@@ -105,7 +105,11 @@ authentication layer. Treat unavailable evidence, lock errors and uncertain
 commits as unavailable, never dispatch or release on exception.
 
 reserve only locks funds. Before inference, claim_ai checks the saved quote,
-active revision, freeze and expiry again. claim_verified must recheck the
+active revision, freeze and expiry again. Under the writer lock it resolves
+the current payer, payment and grant again from authenticated snapshots,
+checks the original binding and reconciles the balance including this hold
+exactly once. The earlier proof, current proof, quote and end of the UTC
+reservation day each limit claim expiry. claim_verified must recheck the
 current payment, policy, resource, operation and original proof. Use the
 returned claim once over authenticated transport. The serving edge still
 must atomically reject duplicate IDs, expired claims, stale revisions,

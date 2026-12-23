@@ -26,6 +26,44 @@ class Boundary(unittest.TestCase):
         self.assertRaises(Held, self.d.send, *self.args)
         self.edge.send_once.assert_not_called()
 
+    def test_funding_change_after_reserve_blocks_send(self):
+        self.d.reserve(*self.args)
+        for row, key, value in ((self.a.b.payment, "refunded", True),
+                                (self.a.b.payment, "disputed", True),
+                                (self.a.g, "eligible", False),
+                                (self.a.g, "remaining", 0),
+                                (self.a.g, "customer", "different")):
+            with self.subTest(key=key):
+                original = row[key]
+                row[key] = value
+                self.assertRaises(Held, self.d.send, *self.args)
+                row[key] = original
+        self.a.r.active_version.return_value = False
+        self.assertRaises(Held, self.d.send, *self.args)
+        self.edge.send_once.assert_not_called()
+        self.assertTrue(self.d.cancel(*self.args))
+
+    def test_exact_hold_uses_shorter_current_expiry(self):
+        self.d.reserve(*self.args)
+        self.a.r.now_ms.return_value = fixture.AT + 10
+        self.a.g["expires"] = fixture.AT + 20
+        self.edge.send_once.return_value = self.proof
+        self.assertEqual(self.d.send(*self.args), "settled")
+        self.assertEqual(self.edge.send_once.call_args.args[0]["expires"], fixture.AT + 20)
+
+    def test_claim_cannot_cross_reporting_day(self):
+        end = fixture.AT * 2
+        self.a.g["expires"] = self.a.b.payment["expires"] = end + 100
+        self.args[2]["expires"] = end + 100
+        self.d.reserve(*self.args)
+        self.a.r.now_ms.return_value = end
+        self.assertRaises(Held, self.d.send, *self.args)
+        self.edge.send_once.assert_not_called()
+        self.a.r.now_ms.return_value = fixture.AT
+        self.edge.send_once.return_value = self.proof
+        self.assertEqual(self.d.send(*self.args), "settled")
+        self.assertEqual(self.edge.send_once.call_args.args[0]["expires"], end)
+
     def test_cancel_before_claim(self):
         self.d.reserve(*self.args)
         self.assertTrue(self.d.cancel(*self.args))
