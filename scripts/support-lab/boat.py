@@ -16,6 +16,9 @@ import time
 REPO = "arcforgelabs/platform"
 WORKFLOW = ".github/workflows/support-lab.yml"
 WAIT = "Wait for the trusted Support Lab launcher"
+# Boat reverses port roles in reverse mode. Use one port on both sides
+# and leave the gateway's 32904 free for its systemd-managed proxy.
+TUNNEL_PORT = 32905
 spec = importlib.util.spec_from_file_location("inference", Path(__file__).with_name("inference.py"))
 inference = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inference)
@@ -102,12 +105,12 @@ def main():
              f"{host} claim {args.run_id} {args.sha}")
     token = subprocess.check_output(ssh + [claim], stdin=subprocess.DEVNULL, timeout=45).strip()
     require(re.fullmatch(rb"[0-9a-f]{64}", token), "The Boat host did not issue a relay token")
-    with inference.Relay(key, b"Bearer " + token, addresses) as relay:
+    with inference.Relay(key, b"Bearer " + token, addresses, port=TUNNEL_PORT) as relay:
         thread = threading.Thread(target=relay.serve_forever, daemon=True)
         thread.start()
         tunnel = subprocess.Popen(
             ["boat", "forward", sandbox, "--reverse", "--bind", "127.0.0.1",
-             "--local", str(inference.PORT), "--remote", "32905"], stdin=subprocess.DEVNULL)
+             "--local", str(TUNNEL_PORT), "--remote", str(TUNNEL_PORT)], stdin=subprocess.DEVNULL)
         try:
             subprocess.run(ssh + [f"{host} run {args.run_id} {args.sha}"],
                            stdin=subprocess.DEVNULL, check=True, timeout=3300)

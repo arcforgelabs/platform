@@ -20,6 +20,12 @@ spec.loader.exec_module(boat)
 
 
 class LabChecks(unittest.TestCase):
+    def test_boat_tunnel_leaves_gateway_listener_free(self):
+        self.assertNotEqual(boat.TUNNEL_PORT, inference.PORT)
+        gateway = Path(__file__).with_name("gateway").read_text()
+        self.assertIn(f"TCP4-LISTEN:{inference.PORT},bind=127.0.0.1", gateway)
+        self.assertIn(f"TCP4:127.0.0.1:{boat.TUNNEL_PORT}", gateway)
+
     def test_boat_requires_the_dispatched_main_revision(self):
         repo = {"full_name": "arcforgelabs/platform"}
         run = dict(repository=repo, head_repository=repo, id=42, run_attempt=1,
