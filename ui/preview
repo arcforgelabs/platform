@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")"
 if (( $# > 1 )); then echo "Choose one preview option" >&2; exit 2; fi
 case ${1:-} in
-  ''|--check|--persist|--bare|--real-lab) ;;
+  ''|--check|--persist|--bare|--real-lab|--prepare-lab) ;;
   *) echo 'Usage: bash ui/preview [--check|--persist|--bare|--real-lab]' >&2; exit 2 ;;
 esac
 case $(uname -sm) in
@@ -34,8 +34,16 @@ install_tool node-26.13.1 "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-
 install_tool pnpm-10.28.0 https://registry.npmjs.org/pnpm/-/pnpm-10.28.0.tgz 9b0b04e6e79945566917f8411bb6f65fd2f3e1590426904e8500e1acc4b33561
 export PATH="$cache/node-26.13.1/bin:$PATH"
 pnpm="$cache/pnpm-10.28.0/bin/pnpm.cjs"
+if [[ ${1:-} == --prepare-lab ]]; then
+  exec bash ../scripts/support-lab/agent --prepare-only
+fi
 if [[ ${1:-} == --real-lab ]]; then
-  bash ../scripts/support-lab/agent
+  if [[ ${SUPPORT_LAB_INFERENCE:-} = api ]]; then
+    [[ -S /run/platform-lab-agent/draft.sock ]] || exit 1
+    bash ../scripts/support-lab/agent --prepare-only
+  else
+    bash ../scripts/support-lab/agent
+  fi
   export SUPPORT_LAB_PACKAGED=1
 fi
 # Capture edits too. Do not copy .env files, credentials or installed modules.

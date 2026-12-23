@@ -23,6 +23,9 @@ case ${1:-up} in
     for unit in open preview hook-proxy agent-bridge desk-proxy pg-proxy; do
       if systemctl is-active --quiet "$prefix-$unit"; then systemctl stop "$prefix-$unit"; fi
     done
+    if systemctl is-active --quiet platform-lab-inference; then
+      systemctl stop arc-support-lab-ui platform-lab-inference
+    fi
     for name in "${names[@]}"; do
       if podman container exists "$prefix-$name"; then
         owned "$name"
@@ -30,7 +33,7 @@ case ${1:-up} in
         podman rm "$prefix-$name" >/dev/null
       fi
     done
-    rm -f /run/arc-support-lab/client.json
+    rm -f /run/arc-support-lab/client.json /run/arc-support-lab/inference-mode
     echo 'Stopped. Local volumes and login retained.'
     exit;;
   status)
@@ -52,8 +55,16 @@ case ${1:-up} in
     echo 'Open http://127.0.0.1:32903/chatwoot in the address bar within two minutes.'
     exit;;
   up|db|preview|check|multiplayer) ;;
-  *) echo 'Usage: lab up|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
+  *) echo 'Usage: lab up [--api]|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
 esac
+if (( $# > 1 )); then [[ $# = 2 && $1 = up && $2 = --api ]] || exit 2; fi
+if [[ ${2:-} = --api && ! -e $state/api-mode ]]; then
+  if [[ -e $state/desk.env ]] || systemctl is-active --quiet arc-support-lab-ui; then
+    echo 'Use a fresh, separate host for the API lab.' >&2
+    exit 1
+  fi
+  touch "$state/api-mode"
+fi
 user=${LAB_USER:-${SUDO_USER:-arcforge-local-pilot}}
 [[ $(id -u "$user") != 0 ]] || { echo 'Select an unprivileged LAB_USER'; exit 1; }
 home=$(getent passwd "$user" | cut -d: -f6)
@@ -86,6 +97,14 @@ preview(){
     done
     [[ -S /run/platform-lab-agent/draft.sock ]] || exit 1
   fi
+  local inference_mode=local
+  if systemctl is-active --quiet platform-lab-inference; then
+    [[ -S /run/platform-lab-agent/draft.sock ]] || exit 1
+    opts+=(SUPPORT_LAB_INFERENCE=api)
+    inference_mode=api
+  fi
+  printf '%s\n' "$inference_mode" >"$state/inference-mode"
+  install -m 644 "$state/inference-mode" /run/arc-support-lab/inference-mode
   install -m 600 -o "$user" "$state/client.json" /run/arc-support-lab/client.json
   if systemctl is-active --quiet "$prefix-preview"; then systemctl stop "$prefix-preview"; fi
   systemd-run --quiet --collect --unit="$prefix-preview" --uid="$user" --working-directory="$PWD" /usr/bin/env "${opts[@]:1}" /bin/bash ui/preview --real-lab
@@ -191,4 +210,8 @@ done
 curl -fsS -o /dev/null http://127.0.0.1:32900/api
 [[ $(curl -so /dev/null -w '%{http_code}' http://127.0.0.1:32900/app/login) == 200 ]] || { echo 'Chatwoot login not ready'; exit 1; }
 echo 'Chatwoot http://127.0.0.1:32900'
+if [[ ${2:-} = --api ]]; then
+  echo 'Chatwoot ready. Start the dedicated API gateway before the preview.'
+  exit
+fi
 preview preview

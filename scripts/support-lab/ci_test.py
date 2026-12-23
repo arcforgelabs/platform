@@ -1,5 +1,6 @@
 """Offline tests. No Linux lab, credentials or network required."""
 import importlib.util
+import json
 from pathlib import Path
 import stat
 from types import SimpleNamespace
@@ -9,9 +10,49 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("lab_ci", Path(__file__).with_name("ci.py"))
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
+spec = importlib.util.spec_from_file_location("lab_inference", Path(__file__).with_name("inference.py"))
+inference = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inference)
 
 
 class LabChecks(unittest.TestCase):
+    def test_api_request_is_pinned_to_text_model_reasoning_and_cost(self):
+        incoming = {"model": "gpt-6.2-sol", "messages": [{"role": "user", "content": "a fixture"}],
+                    "stream": True, "store": True, "service_tier": "priority",
+                    "reasoning_effort": "high", "max_completion_tokens": 65000}
+        result = inference.payload(json.dumps(incoming))
+        self.assertEqual(result, {
+            "model": "gpt-6.2-sol", "messages": incoming["messages"], "stream": True,
+            "reasoning_effort": "low", "service_tier": "default", "store": False,
+            "max_completion_tokens": 640, "stream_options": {"include_usage": True},
+        })
+        for override in ({"model": "other"}, {"tools": [{"type": "function"}]},
+                         {"messages": [{"role": "tool", "content": "fixture"}]},
+                         {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]}):
+            with self.assertRaises(ValueError):
+                inference.payload(json.dumps({**incoming, **override}))
+
+    def test_api_relay_caps_attempts_and_input_reservations(self):
+        ledger = SimpleNamespace(calls=0, reserved=0)
+        for _ in range(inference.MAX_REQUESTS):
+            self.assertTrue(inference.Relay.reserve(ledger, 100))
+        self.assertFalse(inference.Relay.reserve(ledger, 1))
+        ledger.calls = 1
+        ledger.reserved = inference.MAX_INPUT_BUDGET
+        self.assertFalse(inference.Relay.reserve(ledger, 1))
+
+    def test_paid_checks_require_explicit_api_mode(self):
+        mode = SimpleNamespace(
+            lstat=lambda: SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0),
+            read_text=lambda: "api\n",
+        )
+        with patch.object(ci, "MODE", mode), patch.object(ci, "require_api_relay") as relay:
+            with self.assertRaises(SystemExit):
+                ci.require_mode(False)
+            relay.assert_not_called()
+            ci.require_mode(True)
+            relay.assert_called_once()
+
     def test_context(self):
         event = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",
                      GITHUB_REPOSITORY="arcforgelabs/platform", GITHUB_REF="refs/heads/main",

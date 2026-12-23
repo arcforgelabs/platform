@@ -35,6 +35,30 @@ First start pulls images, downloads Node and pnpm, installs OpenClaw and Bun
 from the npm lockfile and checks the local model digest. No cloud credentials
 or existing OpenClaw agent are required.
 
+## Run without Ollama
+
+Use a fresh, single-user Linux host for the synthetic lab. The API launcher
+leaves an existing Support Lab gateway alone. Put the approved, capped test
+key in a root-owned Linux file with mode `0600`. The file contains only the key.
+Keep it outside the checkout and use a short-lived key.
+
+```bash
+sudo bash scripts/support-lab/lab up --api
+sudo bash scripts/support-lab/gateway --api /etc/arc-support-lab/openai.key
+sudo bash scripts/support-lab/lab check
+sudo bash scripts/support-lab/lab multiplayer
+sudo bash scripts/support-lab/lab stop
+```
+
+Chatwoot, the OpenClaw gateway and its tools stay in their local lab boundaries.
+The gateway sends requests to a private loopback relay. The relay alone reads
+the provider key and can connect only to the resolved OpenAI API addresses.
+The relay uses GPT-6.2 Sol with low reasoning and sends text only. Each relay
+launch allows 24 attempts, reserves at most 240,000 input bytes including
+request overhead, and limits each response to 640 completion tokens. The
+relay journal reports duration and token counts without prompts or keys.
+Check the provider's key limit as well, especially across relay restarts.
+
 ## Inspect the result
 
 1. Open [Platform Support](http://127.0.0.1:32886/support). Choose New request.
@@ -142,5 +166,6 @@ Keep logs private. Check platform-lab-preview in the systemd journal on failure.
   OpenClaw gateway. Tools and memory are disabled. The staff gateway can
   see all retained histories. Without the gateway at preview startup the
   kit uses disposable Bubblewrap runs without continuity or dashboard history.
-  Both use one local Ollama model. Neither proves production tenant isolation.
+  The disposable path uses Ollama. The dedicated gateway can also use the
+  capped API relay. Neither proves production tenant isolation.
 - The original simulator runs independently. No production connection is needed.

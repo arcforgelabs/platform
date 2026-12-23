@@ -15,6 +15,7 @@ HOME = "/var/lib/arc-support-lab-ui"
 BIN = HOME + "/runtime" if Path(HOME + "/runtime/node").is_file() else "/opt/arc-support-lab-ui"
 SOCKET = "/run/platform-lab-agent/draft.sock"
 MODEL = "muse-glimmer-1.5:30b-q4_K"
+API_MODEL = "gpt-6.2-sol"
 # Keep the prompt off the process list.
 CLI = """
 import {readFileSync} from 'node:fs'
@@ -118,12 +119,18 @@ def mirror_replies(thread, owner, conversation, session_id, last, history):
 
 def draft(conversation, thread, owner, history, message=None, question=None, guide=None, mirror=False):
     cfg = json.loads(Path(HOME + "/.openclaw/openclaw.json").read_text())
+    provider, model = cfg["agents"]["defaults"]["model"]["primary"].split("/", 1)
+    allowed = {
+        ("ollama", MODEL): ("http://127.0.0.1:11434", "ollama"),
+        ("support-lab-api", API_MODEL): ("http://127.0.0.1:32904/v1", "openai-completions"),
+    }
+    provider_config = cfg["models"]["providers"][provider]
     if not (cfg["gateway"]["bind"] == "loopback" and cfg["gateway"]["port"] == 18941
             and cfg["tools"]["deny"] == ["*"] and cfg["plugins"]["slots"]["memory"] == "none"
             and cfg["agents"]["defaults"]["skipBootstrap"]
-            and cfg["agents"]["defaults"]["model"]["primary"] == "ollama/" + MODEL
             and set(cfg["agents"]["entries"]) == {"support-lab"}
-            and cfg["models"]["providers"]["ollama"]["baseUrl"] == "http://127.0.0.1:11434"
+            and set(cfg["models"]["providers"]) == {provider}
+            and (provider_config["baseUrl"], provider_config["api"]) == allowed.get((provider, model))
             and not cfg.get("channels")):
         raise ValueError("profile")
     if not all(type(v) is int and v > 0 for v in ([conversation] if mirror else [conversation, message])):
@@ -147,10 +154,10 @@ def draft(conversation, thread, owner, history, message=None, question=None, gui
               json.dumps({"priorCustomerMessages": [m["text"] for m in history if m["role"] == "customer"],
                           "question": question, "articles": json.loads(guide)}, ensure_ascii=False))
     run = call("agent", agentId="support-lab", sessionKey=key, message=prompt,
-               deliver=False, thinking="off", idempotencyKey=run_id)
+                   deliver=False, thinking="low" if provider == "support-lab-api" else "off", idempotencyKey=run_id)
     meta = run["result"]["meta"]["agentMeta"]
     if (run["status"] != "ok" or run["runId"] != run_id or meta["sessionId"] != session_id
-            or meta["provider"] != "ollama" or meta["model"] != MODEL):
+            or meta["provider"] != provider or meta["model"] != model):
         raise ValueError("runtime")
     db.execute("UPDATE threads SET last_message=?,turns=turns+1,last_run=? WHERE thread=?",
                (message, run_id, thread))

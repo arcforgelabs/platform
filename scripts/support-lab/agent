@@ -17,6 +17,7 @@ if [[ ! -x "$dest/node_modules/@oven/bun-linux-x64/bin/bun" || ! -f "$dest/.read
     touch ".ready-$key"
   )
 fi
+if [[ ${1:-} = --prepare-only ]]; then exit; fi
 python3 - <<'PY'
 import json, http.client
 conn = http.client.HTTPConnection('127.0.0.1', 11434, timeout=5)
