@@ -29,6 +29,8 @@ locals {
     "dispatch_socket.py",
     "dispatch_transport.py",
     "dispatch_windows.py",
+    "host_registration.py",
+    "host_registry.py",
     "enroll.py",
     "fence_socket.py",
     "first_install.py",

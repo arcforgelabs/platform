@@ -153,6 +153,12 @@ class Planner(_Wire):
                     require(result is True)
                     self.busy = True
                 elif op == "retired":
+                    if phase == "apply":
+                        require(type(result) is list and len(result) == 2 and result[0] is True
+                                and type(result[1]) is str and re.fullmatch("[0-9a-f]{64}", result[1]))
+                        self._send(["received", result[1]], end)
+                        self.seq += 1
+                        result = True
                     require(result is True)
                     self.busy = False
                     self._advance()
@@ -261,6 +267,17 @@ class Supervisor(_Wire):
                 return seen
             page += 1
 
+    def _retirement_reply(self):
+        if self.phase == "plan":
+            self._reply(True)
+            return
+        # Stay alive while the planner verifies our final reply and pidfd.
+        nonce = secrets.token_hex(32)
+        self.end = min(self.end, time.monotonic_ns()+3*10**9)
+        self._reply([True, nonce])
+        require(self._receive(self.end) == ["received", nonce])
+        self.seq += 1
+
     def serve_once(self, pin, phase, dispatch, left):
         try:
             require(self.pending)
@@ -291,7 +308,7 @@ class Supervisor(_Wire):
             require(type(status) is int and status == 401)
             self._reply(401)
             require(self._ask("retired",ident) is True)
-            self._reply(True)
+            self._retirement_reply()
             self.pending = False
             self._advance()
             return True

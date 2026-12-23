@@ -1,6 +1,7 @@
 """Offline frames and state. No process launch, account change, or provider."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from threading import Event
 import os
 import socket
 import time
@@ -59,6 +60,20 @@ class Test(unittest.TestCase):
     def test_phases(self):
         self.connect()
         c,s = self.client,self.server
+        waiting = Event()
+        receive = s._receive
+        final = Event()
+        reply = s._reply
+        def observe_reply(value):
+            if type(value) is list:
+                final.set()
+            reply(value)
+        s._reply = observe_reply
+        def observed(end):
+            if final.is_set():
+                waiting.set()
+            return receive(end)
+        s._receive = observed
         def serve():
             for phase in ("plan","apply"):
                 reservation = s.receive_reservation(s.pin,phase,2)
@@ -79,6 +94,15 @@ class Test(unittest.TestCase):
                 s.serve_once(s.pin,phase,dispatch,2)
         with ThreadPoolExecutor(1) as pool:
             result = pool.submit(serve)
+            send = c._send
+            receipts = []
+            def acknowledge(data,end):
+                if data[0] == "received":
+                    receipts.append(c.phase)
+                    self.assertTrue(waiting.wait(1))
+                    self.assertFalse(result.done())
+                send(data,end)
+            c._send = acknowledge
             for phase in ("plan","apply"):
                 r = c.reserve(*c._reservation(None if phase=="plan" else "b"*64))
                 initial = r.inventory(1)
@@ -94,8 +118,39 @@ class Test(unittest.TestCase):
                 self.assertEqual(r.status_once(65,"after"),401)
                 self.assertTrue(r.retired(65))
             result.result()
+            self.assertEqual(receipts, ["apply"])
+            self.assertEqual(c.seq, s.seq)
             with self.assertRaises(RuntimeError):
                 r.issue_once()
+
+    def test_wrong_or_missing_final_receipt(self):
+        for drop in (False,True):
+            self.connect()
+            c,s = self.client,self.server
+            s.phase = c.phase = "apply"
+            s.end = s.pins.deadline_ns
+            with ThreadPoolExecutor(1) as pool:
+                result = pool.submit(s._retirement_reply)
+                ok,nonce = c._receive(c.pins.deadline_ns)
+                self.assertIs(ok,True)
+                c.seq += 1
+                if drop:
+                    c.close()
+                else:
+                    wrong = ("0" if nonce[0] != "0" else "1")+nonce[1:]
+                    c._send(["received",wrong],c.pins.deadline_ns)
+                with self.assertRaises(RuntimeError):
+                    result.result()
+
+    def test_bare_success_is_not_final_receipt(self):
+        self.connect()
+        c,s = self.client,self.server
+        c.phase = s.phase = "apply"
+        c.busy = True
+        s._send(True,c.pins.deadline_ns)
+        with self.assertRaises(RuntimeError):
+            c._call("apply","retired",65)
+        self.assertEqual(c.sock.fileno(),-1)
 
     def test_watch_loss(self):
         self.connect()

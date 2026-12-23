@@ -168,7 +168,7 @@ def serve_state(pins, pair):
 
 @contextmanager
 def listen(window, attempt):
-    """Root planner prebinds once, before Staff start. Invoke receive_state once."""
+    """Root planner prebinds once, after arming and before Staff delivery. Invoke receive_state once."""
     require(os.getresuid() == os.getresgid() == (0, 0, 0))
     with wire.channel() as listener:
         listener.bind(_path(window, attempt))
