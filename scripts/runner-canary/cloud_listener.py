@@ -5,7 +5,10 @@ and separately finalizes each lane. No remote selection or restart.
 """
 from contextlib import contextmanager
 from dataclasses import asdict
+import array
 import fcntl
+import fence_socket
+import json
 from hashlib import sha256
 import ssl
 import signal
@@ -22,6 +25,7 @@ from threading import get_ident
 import time
 
 import cloud_assignment
+import hosted_removal
 from cloud_cleanup import Cleanup
 from cloud_https import Exchange, PORT, HOST, deployment
 import cloud_jobs
@@ -211,6 +215,8 @@ def preflight(dispatcher, key, operation):
     require(owner is not None)
     key = dict(key)
     pin = _binding(owner, dispatcher, key)
+    issuer = owner.requester_socket
+    peer = _issuer_peer(issuer)
     authority, context = owner.authority, owner.context
     require(vars(owner).get("exchange", False) is None and owner.exchange is None)
     _inventory(authority, operation)
@@ -224,6 +230,7 @@ def preflight(dispatcher, key, operation):
         def check(exact=None):
             nonlocal end
             require(get_ident() == thread and owner is INSTALLATION and authority is owner.authority
+                    and owner.requester_socket is issuer and _issuer_peer(issuer) == peer
                     and context is owner.context and _binding(owner, dispatcher, key) == pin
                     and listener.getsockname() == (owner.address, PORT)
                     and not listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
@@ -315,11 +322,41 @@ def serve(admission):
 _SEQUENCE = ("cleanup", "inspector", "requester", "verifier", "publisher")
 
 
+def _issuer_peer(conn):
+    require(type(conn) is socket.socket and conn.family == socket.AF_UNIX and conn.type == socket.SOCK_SEQPACKET
+            and conn.getsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED) == 1 and not conn.get_inheritable()
+            and not select.select([conn], [], [], 0)[0])
+    expected = fence_socket.peer(conn)
+    require(expected[0] > 0 and os.getuid() == os.geteuid() == account("writer-dispatch")
+            and expected[1] == account("writer-issuer") != os.geteuid())
+    return expected
+
+
+def _issuer(owner, nonce):
+    # One pre-connected session from the installed supervisor. Verify both
+    # connection and frame credentials. Refuse ancillary descriptors.
+    with owner.requester_socket as conn:
+        expected = _issuer_peer(conn)
+        conn.settimeout(10)
+        fence_socket.send(conn, dict(nonce=nonce))
+        credentials = fence_socket.CREDENTIALS
+        raw, ancillary, flags, _ = conn.recvmsg(32768, socket.CMSG_SPACE(credentials.size),
+                                               socket.MSG_CMSG_CLOEXEC)
+        for level, kind, payload in ancillary:
+            if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                for fd in array.array("i", payload):
+                    os.close(fd)
+        require(raw and flags & ~socket.MSG_CMSG_CLOEXEC == 0 and ancillary == [
+            (socket.SOL_SOCKET, socket.SCM_CREDENTIALS, credentials.pack(*expected))])
+        return raw
+
+
 class _Run:
     """Fixed installed owner only. Never hand callback selection to the task."""
     def __init__(self, owner, receive, dispatcher):
         self.owner, self.receive = owner, receive
         self.authority = owner.authority
+        self.issuer = owner.requester_socket
         self.hub = owner.exchange
         self.thread = get_ident()
         self.invocation = owner.invocation
@@ -342,7 +379,7 @@ class _Run:
         require(not self.held and not self.finished and self.thread == get_ident()
                 and self.owner is INSTALLATION and self.owner.invocation == self.invocation
                 and self.hub is self.owner.exchange and digest(common) == self.binding
-                and self.owner.dispatcher is self.dispatcher.local
+                and self.owner.dispatcher is self.dispatcher.local and self.owner.requester_socket is self.issuer
                 and self.dispatcher.current_attempt(dict(common["key"])) is True
                 and self.authority is self.owner.authority is cloud_assignment.AUTHORITY
                 and cloud_assignment.READER is None and self.authority.dispatch is self.job
@@ -353,6 +390,38 @@ class _Run:
                 and self.receipt["source"] == self.job.source and self.receipt["start"] <= time.time()
                 < self.receipt["start"] + 600 and time.monotonic() < self.limit)
 
+    def _projection(self):
+        # The issuer processes only an opaque nonce. The authenticated local
+        # capability has no workflow, file, plan or approval parameters.
+        self.current()
+        nonce = secrets.token_hex(32)
+        until = min(self.start + 45, time.monotonic() + 10)
+        raw = _issuer(self.owner, nonce)
+        self.current()
+        require(type(raw) is bytes and 0 < len(raw) <= 32768 and time.monotonic() < until)
+        result = json.loads(raw)
+        projection = hosted_removal.projected(self.job, self.authority.installed, self.hub._common["key"],
+                                              self.receipt, result["inputs"])
+        require(raw == canonical(dict(nonce=nonce, inputs=projection)))
+        if projection["previous"] is not None:
+            prior = projection["previous"]
+            sent = read(self.authority.journal, "dispatch-create")
+            require(sent["run"] == prior["run"] and sent["order"]["source"] == prior["source"]
+                    and digest(read(self.authority.journal, "retired-" + prior["run"])) == prior["receipt"])
+        return projection
+
+    def _projected_schedule(self, order, inputs, schedule):
+        payload = canonical(dict(dispatch=asdict(self.job), node=order["voter"], installed=self.authority.installed,
+                                 key=self.hub._common["key"], receipt=self.receipt, inputs=inputs))
+        require(len(payload) <= 1048000)
+
+        def step(phase, sequence):
+            if phase == "input":
+                require(sequence == 1)
+                return "input", None, lambda: json.loads(payload)
+            return schedule(phase, sequence)
+        return step
+
     def _bind(self, lane, claims):
         receipt = self.receipt
         common = self.hub._common
@@ -362,13 +431,22 @@ class _Run:
         expected = claim(lane, receipt, claims["iat"])
         expected["jti"] = claims["jti"]
         require(canonical(claims) == canonical(expected))
+        projection = self._projection() if lane == "requester" else None
+        require(time.time() < claims["exp"])
         accepted = cloud_assignment.launch(lane)
         self.current()
         # Installed inventory supplies the exact device and address. Stream also
         # checks kernel peer, Google issuer and execution on every request.
-        services, schedule, address, device = self.owner.prepare(lane, dict(accepted), dict(claims), dict(receipt))
+        extra = {} if projection is None else dict(requester_digest=digest(projection))
+        services, schedule, address, device = self.owner.prepare(lane, dict(accepted), dict(claims), dict(receipt), **extra)
         self.current()
         order = services.order
+        if lane == "requester":
+            # Freeze the projected order before bootstrap signing. The regular
+            # schedule cannot provide an alternative input or include raw plans.
+            require(set(order) == common.keys() | {"lane", "identity", "execution", "voter", "payload"})
+            require(order["payload"] == digest(projection))
+            schedule = self._projected_schedule(order, projection, schedule)
         context = cloud_assignment._current(self.authority, lane)
         require(canonical(context["key"]) == canonical(common["key"])
                 and canonical(cloud_assignment._accepted(self.authority, self.job, lane, context))

@@ -12,7 +12,7 @@ import ssl
 from urllib.parse import quote
 import sys
 
-ROLES = ("writer-observer", "writer-supervisor", "writer-restore", "writer-dispatch", "writer-jwks")
+ROLES = ("writer-observer", "writer-supervisor", "writer-restore", "writer-dispatch", "writer-jwks", "writer-issuer")
 CODE = Path("/opt/writer-recovery")
 STATE = Path("/var/lib")
 STAGE = Path("/run")
@@ -29,6 +29,7 @@ def unpack(raw, expected, root):
     if not isinstance(files, dict) or not {"restore_service.py", "restore_collector.py", "dispatch_fence.py",
         "cloud_listener.py", "cloud_readers.py", "cloud_assignment.py", "cloud_responder.py",
         "cloud_https.py", "cloud_relay.py", "cloud_peer.py", "dispatch_transport.py", "pilot_engine.py",
+        "requester_peer.py", "issuer_projection.py", "issuer_release.py", "issuer_journal.py", "issuer_service.py",
         "release_snapshot.py", "check.py", "dispatch_jwks.py", "jwks_service.py", *data_files} <= files.keys():
         raise ValueError("Incomplete recovery bundle")
     root.mkdir(mode=0o755)
@@ -121,10 +122,13 @@ def install(expected):
             or any(not user.pw_uid or not user.pw_gid or user.pw_shell != "/usr/sbin/nologin" for user in identities)):
         raise PermissionError("Recovery identities must be separate and locked")
     subprocess.run(["passwd", "-l", "writer-jwks"], check=True)
+    subprocess.run(["passwd", "-l", "writer-issuer"], check=True)
+    if os.path.lexists(STAGE / "writer-issuer") or os.path.lexists(STAGE / "writer-requester"):
+        raise FileExistsError("Unexpected issuer runtime")
     if os.path.lexists(STAGE / "writer-jwks"):
         raise FileExistsError("Unexpected JWKS runtime")
     with RULE.open("x") as out:
-        out.write("d /run/writer-jwks 2750 writer-jwks writer-dispatch -\n")
+        out.write("d /run/writer-jwks 2750 writer-jwks writer-dispatch -\nd /run/writer-issuer 0700 writer-issuer writer-issuer -\nd /run/writer-requester 2710 writer-issuer writer-dispatch -\n")
     subprocess.run(["systemd-tmpfiles", "--create", str(RULE)], check=True)
     subprocess.run(["systemctl", "daemon-reload"], check=True)
     for account in ROLES:

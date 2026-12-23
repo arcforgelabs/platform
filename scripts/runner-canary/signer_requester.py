@@ -6,7 +6,7 @@ import secrets
 import time
 
 import cloud_task
-from github_writer_dispatch import hosted_create_request
+import github_writer_dispatch as gh
 import hosted_removal
 from install_service import NODES, require
 from job_delegation import PILOT
@@ -23,21 +23,21 @@ def execute(node, pin, installed, dispatch, get, receipt, authenticate, reserve,
     native = runpy.run_path(str(NATIVE))
     nonce = secrets.token_hex(32)
     entity = installed["entity"]
-    bound = digest(receipt)
+    bound, projection = digest(receipt), digest(inputs)
     prefix = "runner-canary/data/jobs/" + PILOT
 
     def proposal():
-        require(get("commits/main")["sha"] == dispatch.source)
-        if receipt["operation"] == "create":
-            require(set(inputs) == {"manifest", "plan_receipt", "plan_path", "checkout"})
-            terms = hosted_create_request(dispatch, get, **inputs, entity=entity, nonce=nonce)
-            require(terms["deploy"] == receipt["window"]["deploy"])
-            return terms
-        require(set(inputs) == {"created", "observed", "journal", "state", "plan", "saved", "inspect_saved", "expires"})
-        removal = hosted_removal.request(dispatch, get, installed=installed, **inputs)
-        data = dict(operation="runner-canary-remove", removal=removal, staff_entity_id=entity,
-                    deploy=receipt["window"]["deploy"], expires_at=removal["expires"])
-        return dict(data, request_sha256=digest(dict(data, nonce=nonce)))
+        require(get("commits/main")["sha"] == dispatch.source and digest(inputs) == projection
+                and set(inputs) == {"binding", "terms", "previous"}
+                and (inputs["previous"] is None) == (dispatch.inputs.operation == "create"))
+        gh.verify_pending(dispatch, get)
+        terms, previous = inputs["terms"], inputs["previous"]
+        if previous is not None:
+            removal = terms["removal"]
+            released = hosted_removal.current(removal["plan_sha256"], removal["expires"], dispatch=dispatch)
+            require(released.REMOVAL_OBSERVATION_SHA256 == removal["observed"])
+            hosted_removal.previous_run(dispatch, get, previous["run"], previous["source"])
+        return dict(terms, request_sha256=digest(dict(terms, nonce=nonce)))
 
     def consume(token, context):
         require(digest(context) == bound)

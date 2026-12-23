@@ -23,6 +23,16 @@ class Protocol(unittest.TestCase):
         uid = os.getuid()
         object.__setattr__(self.local.window, "uid", uid)
         self.local.ledger = self.make()
+        fixture.connect(self)
+        self.watch.reserve.side_effect = lambda b,r: (self.watch.reserve.return_value is True
+                                                       and self.local.broker.arm(b, r))
+        def observe(binding, phase, nonce):
+            if phase == "reserved":
+                self.local.ledger._record("watch-reserved", b"fixture")
+            if phase == "active":
+                self.local.ledger._record("watch-active", b"fixture")
+            return self.observe(binding, phase, nonce)
+        self.local.observer.read.side_effect = observe
 
     request = fixture.request
     serve = fixture.serve
@@ -33,7 +43,8 @@ class Protocol(unittest.TestCase):
 
     def test_one_only(self):
         fixture.test_owner_limited_to_one_window(self)
-        self.assertEqual(set(os.listdir(self.temp)), {"request","received","stop","revoke","closed"})
+        self.assertEqual(set(os.listdir(self.temp)), {"request","watch-reserved","post-submit","received","watch-active","stop",
+                                                     "revoke","delete-submit","deleted","closed"})
         with self.assertRaises(RuntimeError):
             self.make()
         ledger = self.local.ledger

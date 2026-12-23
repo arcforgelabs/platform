@@ -81,8 +81,7 @@ class Signer(unittest.TestCase):
                 for field in fields:
                     setattr(service, field, {})
                 if lane == "requester":
-                    service.inputs = dict(manifest={}, plan_receipt={}, created={}, observed={}, state={},
-                                          plan={}, saved=b"state", expires=200)
+                    service.inputs = dict(binding="7"*64, terms={"operation": operation}, previous=None)
                 self.select(lane)
                 worker = self.workers[index]
                 worker.return_value = (digest([service.receipt, self.installed["proof"]])

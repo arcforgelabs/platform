@@ -75,30 +75,42 @@ def dispatch_remove(api, source, *, created, observed, installed, journal, saved
 def request(dispatch, get, *, created, observed, installed, journal, state, plan,
             saved, inspect_saved, expires):
     """Build the private request for a separate Staff decision, never approval."""
+    current(dispatch.inputs.plan_sha256, expires, dispatch=dispatch)
+    _, result = _inspected(dispatch, get, created, observed, installed, journal, state, plan,
+                           saved, inspect_saved, expires)
+    current(dispatch.inputs.plan_sha256, expires, dispatch=dispatch)
+    return result
+
+
+def previous_run(dispatch, get, run, source):
+    require(re.fullmatch("[1-9][0-9]{0,19}", run) and run != str(dispatch.run))
+    first = get("actions/runs/" + run)
+    require(str(first["id"]) == run != str(dispatch.run)
+            and first["head_sha"] == source and first["head_branch"] == "main"
+            and first["path"] == WORKFLOW_PATH and first["event"] == "workflow_dispatch"
+            and first["workflow_id"] == get("actions/runs/" + str(dispatch.run))["workflow_id"]
+            and platform_repository(first["repository"]) and platform_repository(first["head_repository"])
+            and type(first["run_attempt"]) is int and first["run_attempt"] == 1
+            and first["status"] == "completed" and first["conclusion"] == "success")
+
+
+def _inspected(dispatch, get, created, observed, installed, journal, state, plan, saved, inspect_saved, expires):
+    """Evidence only. Both callers enforce a current reviewed release before and after."""
     delegation = installation_digest(installed)
     require(delegation == writer_release.DELEGATION_SHA256)
     terms = dispatch.inputs
     require(terms.operation == "remove" and terms.compute == "github" and terms.grant == PILOT
             and terms.plan_sha256 == sha256(saved).hexdigest() != created["plan_sha256"]
             and observed["delegation"] == delegation and re.fullmatch("[a-f0-9]{64}", delegation))
-    current(terms.plan_sha256, expires, dispatch=dispatch)
     previous = prior_job(created, observed, installed, journal, source=dispatch.source)
     require(get("commits/main")["sha"] == dispatch.source)
     verify_pending(dispatch, get)
-    first = get("actions/runs/" + observed["run"])
-    require(str(first["id"]) == observed["run"] != str(dispatch.run)
-            and first["head_sha"] == previous["source"] and first["head_branch"] == "main"
-            and first["path"] == WORKFLOW_PATH and first["event"] == "workflow_dispatch"
-            and first["workflow_id"] == get("actions/runs/" + str(dispatch.run))["workflow_id"]
-            and platform_repository(first["repository"]) and platform_repository(first["head_repository"])
-            and type(first["run_attempt"]) is int and first["run_attempt"] == 1
-            and first["status"] == "completed" and first["conclusion"] == "success")
+    previous_run(dispatch, get, observed["run"], previous["source"])
     require(digest(inspect_saved(saved)) == digest(plan))
     footprint = pilot_removal.footprint(created, observed, state, plan)
     require(observed["staff_request"]["github_environment_id"] == dispatch.environment.id
             and observed["staff_request"]["github_environment_revision"] == dispatch.environment.updated_at)
-    current(terms.plan_sha256, expires, dispatch=dispatch)
-    return dict(operation="remove", grant=PILOT, run=str(dispatch.run), source=dispatch.source,
+    return previous, dict(operation="remove", grant=PILOT, run=str(dispatch.run), source=dispatch.source,
                 environment=dispatch.environment.id, observed=digest(observed), delegation=delegation,
                 plan_sha256=terms.plan_sha256, footprint=footprint, expires=expires)
 
@@ -278,3 +290,50 @@ def execute(record, *, env, workspace, saved, read_env, write_env, tofu,
                                  workspace=workspace, tofu=tofu, saved=saved,
                                  read_env=read_env, write_env=write_env, authorize=allowed, reserve=permit,
                                  observe=observe, retired=retired, confirm_absent=confirm_absent)
+
+
+def projected(dispatch, installed, key, receipt, data):
+    """Fixed Staff fields only. Authenticate against the signed bootstrap before use."""
+    from dataclasses import asdict
+    import github_writer_dispatch as gh
+    from supervised_install import canonical
+    grant = dispatch.inputs
+    authority = installation_digest(installed)
+    require(type(data) is dict and set(data) == {"binding", "terms", "previous"}
+            and data["binding"] == installation_digest([asdict(dispatch), installed, key, receipt])
+            and grant.grant == PILOT and grant.compute == "github" and grant.operation in ("create", "remove")
+            and authority == writer_release.DELEGATION_SHA256 and receipt["run"] == str(dispatch.run)
+            and receipt["source"] == dispatch.source and receipt["operation"] == grant.operation
+            and key["scope"] == installation_digest(dict(source=dispatch.source, delegation=authority,
+                                                        inputs=asdict(grant))))
+    terms, prior = data["terms"], data["previous"]
+    entity = installed["entity"]
+    deploy = receipt["window"]["deploy"]
+    require(type(terms) is dict and gh.positive_int(deploy) and gh.positive_int(terms["deploy"])
+            and terms["deploy"] == deploy and terms["staff_entity_id"] == entity == receipt["window"]["entity"]
+            and type(terms["expires_at"]) is int and time.time() < terms["expires_at"] <= receipt["end"])
+    if grant.operation == "create":
+        scope = gh.checked_scope(terms, entity, hostname=gh.HOSTED_WRITER, now=int(time.time()))
+        require(type(scope["runners"]) is dict and all(type(v) is dict and set(v) == {"uid", "db_user"}
+                for v in scope["runners"].values()))
+        require(prior is None and scope["plan_sha256"] == grant.plan_sha256 and scope["grant"] == PILOT
+                and scope["state_endpoint"] == "https://" + gh.R2_HOST)
+        expected = dict(scope, github_run_id=str(dispatch.run), github_run_attempt=1,
+                        github_workflow=WORKFLOW_PATH, github_workflow_sha=dispatch.source,
+                        github_environment_id=dispatch.environment.id,
+                        github_environment_revision=dispatch.environment.updated_at,
+                        github_compute="github", github_operation="create")
+    else:
+        require(type(prior) is dict and set(prior) == {"run", "source", "receipt"}
+                and gh.matches(gh.RUN_ID, prior["run"]) and prior["run"] != str(dispatch.run)
+                and gh.matches(gh.SOURCE, prior["source"]) and gh.matches(gh.SHA256, prior["receipt"]))
+        removal = terms["removal"]
+        require(type(removal) is dict and gh.matches(gh.SHA256, removal["observed"])
+                and gh.matches(gh.SHA256, removal["footprint"]))
+        expected = dict(operation="runner-canary-remove", staff_entity_id=entity, deploy=deploy,
+                        expires_at=terms["expires_at"], removal=dict(operation="remove", grant=PILOT,
+                        run=str(dispatch.run), source=dispatch.source, environment=dispatch.environment.id,
+                        observed=removal["observed"], delegation=authority, plan_sha256=grant.plan_sha256,
+                        footprint=removal["footprint"], expires=terms["expires_at"]))
+    require(canonical(expected) == canonical(terms))
+    return json.loads(canonical(data))

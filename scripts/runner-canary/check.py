@@ -4,7 +4,7 @@ from pathlib import Path
 import pwd
 import sys
 
-ROLES = ("writer-observer", "writer-supervisor", "writer-restore", "writer-dispatch", "writer-jwks")
+ROLES = ("writer-observer", "writer-supervisor", "writer-restore", "writer-dispatch", "writer-jwks", "writer-issuer")
 CODE = Path("/opt/writer-recovery")
 STATE = Path("/var/lib")
 
@@ -22,6 +22,11 @@ def check(account):
             raise PermissionError("Shared recovery state")
     sys.path.insert(0, str(CODE))
     from fence_socket import Client, serve
+    if account == "writer-issuer":
+        import issuer_projection, issuer_service, requester_peer
+        if issuer_projection.PREVIEW is not None or issuer_service.INSTALLATION is not None:
+            raise PermissionError("Unexpected issuer binding during sealed check")
+        return requester_peer.issuer, issuer_projection.serve, issuer_service.main
     if account == "writer-jwks":
         from jwks_service import factory
         return factory()

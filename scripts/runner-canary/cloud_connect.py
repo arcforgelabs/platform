@@ -6,24 +6,15 @@ get(path). Other callbacks use argument arrays except current(pin). The
 cleanup proof uses get with a distinct, typed request. Replies to writes must
 be literal True. The worker never forwards its OpenBao session to the caller.
 """
-from base64 import b64decode, b64encode
+from base64 import b64encode
 from contextlib import contextmanager
 from dataclasses import asdict
-from hashlib import sha256
 from types import SimpleNamespace
 
 import github_writer_dispatch as gh
 from install_service import NODES, require
 from job_delegation import CleanupChannel, PILOT, SERVICES
 from supervised_install import canonical, digest
-
-# Image-owned local capabilities only. No default journal or plan inspector.
-# Removal requester only. Cleanup always uses the authenticated channel.
-JOURNAL = None
-CHECKOUT = None
-CREATE_PLAN = None
-INSPECT_SAVED = None
-
 
 def fields(row, keys):
     require(type(row) is dict and set(row) == set(keys.split()))
@@ -40,25 +31,6 @@ def dispatch(row):
             and inputs.grant == PILOT and inputs.operation in ("create", "remove")
             and inputs.compute == "github" and canonical(asdict(job)) == canonical(row))
     return job
-
-
-def _requester(job, data, allowed):
-    if job.inputs.operation == "create":
-        fields(data, "manifest plan_receipt")
-        require(type(data["manifest"]) is type(data["plan_receipt"]) is dict
-                and CHECKOUT is not None and CREATE_PLAN is not None)
-        return dict(data, checkout=CHECKOUT, plan_path=CREATE_PLAN)
-    fields(data, "created observed state plan saved expires")
-    require(JOURNAL is not None and callable(INSPECT_SAVED)
-            and all(type(data[x]) is dict for x in ("created", "observed", "state", "plan"))
-            and type(data["expires"]) is int and type(data["saved"]) is str)
-    saved = b64decode(data["saved"], validate=True)
-    require(0 < len(saved) <= gh.MAX_PLAN_BYTES and b64encode(saved).decode() == data["saved"]
-            and sha256(saved).hexdigest() == job.inputs.plan_sha256)
-    prior = data["observed"]["run"]
-    require(type(prior) is str and gh.RUN_ID.fullmatch(prior) and prior != str(job.run))
-    allowed.add("actions/runs/" + prior)
-    return dict(data, saved=saved, journal=JOURNAL, inspect_saved=INSPECT_SAVED)
 
 
 @contextmanager
@@ -115,7 +87,10 @@ def connect(lane, data, call):
     service = SimpleNamespace(node=data["node"], installed=installed, dispatch=job, key=key, receipt=receipt,
                               current=lambda pin: invoke("current", pin), get=get, reserve=reserve, record=record)
     if lane == "requester":
-        service.inputs = _requester(job, data["inputs"], allowed)
+        from hosted_removal import projected
+        service.inputs = projected(job, installed, key, receipt, data["inputs"])
+        if job.inputs.operation == "remove":
+            allowed.add("actions/runs/" + service.inputs["previous"]["run"])
 
         def authorize(proof, terms, accessor):
             require(proof == fingerprint and type(terms) is dict and type(accessor) is str and accessor)

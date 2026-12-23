@@ -107,12 +107,33 @@ class Reservation:
         with self._guard():
             return self._current(binding)
 
+    # These submission and response methods are private to the sole sender.
+    def claim_post(self, binding):
+        with self._guard():
+            self._current(binding)
+            require("watch-reserved" in self.records and "post-submit" not in self.records)
+            return self._record("post-submit", canonical(binding))
+
     def received(self, binding, parent):
         with self._guard():
             self._same(binding)
-            require(not self.stopped and self.parent is None and provider._id(parent) not in self.before)
+            require("post-submit" in self.records and self.parent is None and provider._id(parent) not in self.before)
             self.parent = parent
             return self._record("received", canonical([binding, parent]))
+
+    def verified_parent(self, binding, parent):
+        with self._guard():
+            self._current(binding)
+            require(self.parent is not None and self.parent == parent
+                    and "watch-active" in self.records and "seal" not in self.records)
+            return True
+
+    def claim_seal(self, binding, parent):
+        with self._guard():
+            self._current(binding)
+            require(self.parent is not None and self.parent == parent
+                    and "received" in self.records and "watch-active" in self.records and "seal" not in self.records)
+            return self._record("seal", canonical([binding, parent]))
 
     def stop(self, binding):
         with self._guard():
@@ -123,15 +144,29 @@ class Reservation:
     def revoke_once(self, binding, parent):
         with self._guard():
             self._same(binding)
-            require("stop" in self.records and "revoke" not in self.records
+            require("post-submit" in self.records and "stop" in self.records and "revoke" not in self.records
                     and provider._id(parent) not in self.before and self.parent in (None, parent)
                     and self.watch.owned_and_drained(binding, parent) is True)
             self.parent = parent
             return self._record("revoke", canonical([binding, parent]))
 
+    def claim_delete(self, binding, parent):
+        with self._guard():
+            self._same(binding)
+            require(self.stopped and self.parent == parent and "delete-submit" not in self.records
+                    and self.records.get("revoke") == canonical([binding, parent]))
+            return self._record("delete-submit", canonical([binding, parent]))
+
+    def deleted(self, binding, parent):
+        with self._guard():
+            self._same(binding)
+            require(self.parent == parent and "deleted" not in self.records
+                    and self.records.get("delete-submit") == canonical([binding, parent]))
+            return self._record("deleted", canonical([binding, parent]))
+
     def closed(self, binding, parent):
         with self._guard():
             self._same(binding)
-            require("revoke" in self.records and "closed" not in self.records and self.parent == parent
+            require("deleted" in self.records and "closed" not in self.records and self.parent == parent
                     and self.watch.denied(binding, parent) is True)
             return self._record("closed", canonical([binding, parent]))

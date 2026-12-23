@@ -29,7 +29,7 @@ class Provider(unittest.TestCase):
         attempt = provider.custody.owner.Attempt(w.source, w.digest, delivery.HOST,
                                                 delivery.PREFIX + w.digest + ".json", "c"*64)
         ledger, observer, source = Mock(), Mock(), Mock()
-        for method in ("current", "reserve", "received", "stop", "revoke_once", "closed"):
+        for method in ("current", "reserve", "verified_parent", "claim_post", "claim_delete", "deleted", "received", "stop", "revoke_once", "closed"):
             getattr(ledger, method).return_value = True
         for method in ("current", "seal_once", "drain"):
             getattr(source, method).return_value = True
@@ -38,6 +38,14 @@ class Provider(unittest.TestCase):
                                      observer=observer, source=source, serve=self.serve)
         self.enterContext(patch.multiple(provider, INSTALLATION=self.local, PRINCIPAL=self.principal,
                                         GROUP=self.group))
+
+        Provider.connect(self)
+        ledger.reserve.side_effect = lambda pin,binding,data: self.local.broker.arm(binding, data)
+
+    def connect(self):
+        local = self.local
+        local.broker = provider.Resident(local.window, local.attempt, local.mint, local.api,
+                                         local.ledger, local.source)
 
     def observe(self, binding, phase, nonce):
         w = self.local.window
@@ -111,13 +119,16 @@ class Provider(unittest.TestCase):
     def test_bad_or_missing_reply_never_releases(self):
         for self.fault in ("lost", "late", "expiry", "scope", "uncertain", "denial"):
             with self.subTest(fault=self.fault):
+                self.grants.clear()
+                Provider.connect(self)
                 self.local.ledger.current.return_value = True
                 self.local.source.reset_mock()
                 self.deletes.clear()
                 self.posts.clear()
                 with self.assertRaises(RuntimeError):
                     provider.provision()
-                self.assertEqual(self.deletes, [provider.BASE + "/" + self.parent])
+                expected = [] if self.fault in ("lost", "expiry", "scope") else [provider.BASE + "/" + self.parent]
+                self.assertEqual(self.deletes, expected)
                 self.assertEqual(len(self.posts), 1)
                 self.assertEqual(self.local.observer.read.call_args.args[1], "absent")
                 if self.fault not in ("uncertain", "denial"):
