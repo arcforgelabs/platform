@@ -59,3 +59,15 @@ port. The Windows connection still needs the original approved private path,
 independently verified host and client certificates and exact device check.
 This module does not lift shields-up, provision TLS, sign a setup list,
 enable a unit or grant authority.
+
+### Parent for initial enrollment
+
+host_registry_launch is disabled source. Run only in a fresh, dedicated
+secret-free root process under an independently enforced 80-second service
+limit. Require a protected empty /var/lib/writer-enrollment directory with
+mode 0700, independent freshness evidence and the original Windows signer.
+Do not fork an existing credential holder. The signed Windows record supplies
+the five job IDs. Both children verify the signature and pinned fields before
+commit. Require both peer receipts and call closed with their exact matching
+digest before any later bootstrap. No partial receipt or failed child allows
+a retry. No active listener or boot unit is added by this change.
