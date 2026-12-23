@@ -1,5 +1,6 @@
 // Opt-in local gateway transport. Production authorisation, wanted state,
 // report validation and persistence run against the preview database.
+import { createConnection } from 'node:net'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +15,32 @@ const hosts = new Map([
   ['bnv789', 'bef456'],
 ])
 
+// The combined Linux console runs unprivileged. Only the gateway bridge
+// can launch the fixed, isolated OpenClaw clients.
+function localBridge(input) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection('/run/arc-support-lab/agents.sock')
+    let out = ''
+    socket.setTimeout(30000, () => socket.destroy(new Error('Agent timeout')))
+    socket.setEncoding('utf8')
+    socket.on('error', reject)
+    socket.on('data', (part) => {
+      out += part
+      if (out.length > 65536) socket.destroy(new Error('Oversized agent reply'))
+    })
+    socket.on('end', () => {
+      try {
+        resolve(JSON.parse(out))
+      } catch {
+        reject(new Error('Invalid gateway response'))
+      }
+    })
+    socket.end(JSON.stringify(input))
+  })
+}
+
 function gateway(input) {
+  if (process.argv.includes('--full-lab')) return localBridge(input)
   return new Promise((resolve, reject) => {
     const windows = process.platform === 'win32'
     const child = execFile(

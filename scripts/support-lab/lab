@@ -2,6 +2,7 @@
 # Local only. No provider profiles, real tokens or production URLs.
 set -euo pipefail
 umask 077
+if (( $# == 0 )); then set -- full; fi
 cd "$(dirname "$0")/../.."
 [[ $EUID = 0 ]] || { echo 'Use sudo for this local Podman kit.' >&2; exit 1; }
 [[ $(uname -m) == x86_64 ]] || { echo 'The pinned Bun and model kit needs x86-64.'; exit 1; }
@@ -20,7 +21,7 @@ owned(){
 }
 case ${1:-up} in
   stop)
-    for unit in open preview hook-proxy agent-bridge desk-proxy pg-proxy; do
+    for unit in open preview gateways hook-proxy agent-bridge desk-proxy pg-proxy; do
       if systemctl is-active --quiet "$prefix-$unit"; then systemctl stop "$prefix-$unit"; fi
     done
     if systemctl is-active --quiet platform-lab-inference; then
@@ -55,13 +56,13 @@ case ${1:-up} in
     systemctl is-active --quiet "$prefix-open"
     echo 'Open http://127.0.0.1:32903/chatwoot in the address bar within two minutes.'
     exit;;
-  up|db|preview|check|multiplayer) ;;
-  *) echo 'Usage: lab up [--api]|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
+  up|db|preview|check|multiplayer|full|full-preview) ;;
+  *) echo 'Usage: lab full|full-preview|up [--api]|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
 esac
 if (( $# > 1 )); then [[ $# = 2 && $1 = up && $2 = --api ]] || exit 2; fi
 if [[ -e $state/api-mode && ${2:-} != --api ]]; then
   case ${1:-up} in
-    up|db) echo 'This lab retains API-mode data. Use lab up --api.' >&2; exit 1;;
+    up|db|full|full-preview) echo 'This lab retains API-mode data. Use lab up --api.' >&2; exit 1;;
   esac
 fi
 if [[ ${2:-} = --api && ! -e $state/api-mode ]]; then
@@ -117,15 +118,41 @@ preview(){
   install -m 644 "$state/inference-mode" /run/arc-support-lab/inference-mode
   install -m 600 -o "$user" "$state/client.json" /run/arc-support-lab/client.json
   if systemctl is-active --quiet "$prefix-preview"; then systemctl stop "$prefix-preview"; fi
-  systemd-run --quiet --collect --unit="$prefix-preview" --uid="$user" --working-directory="$PWD" /usr/bin/env "${opts[@]:1}" /bin/bash ui/preview --real-lab
+  local view=--real-lab
+  # Refreshing the support gateway must preserve an active combined console.
+  if [[ $mode == full* ]] || systemctl is-active --quiet "$prefix-gateways"; then
+    view=--full-lab
+    LAB_USER="$user" bash scripts/agent-lab/lab
+  fi
+  if systemctl is-active --quiet "$prefix-gateways"; then systemctl stop "$prefix-gateways"; fi
+  if [[ $view == --full-lab ]]; then
+    # Keep the root helper and its fixed RPC implementation out of the
+    # unprivileged console's writable build cache. No network listener.
+    local dir=/run/arc-support-lab
+    install -m 600 scripts/agent-lab/{client.py,rpc.mjs} "$dir/"
+    systemd-run --quiet --collect --unit="$prefix-gateways" \
+      -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectHome=yes -p ProtectSystem=strict \
+      -p ReadWritePaths="$dir" -p RestrictAddressFamilies=AF_UNIX -p UMask=0077 \
+      /usr/bin/socat -t 32 -T 40 "UNIX-LISTEN:$dir/agents.sock,fork,max-children=8,user=$user,mode=0600,unlink-early" \
+      "EXEC:/usr/bin/python3 -I $dir/client.py"
+    for i in {1..50}; do [[ ! -S $dir/agents.sock ]] || break; sleep .1; done
+    [[ -S $dir/agents.sock ]] && systemctl is-active --quiet "$prefix-gateways" || exit 1
+  fi
+  systemd-run --quiet --collect --unit="$prefix-preview" --uid="$user" --working-directory="$PWD" /usr/bin/env "${opts[@]:1}" /bin/bash ui/preview "$view"
   for i in {1..240}; do
-    if curl -fsS http://127.0.0.1:32886/api/preview/support-lab 2>/dev/null | grep -q chatwoot-ce; then echo 'Preview http://127.0.0.1:32886/support'; return; fi
+    if curl -fsS http://127.0.0.1:32886/api/preview/support-lab 2>/dev/null | grep -q chatwoot-ce; then
+      if [[ $view == --full-lab ]]; then
+        runuser -u "$user" -- "$home/.cache/arc-console/x64/node-26.13.1/bin/node" ui/e2e/fixtures/full-lab-check.mjs
+      fi
+      echo 'Console http://127.0.0.1:32886/'
+      return
+    fi
     systemctl is-active --quiet "$prefix-preview" || break
     sleep 2
   done
   echo 'Preview unavailable. Check journalctl -u platform-lab-preview'; exit 1
 }
-if [[ ${1:-} = check || ${1:-} = preview ]]; then preview "$1"; exit; fi
+if [[ ${1:-} = check || ${1:-} = full-preview || ${1:-} = preview ]]; then preview "$1"; exit; fi
 image(){
   local pin
   pin=$(sed -n "/^variable \"$1_image\" {/,/^}/s/.*default *= *\"\([^\"]*\)\".*/\1/p" tofu/chatwoot-host/variables.tf)
@@ -224,4 +251,4 @@ if [[ ${2:-} = --api ]]; then
   echo 'Chatwoot ready. Start the dedicated API gateway before the preview.'
   exit
 fi
-preview preview
+preview "${1:-preview}"

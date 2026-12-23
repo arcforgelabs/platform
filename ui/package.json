@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build:local": "vite build --mode console-preview --outDir dist-local",
+    "build:local": "pnpm run build --mode console-preview --outDir dist-local",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",

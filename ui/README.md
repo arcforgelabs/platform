@@ -12,13 +12,35 @@ stay in that repo. The root [AGENTS.md](../AGENTS.md) rules apply here, and
 Address: `platform.arcforge.au`. Account pages live at `accounts.arcforge.au`
 (the self-hosted Keycloak sign-in service).
 
-## Start a local console
+## Combined local console
 
-From the Platform root on Windows with Ubuntu on WSL2, run this in PowerShell.
+For everyday testing with the installed [agent gateways](../scripts/agent-lab/README.md)
+and [Chatwoot kit](../scripts/support-lab/README.md), use one console at
+[127.0.0.1:32886](http://127.0.0.1:32886/). From the repository root run
 
-    wsl -d Ubuntu -- bash ui/preview
+    wsl -d Ubuntu -u root -- bash ui/preview
 
-On Ubuntu, run `bash ui/preview`. Open [the preview](http://127.0.0.1:32883/).
+On Ubuntu x86-64 with systemd use `sudo bash ui/preview`. Running
+`sudo bash scripts/support-lab/lab` selects the same combined setup.
+Use synthetic data only. The launcher starts local Chatwoot and OpenClaw,
+checks signed profile controls, tickets and templates, and retains the
+Support Lab PostgreSQL database. After edits, rebuild with
+`sudo bash scripts/support-lab/lab full-preview` if Chatwoot is running.
+Stop both kits with `sudo bash scripts/support-lab/lab stop` and
+`sudo bash scripts/agent-lab/lab stop`.
+
+Local and production use the same TypeScript and Vite build from this checkout.
+Keep layouts and feature logic in shared source. Reserve console-preview mode
+for local services such as simulated payment, template and desktop flows.
+The local HTTP harness loads selected Worker routes with fixture identities
+and provider bindings. It does not exercise production login or edge routing.
+Build the deployable bundle separately with `scripts/console/check-bundle.sh --write`.
+The launcher never deploys or reads production credentials.
+
+## Optional lightweight console
+
+Run `bash ui/preview --lightweight` on Linux or prepend `wsl -d Ubuntu --`
+on Windows. Open [the lightweight preview](http://127.0.0.1:32883/).
 The first run needs curl, tar, xz, flock and network access to Node and npm.
 The script checks the Node and pnpm downloads, uses the frozen dependency lock
 and builds in the Linux user cache. It needs no cloud credentials.
@@ -31,14 +53,14 @@ from the repository root. This copies the same pinned preview build into
 uses the same build recipe in its isolated Linux cache. Restart each server
 after fixture changes. The production bundle uses a separate `dist` directory.
 
-Append `--check` to run the fixture and HTTP checks and exit. Stop the server
+Use `--check` instead of `--lightweight` to run the fixture and HTTP checks and exit. Stop the server
 first or set PORT to another free port. The default database resets on restart.
 Use `--persist` to retain data for that build and port, or `--bare` to skip the
 catalogue. The cache under `$XDG_CACHE_HOME/arc-console` (default
 `~/.cache/arc-console`) contains builds and any persistent databases.
 
 The server uses selected Worker handlers, PGlite and synthetic provider
-records. Its only write is a same-origin PUT to a local ticket's read endpoint.
+records. Writes stay local.
 The local Chatwoot adapter models the API inbox, contact and conversation
 last-seen timestamp in a separate Postgres schema. It never calls the network.
 Open Support in two browser profiles using the same server and team. Open
