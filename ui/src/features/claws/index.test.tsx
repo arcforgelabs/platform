@@ -331,12 +331,13 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
-  it('expands Open near its icon on cards', async () => {
+  it('expands Open near its icon on Portfolio cards', async () => {
     const agents: Claw[] = [
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
     const s = await renderRoute('/agents', { claws: agents })
+    await s.getByRole('button', { name: 'Portfolio' }).click()
 
     for (const agent of agents) {
       const open = s.getByRole('link', { name: `Open ${agent.label}` })
