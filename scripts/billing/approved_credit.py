@@ -69,6 +69,9 @@ class Awards:
             self.db.execute("INSERT INTO awards(purchase,terms,approval) VALUES(?,?,?)",
                             (award.purchase, terms, approval))
             need(not self.db.in_transaction)
+            # Eligibility reads may outlive the short Staff approval.
+            # Never reuse a consumed decision after an uncertain boundary.
+            need(auth.samuel_approved(approval, award) is True)
             auth.add_credit_once(award)
             return self.read(award.purchase)
         except Exception:
