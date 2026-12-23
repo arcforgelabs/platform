@@ -1,7 +1,6 @@
 # OpenAI and prepaid usage evidence
 
-These libraries are inactive. No URL, scheduler, supplier key or write to
-Metronome is registered. The tests use local examples and make no paid calls.
+These libraries are inactive. No scheduler or live wallet is registered. The tests use local examples and make no paid calls.
 
 ## Before a call
 
@@ -68,3 +67,23 @@ No call price is inferred. The observation has readyToDebit set to false
 even for a single call. Never feed this daily comparison into a billing
 sender. A separate approved settlement basis, currency conversion, replay
 reconciliation and verified live wallet are required before any debit.
+
+## Dedicated text usage reader
+
+Create one supplier_reader.Reports instance per comparison. Bind its
+complete_key_day and read_costs methods together. The service supplies a
+trusted clock, verified_reporting_token(project) for a usage-only key and
+exclusive_text_key(project, key, start, end) backed by the full key history.
+No shared, user-owned, management or inference credential is eligible.
+A matching count cannot prove exclusivity. Check the key's restricted
+scope and dispatch evidence independently.
+
+For one closed UTC day, group completions by project, API key, exact model
+and batch status. Compare total input (including cached tokens), cached
+input, output and request count to the journal. Refuse missing data, model
+aliases, batch, unsupported modalities, pagination and extra usage. Compare
+the matching Costs report once, within one minute. Finality remains a
+separate check before settlement. Do not turn a mismatch into a new price.
+
+- [OpenAI completion usage](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions)
+- [OpenAI Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
