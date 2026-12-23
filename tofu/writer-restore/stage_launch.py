@@ -18,6 +18,7 @@ from stage_ipc import Pins, Party, require
 from stage_owner import Attempt
 
 ROLES = ("owner", "watch", "broker", "issuer")
+WORKERS = (*ROLES, "linode")
 BASE = Path("/usr/libexec/writerstage")
 UNIT = Path("/sys/fs/cgroup/system.slice/writerstage.service")
 PYTHON = "/usr/bin/python3"
@@ -32,13 +33,13 @@ def _private():
 
 def accounts():
     result = {}
-    for role in ROLES:
+    for role in WORKERS:
         entry = pwd.getpwnam("writer-stage-" + role)
         require(entry.pw_uid > 0 and entry.pw_gid > 0
                 and entry.pw_shell in ("/usr/sbin/nologin", "/bin/false")
                 and entry.pw_dir == "/nonexistent")
         result[role] = entry.pw_uid, entry.pw_gid
-    require(len(set(u for u, _ in result.values())) == len(set(g for _, g in result.values())) == 4)
+    require(len(set(u for u, _ in result.values())) == len(set(g for _, g in result.values())) == 5)
     return result
 
 
@@ -158,7 +159,59 @@ def _watch(pins, controls):
         os.close(read)
 
 
-def _publish(pins, pid, fd):
+def receive_linode():
+    """One private launch pipe. No credential or original worker socket."""
+    _private()
+    require(_descriptors() == {0, 1, 2, 3} and not os.getgroups())
+    with socket.socket(fileno=3) as sock:
+        sock.set_inheritable(False)
+        sock.settimeout(10)
+        expected = channels.launcher(sock)
+        wire.send(sock, {"waiting": "linode"})
+        msg = wire.receive(sock, expected)
+        require(set(msg) == {"window", "attempt", "deadline_ns", "watch"})
+        window, attempt = Window(**msg["window"]), Attempt(**msg["attempt"])
+        end = msg["deadline_ns"]
+        pin = window.check(attempt)
+        require(type(end) is int and 0 < end-time.monotonic_ns() <= 1200_000_000_000)
+        watch_pid, uid, gid = msg["watch"]
+        require(type(msg["watch"]) is list and all(type(x) is int and x > 0 for x in msg["watch"])
+                and watch_pid > 1 and uid == window.uid and uid != os.getuid() and gid != os.getgid())
+        watch = Party(watch_pid, uid, gid, os.pidfd_open(watch_pid))
+        watch.alive()
+        sock.settimeout(_remaining(end, window.end, 10))
+        wire.send(sock, {"bound": pin})
+        require(wire.receive(sock, expected) == {"release": pin})
+        watch.alive()
+        require(window.check(attempt) == pin and time.monotonic_ns() < end)
+        return window, attempt, end, watch
+
+
+def _fifth(pins, ids, pid, fd):
+    end, wall = pins.deadline_ns, pins.window.end
+    require(not select.select([fd], [], [], 0)[0])
+    party, control = _launch("linode", ids["linode"], end, wall)
+    with control:
+        control.settimeout(_remaining(end, wall, 5))
+        w = pins.watch
+        wire.send(control, dict(window=vars(pins.window), attempt=vars(pins.attempt),
+                                deadline_ns=end, watch=[w.pid, w.uid, w.gid]))
+        pin = pins.window.check(pins.attempt)
+        require(wire.receive(control, (party.pid, party.uid, party.gid)) == {"bound": pin})
+        # All five are waiting. Verify the exact watched subtree before release.
+        group = os.open(UNIT / "peers", cutoff._DIRECTORY)
+        try:
+            require(cutoff._peers(pins, group, linode=party) == pin)
+        finally:
+            os.close(group)
+        _publish(pins, pid, fd, party)
+        require(not select.select([fd], [], [], 0)[0])
+        control.settimeout(_remaining(end, wall, 5))
+        wire.send(control, {"release": pin})
+    return party
+
+
+def _publish(pins, pid, fd, linode):
     """Publish only after the private arm pipe and independent hold agree."""
     directory = os.open(cutoff._HOLD, cutoff._DIRECTORY)
     try:
@@ -175,9 +228,12 @@ def _publish(pins, pid, fd):
                     and os.read(hold, 1024) == wire.encode(row) + b"\n")
         finally:
             os.close(hold)
-        row.update(launcher=os.getpid(), watchdog=pid, broker=pins.broker.pid)
+        parties = {role: getattr(pins, role) for role in ROLES}
+        parties["linode"] = linode
+        row.update(launcher=os.getpid(), watchdog=pid, **{k: p.pid for k, p in parties.items()})
         cutoff._store(directory, ".arming", wire.encode(row) + b"\n")
-        pins.broker.alive()
+        for party in parties.values():
+            party.alive()
         require(not select.select([fd], [], [], 0)[0]
                 and time.monotonic_ns() < pins.deadline_ns and time.time() < pins.window.end)
         # Only this supervisor can create the staging file. Never expose
@@ -212,11 +268,11 @@ def supervise(window, attempt, hashes):
             and 1170 <= window.end-window.start <= 1200 and window.check(attempt)
             and Path("/proc/self/cgroup").read_text() == "0::/system.slice/writerstage.service\n")
     from hashlib import sha256
-    require(type(hashes) is dict and set(hashes) == set(ROLES))
+    require(type(hashes) is dict and set(hashes) == set(WORKERS))
     for path in (BASE, *BASE.parents):
         info = path.lstat()
         require(stat.S_ISDIR(info.st_mode) and not info.st_uid and not info.st_mode & 0o022)
-    for role in ROLES:
+    for role in WORKERS:
         path = BASE / role
         info = path.lstat()
         require(stat.S_ISREG(info.st_mode) and not info.st_uid and not info.st_mode & 0o022
@@ -235,7 +291,7 @@ def supervise(window, attempt, hashes):
     pid, fd, end = _watch(pins, controls)
     try:
         pins = Pins(**parties, window=window, attempt=attempt, deadline_ns=end)
-        _publish(pins, pid, fd)
+        linode = _fifth(pins, ids, pid, fd)
         for role, sock in controls.items():
             require(not select.select([fd], [], [], 0)[0] and time.monotonic_ns() < end)
             sock.setblocking(False)
@@ -246,5 +302,6 @@ def supervise(window, attempt, hashes):
         for sock in controls.values():
             sock.close()
     require(_observe(pid, fd, end, window.end))
-    statuses = [os.waitpid(p.pid, 0) for p in parties.values()]
-    return statuses == [(p.pid, 0) for p in parties.values()]
+    all_workers = (*parties.values(), linode)
+    statuses = [os.waitpid(p.pid, 0) for p in all_workers]
+    return statuses == [(p.pid, 0) for p in all_workers]

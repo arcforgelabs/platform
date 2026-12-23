@@ -1,6 +1,6 @@
 # One-window staging deadline
 
-Disabled Linux operator-side source for the four private staging workers. Never
+Disabled Linux operator-side source for the private staging workers. Never
 put this service in the boot bundle or on the recovery host. No service,
 privilege, provider access or restart is installed by this module.
 
@@ -50,7 +50,12 @@ privilege, provider access or restart is installed by this module.
    watch, broker or issuer. Require protected root-owned regular scripts. Pin
    executable identities before launch and retain a separate pidfd for each
    live peer. A cmdline match alone cannot prove which code is executing.
-   Leave all four waiting at a private startup barrier. No transferred secrets
+   Leave all four waiting at a private startup barrier. After independent
+   readiness, add only the fixed linode worker to the already watched peers
+   subtree. Verify all five together before publishing armed. The retained
+   cgroup.kill descriptor covers every later descendant, including Linode.
+   Completion requires recursive emptiness and all five clean exit statuses.
+   No transferred secrets
    or provider work before both deadline and independent watcher readiness.
 3. From the single-threaded launcher, create a dedicated anonymous pipe with
    O_NONBLOCK and O_CLOEXEC, fork the watchdog as a sibling to the workers,

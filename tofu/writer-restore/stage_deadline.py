@@ -122,7 +122,7 @@ def _read(group, name):
         return stream.read()
 
 
-def _peers(pins, group):
+def _peers(pins, group, *, linode=None):
     from stage_ipc import Pins, Party, Window
     _need(type(pins) is Pins and type(pins.window) is Window
           and pins.window.uid == pins.watch.uid)
@@ -130,8 +130,10 @@ def _peers(pins, group):
     pids, uids, gids = set(), set(), set()
     python = os.stat("/usr/bin/python3")
     _trusted(python)
-    for name in ("owner", "watch", "broker", "issuer"):
-        party = getattr(pins, name)
+    parties = {name: getattr(pins, name) for name in ("owner", "watch", "broker", "issuer")}
+    if linode is not None:
+        parties["linode"] = linode
+    for name, party in parties.items():
         _need(type(party) is Party and party.pid > 1
               and all(type(v) is int and v > 0 for v in vars(party).values()))
         party.alive()
@@ -154,7 +156,7 @@ def _peers(pins, group):
               and not fields["Groups"].split() and fields["NoNewPrivs"].strip() == "1"
               and all(int(fields[k], 16) == 0 for k in ("CapInh", "CapPrm", "CapEff", "CapAmb")))
         party.alive()
-    _need(len(pids) == len(uids) == len(gids) == 4
+    _need(len(pids) == len(uids) == len(gids) == len(parties)
           and _read(group, "cgroup.type") == b"domain\n"
           and sorted(map(int, _read(group, "cgroup.procs").split())) == sorted(pids)
           and b"nr_descendants 0" in _read(group, "cgroup.stat").splitlines())

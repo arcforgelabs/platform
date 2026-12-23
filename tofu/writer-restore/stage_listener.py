@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from stage_ipc import Party, Pins, require
-from stage_launch import accounts, UNIT
+from stage_launch import accounts, WORKERS
 import stage_staff_channel as channel
 
 
@@ -16,29 +16,29 @@ def _party(stack, pid, uid, gid):
     return party
 
 
-def _peers(stack, window, attempt, broker, deadline):
-    roles = {pair: role for role, pair in accounts().items()}
+def _peers(stack, window, attempt, row):
+    ids = accounts()
     parties = {}
-    # Called inside stage_service._identities' lifetime. The separately
-    # authenticated broker pidfd stays open throughout this exchange.
-    ids = (UNIT / "peers/cgroup.procs").read_text().split()
-    require(len(ids) == len(set(ids)) == 4)
-    for pid in map(int, ids):
+    # The authenticated supervisor sampled all five while gated. Never
+    # rediscover workers by counting live provider subprocesses afterward.
+    require(row["pin"] == window.check(attempt) and row["end"] == window.end
+            and len({row[role] for role in WORKERS}) == len(WORKERS))
+    for role in WORKERS:
+        pid = row[role]
+        uid, gid = ids[role]
+        party = _party(stack, pid, uid, gid)
         proc = Path("/proc") / str(pid)
-        fd = os.pidfd_open(pid)
-        stack.callback(os.close, fd)
         fields = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines())
-        uid, gid = int(fields["Uid"].split()[0]), int(fields["Gid"].split()[0])
-        role = roles.pop((uid, gid))
-        party = Party(pid, uid, gid, fd)
         require((proc / "cgroup").read_text() == channel.GROUP
+                and int(fields["PPid"]) == row["launcher"]
                 and fields["Uid"].split() == [str(uid)]*4
                 and fields["Gid"].split() == [str(gid)]*4)
         parties[role] = party
-    require(not roles and parties["broker"].pid == broker and parties["watch"].uid == window.uid)
+    require(parties["watch"].uid == window.uid)
     for party in parties.values():
         party.alive()
-    return Pins(**parties, window=window, attempt=attempt, deadline_ns=deadline)
+    linode = parties.pop("linode")
+    return Pins(**parties, window=window, attempt=attempt, deadline_ns=row["deadline_ns"]), linode
 
 
 @contextmanager
@@ -51,11 +51,11 @@ def bound(window, attempt):
         used = False
 
         @contextmanager
-        def connect_once(broker, deadline):
+        def connect_once(row):
             nonlocal used
             require(not used and os.getpid() == staff.pid)
             used = True
-            pins = _peers(stack, window, attempt, broker, deadline)
+            pins, _ = _peers(stack, window, attempt, row)
             with accept(pins, staff) as sender:
                 yield sender
         yield connect_once
