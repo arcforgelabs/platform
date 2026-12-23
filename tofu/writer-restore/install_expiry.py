@@ -86,7 +86,7 @@ def stage(owner, files, contents):
     return True
 
 
-def start_timer(owner, files, local):
+def start_guard(owner, files, reservation):
     """Only after a sealed stage receipt. A start claim is never replayable."""
     files = dict(files)
     _prearm(owner, files)
@@ -95,15 +95,33 @@ def start_timer(owner, files, local):
     for name in (inverse._TIMER, inverse._SERVICE):
         inverse._quiet(name)
     unit._absent(_link())
-    _need(x.arm(local) is True)
-    _need(owner.deadline_matches(x._plan()) is True)
+    x.prepare_pickup(reservation)
+    _need(owner.pickup_deadline_matches(x._pickup_record()[0]) is True)
     _need(owner.commit_start_once() is True)
     os.symlink(str(x.UNITS / inverse._TIMER), _link())
     _sync(_link().parent)
     _need(owner.created(_link(), _link().lstat()) is True)
     inverse._run("daemon-reload")
-    inverse._links(owner)
+    _need(owner.only_enablement_link(_link()) is True)
     inverse._run("start", inverse._TIMER)
+    end = time.monotonic() + 4
+    while x._absent(x.STATE / "watching"):
+        _need(time.monotonic() < end)
+        time.sleep(0.05)
+    _need(x.guarded(reservation) is True)
+    return True
+
+
+def start_timer(owner, files, local):
+    """Keep the same timer running. Never publish Staff without the guard."""
+    files = dict(files)
+    _prearm(owner, files)
+    _need(owner.staged_exact(_paths(files)) is True)
+    inverse._check(files)
+    _need(owner.pickup_closed(local) is True)
+    _need(x.guarded(local.reservation) is True)
+    _need(x.arm(local) is True)
+    inverse._links(owner)
     end = time.monotonic() + 4
     while x._absent(x.STATE / "seen"):
         _need(time.monotonic() < end)
@@ -114,6 +132,7 @@ def start_timer(owner, files, local):
 
 def reconcile_before_start(owner, files):
     """Never use after a start claim, boot change, uncertain ownership or provider access."""
+    from claimed_expiry import inactive_pickup, _proof
     files = dict(files)
     _prearm(owner, files)
     paths = _paths(files)
@@ -129,12 +148,14 @@ def reconcile_before_start(owner, files):
             _need(len(lines) == 2 and set(lines) == {"Names="+name,"DropInPaths="})
         else:
             _need(not row.get("FragmentPath"))
+    pickup = None
     if not x._absent(x.STATE):
         _need(owner.created_exact(x.STATE, x.STATE.lstat()) is True)
         x._state()
-        _need(set(os.listdir(x.STATE)) <= {"deadline"})
-        if not x._absent(x.STATE/"deadline"):
-            _need(owner.deadline_matches(x._plan()) is True)
+        _need(set(os.listdir(x.STATE)) <= {"pickup"})
+        if not x._absent(x.STATE/"pickup"):
+            pickup = inactive_pickup(owner)
+            _proof(owner, pickup)
     if not x._absent(inverse._PATH):
         unit._trusted(inverse._PATH)
         _need(set(os.listdir(inverse._PATH)) <= inverse._FILES)
@@ -144,8 +165,13 @@ def reconcile_before_start(owner, files):
         unit._pinned(path, paths[path])
         _need(owner.created_exact(path, path.lstat()) is True)
     unit._absent(_link())
+    _need(owner.no_enablement_links() is True)
     _need(owner.cancel_unstarted_once(paths) is True)
     unit._absent(_link())
+    _need(owner.no_enablement_links() is True)
+    if pickup is not None:
+        _need(os.listdir(x.STATE) == ["pickup"])
+        _proof(owner, pickup)
     for path in reversed(current):
         unit._pinned(path, paths[path])
         _need(owner.created_exact(path, path.lstat()) is True)
@@ -159,5 +185,5 @@ def reconcile_before_start(owner, files):
     for path in (inverse._PATH, _link(), *paths):
         unit._absent(path)
     _prearm(owner, files)
-    _need(owner.expiry_denied() is True)
+    _need(owner.no_enablement_links() is True and owner.expiry_denied() is True)
     return True

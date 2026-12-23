@@ -70,9 +70,19 @@ def _settled():
 
 
 def _links(owner):
-    receipt = expiry._plan()
-    _need(receipt["package"] == expiry.PACKAGE and receipt["unit"] == expiry.FRAGMENT
-          and owner.deadline_matches(receipt) is True)
+    if expiry._absent(expiry.STATE / "deadline"):
+        from claimed_expiry import inactive_pickup
+        receipt = inactive_pickup(owner)
+        _need(owner.guard_only_retired(receipt) is True
+              and owner.no_provider_use(receipt) is True
+              and owner.no_outstanding_admission(receipt) is True
+              and owner.all_wrappers_retired(receipt) is True)
+        unit._absent(expiry.STATE / "seen")
+        unit._absent(service._CONTROL)
+    else:
+        receipt = expiry._plan()
+        _need(receipt["package"] == expiry.PACKAGE and receipt["unit"] == expiry.FRAGMENT
+              and owner.deadline_matches(receipt) is True)
     for name in (_TIMER, _SERVICE):
         expected = str(expiry.UNITS / name)
         lines = _run("show", "--property=Names,FragmentPath,DropInPaths,NeedDaemonReload",

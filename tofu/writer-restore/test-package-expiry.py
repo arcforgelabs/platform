@@ -25,7 +25,19 @@ class Check(TestCase):
         self.enterContext(patch.object(x.service,"_CONTROL",root/"control"))
         self.local = SimpleNamespace(package_sha256=x.PACKAGE, unit_sha256=x.FRAGMENT,
                       window=SimpleNamespace(end=int(time.time())+1199,check=lambda _: "f"*64), attempt=1)
+        with self.assertRaises(RuntimeError):
+            x.arm(self.local)
+        staff.unlink()
+        self.local.reservation="d"*64
+        x.prepare_pickup(self.local.reservation)
+        x._pickup_tick()
+        x.picked(self.local.reservation)
         x.arm(self.local)
+
+    def test_reappeared(self):
+        x.STAFF.write_bytes(b"fixed")
+        with self.assertRaises(RuntimeError):
+            x._open(x._plan())
 
     def test_ack(self):
         with self.assertRaises(FileNotFoundError):

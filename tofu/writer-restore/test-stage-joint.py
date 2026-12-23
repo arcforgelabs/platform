@@ -14,6 +14,8 @@ class Joint(unittest.TestCase):
             item.reservation = "e"*64
             item.admitted.return_value = item.current.return_value = True
             item.pending.return_value = item.claim_login.return_value = True
+        for name in ("staff_denied","pickup_current","logins_retired","close_admission_once","record_retirement"):
+            getattr(self.root, name).return_value = True
         stack.enter_context(patch.object(job, "INSTALLATION", self.root))
         stack.enter_context(patch.object(job.cloud, "INSTALLATION", self.b))
         stack.enter_context(patch.object(job.parent, "INSTALLATION", self.a))
@@ -33,10 +35,27 @@ class Joint(unittest.TestCase):
         self.deliver.assert_called_once_with(self.root, self.root.reservation, "one", "two")
         self.drop.assert_not_called()
 
-    def test_same_answer_refused(self):
-        self.second.return_value = "one"
+    def test_admission_not_closed(self):
+        self.root.staff_denied.return_value = False
+        self.assertFalse(job.approve())
+        self.first.assert_not_called()
+
+    def test_retirement_unproven(self):
+        self.root.logins_retired.return_value = False
+        self.drop.side_effect = [False,True]
         self.assertFalse(job.approve())
         self.deliver.assert_not_called()
+        self.assertEqual(self.root.record_retirement.call_args_list, [
+            call(self.root.reservation, "linode", False),
+            call(self.root.reservation, "cloudflare", True)])
+
+    def test_same_answer_refused(self):
+        self.second.return_value = "one"
+        self.drop.return_value = True
+        self.assertFalse(job.approve())
+        self.deliver.assert_not_called()
+        self.drop.assert_called_once_with(self.mint.return_value, "one")
+        self.root.record_retirement.assert_called_with(self.root.reservation,"cloudflare",False)
 
     def test_disconnect_attempts_both_withdrawals(self):
         self.deliver.side_effect = ConnectionError()
