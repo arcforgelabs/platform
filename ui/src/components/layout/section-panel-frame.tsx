@@ -13,7 +13,7 @@ function readWidth() {
   } catch {
     // Storage may be disabled.
   }
-  return DEFAULT
+  return undefined
 }
 
 function clamp(width: number) {
@@ -23,18 +23,22 @@ function clamp(width: number) {
 // The panel owns both its scroll area and its divider. Only the scroll area
 // clips, so the handle can sit beyond the scrollbar without consuming space.
 export function SectionPanelFrame({
+  wide = false,
   drawer,
   title,
   as: Tag,
   children,
 }: {
+  wide?: boolean
   drawer: boolean
   title: string
   as: 'nav' | 'aside'
   children: ReactNode
 }) {
   const { open, preview, leave, cancel, panel } = useSectionPanel()
-  const [width, setWidth] = useState(readWidth)
+  const [savedWidth, setWidth] = useState(readWidth)
+  const defaultWidth = wide ? 364 : DEFAULT
+  const width = savedWidth ?? defaultWidth
   const drag = useRef<{
     id: number
     start: number
@@ -64,7 +68,9 @@ export function SectionPanelFrame({
       onPointerLeave={leave}
       onFocus={cancel}
       onBlur={leave}
-      style={drawer ? undefined : { width }}
+      style={
+        drawer ? undefined : { width, maxWidth: wide ? '36vw' : undefined }
+      }
       className={
         drawer
           ? 'min-w-0 flex-1 rounded-s-[20px]'
@@ -116,7 +122,7 @@ export function SectionPanelFrame({
           }}
           onLostPointerCapture={cancelDrag}
           onPointerCancel={cancelDrag}
-          onDoubleClick={() => commit(DEFAULT)}
+          onDoubleClick={() => commit(defaultWidth)}
           onKeyDown={(e) => {
             if (drag.current) return
             const step =
@@ -137,7 +143,7 @@ export function SectionPanelFrame({
                 commit(MAX)
                 break
               case 'Enter':
-                commit(DEFAULT)
+                commit(defaultWidth)
                 break
               default:
                 return

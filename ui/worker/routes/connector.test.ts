@@ -437,3 +437,55 @@ describe('box connector contract', () => {
     expect(res.status).toBe(404)
   })
 })
+
+it('only hands private jobs to the pinned staff connector and agent', async () => {
+  const job = {
+    agent: 'b4x9tz',
+    job: 'key',
+    revision: 'v1',
+    question: 'Help',
+    guide: 'Guide',
+  }
+  const runtime = {
+    claim: async () => ({ ...job, privateField: 'excluded' }),
+    complete: async (_a: string, _b: string, x: { revision: string }) =>
+      x.revision === 'v1',
+  } as unknown as Env['SUPPORT_RUNTIME']
+  const post = (
+    endpoint: string,
+    body: object,
+    client = 'sales.access',
+    staff = 'cqrs00'
+  ) =>
+    handleConnector(
+      new Request(
+        ORIGIN + '/api/connector/support/' + endpoint,
+        init('POST', body)
+      ),
+      env({
+        STAFF_ACCOUNT_ID: staff,
+        SUPPORT_DRAFT_BOX: job.agent,
+        SUPPORT_DRAFT_AGENT_ID: 'support',
+        SUPPORT_RUNTIME: runtime,
+      }),
+      { clientId: async () => client }
+    )
+  const pin = { agent: job.agent, agentId: 'support' }
+  expect((await post('claim', pin, 'quarry.access')).status).toBe(403)
+  expect((await post('claim', pin, 'sales.access', 'other')).status).toBe(403)
+  expect((await post('claim', { ...pin, agentId: 'other' })).status).toBe(400)
+  expect(await (await post('claim', pin)).json()).toEqual(job)
+  const answer = {
+    job: job.job,
+    revision: job.revision,
+    agent: job.agent,
+    draft: 'Try this',
+  }
+  expect((await post('complete', { ...answer, revision: 'old' })).status).toBe(
+    409
+  )
+  expect(
+    (await post('complete', { ...answer, draft: 'x'.repeat(4001) })).status
+  ).toBe(400)
+  expect((await post('complete', answer)).status).toBe(204)
+})

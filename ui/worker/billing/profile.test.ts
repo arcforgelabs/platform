@@ -56,3 +56,40 @@ it('opens only the payment method flow and rejects a config that can pause subsc
     },
   ])
 })
+
+it('returns masked card metadata with the creation time in milliseconds', async () => {
+  const method = {
+    type: 'card',
+    customer: 'cus_a',
+    livemode: false,
+    created: 1800000000,
+    card: {
+      brand: 'visa',
+      last4: '4242',
+      exp_month: 5,
+      exp_year: 2031,
+      fingerprint: 'private',
+    },
+  }
+  const stripe = {
+    customers: {
+      retrieve: async () => ({
+        id: 'cus_a',
+        livemode: false,
+        invoice_settings: { default_payment_method: method },
+      }),
+    },
+  } as unknown as Stripe
+  const profile = await profileReader(stripe, {}).profile({
+    accountId: 'c00001',
+    customer: 'cus_a',
+    live: false,
+  })
+  expect(profile.card).toEqual({
+    brand: 'visa',
+    last4: '4242',
+    expMonth: 5,
+    expYear: 2031,
+    createdAt: 1800000000000,
+  })
+})

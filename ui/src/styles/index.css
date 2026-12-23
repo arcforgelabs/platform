@@ -355,6 +355,7 @@ header [data-slot='sidebar-trigger'] {
 [data-tablet-header] ~ main > div > aside[aria-label='Requests'] {
   padding-inline: 36px;
 }
+.console-page-title,
 [data-tablet-header] ~ main h1,
 [data-tablet-header] + div > h1 {
   font-size: 26px;

@@ -71,11 +71,37 @@ The OpenBao role renderer accepts `--operation create|reconcile` for this
 workflow. Its role name is `writer-<operation>-<run-id>`. Its only data
 path is `runner-canary/github-writes/<operation>/<run-id>`.
 The read-plan workflow cannot read either write path. Use a dedicated
-Tailscale federated identity pinned to the write workflow and otherwise
-bounded to the same runner-only tag. Set
-`RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID`,
-`RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE`, and the expected PlanetScale
-host `RUNNER_CANARY_JOBS_HOST` on the protected environment.
+Tailscale federated identity for each job below. Leave the separate
+plan workflow and its client unchanged.
+
+Both clients require the GitHub Actions issuer, their own audience,
+`repository_id=1409878220`, `repository_owner_id=283047083`,
+`workflow_ref=arcforgelabs/platform/.github/workflows/runner-canary-write.yml@refs/heads/main`,
+`ref=refs/heads/main`, `event_name=workflow_dispatch` and the exact subject below.
+Use distinct client IDs and audiences. Verify actual claims and effective
+tag limits before enabling access. Stop if either identity can use the other
+client or the provider cannot enforce these conditions.
+
+- Release uses the immutable subject
+  `repo:arcforgelabs@283047083/platform@1409878220:ref:refs/heads/main`.
+  Limit Auth Keys Write to `tag:writer-proof`. Store the public ID and
+  audience in repository variables `RUNNER_CANARY_PROOF_TAILSCALE_CLIENT_ID`
+  and `RUNNER_CANARY_PROOF_TAILSCALE_AUDIENCE`.
+- Writer requires the protected environment subject
+  `repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-writer-production`.
+  Limit its dedicated client to `tag:runner-canary-plan` and `tag:writer-proof`.
+  Store `RUNNER_CANARY_WRITER_TAILSCALE_CLIENT_ID`,
+  `RUNNER_CANARY_WRITER_TAILSCALE_AUDIENCE` and the expected PlanetScale
+  host `RUNNER_CANARY_JOBS_HOST` on the protected environment.
+
+For create and remove each job joins before its independent release check.
+The new tag reaches only writer-restore TCP 9444. Verify and reconcile use
+a separate read-only release job without OIDC or network join, and retain
+the plan-only writer join after preflight. The selected release job must
+succeed with a nonempty issuer and the unused job must be skipped.
+OIDC permission applies to a whole job. The network and identity alone
+cannot prove the selected operation. The checker must independently verify
+the exact original dispatch and the authorized operation on every request.
 
 Before adding a release, review and qualify the independent per-run
 custody issuer. A GitHub job can request its identity token at job scope.
@@ -103,8 +129,11 @@ For create, it also names the exact presigned R2 object. The saved-plan
 source can remain an ancestor of the runtime commit when main moves.
 The writer reconstructs that exact source and checks the approved backend
 and configuration digests. PostgreSQL checks the Staff deadline again
-at reservation. A Runner A apply keeps the deliberate one-time reply
-drop and durable provider receipt. A hard process loss before exit
+at reservation. The authenticated dynamic GitHub writer returns a
+matching Linode create response only after Postgres confirms the exact
+provider receipt. It permits GET of that one recorded instance and
+checks its ID, label, region and size. The static rehearsal and
+service.py keep the deliberate one-time reply drop. A hard process loss before exit
 recording holds the job for reconciliation. A new run cannot repeat
 its create. Runner B finishes only after the provider result and the
 isolated OpenTofu state agree.
@@ -127,7 +156,8 @@ table. Only the writer has provider write access.
    it can submit one provider create. An uncertain database or provider
    response keeps the permit spent. A new runner cannot spend it again.
    The relay commits the returned Linode ID in Postgres against the original
-   grant, effect and generation before dropping the reply. After OpenTofu
+   grant, effect and generation before acknowledging the create or
+   dropping the rehearsal reply. After OpenTofu
    exits and the relay has drained, the writer records that
    generation's exit. Lease expiry alone cannot permit a takeover while
    the old apply is active. An interrupted writer or unconfirmed exit
@@ -261,7 +291,7 @@ API calls. Review the candidate against a fresh state pull before any
 approved push. Keep OpenTofu locking and lineage checks in force, and
 require an unchanged plan before marking completion.
 
-During the one approved apply, the service binds a short-lived loopback
+During the service.py rehearsal, the service binds a short-lived loopback
 relay and directs the Linode provider to it. The relay checks the writer's
 pilot credential, permits only the matching firewall and one matching
 instance create, and uses Linode's fixed HTTPS API upstream. It records
@@ -309,7 +339,8 @@ their hosts.
    slot is in flight. Remove the grant from gateway timer inventory.
 2. Save the reviewed Staff grant and the exact one-box plan. Record the
    account, grant, slot, effect ID, plan digests, allowed provider changes,
-   quote, cap, state scope and expiry. Include the deliberate reply drop.
+   quote, cap, state scope and expiry. Include the deliberate reply drop
+   only for the static or service rehearsal.
 3. Use the existing attended hardware approval to bind that exact plan
    and cost to the named writer. A separate authorized operator verifies
    the approval before populating the admission row for that slot. The same

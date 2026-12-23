@@ -32,7 +32,21 @@ def modules():
         file = ROOT / (name + ".py")
         require(file.is_file() and not file.is_symlink())
         body = found[name] = file.read_bytes()
-        for node in ast.walk(ast.parse(body)):
+        tree = ast.parse(body)
+        # The GitHub process configures its private approval reader at startup.
+        # No Google worker runs that entry point. Exclude only its exact lazy
+        # import, never a top-level dependency or an unknown external package.
+        skip = set()
+        if name == "github_release":
+            for fn in tree.body:
+                if isinstance(fn, ast.FunctionDef) and fn.name == "configure_job":
+                    skip.update(n for n in fn.body if isinstance(n, ast.Import)
+                                and len(n.names) == 1 and n.names[0].name == "dispatch_channel"
+                                and n.names[0].asname is None)
+            require(len(skip) == 1)
+        for node in ast.walk(tree):
+            if node in skip:
+                continue
             if isinstance(node, ast.Import):
                 todo.extend(part.name.split(".")[0] for part in node.names)
             elif isinstance(node, ast.ImportFrom):
@@ -79,7 +93,7 @@ assert sys.version_info[:3] == (3,14,4) and cryptography.__version__ == "46.0.5"
 assert ssl.create_default_context().get_ca_certs(); \\
 cloud_network.client("{lane}", "{network}"); \\
 entry=runpy.run_path("/opt/writer/{job}"); \\
-assert entry["DISPATCH_KEY"] is None and not entry["writer_release"].RELEASES'
+assert not entry["writer_release"].RELEASES and (entry["DISPATCH_KEY"] is None or entry["qualified"]() == "{network}")'
 ENTRYPOINT ["/usr/local/bin/python3","-I","-B","/opt/writer/{job}"]
 """
 
@@ -87,6 +101,9 @@ ENTRYPOINT ["/usr/local/bin/python3","-I","-B","/opt/writer/{job}"]
 def render(out, mapping, ubuntu, tailscale, snapshot, network):
     require(sys.version_info[:2] == (3, 14) and not out.exists())
     require(mapping.is_file() and not mapping.is_symlink() and mapping.stat().st_size <= 2048)
+    if cloud_jobs.IDENTITY is not None:
+        trust = cloud_jobs.identity()
+        require(trust.inventory == cloud_jobs.APPROVED_INVENTORY and trust.network == network)
     raw = mapping.read_bytes()
     for lane in cloud_jobs.LANES:
         cloud_network.mapped_client(raw, lane, network)

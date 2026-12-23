@@ -87,7 +87,7 @@ export const sidebarData: SidebarData = {
       title: 'People',
       paths: ['/team', '/activity'],
       items: [
-        { title: 'Members', url: '/team', icon: Users },
+        { title: 'Permissions', url: '/team', icon: ShieldCheck },
         { title: 'Activity', url: '/activity', icon: Activity },
       ],
     },

@@ -1,4 +1,4 @@
-"""Relay the independent writer's exact Linode create and drop its reply once."""
+"""Single-forward Linode relay. The legacy path always drops the create reply."""
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from hmac import compare_digest
@@ -35,6 +35,15 @@ def call_linode(method, path, payload, headers):
         return response.code, content
 
 
+def _object(raw):
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise Refused("ambiguous provider fields")
+        return result
+    return json.loads(raw, object_pairs_hook=unique)
+
+
 class Relay:
     def __init__(self, token, *, label, region, size, forward=call_linode, record=lambda _: None):
         if not token or not token.isascii() or any(character.isspace() for character in token):
@@ -48,11 +57,19 @@ class Relay:
         self.create_attempted = False
         self.dropped_provider_id = None
 
+    def _read_instance(self, path, headers):
+        return 403, b""
+
+    def _created(self, identity, status, body):
+        self.record(identity)
+        self.dropped_provider_id = identity
+        return None
+
     def route(self, method, path, token, payload=None, query_filter=None):
         if not token or not token.isascii() or not compare_digest(token, self.bearer):
             return 403, b""
         parsed = urlsplit(path)
-        if parsed.scheme or parsed.netloc or parsed.fragment:
+        if parsed.scheme or parsed.netloc or parsed.fragment or parsed.geturl() != path:
             return 403, b""
         headers = {"Authorization": self.bearer, "Accept": "application/json"}
         if method == "GET":
@@ -60,14 +77,14 @@ class Relay:
             if not READ_PATH.fullmatch(parsed.path) and (
                 self.firewall_id is None or parsed.path not in (firewall, firewall + "/devices", firewall + "/rules")
             ):
-                return 403, b""
+                return self._read_instance(path, headers) if not payload and not query_filter else (403, b"")
             if query_filter:
                 headers["X-Filter"] = query_filter
             return self.forward(method, path, None, headers)
         if method != "POST" or parsed.query or parsed.path not in (FIREWALL, INSTANCE):
             return 403, b""
         headers["Content-Type"] = "application/json"
-        settings = json.loads(payload)
+        settings = _object(payload)
         if not isinstance(settings, dict):
             return 400, b""
         if parsed.path == FIREWALL:
@@ -78,7 +95,7 @@ class Relay:
             self.firewall_attempted = True
             status, body = self.forward(method, path, payload, headers)
             if 200 <= status < 300:
-                identity = json.loads(body)["id"]
+                identity = _object(body)["id"]
                 if type(identity) is not int or identity <= 0:
                     return 502, b""
                 self.firewall_id = identity
@@ -86,21 +103,19 @@ class Relay:
         if self.create_attempted:
             return 409, b""
         if (any(settings.get(key) != value for key, value in self.expected.items())
-                or self.firewall_id is None or settings.get("firewall_id") != self.firewall_id):
+                or type(settings.get("firewall_id")) is not int or settings["firewall_id"] != self.firewall_id):
             return 403, b""
         # An unknown upstream result still consumes the single forward.
         self.create_attempted = True
         status, body = self.forward(method, path, payload, headers)
         if not 200 <= status < 300:
             return status, body
-        created = json.loads(body)
+        created = _object(body)
         identity = created["id"]
         if (type(identity) is not int or identity <= 0
                 or any(created.get(key) != value for key, value in self.expected.items())):
             return 502, b""
-        self.record(identity)
-        self.dropped_provider_id = identity
-        return None
+        return self._created(identity, status, body)
 
 
 class Handler(BaseHTTPRequestHandler):

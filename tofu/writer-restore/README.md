@@ -42,24 +42,32 @@ This uses synthetic credentials, real SDK signatures and simulated storage.
 Never ship the signing SDK, credentials or staging code in the host payload.
 
 Cloudflare documents conditional PUT but does not promise conditional DELETE
-in https://developers.cloudflare.com/r2/api/s3/api/. Require independent
-proof of conditional deletion and uninterrupted exclusive ownership before
-staging. Never drop the condition after a refusal. Keep the same key vacant
-until the ticket expires. This format cannot carry an STS session token.
+in https://developers.cloudflare.com/r2/api/s3/api/. Require uninterrupted
+exclusive ownership before staging. After the single create-only PUT, verify
+the original nonce, bytes and quoted ETag. On this one file only, send one
+signed DELETE with a deliberately mismatched If-Match value. Require HTTP 412
+and an unchanged readback before signing a ticket or opening the private plan.
+If the condition is ignored, the boot file may be gone. Stop and reconcile
+any failure without a retry or matching delete. See staging-owner.md for the
+durable records. Keep the object reserved through expiry of both temporary
+sessions and the ticket. Follow stage-custody.md for the separate staging
+and download credentials. Never give the host the staging session or parent.
 
 Before production, authorize temporary object staging separately. Place
 only boot/<digest>.json in the existing private writer-restore bucket.
 Keep the state key and lock out of scope. Sign a 900-second path-style
 R2 GET for that exact object with auto region and only host signed.
-Pass the digest, UTC issue time, key ID and signature through private
-encrypted plan inputs. The signature is a bearer secret and remains
-in metadata, cloud-init cache and encrypted state beyond expiry. Never
-print it. Do not enable debug or trace logging, shell tracing, raw JSON
+Pass the digest, UTC issue time, download key ID, GET-only session token
+and signature through private encrypted plan inputs. These link components
+remain in metadata, cloud-init cache and encrypted state beyond expiry.
+Treat the link and token as secrets. Never print either. Do not enable debug or trace logging, shell tracing, raw JSON
 output, plan dumps, provider request logging or cloud-init log export.
 Encrypted state does not protect logs. Only report redacted outcomes. Reject a bad digest, stale plan or unverified object before
 apply. Check all three resources after interruption. Do not retry.
-Remove the object and retire all temporary staging and enrollment
-permissions on success or failure. Verify absence independently.
+After successful qualification, remove the unchanged object conditionally
+under continuous custody and verify absence independently. On every outcome
+retire all temporary staging and enrollment permissions. An unresolved file
+or host stays held for independent reconciliation.
 
 Boot metadata is immutable and ignored after creation. The delivery
 ticket is optional only for read-only planning. Before retiring the
@@ -84,7 +92,7 @@ before joining. It follows no redirects. The installer checks length
 and the reviewed SHA-256 before unpacking. It never executes remote
 installer code. No reusable R2 signing credential goes to the host.
 
-Before joining the tailnet, the installer masks all four units and creates
+Before joining the tailnet, the installer masks all six units and creates
 locked system accounts with private state directories. It runs import
 checks as those users. The units have no install target, refuse manual
 start and end in failure even if someone removes a mask. No listener,
@@ -97,6 +105,27 @@ these checks. Replacing the disabled units requires a new reviewed change.
 | writer-supervisor | Own the sole SQLite authority under /var/lib/writer-supervisor. Verify signed release separately. |
 | writer-restore | Hold the global lock during one attended restore. Keep its private journal outside the database directory. |
 | writer-dispatch | Request the pilot lease after authenticating the operation and validating the order digest. |
+| writer-jwks | Return only GitHub's public verification keys to the authenticated dispatch process. |
+
+The import checker now travels in the same digest-verified private bundle.
+The privileged installer runs it only as each locked account. The new
+account uses its own private primary group and no supplementary groups.
+The tmpfiles rule creates /run/writer-jwks with mode 2750, owned by
+writer-jwks with group writer-dispatch. The group inherits access to
+keys.sock at mode 0660. Dispatch cannot replace directory entries. The
+helper gets no membership in writer-dispatch or writer-fence.
+
+The masked helper unit calls the factory check only. It denies IP access
+and network binds and allows only local sockets. No listener starts.
+The four existing units retain their original network restrictions.
+Before live use verify the account lock, directory ownership and group
+inheritance after boot, the two real UIDs and the dispatch peer check.
+Review an isolated outbound route for the helper to resolve and verify
+https://token.actions.githubusercontent.com/.well-known/jwks on TLS 443
+without a proxy, redirect or credentials. Verify the system trust roots
+and denial of other destinations. Provide a separately reviewed service
+entry point and lifecycle before enabling the bounded serve loop. Keep
+the original dispatch sandbox offline.
 
 The dispatch account checks that dispatch_transport.serve_one and the
 pilot engine load from the sealed bundle before enrollment. Their imports
@@ -110,6 +139,69 @@ owner review or qualification stops dispatch before a lease.
 No job credentials, provider tools, client pins or listener are supplied.
 The boot checks must never invoke either adapter. Leave the dispatch unit masked pending separate
 review of transport, network isolation and service wiring.
+
+The disabled proof adapter `dispatch_socket.Provider` takes exclusive
+ownership of a pre-opened TCP listener for one pilot order. It never
+binds a port. Only `writer-dispatch` can own it. Before activation a
+reviewed OS handoff must supply a non-inheritable descriptor on the
+installed restoration host's exact private IPv4 address and port 9444,
+bound to `tailscale0` without port sharing. The handoff must retain no
+duplicate descriptor and close the listener on dispatch failure. Do not
+forward requests through a proxy or share the Google socket on 9443.
+
+The disabled `dispatch_handoff` adapter implements that transfer for one
+approved order. It has no configured installation, executable launcher or
+unit. A trusted launcher must separately provision the exact Tailscale
+IPv4 address, delegation digest, order digest and both process IDs in each
+process. Both processes run as the locked `writer-dispatch` UID and GID
+in the same PID namespace. They need a dedicated connected local sequenced
+packet socket with credential passing enabled. Establish it under the
+actual process credentials. A socket pair inherited from a privileged
+parent fails the peer check.
+
+Only the short-lived host process calls `dispatch_handoff.deliver`. It
+checks the peer, order, interface and address before listening. It passes
+one non-inheritable descriptor and closes its own copy before confirming
+release. Neither the service manager nor another process may retain a copy.
+The disabled `dispatch_launch` module owns the private rendezvous. A
+trusted local launcher must provide its Order in a dedicated host
+process and its matching Runtime in the sandbox. Invoke `host_main` once
+and admit the sandbox only when the private socket in the dispatch
+state directory is ready. The host allows ten seconds for connection.
+Both processes must use the same protected dispatch journal. The host
+records `handoff-create` or `handoff-remove` exclusively before transfer.
+The marker survives failure and process restart.
+
+After authenticating the request and checking local approval,
+`dispatch_transport.serve_one` uses the private handoff and requires
+host exit via pidfd before setting PROOF_HOST. The existing engine
+still checks review and approval and takes its single supervisor lease.
+The sandbox clears registration and closes the provider and observer
+connections on exit. Terminate both single-order processes on error.
+Reconcile the journal and supervisor hold without retry or deletion.
+No launcher credentials, unit changes or network activation are included.
+
+Supply this provider as `ProofHost.register`. The provider serializes
+up to 64 connections in 30 minutes, with a 12-second outer limit per
+connection. Each signed read still requires the original proof protocol.
+Pin the first verified release device and then the distinct writer
+device for this order. Refuse replacement, phase regression and any
+additional tag. A failed handler closes the window. Reconcile the
+original dispatch before considering a new order. Each call checks
+listener health before and after work. A loss during submission leaves
+the order unresolved, including when the provider may have accepted it.
+The worker must close and join with both verified peers and no active
+connection before the local completion service can run. Neither listener
+closure nor a socket error releases the supervisor hold.
+
+The masked units currently have private networking and AF_UNIX only.
+Before activation separately review the descriptor handoff, private
+Tailscale ingress and local peer lookup, fixed GitHub key retrieval,
+TLS identity and independent owner and dispatch signatures. The observer
+needs its own authenticated local control channel and live evidence
+from both audit sources. Keep the supervisor, observer, restore and
+dispatch state directories isolated. No unit or firewall changes are
+part of this adapter.
 
 The disabled dispatch account also imports the private HTTPS handler
 and Google peer verifier. The Ubuntu 26.04 image installs python3-jwt
@@ -134,7 +226,7 @@ failed check abandon the connection. Disconnect never frees the attempt.
 There is no release request on this socket.
 
 Before activation, verify the actual plain metadata size and one-time delivery,
-the four kernel identities and isolation on the chosen image. Provide
+the five kernel identities and isolation on the chosen image. Provide
 the independent audit feed, approved public pins, Staff approval adapter,
 host address check, durable journal, and supervisor process that binds
 the socket and proves the old executor stopped before accepting signed

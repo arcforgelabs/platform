@@ -35,6 +35,7 @@ import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
 import { invitation } from '../reef-chat'
 import { authorizeStaff } from '../staff'
+import { decodeImage, readImage } from '../support-image'
 import { setReceipt, withReceipts } from '../support-read'
 import {
   BODY_MAX,
@@ -47,6 +48,7 @@ import {
   listTickets,
   readBody,
   reply,
+  renameTicket,
   setBox,
   setState,
   updateCustomerState,
@@ -59,9 +61,10 @@ import {
   TITLE_MAX,
 } from '../support-tickets'
 import { json, type Route, type RouteContext } from './context'
+import { supportDraft } from './support-draft'
 
 const T = 's[0-9a-hjkmnp-tv-z]{9}'
-const TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/session)?)?)?$`
+const TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/(?:session|image))?)?)?$`
 const ACCOUNT = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 )
@@ -89,6 +92,8 @@ async function accountBox(
 
 export const handleTickets: Route = async (request, ctx) => {
   const path = ctx.url.pathname
+  const draft = await supportDraft(request, ctx)
+  if (draft) return draft
   const claim = CLAIM.exec(path)
   if (path === '/api/staff/tickets/chatwoot-recovery') {
     try {
@@ -448,6 +453,8 @@ async function customerRoute(
     return setReceipt(ctx.data.system(), ctx, ticket, v.messageId, v.unread)
   }
   const maySeeBox = async (box: string) => !(await hidden(box))
+  if (sessionMessageId && ctx.url.pathname.endsWith('/image'))
+    return readImage(db, ticket.id, sessionMessageId, request)
   if (sessionMessageId)
     return openTicketSession(
       request,
@@ -462,9 +469,14 @@ async function customerRoute(
       return json({ error: 'method not allowed' }, 405)
     const v = await readBody(
       request,
-      ['body', 'requestId'],
+      ['body', 'requestId', 'image'],
       'send {body, requestId?}'
     )
+    if ('image' in v) {
+      if (!('requestId' in v) || typeof v.image !== 'string')
+        throw new HttpError(400, 'Invalid attachment.')
+      decodeImage(v.image)
+    }
     if ('requestId' in v) {
       if (
         typeof v.requestId !== 'string' ||
@@ -477,6 +489,7 @@ async function customerRoute(
         by: uid,
         name: ctx.identity.name || 'Customer',
         body: text(v.body, BODY_MAX, 'a reply'),
+        ...(typeof v.image === 'string' ? { image: v.image } : {}),
         requestId: v.requestId,
         syncStatusInChatwoot: ctx.syncStatusInChatwoot,
       })
@@ -511,9 +524,37 @@ async function customerRoute(
     return json({ error: 'method not allowed' }, 405)
   const v = await readBody(
     request,
-    ['state', 'box', 'expectedUpdated'],
-    'send {state} or {box}'
+    ['state', 'box', 'expectedUpdated', 'title', 'expectedTitle'],
+    'Send a status, computer or request title.'
   )
+  if ('title' in v || 'expectedTitle' in v) {
+    if (
+      Object.keys(v).length !== 2 ||
+      typeof v.expectedTitle !== 'string' ||
+      !('title' in v)
+    )
+      throw new HttpError(400, 'Send the current and new titles.')
+    const title = text(v.title, TITLE_MAX, 'a title')
+    if (
+      v.expectedTitle !== ticket.title ||
+      !(await renameTicket(db, ticket, title))
+    )
+      return json({ error: 'The title changed. Refresh and try again.' }, 409)
+    await audit(ctx, account, 'support.rename', ticket.id)
+    // Bring the existing periodic check forward. A later recheck also covers
+    // links still being provisioned or a failed scheduling attempt.
+    if (ctx.syncStatusInChatwoot) {
+      await ctx.data
+        .system()
+        .prepare(
+          'UPDATE support_chatwoot_links SET reconcile_after = 0 WHERE ticket_id = ? AND destination_blocked = 0 AND destination_proof IS NULL'
+        )
+        .bind(ticket.id)
+        .run()
+        .catch(() => undefined)
+    }
+    return json({ ok: true })
+  }
   if ('box' in v) {
     if (role === 'member' || 'state' in v || 'expectedUpdated' in v)
       throw new HttpError(403, 'forbidden')
@@ -558,6 +599,8 @@ async function staffRoute(
   const ticket = await getTicket(db, ticketId)
   if (!ticket) throw new HttpError(404, 'not found')
   const maySeeBox = () => true
+  if (sessionMessageId && ctx.url.pathname.endsWith('/image'))
+    return readImage(db, ticket.id, sessionMessageId, request)
   if (sessionMessageId)
     return openTicketSession(
       request,

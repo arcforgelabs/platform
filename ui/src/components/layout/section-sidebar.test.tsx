@@ -68,10 +68,10 @@ it('keeps one navigation entry and one create action across drawer breakpoints',
   const drawer = screen.getByRole('dialog', { name: 'Sidebar' })
   await expect.element(menu).toBeVisible()
   await expect
-    .element(screen.getByRole('tablist', { name: 'View' }))
+    .element(screen.getByRole('button', { name: 'Search agents' }))
     .toBeVisible()
   await expect
-    .element(screen.getByRole('button', { name: /Filter by status/ }))
+    .element(screen.getByRole('button', { name: /Filter & sort/ }))
     .toBeVisible()
   await expect
     .element(screen.getByRole('button', { name: 'More ways to add an agent' }))

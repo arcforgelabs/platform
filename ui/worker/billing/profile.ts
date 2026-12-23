@@ -1,5 +1,6 @@
 import type Stripe from 'stripe'
 import type { CheckoutEnv } from '../checkout'
+import type { BillingProfile } from './profile-contract'
 import { idOf, type Pilot } from './reconcile'
 
 export function profileReader(stripe: Stripe, env: CheckoutEnv) {
@@ -32,7 +33,7 @@ export function profileReader(stripe: Stripe, env: CheckoutEnv) {
     )
   }
   return {
-    async profile(pilot: Pilot) {
+    async profile(pilot: Pilot): Promise<BillingProfile> {
       const customer = await stripe.customers.retrieve(pilot.customer, {
         expand: ['invoice_settings.default_payment_method'],
       })
@@ -56,7 +57,13 @@ export function profileReader(stripe: Stripe, env: CheckoutEnv) {
           !/^\d{4}$/.test(method.card.last4)
         )
           throw new Error('conflict')
-        card = { brand: method.card.brand, last4: method.card.last4 }
+        card = {
+          brand: method.card.brand,
+          last4: method.card.last4,
+          expMonth: method.card.exp_month,
+          expYear: method.card.exp_year,
+          createdAt: method.created * 1000,
+        }
       }
       return {
         card,

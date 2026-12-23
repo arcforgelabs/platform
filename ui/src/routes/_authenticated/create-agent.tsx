@@ -1,4 +1,5 @@
 import { useState, useContext } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Laptop, Cloud } from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
@@ -6,6 +7,7 @@ import { consolePreview } from '@/lib/console-preview'
 import { Button } from '@/components/ui/button'
 import { Header } from '@/components/layout/header'
 import { useOrganisation } from '@/components/layout/use-organisation'
+import { Personality } from '@/features/customize/template-browser'
 import { AgentsPage } from '@/features/gateways/pilot'
 import { BuyBox, PlanArt } from '@/features/onboarding/buy-box'
 import { CloudAgent } from '@/features/onboarding/cloud-agent'
@@ -55,7 +57,8 @@ function Setup({ account, name }: { account?: string; name?: string }) {
   const [resume, setResume] = useState(returned?.identity)
   const [review, openReview] = useState(false)
   const fresh = account && !readPurchaseSelection(account)?.sku
-  const showFunding = fresh && consolePreview
+  const showFunding =
+    account && consolePreview && (fresh || returned?.identity.template)
   if (showFunding && !review)
     return (
       <>
@@ -115,6 +118,11 @@ function Setup({ account, name }: { account?: string; name?: string }) {
               account={account}
               name={name}
               draft={draft}
+              templateReview={
+                draft.template && (
+                  <TemplateReview account={account} draft={draft} />
+                )
+              }
               edit={() => openReview(false)}
             />
           ) : (
@@ -159,5 +167,92 @@ function Setup({ account, name }: { account?: string; name?: string }) {
         )}
       </main>
     </>
+  )
+}
+
+function TemplateReview({
+  account,
+  draft,
+}: {
+  account: string
+  draft: Identity
+}) {
+  const pending = useContext(TemplateContext)
+  const navigate = useNavigate()
+  const client = useQueryClient()
+  const [requestId] = useState(() => crypto.randomUUID())
+  const release = draft.template!
+  const create = useMutation({
+    mutationFn: async () => {
+      const response = await fetch(
+        '/api/accounts/' + account + '/template-agents',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            requestId,
+            name: draft.name,
+            avatar: draft.avatar,
+            template: release.id,
+            version: release.version,
+          }),
+        }
+      )
+      if (!response.ok) throw Error()
+      const { agent } = await response.json()
+      if (typeof agent !== 'string') throw Error()
+      return agent
+    },
+    onSuccess: async (agent) => {
+      await Promise.all(
+        ['claws', 'customize-agents', 'me'].map((key) =>
+          client.invalidateQueries({ queryKey: [key] })
+        )
+      )
+      pending.save()
+      await navigate({
+        to: '/customize',
+        search: { account, agent, section: 'settings' },
+        replace: true,
+      })
+    },
+  })
+  return (
+    <section className='grid gap-5'>
+      <h2 className='font-semibold'>
+        {release.name}{' '}
+        <span className='text-sm text-muted-foreground'>
+          v{release.version}
+        </span>
+      </h2>
+      <p className='text-sm'>{release.summary}</p>
+      {release.soul && (
+        <Personality text={release.soul} summary={release.summary} />
+      )}
+      {release.dependencies?.map((d) => (
+        <div
+          key={d.kind + d.label}
+          className='flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm'
+        >
+          <span className='text-muted-foreground capitalize'>{d.kind}</span>
+          <span>
+            {d.label} {d.version}
+          </span>
+        </div>
+      ))}
+      {create.isError && (
+        <p role='alert'>
+          Could not apply this template. Check the selected release and try
+          again.
+        </p>
+      )}
+      <Button
+        className='justify-self-end'
+        disabled={create.isPending || create.isSuccess}
+        onClick={() => create.mutate()}
+      >
+        Create agent
+      </Button>
+    </section>
   )
 }

@@ -640,6 +640,29 @@ def _reset_grants(router, provider, key_path, inventory):
     return f"{name} grant set again for {done} accounts"
 
 
+@contextlib.contextmanager
+def box_writer():
+    # Even before dedicated grants, all gateway policy writers share this
+    # stable directory inode. Never wait while holding a parent job lock.
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd = os.open(STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not os.path.samestat(os.fstat(fd), os.lstat(STATE)):
+            raise Refused("router state directory changed")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def retired(fd, box):
+    try:
+        os.stat("retired-" + box, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict,
                key_env: str = KEY_ENV, new_secret=lambda: secrets.token_hex(32),
                keys: dict | None = None) -> str:
@@ -649,7 +672,9 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
     budget = budget_micros(sku, catalogue)
     if budget is None:
         return "no router allowance for this product"
-    with grant_inventory() as accounts:
+    with box_writer() as fd, grant_inventory() as accounts:
+        if retired(fd, box):
+            raise Refused("retired box cannot be provisioned")
         if not legacy_account(accounts, account):
             raise Refused("dedicated box requires its installer")
         return _ensure_box(router, box, account, budget, catalogue, key_env, new_secret, keys, accounts)
@@ -660,6 +685,8 @@ def _ensure_box(router, box, account, budget, catalogue, key_env, new_secret, ke
     rows = {p["policyId"]: p for p in router.policies()}
     policy_id = POLICY_PREFIX + box
     old = rows.get(policy_id)
+    if old is not None and old.get("enabled") is False:
+        raise Refused("disabled box requires explicit reactivation")
     if old is not None and old.get("tenantId") is None and accounts is not None:
         raise Refused("the existing box policy has no verified owner")
     if old is not None and old.get("tenantId") not in (None, account):
@@ -826,16 +853,16 @@ def probe(box: str, catalogue: dict, key_env: str = KEY_ENV, post=post_raw, base
 
 def refresh_boxes(router: Router, catalogue: dict, keys: dict | None = None) -> str:
     """Give every box policy the reviewed template again (providers, models, grants)."""
-    with grant_inventory() as accounts:
-        return _refresh_boxes(router, catalogue, keys, accounts)
+    with box_writer() as fd, grant_inventory() as accounts:
+        return _refresh_boxes(router, catalogue, keys, accounts, fd)
 
 
-def _refresh_boxes(router, catalogue, keys, accounts):
+def _refresh_boxes(router, catalogue, keys, accounts, fd):
     template = box_template(catalogue)
     keys = keys or {p: row[1] for p, row in UPSTREAMS.items()}
     boxes = sorted((p for p in router.policies() if p["policyId"].startswith(POLICY_PREFIX)),
                    key=lambda p: p["policyId"])
-    boxes = [p for p in boxes if legacy_account(accounts, p.get("tenantId"))]
+    boxes = [p for p in boxes if p.get("enabled") is not False and legacy_account(accounts, p.get("tenantId"))]
     rows, granted = grant_rows(router), set()
     done = 0
     for old in boxes:
@@ -845,6 +872,8 @@ def _refresh_boxes(router, catalogue, keys, accounts):
         if not BOX_ID.fullmatch(box) or not isinstance(account, str) or not ACCOUNT_ID.fullmatch(account) \
                 or not isinstance(budget, int):
             raise Refused(f"policy {policy_id} is not a box policy of this job; {done} of {len(boxes)} set")
+        if retired(fd, box):
+            continue
         body = box_policy(template, box, account, budget, old)
         try:
             for p in [p for p in body["providers"] if p in UPSTREAMS and (account, p) not in granted]:
@@ -857,13 +886,62 @@ def _refresh_boxes(router, catalogue, keys, accounts):
     return f"template set again on {done} box policies"
 
 
+def retire_box(router: Router, box: str, account: str) -> None:
+    """Retire only the subscription box. Keep tenant grants and metering history."""
+    if not BOX_ID.fullmatch(box) or not ACCOUNT_ID.fullmatch(account):
+        raise Refused("invalid retirement identity")
+    policy = POLICY_PREFIX + box
+    key = policy + "_key"
+
+    def current():
+        def rows(kind, field):
+            reply = router.get("/v1/admin/" + kind)
+            items = reply.get(kind) if isinstance(reply, dict) else None
+            if not isinstance(items, list) or any(
+                    not isinstance(item, dict) or not isinstance(item.get(field), str)
+                    or not isinstance(item.get("policyId"), str) for item in items):
+                raise Refused("incomplete router inventory")
+            return items
+
+        policies = [p for p in rows("policies", "policyId") if p["policyId"] == policy]
+        keys = [k for k in rows("credentials", "credentialId")
+                if k["credentialId"] == key or k["policyId"] == policy]
+        if not policies and not keys:
+            return None
+        if (len(policies) != 1 or policies[0].get("tenantId") != account or len(keys) > 1
+                or any(k["credentialId"] != key or k["policyId"] != policy for k in keys)
+                or any(type(r.get("enabled")) is not bool for r in policies + keys)):
+            raise Refused("ambiguous box ownership or unexpected credential")
+        return policies[0]["enabled"], keys[0]["enabled"] if keys else None
+
+    with box_writer() as fd, grant_inventory(disabling=True):
+        before = current()
+        # The host has gone. Persist the fence before the first remote write
+        # so a lost acknowledgement cannot let a stale payment retry reopen it.
+        if not retired(fd, box):
+            os.close(os.open("retired-" + box, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd))
+        os.fsync(fd)
+        if before is None:
+            return
+        if before[0]:
+            router.post(f"/v1/admin/policies/{policy}/revoke", {})
+        if before[1]:
+            router.post(f"/v1/admin/credentials/{key}/revoke", {})
+        if current() != (False, False if before[1] is not None else None):
+            raise Refused("router retirement not confirmed")
+
+
 def set_box_enabled(router: Router, box: str, enabled: bool) -> str:
     """Turn a box's policy on or off (platform-billing-watch: a missed payment).
 
     Off, the box's key spends nothing; every other field stays. A box with
     no policy (a product with no allowance) has nothing to switch.
     """
-    with grant_inventory(disabling=not enabled) as accounts:
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box")
+    with box_writer() as fd, grant_inventory(disabling=not enabled) as accounts:
+        if enabled and retired(fd, box):
+            raise Refused("retired box cannot be reactivated")
         return _set_box_enabled(router, box, enabled, accounts)
 
 
@@ -1077,7 +1155,7 @@ def snapshot(router: Router, out_dir: str = SNAPSHOTS, now: float | None = None)
         json.dump(record, f, sort_keys=True)
     os.replace(path + ".tmp", path)
     return f"snapshot of {len(record['policies'])} policies, {len(record['tenants'])} tenants, " \
-           f"{len(record['grants'])} grants in {path}"
+           f"{len(record['grants'])} grants"
 
 
 def metronome_ingest(key: str, call=https, base: str = METRONOME):

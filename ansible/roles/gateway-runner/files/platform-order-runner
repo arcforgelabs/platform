@@ -673,6 +673,8 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     account = order["account_id"]
     boxes = {} if existing is None else parse(existing, account)
     removed = parse_removed(existing, account)
+    if any(item.get("order") == order["order_id"] for item in removed.values()):
+        raise Refused("this order's box has been removed")
     for box, entry in boxes.items():
         if entry.get("order") == order["order_id"]:
             return box, existing, False
@@ -683,7 +685,7 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     else:
         for _ in range(20):
             box = "b" + choose()
-            if BOX_ID.fullmatch(box) and box not in used and box not in boxes:
+            if BOX_ID.fullmatch(box) and box not in used and box not in boxes and box not in removed:
                 break
         else:
             raise Refused("no free box ID")
@@ -1789,13 +1791,22 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     api.report(order["order_id"], "building", 1)
     state = load_state(deps, order["order_id"])
     path = f"{CUSTOMERS}/{order['account_id']}.yaml"
+    existing = None
+    try:
+        with open(os.path.join(root, path)) as f:
+            existing = f.read()
+    except FileNotFoundError:
+        pass
+    if state:
+        # A saved build SHA predates any later retirement. Never replay it
+        # over a tombstone, missing customer file or a different assignment.
+        live, retired = parse_full(existing, order["account_id"]) if existing is not None else ({}, {})
+        if (any(item.get("order") == order["order_id"] for item in retired.values())
+                or state["box"] in retired
+                or ("merge" in state or state["box"] in live)
+                and live.get(state["box"], {}).get("order") != order["order_id"]):
+            raise Refused("order changed or retired since the saved build")
     if not state:
-        existing = None
-        try:
-            with open(os.path.join(root, path)) as f:
-                existing = f.read()
-        except FileNotFoundError:
-            pass
         check_pair(root, existing)
         build = build_of(order["sku"], catalogue)
         box, rendered, new = render_file(order, existing, used_box_ids(os.path.join(root, CUSTOMERS)),
@@ -2594,7 +2605,7 @@ def leases(deps: dict, row: dict, order_id: str):
     return held
 
 
-def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
+def tick(deps: dict, root, main_sha: str, *, grant_request=None, pool=False) -> int:
     """One worker's pass over the console's open orders, oldest first.
 
     root is a tree of main at main_sha, or a function that gives one: the
@@ -2644,6 +2655,14 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
     if api.latch is not None:
         print(f"platform-order-runner: the console's halt latch is set ({api.latch}); no order")
         return 1
+    if pool:
+        if os.path.exists(deps["halt"]):
+            return 1
+        # Take an eligible cancellation before a potentially hours-long build.
+        # A completed removal changes main. Never reuse this tick's old tree.
+        result = removal_tick(deps, main_sha)
+        if result is not None:
+            return result
     deps["progress"].seen(rows)
     first = oldest_of_each_account(rows)
     for row in rows:
@@ -2709,6 +2728,8 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
         finally:
             for handle in held:
                 deps["release"](handle)
+    if pool and not os.path.exists(deps["halt"]) and api.latch is None:
+        return resize_tick(deps, main_sha, root)
     return 0
 
 
@@ -2770,6 +2791,34 @@ def render_removal(existing: str, account: str, box: str, order_id: str, removal
     return emit(account, boxes, removed=removed), True
 
 
+def removal_host_id(plan, box, build):
+    """Verify a dedicated host and pin its provider ID across state detachment."""
+    if (not isinstance(plan.get("resource_changes"), list) or plan.get("errored")
+            or plan.get("complete") is False or plan.get("resource_drift")
+            or plan.get("deferred_changes") or plan.get("action_invocations")
+            or any(check.get("status") != "pass" for check in plan.get("checks") or [])):
+        raise Refused("incomplete or drifted box removal plan")
+    if not changes(plan):
+        if any(c.get("mode") != "data" for c in plan["resource_changes"]):
+            raise Refused("box state still contains managed resources")
+        return None
+    spec = BUILDS[build]
+    expected = f'module.{spec["module"]}["{box}"]' + (".module.host" if build == STANDARD else "") + spec["host"]
+    host_types = {item["host"].split(".")[1] for item in BUILDS.values()}
+    hosts = [c for c in plan["resource_changes"] if c.get("type") in host_types]
+    if len(hosts) != 1:
+        raise Refused("expected exactly one dedicated box host")
+    host, = hosts
+    before = host["change"].get("before") or {}
+    identity = before.get("id")
+    if (host["address"] != expected or host["type"] != spec["host"].split(".")[1]
+            or host.get("mode") != "managed" or host.get("deposed") or host.get("previous_address")
+            or host["change"]["actions"] != ["delete"] or host["change"].get("importing")
+            or before.get("label") != f"prod-gw-{box}-01" or not isinstance(identity, str) or not identity.strip()):
+        raise Refused("the plan is not a deletion of the dedicated box host")
+    return identity
+
+
 def check_removal_plan(plan: dict, box: str, build: str) -> list:
     """The addresses a one-box delete plan deletes, or Refused.
 
@@ -2780,10 +2829,11 @@ def check_removal_plan(plan: dict, box: str, build: str) -> list:
     if not BOX_ID.fullmatch(box) or build not in BUILDS:
         raise Refused("invalid box or build")
     prefix = f'module.{BUILDS[build]["module"]}["{box}"].'
+    removal_host_id(plan, box, build)
     gone, other = [], []
     for c in changes(plan):
         address, actions = c["address"], c["change"]["actions"]
-        if address.startswith(prefix) and actions == ["delete"] and c.get("type") != BUCKET:
+        if address.startswith(prefix) and actions == ["delete"] and c.get("type") in BUILDS[build]["types"] - {BUCKET}:
             gone.append(address)
         else:
             other.append((address, actions))
@@ -2842,11 +2892,23 @@ def stripe_writer(key: str, call=https):
     return cancel
 
 
-def verify_removal(row: dict, existing: str | None, stripe_get, is_owner) -> dict:
+def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, sandbox=False) -> dict:
     """Stage 1: the ask from the console row, checked again. Returns
     {removal_id, account, box, order_id, sub, build, moved}."""
     if not isinstance(row, dict):
         raise Refused("the console gave a box delete that is not an object")
+    # openRemovals currently projects dedicated subscription boxes only.
+    # Never silently discard a future agent, generation or PAYG scope.
+    fields = {"removal_id", "account_id", "box_id", "order_id", "sku", "subscription_id",
+              "requested_by", "requested_at", "state", "stage"}
+    if sandbox:
+        fields.add("sandbox")
+        if row.get("sandbox") is not True:
+            raise Refused("sandbox removal lost its order binding")
+    if (set(row) != fields or row.get("state") not in ("requested", "removing")
+            or type(row.get("stage")) is not int
+            or (row["stage"] != 0 if row["state"] == "requested" else not 1 <= row["stage"] <= 7)):
+        raise Refused("unsupported removal scope or progress")
     rid, account, box = row.get("removal_id"), row.get("account_id"), row.get("box_id")
     order_id, uid, sub_id = row.get("order_id"), row.get("requested_by"), row.get("subscription_id")
     def ok(value, pattern):
@@ -2866,12 +2928,16 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner) -> dic
         build, moved = removed[box].get("build", STANDARD), True
     else:
         raise Refused("the customer file does not hold the box with the ask's order")
+    if (moved and row["stage"] < 3) or (not moved and row["stage"] >= 5):
+        raise Refused("removal progress conflicts with the customer file")
     if is_owner(account, uid) is not True:
         raise Refused("Keycloak does not have the asker as an Owner of the account")
     sub = stripe_get(f"/v1/subscriptions/{sub_id}")
     metadata = sub.get("metadata") if isinstance(sub, dict) and isinstance(sub.get("metadata"), dict) else {}
-    if metadata.get("order_id") != order_id:
+    if metadata.get("order_id") != order_id or sub.get("id") != sub_id:
         raise Refused("Stripe's subscription does not name the box's order")
+    if (moved or row["stage"] >= 4) and sub.get("status") != "canceled":
+        raise Refused("subscription state conflicts with removal progress")
     return {"removal_id": rid, "account": account, "box": box, "order_id": order_id, "sub": sub_id,
             "status": sub.get("status"), "build": build, "moved": moved}
 
@@ -2895,66 +2961,292 @@ def open_removal_record(gh, ask: dict) -> int:
     return made["number"]
 
 
+def removal_provider_id(host, build):
+    server, linode = host.get("server_id"), host.get("linode_id")
+    if build == STANDARD and server is None and re.fullmatch("[1-9][0-9]{0,19}", str(linode)):
+        return str(linode)
+    if build in ("team-cloud", "team-server") and linode is None and isinstance(server, str) and SERVER_ID.fullmatch(server):
+        return server
+    raise Refused("missing or ambiguous applied provider identity")
+
+
+def removal_token(build):
+    """Use the customers plan source. A switched read failure has no fallback."""
+    sk = load_module("platform_stack_keys", f"{TOOLS}/libexec/platform-runner/platform-stack-keys")
+    name = "TF_VAR_linode_token" if build == STANDARD else "TF_VAR_vultr_api_key"
+    values = None
+    if os.path.lexists(sk.CONFIG):
+        with open(TOFU) as script:
+            allowed, = [line.strip()[9:-1] for line in script if line.startswith("ALLOWED='")]
+        values = sk.keys("plan", "customers", allowed)
+    if values is None:
+        text = sk.trusted_file(f"{SECRETS}/plan/customers.env", 0, 0o600)
+        token, = [line.partition("=")[2] for line in text.splitlines() if line.startswith(name + "=")]
+    else:
+        token = values[name]
+    if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
+        raise Refused("missing or invalid provider reader")
+    return token
+
+
+def removal_get(host, path, token):
+    import http.client
+
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise Refused("ambiguous provider response")
+        return dict(pairs)
+
+    conn = http.client.HTTPSConnection(host, timeout=15)
+    try:
+        conn.request("GET", path, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+        reply = conn.getresponse()
+        raw = reply.read(4_194_305)
+        if len(raw) > 4_194_304 or reply.status not in (200, 404):
+            raise Refused("provider lookup failed")
+        return reply.status, json.loads(raw, object_pairs_hook=unique)
+    finally:
+        conn.close()
+
+
+def provider_witness(ask, identity, *, gone, get=removal_get, reader=removal_token):
+    """Direct read and complete inventory must agree under the original plan key."""
+    import hmac
+    build = ask["build"]
+    linode = build == STANDARD
+    field = "linode_id" if linode else "server_id"
+    if removal_provider_id({field: identity}, build) != identity:
+        raise Refused("invalid removal provider ID")
+    host, path, collection = {
+        STANDARD: ("api.linode.com", "/v4/linode/instances", "data"),
+        "team-cloud": ("api.vultr.com", "/v2/instances", "instances"),
+        "team-server": ("api.vultr.com", "/v2/bare-metals", "bare_metals"),
+    }[build]
+    label = f"prod-gw-{ask['box']}-01"
+    try:
+        token = reader(build)
+        status, detail = get(host, path + "/" + identity, token)
+        if not gone:
+            row = detail if linode else detail[collection[:-1]]
+            if status != 200 or str(row["id"]) != identity or row["label"] != label:
+                raise Refused("unexpected removal target")
+        else:
+            if status != 404 or not isinstance(detail, dict):
+                raise Refused("provider has not confirmed deletion")
+            if linode:
+                errors = detail["errors"]
+                if not isinstance(errors, list) or len(errors) != 1:
+                    raise Refused("unexpected Linode absence response")
+                message = errors[0]["reason"]
+            else:
+                message = detail["error"]
+            if not isinstance(message, str) or "not found" not in message.lower():
+                raise Refused("unexpected absence response")
+            query = "?page_size=500" if linode else "?per_page=500"
+            status, listing = get(host, path + query, token)
+            rows = listing[collection]
+            if linode:
+                total = listing["results"]
+                complete = all(type(listing[k]) is int and listing[k] == 1 for k in ("page", "pages"))
+            else:
+                total = listing["meta"]["total"]
+                complete = listing["meta"]["links"]["next"] in ("", None)
+            if (status != 200 or not complete or not isinstance(rows, list) or type(total) is not int
+                    or total != len(rows) or len({r["id"] for r in rows}) != total):
+                raise Refused("incomplete provider inventory")
+            for row in rows:
+                if (removal_provider_id({field: row["id"]}, build) == identity
+                        or not isinstance(row["label"], str) or row["label"] == label):
+                    raise Refused("provider still lists the removal target")
+        return hmac.new(token.encode(), (ask["removal_id"] + "/" + identity).encode(), "sha256").hexdigest()
+    except Exception:
+        raise Refused("provider could not confirm the removal target") from None
+
+
+def removal_receipt(ask, provider_id):
+    receipt = {k: ask[k] for k in ("account", "box", "build", "order_id", "removal_id")}
+    receipt["provider_id"] = provider_id
+    return receipt
+
+
+def verify_removed_host(folder, ask, witness):
+    import hmac
+    stem = os.path.join(folder, "removal-" + ask["box"])
+
+    def read(suffix):
+        with os.fdopen(os.open(stem + suffix, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise Refused("invalid removal receipt")
+            return f.read(4097)
+
+    try:
+        target = read(".target")
+        identity = json.loads(target)["provider_id"]
+        receipt = removal_receipt(ask, identity)
+        if target != json.dumps(receipt, sort_keys=True).encode():
+            raise Refused("removal target mismatch")
+        dispatch = read(".dispatch")
+        receipt["witness"] = witness(ask, identity, gone=True)
+        if not hmac.compare_digest(dispatch, json.dumps(receipt, sort_keys=True).encode()):
+            raise Refused("provider reader or removal dispatch changed")
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Refused("missing or invalid removal receipts") from None
+
+
+def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False, witness=None):
+    """Pin a first observation before state rm. Reserve apply only once per box.
+
+    All workers on this runner share STATE. A partial write or missing
+    acknowledgement requires reconciliation, never another blind apply.
+    This local guard does not authorize a second writer or a host transfer.
+    """
+    stem = os.path.join(folder, "removal-" + ask["box"])
+    receipt = removal_receipt(ask, provider_id)
+    encoded = json.dumps(receipt, sort_keys=True).encode()
+    if os.path.lexists(stem + ".dispatch"):
+        raise Refused("deletion already dispatched; reconcile the original provider ID")
+    if resume or dispatch:
+        try:
+            with open(stem + ".target", "rb") as f:
+                if f.read(len(encoded) + 1) != encoded:
+                    raise Refused("the original removal target changed")
+        except FileNotFoundError:
+            raise Refused("missing original removal target; reconcile before resuming") from None
+        if not dispatch:
+            return
+        if not isinstance(witness, str) or not witness:
+            raise Refused("missing provider observation")
+        receipt["witness"] = witness
+        encoded = json.dumps(receipt, sort_keys=True).encode()
+    path = stem + (".dispatch" if dispatch else ".target")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        if not dispatch:
+            with open(path, "rb") as f:
+                if f.read(len(encoded) + 1) == encoded:
+                    return
+        raise Refused("the original removal target or dispatch needs reconciliation") from None
+    with os.fdopen(fd, "wb") as f:
+        f.write(encoded)
+        f.flush()
+        os.fsync(f.fileno())
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def remove_box(row: dict, deps: dict, main_sha: str) -> None:
-    """Stages 1 to 8 of one box delete. Each stage can run again: it looks at
-    the facts (the file, Stripe, the plans) before it changes anything."""
+    """Resume verified stages. Never repeat an uncertain destructive apply."""
     api, gh = deps["api"], deps["gh"]
     rid = row.get("removal_id")
     path = f"{CUSTOMERS}/{row.get('account_id')}.yaml"
     if not isinstance(row.get("account_id"), str) or not ACCOUNT_ID.fullmatch(row["account_id"]):
         raise Refused("the console gave a box delete with an invalid account")
 
+    # The queue was read before the account lease was acquired.
+    if "main" in deps:
+        main_sha = deps["main"]()
     existing = blob_at(gh, path, main_sha).decode("utf-8", "replace") or None
     reader, sandbox = order_provider(row, deps, removing=True)
-    ask = verify_removal(row, existing, reader, deps["owner"])
+    ask = verify_removal(row, existing, reader, deps["owner"], sandbox=bool(sandbox))
     box, account, build = ask["box"], ask["account"], ask["build"]
     seen = int(row.get("stage") or 0) if isinstance(row.get("stage"), int) else 0
     record = open_removal_record(gh, ask)
 
     def step(stage, text=None):
-        api.report_removal(rid, "removing", stage)
+        nonlocal seen
+        seen = max(seen, stage)
+        api.report_removal(rid, "removing", seen)
+        row.update(state="removing", stage=seen)
         if text:
             comment(gh, record, text)
 
+    def recheck(*, moved, canceled=True):
+        if "main" in deps:
+            current = blob_at(gh, path, deps["main"]()).decode("utf-8")
+            latest = verify_removal(row, current, reader, deps["owner"], sandbox=bool(sandbox))
+            if (latest["moved"] != moved or latest["build"] != build
+                    or (canceled and latest["status"] != "canceled")):
+                raise Refused("the current removal is no longer confirmed")
+        if "lease" in deps:
+            api.orders()
+            if api.latch is not None or os.path.exists(deps["halt"]) or row not in api.removals():
+                raise Refused("the removal changed or the runner stopped before dispatch")
+
     step(2)
+    if seen < 6 and "removal_server" in deps:
+        with (deps["checkout"](sandbox, data=main_sha) if sandbox else deps["checkout"](main_sha)) as dest:
+            identity = deps["removal_server"](dest, row, build)
+            removal_fence(deps["state"], ask, identity, resume=seen >= 3)
     if not ask["moved"] and seen < 3:
+        recheck(moved=False, canceled=False)
         if sandbox:
             deps["gateway"]("backup-now", box, sandbox, main_sha)
         else:
             deps["gateway"]("backup-now", box, main_sha)
         step(3, f"Stage 3: a last verified backup of `{box}` is in `{box}-gw-backups`.")
     if ask["status"] != "canceled":
+        recheck(moved=False, canceled=False)
         if sandbox:
             result = deps["sandbox_cancel"](ask["sub"])
             if (result.get("livemode") is not False or result.get("id") != ask["sub"]
-                    or result.get("status") != "canceled"
-                    or reader("/v1/subscriptions/" + ask["sub"]).get("status") != "canceled"):
+                    or result.get("status") != "canceled"):
                 raise Refused("sandbox cancellation not confirmed")
         else:
             deps["cancel"](ask["sub"])
+        # A successful transport response alone is not cancellation evidence.
+        confirmed = verify_removal(row, existing, reader, deps["owner"], sandbox=bool(sandbox))
+        if confirmed["status"] != "canceled":
+            raise Refused("Stripe cancellation is not confirmed")
         step(4, f"Stage 4: Stripe subscription `{ask['sub']}` cancelled now, with no proration and no refund.")
     sha = main_sha
     if not ask["moved"]:
         rendered, _ = render_removal(existing, account, box, ask["order_id"], rid)
-        sha = pull_request(gh, {"order_id": f"removal-{rid}", "account_id": account}, box, path, rendered, main_sha,
-                           title=f"feat(customers): delete box {box} of account {account} (order runner)")
+
+        def retire():
+            recheck(moved=False)
+            return pull_request(
+                gh, {"order_id": f"removal-{rid}", "account_id": account}, box, path, rendered, main_sha,
+                title=f"feat(customers): delete box {box} of account {account} (order runner)")
+        sha = soon(retire, {**deps, "soon_for": min(60, deps.get("soon_for", 0))})
         step(5, f"Stage 5: `{path}` moves `{box}` to removed, merged as {sha}.")
     with (deps["checkout"](sandbox, data=sha) if sandbox else deps["checkout"](sha)) as dest:
         stack, tofu = box_state(box), deps["tofu"]
         tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
         planfile, plan = saved_plan(tofu, dest, stack, f"removal-{rid}-customers", deps["state"])
+        original = removal_host_id(plan, box, build)
+        if (original is None) != (seen >= 6):
+            raise Refused("box state disagrees with deletion progress; reconcile the provider before resuming")
+        if original is not None:
+            removal_fence(deps["state"], ask, original)
+            witness = deps["provider_witness"](ask, original, gone=False)
         if bucket_in_plan(plan, box, build):
+            bucket = bucket_address(box, build)
+            check_removal_plan({**plan, "resource_changes": [
+                c for c in plan["resource_changes"] if c["address"] != bucket]}, box, build)
+            recheck(moved=True)
             # The bucket and its copies stay in R2: it leaves the state only.
             tofu(dest, stack, "state", "rm", bucket_address(box, build))
             planfile, plan = saved_plan(tofu, dest, stack, f"removal-{rid}-customers", deps["state"])
+            if removal_host_id(plan, box, build) != original:
+                raise Refused("the box host changed after backup bucket detachment")
         if changes(plan):
             gone = check_removal_plan(plan, box, build)
+            recheck(moved=True)
+            removal_fence(deps["state"], ask, original, dispatch=True, witness=witness)
             tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
             _, after = saved_plan(tofu, dest, stack, f"removal-{rid}-customers-after", deps["state"])
-            if changes(after):
+            if removal_host_id(after, box, build) is not None:
                 raise Refused(f"{stack} is not empty after the delete")
             step(6, f"Stage 6: `{stack}` at {sha}: deleted {len(gone)} resources of box `{box}`; "
                     f"`{box}-gw-backups` left the state and stays in R2; the next plan is empty.")
+    # Also repeat on stage 6/7 recovery. Never repeat the destructive apply.
+    verify_removed_host(deps["state"], ask, deps["provider_witness"])
+    recheck(moved=True)
+    deps["retire_router"](box, account)
     with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
         # The live console code with the newest customer files (stage 5 of
         # an order does the same), or this commit for one worker in tests.
@@ -2965,6 +3257,7 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
             tofu(tree, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
             planfile, plan = saved_plan(tofu, tree, stack, f"removal-{rid}-console", deps["state"])
             if check_console_unlist(plan, box, account):
+                recheck(moved=True)
                 tofu(tree, stack, "apply", "-input=false", "-no-color", planfile)
                 _, after = saved_plan(tofu, tree, stack, f"removal-{rid}-console-after", deps["state"])
                 if check_console_unlist(after, box, account):
@@ -2975,15 +3268,14 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     gh("PATCH", f"/repos/{TRACKER}/issues/{record}", {"state": "closed", "state_reason": "completed"})
 
 
-def removal_tick(deps: dict, main_sha: str) -> int:
+def removal_tick(deps: dict, main_sha: str) -> int | None:
     """One pass over the console's box delete asks: the first one that is
-    not stopped and whose account no other worker holds. 0: nothing to do or
-    one done; 1: one stopped."""
+    not stopped and whose account no other worker holds. None: idle, 0: done, 1: stopped."""
     api = deps["api"]
     try:
         rows = api.removals()
     except HTTPError:
-        return 0
+        return None
     for row in rows:
         if not isinstance(row, dict) or row.get("state") == "halted":
             continue
@@ -3004,6 +3296,14 @@ def removal_tick(deps: dict, main_sha: str) -> int:
                     deps["release"](h)
                 continue
         try:
+            if "lease" in deps:
+                try:
+                    current = api.removals()
+                except Exception:
+                    return 1  # No action on a stale ask. Retry the read next tick.
+                if row not in current:
+                    continue
+            row = dict(row)
             remove_box(row, deps, main_sha)
             print(f"platform-order-runner: box delete {rid}: done")
             return 0
@@ -3013,13 +3313,16 @@ def removal_tick(deps: dict, main_sha: str) -> int:
         except Exception as error:
             reason = str(error) if isinstance(error, Refused) else type(error).__name__
             try:
+                api.report_removal(rid, "halted", int(row.get("stage") or 1) if isinstance(row.get("stage"), int) else 1)
+            except Exception:
+                pass
+            try:
                 number = find_record(deps["gh"], f"removal-{rid}")
                 if number is not None:
                     detail = getattr(error, "detail", "")
                     comment(deps["gh"], number, f"Stopped: {reason}. This box delete is stopped; other work goes on. "
                             f"To go on after a fix: a pull request sets `platform_order_runner_resume: \"{rid}\"`, then a role run."
                             + (f"\n\nError lines:\n\n```text\n{detail}\n```" if detail else ""))
-                api.report_removal(rid, "halted", int(row.get("stage") or 1) if isinstance(row.get("stage"), int) else 1)
             except Exception:
                 pass
             print(f"platform-order-runner: box delete {rid}: halted: {reason}")
@@ -3027,7 +3330,7 @@ def removal_tick(deps: dict, main_sha: str) -> int:
         finally:
             for h in held:
                 deps["release"](h)
-    return 0
+    return None
 
 
 # ---- A box resize (platform#814) ---------------------------------------------
@@ -4253,6 +4556,19 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
             except ValueError as error:
                 raise Refused(str(error)) from None
 
+        def retire_router(box, account):
+            if not os.path.exists(CLAWROUTER_ENABLED):
+                raise Refused("ClawRouter retirement requires the activated router")
+            cr = load_module("platform_clawrouter", CLAWROUTER_JOB)
+            try:
+                with open(cr.ADMIN_TOKEN) as f:
+                    token = cr.admin_token(f.read())
+                with cr.tree_of_main() as root:
+                    client = cr.Router({"admin_token": token, **cr.access_token(root)})
+                cr.retire_box(client, box, account)
+            except Exception:
+                raise Refused("ClawRouter box retirement unconfirmed") from None
+
         def router(box, account, sku, dest):
             if not os.path.exists(CLAWROUTER_ENABLED):
                 return "not enabled yet; the box has no router key (platform-clawrouter)"
@@ -4274,22 +4590,29 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             return gateway_run([GATEWAY_JOB, mode, box, code, point, "--data", data], env, mode)
 
-        def archive_server(dest, row, label):
+        def applied_host(dest, row, label):
             box, account = row["box_id"], row["account_id"]
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             output = jobs[dest].run(
                 [TOFU, "output", box_state(box)], cwd=dest, env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             if output.returncode:
-                raise Refused("the archive could not read the box's applied state")
+                raise Refused("cannot read the box's applied state")
             hosts = json.loads(output.stdout)["gateways"]["value"]
             host = hosts.get(box)
             if set(hosts) != {box} or not host or host.get("account") != account or host.get("host") != label:
-                raise Refused("the archive state does not describe this box's host")
-            server = host.get("server_id")
+                raise Refused("applied state does not describe this box's host")
+            return host
+
+        def archive_server(dest, row, label):
+            server = applied_host(dest, row, label).get("server_id")
             if server is not None and (not isinstance(server, str) or not SERVER_ID.fullmatch(server)):
                 raise Refused("the archive state has an invalid bare-metal server ID")
             return server
+
+        def removal_server(dest, row, build):
+            host = applied_host(dest, row, f"prod-gw-{row['box_id']}-01")
+            return removal_provider_id(host, build)
 
         def archive_ready(box):
             if not os.path.exists(BACKUP_MINTER_ENABLED):
@@ -4357,6 +4680,9 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
             "checkout": checkout, "tofu": tofu_runner(job_run=lambda argv, *, cwd, **kw: jobs[cwd].run(argv, cwd=cwd, **kw)), "keycloak_new_box": pcg.keycloak_new_box,
             "backup_key": backup_key, "gateway": gateway, "router": router,
             "archive_gateway": archive_gateway, "archive_key": archive_key, "archive_ready": archive_ready,
+            "removal_server": removal_server,
+            "provider_witness": provider_witness,
+            "retire_router": retire_router,
             "archive_server": archive_server, "archive_source": approved.selected,
             "archive_role_waiting": lambda: archive_role_waiting(rs.LOCK_DIR),
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
@@ -4381,15 +4707,7 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
             deps["candidate"] = lambda order: test_order_cut(order, approved, root)
             deps["sandbox_reader"] = lambda path: stripe_reader(sandbox_key("read"))(path)
             deps["sandbox_cancel"] = lambda sid: stripe_writer(sandbox_key("cancel"))(sid)
-            done = tick(deps, root, main_sha)
-            if done or os.path.exists(HALT) or api.latch is not None:
-                return done
-            # No order built or stopped in this pass: one box delete, then
-            # one box resize.
-            done = removal_tick(deps, main_sha)
-            if done:
-                return done
-            return resize_tick(deps, main_sha, root)
+            return tick(deps, root, main_sha, pool=True)
     except Exception as error:
         # Before any order started: GitHub, the lock, a key file. No halt;
         # the next tick tries again. Type only: errors can carry secrets.

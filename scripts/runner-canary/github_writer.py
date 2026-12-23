@@ -18,7 +18,7 @@ from github_plan import (
     fetch, metadata, oidc_url,
 )
 from recovery import NoRedirect, Recovery
-from reply_drop import Relay, listen
+from reply_drop import INSTANCE, Relay, _object, listen
 from runner_client import CLAIM
 from service import LINODE_INPUT, PROVIDER_ENV, PROVIDER_IDENTITIES, TAILSCALE_INPUT
 from staff_approval import OPERATION, SCOPE_FIELDS, verify_plan_receipt
@@ -45,7 +45,25 @@ def job_identity(env):
     return run, sha
 
 
+def reviewed_create(env, run, grant, plan):
+    import writer_release
+    import github_release
+    if github_release.static_mode():
+        if (env["OPERATION"], env["GRANT"], env["PLAN_SHA256"]) != ("create", grant, plan):
+            raise Refused("Static release differs from this create")
+        github_release.static_check(env)
+        return None
+    worker = writer_release.current(env["GITHUB_SHA"])
+    if (getattr(worker, "github", False) is not True or env["GITHUB_JOB"] != "writer"
+            or str(worker.job.run) != run or job_identity(env)[0] != run):
+        raise Refused("Missing GitHub release")
+    worker.check(grant, plan, "create", "github", time.time())
+    return worker
+
+
 def custody(opener, env, run, operation):
+    if operation == "create":
+        reviewed_create(env, run, env["GRANT"], env["PLAN_SHA256"])
     identity = metadata(
         opener, oidc_url(env["ACTIONS_ID_TOKEN_REQUEST_URL"], AUDIENCE), "GitHub writer identity",
         headers={"Authorization": f"Bearer {env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"},
@@ -53,10 +71,19 @@ def custody(opener, env, run, operation):
     import writer_release
     if writer_release.DELEGATION_SHA256 is not None:
         import job_delegation
-        if operation != "create" or job_identity(env)[0] != run or env["GITHUB_WORKFLOW_SHA"] != env["GITHUB_SHA"]:
+        if env["COMPUTE"] != "github" or operation != "create" or job_identity(env)[0] != run or env["GITHUB_WORKFLOW_SHA"] != env["GITHUB_SHA"]:
             raise Refused("unexpected delegated writer")
-        writer_release.check(env["GRANT"], env["PLAN_SHA256"], operation, "github", time.time())
-        return job_delegation.custody(opener, identity, run, env["GITHUB_SHA"], metadata)
+
+        def checked_fetch(*args, **kwargs):
+            reviewed_create(env, run, env["GRANT"], env["PLAN_SHA256"])
+            return metadata(*args, **kwargs)
+
+        return job_delegation.custody(opener, identity, run, env["GITHUB_SHA"], checked_fetch)
+    if operation == "create":
+        if reviewed_create(env, run, env["GRANT"], env["PLAN_SHA256"]) is not None:
+            raise Refused("Missing delegated writer")
+    elif operation != "reconcile":
+        raise Refused("Unexpected writer")
     login = metadata(
         opener, f"{BAO}/v1/auth/{AUTH_MOUNT}/login", "OpenBao writer login",
         headers={"Content-Type": "application/json"},
@@ -185,6 +212,60 @@ def prepare_workspace(workspace, tofu, environment):
     )
 
 
+def _create_relay(env, run_id, grant, digest, worker, token, scope, commit):
+    # Capture only the already checked binding. The loopback thread cannot
+    # acquire or refresh a GitHub release or select a response mode.
+    if reviewed_create(env, run_id, grant, digest) is not worker or time.time() >= scope["expires_at"]:
+        raise Refused("Create approval expired or changed before apply")
+
+    def receipt(identity):
+        if commit(identity) is not True:
+            raise Refused("provider receipt did not match the reserved create")
+
+    settings = dict(label=scope["linode_label"], region=scope["linode_region"],
+                    size=scope["linode_size"], record=receipt)
+    if worker is None:
+        return Relay(token, **settings)
+
+    class Production(Relay):
+        acknowledged = None
+        uncertain = False
+
+        def _active(self):
+            if (self.uncertain or worker.open is not True
+                    or time.time() >= min(worker.release.end, scope["expires_at"])):
+                raise Refused("Create authorization is no longer available")
+
+        def route(self, *args, **kwargs):
+            try:
+                self._active()
+                return super().route(*args, **kwargs)
+            except Exception:
+                self.uncertain = True
+                raise
+
+        def _created(self, identity, status, body):
+            if status not in (200, 201):
+                raise Refused("Uncertain provider create status")
+            self.record(identity)
+            self._active()
+            self.acknowledged = identity
+            return status, body
+
+        def _read_instance(self, path, headers):
+            if self.acknowledged is None or path != f"{INSTANCE}/{self.acknowledged}":
+                return 403, b""
+            status, body = self.forward("GET", path, None, headers)
+            row = _object(body)
+            if (status != 200 or type(row["id"]) is not int or row["id"] != self.acknowledged
+                    or any(row.get(key) != value for key, value in self.expected.items())):
+                raise Refused("Provider readback differs from the recorded instance")
+            self._active()
+            return status, body
+
+    return Production(token, **settings)
+
+
 def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, opener=None):
     if not GRANT_ID.fullmatch(grant) or not SHA256.fullmatch(digest):
         raise Refused("an exact grant and saved-plan digest are required")
@@ -193,8 +274,20 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
             or directory.is_symlink() or not tofu.is_file() or not PSQL.is_file()):
         raise Refused("the hosted workspace or toolchain is unavailable")
     opener = opener or build_opener(ProxyHandler({}), NoRedirect())
+    if operation == "create":
+        reviewed_create(env, run_id, grant, digest)
     record = custody(opener, env, run_id, operation)
     scope, approval = authorization(record, operation, run_id, sha, grant, digest, time.time())
+    if operation == "create" and (worker := reviewed_create(env, run_id, grant, digest)) is not None:
+        gate = worker.job.environment
+        if (type(scope["deploy"]) is not int or scope["deploy"] != worker.release.deploy
+                or scope["github_run_id"] != run_id or type(scope["github_run_attempt"]) is not int
+                or scope["github_run_attempt"] != 1 or scope["github_workflow_sha"] != sha
+                or scope["github_workflow"] != ".github/workflows/runner-canary-write.yml"
+                or scope["github_compute"] != "github" or scope["github_operation"] != operation
+                or scope["github_environment_id"] != gate.id or scope["github_environment_revision"] != gate.updated_at
+                or record["expires_at"] > worker.release.end):
+            raise Refused("Staff receipt differs from the reviewed dispatch")
     workspace = unpack_workspace(checkout, directory, scope["source"], sha)
 
     runner = runner_bindings(scope["runners"])[0 if operation == "create" else 1][1]
@@ -247,13 +340,15 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
         size=scope["linode_size"], read_token=readonly[LINODE_INPUT], creates=scope["creates"],
     )
 
-    def relay(holder, generation):
-        def record_instance(identity):
-            if not permit.record_provider_receipt(approval, holder, generation, identity):
-                raise Refused("provider receipt did not match the reserved create")
+    active_relay = None
 
-        return listen(Relay(writable[LINODE_INPUT], label=scope["linode_label"], region=scope["linode_region"],
-                            size=scope["linode_size"], record=record_instance))
+    def relay(holder, generation):
+        nonlocal active_relay
+        if active_relay is not None:
+            raise Refused("Create relay already used")
+        active_relay = _create_relay(env, run_id, grant, digest, worker, writable[LINODE_INPUT], scope,
+            lambda identity: permit.record_provider_receipt(approval, holder, generation, identity))
+        return listen(active_relay)
 
     writer = Writer(
         approval, permit, tofu, workspace, plan, apply_environment, recovery,
@@ -262,10 +357,21 @@ def run(operation, grant, digest, directory, checkout, tofu, *, env=os.environ, 
     writer.verify_backend()
     if time.time() >= record["expires_at"]:
         raise Refused("writer custody expired before a database claim")
+    if operation == "create":
+        reviewed_create(env, run_id, grant, digest)
+        if time.time() >= scope["expires_at"]:
+            raise Refused("Staff approval expired before claim")
     generation = claim(runner_env, grant)
     if generation is None:
         return "waiting"
-    return (writer.create if operation == "create" else writer.reconcile)(runner, generation)
+    if operation != "create":
+        return writer.reconcile(runner, generation)
+    result = writer.create(runner, generation)
+    if worker is not None and result == "verify":
+        if (active_relay is None or active_relay.acknowledged is None or active_relay.uncertain
+                or reviewed_create(env, run_id, grant, digest) is not worker):
+            return "hold"
+    return result
 
 
 def main():
@@ -278,8 +384,13 @@ def main():
     parser.add_argument("--tofu", type=Path, required=True)
     args = parser.parse_args()
     try:
-        status = run(args.operation, args.grant, args.digest, args.directory, args.checkout, args.tofu)
-    except (OSError, KeyError, OverflowError, TypeError, ValueError, subprocess.SubprocessError, Refused):
+        from contextlib import nullcontext
+        from github_release import bind, configure_job
+        if args.operation == "create":
+            configure_job(os.environ)
+        with bind(os.environ, "writer") if args.operation == "create" else nullcontext():
+            status = run(args.operation, args.grant, args.digest, args.directory, args.checkout, args.tofu)
+    except Exception:
         # Provider, custody and subprocess errors can contain sensitive material.
         print('{"status":"held"}')
         return 1

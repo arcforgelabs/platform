@@ -30,13 +30,13 @@ def historical_manifest(path, filename):
 class History(unittest.TestCase):
     def test_only_a_verified_prefix_is_reported(self):
         _, names = m.history_manifest(ROOT)
-        self.assertEqual((len(names), names[41][:4], names[-1][:4]), (50, "0043", "0051"))
+        self.assertEqual((len(names), names[41][:4], names[-1][:4]), (52, "0043", "0053"))
         target = "11111111-2222-4333-8444-555555555555"
         outputs = types.SimpleNamespace(stdout=f'order_database_id = "{target}"\n')
         with (patch.object(m.subprocess, "run", return_value=outputs) as run,
               patch.object(m, "read_d1_history") as reader,
               patch.object(m, "run_migrations") as write):
-            for count in (42, 45, 49, 50):
+            for count in (42, 45, 49, 50, 51, 52):
                 reader.return_value = names[:count]
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(m.dispatch(types.SimpleNamespace(PATH="/fixed"),

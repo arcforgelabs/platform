@@ -3,19 +3,23 @@ const fs = require('fs'),
   http = require('http')
 const base = p.resolve(__dirname, '../..')
 const root = p.resolve(base, 'dist')
-const port = Number(process.env.PORT || 32883)
+const real = process.argv.includes('--real-lab')
+const lab = real || process.argv.includes('--support-lab')
+const port = Number(process.env.PORT || (real ? 32886 : lab ? 32885 : 32883))
+if (lab && (port!==(real?32886:32885) || process.argv.includes('--persist') || process.argv.includes('--check'))) throw Error('Use a separate in-memory Support Lab port')
 if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw Error('Invalid PORT')
-fs.accessSync(p.join(root, 'index.html'))
+if (!lab || real) fs.accessSync(p.join(root, 'index.html'))
 async function start() {
   const { openConsole } = await import('./console.mjs')
+  const hub=lab||process.argv.includes('--bare')||process.argv.includes('--check')?null:require('./clawhub.cjs').clawHubPreview()
   const app = await openConsole(
     process.argv.includes('--persist')
       ? p.join(base, '.preview-pg-' + port)
-      : undefined
+      : undefined,hub,lab,real
   )
   const snapshot = p.join(__dirname, 'catalog.json')
-  if (!process.argv.includes('--bare')) {
+  if (!lab && !hub && !process.argv.includes('--bare')) {
     const rows = JSON.parse(fs.readFileSync(snapshot, 'utf8'))
     await app.pg.transaction(async (tx) => {
       await tx.exec('delete from fixture.catalog')
@@ -50,15 +54,15 @@ async function start() {
         !['127.0.0.1:' + port, 'localhost:' + port].includes(
           req.headers.host
         ) ||
-        !['GET', 'PUT'].includes(req.method)
+        !['GET', 'PUT'].includes(req.method) && !(lab && req.method==='POST' && /^\/api\/staff\/tickets\/s[a-z0-9]{9}\/draft-note$/.test(req.url)) && !(req.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(req.url))
       )
         return res.writeHead(403).end('Method not allowed')
       const u = new URL(req.url, 'http://127.0.0.1:' + port),
         s = u.pathname
       let init
-      if (req.method === 'PUT') {
+      if (req.method !== 'GET') {
         if (
-          !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/read$/.test(
+          req.method==='PUT' && !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
             s
           ) ||
           req.headers.origin !== 'http://' + req.headers.host ||
@@ -68,10 +72,10 @@ async function start() {
         let body = ''
         for await (const chunk of req) {
           body += chunk
-          if (body.length > 256) return res.writeHead(413).end()
+          if (body.length > (req.method==='POST'?(s.endsWith('/messages')?3000000:524288):2048)) return res.writeHead(413).end()
         }
         init = {
-          method: 'PUT',
+          method: req.method,
           headers: { 'content-type': 'application/json' },
           body,
         }
@@ -82,6 +86,8 @@ async function start() {
         "connect-src 'self'; form-action 'self'; frame-src 'self' blob:; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'"
       )
 
+      if(lab && s==='/api/preview/support-lab' && req.method==='GET')
+        return res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({desk:real?'chatwoot-ce':'local-only',agent:'support-lab'}))
       if (s === '/review-mode') {
         res.setHeader(
           'Set-Cookie',
@@ -95,6 +101,7 @@ async function start() {
         )
         return res.writeHead(302, { location: '/' }).end()
       }
+      if(hub && await hub.handle(req,res,u))return
       const mode = req.headers.cookie?.match(/mode=(\w+)/)?.[1] || 'team'
       if (
         ['/api/', '/auth/', '/checkout/'].some((prefix) => s.startsWith(prefix))
@@ -103,6 +110,15 @@ async function start() {
         return res
           .writeHead(response.status, Object.fromEntries(response.headers))
           .end(Buffer.from(await response.arrayBuffer()))
+      }
+      if (lab && !real) {
+        // Reuse only public static files. Never proxy headers, API requests or writes.
+        if(req.method!=='GET')return res.writeHead(403).end()
+        const asset=p.extname(s)?s:'/index.html'
+        if(!/^\/[a-zA-Z0-9_./-]+$/.test(asset)||asset.includes('..')||!Object.hasOwn(mime,p.extname(asset)))return res.writeHead(404).end()
+        const upstream=await fetch('http://127.0.0.1:32883'+asset,{redirect:'error',signal:AbortSignal.timeout(5000)})
+        if(!upstream.ok)return res.writeHead(404).end()
+        return res.writeHead(200,{'content-type':mime[p.extname(asset)]}).end(Buffer.from(await upstream.arrayBuffer()))
       }
       const file = p.resolve(root, p.extname(s) ? '.' + s : 'index.html')
       if (!file.startsWith(p.resolve(root) + p.sep))

@@ -1,9 +1,14 @@
 import '@/styles/index.css'
 import { renderRoute } from '@/test/render-route'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { page, userEvent } from 'vitest/browser'
+import { onTestFinished, afterEach, describe, expect, it, vi } from 'vitest'
+import { page as browserPage, userEvent } from 'vitest/browser'
 import type { Claw } from '@/lib/api'
 
+async function desktop() {
+  const { innerWidth, innerHeight } = window
+  await browserPage.viewport(1280, 900)
+  onTestFinished(() => browserPage.viewport(innerWidth, innerHeight))
+}
 const claws: Claw[] = [
   {
     name: 'acme',
@@ -17,10 +22,10 @@ describe('Agents page', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    localStorage.removeItem('agents-view')
   })
 
-  it('labels paired Local and Cloud agents in both views', async () => {
+  it('labels paired Local and Cloud agents in details', async () => {
+    await desktop()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
@@ -49,32 +54,24 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('heading', { name: 'studio-box' }))
       .toBeVisible()
-    await expect
-      .element(s.getByRole('button', { name: 'Local agent' }))
-      .toBeVisible()
-    await expect
-      .element(s.getByRole('button', { name: 'Cloud agent' }))
-      .toBeVisible()
+    await s.getByRole('heading', { name: 'studio-box' }).click()
     await expect
       .element(s.getByRole('button', { name: 'Paired' }))
       .toBeVisible()
     await expect
-      .element(s.getByRole('button', { name: 'Online', exact: true }))
-      .toBeVisible()
-    await s.getByRole('tab', { name: 'List' }).click()
-    await expect
-      .element(
-        s
-          .getByRole('list', { name: 'Agents', exact: true })
-          .getByRole('heading', { name: 'studio-box' })
-      )
-      .toBeVisible()
-    await expect
       .element(s.getByRole('button', { name: 'Local agent' }))
       .toBeVisible()
+    await s.getByRole('heading', { name: 'Acme assistant' }).click()
+    await expect
+      .element(s.getByRole('button', { name: 'Local agent' }))
+      .not.toBeInTheDocument()
     await expect
       .element(s.getByRole('button', { name: 'Cloud agent' }))
       .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Online', exact: true }))
+      .toBeVisible()
+    await s.getByRole('button', { name: 'Close details' }).click()
     await expect
       .element(s.getByRole('link', { name: 'Open in browser' }))
       .not.toBeInTheDocument()
@@ -152,12 +149,14 @@ describe('Agents page', () => {
       .toBeVisible()
   })
   it('keeps link hover brief and confirms a real clipboard result', async () => {
+    await desktop()
     const url = 'https://acme.example.test/agent?view=chat'
     const write = vi
       .spyOn(navigator.clipboard, 'writeText')
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error('Clipboard unavailable'))
     const s = await renderRoute('/agents', { claws: [{ ...claws[0], url }] })
+    await s.getByRole('button', { name: 'Agent details' }).click()
     const copy = s.getByRole('button', { name: 'Copy URL for Acme assistant' })
     await expect
       .element(s.getByText(url, { exact: true }))
@@ -166,13 +165,30 @@ describe('Agents page', () => {
     expect(s.getByRole('tooltip').elements()).toHaveLength(0)
     await expect.element(s.getByRole('tooltip')).toHaveTextContent('Copy link')
     await expect.element(s.getByRole('tooltip')).not.toHaveTextContent(url)
-    await copy.click()
+    await expect.element(copy).toHaveTextContent('acme.example.test')
+    await copy.getByText('acme.example.test').click()
     expect(write).toHaveBeenLastCalledWith(url)
-    await expect.element(s.getByRole('status')).toHaveTextContent('Link copied')
-    await expect.element(s.getByRole('status')).toBeEmptyDOMElement()
+    await expect
+      .element(
+        s
+          .getByRole('complementary', { name: 'Agent details' })
+          .getByRole('status')
+      )
+      .toHaveTextContent('Link copied')
+    await expect
+      .element(
+        s
+          .getByRole('complementary', { name: 'Agent details' })
+          .getByRole('status')
+      )
+      .toBeEmptyDOMElement()
     await copy.click()
     await expect
-      .element(s.getByRole('status'))
+      .element(
+        s
+          .getByRole('complementary', { name: 'Agent details' })
+          .getByRole('status')
+      )
       .toHaveTextContent('Could not copy link')
   })
 
@@ -205,6 +221,7 @@ describe('Agents page', () => {
         },
       ],
     })
+    await s.getByRole('button', { name: 'Agent details' }).click()
     await expect
       .element(
         s.getByRole('button', {
@@ -220,7 +237,6 @@ describe('Agents page', () => {
       name: 'Scheduled backups off. Last backup just now',
     })
     await expect.element(backup).toBeVisible()
-    await s.getByRole('tab', { name: 'Cards' }).click()
     for (let i = 0; i < 24 && document.activeElement !== backup.element(); i++)
       await userEvent.tab()
     await expect.element(backup).toHaveFocus()
@@ -233,6 +249,7 @@ describe('Agents page', () => {
   })
 
   it('uses an account-scoped browser launch only for a ready Local agent', async () => {
+    await desktop()
     let refetchUnavailable = false
     const readinessTimer = vi.spyOn(window, 'setTimeout')
     vi.stubGlobal(
@@ -288,6 +305,7 @@ describe('Agents page', () => {
         .getByRole('heading', { name: 'Acme assistant', exact: true })
         .elements()
     ).toHaveLength(2)
+    await page.getByRole('heading', { name: 'Acme assistant' }).last().click()
     refetchUnavailable = true
     const expiry = readinessTimer.mock.calls.find(
       ([handler, delay]) =>
@@ -305,111 +323,74 @@ describe('Agents page', () => {
     await expect
       .element(page.getByRole('link', { name: 'Open in browser' }))
       .not.toBeInTheDocument()
-    await page.getByRole('button', { name: /Filter by status/ }).click()
+    await page.getByRole('button', { name: /Filter & sort/ }).click()
+    await page.getByRole('button', { name: /Status All agents/ }).click()
     await page.getByRole('menuitemradio', { name: 'Offline 1' }).click()
     await expect
       .element(page.getByRole('button', { name: 'Remote unavailable' }))
       .toBeVisible()
   })
 
-  it('keeps the picture beside the name in narrow lists', async () => {
-    const { innerWidth, innerHeight } = window
-    const s = await renderRoute('/agents', { claws })
-    await s.getByRole('tab', { name: 'List' }).click()
-    try {
-      for (const width of [602, 375, 320]) {
-        await page.viewport(width, 900)
-        const open = s
-          .getByRole('link', { name: 'Open Acme assistant' })
-          .element()
-        const row = open.closest('li')!
-        const picture = row
-          .querySelector('.agent-artwork')!
-          .getBoundingClientRect()
-        const name = row.querySelector('h3')!.getBoundingClientRect()
-        expect(picture.right).toBeLessThan(name.left)
-        expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth)
-        if (width === 602)
-          expect(row.getBoundingClientRect().height).toBeLessThan(135)
-      }
-    } finally {
-      await page.viewport(innerWidth, innerHeight)
-    }
-  })
-  it('expands Open near its icon in both layouts and keeps it under the name in List', async () => {
+  it('expands Open near its icon on cards', async () => {
     const agents: Claw[] = [
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
     const s = await renderRoute('/agents', { claws: agents })
 
-    for (const view of ['Cards', 'List']) {
-      await s.getByRole('tab', { name: view }).click()
-      for (const agent of agents) {
-        const open = s.getByRole('link', { name: `Open ${agent.label}` })
-        const label = open.getByText('Open', { exact: true })
-        if (view === 'List') {
-          const name = s
-            .getByRole('heading', { name: agent.label })
-            .element()
-            .getBoundingClientRect()
-          const button = open.element().getBoundingClientRect()
-          expect(button.top).toBeGreaterThan(name.bottom)
-          expect(button.left).toBeCloseTo(name.left, 0)
-          expect(open.element().closest('.agent-artwork')).toBeNull()
-        }
-        const other = agents.find((candidate) => candidate !== agent)!
-        const otherLabel = s
-          .getByRole('link', { name: `Open ${other.label}` })
-          .getByText('Open', { exact: true })
+    for (const agent of agents) {
+      const open = s.getByRole('link', { name: `Open ${agent.label}` })
+      const label = open.getByText('Open', { exact: true })
+      const other = agents.find((candidate) => candidate !== agent)!
+      const otherLabel = s
+        .getByRole('link', { name: `Open ${other.label}` })
+        .getByText('Open', { exact: true })
 
-        await s.getByRole('tab', { name: 'Cards' }).hover()
-        await expect.element(label).toHaveStyle({ opacity: '0' })
-        await s
-          .getByRole('button', { name: `Copy URL for ${agent.label}` })
-          .hover()
-        await expect.element(label).toHaveStyle({ opacity: '0' })
-        const icon = open.element().querySelector('svg')!
-        const mark = icon.getBoundingClientRect()
-        const card = open.element().closest('[data-slot="card"]')!
-        card.dispatchEvent(
-          new PointerEvent('pointermove', {
-            bubbles: true,
-            pointerType: 'mouse',
-            clientX: mark.left + mark.width / 2,
-            clientY: mark.top - 24,
-          })
+      await s.getByRole('button', { name: /Filter & sort/ }).hover()
+      await expect.element(label).toHaveStyle({ opacity: '0' })
+      await s.getByRole('heading', { name: agent.label }).hover()
+      await expect.element(label).toHaveStyle({ opacity: '0' })
+      const icon = open.element().querySelector('svg')!
+      const mark = icon.getBoundingClientRect()
+      const card = open.element().closest('[data-slot="card"]')!
+      card.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          pointerType: 'mouse',
+          clientX: mark.left + mark.width / 2 + 96,
+          clientY: mark.top - 24,
+        })
+      )
+      await expect.element(label).toHaveStyle({ opacity: '1' })
+      const artwork = card.querySelector('.agent-artwork')!
+      const controls = card.querySelectorAll(
+        '.agent-artwork .artwork-control, .row-open'
+      )
+      expect(controls).toHaveLength(2)
+      for (const control of controls) {
+        expect(getComputedStyle(control).backgroundColor).toBe(
+          getComputedStyle(artwork).backgroundColor
         )
-        await expect.element(label).toHaveStyle({ opacity: '1' })
-        const artwork = card.querySelector('.agent-artwork')!
-        const controls = card.querySelectorAll(
-          '.agent-artwork .artwork-control, .row-open'
-        )
-        expect(controls).toHaveLength(view === 'Cards' ? 2 : 1)
-        for (const control of controls) {
-          expect(getComputedStyle(control).backgroundColor).toBe(
-            getComputedStyle(artwork).backgroundColor
-          )
-        }
-        const grey = getComputedStyle(open.element()).color
-        await open.hover()
-        await expect
-          .poll(() => getComputedStyle(open.element()).color)
-          .not.toBe(grey)
-        await expect
-          .poll(() => {
-            const el = label.element()
-            return el.clientWidth > 0 && el.clientWidth >= el.scrollWidth
-          })
-          .toBe(true)
-        await expect.element(otherLabel).toHaveStyle({ opacity: '0' })
-        await expect.element(open).toHaveAttribute('href', agent.url)
-        await expect.element(open).toHaveAttribute('target', '_blank')
       }
+      const grey = getComputedStyle(open.element()).color
+      await open.hover()
+      await expect
+        .poll(() => getComputedStyle(open.element()).color)
+        .not.toBe(grey)
+      await expect
+        .poll(() => {
+          const el = label.element()
+          return el.clientWidth > 0 && el.clientWidth >= el.scrollWidth
+        })
+        .toBe(true)
+      await expect.element(otherLabel).toHaveStyle({ opacity: '0' })
+      await expect.element(open).toHaveAttribute('href', agent.url)
+      await expect.element(open).toHaveAttribute('target', '_blank')
     }
   })
 
   it('shows a stale report in the inbox and disables rename', async () => {
+    await desktop()
     const s = await renderRoute('/agents', {
       claws: [{ ...claws[0], account: 'c7k2mq', connection: 'stale' }],
       me: {
@@ -419,6 +400,7 @@ describe('Agents page', () => {
       },
       backups: [],
     })
+    await s.getByRole('button', { name: 'Agent details' }).click()
     await s
       .getByRole('button', {
         name: 'Open notification for Acme assistant: Connection lost',
@@ -434,6 +416,7 @@ describe('Agents page', () => {
       .element(s.getByRole('menuitem', { name: 'Rename' }))
       .toHaveAttribute('aria-disabled', 'true')
     await userEvent.keyboard('{Escape}')
+    await s.getByRole('button', { name: 'Close details' }).click()
     const nav = s.getByRole('button', { name: 'Open navigation' })
     if (nav.elements().length) await nav.click()
     const inbox = s
@@ -471,7 +454,6 @@ describe('Agents page', () => {
     const s = await renderRoute('/agents', { claws })
     const open = s.getByRole('link', { name: 'Open Acme assistant' })
     const label = open.getByText('Open', { exact: true })
-    await s.getByRole('tab', { name: 'Cards' }).click()
     await expect.element(label).toHaveStyle({ opacity: '0' })
     for (let i = 0; i < 20 && document.activeElement !== open.element(); i++)
       await userEvent.tab()
@@ -479,80 +461,72 @@ describe('Agents page', () => {
     await expect.element(label).toHaveStyle({ opacity: '1' })
   })
 
-  it.each(['Cards', 'List'])(
-    'renames in place from the %s action menu',
-    async (view) => {
-      const account = { id: 'c7k2mq', name: 'Acme', role: 'owner' }
-      const agent = { ...claws[0], account: account.id }
-      const waiting = {
-        ...agent,
-        nameUpdate: { target: 'ACME bot 2', state: 'pending' },
-      }
-      const put = vi.fn(async (url: string, init?: RequestInit) => {
-        if (url === '/api/me/claws') return Response.json({ claws: [waiting] })
-        return Response.json({
-          ...JSON.parse(String(init?.body)),
-          pending: true,
-        })
-      })
-      vi.stubGlobal('fetch', put)
-      const s = await renderRoute('/agents', {
-        claws: [agent],
-        me: {
-          email: 'owner@acme.example',
-          name: 'An owner',
-          accounts: [account],
-        },
-        backups: [],
-      })
-      // One link per card: the Open button, not the whole card.
-      expect(
-        s
-          .getByRole('link')
-          .elements()
-          .filter((a) => a.getAttribute('href') === claws[0].url)
-      ).toHaveLength(1)
-      await s.getByRole('tab', { name: view }).click()
-      const more = s.getByRole('button', { name: 'More for Acme assistant' })
-      await expect
-        .element(s.getByRole('button', { name: 'Rename Acme assistant' }))
-        .not.toBeInTheDocument()
-      await more.click()
-      await s.getByRole('menuitem', { name: 'Rename' }).click()
-      const field = s.getByRole('textbox', { name: 'Name of Acme assistant' })
-      await expect.element(field).toHaveFocus()
-      await field.fill('Cancelled')
-      await userEvent.keyboard('{Escape}')
-      await expect.element(more).toHaveFocus()
-      expect(put).not.toHaveBeenCalledWith(
-        '/api/claws/acme/label',
-        expect.anything()
-      )
-      await userEvent.keyboard('{Enter}')
-      await expect
-        .element(s.getByRole('menuitem', { name: 'Rename' }))
-        .toHaveFocus()
-      await userEvent.keyboard('{Enter}')
-      await field.fill('ACME bot 2')
-      if (view === 'List') {
-        await s.getByRole('tab', { name: view }).click()
-      } else {
-        await userEvent.keyboard('{Enter}')
-        await expect.element(more).toHaveFocus()
-      }
-      await expect
-        .element(s.getByRole('heading', { name: 'Acme assistant' }))
-        .toBeVisible()
-      await expect.element(s.getByText('Saving “ACME bot 2”')).toBeVisible()
-      expect(put).toHaveBeenCalledWith(
-        '/api/claws/acme/label',
-        expect.objectContaining({
-          method: 'PUT',
-          body: JSON.stringify({ label: 'ACME bot 2' }),
-        })
-      )
+  it('renames in place from the card action menu', async () => {
+    const account = { id: 'c7k2mq', name: 'Acme', role: 'owner' }
+    const agent = { ...claws[0], account: account.id }
+    const waiting = {
+      ...agent,
+      nameUpdate: { target: 'ACME bot 2', state: 'pending' },
     }
-  )
+    const put = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/me/claws') return Response.json({ claws: [waiting] })
+      return Response.json({
+        ...JSON.parse(String(init?.body)),
+        pending: true,
+      })
+    })
+    vi.stubGlobal('fetch', put)
+    const s = await renderRoute('/agents', {
+      claws: [agent],
+      me: {
+        email: 'owner@acme.example',
+        name: 'An owner',
+        accounts: [account],
+      },
+      backups: [],
+    })
+    // One link per card: the Open button, not the whole card.
+    expect(
+      s
+        .getByRole('link')
+        .elements()
+        .filter((a) => a.getAttribute('href') === claws[0].url)
+    ).toHaveLength(1)
+    const more = s.getByRole('button', { name: 'More for Acme assistant' })
+    await expect
+      .element(s.getByRole('button', { name: 'Rename Acme assistant' }))
+      .not.toBeInTheDocument()
+    await more.click()
+    await s.getByRole('menuitem', { name: 'Rename' }).click()
+    const field = s.getByRole('textbox', { name: 'Name of Acme assistant' })
+    await expect.element(field).toHaveFocus()
+    await field.fill('Cancelled')
+    await userEvent.keyboard('{Escape}')
+    await expect.element(more).toHaveFocus()
+    expect(put).not.toHaveBeenCalledWith(
+      '/api/claws/acme/label',
+      expect.anything()
+    )
+    await userEvent.keyboard('{Enter}')
+    await expect
+      .element(s.getByRole('menuitem', { name: 'Rename' }))
+      .toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    await field.fill('ACME bot 2')
+    await userEvent.keyboard('{Enter}')
+    await expect.element(more).toHaveFocus()
+    await expect
+      .element(s.getByRole('heading', { name: 'Acme assistant' }))
+      .toBeVisible()
+    await expect.element(s.getByText('Saving “ACME bot 2”')).toBeVisible()
+    expect(put).toHaveBeenCalledWith(
+      '/api/claws/acme/label',
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ label: 'ACME bot 2' }),
+      })
+    )
+  })
 
   it('keeps Rename out of a member’s menu', async () => {
     const account = { id: 'c7k2mq', name: 'Acme', role: 'member' }
@@ -655,19 +629,15 @@ describe('Agents page', () => {
       user.getByRole('menuitem', { name: 'Avatar' }).elements()
     ).toHaveLength(0)
     await user.getByRole('menuitem', { name: 'Support' }).click()
-    const sheet = user.getByRole('dialog', { name: 'Contact support' })
-    await expect.element(sheet).toBeVisible()
-    await expect
-      .element(sheet.getByLabelText('Short title'))
-      .not.toBeInTheDocument()
-    await expect.element(sheet.getByText('About this agent')).toBeVisible()
+    const sheet = user.getByRole('combobox', { name: 'Agent' })
+    await expect.element(sheet).toHaveTextContent('Acme assistant')
     vi.stubGlobal('fetch', post)
-    await sheet.getByLabelText('What went wrong?').fill('It does not answer.')
-    await sheet.getByRole('button', { name: 'Send request' }).click()
+    await user.getByLabelText('What went wrong?').fill('It does not answer.')
+    await user.getByRole('button', { name: 'Send request' }).click()
     await expect.poll(() => post.mock.calls.length).toBeGreaterThan(0)
-    const [url, init] = post.mock.calls[
-      post.mock.calls.length - 1
-    ] as unknown as [string, RequestInit]
+    const [url, init] = post.mock.calls.find(
+      ([, init]) => init?.method === 'POST'
+    ) as unknown as [string, RequestInit]
     expect(url).toBe('/api/accounts/c7k2mq/tickets')
     expect(JSON.parse(String(init.body))).toEqual({
       body: 'It does not answer.',
@@ -727,7 +697,8 @@ describe('Agents page', () => {
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
     const s = await renderRoute('/agents', { claws: quiet })
-    await s.getByRole('button', { name: /Filter by status/ }).click()
+    await s.getByRole('button', { name: /Filter & sort/ }).click()
+    await s.getByRole('button', { name: /Status All agents/ }).click()
     await expect
       .element(s.getByRole('menuitemradio', { name: /^Offline\s*0$/ }))
       .toBeVisible()
@@ -735,19 +706,25 @@ describe('Agents page', () => {
     await expect.element(s.getByText('Acme ops')).toBeVisible()
   })
 
-  it('keeps the list view and leaves search to the sidebar', async () => {
+  it('filters cards by agent name and clears the search', async () => {
     const two: Claw[] = [
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
     const s = await renderRoute('/agents', { claws: two })
-    await expect.element(s.getByRole('searchbox')).not.toBeInTheDocument()
-    await s.getByRole('tab', { name: 'List' }).click()
-    await expect
-      .element(s.getByRole('list', { name: 'Agents', exact: true }))
-      .toBeInTheDocument()
-    expect(localStorage.getItem('agents-view')).toBe('list')
-    localStorage.removeItem('agents-view')
+    const field = s.getByRole('searchbox', { name: 'Search agents' })
+    const trigger = s.getByRole('button', { name: 'Search agents' })
+    await expect.element(field).not.toBeInTheDocument()
+    await trigger.click()
+    await expect.element(field).toHaveFocus()
+    await field.fill('OPS')
+    await userEvent.keyboard('{Escape}')
+    await expect.element(field).not.toBeInTheDocument()
+    await expect.element(s.getByText('Acme ops')).toBeVisible()
+    await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
+    await trigger.click()
+    await field.fill('')
+    await expect.element(s.getByText('Acme assistant')).toBeVisible()
   })
 
   it('suggests two-step sign-in once, and Skip hides it', async () => {

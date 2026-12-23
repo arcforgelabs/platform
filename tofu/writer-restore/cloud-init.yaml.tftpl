@@ -28,8 +28,8 @@ write_files:
       ${indent(6, unit)}
   - path: /run/install-recovery.py
     permissions: "0600"
-    content: |
-      ${indent(6, installer)}
+    encoding: gz+b64
+    content: ${installer}
   - path: /run/tailscale-firstboot.sh
     permissions: "0700"
     owner: root:root

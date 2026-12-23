@@ -67,6 +67,7 @@
     // from first boot; their own grants are below.
     "tag:openbao": ["autogroup:owner"],
     "tag:writer-signers": ["autogroup:owner"],
+    "tag:writer-proof": ["autogroup:owner"],
     "tag:writer-restore": ["autogroup:owner"],
     "tag:runner-canary-plan": ["autogroup:owner"],
     // The transit unseal box prod-forge-openbao-unseal (platform#675). It
@@ -94,6 +95,17 @@
       "src": ["tag:writer-signers"],
       "dst": ["tag:writer-restore"],
       "ip": ["tcp:9443"],
+    },
+    {
+      "src": ["tag:writer-proof"],
+      "dst": ["tag:writer-restore"],
+      "ip": ["tcp:9444"],
+    },
+    {
+      // #2059 XForge Windows only. The service separately verifies one approved job at a time.
+      "src": ["100.110.10.90"],
+      "dst": ["tag:writer-restore"],
+      "ip": ["tcp:9445"],
     },
     {
       // Dedicated restore host. OpenBao also pins the device address.
@@ -399,6 +411,15 @@
 
   "tests": [
     {
+      "src": "100.110.10.90",
+      "accept": ["tag:writer-restore:9445"],
+      "deny": ["tag:writer-restore:9443", "tag:writer-restore:9444", "tag:writer-restore:22", "tag:writer-restore:2222"],
+    },
+    {"src": "tag:gateway", "deny": ["tag:writer-restore:9445"]},
+    {"src": "tag:writer-signers", "deny": ["tag:writer-restore:9445"]},
+    {"src": "tag:writer-proof", "deny": ["tag:writer-restore:9445"]},
+    {"src": "tag:runner-canary-plan", "deny": ["tag:writer-restore:9445"]},
+    {
       "src": "tag:writer-signers",
       "accept": ["tag:openbao:8200", "tag:writer-restore:9443"],
       "deny": [
@@ -413,9 +434,15 @@
       "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:openbao-unseal:8200", "tag:gateway:2222", "tag:staff-keycloak:8443"],
     },
     {
+      "src": "tag:writer-proof",
+      "accept": ["tag:writer-restore:9444"],
+      "deny": ["tag:writer-restore:9443", "tag:writer-restore:22", "tag:writer-restore:2222",
+               "tag:openbao:8200", "tag:gateway:2222", "tag:staff-keycloak:8443"],
+    },
+    {
       "src": "tag:runner-canary-plan",
       "accept": ["tag:openbao:8200"],
-      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:openbao-unseal:8200", "tag:gateway:2222", "tag:staff-keycloak:8443"],
+      "deny": ["tag:writer-restore:9444", "tag:writer-restore:9443", "tag:openbao:22", "tag:openbao:8201", "tag:openbao-unseal:8200", "tag:gateway:2222", "tag:staff-keycloak:8443"],
     },
     {
       "src": "tag:deploy-lane",

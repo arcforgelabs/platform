@@ -84,7 +84,10 @@ class Sequence(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             first.check(*self.args[:4], time.time())
 
-    def test_engine_two_dispatches_same_install(self):
+    def test_retirement_lost(self):
+        self.test_engine_two_dispatches_same_install(lost=True)
+
+    def test_engine_two_dispatches_same_install(self, lost=False):
         pause = str(uuid4())
         self.approved = self.consume = self.finish = self.window_verified = self.authenticated = lambda *args: True
         self.await_pending = self.await_retirement = lambda *args: None
@@ -106,11 +109,27 @@ class Sequence(unittest.TestCase):
                 rs.current(source, api=object())
             rs.current(source).check(rs.PILOT, terms.plan_sha256, terms.operation, "github", time.time())
             api.post(gh.DISPATCH_PATH, terms.dispatch_body())
-            return SimpleNamespace(source=source, inputs=terms, run=100 + self.generation)
+            return gh.Dispatch(100 + self.generation, source, terms, gh.ProtectedEnvironment(1, "2026-01-01T00:00:00Z"))
+
+        import cloud_listener
+        workers = Mock()
+        if lost:
+            workers.await_retirement.side_effect = TimeoutError
+        check = Mock()
+        self.enterContext(patch.object(cloud_listener, "preflight", side_effect=lambda *a: nullcontext(check)))
+        def lifecycle(service, key, job, row, admission):
+            self.assertIs(admission, check)
+            self.assertEqual(check.call_count, 2 * self.generation)
+            self.assertIs(service, self)
+            self.assertEqual(row["run"], str(job.run))
+            self.assertEqual(key["generation"], self.generation)
+            return nullcontext(workers)
+        self.enterContext(patch.object(cloud_listener, "lifecycle", lifecycle))
 
         def stage(job, *args, **kwargs):
             self.assertIs(rs.current(job.source, dispatch=job).job, job)
             row = dict(run=str(job.run))
+            args[5]({}, row)
             for prefix in ("reserved-", "watching-", "staged-", "retired-"):
                 record(self.journal, prefix + row["run"], row)
             return row
@@ -146,12 +165,23 @@ class Sequence(unittest.TestCase):
                 self.expected = engine.read(self.journal, "complete-create")
                 self.begin("remove")
                 inputs = dict(created=created, observed=self.observed, saved=b"", state={}, inspect_saved=None)
+            if lost:
+                with self.assertRaises(TimeoutError):
+                    run()
+                self.assertTrue((self.journal/"reconcile-101").is_file())
+                self.assertTrue((self.journal/"retirement-intent-101").is_file())
+                self.assertFalse((self.journal/"retirement-confirmed-101").exists())
+                self.assertFalse((self.journal/"complete-create").exists())
+                return
             self.assertTrue(run().endswith("/" + str(100 + self.generation)))
             self.assertIs(rs.current(self.args[0]), writer_release)
             with self.assertRaises(FileExistsError):
                 run()
             self.assertEqual(self.exclusive.call_count, self.generation)
             self.assertEqual(self.api.post.call_count, self.generation)
+            dispatch = engine.read(self.journal, "dispatch-" + self.args[2].operation)
+            self.assertEqual(dispatch["environment"]["id"], 1)
+            self.assertEqual(dispatch["review"], digest(vars(self.reviewed_release(dispatch["key"]["scope"]))))
             self.assertEqual(engine.read(self.journal, "release-" + self.args[2].operation)["release"], self.args[-1])
 
     def test_engine_review_lost_after_consumption(self):
@@ -170,7 +200,15 @@ class Sequence(unittest.TestCase):
         self.consume = consume
         terms = self.args[2]
         inputs = dict(manifest=dict(deploy=20), receipt={}, settings=dict(runtime_sha=self.args[0], deploy=20))
-        with patch.object(engine, "dispatch_create",
+        import cloud_listener
+        with patch.object(cloud_listener, "INSTALLATION", None), patch.object(engine, "dispatch_create",
+                          lambda api, source, **kw: api.post(gh.DISPATCH_PATH, terms.dispatch_body())):
+            with self.assertRaises(RuntimeError):
+                engine.dispatch_reviewed(self, self.installed, self.args[0], "create", terms.plan_sha256, inputs, "ok")
+        self.assertFalse(list(self.journal.iterdir()))
+        self.api.post.assert_not_called()
+        self.assertIsNotNone(self.reviewed_release("unused"))
+        with patch.object(cloud_listener, "preflight", return_value=nullcontext(Mock())), patch.object(engine, "dispatch_create",
                           lambda api, source, **kw: api.post(gh.DISPATCH_PATH, terms.dispatch_body())):
             with self.assertRaises(RuntimeError):
                 engine.dispatch_reviewed(self, self.installed, self.args[0], "create", terms.plan_sha256, inputs, "ok")

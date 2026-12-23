@@ -13,8 +13,41 @@ CREATE TABLE fixture.agent(account text references fixture.org,id text primary k
 INSERT INTO fixture.agent VALUES
 ('c7k2mq','bbc123','Scout','red','online','{member}','{"cpuPercent":18,"memoryBytes":4294967296,"storageBytes":25769803776}',7,now()-interval '2 hours'),
 ('c7k2mq','bef456','Luna','blue',null,'{}','{"cpuPercent":24,"memoryBytes":4294967296,"storageBytes":25769803776}',7,now()-interval '2 hours');
+CREATE TABLE fixture.customize(agent text primary key references fixture.agent,plugins text[],skills text[]);
+INSERT INTO fixture.customize VALUES
+ ('bbc123','{GitHub,Slack,Calendar}','{Release review,Meeting notes}'),
+ ('bef456','{Google Drive,Sheets}','{Invoice review,Expense reports}');
 CREATE TABLE fixture.session(agent text references fixture.agent,uid text references fixture.person,at_ms bigint,status text);
 INSERT INTO fixture.session SELECT id,'owner',extract(epoch from now())*1000-3600000,'completed' FROM fixture.agent;
+INSERT INTO fixture.session
+SELECT id,'owner',extract(epoch from now())*1000-i::bigint*86400000-n*3600000,'completed'
+FROM fixture.agent CROSS JOIN generate_series(8,29) i CROSS JOIN LATERAL generate_series(1,1+(i*7)%5) n
+WHERE account='c7k2mq' AND id='bbc123' AND i%6<>0;
+CREATE TABLE fixture.presence(
+  account text, uid text, online_since timestamptz NOT NULL, online_until timestamptz NOT NULL,
+  PRIMARY KEY(account,uid), FOREIGN KEY(account,uid) REFERENCES fixture.membership(account,uid)
+);
+INSERT INTO fixture.presence VALUES
+('c7k2mq','owner',now()-interval '3 hours',now()+interval '12 hours'),
+('c7k2mq','member',now()-interval '6 hours',now()-interval '2 hours');
+
+INSERT INTO fixture.session VALUES ('bbc123','member',extract(epoch from now())*1000-172800000,'completed');
+ALTER TABLE fixture.session ADD PRIMARY KEY(agent,at_ms), ADD COLUMN title text, ADD COLUMN preview text;
+WITH ranked AS (
+  SELECT agent,at_ms,row_number() OVER (ORDER BY at_ms DESC,agent) AS n FROM fixture.session
+), examples(n,title,preview) AS (VALUES
+ (1,'Prepare the weekly briefing','The draft is ready. I grouped the updates by project and highlighted the three decisions we need before Friday.'),
+ (2,'December invoice review','I matched the invoices against the payment records. Two receipts still need to be attached to the expense report.'),
+ (3,'Connect the studio laptop','The laptop is paired. You can now select it from Systems when you start a session.'),
+ (4,'Organise the shared drive','I found three duplicate folders and put together a list for you to review before archiving.'),
+ (5,'Client onboarding checklist','I added the access steps and a reminder to confirm the handover date with the client.'),
+ (6,'Compare supplier quotes','The second proposal includes delivery and installation. I added both options to the comparison table.'),
+ (7,'Project planning notes','I grouped the outstanding tasks by owner and added the milestones from the meeting notes.')
+)
+UPDATE fixture.session s SET
+ title=coalesce(e.title,'Daily briefing for '||to_char(to_timestamp(s.at_ms/1000),'DD Mon, HH24:MI')),
+ preview=coalesce(e.preview,'I reviewed the project updates and prepared a summary of the outstanding tasks for the team.')
+FROM ranked r LEFT JOIN examples e ON e.n=r.n WHERE s.agent=r.agent AND s.at_ms=r.at_ms;
 CREATE TABLE fixture.preference(account text references fixture.org,uid text references fixture.person,category text,enabled boolean);
 INSERT INTO fixture.preference SELECT account,uid,category,true FROM fixture.membership CROSS JOIN unnest(array['agent.ready','backup.failed','support.reply','billing','incident']) category WHERE role='owner' or category<>'billing';
 CREATE TABLE fixture.integration(account text references fixture.org,name text,description text);
@@ -29,24 +62,86 @@ INSERT INTO fixture.service VALUES
 -- Proposed provider snapshots are deliberately outside the console schema.
 CREATE TABLE fixture.funding(account text primary key references fixture.org,wallet jsonb,rate jsonb);
 INSERT INTO fixture.funding VALUES ('c7k2mq',
-'{"currency":"AUD","revision":"wallet-1","prepaidE8":5000000000,"heldE8":200000000,"settledNotPostedE8":50000000,"purchaseOptions":{"minimumCents":500,"maximumCents":86956521,"feeBps":1500,"presetsCents":[2000,5000,10000]}}',
-'{"currency":"AUD","revision":"quote-1","sku":"standard","region":"syd","hourlyE8":11628000,"minimumHoldE8":11628000,"monthlyHours":730,"supplierPriceVersion":"price-1","fxVersion":"fx-1"}');
-UPDATE fixture.funding SET wallet=wallet||jsonb_build_object('included',jsonb_build_object(
-'name','Team','used',420000,'limit',1000000,'reset',extract(epoch from date_trunc('week',now())+interval '7 days')*1000)) WHERE account='c7k2mq';
-INSERT INTO console.credit_usage(transaction_id,account_id,kind,cents,created_at,sent_at)
-SELECT 'bbc123-'||to_char(now()-(7-i)*interval '1 day','YYYY-MM-DD'),'c7k2mq','claw_day',cost,extract(epoch from now())*1000-(7-i)*86400000,case when i<7 then extract(epoch from now())*1000-(7-i)*86400000 end FROM unnest(array[239,251,233,256,274,279,260]) WITH ORDINALITY t(cost,i);
+'{"currency":"AUD","revision":"wallet-1","heldE8":200000000,"settledNotPostedE8":50000000,"purchaseOptions":{"minimumCents":500,"maximumCents":86956521,"feeBps":1500,"presetsCents":[2000,5000,10000]}}',
+'{"currency":"AUD","revision":"quote-1","sku":"standard","region":"syd","hourlyE8":11628000,"minimumHoldE8":11628000,"monthlyHours":672,"supplierPriceVersion":"price-1","fxVersion":"fx-1"}');
 
-INSERT INTO console.billing_usage(account_id,event_id,service_day,service,amount_minor,units,pending)
-SELECT 'c7k2mq',service||i,to_char(now() at time zone 'UTC' - i*interval '1 day','YYYY-MM-DD'),service,
-case when service='tokens' then cents else 9 end, case when service='tokens' then cents*1200 else 1 end,0
-FROM generate_series(0,29) i CROSS JOIN (values ('tokens'),('backups')) v(service)
+-- Simulated provider measurements. The credit ledger posts daily totals.
+-- One standard Vultr VM deployed this week, below its monthly cap.
+CREATE TABLE fixture.meter (
+  account text references fixture.org, day text, meter text,
+  quantity numeric not null, amount_e8 bigint not null,
+  primary key(account,day,meter)
+);
+INSERT INTO fixture.meter
+SELECT account, to_char(slot,'YYYY-MM-DD'), 'vultr_hour', count(*),
+  count(*) * (rate->>'hourlyE8')::bigint
+FROM fixture.funding CROSS JOIN generate_series(
+  date_trunc('hour',now() at time zone 'UTC') - interval '143 hours',
+  date_trunc('hour',now() at time zone 'UTC'), interval '1 hour'
+) slot
+GROUP BY account, rate, to_char(slot,'YYYY-MM-DD');
+
+-- R2 Standard. Each daily peak contributes 1/30 of its GB to GB-months.
+-- Example AUD rate only. Operations are within the simulated included allowance.
+WITH samples AS (
+ SELECT to_char(now() at time zone 'UTC' - i*interval '1 day','YYYY-MM-DD') as day,
+   (120 + i%5*3)::numeric as peak_gb, i FROM generate_series(0,29) i
+)
+INSERT INTO fixture.meter
+SELECT 'c7k2mq', day, 'r2_gb_month', peak_gb/30, round(peak_gb/30 * 2250000) FROM samples
+UNION ALL SELECT 'c7k2mq',day,'r2_class_a',18+i%5,0 FROM samples
+UNION ALL SELECT 'c7k2mq',day,'r2_class_b',4+i%3,0 FROM samples;
+
+-- All local provider receipts use the shared prepaid event envelope.
+-- Contract identity is held by the payer mapping, never a browser parameter.
+INSERT INTO console.credit_accounts(account_id,metronome_customer_id,metronome_contract_id)
+VALUES ('c7k2mq','local-customer','local-contract');
+INSERT INTO fixture.meter
+SELECT 'c7k2mq',to_char(now() at time zone 'UTC' - i*interval '1 day','YYYY-MM-DD'),
+'tokens', cents*1200,cents*1000000
+FROM generate_series(0,29) i
 CROSS JOIN LATERAL (select 25+(i*53+i*i*3)%135 as cents) rates;
+
+CREATE TABLE fixture.usage_event (
+ account text references fixture.org, contract text not null, day text not null,
+ meter text not null, event jsonb not null, pending boolean not null,
+ primary key(account,day,meter),
+ foreign key(account,day,meter) references fixture.meter(account,day,meter)
+);
+CREATE UNIQUE INDEX usage_transaction ON fixture.usage_event ((event->>'transaction_id'));
+-- Keep the legacy cents balance in sync with the local outbox. Aggregate
+-- all E8 debits before converting to cents, including unsettled usage.
+CREATE FUNCTION fixture.refresh_usage_balance() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM console.credit_usage WHERE kind='shared_aud_usage' AND transaction_id LIKE 'fixture-%';
+  INSERT INTO console.credit_usage(transaction_id,account_id,kind,cents,created_at,sent_at)
+  SELECT 'fixture-'||account,account,'shared_aud_usage',
+    round(sum((event->'properties'->>'amount_aud_1e8')::numeric)/1000000),
+    extract(epoch from now())*1000,case when not bool_or(pending) then extract(epoch from now())*1000 end
+  FROM fixture.usage_event JOIN console.credit_accounts ON account_id=account
+    AND metronome_contract_id=contract AND metronome_customer_id=event->>'customer_id'
+  WHERE event->>'event_type'='shared_aud_usage'
+  GROUP BY account;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER fixture_usage_balance AFTER INSERT OR UPDATE OR DELETE ON fixture.usage_event
+FOR EACH STATEMENT EXECUTE FUNCTION fixture.refresh_usage_balance();
+INSERT INTO fixture.usage_event
+SELECT account,metronome_contract_id,day,meter,jsonb_build_object(
+ 'event_type','shared_aud_usage','transaction_id',account||'-'||meter||'-'||day,
+ 'customer_id',metronome_customer_id,'timestamp',day||'T00:00:00Z',
+ 'properties',jsonb_build_object('service',case meter when 'tokens' then 'ai'
+ when 'vultr_hour' then 'compute' when 'access_seat' then 'access' else 'storage' end,
+ 'amount_aud_1e8',amount_e8::text)),
+ day=to_char(now() at time zone 'UTC','YYYY-MM-DD')
+FROM fixture.meter JOIN console.credit_accounts ON account_id=account;
+
 INSERT INTO console.checkout_orders(id,capability_hash,sku,price_id,created_at,origin,account_id,agent_name,session_id,paid_at)
 VALUES ('o-local','h','team-server','price_x',1,'local','c7k2mq','Scout','cs_local',extract(epoch from now())*1000);
 INSERT INTO console.credit_topups(id,account_id,created_by,sku,price_id,price_cents,commit_cents,created_at,paid_at,commit_id)
-SELECT 'local','c7k2mq','owner','credits','price_local',7471,6792,t,t,'local' FROM (select extract(epoch from now()-interval '30 days')*1000 t) d;
+SELECT 'local','c7k2mq','owner','credits','price_local',round(balance*1.1),balance,t,t,'local' FROM (select 5000+sum(cents) balance from console.credit_usage where account_id='c7k2mq') credit cross join (select extract(epoch from now()-interval '30 days')*1000 t) d;
 INSERT INTO fixture.service VALUES
-('c7k2mq','profile/cus_local','{"name":"Jordan Lee","email":"jordan@example.test","country":"AU","card":{"brand":"Visa","last4":"4242"},"canUpdate":false}'),
+('c7k2mq','profile/cus_local','{"name":"Jordan Lee","email":"jordan@example.test","country":"AU","card":{"brand":"Visa","last4":"4242","expMonth":5,"expYear":2031,"createdAt":1789257600000},"previewCard":{"brand":"Mastercard","last4":"4444","expMonth":9,"expYear":2032,"createdAt":1796083200000},"canUpdate":false}'),
 ('c7k2mq','session/cs_local','{"id":"cs_local","customer":"cus_local","livemode":false,"mode":"subscription","status":"complete","metadata":{"order_id":"o-local"},"subscription":"sub_local"}');
 WITH period AS (select extract(epoch from date_trunc('month',now()))::bigint a,extract(epoch from date_trunc('month',now())+interval '1 month')::bigint b),
 inv AS (select jsonb_build_object('created',a,'lines',jsonb_build_object('has_more',false,'data',jsonb_build_array(

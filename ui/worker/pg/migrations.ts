@@ -698,4 +698,17 @@ CREATE POLICY system_all ON support_read_positions TO console_system USING (app_
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_read_positions TO console_system;
 `,
   },
+  {
+    version: 28,
+    d1: ['0052'],
+    sql: 'ALTER TABLE support_messages ADD COLUMN image_data TEXT;',
+  },
+  {
+    version: 29,
+    d1: ['0053'],
+    sql: `
+ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_attempted_at BIGINT;
+ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_note_id BIGINT;
+`,
+  },
 ]

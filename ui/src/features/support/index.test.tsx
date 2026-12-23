@@ -1,6 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import type { Ticket } from '@/lib/support-api'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -27,6 +27,71 @@ const me = {
 }
 
 describe('Support page', () => {
+  it('keeps a personal pin out of the shared ticket and restores its menu state', async () => {
+    const request = ticket({})
+    const key = 'support:pins:pin-user:cqrs00'
+    const writes: string[] = []
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method && init.method !== 'GET') writes.push(path)
+      return Response.json(
+        path.endsWith('/' + request.id)
+          ? { ticket: request, messages: [] }
+          : { tickets: [request] }
+      )
+    })
+    try {
+      const s = await renderRoute(
+        '/support?account=cqrs00&ticket=' + request.id,
+        { me: { ...me, uid: 'pin-user' }, claws: [] }
+      )
+      const menu = s.getByRole('button', {
+        name: 'Actions for ' + request.title,
+      })
+      await menu.click()
+      await s.getByRole('menuitem', { name: 'Pin chat' }).click()
+      expect(localStorage.getItem(key)).toBe(request.id)
+      await menu.click()
+      await s.getByRole('menuitem', { name: 'Unpin chat' }).click()
+      expect(localStorage.getItem(key)).toBe('')
+      expect(writes).toEqual([])
+    } finally {
+      localStorage.removeItem(key)
+      localStorage.removeItem('support:last:pin-user:cqrs00')
+    }
+  })
+
+  it('restores a readable conversation and respects explicit new requests', async () => {
+    const request = ticket({})
+    const key = 'support:last:restore-user:cqrs00'
+    vi.stubGlobal('fetch', async (path: string) =>
+      Response.json(
+        path.endsWith('/' + request.id)
+          ? { ticket: request, messages: [] }
+          : { tickets: [request] }
+      )
+    )
+    try {
+      const s = await renderRoute(
+        '/support?account=cqrs00&ticket=' + request.id,
+        { me: { ...me, uid: 'restore-user' }, claws: [] }
+      )
+      await vi.waitFor(() => expect(localStorage.getItem(key)).toBe(request.id))
+      await s.router.navigate({
+        to: '/support',
+        search: { account: 'cqrs00', compose: true },
+      })
+      await expect
+        .element(s.getByRole('heading', { name: 'How can we help?' }))
+        .toBeVisible()
+      await s.router.navigate({ to: '/support', search: { account: 'cqrs00' } })
+      await vi.waitFor(() =>
+        expect(s.router.state.location.search.ticket).toBe(request.id)
+      )
+    } finally {
+      localStorage.removeItem(key)
+    }
+  })
+
   it('adds an earlier page above the latest ticket messages', async () => {
     const request = ticket({})
     vi.stubGlobal('fetch', async (path: string) => {
@@ -52,6 +117,13 @@ describe('Support page', () => {
       { me }
     )
     await expect.element(s.getByText('Latest response')).toBeVisible()
+    const toggle = s.getByRole('button', { name: 'Details', exact: true })
+    await toggle.click()
+    await expect
+      .element(s.getByRole('complementary', { name: 'Details' }))
+      .toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(toggle).toHaveAttribute('aria-expanded', 'false')
     await s.getByRole('button', { name: 'Show earlier messages' }).click()
     await expect.element(s.getByText('Earlier response')).toBeVisible()
     expect(
@@ -82,7 +154,7 @@ describe('Support page', () => {
         return Response.json({ ticket: request, messages: [] })
       return Response.json({ tickets: [] })
     })
-    const s = await renderRoute('/support?account=cqrs01', {
+    const s = await renderRoute('/support?account=cqrs01&requests=true', {
       me: {
         ...me,
         supportClaims: true,
@@ -136,8 +208,8 @@ describe('Support page', () => {
           : { tickets: [request] }
       )
     })
-    const s = await renderRoute('/support', { me })
-    const row = s.getByRole('button', { name: /Agent stopped answering/ })
+    const s = await renderRoute('/support?requests=true', { me })
+    const row = s.getByRole('link', { name: /Agent stopped answering/ })
     await expect.element(row).toHaveTextContent('Unread')
     await row.click()
     await expect
@@ -188,17 +260,24 @@ describe('Support page', () => {
         ],
       })
     })
-    const s = await renderRoute('/support', { me })
+    const s = await renderRoute('/support?requests=true', { me })
     await expect.element(s.getByText('Agent stopped answering')).toBeVisible()
     await expect.element(s.getByText('Please try again')).toBeVisible()
     await expect.element(s.getByText('Reply needed')).not.toBeInTheDocument()
     await expect
       .element(s.getByText('Invoice question'))
       .not.toBeInTheDocument()
+    const toggle = s.getByRole('button', { name: 'Filter requests' })
+    await expect.element(s.getByRole('searchbox')).not.toBeInTheDocument()
+    await userEvent.click(toggle)
     await userEvent.click(s.getByRole('button', { name: 'Resolved' }))
     await expect.element(s.getByText('Invoice question')).toBeVisible()
 
     await s.getByRole('searchbox').fill('sms')
+    await userEvent.click(toggle)
+    await expect.element(s.getByRole('searchbox')).not.toBeInTheDocument()
+    await userEvent.click(toggle)
+    await expect.element(s.getByRole('searchbox')).toHaveValue('sms')
     await expect
       .element(s.getByText('Agent stopped answering'))
       .not.toBeInTheDocument()
@@ -246,7 +325,7 @@ describe('Support page', () => {
         })
       return Response.json({ tickets: [ticket({})] })
     })
-    const s = await renderRoute('/support', { me })
+    const s = await renderRoute('/support?requests=true', { me })
     await userEvent.click(s.getByText('Agent stopped answering'))
     expect(s.router.state.location.search).toEqual({
       account: 'cqrs00',
@@ -256,6 +335,17 @@ describe('Support page', () => {
     await expect.element(s.getByText(/Arc Forge support · sam/)).toBeVisible()
     await expect.element(s.getByText('Sent by OpenClaw')).toBeVisible()
     await expect.element(s.getByText(/Ops · Box bqrsb2/)).toBeVisible()
+    const details = s.getByRole('button', { name: 'Details', exact: true })
+    await details.click()
+    const people = s.getByRole('complementary', { name: 'Details' })
+    await expect
+      .element(people.getByRole('img', { name: 'Arc Forge team member' }))
+      .toBeVisible()
+    await expect
+      .element(people.getByRole('img', { name: 'AI agent' }))
+      .toBeVisible()
+    expect(people.getByRole('img').all()).toHaveLength(2)
+    await details.click()
     await userEvent.fill(s.getByLabelText('Reply'), 'Works now, thanks')
     await userEvent.click(s.getByRole('button', { name: 'Send', exact: true }))
     await expect
@@ -299,7 +389,7 @@ describe('Support page', () => {
       s.getByRole('button', { name: 'Back to requests', exact: true })
     )
     await expect.element(s.getByRole('dialog')).not.toBeInTheDocument()
-    expect(s.router.state.location.search).toEqual({ account })
+    expect(s.router.state.location.search).toEqual({ account, requests: true })
   })
 
   it('shows an unavailable request without exposing another account’s ticket', async () => {
@@ -353,9 +443,9 @@ describe('Support page', () => {
       return Response.json(ids.length === 1 ? {} : { ticket: ticket({}) })
     })
     const s = await renderRoute('/support', { me, claws: [] })
-    await userEvent.click(
-      s.getByRole('button', { name: 'New request', exact: true })
-    )
+    await expect
+      .element(s.getByRole('heading', { name: 'How can we help?' }))
+      .toBeVisible()
     const details = s.getByLabelText('What went wrong?')
     await userEvent.fill(details, 'A question')
     const send = s.getByRole('button', { name: 'Send request' })
@@ -389,9 +479,9 @@ describe('Support page', () => {
         },
       ],
     })
-    await userEvent.click(
-      s.getByRole('button', { name: 'New request', exact: true })
-    )
+    await expect
+      .element(s.getByRole('heading', { name: 'How can we help?' }))
+      .toBeVisible()
     const send = s.getByRole('button', { name: 'Send request' })
     await expect.element(send).toBeDisabled()
     await expect
@@ -401,7 +491,9 @@ describe('Support page', () => {
       s.getByLabelText('What went wrong?'),
       'It takes a minute.'
     )
-    await userEvent.selectOptions(s.getByLabelText('Agent'), 'cqrs00')
+    await expect.element(s.getByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(s.getByRole('combobox', { name: 'Agent' }))
+    await page.getByRole('option', { name: 'Quarry agent' }).click()
     await userEvent.click(send)
     await expect
       .poll(() => writes)

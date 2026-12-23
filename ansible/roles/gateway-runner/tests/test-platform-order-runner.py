@@ -2871,10 +2871,11 @@ def removal_row(**kw):
     return row
 
 
-def delete_plan(box="c7k2mq", module="team_cloud", bucket=True, extra=()):
+def delete_plan(box="c7k2mq", module="team_cloud", bucket=True, extra=(), identity="original"):
     p = f'module.{module}["{box}"].'
     found = [
-        change(p + "vultr_instance.gateway", ["delete"], "vultr_instance"),
+        {**change(p + "vultr_instance.gateway", ["delete"], "vultr_instance",
+                  {"id": identity, "label": f"prod-gw-{box}-01"}), "mode": "managed"},
         change(p + "vultr_block_storage.worktrees", ["delete"], "vultr_block_storage"),
         change(p + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway", ["delete"],
                "cloudflare_zero_trust_tunnel_cloudflared"),
@@ -2885,6 +2886,17 @@ def delete_plan(box="c7k2mq", module="team_cloud", bucket=True, extra=()):
 
 
 class RemovedBoxesInTheFile(unittest.TestCase):
+    def test_a_retired_order_cannot_allocate_a_new_box_or_resume_saved_work(self):
+        retired, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        with self.assertRaisesRegex(Refused, "removed"):
+            r.render_file(order(order_id=ORDER_A), retired, set(), lambda: "zzzzz")
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root, files={"c7k2mq.yaml": retired})
+            deps = ToMerge().deps(state, FakeGitHub(), FakeAPI())
+            r.save_state(deps, ORDER_A, {"box": "c7k2mq", "merge": MERGE})
+            with self.assertRaisesRegex(Refused, "saved build"):
+                r.to_merge(row(), root, MAIN, deps)
+
     def test_a_file_with_no_removed_box_is_byte_for_byte_as_before(self):
         text = team_file()
         self.assertNotIn("removed:", text)
@@ -3293,6 +3305,16 @@ class ArchiveLifecycle(unittest.TestCase):
 
 
 class RemovalPlans(unittest.TestCase):
+    def test_refuses_drift_extra_hosts_and_ambiguous_empty_state(self):
+        plan = delete_plan(bucket=False)
+        host = plan["resource_changes"][0]
+        for bad in ({**plan, "resource_drift": [host]}, {**plan, "complete": False},
+                    delete_plan(bucket=False, extra=[host]),
+                    {"resource_changes": [{**host, "change": {"actions": ["no-op"]}}]},
+                    delete_plan(bucket=False, identity=""), {}):
+            with self.subTest(bad=bad), self.assertRaises(Refused):
+                r.removal_host_id(bad, "c7k2mq", "team-cloud")
+
     def test_a_delete_of_the_box_only(self):
         gone = r.check_removal_plan(delete_plan(bucket=False), "c7k2mq", "team-cloud")
         self.assertEqual(len(gone), 3)
@@ -3342,9 +3364,32 @@ class RemovalAPI(FakeAPI):
 
 
 class RemoveBox(unittest.TestCase):
+    def test_require_provider_404_and_complete_inventory(self):
+        for build, identity, field in [(r.STANDARD, "42", "data"), ("team-cloud", ORDER_B, "instances"),
+                                       ("team-server", ORDER_B, "bare_metals")]:
+            ask = dict(build=build, box="c7k2mq", removal_id=REMOVAL)
+            row = dict(id=42 if field == "data" else identity, label="prod-gw-c7k2mq-01")
+            detail = row if field == "data" else {field[:-1]: row}
+            missing = (404, {"errors": [{"reason": "Not found"}]} if field == "data" else {"error": "not found"})
+            listing = {field: [], "meta": {"links": {"next": ""}, "total": 0}, "results": 0, "page": 1, "pages": 1}
+            def proof(*replies, gone=True):
+                return r.provider_witness(ask, identity, gone=gone, get=mock.Mock(side_effect=replies),
+                                          reader=lambda _: "fixture")
+            self.assertEqual(proof((200, detail), gone=False), proof(missing, (200, listing)))
+            for replies in [((200, detail),), ((403, {}),), (TimeoutError(),), ((404, {}),),
+                            ((404, {"errors": True, "error": "access denied"}), (200, listing)),
+                            (missing, (200, dict(listing, pages=2, meta={"links": {"next": "more"}, "total": 0}))),
+                            (missing, (200, dict(listing, **{field: [row]}, results=1, meta={"links": {"next": ""}, "total": 1})))]:
+                with self.assertRaises(Refused):
+                    proof(*replies)
+
     def deps(self, gh, tofu, api, sub=None, owner=True):
         self.cancelled, self.ran = [], []
-        sub = sub or {"status": "active", "metadata": {"order_id": ORDER_A}}
+        sub = {"id": "sub_12345678", **(sub or {"status": "active", "metadata": {"order_id": ORDER_A}})}
+
+        def cancel(sid):
+            self.cancelled.append(sid)
+            sub["status"] = "canceled"
 
         def checkout(sha):
             import contextlib
@@ -3355,8 +3400,10 @@ class RemoveBox(unittest.TestCase):
             return tree()
 
         return {"api": api, "gh": gh, "tofu": tofu, "state": tempfile.mkdtemp(),
+                "retire_router": mock.Mock(),
+                "provider_witness": mock.Mock(return_value="fixture"),
                 "stripe": lambda path: sub, "owner": lambda account, uid: owner and (account, uid) == ("c7k2mq", OWNER_UID),
-                "cancel": lambda sid: self.cancelled.append(sid),
+                "cancel": cancel,
                 "gateway": lambda mode, box, sha: self.ran.append((mode, box, sha)),
                 "checkout": checkout}
 
@@ -3379,14 +3426,196 @@ class RemoveBox(unittest.TestCase):
                      "test_subscription": SUB, "box": "c7k2mq", "done": [9]}
             original = deps["checkout"]
             deps.update(candidate=lambda o: LATER_CUT, progress=mock.Mock(), gateway=mock.Mock(),
+                        main=lambda: MERGE if gh.merged else MAIN, removal_server=lambda *args: "original",
+                        stripe=lambda path: self.fail("sandbox recheck reached live Stripe"),
                         sandbox_reader=lambda path: sub, sandbox_cancel=mock.Mock(side_effect=cancel),
                         checkout=mock.Mock(side_effect=lambda code, data=None: original(code)))
             deps["progress"].load.return_value = state
             r.remove_box(removal_row(sandbox=True, sku="personal", subscription_id=SUB), deps, MAIN)
             deps["gateway"].assert_called_once_with("backup-now", "c7k2mq", LATER_CUT, MAIN)
-            self.assertEqual(deps["checkout"].call_args_list[0], mock.call(LATER_CUT, data=MERGE))
+            self.assertEqual(deps["checkout"].call_args_list[:2],
+                             [mock.call(LATER_CUT, data=MAIN), mock.call(LATER_CUT, data=MERGE)])
+            deps["retire_router"].assert_called_once_with("c7k2mq", "c7k2mq")
             self.assertEqual(deps["sandbox_cancel"].call_count, int(status == "active"))
             self.assertEqual(self.cancelled, [])
+
+    def test_impossible_progress_never_skips_backup(self):
+        for pending in (removal_row(stage=5), removal_row(state="removing", stage=5),
+                        removal_row(state="removing", stage=0)):
+            gh = FakeGitHub()
+            gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+            deps = self.deps(gh, FakeTofu({}), RemovalAPI())
+            with self.assertRaises(Refused):
+                r.remove_box(pending, deps, MAIN)
+            self.assertEqual((self.ran, self.cancelled, gh.pr), ([], [], None))
+
+    def test_rechecks_after_backup_and_review_before_effects(self):
+        for phase in ("backup", "review", "owner", "withdrawn", "provider"):
+            gh = FakeGitHub()
+            gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+            stack = "tofu/customers@box-c7k2mq"
+            tofu = FakeTofu({stack: [delete_plan(), delete_plan(bucket=False)]})
+            pending = removal_row()
+            api = RemovalAPI([pending])
+            deps = self.deps(gh, tofu, api)
+            deps.update(lease=lambda key: key, halt=os.path.join(deps["state"], "HALT"),
+                        main=lambda: MERGE if gh.merged else MAIN)
+            if phase == "backup":
+                deps["gateway"] = lambda *args: setattr(api, "latch", "manual")
+            elif phase == "owner":
+                deps["gateway"] = lambda *args: deps.update(owner=lambda *args: False)
+            elif phase == "withdrawn":
+                deps["gateway"] = lambda *args: api.rows_removal.clear()
+            elif phase == "provider":
+                def witness(*args, **kwargs):
+                    api.latch = "manual"
+                    return "fixture"
+                deps["provider_witness"] = witness
+            else:
+                def plan(*args, **kwargs):
+                    api.latch = "manual"
+                    return tofu(*args, **kwargs)
+                deps["tofu"] = plan
+            with self.subTest(phase=phase), self.assertRaises(Refused):
+                r.remove_box(pending, deps, MAIN)
+            self.assertEqual(self.cancelled, ["sub_12345678"] if phase in ("review", "provider") else [])
+            self.assertFalse(any(op in ("apply", "state") for _, op in tofu.calls))
+
+    def test_pre_backup_provider_identity_must_match_plan(self):
+        self.assertEqual(r.removal_provider_id({"linode_id": 42}, r.STANDARD), "42")
+        self.assertEqual(r.removal_provider_id({"server_id": ORDER_B}, "team-cloud"), ORDER_B)
+        for bad in ({}, {"server_id": ORDER_B, "linode_id": 42}, {"server_id": "unknown"}):
+            with self.assertRaises(Refused):
+                r.removal_provider_id(bad, "team-cloud")
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        stack = "tofu/customers@box-c7k2mq"
+        tofu = FakeTofu({stack: [delete_plan(identity="replacement")]})
+        deps = self.deps(gh, tofu, RemovalAPI())
+        deps["removal_server"] = lambda *args: "original"
+        with self.assertRaisesRegex(Refused, "original removal target"):
+            r.remove_box(removal_row(), deps, MAIN)
+        self.assertFalse(any(op in ("apply", "state") for _, op in tofu.calls))
+
+    def test_pool_prioritises_removal_after_both_halt_checks(self):
+        api = RemovalAPI([removal_row()])
+        api.rows = [row()]
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(r, "remove_box") as remove:
+            halt = Path(state, "HALT")
+            deps = {"api": api, "halt": halt}
+            api.latch = "manual"
+            self.assertEqual(r.tick(deps, None, MAIN, pool=True), 1)
+            api.latch = None
+            halt.touch()
+            self.assertEqual(r.tick(deps, None, MAIN, pool=True), 1)
+            remove.assert_not_called()
+            halt.unlink()
+            self.assertEqual(r.tick(deps, None, MAIN, pool=True), 0)
+            remove.assert_called_once()
+
+    def test_waiting_removal_does_not_starve_orders(self):
+        api = RemovalAPI([removal_row()])
+        seen = mock.Mock()
+        deps = {"api": api, "halt": "/unused", "progress": seen}
+        with mock.patch.object(r, "remove_box", side_effect=r.Wait("pending")), \
+                mock.patch.object(r, "resize_tick", return_value=0):
+            self.assertEqual(r.tick(deps, None, MAIN, pool=True), 0)
+        seen.seen.assert_called_once_with([])
+
+    def test_uncertain_apply_never_repeats_even_with_a_fresh_worker(self):
+        moved, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = moved
+        stack = "tofu/customers@box-c7k2mq"
+        tofu = FakeTofu({stack: [delete_plan(bucket=False), delete_plan(bucket=False)]})
+        calls = []
+
+        def lost(dest, name, *args, **kwargs):
+            if args[0] == "apply":
+                calls.append(name)
+                raise TimeoutError()
+            return tofu(dest, name, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as folder:
+            for expected in (TimeoutError, Refused):
+                deps = self.deps(gh, lost, RemovalAPI(), sub={"status": "canceled", "metadata": {"order_id": ORDER_A}})
+                deps["state"] = folder
+                with self.assertRaises(expected):
+                    r.remove_box(removal_row(stage=5, state="removing"), deps, MAIN)
+            self.assertEqual(calls, [stack])
+
+    def test_before_dispatch_retries_must_keep_the_original_target(self):
+        ask = {"account": "c7k2mq", "box": "c7k2mq", "order_id": ORDER_A,
+               "removal_id": REMOVAL, "build": "team-cloud"}
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(Refused, "missing original"):
+                r.removal_fence(folder, ask, "original", resume=True)
+            r.removal_fence(folder, ask, "original")
+            r.removal_fence(folder, ask, "original", resume=True)
+            for other, identity in ((ask, "replacement"), (dict(ask, order_id=ORDER_B), "original")):
+                with self.assertRaises(Refused):
+                    r.removal_fence(folder, other, identity)
+
+    def test_agent_shared_or_payg_asks_cannot_enter_subscription_removal(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        for extra in ({"agent_id": "only-agent"}, {"shared": True}, {"generation": 2},
+                      {"billing": "payg"}, {"subscription_id": None}, {"state": "removed"}):
+            deps = self.deps(gh, FakeTofu({}), RemovalAPI())
+            with self.subTest(extra=extra), self.assertRaises(Refused):
+                r.remove_box(removal_row(**extra), deps, MAIN)
+            self.assertEqual((self.ran, self.cancelled, gh.pr), ([], [], None))
+
+    def test_stale_lease_and_failed_read_never_dispatch(self):
+        for result in ([], [removal_row(state="halted")], TimeoutError()):
+            api = RemovalAPI()
+            api.removals = mock.Mock(side_effect=[[removal_row()], result])
+            released = []
+            deps = {"api": api, "lease": lambda key: key, "release": released.append}
+            with mock.patch.object(r, "remove_box") as dispatch:
+                r.removal_tick(deps, MAIN)
+                dispatch.assert_not_called()
+            self.assertEqual(len(released), 2)
+            self.assertEqual(api.removal_reports, [])
+
+    def test_failed_journal_does_not_lose_the_stop_or_last_completed_stage(self):
+        api = RemovalAPI([removal_row()])
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        deps = self.deps(gh, FakeTofu({}), api)
+        with mock.patch.object(r, "comment", side_effect=TimeoutError()):
+            self.assertEqual(r.removal_tick(deps, MAIN), 1)
+        self.assertEqual(api.removal_reports[-1], ("halted", 3))
+
+    def test_ambiguous_empty_state_and_host_after_stage_six_require_reconciliation(self):
+        moved, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        for stage, plans in ((5, []), (6, [delete_plan()])):
+            gh = FakeGitHub()
+            gh.files[(MAIN, "customers/c7k2mq.yaml")] = moved
+            tofu = FakeTofu({"tofu/customers@box-c7k2mq": plans})
+            api = RemovalAPI()
+            deps = self.deps(gh, tofu, api, sub={"status": "canceled", "metadata": {"order_id": ORDER_A}})
+            with self.assertRaisesRegex(Refused, "reconcile"):
+                r.remove_box(removal_row(stage=stage, state="removing"), deps, MAIN)
+            self.assertFalse(any(op in ("apply", "state") for _, op in tofu.calls))
+            self.assertEqual(api.removal_reports, [("removing", stage)])
+
+    def test_unconfirmed_cancellation_and_replacement_block_apply(self):
+        for unconfirmed in (True, False):
+            gh = FakeGitHub()
+            gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+            stack = "tofu/customers@box-c7k2mq"
+            tofu = FakeTofu({stack: [delete_plan(), delete_plan(bucket=False, identity="replacement")]})
+            api = RemovalAPI()
+            deps = self.deps(gh, tofu, api)
+            if unconfirmed:
+                deps["cancel"] = lambda sid: {"id": sid, "status": "canceled"}
+            with self.assertRaisesRegex(Refused, "not confirmed" if unconfirmed else "host changed"):
+                r.remove_box(removal_row(), deps, MAIN)
+            if unconfirmed:
+                self.assertEqual((tofu.calls, gh.pr), ([], None))
+            self.assertNotIn((stack, "apply"), tofu.calls)
+            self.assertNotIn(("removed", 8), api.removal_reports)
 
     def test_the_whole_delete(self):
         gh = FakeGitHub()
@@ -3396,8 +3625,32 @@ class RemoveBox(unittest.TestCase):
                                                {"value": json.dumps(before)}, {"value": json.dumps(before[1:])})]}
         tofu = FakeTofu({"tofu/customers@box-c7k2mq": [delete_plan(), delete_plan(bucket=False)],
                          "tofu/console": [console]})
-        api = RemovalAPI()
-        r.remove_box(removal_row(), self.deps(gh, tofu, api), MAIN)
+        pending = removal_row()
+        api = RemovalAPI([dict(pending)])
+        deps = self.deps(gh, tofu, api)
+        slept = []
+        deps.update(soon_for=60, sleep=slept.append, lease=lambda name: name,
+                    halt=os.path.join(deps["state"], "HALT"), main=lambda: MERGE if gh.merged else MAIN,
+                    removal_server=lambda *args: "original")
+        report = api.report_removal
+
+        def update(rid, state, stage):
+            report(rid, state, stage)
+            api.rows_removal[0].update(state=state, stage=stage)
+
+        api.report_removal = update
+        pull = r.pull_request
+
+        def pending_once(*args, **kwargs):
+            if not slept:
+                raise r.Soon("CI pending")
+            return pull(*args, **kwargs)
+
+        with mock.patch.object(r, "pull_request", side_effect=pending_once):
+            r.remove_box(pending, deps, MAIN)
+        deps["retire_router"].assert_called_once_with("c7k2mq", "c7k2mq")
+        self.assertEqual([call.kwargs["gone"] for call in deps["provider_witness"].call_args_list], [False, True])
+        self.assertEqual(slept, [10])
         self.assertEqual(self.ran, [("backup-now", "c7k2mq", MAIN)])
         self.assertEqual(self.cancelled, ["sub_12345678"])
         self.assertTrue(gh.merged)
@@ -3421,7 +3674,25 @@ class RemoveBox(unittest.TestCase):
         tofu = FakeTofu({"tofu/customers@box-c7k2mq": [], "tofu/console": []},
                         listed=[{"name": "b4x9tz", "account": "c7k2mq"}])
         api = RemovalAPI()
-        r.remove_box(removal_row(stage=6), self.deps(gh, tofu, api, sub={"status": "canceled", "metadata": {"order_id": ORDER_A}}), MAIN)
+        deps = self.deps(gh, tofu, api, sub={"status": "canceled", "metadata": {"order_id": ORDER_A}})
+        deps["retire_router"].side_effect = [Refused("readback lost"), None]
+        ask = dict(account="c7k2mq", box="c7k2mq", build="team-cloud", order_id=ORDER_A, removal_id=REMOVAL)
+        for stage in (6, 7):
+            with self.assertRaises(Refused):
+                r.remove_box(removal_row(stage=stage, state="removing"), deps, MAIN)
+        r.removal_fence(deps["state"], ask, ORDER_B)
+        r.removal_fence(deps["state"], ask, ORDER_B, dispatch=True, witness="fixture")
+        deps["provider_witness"].return_value = "changed"
+        for stage in (6, 7):
+            with self.assertRaises(Refused):
+                r.remove_box(removal_row(stage=stage, state="removing"), deps, MAIN)
+        deps["retire_router"].assert_not_called()
+        deps["provider_witness"].return_value = "fixture"
+        with self.assertRaises(Refused):
+            r.remove_box(removal_row(stage=6, state="removing"), deps, MAIN)
+        self.assertNotIn(("removed", 8), api.removal_reports)
+        r.remove_box(removal_row(stage=6, state="removing"), deps, MAIN)
+        self.assertEqual(deps["retire_router"].call_count, 2)
         self.assertEqual((self.ran, self.cancelled, gh.pr), ([], [], None))
         self.assertNotIn(("tofu/customers@box-c7k2mq", "apply"), tofu.calls)
         self.assertEqual(api.removal_reports[-1], ("removed", 8))

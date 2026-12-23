@@ -1778,6 +1778,119 @@ function framedByDesk(csp, origin) {
 }
 __name(framedByDesk, "framedByDesk");
 
+// worker/support-guides.ts
+var slug = /^[a-zA-Z0-9_-]{1,120}$/;
+var words = /* @__PURE__ */ __name((s) => new Set(
+  s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(
+    (w) => ![
+      "how",
+      "the",
+      "can",
+      "you",
+      "and",
+      "for",
+      "what",
+      "which",
+      "should",
+      "use",
+      "with",
+      "from",
+      "please",
+      "this",
+      "your"
+    ].includes(w)
+  )
+), "words");
+async function findGuide(request, origin, account2, portal, locale, question) {
+  const query2 = words(question);
+  if (!query2.size) return null;
+  const guides = await publishedGuides(request, origin, account2, portal, locale);
+  if (!guides) return null;
+  let best = null, score = 0;
+  for (const guide of guides) {
+    const tokens = words(guide.title);
+    const hits = [...query2].filter((w) => tokens.has(w)).length;
+    if (!hits || hits < Math.min(query2.size, 2)) continue;
+    if (hits === score) best = null;
+    if (hits > score) {
+      score = hits;
+      best = guide;
+    }
+  }
+  return best;
+}
+__name(findGuide, "findGuide");
+async function publishedGuides(request, origin, account2, portal, locale) {
+  if (!slug.test(portal) || !/^[a-z]{2,3}(?:-[a-zA-Z]{2,4})?$/.test(locale))
+    return null;
+  const guides = [];
+  const seen = /* @__PURE__ */ new Set();
+  let count;
+  for (let page = 1; page <= 6; page++) {
+    const result = await request(
+      "/api/v1/accounts/" + account2 + "/portals/" + portal + "/articles?status=published&locale=" + locale + "&page=" + page
+    );
+    const meta = result.meta;
+    if (!meta || !Number.isSafeInteger(meta.published_count) || meta.published_count < 1 || String(meta.current_page) !== String(page) || !Array.isArray(result.payload) || !result.payload.length)
+      return null;
+    count ??= meta.published_count;
+    if (count !== meta.published_count) return null;
+    for (const row of result.payload) {
+      if (!row || row.account_id !== account2 || row.locale !== locale || row.status !== "published" || !Number.isSafeInteger(row.id) || row.id < 1 || seen.has(row.id) || !Number.isSafeInteger(row.updated_at) || row.updated_at < 1 || typeof row.slug !== "string" || !slug.test(row.slug) || typeof row.title !== "string" || typeof row.content !== "string")
+        return null;
+      seen.add(row.id);
+      const title = row.title.trim(), text6 = row.content.trim();
+      if (!title || title.length > 200 || !text6 || text6.length > 8e3) continue;
+      guides.push({
+        id: row.id,
+        revision: row.updated_at,
+        title,
+        text: text6,
+        url: origin + "/hc/" + portal + "/articles/" + row.slug
+      });
+    }
+    if (seen.size >= count) return seen.size === count ? guides : null;
+  }
+  return null;
+}
+__name(publishedGuides, "publishedGuides");
+
+// worker/support-image.ts
+function decodeImage(data) {
+  const invalid2 = /* @__PURE__ */ __name(() => new HttpError(400, "Choose a PNG, JPEG or WebP image up to 1.4 MB."), "invalid");
+  if (typeof data !== "string" || data.length > 1866691) throw invalid2();
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(data);
+  if (!match) throw invalid2();
+  let raw;
+  try {
+    raw = atob(match[2]);
+  } catch {
+    throw invalid2();
+  }
+  const type = match[1];
+  if (raw.length > 14e5 || raw.length < 16 || !(type === "png" ? raw.startsWith("\x89PNG\r\n\n") : type === "jpeg" ? raw.startsWith("\xFF\xD8\xFF") : raw.startsWith("RIFF") && raw.slice(8, 12) === "WEBP"))
+    throw invalid2();
+  return new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], {
+    type: "image/" + type
+  });
+}
+__name(decodeImage, "decodeImage");
+async function readImage(db, ticket, id3, request) {
+  if (request.method !== "GET") return new Response(null, { status: 405 });
+  const row = await db.prepare(
+    "SELECT image_data FROM support_messages WHERE ticket_id = ? AND id = ?"
+  ).bind(ticket, Number(id3)).first();
+  if (!row?.image_data) throw new HttpError(404, "not found");
+  return new Response(decodeImage(row.image_data), {
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox"
+    }
+  });
+}
+__name(readImage, "readImage");
+
 // worker/reef-chat.ts
 var invitation = /^(.{1,80}) asks to check channel connections on cw42km for 15 minutes to find missed replies\. No messages or SSH access\. Chat #([1-9][0-9]{0,14})$/;
 
@@ -1851,7 +1964,16 @@ __name(acceptsSessionOrigin, "acceptsSessionOrigin");
 function insertMessage(db, ticketId, input2, now) {
   const { by, name, kind, body: body8, originSession } = input2;
   if (kind === "customer" && input2.requestId) {
-    return db.prepare(insertKeyedMessage).bind(ticketId, by, name, kind, body8, now, input2.requestId);
+    return db.prepare(insertKeyedMessage).bind(
+      ticketId,
+      by,
+      name,
+      kind,
+      body8,
+      now,
+      input2.requestId,
+      input2.image ?? null
+    );
   }
   if (kind === "agent" && originSession) {
     return db.prepare(
@@ -2004,7 +2126,7 @@ async function ticketMessagePage(db, id3, maySeeOrigin, sessionLink, before) {
     throw new HttpError(400, "This message page is unavailable.");
   const includeSession = !!sessionLink && await acceptsSessionOrigin(db);
   const rows2 = await db.prepare(
-    `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
+    `SELECT id, author_uid, author_name, author_kind, body, at, CASE WHEN image_data IS NULL THEN 0 ELSE 1 END AS has_image${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
        FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
        ORDER BY at DESC, id DESC LIMIT ?`
   ).bind(id3, at2, messageId, MESSAGES_MAX + 1).all();
@@ -2017,6 +2139,7 @@ async function ticketMessagePage(db, id3, maySeeOrigin, sessionLink, before) {
         author: m.author_name,
         kind: m.author_kind,
         body: m.body,
+        ...m.has_image ? { hasImage: true } : {},
         at: new Date(m.at).toISOString()
       };
       if (m.author_kind === "staff" && /^chatwoot:[1-9]\d*:[1-9]\d*$/.test(m.author_uid) && invitation.test(m.body))
@@ -2099,7 +2222,7 @@ async function customerReply(db, ticket, input2) {
   }
   if (!row || !Number.isSafeInteger(row.id))
     throw new Error("Unconfirmed support reply");
-  return row.body === input2.body ? row.id : null;
+  return row.body === input2.body && row.image_data === (input2.image ?? null) ? row.id : null;
 }
 __name(customerReply, "customerReply");
 async function reply(db, ticket, input2, now = Date.now()) {
@@ -2159,14 +2282,21 @@ function ticketStateWrite(db, id3, state, now, syncStatusInChatwoot = false) {
   ).bind(state, now, id3);
 }
 __name(ticketStateWrite, "ticketStateWrite");
+async function renameTicket(db, ticket, title) {
+  const write2 = db.prepare(
+    "UPDATE support_tickets SET title = ? WHERE id = ? AND account_id = ? AND title = ?"
+  ).bind(title, ticket.id, ticket.account, ticket.title);
+  return (await write2.run()).meta.changes === 1;
+}
+__name(renameTicket, "renameTicket");
 async function setBox(db, id3, box5, now = Date.now()) {
   await db.prepare(
     "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
   ).bind(box5, now, id3).run();
 }
 __name(setBox, "setBox");
-var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id) VALUES (?,?,?,?,?,?,?)";
-var readKeyedMessage = "SELECT id,body FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'";
+var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id,image_data) VALUES (?,?,?,?,?,?,?,?)";
+var readKeyedMessage = "SELECT id,body,image_data FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'";
 
 // worker/chatwoot-api.ts
 function emailAddresses(value) {
@@ -2297,7 +2427,8 @@ function textMessage(row, privateNote = false) {
     direction,
     text: text6,
     createdAt: created_at,
-    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name } : {},
+    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name, staffId: row.sender.id } : {},
+    ...Array.isArray(row.attachments) && row.attachments.some((a) => a?.file_type === "image") ? { hasImage: true } : {},
     ...platformSource ? { sourceId } : {}
   };
 }
@@ -2356,15 +2487,15 @@ function createChatwootReader(config, fetchImpl = fetch) {
     return `${accountPath}/conversations/${ref2.conversationId}`;
   }
   __name(conversationPath, "conversationPath");
-  async function request(path2, body8) {
+  async function request(path2, body8, ignoreBody = false) {
     const response = await fetchImpl(new URL(path2, base), {
       method: body8 === void 0 ? "GET" : "POST",
       headers: {
         Accept: "application/json",
         Authorization: `Bearer ${config.token}`,
-        ...body8 === void 0 ? {} : { "Content-Type": "application/json" }
+        ...body8 === void 0 || body8 instanceof FormData ? {} : { "Content-Type": "application/json" }
       },
-      body: body8 === void 0 ? void 0 : JSON.stringify(body8),
+      body: body8 instanceof FormData ? body8 : body8 === void 0 ? void 0 : JSON.stringify(body8),
       // Workers supports manual redirects. A 3xx fails the status check below.
       redirect: "manual",
       signal: AbortSignal.timeout(15e3)
@@ -2373,7 +2504,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       throw new ChatwootRateLimit(retryAt(response.headers.get("retry-after")));
     if (!response.ok)
       throw new ChatwootApiError(response.status, "Chatwoot request failed");
-    return object(await response.json());
+    return ignoreBody ? {} : object(await response.json());
   }
   __name(request, "request");
   async function requirePlatformInbox(inboxId) {
@@ -2431,6 +2562,43 @@ function createChatwootReader(config, fetchImpl = fetch) {
   }
   __name(verifyProvisionedConversation, "verifyProvisionedConversation");
   const reader = {
+    publishedGuide(portal, locale, question) {
+      return findGuide(
+        request,
+        base.origin,
+        config.accountId,
+        portal,
+        locale,
+        question
+      );
+    },
+    async checkDraft(link, remote, question) {
+      if (!link.expectedIdentifier || !question.trim())
+        throw new ChatwootApiError(409, "Unverified draft");
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      const path2 = conversationPath(link) + "/messages";
+      const page = await request(path2);
+      const rows2 = Array.isArray(page.payload) ? page.payload.map(object) : [];
+      const latest4 = rows2.find((row) => row.id === remote);
+      if (current5.state !== "open" || !latest4 || rows2.some((row) => !positiveId(row.id) || row.id > remote) || latest4.inbox_id !== link.inboxId || latest4.conversation_id !== link.conversationId || latest4.account_id !== void 0 && latest4.account_id !== link.accountId || textMessage(latest4)?.direction !== "incoming" || latest4.content !== question)
+        throw new ChatwootApiError(409, "Draft no longer current");
+    },
+    async privateDraft(link, remote, question, text6, reserve) {
+      await reader.checkDraft(link, remote, question);
+      if (!text6.trim() || !await reserve())
+        throw new ChatwootApiError(409, "Draft already claimed");
+      const path2 = conversationPath(link) + "/messages";
+      const result = await request(path2, {
+        message_type: "outgoing",
+        content_type: "text",
+        private: true,
+        content: text6
+      });
+      if (!positiveId(result.id) || result.private !== true || result.message_type !== 1 || result.status === "failed" || result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId)
+        throw new ChatwootApiError(502, "Check private note receipt");
+      return result.id;
+    },
     destinationProof,
     verifyLinkedContact,
     async conversation(ref2) {
@@ -2457,7 +2625,11 @@ function createChatwootReader(config, fetchImpl = fetch) {
       }
       const emailSubject = meta.channel === "Channel::Email" ? object(payload.additional_attributes ?? {}).mail_subject : void 0;
       const subject = typeof emailSubject === "string" ? emailSubject.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX).trim() : "";
+      const customTitle = object(
+        payload.custom_attributes ?? {}
+      ).arcforge_ticket_title;
       return {
+        ...typeof customTitle === "string" ? { platformTitle: customTitle } : {},
         inboxId: payload.inbox_id,
         state,
         updatedAt: payload.updated_at,
@@ -2571,7 +2743,11 @@ function createChatwootReader(config, fetchImpl = fetch) {
         source_id: input2.reference,
         additional_attributes: {
           arcforge_ticket_ref: input2.reference,
-          arcforge_ticket_title: title
+          arcforge_ticket_title: title,
+          ...input2.agent && {
+            arcforge_agent_id: input2.agent.id,
+            arcforge_agent_name: input2.agent.name
+          }
         },
         status: DESK_STATE[state]
       });
@@ -2660,6 +2836,24 @@ function createChatwootReader(config, fetchImpl = fetch) {
         );
       return { ...verified, reference: reference2, identifier: contact.identifier };
     },
+    // Only for a verified Platform API inbox with server-side merge support.
+    // Creation attributes remain the original receipt. Never copy other fields back.
+    async syncPlatformTitle(link, title, beforeSend) {
+      if (!link.expectedIdentifier || !title.trim() || title.length > TITLE_MAX)
+        throw new ChatwootApiError(400, "Invalid Platform metadata");
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      if (current5.platformTitle === title || !await beforeSend()) return;
+      await request(
+        conversationPath(link) + "/custom_attributes",
+        { merge: true, custom_attributes: { arcforge_ticket_title: title } },
+        true
+      );
+      const confirmed = await reader.conversation(link);
+      await verifyLinkedContact(link, confirmed);
+      if (confirmed.platformTitle !== title)
+        throw new ChatwootApiError(502, "Chatwoot title not confirmed");
+    },
     async setPlatformStatus(link, state, beforeSend) {
       const current5 = await reader.conversation(link);
       await verifyLinkedContact(link, current5);
@@ -2687,15 +2881,28 @@ function createChatwootReader(config, fetchImpl = fetch) {
         );
       if (beforeSend && !await beforeSend())
         throw new ChatwootApiError(409, "Platform message is already claimed");
-      const result = await request(`${conversationPath(link)}/messages`, {
+      const fields2 = {
         content: message2.text,
         content_type: "text",
         message_type: message2.direction,
         private: privateNote,
         source_id: message2.sourceId
-      });
+      };
+      let payload = fields2;
+      if (message2.image) {
+        const form = new FormData();
+        for (const [key, value] of Object.entries(fields2))
+          form.set(key, String(value));
+        const file = decodeImage(message2.image);
+        form.append("attachments[]", file, "image." + file.type.slice(6));
+        payload = form;
+      }
+      const result = await request(
+        conversationPath(link) + "/messages",
+        payload
+      );
       const posted = textMessage(result, privateNote);
-      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || posted?.direction !== message2.direction)
+      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || message2.image && !posted?.hasImage || posted?.direction !== message2.direction)
         throw new ChatwootApiError(502, "unexpected Chatwoot message receipt");
       return posted.id;
     }
@@ -2708,7 +2915,7 @@ function findPlatformMessage(snapshot2, message2) {
   );
   if (matchingSource.length === 0) return void 0;
   const [existing] = matchingSource;
-  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || existing.text !== message2.text)
+  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || message2.image && !existing.hasImage || existing.text !== message2.text)
     throw new ChatwootApiError(409, "ambiguous Chatwoot message receipt");
   return existing.id;
 }
@@ -3949,7 +4156,7 @@ async function processChatwootDelivery(db, reader, scope4, platformInboxId, now 
     `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
            l.destination_proof, t.account_id AS platform_account, t.opened_by,
-           m.author_kind, m.body, c.channel
+           m.author_kind, m.body, m.image_data, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
       JOIN support_tickets t ON t.id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
@@ -4010,7 +4217,8 @@ async function processChatwootDelivery(db, reader, scope4, platformInboxId, now 
   };
   const message2 = {
     sourceId: delivery.source_id,
-    ...platformMessage(pending2)
+    ...platformMessage(pending2),
+    ...pending2.image_data ? { image: pending2.image_data } : {}
   };
   let remoteId;
   let attempted = false;
@@ -4222,7 +4430,7 @@ async function findLink(db, ref2) {
   return db.prepare(
     `
     SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
-           t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
+           t.title, t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
       FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
   `
@@ -4393,7 +4601,7 @@ async function applySnapshot(db, claim3, link, snapshot2, now) {
   ]);
 }
 __name(applySnapshot, "applySnapshot");
-async function processChatwootInbound(db, reader, platformInboxId) {
+async function processChatwootInbound(db, reader, platformInboxId, syncTitles = false) {
   const claim3 = await claimChatwootConversation(db);
   if (!claim3) return "idle";
   try {
@@ -4410,7 +4618,7 @@ async function processChatwootInbound(db, reader, platformInboxId) {
       await completeChatwootConversation(db, claim3);
       return "held";
     }
-    const snapshot2 = await readLinkedChatwootConversation(reader, {
+    const destination = {
       ...claim3,
       contactId: link.contact_id,
       destinationProof: link.destination_proof,
@@ -4418,7 +4626,8 @@ async function processChatwootInbound(db, reader, platformInboxId) {
         link.platform_account,
         link.opened_by
       )
-    });
+    };
+    const snapshot2 = await readLinkedChatwootConversation(reader, destination);
     await applySnapshot(db, claim3, link, snapshot2, Date.now());
     if (claim3.inboxId === platformInboxId && snapshot2.channel === "Channel::Api" && snapshot2.contactLastSeen)
       await importContactSeen(
@@ -4427,6 +4636,34 @@ async function processChatwootInbound(db, reader, platformInboxId) {
         link.opened_by,
         snapshot2.contactLastSeen
       );
+    if (syncTitles && claim3.inboxId === platformInboxId && destination.expectedIdentifier && snapshot2.channel === "Channel::Api" && snapshot2.platformTitle !== link.title) {
+      await reader.syncPlatformTitle(
+        destination,
+        link.title,
+        async () => Boolean(
+          await db.prepare(
+            `
+        SELECT 1 FROM support_chatwoot_inbound q
+        JOIN support_chatwoot_links l ON l.account_id=q.account_id AND l.inbox_id=q.inbox_id AND l.conversation_id=q.conversation_id
+        JOIN support_tickets t ON t.id=l.ticket_id
+        WHERE q.account_id=? AND q.inbox_id=? AND q.conversation_id=? AND q.revision=? AND q.lease_token=? AND q.lease_until>?
+        AND l.destination_blocked=0 AND l.contact_id=? AND l.destination_proof IS NULL
+        AND t.id=? AND t.account_id=? AND t.opened_by=? AND t.title=?
+      `
+          ).bind(
+            ...referenceValues3(claim3),
+            claim3.revision,
+            claim3.leaseToken,
+            Date.now(),
+            link.contact_id,
+            link.ticket_id,
+            link.platform_account,
+            link.opened_by,
+            link.title
+          ).first()
+        )
+      );
+    }
     await completeChatwootConversation(db, claim3);
     return "processed";
   } catch (error) {
@@ -4468,6 +4705,7 @@ async function flushBridge(env, db) {
   });
   const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
   const provision = chatwootProvisionConfig(env);
+  const syncTitles = env.CHATWOOT_BRIDGE_TITLE_MERGE === "true";
   const syncToDesk = chatwootStatusConfigured(env);
   const outcomes = await Promise.allSettled([
     pruneChatwootWebhookReceipts(db),
@@ -4475,10 +4713,11 @@ async function flushBridge(env, db) {
       const result = await processChatwootInbound(
         db,
         reader,
-        provision?.inboxId
+        provision?.inboxId,
+        syncTitles
       );
       if (result === "idle" && syncToDesk && await enqueueChatwootRecheck(db, scope4))
-        await processChatwootInbound(db, reader, provision?.inboxId);
+        await processChatwootInbound(db, reader, provision?.inboxId, syncTitles);
     })(),
     syncToDesk ? processChatwootDelivery(db, reader, scope4, platformInbox) : void 0,
     provision ? processChatwootProvision(db, reader, provision) : void 0,
@@ -29186,12 +29425,15 @@ async function handleConnector(request, env, deps = {}) {
   const row = await data.system().prepare("SELECT box_id FROM box_connectors WHERE client_id = ?").bind(clientId).first();
   if (!row) return json({ error: "forbidden" }, 403);
   const box5 = row.box_id;
-  const account2 = parseClaws(await env.CLAWS.get("claws")).find(
+  const matches2 = parseClaws(await env.CLAWS.get("claws")).filter(
     (r) => r.name === box5
-  )?.account;
+  );
+  const account2 = matches2.length === 1 ? matches2[0].account : void 0;
   if (!account2) return json({ error: "forbidden" }, 403);
-  const db = await data.forAccount(account2);
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/connector/support/"))
+    return support(request, env, account2, box5, url.pathname);
+  const db = await data.forAccount(account2);
   if (url.pathname.startsWith("/api/connector/tickets"))
     return handleConnectorTickets(
       request,
@@ -29248,6 +29490,44 @@ async function handleConnector(request, env, deps = {}) {
   return json({ error: "not found" }, 404);
 }
 __name(handleConnector, "handleConnector");
+async function support(req, env, account2, box5, path2) {
+  const runtime = env.SUPPORT_RUNTIME;
+  const id3 = env.SUPPORT_DRAFT_AGENT_ID;
+  const claim3 = path2 === "/api/connector/support/claim";
+  if (!runtime?.claim || !runtime.complete || !id3 || !env.SUPPORT_DRAFT_BOX || !claim3 && path2 !== "/api/connector/support/complete")
+    return json({ error: "not found" }, 404);
+  if (account2 !== env.STAFF_ACCOUNT_ID || box5 !== env.SUPPORT_DRAFT_BOX)
+    return json({ error: "forbidden" }, 403);
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  if (req.headers.get("content-type")?.split(";")[0] !== "application/json")
+    return json({ error: "unsupported media type" }, 415);
+  const size2 = Number(req.headers.get("content-length"));
+  if (!Number.isSafeInteger(size2) || size2 <= 0 || size2 > 32768)
+    return json({ error: "invalid size" }, 413);
+  const body8 = await req.json().catch(() => null);
+  const invalid2 = /* @__PURE__ */ __name(() => json({ error: "invalid job" }, 400), "invalid");
+  if (!body8 || body8.agent !== box5) return invalid2();
+  const empty = /* @__PURE__ */ __name(() => new Response(null, { status: 204 }), "empty");
+  if (claim3) {
+    if (body8.agentId !== id3 || Object.keys(body8).length !== 2) return invalid2();
+    const item = await runtime.claim(account2, box5, id3);
+    if (!item) return empty();
+    const { agent: agent2, job: job2, revision: revision2, question, guide } = item;
+    if (agent2 !== box5) return json({ error: "stale job" }, 409);
+    return json({ agent: agent2, job: job2, revision: revision2, question, guide });
+  }
+  const { job, revision, draft } = body8;
+  const valid = /* @__PURE__ */ __name((s, max) => typeof s === "string" && !!s.trim() && s.length <= max, "valid");
+  if (Object.keys(body8).length !== 4 || !valid(job, 256) || !valid(revision, 256) || !valid(draft, 4e3))
+    return invalid2();
+  return await runtime.complete(account2, box5, {
+    job,
+    revision,
+    agent: box5,
+    draft
+  }) ? empty() : json({ error: "stale job" }, 409);
+}
+__name(support, "support");
 
 // worker/account/preferences.ts
 var categories = [
@@ -29855,7 +30135,7 @@ async function loadCustomizeContext(resolve2, selected, reader) {
   const current5 = await resolve2();
   if (current5.actorId !== initial.actorId || current5.accountId !== initial.accountId || current5.access?.grantRevision !== initial.access?.grantRevision)
     return { ok: false, code: "not_found" };
-  const context = {
+  const context2 = {
     ...current5,
     reports: {
       plugins: plugins.status === "fulfilled" ? plugins.value : void 0,
@@ -29863,8 +30143,8 @@ async function loadCustomizeContext(resolve2, selected, reader) {
       profile: profile2.status === "fulfilled" ? profile2.value : void 0
     }
   };
-  const checked2 = readCustomize(context, view4.target);
-  return checked2.ok ? { ok: true, context, view: checked2 } : checked2;
+  const checked3 = readCustomize(context2, view4.target);
+  return checked3.ok ? { ok: true, context: context2, view: checked3 } : checked3;
 }
 __name(loadCustomizeContext, "loadCustomizeContext");
 
@@ -29976,17 +30256,17 @@ function connectorReader(transport) {
     async plugins(request) {
       const report2 = await transport.listPlugins?.(request);
       if (!report2) return;
-      const { reply: reply2, ...context } = report2;
+      const { reply: reply2, ...context2 } = report2;
       const data = gatewayPlugins(reply2);
-      return data ? { ...context, data } : void 0;
+      return data ? { ...context2, data } : void 0;
     },
     async skills(request) {
       const agentId = request.target.upstreamAgentId;
       const report2 = await transport.skillStatus?.(request, { agentId });
       if (!report2) return;
-      const { reply: reply2, ...context } = report2;
+      const { reply: reply2, ...context2 } = report2;
       const data = agentSkills(agentId, reply2);
-      return data ? { ...context, data } : void 0;
+      return data ? { ...context2, data } : void 0;
     },
     profile: transport.profile
   };
@@ -30414,13 +30694,13 @@ function customizeRoute(services) {
         signedReader(services.source)
       );
       if (!loaded.ok) return respond(loaded);
-      const { view: view4, context } = loaded;
+      const { view: view4, context: context2 } = loaded;
       if (action3 === "versions") {
-        if (!services.versions || !context.access)
+        if (!services.versions || !context2.access)
           return json({ code: "unavailable" }, 503);
         if (!view4.canDraftName || !view4.profile)
           return json({ code: "denied" }, 403);
-        if (get("grantRevision") !== context.access.grantRevision || get("expectedRevision") !== view4.profile.revision)
+        if (get("grantRevision") !== context2.access.grantRevision || get("expectedRevision") !== view4.profile.revision)
           return json(
             { code: "conflict", currentRevision: view4.profile.revision },
             409
@@ -30430,13 +30710,13 @@ function customizeRoute(services) {
         const version = get("version");
         if (kind !== "template" && kind !== "workshop" || !/^\d{1,10}$/.test(version) || !id3)
           return json({ code: "invalid" }, 400);
-        const store = services.versions(context.access, view4.target);
+        const store = services.versions(context2.access, view4.target);
         if (!store) return json({ code: "unavailable" }, 503);
         if (!saving)
           return respond(
             await restoreDraft(
               store,
-              context,
+              context2,
               view4.target,
               kind,
               id3,
@@ -30448,7 +30728,7 @@ function customizeRoute(services) {
           return respond(
             await saveVersion(
               store,
-              context,
+              context2,
               view4.target,
               view4.profile.revision,
               id3,
@@ -30470,7 +30750,7 @@ function customizeRoute(services) {
         return respond(
           await saveVersion(
             store,
-            context,
+            context2,
             view4.target,
             view4.profile.revision,
             id3,
@@ -30494,10 +30774,10 @@ function customizeRoute(services) {
         });
       }
       if (action3 === "preview" && bytes2) {
-        if (get("grantRevision") !== context.access?.grantRevision)
+        if (get("grantRevision") !== context2.access?.grantRevision)
           return json({ code: "conflict" }, 409);
         const plan = await previewTemplate(
-          context,
+          context2,
           selected,
           get("expectedRevision"),
           "application/json",
@@ -30507,10 +30787,10 @@ function customizeRoute(services) {
       }
       return json({
         ...view4,
-        actorId: context.actorId,
-        accountId: context.accountId,
-        grantRevision: context.access?.grantRevision,
-        expiresAt: context.access?.expiresAt
+        actorId: context2.actorId,
+        accountId: context2.accountId,
+        grantRevision: context2.access?.grantRevision,
+        expiresAt: context2.access?.expiresAt
       });
     } catch {
       return json({ code: "unavailable" }, 503);
@@ -30561,9 +30841,9 @@ function project(sample) {
   };
 }
 __name(project, "project");
-function resourceHistory(samples, now, node) {
+function resourceHistory(samples2, now, node) {
   const gap = node ? 12e4 : 3e4;
-  const rows2 = samples.filter(
+  const rows2 = samples2.filter(
     (s) => Number.isSafeInteger(s.observedAt) && s.observedAt >= 0 && s.observedAt <= now
   ).sort((a, b2) => b2.observedAt - a.observedAt);
   const history2 = [];
@@ -30592,7 +30872,7 @@ function measured(n) {
   return n !== null && Number.isFinite(n) && n >= 0 ? n : null;
 }
 __name(measured, "measured");
-function systems(read2, samples, backups, permits2, search = "") {
+function systems(read2, samples2, backups, permits2, search = "") {
   const result = [];
   for (const { grant: grant3, agents, nodes } of visibleHosts(
     reconciled(read2)
@@ -30606,7 +30886,7 @@ function systems(read2, samples, backups, permits2, search = "") {
       const name = nodeId ?? computerId;
       if (!name.toLowerCase().includes(search.toLowerCase())) continue;
       const can = /* @__PURE__ */ __name((action3) => grant3.capabilities.includes(action3) && permits2(target, action3), "can");
-      const evidence = can("telemetry") ? samples.filter(
+      const evidence = can("telemetry") ? samples2.filter(
         (s) => s.accountId === read2.accountId && matches(s, target) && s.nodeId === nodeId
       ) : [];
       const history2 = resourceHistory(evidence, read2.now, nodeId !== null);
@@ -33150,6 +33430,19 @@ ALTER TABLE support_read_positions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE support_read_positions FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON support_read_positions TO console_system USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_read_positions TO console_system;
+`
+  },
+  {
+    version: 28,
+    d1: ["0052"],
+    sql: "ALTER TABLE support_messages ADD COLUMN image_data TEXT;"
+  },
+  {
+    version: 29,
+    d1: ["0053"],
+    sql: `
+ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_attempted_at BIGINT;
+ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_note_id BIGINT;
 `
   }
 ];
@@ -35703,7 +35996,13 @@ function profileReader(stripe, env) {
       if (method && typeof method !== "string" && method.type === "card" && method.card) {
         if (idOf(method.customer) !== customer.id || method.livemode !== pilot.live || !/^\d{4}$/.test(method.card.last4))
           throw new Error("conflict");
-        card = { brand: method.card.brand, last4: method.card.last4 };
+        card = {
+          brand: method.card.brand,
+          last4: method.card.last4,
+          expMonth: method.card.exp_month,
+          expYear: method.card.exp_year,
+          createdAt: method.created * 1e3
+        };
       }
       return {
         card,
@@ -35951,12 +36250,12 @@ function shadowRoute(reader = legacyReader) {
     if (!env || !pilot) throw new HttpError(404, "not found");
     if (request.method !== (portal ? "POST" : "GET"))
       return json({ error: "method not allowed" }, 405);
-    const unavailable2 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
+    const unavailable3 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
     try {
       const source = reader(env, pilot.live);
-      if (!ctx.data || !source) return unavailable2();
+      if (!ctx.data || !source) return unavailable3();
       if (portal) {
-        if (pilot.live || !("openMethod" in source)) return unavailable2();
+        if (pilot.live || !("openMethod" in source)) return unavailable3();
         const text6 = await request.text();
         const body8 = text6.trim() ? JSON.parse(text6) : {};
         if (ctx.url.search || !body8 || typeof body8 !== "object" || Array.isArray(body8) || Object.keys(body8).length)
@@ -35966,7 +36265,7 @@ function shadowRoute(reader = legacyReader) {
           pilot,
           source
         );
-        if (inventory.state !== "observed") return unavailable2();
+        if (inventory.state !== "observed") return unavailable3();
         await authorize(
           ctx.dir,
           ctx.identity,
@@ -35978,7 +36277,7 @@ function shadowRoute(reader = legacyReader) {
         return json({ url });
       }
       if (match[2] !== "reconciliation") {
-        if (!("invoices" in source)) return unavailable2();
+        if (!("invoices" in source)) return unavailable3();
         return await statement(
           await ctx.data.forAccount(pilot.accountId),
           pilot,
@@ -35995,7 +36294,7 @@ function shadowRoute(reader = legacyReader) {
         )
       );
     } catch {
-      return unavailable2();
+      return unavailable3();
     }
   };
 }
@@ -37944,23 +38243,109 @@ async function record2(db, job, outcome, now = Date.now()) {
 }
 __name(record2, "record");
 
+// worker/account/local-title.ts
+var examples = {
+  "Agent update": ["update agent", "upgrade agent", "update failed", "update"],
+  "Agent offline": [
+    "agent offline",
+    "offline",
+    "agent down",
+    "disconnected agent"
+  ],
+  "Agent replies": [
+    "agent stopped responding",
+    "no replies",
+    "agent not answering",
+    "missing messages",
+    "agent not working",
+    "agent slow"
+  ],
+  "Agent setup": ["create agent", "set up agent", "install agent"],
+  "Connecting a laptop": ["connect laptop", "pair laptop", "laptop"],
+  "Device pairing": [
+    "pair device",
+    "connect computer",
+    "pair code",
+    "connect phone",
+    "device disconnected"
+  ],
+  "Connection issue": [
+    "connection failed",
+    "connection timeout",
+    "cannot connect"
+  ],
+  "Backup recovery": ["restore backup", "recover backup", "lost backup"],
+  Backups: ["backup failed", "backup missing", "backup"],
+  "Invoice question": ["invoice", "missing invoice", "copy invoice"],
+  "Duplicate charge": ["charged twice", "double charged", "duplicate charge"],
+  "Payment issue": ["payment failed", "payment", "card declined", "charged"],
+  "Credit balance": ["credits", "credit balance", "add credits"],
+  "Sign-in issue": [
+    "login",
+    "sign in",
+    "log in",
+    "password reset",
+    "verification code"
+  ],
+  "Account access": [
+    "account access",
+    "locked out",
+    "invite member",
+    "permissions"
+  ],
+  "Plugin setup": ["plugin", "install plugin"],
+  "Skill setup": ["skill", "install skill"]
+};
+var samples = Object.entries(examples).flatMap(
+  ([title, phrases]) => phrases.map((phrase) => ({ title, words: phrase.split(" ") }))
+);
+var vocabulary = new Set(samples.flatMap((sample) => sample.words));
+function localTitle(body8) {
+  const words2 = new Set(
+    body8.slice(0, 240).toLowerCase().split(/\s+/).map(
+      (w) => w.replace(/[.,!?]$/, "").replace(
+        /^(connecting|pairing|updating|upgrading|backups|invoices|agents|plugins|skills)$/,
+        (v) => ({
+          connecting: "connect",
+          pairing: "pair",
+          updating: "update",
+          upgrading: "upgrade"
+        })[v] ?? v.slice(0, -1)
+      )
+    ).filter((word) => vocabulary.has(word))
+  );
+  let best = 0;
+  let title = "Support request";
+  for (const sample of samples) {
+    const shared = sample.words.filter((word) => words2.has(word)).length;
+    if (shared < Math.min(2, sample.words.length)) continue;
+    const score = shared / Math.sqrt(sample.words.length * words2.size);
+    if (score > best) {
+      best = score;
+      title = sample.title;
+    }
+  }
+  return title;
+}
+__name(localTitle, "localTitle");
+
 // worker/account/support-title.ts
-var vocabulary = new Set(
+var vocabulary2 = new Set(
   "agent backup billing cannot charged code connect connection disconnected down error failed fails frozen invoice login lost messages missing offline open payment replies reply responding sign slow stopped timeout unable update working".split(
     " "
   )
 );
 async function supportTitle(body8, model) {
   const fallback = "Support request";
-  if (!model) return fallback;
-  const words = body8.slice(0, 240).toLowerCase().split(/\s+/).map((w) => w.replace(/[.,!?]$/, "")).filter((w) => vocabulary.has(w)).slice(0, 12);
-  if (words.length < 2) return fallback;
+  if (!model) return localTitle(body8);
+  const words2 = body8.slice(0, 240).toLowerCase().split(/\s+/).map((w) => w.replace(/[.,!?]$/, "")).filter((w) => vocabulary2.has(w)).slice(0, 12);
+  if (words2.length < 2) return fallback;
   const controller = new AbortController();
   let timer2;
   try {
     const result = await Promise.race([
       model({
-        symptoms: words.join(" "),
+        symptoms: words2.join(" "),
         tools: [],
         signal: controller.signal
       }),
@@ -37973,7 +38358,7 @@ async function supportTitle(body8, model) {
     ]);
     if (!result || result.length > 80 || !/^[A-Za-z]+(?: [A-Za-z]+){1,11}$/.test(result))
       return fallback;
-    return result.toLowerCase().split(" ").every((word) => words.includes(word)) ? result : fallback;
+    return result.toLowerCase().split(" ").every((word) => words2.includes(word)) ? result : fallback;
   } catch {
     return fallback;
   } finally {
@@ -38002,7 +38387,7 @@ __name(provisionStatus, "provisionStatus");
 async function listChatwootRecovery(db, desk, now = Date.now()) {
   const inboxes = [...desk.inboxIds];
   const due = now - CHATWOOT_REVIEW_DELAY;
-  const [messages2, provisioned, held2] = await Promise.all([
+  const [messages2, provisioned2, held2] = await Promise.all([
     db.prepare(
       `
       SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.account_id AS account, t.title,
@@ -38054,7 +38439,7 @@ async function listChatwootRecovery(db, desk, now = Date.now()) {
       `
     ).bind(desk.accountId, ...inboxes).all()
   ]);
-  const provisions = provisioned?.results ?? [];
+  const provisions = provisioned2?.results ?? [];
   const uncertainSends = [
     ...messages2.results,
     ...provisions.filter((send2) => send2.kind === "conversation")
@@ -38090,9 +38475,193 @@ async function retryChatwootSend(db, desk, kind, id3, attemptedAt, now = Date.no
 }
 __name(retryChatwootSend, "retryChatwootSend");
 
+// worker/routes/support-draft.ts
+function unavailable2() {
+  throw new HttpError(409, "Continue with human support.");
+}
+__name(unavailable2, "unavailable");
+async function provisioned(ctx, agent2) {
+  const matches2 = parseClaws(await ctx.claws.get("claws")).filter(
+    (r) => r.name === agent2
+  );
+  if (typeof agent2 !== "string" || ctx.supportDraftBox && agent2 !== ctx.supportDraftBox || matches2.length !== 1 || matches2[0].account !== ctx.staffAccount)
+    unavailable2();
+  return agent2;
+}
+__name(provisioned, "provisioned");
+async function context(ctx, id3) {
+  if (!ctx.data || !ctx.dir) unavailable2();
+  const t = await getTicket(ctx.data.system(), id3);
+  if (!t || t.state !== "open" || t.source !== "console" || t.channel || t.originBox || !await ctx.dir.roleOf(t.account, t.openedBy) || t.box && (ctx.usesVersionedGrants?.(t.account) || ctx.grantPolicy || await blockedFrom(ctx.dir, t.account, t.box, t.openedBy)))
+    unavailable2();
+  if (t.box) {
+    const boxes = parseClaws(await ctx.claws.get("claws")).filter(
+      (r) => r.name === t.box
+    );
+    if (boxes.length !== 1 || boxes[0].account !== t.account) unavailable2();
+  }
+  const db = await ctx.data.forAccount(t.account);
+  const m = await db.prepare(
+    "SELECT id,author_uid,author_kind,body FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1"
+  ).bind(id3).first();
+  if (!m || m.author_kind !== "customer" || m.author_uid !== t.openedBy || !m.body.trim() || m.body.length > BODY_MAX)
+    unavailable2();
+  return {
+    scope: await platformContactIdentifier(
+      t.account,
+      JSON.stringify([t.openedBy, t.box])
+    ),
+    ticket: id3,
+    message: m.id,
+    question: m.body
+  };
+}
+__name(context, "context");
+var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
+  const admin = ctx.url.pathname === "/api/staff/high/support-agent";
+  const match = /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/draft(-note)?$/.exec(
+    ctx.url.pathname
+  );
+  const { staffAccount: account2, supportRuntime: runtime } = ctx;
+  if (!admin && !match) return null;
+  if (!runtime || !account2 || !ctx.data) throw new HttpError(404, "not found");
+  await authorizeStaff(
+    ctx.dir,
+    account2,
+    ctx.identity,
+    admin ? "staff.support.manage" : "staff.tickets"
+  );
+  if (admin) {
+    if (req.method === "DELETE") {
+      await runtime.disconnect(account2);
+      await audit(ctx, account2, "support.agent.disconnect", account2);
+      return json({ connected: false });
+    }
+    if (req.method !== "PUT") throw new HttpError(405, "method not allowed");
+    const body8 = await readBody(req, ["agent"], "Select a staff agent.");
+    const agent2 = await provisioned(ctx, body8.agent);
+    const b3 = await runtime.bindAgent(account2, agent2);
+    if (b3.staffAccount !== account2 || b3.agent !== agent2 || b3.mode !== "isolated-drafts" || !b3.revision)
+      unavailable2();
+    await audit(ctx, account2, "support.agent.connect", agent2);
+    return json({ connected: true, agent: agent2 });
+  }
+  if (!match || req.method !== "POST")
+    throw new HttpError(405, "method not allowed");
+  if (req.body) await readBody(req, [], "No draft parameters allowed.");
+  const b2 = await runtime.binding(account2);
+  if (!b2 || b2.staffAccount !== account2 || b2.mode !== "isolated-drafts" || !b2.revision)
+    unavailable2();
+  await provisioned(ctx, b2.agent);
+  const input2 = await context(ctx, match[1]);
+  const recheck = /* @__PURE__ */ __name(async () => {
+    await authorizeStaff(ctx.dir, account2, ctx.identity, "staff.tickets");
+    await provisioned(ctx, b2.agent);
+    const current5 = await runtime.binding(account2);
+    if (!current5 || current5.revision !== b2.revision || current5.agent !== b2.agent || current5.staffAccount !== account2 || current5.mode !== b2.mode || JSON.stringify(await context(ctx, input2.ticket)) !== JSON.stringify(input2))
+      unavailable2();
+  }, "recheck");
+  if (match[2]) {
+    const portal = ctx.draftPortal;
+    const desk = ctx.chatwootClaims?.();
+    if (!portal || !desk?.provision || !runtime.guidedDraft) unavailable2();
+    const db = ctx.data.system();
+    const lookup = /* @__PURE__ */ __name(() => db.prepare(
+      `SELECT l.conversation_id,l.contact_id,d.remote_message_id,t.account_id,t.opened_by
+      FROM support_chatwoot_links l JOIN support_tickets t ON t.id=l.ticket_id
+      JOIN support_messages m ON m.ticket_id=t.id JOIN support_chatwoot_delivery d ON d.message_id=m.id
+      WHERE t.id=? AND m.id=? AND l.account_id=? AND l.inbox_id=? AND l.destination_blocked=0
+      AND m.image_data IS NULL AND d.remote_message_id IS NOT NULL AND d.draft_attempted_at IS NULL`
+    ).bind(input2.ticket, input2.message, desk.accountId, desk.platformInboxId).first(), "lookup");
+    const row = await lookup();
+    if (!row) unavailable2();
+    const link = {
+      accountId: desk.accountId,
+      inboxId: desk.platformInboxId,
+      conversationId: row.conversation_id,
+      contactId: row.contact_id,
+      expectedIdentifier: await platformContactIdentifier(
+        row.account_id,
+        row.opened_by
+      )
+    };
+    const guide = /* @__PURE__ */ __name(() => desk.reader.publishedGuide(portal.slug, portal.locale, input2.question), "guide");
+    try {
+      await desk.reader.checkDraft(link, row.remote_message_id, input2.question);
+      const article = await guide();
+      if (!article) unavailable2();
+      await recheck();
+      const draft2 = await runtime.guidedDraft(b2, {
+        question: input2.question,
+        guide: article.text,
+        // Bind continuity to the verified opener, account, box, ticket and desk destination.
+        // Neither a caller-provided session key nor the conversation number alone is sufficient.
+        conversationScope: await platformContactIdentifier(
+          input2.scope,
+          JSON.stringify([
+            input2.ticket,
+            link.accountId,
+            link.inboxId,
+            link.conversationId,
+            link.contactId
+          ])
+        ),
+        conversation: row.conversation_id,
+        message: row.remote_message_id
+      });
+      if (typeof draft2 !== "string" || !draft2.trim() || draft2.length > BODY_MAX || JSON.stringify(await guide()) !== JSON.stringify(article))
+        unavailable2();
+      const id3 = await desk.reader.privateDraft(
+        link,
+        row.remote_message_id,
+        input2.question,
+        "Draft for staff review\n\n" + draft2.trim() + "\n\nHelp Center: " + article.url,
+        async () => {
+          await recheck();
+          if (JSON.stringify(await lookup()) !== JSON.stringify(row))
+            return false;
+          const claim3 = await db.prepare(
+            `UPDATE support_chatwoot_delivery SET draft_attempted_at=?
+            WHERE message_id=? AND remote_message_id=? AND draft_attempted_at IS NULL
+            AND EXISTS(SELECT 1 FROM support_chatwoot_links WHERE ticket_id=? AND account_id=? AND inbox_id=? AND conversation_id=? AND contact_id=? AND destination_blocked=0)
+            AND ?=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)`
+          ).bind(
+            Date.now(),
+            input2.message,
+            row.remote_message_id,
+            input2.ticket,
+            link.accountId,
+            link.inboxId,
+            link.conversationId,
+            link.contactId,
+            input2.message,
+            input2.ticket
+          ).run();
+          return claim3.meta.changes === 1;
+        }
+      );
+      await db.prepare(
+        "UPDATE support_chatwoot_delivery SET draft_note_id=? WHERE message_id=?"
+      ).bind(id3, input2.message).run();
+      return json({ privateNote: id3, message: input2.message });
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      return json(
+        { error: "Check the Chatwoot conversation before continuing." },
+        502
+      );
+    }
+  }
+  const draft = await runtime.draft(b2, input2);
+  if (typeof draft !== "string" || !draft.trim() || draft.length > BODY_MAX)
+    unavailable2();
+  await recheck();
+  return json({ draft, message: input2.message });
+}, "supportDraft");
+
 // worker/routes/tickets.ts
 var T = "s[0-9a-hjkmnp-tv-z]{9}";
-var TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/session)?)?)?$`;
+var TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/(?:session|image))?)?)?$`;
 var ACCOUNT6 = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 );
@@ -38113,6 +38682,8 @@ async function accountBox(ctx, account2, value) {
 __name(accountBox, "accountBox");
 var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   const path2 = ctx.url.pathname;
+  const draft = await supportDraft(request, ctx);
+  if (draft) return draft;
   const claim3 = CLAIM.exec(path2);
   if (path2 === "/api/staff/tickets/chatwoot-recovery") {
     try {
@@ -38411,6 +38982,8 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     return setReceipt(ctx.data.system(), ctx, ticket, v2.messageId, v2.unread);
   }
   const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden4(box5), "maySeeBox");
+  if (sessionMessageId && ctx.url.pathname.endsWith("/image"))
+    return readImage(db, ticket.id, sessionMessageId, request);
   if (sessionMessageId)
     return openTicketSession(
       request,
@@ -38425,9 +38998,14 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(
       request,
-      ["body", "requestId"],
+      ["body", "requestId", "image"],
       "send {body, requestId?}"
     );
+    if ("image" in v2) {
+      if (!("requestId" in v2) || typeof v2.image !== "string")
+        throw new HttpError(400, "Invalid attachment.");
+      decodeImage(v2.image);
+    }
     if ("requestId" in v2) {
       if (typeof v2.requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(v2.requestId))
         throw new HttpError(400, "Invalid request ID.");
@@ -38437,6 +39015,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
         by: uid2,
         name: ctx.identity.name || "Customer",
         body: text(v2.body, BODY_MAX, "a reply"),
+        ...typeof v2.image === "string" ? { image: v2.image } : {},
         requestId: v2.requestId,
         syncStatusInChatwoot: ctx.syncStatusInChatwoot
       });
@@ -38469,9 +39048,23 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     return json({ error: "method not allowed" }, 405);
   const v = await readBody(
     request,
-    ["state", "box", "expectedUpdated"],
-    "send {state} or {box}"
+    ["state", "box", "expectedUpdated", "title", "expectedTitle"],
+    "Send a status, computer or request title."
   );
+  if ("title" in v || "expectedTitle" in v) {
+    if (Object.keys(v).length !== 2 || typeof v.expectedTitle !== "string" || !("title" in v))
+      throw new HttpError(400, "Send the current and new titles.");
+    const title = text(v.title, TITLE_MAX, "a title");
+    if (v.expectedTitle !== ticket.title || !await renameTicket(db, ticket, title))
+      return json({ error: "The title changed. Refresh and try again." }, 409);
+    await audit(ctx, account2, "support.rename", ticket.id);
+    if (ctx.syncStatusInChatwoot) {
+      await ctx.data.system().prepare(
+        "UPDATE support_chatwoot_links SET reconcile_after = 0 WHERE ticket_id = ? AND destination_blocked = 0 AND destination_proof IS NULL"
+      ).bind(ticket.id).run().catch(() => void 0);
+    }
+    return json({ ok: true });
+  }
   if ("box" in v) {
     if (role === "member" || "state" in v || "expectedUpdated" in v)
       throw new HttpError(403, "forbidden");
@@ -38506,6 +39099,8 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
   const ticket = await getTicket(db, ticketId);
   if (!ticket) throw new HttpError(404, "not found");
   const maySeeBox = /* @__PURE__ */ __name(() => true, "maySeeBox");
+  if (sessionMessageId && ctx.url.pathname.endsWith("/image"))
+    return readImage(db, ticket.id, sessionMessageId, request);
   if (sessionMessageId)
     return openTicketSession(
       request,
@@ -39117,6 +39712,95 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   );
 }, "handleResizes");
 
+// worker/billing/contract-usage.ts
+var serviceFor = {
+  vultr_hour: "compute",
+  r2_gb_month: "storage",
+  r2_class_a: "storage",
+  r2_class_b: "storage",
+  tokens: "ai",
+  access_seat: "access"
+};
+function checked2(n) {
+  if (!Number.isSafeInteger(n)) throw Error("Invalid usage amount");
+  return n;
+}
+__name(checked2, "checked");
+async function contractUsage(db, account2, now, range2, read2) {
+  const payer = await db.prepare(
+    "SELECT metronome_customer_id, metronome_contract_id FROM credit_accounts WHERE account_id = ?"
+  ).bind(account2).first();
+  if (!payer?.metronome_contract_id || !payer.metronome_customer_id)
+    throw Error("No contract");
+  const { metronome_customer_id: customer, metronome_contract_id: contract } = payer;
+  const iso = /* @__PURE__ */ __name((ms) => new Date(ms).toISOString().slice(0, 10), "iso");
+  const end = iso(now), start2 = range2 === "all" ? "0001-01-01" : iso(now - (Number(range2) - 1) * 864e5);
+  const receipts = await read2({ account: account2, customer, contract, start: start2, end });
+  const grouped = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  for (const row of receipts) {
+    const { event: event2, meter, quantity, pending: pending2 } = row;
+    const { service, amount_aud_1e8: value } = event2.properties;
+    const date = iso(Date.parse(event2.timestamp));
+    if (row.contract !== contract || event2.customer_id !== customer || event2.event_type !== "shared_aud_usage" || typeof event2.transaction_id !== "string" || !event2.transaction_id || !event2.timestamp.endsWith("Z") || seen.has(event2.transaction_id) || date < start2 || date > end || !Object.values(serviceFor).includes(service) || typeof value !== "string" || !/^\d{1,16}$/.test(value) || typeof pending2 !== "boolean" || (meter === void 0 ? quantity !== void 0 : !Object.hasOwn(serviceFor, meter) || serviceFor[meter] !== service || !Number.isFinite(quantity) || quantity < 0 || meter !== "r2_gb_month" && !Number.isSafeInteger(quantity)))
+      throw Error("Invalid usage receipt");
+    seen.add(event2.transaction_id);
+    const day2 = grouped.get(date) ?? {
+      measured: /* @__PURE__ */ new Map(),
+      sums: {},
+      incomplete: /* @__PURE__ */ new Set(),
+      pending: false
+    };
+    grouped.set(date, day2);
+    day2.sums[service] = checked2((day2.sums[service] ?? 0) + Number(value));
+    day2.pending ||= pending2;
+    if (meter === void 0) {
+      day2.incomplete.add(service);
+      continue;
+    }
+    const entry = day2.measured.get(meter) ?? { amount: 0, quantity: 0 };
+    entry.amount = checked2(entry.amount + Number(value));
+    entry.quantity += quantity;
+    if (meter !== "r2_gb_month") checked2(entry.quantity);
+    day2.measured.set(meter, entry);
+  }
+  const dates = [...grouped.keys()].sort().slice(-365);
+  const days = dates.map((date) => {
+    const day2 = grouped.get(date);
+    const meters = [];
+    const { sums, pending: pending2, measured: measured2, incomplete } = day2;
+    for (const [meter, line] of measured2) {
+      if (meter !== "tokens" && !incomplete.has(serviceFor[meter]))
+        meters.push({
+          meter,
+          quantity: line.quantity,
+          cost: line.amount / 1e6
+        });
+    }
+    const minor = /* @__PURE__ */ __name((key) => sums[key] === void 0 ? null : sums[key] / 1e6, "minor");
+    return {
+      date,
+      computersMinor: minor("compute"),
+      tokensMinor: minor("ai"),
+      backupsMinor: minor("storage"),
+      accessMinor: minor("access"),
+      tokenUnits: incomplete.has("ai") ? null : measured2.get("tokens")?.quantity ?? null,
+      meters,
+      pending: pending2
+    };
+  });
+  return {
+    version: 1,
+    accountId: account2,
+    currency: "AUD",
+    timeZone: "UTC",
+    through: now,
+    nextCursor: grouped.size > 365 ? dates[0] : null,
+    days
+  };
+}
+__name(contractUsage, "contractUsage");
+
 // worker/billing/usage.ts
 var aggregate = `SELECT service_day,
 SUM(CASE WHEN service='tokens' THEN amount_minor END) AS tokens,
@@ -39222,6 +39906,15 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
     now = cursor2 - 1;
   }
   const account2 = await ctx.data.forAccount(m[1]);
+  if (usage2 && ctx.sharedUsage) {
+    try {
+      return json(
+        await contractUsage(account2, m[1], now, range2, ctx.sharedUsage)
+      );
+    } catch {
+      return json({ error: "Usage unavailable" }, 503);
+    }
+  }
   const page = await computerDays(account2, m[1], range2, now);
   if (!usage2) return json(page);
   const rated = ctx.checkout?.BILLING_RATED_USAGE === "enabled" && pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false;
@@ -39373,11 +40066,11 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
     case "GET support": {
       await staff("staff.read");
       const all = ctx.staffAccount;
-      const [members, support] = await Promise.all([
+      const [members, support2] = await Promise.all([
         ctx.dir.members(all),
         ctx.dir.groupMemberIds(all, SUPPORT_GROUP)
       ]);
-      const on = new Set(support);
+      const on = new Set(support2);
       return json({
         staff: members.map((p) => ({
           uid: p.uid,
@@ -39910,11 +40603,11 @@ async function handleSystems(request, ctx, pilot) {
     return json({ error: "not found" }, 404);
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  const unavailable2 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
+  const unavailable3 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
   try {
     const role = await authorize(dir, identity3, accountId, "boxes.read");
     const raw = await ctx.claws.get("claws");
-    if (!raw) return unavailable2();
+    if (!raw) return unavailable3();
     const records = parseClaws(raw, accountId);
     const mine = records.filter((r) => r.account === accountId);
     const ids2 = /* @__PURE__ */ new Set();
@@ -39926,7 +40619,7 @@ async function handleSystems(request, ctx, pilot) {
     const computers = [];
     for (const { name: computerId, label } of mine) {
       if (!/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(computerId) || duplicates.has(computerId))
-        return unavailable2();
+        return unavailable3();
       if (role !== "owner" && await blockedFrom(dir, accountId, computerId, identity3.uid))
         continue;
       if (role === "member" && !(await dir.boxUsers(accountId, computerId)).some(
@@ -39943,14 +40636,14 @@ async function handleSystems(request, ctx, pilot) {
       });
     }
     if (await authorize(dir, identity3, accountId, "boxes.read") !== role)
-      return unavailable2();
+      return unavailable3();
     return json({
       accountId,
       computers: computers.sort((a, b2) => a.label.localeCompare(b2.label))
     });
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    return unavailable2();
+    return unavailable3();
   }
 }
 __name(handleSystems, "handleSystems");
@@ -41211,7 +41904,10 @@ function writeRefused(request, env) {
   }
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
     return json({ error: "unsupported media type" }, 415);
-  const max = IMPORT_DONE_PATH.test(path2) ? MAX_IMPORT_DONE_BODY : MAX_BODY3;
+  const imageReply = request.method === "POST" && /^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/messages$/.test(
+    path2
+  );
+  const max = imageReply ? 2e6 : IMPORT_DONE_PATH.test(path2) ? MAX_IMPORT_DONE_BODY : MAX_BODY3;
   if (!Number.isFinite(length) || length > max)
     return json({ error: "too large" }, 413);
   return null;
@@ -41356,6 +42052,10 @@ async function routeApi(request, env, url, identity3, deps) {
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
     checkout: env,
+    usesVersionedGrants: /* @__PURE__ */ __name((account2) => !!deps.pilot?.enabled(account2), "usesVersionedGrants"),
+    supportRuntime: env.SUPPORT_RUNTIME,
+    supportDraftBox: env.SUPPORT_DRAFT_BOX,
+    draftPortal: env.SUPPORT_DRAFT_PORTAL && env.SUPPORT_DRAFT_LOCALE ? { slug: env.SUPPORT_DRAFT_PORTAL, locale: env.SUPPORT_DRAFT_LOCALE } : void 0,
     staffAccount: env.STAFF_ACCOUNT_ID || void 0,
     reefDiagnostics: env.REEF_DIAGNOSTICS === "cw42km",
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === "on",

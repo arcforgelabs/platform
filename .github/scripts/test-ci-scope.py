@@ -611,6 +611,25 @@ class RoleParts(unittest.TestCase):
         self.api[f"commits/{self.head}/pulls"] = []
         self.assertEqual(self.pending(), self.parts)
 
+    def test_reverse_link_can_include_a_stacked_pull_but_not_ambiguous_proof(self):
+        self.run["pull_requests"] = []
+        path = f"commits/{self.head}/pulls"
+        stacked = dict(self.pr, number=8, merge_commit_sha=None, merged_at=None,
+                       head=dict(self.pr["head"], sha="c" * 40), base=dict(self.pr["base"], ref="stack"))
+        self.api[path] = [stacked, self.pr]
+        self.assertEqual(self.pending(), [])
+        with mock.patch.dict(self.api, {f"commits/{self.merge}/pulls": [self.pr] + [stacked] * 29}):
+            self.assertEqual(self.pending(), self.parts)
+        with mock.patch.dict(self.jobs[0]["steps"][0], name="changed"):
+            self.assertEqual(self.pending(), [self.parts[0]])
+        for links in ([stacked], [self.pr, self.pr], [self.pr, dict(self.pr, number=8)],
+                      [self.pr, dict(stacked, number=7)], [stacked, dict(self.pr, merged_at=None)],
+                      [stacked, dict(self.pr, head=dict(self.pr["head"], repo=dict(full_name="fork/r")))],
+                      [stacked, dict(self.pr, base=dict(self.pr["base"], repo=dict(full_name="fork/r")))],
+                      [stacked, dict(self.pr, head=stacked["head"])], [self.pr] + [stacked] * 29):
+            self.api[path] = links
+            self.assertEqual(self.pending(), self.parts, links)
+
     def test_only_skipped_draft_sibling_can_be_ignored(self):
         draft = dict(self.run, id=21, conclusion="failure")
         key = f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={self.head}&per_page=100"

@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Local only. No provider profiles, real tokens or production URLs.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+[[ $EUID = 0 ]] || { echo 'Use sudo for this local Podman kit.' >&2; exit 1; }
+[[ $(uname -m) == x86_64 ]] || { echo 'The pinned Bun and model kit needs x86-64.'; exit 1; }
+export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+state=/var/lib/arc-support-lab
+install -d -m 700 "$state"
+exec 9>"$state/control.lock"
+flock -n 9 || { echo "Lab command running"; exit 1; }
+trap 'flock -u 9' EXIT
+export REGISTRY_AUTH_FILE="$state/auth.json"
+[[ -f $REGISTRY_AUTH_FILE ]] || echo '{"auths":{}}' >"$REGISTRY_AUTH_FILE"
+prefix=platform-lab
+names=(jobs web accounts database redis)
+owned(){
+  [[ $(podman inspect -f '{{index .Config.Labels "platform.support-lab"}}' "$prefix-$1") = v1 ]] || { echo "Unexpected container $1"; exit 1; }
+}
+case ${1:-up} in
+  stop)
+    for unit in open preview hook-proxy agent-bridge desk-proxy pg-proxy; do
+      if systemctl is-active --quiet "$prefix-$unit"; then systemctl stop "$prefix-$unit"; fi
+    done
+    for name in "${names[@]}"; do
+      if podman container exists "$prefix-$name"; then
+        owned "$name"
+        podman stop --time 20 "$prefix-$name" >/dev/null
+        podman rm "$prefix-$name" >/dev/null
+      fi
+    done
+    rm -f /run/arc-support-lab/client.json
+    echo 'Stopped. Local volumes and login retained.'
+    exit;;
+  status)
+    podman ps --filter label=platform.support-lab=v1 --format '{{.Names}} {{.Status}}'
+    for port in 32900 32886; do curl -so /dev/null -w "$port %{http_code}\n" "http://127.0.0.1:$port/" || true; done
+    exit;;
+  open)
+    conversation=${2:-0}
+    [[ $conversation =~ ^(0|[1-9][0-9]{0,12})$ ]] || exit 2
+    owned web
+    systemctl is-active --quiet "$prefix-desk-proxy"
+    account=$(python3 -I -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["accountId"]))' "$state/client.json")
+    if systemctl is-active --quiet "$prefix-open"; then systemctl stop "$prefix-open"; fi
+    systemd-run --quiet --collect --unit="$prefix-open" -p RuntimeMaxSec=120 -p DynamicUser=yes \
+      -p PrivateTmp=yes -p ProtectSystem=strict -p IPAddressDeny=any -p IPAddressAllow=localhost \
+      -p "LoadCredential=login:$state/login" /usr/bin/python3 -I "$PWD/scripts/support-lab/open.py" "$account" "$conversation"
+    sleep .5
+    systemctl is-active --quiet "$prefix-open"
+    echo 'Open http://127.0.0.1:32903/chatwoot in the address bar within two minutes.'
+    exit;;
+  up|db|preview|check|multiplayer) ;;
+  *) echo 'Usage: lab up|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
+esac
+user=${LAB_USER:-${SUDO_USER:-arcforge-local-pilot}}
+[[ $(id -u "$user") != 0 ]] || { echo 'Select an unprivileged LAB_USER'; exit 1; }
+home=$(getent passwd "$user" | cut -d: -f6)
+if [[ ${1:-} == multiplayer ]]; then
+  owned web
+  systemctl is-active --quiet "$prefix-desk-proxy"
+  runuser -u "$user" -- /usr/bin/python3 -I scripts/support-lab/multiplayer.py <"$state/staff.json"
+  exit
+fi
+preview(){
+  local mode=$1
+  local opts=(env -i "HOME=$home" PATH=/usr/local/bin:/usr/bin:/bin PORT=32886)
+  if [[ $mode = check ]]; then
+    runuser -u "$user" -- "${opts[@]}" "$home/.cache/arc-console/x64/node-26.13.1/bin/node" ui/e2e/fixtures/support-lab-check.mjs --real
+    return
+  fi
+  install -d -o root -g root -m 711 /run/arc-support-lab
+  install -d -m 700 -o "$user" /run/arc-support-lab/hooks
+  if ! systemctl is-active --quiet "$prefix-hook-proxy"; then
+    owned redis
+    pid=$(podman inspect -f '{{.State.Pid}}' "$prefix-redis")
+    systemd-run --quiet --collect --unit="$prefix-hook-proxy" /usr/bin/nsenter -t "$pid" -n /usr/bin/setpriv --reuid="$user" --regid="$(id -g "$user")" --clear-groups /usr/bin/socat TCP4-LISTEN:32902,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/arc-support-lab/hooks/worker.sock
+  fi
+  if systemctl is-active --quiet "$prefix-agent-bridge"; then systemctl stop "$prefix-agent-bridge"; fi
+  if systemctl is-active --quiet arc-support-lab-ui; then
+    systemd-run --quiet --collect --unit="$prefix-agent-bridge" -p IPAddressDeny=any -p IPAddressAllow=localhost -p DynamicUser=yes -p User=arc-support-lab-ui -p StateDirectory=arc-support-lab-ui -p StateDirectoryMode=0700 -p RuntimeDirectory=platform-lab-agent -p "SupplementaryGroups=$(id -gn "$user")" -p WorkingDirectory=/var/lib/arc-support-lab-ui /usr/bin/python3 -I "$PWD/scripts/support-lab/bridge.py" "$(id -g "$user")"
+    for i in {1..50}; do
+      [[ ! -S /run/platform-lab-agent/draft.sock ]] || break
+      sleep .1
+    done
+    [[ -S /run/platform-lab-agent/draft.sock ]] || exit 1
+  fi
+  install -m 600 -o "$user" "$state/client.json" /run/arc-support-lab/client.json
+  if systemctl is-active --quiet "$prefix-preview"; then systemctl stop "$prefix-preview"; fi
+  systemd-run --quiet --collect --unit="$prefix-preview" --uid="$user" --working-directory="$PWD" /usr/bin/env "${opts[@]:1}" /bin/bash ui/preview --real-lab
+  for i in {1..240}; do
+    if curl -fsS http://127.0.0.1:32886/api/preview/support-lab 2>/dev/null | grep -q chatwoot-ce; then echo 'Preview http://127.0.0.1:32886/support'; return; fi
+    systemctl is-active --quiet "$prefix-preview" || break
+    sleep 2
+  done
+  echo 'Preview unavailable. Check journalctl -u platform-lab-preview'; exit 1
+}
+if [[ ${1:-} = check || ${1:-} = preview ]]; then preview "$1"; exit; fi
+image(){
+  local pin
+  pin=$(sed -n "/^variable \"$1_image\" {/,/^}/s/.*default *= *\"\([^\"]*\)\".*/\1/p" tofu/chatwoot-host/variables.tf)
+  [[ $pin =~ ^([a-z0-9/]+):[^@]+@(sha256:[a-f0-9]{64})$ ]] || exit 1
+  local repo=${BASH_REMATCH[1]} digest=${BASH_REMATCH[2]}
+  [[ $repo == */* ]] || repo=library/$repo
+  echo "docker.io/$repo@$digest"
+}
+pg=$(image postgres); redis=$(image redis); cw=$(image chatwoot)
+ensure(){
+  local name=$1; shift
+  if podman container exists "$prefix-$name"; then
+    owned "$name"
+    podman start "$prefix-$name" >/dev/null
+  else
+    podman run -d --label platform.support-lab=v1 --name "$prefix-$name" "$@" >/dev/null
+  fi
+}
+if [[ ! -e $state/desk.env ]]; then
+  cat >"$state/desk.env" <<EOF
+POSTGRES_PASSWORD=$(openssl rand -hex 32)
+POSTGRES_DB=chatwoot
+POSTGRES_USER=postgres
+POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256
+EOF
+  cat >"$state/accounts.env" <<EOF
+POSTGRES_PASSWORD=$(openssl rand -hex 32)
+POSTGRES_DB=platform
+POSTGRES_USER=postgres
+POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256
+EOF
+  cat >"$state/web.env" <<EOF
+$(head -1 "$state/desk.env")
+SECRET_KEY_BASE=$(openssl rand -hex 64)
+FRONTEND_URL=http://127.0.0.1:32900
+FORCE_SSL=false
+ENABLE_ACCOUNT_SIGNUP=false
+INSTALLATION_ENV=docker
+NODE_ENV=production
+RAILS_ENV=production
+RAILS_LOG_TO_STDOUT=true
+LOG_LEVEL=warn
+POSTGRES_HOST=127.0.0.1
+POSTGRES_USERNAME=postgres
+POSTGRES_DATABASE=chatwoot
+REDIS_URL=redis://127.0.0.1:6379
+ACTIVE_STORAGE_SERVICE=local
+MAILER_SENDER_EMAIL=lab@example.invalid
+ENABLE_PUSH_RELAY_SERVER=false
+DISABLE_TELEMETRY=true
+RAILS_MAX_THREADS=5
+SIDEKIQ_CONCURRENCY=3
+EOF
+  { printf "Aa1!"; openssl rand -hex 24; } >"$state/login"
+fi
+ensure redis --network none -v "$prefix-redis:/data" "$redis" redis-server --bind 127.0.0.1
+net=container:$prefix-redis
+for name in accounts database; do
+  ns=none; file=accounts
+  if [[ $name = database ]]; then ns=$net; file=desk; fi
+  ensure "$name" --network "$ns" --env-file "$state/$file.env" -v "$prefix-$name:/var/lib/postgresql/data" "$pg"
+  for i in {1..60}; do
+    if podman exec "$prefix-$name" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
+    sleep 1
+  done
+  podman exec "$prefix-$name" pg_isready -h 127.0.0.1 -U postgres
+done
+# Bind to loopback before entering the isolated network. Only these two TCP ports are bridged.
+proxy(){
+  local unit=$prefix-$1 pid
+  pid=$(podman inspect -f '{{.State.Pid}}' "$prefix-$2")
+  [[ $pid -gt 1 ]]
+  if ! systemctl is-active --quiet "$unit"; then
+    systemd-run --quiet --collect --unit="$unit" /usr/bin/socat "TCP4-LISTEN:$3,bind=127.0.0.1,fork,reuseaddr" "EXEC:/usr/bin/nsenter -t $pid -n /usr/bin/nc 127.0.0.1 $4"
+    sleep 1
+    systemctl is-active --quiet "$unit"
+  fi
+}
+proxy pg-proxy accounts 32901 5432
+[[ ${1:-up} != db ]] || exit 0
+web=(--network "$net" --env-file "$state/web.env" -v "$prefix-storage:/app/storage" "$cw" bundle exec)
+podman run --rm "${web[@]}" rails db:chatwoot_prepare >"$state/prepare.log" 2>&1
+podman run --rm -i --network "$net" --env-file "$state/web.env" -v "$PWD/scripts/support-lab/seed.rb:/tmp/seed.rb:ro" "$cw" bundle exec rails runner /tmp/seed.rb <"$state/login" >"$state/seed.log" 2>&1
+python3 -I scripts/support-lab/config.py "$state"
+ensure web "${web[@]}" rails server -b 127.0.0.1 -p 3000
+ensure jobs --env SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true "${web[@]}" sidekiq -C config/sidekiq.yml
+proxy desk-proxy redis 32900 3000
+for i in {1..90}; do
+  if curl -fsS -o /dev/null http://127.0.0.1:32900/api 2>/dev/null; then break; fi
+  sleep 2
+done
+curl -fsS -o /dev/null http://127.0.0.1:32900/api
+[[ $(curl -so /dev/null -w '%{http_code}' http://127.0.0.1:32900/app/login) == 200 ]] || { echo 'Chatwoot login not ready'; exit 1; }
+echo 'Chatwoot http://127.0.0.1:32900'
+preview preview

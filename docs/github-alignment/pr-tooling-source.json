@@ -420,7 +420,7 @@
       "path": "scripts/pr-lib/gates.sh",
       "upstreamPath": "scripts/pr-lib/gates.sh",
       "upstreamSha256": "213f60cb643834270fb9a09a010ffcf9015ecccb411f0997ee0fe85529aafb58",
-      "localSha256": "5015cc77bd3c0cc9f19d307ceaab199374a54600229b7156448a44331a4f832d",
+      "localSha256": "255c454d2883d42089f832959788606bf26fe4ece21727dc909ef2d207623f78",
       "difference": "platform-adaptation"
     },
     {
@@ -553,8 +553,8 @@
       "path": "scripts/pr-lib/merge.sh",
       "upstreamPath": "scripts/pr-lib/merge.sh",
       "upstreamSha256": "052b922abcd113e4740ad92f6afcd41864267789a189a7ed779aabc543d456f2",
-      "localSha256": "2a1b230c551f7037b8a42d9a95cc2b0f9619f08330331195430b83f09f0a6a49",
-      "difference": "names-only"
+      "localSha256": "b51900d79a603759f08f0b1c3633923f4a7802f0e32e5d047fd330e59ea84c10",
+      "difference": "platform-adaptation"
     },
     {
       "path": "scripts/pr-lib/operation-lock.sh",
@@ -672,7 +672,7 @@
       "path": "scripts/verify-pr-hosted-gates.mts",
       "upstreamPath": "scripts/verify-pr-hosted-gates.mts",
       "upstreamSha256": "9d97fb9b86426ae51269f8901eda0afb12c2a19ecf1fee3765e978775c196ca5",
-      "localSha256": "3d23ecaec6b36dbf957a7edac0ed6c8e4efcd1472b91e400687a464aa24668ad",
+      "localSha256": "24e5e8f29962967d0a155d65e8cffbb6893416cc9ab37dfde72034c07f4d671e",
       "difference": "platform-adaptation"
     },
     {

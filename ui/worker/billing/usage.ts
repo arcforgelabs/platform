@@ -1,6 +1,7 @@
 import type { ConsoleDb } from '../db'
 import type { computerDays } from '../routes/spend'
 import { pilotFor } from './reconcile'
+import type { UsageMeter } from './usage-contract'
 
 type Charge = {
   accountId: string
@@ -66,6 +67,7 @@ export async function recordCharge(
 }
 
 type Day = {
+  meters?: UsageMeter[]
   date: string
   computersMinor: number | null
   tokensMinor: number | null

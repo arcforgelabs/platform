@@ -89,7 +89,8 @@ describe('Usage page before usage is connected', () => {
     expect(
       s.getByRole('combobox', { name: 'Organisation' }).elements()
     ).toHaveLength(0)
-    await s.getByRole('combobox', { name: 'Spend period' }).selectOptions('7')
+    await s.getByRole('button', { name: /Spend period/ }).click()
+    await page.getByRole('button', { name: 'Last 7 days' }).click()
     await expect
       .poll(() => paths)
       .toContain('/api/accounts/c7k2mq/spend?range=7')
@@ -97,7 +98,19 @@ describe('Usage page before usage is connected', () => {
   it('separates pending, unavailable and zero spend and opens only the account invoice route', async () => {
     const accountId = 'c7k2mq'
     const now = Date.UTC(2026, 11, 1)
-    vi.stubGlobal('fetch', async (url: string) => {
+    const purchases: unknown[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/accounts/c7k2mq/topups') {
+        if (init?.method === 'POST') {
+          purchases.push(JSON.parse(String(init.body)))
+          return Response.json({
+            url: 'https://checkout.stripe.com.example.test/',
+          })
+        }
+        return Response.json({
+          packs: [{ sku: 'small', label: 'Starter', price_cents: 2500 }],
+        })
+      }
       if (url.endsWith('/billing/statement'))
         return Response.json({
           state: 'observed',
@@ -105,7 +118,13 @@ describe('Usage page before usage is connected', () => {
             name: 'Acme',
             email: 'owner@example.test',
             country: 'AU',
-            card: { brand: 'Visa', last4: '4242' },
+            card: {
+              brand: 'Visa',
+              last4: '4242',
+              expMonth: 5,
+              expYear: 2031,
+              createdAt: now,
+            },
             canUpdate: true,
           },
           accountId,
@@ -141,7 +160,14 @@ describe('Usage page before usage is connected', () => {
               date: '2026-11-30',
               computersMinor: 500,
               tokensMinor: null,
-              backupsMinor: 0,
+              backupsMinor: 0.015,
+              accessMinor: 120,
+              meters: [
+                { meter: 'access_seat', quantity: 1, cost: 120 },
+                { meter: 'vultr_hour', quantity: 2, cost: 500 },
+                { meter: 'r2_gb_month', quantity: 3, cost: 0.01 },
+                { meter: 'r2_class_a', quantity: 12, cost: 0.005 },
+              ],
               pending: true,
             },
           ],
@@ -162,9 +188,48 @@ describe('Usage page before usage is connected', () => {
     await expect
       .element(s.getByRole('definition').filter({ hasText: '$0.00' }))
       .toBeVisible()
-    await expect.element(s.getByText(/Includes pending charges/)).toBeVisible()
+    expect(s.getByText(/AUD excluding GST/).elements()).toHaveLength(0)
+    await expect.element(s.getByText('(day pending)').first()).toBeVisible()
+    await expect
+      .element(s.getByRole('row').filter({ hasText: 'Cloud hosting' }))
+      .toHaveTextContent('2 h')
+    await expect
+      .element(s.getByRole('term').filter({ hasText: 'Tokens' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('row').filter({ hasText: 'Cloud hosting' }))
+      .toHaveTextContent('Arc Forge PAYG')
+    await expect
+      .element(s.getByRole('row').filter({ hasText: 'Users' }))
+      .toHaveTextContent('Arc Forge PAYG')
+    await s.getByRole('button', { name: 'Filter usage events' }).click()
+    await userEvent.keyboard('{End}{ArrowRight}')
+    await expect
+      .element(page.getByRole('menuitemradio', { name: 'Backups' }))
+      .toBeVisible()
+    const backupOption = page
+      .getByRole('menuitemradio', { name: 'Backups' })
+      .element() as HTMLElement
+    backupOption.focus()
+    await userEvent.keyboard('{Enter}')
+    await s.getByRole('button', { name: /Event date range/ }).click()
+    await page.getByRole('button', { name: 'Last 7 days' }).click()
+    await expect
+      .element(s.getByRole('row').filter({ hasText: 'Backups' }))
+      .toBeVisible()
+    expect(
+      s.getByRole('row').filter({ hasText: 'Cloud hosting' }).elements()
+    ).toHaveLength(0)
+    await s.getByRole('button', { name: 'Usage event options' }).click()
+    const csv = page.getByRole('menuitem', { name: 'Export CSV' })
+    await expect.element(csv).toHaveAttribute('download', 'usage.csv')
+    expect(
+      decodeURIComponent(csv.element().getAttribute('href') ?? '')
+    ).toContain('Arc Forge PAYG,Backups,,,0.00015000')
+    await userEvent.keyboard('{Escape}')
     await s.getByRole('combobox', { name: 'Interval' }).selectOptions('Week')
     await expect.element(s.getByText('Spend per week')).toBeVisible()
+    await s.unmount()
     const billing = await renderRoute('/billing', {
       claws: [],
       me: {
@@ -179,9 +244,22 @@ describe('Usage page before usage is connected', () => {
       .element(billing.getByRole('link', { name: 'View invoice INV-1' }))
       .toHaveAttribute('href', '/api/accounts/c7k2mq/billing/statement/in_1')
     await expect
-      .element(billing.getByRole('button', { name: 'Update payment method' }))
+      .element(billing.getByRole('button', { name: 'Add payment method' }))
       .toBeVisible()
     await expect.element(billing.getByText('Visa •••• 4242')).toBeVisible()
+    await expect
+      .element(billing.getByText(/Expires 05\/2031.*Created 1 Dec 2026/))
+      .toBeVisible()
+    await expect
+      .element(billing.getByRole('region', { name: 'Plans' }))
+      .toHaveTextContent('Coming soon')
+    await billing.getByRole('button', { name: 'Add credits' }).click()
+    await page.getByRole('button', { name: /Starter.*25.00/ }).click()
+    await expect
+      .element(page.getByText(/Could not open checkout/))
+      .toBeVisible()
+    expect(purchases).toEqual([{ sku: 'small' }])
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
     const prefix = import.meta.env.VITE_BILLING_CAPTURE_PREFIX
     if (prefix) await import('@/styles/index.css')
     if (prefix)

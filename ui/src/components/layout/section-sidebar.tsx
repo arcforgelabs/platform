@@ -1,11 +1,15 @@
 import { useState, useRef, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { LogOut, PanelLeft, Plug, LayoutTemplate } from 'lucide-react'
+import { ListFilter, LogOut, PanelLeft, Plug } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import { consolePreview } from '@/lib/console-preview'
 import { usePhoneHeader } from '@/hooks/use-mobile'
 import { useSidebar } from '@/components/ui/sidebar'
+import { CustomizeNav } from '@/features/customize/local-workspace'
+import { accountFeatures } from '@/features/settings/components/account-features'
 import { Requests } from '@/features/support'
+import { NewRequest } from '@/features/support/new-request'
+import { ActivityRoster } from '@/features/team/activity-roster'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { sidebarData, sectionOf } from './data/sidebar-data'
@@ -196,7 +200,9 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
   const { isMobile, setOpenMobile } = useSidebar()
   const { active } = useOrganisation()
   const { pathname, search } = useLocation()
-  const staff = useMe().data?.staff
+  const me = useMe().data
+  const staff = me?.staff
+  const [filterAccount, setFilterAccount] = useState<string>()
   const { section, open, setOpen, preview, close } = useSectionPanel()
   if (isMobile !== drawer || (!drawer && (!section || (!open && !preview))))
     return null
@@ -215,55 +221,79 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
     close()
     if (drawer) setOpenMobile(false)
   }
-  return (
-    <SectionPanelFrame as={Tag} title={title} drawer={drawer}>
-      <div className='flex h-11 shrink-0 items-center gap-0.5 ps-2'>
-        <h2 className='me-auto text-sm font-semibold whitespace-nowrap text-strong'>
-          {title}
-        </h2>
-        {!drawer && (
-          <HeadButton
-            label={
-              support
-                ? open
-                  ? 'Collapse support sidebar'
-                  : 'Pin support sidebar'
-                : `${open ? 'Hide' : 'Pin'} ${title}`
+  const header = (filter?: React.ReactNode) => (
+    <div className='flex h-11 shrink-0 items-center gap-0.5 ps-2'>
+      <h2 className='me-auto text-sm font-semibold whitespace-nowrap text-strong'>
+        {title}
+      </h2>
+      {title === 'People' &&
+        active &&
+        accountFeatures(me, active.id)?.activity && (
+          <Button
+            variant='ghost'
+            size='icon'
+            className='size-8 text-muted-foreground aria-expanded:bg-accent'
+            aria-label='Filter members'
+            aria-expanded={filterAccount === active.id}
+            onClick={() =>
+              setFilterAccount(
+                filterAccount === active.id ? undefined : active.id
+              )
             }
-            onClick={() => setOpen(!open)}
           >
-            <PanelLeft />
-          </HeadButton>
+            <ListFilter aria-hidden className='size-4' />
+          </Button>
         )}
-      </div>
-      {customize && (
-        <>
+      {filter}
+      {!drawer && (
+        <HeadButton
+          label={
+            support
+              ? open
+                ? 'Collapse support sidebar'
+                : 'Pin support sidebar'
+              : `${open ? 'Hide' : 'Pin'} ${title}`
+          }
+          onClick={() => setOpen(!open)}
+        >
+          <PanelLeft />
+        </HeadButton>
+      )}
+      {support && (
+        <NewRequest
+          account={active?.id}
+          composing={
+            pathname === '/support' && 'compose' in search && !!search.compose
+          }
+          onSelect={select}
+        />
+      )}
+    </div>
+  )
+  return (
+    <SectionPanelFrame
+      wide={customize && consolePreview}
+      as={Tag}
+      title={title}
+      drawer={drawer}
+    >
+      {(!support || !active) && header()}
+      {customize &&
+        (consolePreview ? (
+          <CustomizeNav close={select} />
+        ) : (
           <Link
             to='/customize'
             onClick={select}
-            activeOptions={{ exact: true, explicitUndefined: true }}
-            search={{ section: undefined }}
-            className='flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted aria-[current=page]:bg-muted'
+            className='flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted'
           >
             <Plug size={16} />
             Overview
           </Link>
-
-          {consolePreview && (
-            <Link
-              to='/customize'
-              search={{ section: 'templates' }}
-              onClick={select}
-              className='flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted aria-current:bg-muted'
-            >
-              <LayoutTemplate size={16} />
-              Templates
-            </Link>
-          )}
-        </>
-      )}
+        ))}
       {support && active && (
         <Requests
+          header={header}
           key={active.id}
           account={active.id}
           ticket={
@@ -277,31 +307,64 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
         />
       )}
       {items.map((item) => (
-        <Link
+        <SectionLink
           key={item.url as string}
-          to={item.url}
           onClick={select}
-          search={
-            section?.title === 'People' && sectionOf(pathname) === section
-              ? true
-              : undefined
-          }
-          activeOptions={{ exact: true, includeSearch: false }}
+          to={item.url}
+          account={active?.id}
           className='flex h-9 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-strong [&>svg]:size-4 [&>svg]:shrink-0'
         >
           {item.icon && <item.icon />}
           {item.title}
-        </Link>
+        </SectionLink>
       ))}
+      {section?.title === 'People' && active && (
+        <ActivityRoster
+          filtering={filterAccount === active.id}
+          key={active.id + String(filterAccount === active.id)}
+          account={active.id}
+          onSelect={select}
+        />
+      )}
       {drawer && <PilotInbox />}
       {section?.title === 'Settings' && <SignOut />}
     </SectionPanelFrame>
   )
 }
 
+function SectionLink({
+  to,
+  account,
+  ...props
+}: {
+  to?: string
+  account?: string
+  children: React.ReactNode
+  className: string
+  onClick?: () => void
+}) {
+  const profile = useLocation({
+    select: (l) =>
+      l.pathname === '/activity' && 'person' in l.search && !!l.search.person,
+  })
+  const activeOptions = { exact: true, includeSearch: false }
+  if (to === '/activity' || to === '/team')
+    return (
+      <Link
+        {...props}
+        to={to}
+        search={{ account }}
+        activeOptions={activeOptions}
+        activeProps={profile ? { 'aria-current': false } : undefined}
+      />
+    )
+  return <Link {...props} to={to} activeOptions={activeOptions} />
+}
+
 export function SectionTabs() {
   const section = useSection()
   const phone = usePhoneHeader()
+  const { active } = useOrganisation()
   if (!phone || !section?.items.length) return null
   return (
     <nav
@@ -313,11 +376,10 @@ export function SectionTabs() {
       }
     >
       {section.items.map((item) => (
-        <Link
+        <SectionLink
           key={item.url as string}
           to={item.url}
-          search={section.title === 'People' ? true : undefined}
-          activeOptions={{ exact: true, includeSearch: false }}
+          account={active?.id}
           className={
             section.title === 'People'
               ? 'flex h-11 items-center justify-center gap-2 border-b-2 border-transparent text-sm font-medium text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset aria-[current=page]:border-primary aria-[current=page]:text-strong'
@@ -328,7 +390,7 @@ export function SectionTabs() {
             <item.icon aria-hidden className='size-4' />
           )}
           {item.title}
-        </Link>
+        </SectionLink>
       ))}
       {section.title === 'Settings' && <SignOut />}
     </nav>

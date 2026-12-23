@@ -12,9 +12,9 @@ box or console (proxy key clawrouter-live-...)
   -> model provider (scoped grant per policy or tenant)
 ```
 
-wrangler made the Worker by hand in October 2026 (health 0.4.0, migration
-tag v5). This stack adopts it with an import block and uploads release
-v0.5.0: an in-place upgrade (Arc's audit #1276, build and live source #1279).
+Wrangler created the Worker in October 2026 (health 0.4.0, migration
+tag v5). The original adoption targeted v0.5.0 (#1276, #1279).
+The current bundle targets upstream main at `2572a527` on that same Worker.
 A clean start on the same Worker is not possible: its Durable Object state
 stays.
 
@@ -37,21 +37,54 @@ source never builds on the gateway or a workstation with keys. To move to a
 new release: change `tag` and `commit` in `RELEASE`, take the artifact of the
 failing check, commit it, and read the upstream migrations first.
 
-`patches/` holds our own reviewed changes to upstream source. The build
-applies them in name order after checkout, and a patch that does not apply
-stops the build. `0001-gpt-6.2-sol.patch` is upstream's GPT-6.2 rows
-(198a6d7, daaa24c), which landed after the pinned commit. `0002-model-rows.patch`
-adds model rows that upstream does not have yet (Muse Ember, Baseten DeepSeek
-V4.1 Flash 1017, Baseten Kimi K3.1 Pro), and the supplier's list price on the Baseten V4.1 Flash
-row. A box policy budget is a hard cap, and the router refuses a model with
-no price (`pricing_required`), so each row needs its price. To change a
-row: edit the provider file in an upstream checkout at the `RELEASE` commit,
-write the patch with `git diff`, and take the new artifact. Remove a row from the patch when upstream adds it.
+The release is pinned to upstream main at `2572a527`. The build compiles the provider
+snapshot and admin assets, then bundles `worker/index.ts` with the bundler
+from the locked Wrangler dependency. It retains the five existing Durable
+Object exports. The upstream example configuration in the artifact is for
+review only. Never deploy it directly. Its separate Large HTTP runtime,
+container, two extra classes and v6 migration are outside this stack.
+The Worker-only patch keeps the internal runtime endpoint closed and uses
+normal ingress without a pool. Keep existing request limits.
+
+GPT-6.2 is now upstream. The Baseten and Meta pricing overlay still applies.
+Before updating the release, verify the tag or main ancestry, update both the build
+guard and RELEASE, review every patch and check the object exports. Fetch
+only the hosted build artifact and verify SHA256SUMS. Require a matching
+second build and review the live plan separately before activation.
+
+### Customer and service records
+
+Group customer policies by verified tenant and then by stable box ID.
+The policy is `box_<box>`, its credential is `box_<box>_key`, and the tenant
+is the paying account. Never infer the payer from a name, a shared supplier
+key or the default tenant. Keep internal automation and canaries separate
+from customer reporting. Give each test a named owner and retirement date.
+Investigate unknown owners before revocation. Zero displayed cost alone
+does not prove inactivity.
+
+On retirement, keep the account, usage history and sibling box access.
+Reconcile the disabled policy and revoked credential against the removal
+record before closing it. For older manual removals check both records.
+Do not reuse retired IDs or include them in provisioning and payment retries.
 
 ## Vars and secrets
 
-The admin token hash `CLAWROUTER_ADMIN_TOKEN_SHA256` and the vars (Access team
-domain, `CLAWROUTER_ACCESS_AUD`, admin emails, default tenant, content
+The Worker requires `CLAWROUTER_ACCESS_TEAM_DOMAIN` to equal
+`arcforgelabs.cloudflareaccess.com`. Update this binding and the live Worker
+together during an [Access team rename](../../docs/runbooks/access-team-rename.md).
+The lifecycle check rejects a missing, duplicate, mistyped or stale binding
+when OpenTofu refreshes the Worker. Existing bindings are preserved by name
+in the check and ignored as a list for updates. If the check fails, stop,
+reconcile the single live setting and run a fresh plan. Do not remove the
+check or replace the bindings list to clear a mismatch.
+
+Keep refresh enabled. Cloudflare provider 5.30.0 reads changes to existing
+plaintext bindings from the API. Version 5.27.0 could keep the old team
+domain in state after a dashboard rename. If the live value is already
+correct, check the provider lock and refresh settings before any edits.
+
+The admin token hash `CLAWROUTER_ADMIN_TOKEN_SHA256` and the other vars
+(`CLAWROUTER_ACCESS_AUD`, admin emails, default tenant, content
 retention, deploy env) were set by hand. `keep_bindings` keeps them on each
 upload, as upstream's `keep_vars = true` does. The audience tag must stay the
 tag of the Access app in `tofu/clawrouter-access`. Moving the vars into this
@@ -75,6 +108,15 @@ now in `main.tf`: the hand-set 30 s CPU limit, and a `bindings` list that
 diffed by position against the imported one (other order, hand-set vars
 in it). The upload now sends the bindings in state (`ignore_changes`), so
 it keeps every live binding and var.
+
+## Usage history
+
+The [usage ledger](https://github.com/openclaw/clawrouter/blob/2572a527bde4b06fff48be66e2844b3de4f90b06/docs/personal-usage-reporting.md)
+folds individual records older than 24 hours into 15-minute totals. Reports
+cover 30 days. Verify daily per-policy costs across the transition before
+sending deltas. Never reset the meter checkpoint. Keep existing accounts,
+grants and policies. The snapshot cannot recover individual usage rows.
+A pre-transition Worker can miss compacted usage and duplicate receipts.
 
 ## Rollback
 

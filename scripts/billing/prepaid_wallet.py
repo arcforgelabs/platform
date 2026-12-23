@@ -35,6 +35,10 @@ class Wallet:
             ) STRICT;
             CREATE INDEX IF NOT EXISTS wallet_scope ON holds(grant_id,reflected);
             CREATE INDEX IF NOT EXISTS monthly_cap ON holds(grant_id,service,month);
+            CREATE TABLE IF NOT EXISTS prepaid_outbox(
+                transaction_id TEXT PRIMARY KEY, body TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','claimed','accepted'))
+            ) STRICT;
         """)
 
     def _checkpoint(self, proof):
@@ -99,9 +103,12 @@ class Wallet:
             require(set(q) == {"service", "requestId", "reservationId", "resource", "policy",
                                "maximumE8", "priceId", "reservedAt", "expires", "ceilingMicros", "model"})
             require(all(identifier(q[k]) for k in ("requestId", "reservationId", "policy", "priceId")))
+            require(not any(q[k].startswith("openai_day_") for k in ("requestId", "reservationId")))
             # Infrastructure identifiers have already passed payer_mapping.Resource.
             require(service != "ai" or identifier(q["resource"]))
             require(type(q["model"]) is str and amount(q["expires"]) > at)
+            if service == "ai":
+                require(at // 86400000 == amount(self.readers.now_ms()) // 86400000)
             require(self.readers.quote_verified(dict(binding), dict(q), proof) is True)
             maximum, ceiling = amount(q["maximumE8"]), amount(q["ceilingMicros"])
             require(maximum > 0 and (ceiling > 0 if service == "ai" else ceiling == 0))

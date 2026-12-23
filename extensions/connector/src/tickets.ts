@@ -68,7 +68,8 @@ export function createConsoleClient(options: { baseUrl: string; clientId: string
   const fetchImpl = options.fetchImpl ?? fetch;
   return {
     async request(method, path, body) {
-      if (!/^\/api\/connector\/(tickets|wanted|report)(\/|\?|$)/.test(path)) throw new Error("The connector calls only its own console routes.");
+      const support = method === "POST" && (path === "/api/connector/support/claim" || path === "/api/connector/support/complete");
+      if (!support && !/^\/api\/connector\/(tickets|wanted|report)(\/|\?|$)/.test(path)) throw new Error("The connector calls only its own console routes.");
       const url = new URL(path, base.origin);
       const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(options.signal ? [options.signal] : [])]);
       if (method !== "GET") options.assertInvocationCurrent?.();
@@ -85,6 +86,7 @@ export function createConsoleClient(options: { baseUrl: string; clientId: string
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       if (res.status === 204) return null;
+      if (support && (res.status !== 200 || path.endsWith("/complete"))) throw new ConsoleError(res.status, "Support job was not accepted.");
       const text = (await res.text()).split(options.clientSecret).join("[redacted]");
       let data: any = {};
       try {

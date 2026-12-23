@@ -3,8 +3,8 @@
 `@arcforgelabs/openclaw-connector`, plugin ID `arcforgelabs-connector`.
 
 The box's line to the Arc Forge console. The box dials out to the console;
-the console never calls into the box. It has two parts: the settings line,
-and the support ticket tool `arcforge_support_ticket`.
+the console never calls into the box. It provides the settings line,
+the support ticket tool `arcforge_support_ticket` and optional staff drafting.
 
 All talk between the console and a box goes through this one plugin.
 Integrations (HubSpot, Xero and others) stay separate plugins.
@@ -86,6 +86,45 @@ Check each badge opens its own transcript. Check that signing out requires
 OpenClaw sign-in and that resetting the test session makes the old link
 unavailable.
 
+## Private Chatwoot drafts for staff
+
+Leave this off on customer boxes. A staff administrator must bind a dedicated
+staff box and local agent in Platform. Check that the agent's configured model
+provider is approved for customer text. Set the matching values under
+`plugins.entries.arcforgelabs-connector.config` on that box. For example,
+
+```json
+{
+  "supportDrafts": {
+    "enabled": true,
+    "agent": "babc12",
+    "agentId": "helper"
+  }
+}
+```
+
+`agent` is the Platform box ID. `agentId` must exist in `agents.entries`.
+No default agent is substituted. The existing connector Access token identifies
+the box to Platform. The ticket tool can stay off. This service has no Chatwoot
+credential, public reply operation or inbound listener.
+
+The service starts after five seconds and waits 15 seconds between polls.
+It posts `{agent, agentId}` to `/api/connector/support/claim`. A 204 means idle.
+A 200 carries `{job, agent, revision, question, guide}`. Only the question and
+published guide go to OpenClaw's `api.runtime.subagent.complete` on the pinned
+agent. This SDK operation runs fresh, tool-free inference without conversation
+history, retained sessions or delivery. It requires a compatible provider and
+Gateway (SDK checked with OpenClaw 2026.12.4). Hosts missing this API skip the
+claim. No session-based fallback runs.
+
+The connector posts `{job, agent, revision, draft}` once to
+`/api/connector/support/complete` and expects 204. Platform owns lease expiry,
+binding and message revalidation, and private note delivery for staff review.
+Allow for a 90 second model timeout and two 20 second HTTP timeouts.
+Failures leave recovery to Platform. To stop drafting, revoke the Platform
+binding and disable `supportDrafts.enabled`. Stopping the service cancels
+in-flight work. A changed pin or credential discards late output.
+
 ## Config
 
 | Key | What it is |
@@ -95,6 +134,7 @@ unavailable.
 | `accessClientSecret` | Its secret, as a SecretRef. Arc Forge sets it. |
 | `tickets.enabled` | Turns the ticket tool on. |
 | `tickets.limit` | Optional. Gives the agent less ticket access than the console allows. |
+| `supportDrafts` | Optional staff box and local agent binding for private drafts. Off by default. |
 
 ## Check
 

@@ -3,7 +3,18 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { ApiError, getJson, sendJson } from '@/lib/api'
 import { consolePreview } from '@/lib/console-preview'
 import { Button } from '@/components/ui/button'
-import { Credits, IncludedUsage } from '@/features/onboarding/cloud-agent'
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog'
+import { Credits } from '@/features/onboarding/cloud-agent'
+import type {
+  BillingProfile,
+  PaymentPortal,
+} from '../../../worker/billing/profile-contract'
+import { CreditPacks } from './credit-packs'
 import { FilterSelect } from './filter-select'
 
 type Invoice = {
@@ -22,13 +33,7 @@ type Statement =
       state: 'observed'
       accountId: string
       currency: string
-      profile?: {
-        name: string | null
-        email: string | null
-        country: string | null
-        card: { brand: string; last4: string } | null
-        canUpdate: boolean
-      } | null
+      profile?: BillingProfile | null
       prepaidAudMinor: number
       latestInvoicesPaidMinor: number
       latestInvoicesCreditAppliedMinor: number
@@ -70,16 +75,38 @@ export function OrganisationStatement({
 }) {
   const [status, setStatus] = useState('')
   const [month, setMonth] = useState('')
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [opening, setOpening] = useState(false)
   const [failed, setFailed] = useState(false)
+  const previewPath =
+    '/api/accounts/' + encodeURIComponent(accountId) + '/billing/preview-card'
+  async function confirmTestCard() {
+    if (!consolePreview) return
+    setOpening(true)
+    setFailed(false)
+    try {
+      await sendJson('POST', previewPath)
+      await query.refetch({ throwOnError: true })
+      setPreviewOpen(false)
+    } catch {
+      setFailed(true)
+    } finally {
+      setOpening(false)
+    }
+  }
   async function updateMethod() {
     setOpening(true)
     setFailed(false)
     try {
-      const { url } = await sendJson<{ url: string }>(
+      const { url } = await sendJson<PaymentPortal>(
         'POST',
         '/api/accounts/' + encodeURIComponent(accountId) + '/billing/portal'
       )
+      if (consolePreview && url === previewPath) {
+        setPreviewOpen(true)
+        setOpening(false)
+        return
+      }
       if (new URL(url).origin !== 'https://billing.stripe.com')
         throw new Error('Invalid portal')
       window.location.assign(url)
@@ -132,20 +159,6 @@ export function OrganisationStatement({
   const invoices = pages.flatMap((p) =>
     p.state === 'observed' ? p.invoices : []
   )
-  const paid = (
-    <div className='rounded-xl bg-card p-5'>
-      <p className='text-sm text-muted-foreground'>Latest invoices paid</p>
-      <p className='mt-1 text-xl font-semibold'>
-        {amount(first.latestInvoicesPaidMinor, first.currency)}
-      </p>
-      {!!first.latestInvoicesCreditAppliedMinor && (
-        <p className='text-xs text-muted-foreground'>
-          Invoice credit applied{' '}
-          {amount(first.latestInvoicesCreditAppliedMinor, first.currency)}
-        </p>
-      )}
-    </div>
-  )
   const periods = !overview && first.periods.length > 0 && (
     <div className='text-xs text-muted-foreground'>
       {first.periods.map((p) => (
@@ -165,6 +178,24 @@ export function OrganisationStatement({
       ))}
     </div>
   )
+
+  const card = first.profile?.card
+
+  const summary = (
+    <div className='mt-4 space-y-2'>
+      <div className='flex items-center justify-between gap-2 text-sm'>
+        <span className='text-muted-foreground'>Paid on latest invoices</span>
+        <span>{amount(first.latestInvoicesPaidMinor, first.currency)}</span>
+      </div>
+      {!!first.latestInvoicesCreditAppliedMinor && (
+        <p className='text-xs text-muted-foreground'>
+          Invoice credit applied{' '}
+          {amount(first.latestInvoicesCreditAppliedMinor, first.currency)}
+        </p>
+      )}
+      {periods}
+    </div>
+  )
   const visible = invoices.filter(
     (i) =>
       (!status || i.status === status) && date(i.issuedAt).startsWith(month)
@@ -172,73 +203,124 @@ export function OrganisationStatement({
   return (
     <div className='mx-auto w-full max-w-[1080px] space-y-8'>
       <div className='grid gap-3 @lg/content:grid-cols-2'>
-        {consolePreview ? (
-          <>
-            <IncludedUsage account={accountId} fallback={paid}>
-              {periods}
-            </IncludedUsage>
-            <Credits account={accountId} compact>
-              <div className='mt-5 flex items-center justify-between gap-2 text-sm'>
-                <span className='text-muted-foreground'>
-                  Paid on latest invoices
-                </span>
-                <span>
-                  {amount(first.latestInvoicesPaidMinor, first.currency)}
-                </span>
-              </div>
-              {!!first.latestInvoicesCreditAppliedMinor && (
-                <p className='text-xs text-muted-foreground'>
-                  Credit applied{' '}
-                  {amount(
-                    first.latestInvoicesCreditAppliedMinor,
-                    first.currency
-                  )}
-                </p>
-              )}
-            </Credits>
-          </>
-        ) : (
-          <>
-            <div className='rounded-xl bg-card p-5'>
-              <p className='text-sm text-muted-foreground'>Prepaid balance</p>
-              <p className='mt-1 text-2xl font-semibold'>
-                {amount(first.prepaidAudMinor, 'AUD')}
-              </p>
-              {periods}
+        <section
+          aria-label='Plans'
+          className='relative min-h-36 overflow-hidden rounded-xl bg-card'
+        >
+          <div
+            aria-hidden='true'
+            className='pointer-events-none grid h-full content-between gap-2 p-5 text-sm opacity-35 grayscale select-none'
+          >
+            <div className='flex justify-between gap-2'>
+              <span className='font-semibold'>Plans</span>
+              <span>Weekly included usage</span>
             </div>
-            {paid}
-          </>
-        )}{' '}
+            <p>
+              <span className='text-xl font-semibold'>&mdash;%</span> used
+            </p>
+            <div className='h-1 rounded-full bg-foreground/20' />
+            <p className='text-end text-xs'>Resets &mdash;</p>
+          </div>
+          <div className='absolute inset-0 grid place-items-center bg-background/10'>
+            <span className='rounded-full border border-foreground/10 bg-card px-4 py-1.5 text-sm font-medium shadow-sm'>
+              Coming soon
+            </span>
+          </div>
+        </section>
+        {consolePreview ? (
+          <Credits account={accountId} compact>
+            {summary}
+          </Credits>
+        ) : (
+          <section className='rounded-xl bg-card p-5'>
+            <div className='flex flex-wrap items-center justify-between gap-4'>
+              <div>
+                <h2 className='text-sm text-muted-foreground'>
+                  Prepaid balance
+                </h2>
+                <p className='mt-1 text-2xl font-semibold tabular-nums'>
+                  {amount(first.prepaidAudMinor, 'AUD')}
+                </p>
+              </div>
+              <CreditPacks key={accountId} accountId={accountId} />
+            </div>
+            {summary}
+          </section>
+        )}
       </div>
       {!overview && (
         <>
           {first.profile && (
             <section className='space-y-4'>
-              <h2 className='px-3 text-lg font-semibold'>Payment details</h2>
-              <div className='flex flex-wrap items-center justify-between gap-3 px-3'>
-                <span className='text-xl font-medium'>
-                  {first.profile.card
-                    ? first.profile.card.brand +
-                      ' •••• ' +
-                      first.profile.card.last4
-                    : 'Default card unavailable'}
-                </span>
-                {first.profile.card && (
-                  <span className='rounded-md bg-muted px-2 py-1 text-xs'>
-                    Default
-                  </span>
-                )}
+              <div className='flex flex-wrap items-center justify-between gap-2 px-3'>
+                <h2 className='text-lg font-semibold'>Payment details</h2>
                 {first.profile.canUpdate && (
                   <Button
-                    variant='outline'
+                    className='rounded-full border border-foreground/45 bg-card hover:border-foreground/70 hover:bg-accent'
+                    size='sm'
+                    variant='secondary'
                     disabled={opening}
                     onClick={() => void updateMethod()}
                   >
-                    {opening ? 'Opening Stripe…' : 'Update payment method'}
+                    {opening ? 'Opening Stripe\u2026' : 'Add payment method'}
                   </Button>
                 )}
+                {consolePreview && previewOpen && (
+                  <Dialog open onOpenChange={setPreviewOpen}>
+                    <DialogContent>
+                      <DialogTitle>Add payment method</DialogTitle>
+                      <DialogDescription>
+                        Local preview only. Set a simulated card as the default
+                        without making a payment.
+                      </DialogDescription>
+                      <Button
+                        disabled={opening}
+                        onClick={() => void confirmTestCard()}
+                      >
+                        Use test card
+                      </Button>
+                      {failed && (
+                        <p role='alert'>Could not update the test card.</p>
+                      )}
+                    </DialogContent>
+                  </Dialog>
+                )}
               </div>
-              {failed && <p role='alert'>Stripe did not open. Try again.</p>}
+              <div className='space-y-2 rounded-xl bg-card p-4'>
+                {card ? (
+                  <>
+                    <div className='flex items-center justify-between gap-3'>
+                      <span className='text-xl font-medium first-letter:uppercase'>
+                        {card.brand} &bull;&bull;&bull;&bull; {card.last4}
+                      </span>
+                      <span className='rounded-md bg-muted px-2 py-1 text-xs'>
+                        Default
+                      </span>
+                    </div>
+                    <p className='text-sm text-muted-foreground'>
+                      {card.expMonth && card.expYear && (
+                        <>
+                          Expires {String(card.expMonth).padStart(2, '0')}/
+                          {card.expYear}
+                        </>
+                      )}
+                      {card.createdAt && (
+                        <> &middot; Created {displayDate(card.createdAt)}</>
+                      )}
+                    </p>
+                    {first.profile.canUpdate && (
+                      <p className='pt-4 text-xs text-muted-foreground'>
+                        Adding a card makes it your default payment method.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  'Default card unavailable'
+                )}
+              </div>
+              {failed && !previewOpen && (
+                <p role='alert'>Stripe did not open. Try again.</p>
+              )}
               <div className='px-3 pt-5'>
                 <h2 className='text-lg font-semibold'>Billing information</h2>
                 <p className='text-sm text-muted-foreground'>

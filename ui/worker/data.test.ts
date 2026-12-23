@@ -24,6 +24,7 @@ const systemCallers = new Set([
   'routes/box-build-requests.ts', // Cross-account intake after Staff authorization.
   'routes/grants.ts',
   'routes/staff-accounts.ts',
+  'routes/support-draft.ts', // Ticket and desk lookups after staff.tickets authorization.
   'routes/tickets.ts',
 ])
 

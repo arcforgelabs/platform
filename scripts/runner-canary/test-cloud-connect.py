@@ -91,25 +91,20 @@ class Connect(unittest.TestCase):
                 self.assertEqual(hasattr(worker, "bundle"), lane == "publisher")
             with self.assertRaises(Exception):
                 worker.reserve(lane, "13", pin)
-        with patch.object(adapter, "JOURNAL", object()), adapter.connect("cleanup", data, self.call) as worker:
+        with adapter.connect("cleanup", data, self.call) as worker:
+            self.assertIs(type(worker.journal), adapter.CleanupChannel)
             worker.ready(pin)
             self.call.return_value = {"receipt": pin}
             self.assertEqual(worker.evidence(data["receipt"]), {"receipt": pin})
             self.call.assert_called_with("get", {"cleanup_evidence": pin})
 
     def test_requester(self):
-        self.enterContext(patch.multiple(adapter, JOURNAL=object(), INSPECT_SAVED=Mock(),
-                                         CHECKOUT=object(), CREATE_PLAN=object()))
         for op in ("create", "remove"):
             data = self.data(op)
-            data["inputs"] = (dict(manifest={}, plan_receipt={}) if op == "create" else
-                              dict(created={}, observed={"run":"12"}, state={}, plan={},
-                                   saved=b64encode(b"saved").decode(), expires=200))
-            with adapter.connect("requester", data, self.call) as worker:
-                if op == "create":
-                    self.assertIs(worker.inputs["plan_path"], adapter.CREATE_PLAN)
-                else:
-                    self.assertEqual(worker.inputs["saved"], b"saved")
+            data["inputs"] = dict(previous={"run":"12"} if op == "remove" else None)
+            with patch("hosted_removal.projected",return_value=data["inputs"]), \
+                    adapter.connect("requester", data, self.call) as worker:
+                self.assertEqual(worker.inputs, data["inputs"])
                 pin = digest(data["receipt"])
                 self.assertTrue(worker.authorize(pin, {}, "accessor"))
                 self.assertTrue(worker.retain(pin, b"proof"))

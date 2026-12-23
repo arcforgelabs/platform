@@ -346,7 +346,7 @@ merge_verify() {
     # The stamp selects the owner, not proof. Revalidate before skipping the
     # PR-only watcher, which cannot observe accepted hosted release gates.
     derive_prepare_gate_change_plan "$PREP_HEAD_SHA" || return 1
-    run_hosted_prepare_gates "$pr" "$PREP_HEAD_SHA" "$PREPARE_GATE_CHANGELOG_ONLY" "$json" || return 1
+    run_hosted_prepare_gates "$pr" "$PREP_HEAD_SHA" "$PREPARE_GATE_CHANGELOG_ONLY" "$json" true || return 1
   else
     # Local/Crabbox preparation retains the attached-CI wait. Required checks
     # below remain merge authority; optional contexts cannot stall this path.
