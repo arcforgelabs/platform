@@ -60,6 +60,8 @@ if sys.argv[1] == 'api':
     settings = dict(baseUrl='http://127.0.0.1:32904/v1', api='openai-completions',
                     apiKey=(Path(os.environ['CREDENTIALS_DIRECTORY']) / 'relay-token').read_text().strip())
 settings['models'] = [dict(id=model, name=model)]
+if provider == 'support-lab-api':
+    settings['models'][0].update(reasoning=True, compat=dict(supportedReasoningEfforts=['low']))
 if p.exists() and json.loads(p.read_text())['agents']['defaults']['model']['primary'] != provider + '/' + model:
     raise SystemExit('Use a fresh lab state directory to switch inference modes')
 if not p.exists():
@@ -77,14 +79,14 @@ if not p.exists():
         ), f)
 elif sys.argv[1] == 'api':
     config = json.loads(p.read_text())
-    config['models']['providers'][provider]['apiKey'] = settings['apiKey']
+    config['models']['providers'][provider] = settings
     tmp = p.with_suffix('.relay.tmp')
     tmp.write_text(json.dumps(config))
     tmp.replace(p)
 PY
 if [[ $mode = api ]]; then
   systemd-run --quiet --collect --unit="$relay" -p Type=exec -p DynamicUser=yes \
-    -p IPAddressDeny=any -p "IPAddressAllow=localhost $allow" -p NoNewPrivileges=yes \
+    -p IPAddressDeny=any -p "IPAddressAllow=127.0.0.0/8 $allow" -p NoNewPrivileges=yes \
     -p ProtectHome=yes -p ProtectSystem=strict -p PrivateTmp=yes -p PrivateDevices=yes \
     -p RuntimeMaxSec=3600 -p "LoadCredential=provider-key:$key" -p "LoadCredential=relay-token:$token" \
     -p "LoadCredential=relay-script:$PWD/scripts/support-lab/inference.py" \

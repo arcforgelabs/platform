@@ -13,7 +13,7 @@ On Ubuntu install the local prerequisites.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y podman netavark socat netcat-openbsd bubblewrap python3 curl openssl util-linux xz-utils
+sudo apt-get install -y podman netavark socat netcat-openbsd bubblewrap python3 curl openssl util-linux xz-utils libatomic1
 ```
 
 Start [Ollama](https://ollama.com/download/linux) locally on 127.0.0.1 port 11434.
