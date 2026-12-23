@@ -1534,16 +1534,42 @@ def metronome_catalogue():
             or conversion["conversion_factor"] != 100_000_000):
         raise Refused("unexpected prepaid product")
     row = read("/v1/billable-metrics/" + metric)
-    filters = row["property_filters"]
-    if (row["id"] != metric or row.get("archived_at") is not None or row["aggregation_type"] != "SUM"
-            or row["aggregation_key"] != "amount_aud_1e8" or row["group_keys"] != [["service"]]
-            or row["event_type_filter"] != {"in_values": ["shared_aud_usage"]}
-            or len(filters) != 2 or not all(f["exists"] is True for f in filters)
-            or {"name": "amount_aud_1e8", "exists": True} not in filters
-            or not any(f["name"] == "service" and set(f) == {"name", "exists", "in_values"}
-                       and sorted(f["in_values"]) == ["access", "ai", "compute", "storage"] for f in filters)):
-        raise Refused("unexpected prepaid metric")
+    verify_prepaid_metric(row, metric)
     print("Metronome read only: prepaid product and metric verified")
+
+
+def verify_prepaid_metric(row, metric):
+    # Report only fixed field names. Never include supplier data in the journal.
+    def require(ok, field):
+        if not ok:
+            raise Refused("unexpected prepaid metric: " + field)
+
+    require(isinstance(row, dict) and row.get("id") == metric and row.get("archived_at") is None, "identity")
+    require(row.get("sql") in (None, ""), "sql")
+    require(row.get("aggregation_type") == "SUM", "aggregation")
+    require(row.get("aggregation_key") == "amount_aud_1e8", "amount")
+    require(row.get("group_keys") == [["service"]], "grouping")
+    event = row.get("event_type_filter")
+    require(isinstance(event, dict) and set(event) <= {"in_values", "not_in_values"}
+            and event.get("in_values") == ["shared_aud_usage"]
+            and event.get("not_in_values") is None, "event")
+    filters = row.get("property_filters")
+    require(isinstance(filters, list) and len(filters) == 2, "filter count")
+    names = set()
+    for rule in filters:
+        require(isinstance(rule, dict) and set(rule) <= {"name", "exists", "in_values", "not_in_values"},
+                "filter fields")
+        name = rule.get("name")
+        require(name in ("amount_aud_1e8", "service") and name not in names, "filter names")
+        names.add(name)
+        require(rule.get("exists") is True, "required property")
+        require(rule.get("not_in_values") in (None, []), "excluded values")
+        values = rule.get("in_values")
+        if name == "amount_aud_1e8":
+            require(values is None, "amount filter")
+        else:
+            require(isinstance(values, list) and all(isinstance(v, str) for v in values)
+                    and sorted(values) == ["access", "ai", "compute", "storage"], "services")
 
 
 def openai_report():

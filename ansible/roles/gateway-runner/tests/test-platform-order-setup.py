@@ -65,6 +65,23 @@ class MetronomeCatalogue(unittest.TestCase):
             self.assertEqual([c.args[:2] for c in conn.return_value.request.call_args_list],
                              [("POST", "/v1/contract-pricing/products/get"), ("GET", "/v1/billable-metrics/"+metric)])
             self.assertTrue(all(c.args == ("api.metronome.com",) for c in conn.call_args_list))
+            amount, service = row["property_filters"]
+            amount.update(in_values=None, not_in_values=None)
+            service.update(not_in_values=[])
+            row["event_type_filter"].update(not_in_values=None)
+            row["property_filters"].reverse()
+            check()
+            for target, field, value, reason in (
+                    (row, "group_keys", [], "grouping"), (row, "sql", "private", "sql"),
+                    (amount, "in_values", [], "amount filter"), (service, "exists", 1, "required property"),
+                    (service, "not_in_values", ["private"], "excluded values"),
+                    (service, "in_values", ["ai", "ai", "storage", "access"], "services"),
+                    (service, "private", None, "filter fields"), (amount, "name", "service", "filter names"),
+                    (row["event_type_filter"], "in_values", ["private"], "event"),
+                    (row, "property_filters", [amount], "filter count")):
+                with patch.dict(target, {field: value}), self.assertRaisesRegex(
+                        m.Refused, "^unexpected prepaid metric: " + reason + "$"):
+                    check()
             for obj, name, bad in ((conversion, "operation", "multiply"), (row, "aggregation_type", "COUNT"),
                                    (product, "type", "FIXED"), (product["current"], "billable_metric_id", "../customers")):
                 with patch.dict(obj, {name: bad}), self.assertRaises(m.Refused):
