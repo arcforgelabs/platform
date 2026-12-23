@@ -72,11 +72,11 @@ test('a new account, its Owner, an Admin and a box user', async ({
   const ownerId = await uidOf(owner.username)
 
   const made = await test.step('make the account; a repeat returns it', async () => {
-    const first = await dir.createAccount(ownerId, 'Acme')
+    const first = await dir.createAccount(ownerId, 'Acme', { email: `${owner.username}@example.test` })
     expect(first.pending).toBe(true)
     // A second press sends the same invite again; the newest link works.
     expect(first.id).toMatch(/^c[0-9a-hjkmnp-tv-z]{5}$/)
-    const again = await dir.createAccount(ownerId, 'Acme')
+    const again = await dir.createAccount(ownerId, 'Acme', { email: `${owner.username}@example.test` })
     expect(again.id).toBe(first.id)
     expect(await dir.roleOf(first.id, ownerId)).toBeNull()
     return first
@@ -198,7 +198,7 @@ test('a new account, its Owner, an Admin and a box user', async ({
     await dir.accountsOf(teammateId)
     expect(await ruleRoles(teammateId)).toEqual([SECURITY_KEY_ROLE])
     // In two accounts, the strictest rule counts.
-    const other = await dir.createAccount(teammateId, 'Other')
+    const other = await dir.createAccount(teammateId, 'Other', { email: `${teammate.username}@example.test` })
     await accept(await freshPage(browser), await lastMailLink(`${teammate.username}@example.test`))
     expect(await dir.roleOf(other.id, teammateId)).toBe('owner')
     await dir.setSigninRule(other.id, 'second-step')

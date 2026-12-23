@@ -531,3 +531,174 @@ it.each([
     ).toBe(allowed)
   }
 )
+
+describe('organization invitation recovery', () => {
+  const email = 'owner@example.test'
+  const uid = 'creator'
+  const expired = '00000000-0000-0000-0000-000000000001'
+  const other = '00000000-0000-0000-0000-000000000002'
+  const original = {
+    id: 'old',
+    alias: 'c11111',
+    name: 'First (c11111)',
+    attributes: { created_by: [uid] },
+  }
+
+  function provider(options: { conflict?: string; populated?: boolean } = {}) {
+    const orgs = [original]
+    const invites = new Map([
+      [other, { email: 'someone@example.test', status: 'PENDING' }],
+      [expired, { email: email.toUpperCase(), status: 'EXPIRED' }],
+    ])
+    const sent: string[] = []
+    let fail = false
+    const dir = directoryFrom(env, async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/token'))
+        return Response.json({ access_token: 't', expires_in: 60 })
+      const path = url.pathname.split('/organizations')[1]
+      const status = (code: number) => new Response(null, { status: code })
+      if (!path) {
+        if (init?.method === 'POST') {
+          const org = JSON.parse(String(init.body))
+          if (orgs.some((o) => o.alias === org.alias)) return status(409)
+          orgs.push({ ...org, id: org.alias })
+          return status(201)
+        }
+        return Response.json([...orgs])
+      }
+      if (init?.method === 'PUT' && path === '/' + orgs[1]?.alias) {
+        orgs[1] = JSON.parse(String(init.body))
+        return status(204)
+      }
+      if (path.endsWith('/groups')) return status(404)
+      if (path.includes('/group-by-path/')) return Response.json({ id: 'g' })
+      if (path.endsWith('/invitations'))
+        return Response.json(
+          path.startsWith('/old/')
+            ? [...invites].map(([id, i]) => ({ id, ...i }))
+            : sent.includes(path.split('/')[1])
+              ? [{ id: expired, email, status: 'PENDING' }]
+              : []
+        )
+      if (init?.method === 'DELETE' && path === '/old/invitations/' + expired) {
+        invites.delete(expired)
+        return status(204)
+      }
+      if (path.endsWith('/resend')) {
+        sent.push(path.split('/')[3])
+        return status(204)
+      }
+      if (path.includes('/members/invite-')) {
+        if (fail) return status(503)
+        if (options.conflict)
+          return Response.json(
+            { errorMessage: options.conflict },
+            { status: 409 }
+          )
+        if (path.startsWith('/old/') && invites.has(expired)) return status(409)
+        sent.push(path.split('/')[1])
+        return status(204)
+      }
+      if (path.endsWith('/members'))
+        return Response.json(options.populated ? [{ id: 'other' }] : [])
+      throw Error(path)
+    })!
+    return {
+      dir,
+      orgs,
+      sent,
+      invites,
+      setFailure(value: boolean) {
+        fail = value
+      },
+    }
+  }
+
+  it('recovers a partial create without taking over a different pending account', async () => {
+    const p = provider()
+    p.setFailure(true)
+    await expect(
+      p.dir.createAccount(uid, 'Second', { email })
+    ).rejects.toMatchObject({ status: 503 })
+    p.setFailure(false)
+    const result = await p.dir.createAccount(uid, ' Second ', { email })
+    expect(result).toEqual({
+      id: p.orgs[1].alias,
+      name: 'Second',
+      pending: true,
+    })
+    expect(p.orgs).toHaveLength(2)
+    expect(p.sent).toEqual([result.id])
+  })
+
+  it('replaces only the expired creator invitation and leaves a different recipient alone', async () => {
+    const p = provider()
+    await p.dir.createAccount(uid, 'First', { email })
+    expect(p.sent).toEqual(['old'])
+    expect([...p.invites.keys()]).toEqual([other])
+  })
+
+  it('resends only the matching pending record and preserves its normal lifetime handling', async () => {
+    const p = provider()
+    p.invites.get(expired)!.status = 'PENDING'
+    await p.dir.invite(original.alias, email)
+    expect(p.sent).toEqual([expired])
+    expect(p.invites.size).toBe(2)
+  })
+
+  it('never restores a past creator to a populated account', async () => {
+    const p = provider({ populated: true })
+    const made = await p.dir.createAccount(uid, 'First', { email })
+    expect(made.id).not.toBe(original.alias)
+    expect(p.sent).toEqual([made.id])
+  })
+
+  it('uses one organization across concurrent creates', async () => {
+    const p = provider()
+    const make = () => p.dir.createAccount(uid, 'Second', { email })
+    const results = await Promise.allSettled([make(), make()])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(
+      results.find((r) => r.status === 'rejected')?.reason.message
+    ).toContain('in progress')
+    expect(p.sent).toEqual([p.orgs[1].alias])
+    expect(p.orgs).toHaveLength(2)
+  })
+
+  it('keeps the issued link when a paid order retries without an email claim', async () => {
+    const p = provider()
+    const make = () =>
+      p.dir.createAccount(uid, 'First', { orderId: 'checkout-retry' })
+    const made = await make()
+    expect(await make()).toEqual(made)
+    expect(made.id).not.toBe(original.alias)
+    expect(p.sent).toEqual([made.id])
+  })
+
+  it('does not treat an unrelated invite as proof of delivery to a buyer', async () => {
+    const p = provider()
+    const make = () =>
+      p.dir.createAccount(uid, 'First', { orderId: 'checkout-retry' })
+    p.setFailure(true)
+    await expect(make()).rejects.toMatchObject({ status: 503 })
+    p.setFailure(false)
+    p.sent.push(p.orgs[1].alias)
+    await expect(make()).rejects.toThrow('check order invitations')
+    expect(p.orgs).toHaveLength(2)
+  })
+
+  it.each([
+    ['User already a member of the organization', 'already a member'],
+    ['User already has a pending invitation', 'invitation conflict'],
+    ['unexpected conflict', 'invitation conflict'],
+  ])(
+    'reports a provider conflict accurately for %s',
+    async (conflict, expected) => {
+      const p = provider({ conflict })
+      await expect(
+        p.dir.invite(original.alias, 'new@example.test')
+      ).rejects.toThrow(expected)
+    }
+  )
+})

@@ -579,7 +579,11 @@ export async function flushCheckoutOutbox(env: CheckoutEnv) {
 }
 // What the webhook needs from the accounts directory (keycloak.ts).
 export interface AccountMaker {
-  createAccount(uid: string, name: string): Promise<{ id: string }>
+  createAccount(
+    uid: string,
+    name: string,
+    recipient: { orderId: string }
+  ): Promise<{ id: string }>
 }
 
 // A new person's account is made on purchase of its first box: that is the
@@ -603,7 +607,9 @@ export async function openAccount(
   if (!accounts) reject(503, 'Accounts unavailable')
   let made: { id: string }
   try {
-    made = await accounts!.createAccount(row.created_by, row.account_name)
+    made = await accounts!.createAccount(row.created_by, row.account_name, {
+      orderId,
+    })
   } catch {
     return reject(503, 'Account not made yet')
   }
