@@ -1,5 +1,6 @@
 """Memory-only signed fixtures. No owner, host, provisioner or provider calls."""
 from uuid import uuid4
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -32,13 +33,17 @@ class Fixture:
         self.pending = None
         self.success = False
         self.probes = []
+        self.challenge = jobs.digest(str(uuid4()))
+        self.checked = False
 
     def invoke(self):
         return worker.execute(self.scope, approved=self.pin, supervisor_key=self.s.public_key().public_bytes_raw(),
-            observer_key=self.o.public_key().public_bytes_raw(), supervisor=self, observer=self, channel=self.channel)
+            observer_key=self.o.public_key().public_bytes_raw(), supervisor=self, observer=self, channel=self.channel,
+            retirement_nonce=self.challenge)
 
     def common(self, phase, path, nonce):
-        return dict(scope=self.pin, phase=phase, path=path, nonce=nonce, completed=jobs.digest(self.deleted))
+        return dict(scope=self.pin, phase=phase, path=path, nonce=nonce, completed=jobs.digest(self.deleted),
+                    retirement_pin=jobs.digest(self.challenge))
 
     def reserve(self, phase, path, nonce):
         if phase == "open" and self.fault == "replay":
@@ -80,9 +85,14 @@ class Fixture:
 
     def retire(self, nonce):
         self.revoked += 1
+        assert nonce == self.challenge
+        if self.fault == "retirement-lost":
+            raise TimeoutError()
         return signed(self.s, b"retirement", self.end(nonce))
 
     def denial(self, nonce):
+        assert nonce == self.challenge
+        self.checked = True
         return signed(self.o, b"denial", dict(self.end(nonce), account_disabled=True,
                       reissue_blocked=True, unrelated_intact=True, all_access_denied=True,
                       audit_complete=self.fault != "missing-audit"))
@@ -118,6 +128,17 @@ def main():
                 assert not f.attempts
             continue
         raise AssertionError("unexpected success")
+    for fault in ("rng", "retirement-lost", "weak-denial"):
+        f = Fixture(fault)
+        effects = [OSError("entropy unavailable")] if fault == "rng" else [jobs.digest(i) for i in range(10)]
+        with patch.object(worker.secrets, "token_hex", side_effect=effects):
+            try:
+                f.invoke()
+            except (OSError, worker.RetirementUnproven) as exc:
+                assert isinstance(exc, OSError) == (fault == "rng")
+                assert f.revoked == 1 and f.checked
+            else:
+                raise AssertionError(fault)
     print("Synthetic role-only cleanup passed. No live grants or operations.")
 
 

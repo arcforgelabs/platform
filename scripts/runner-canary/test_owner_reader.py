@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -94,7 +95,18 @@ def main():
                 else:
                     raise AssertionError("replay accepted")
             assert fake.closed and fake.denied
-    print("PASS 21 literal reads + health, lost lock, closure, denial, replay")
+    with TemporaryDirectory() as directory, patch.object(reader.secrets, "token_hex",
+            side_effect=["b"*64, OSError("entropy unavailable")]):
+        fake = Fixture(None)
+        supervisor = SimpleNamespace(arm=lambda *_: (_ for _ in ()).throw(AssertionError("armed")))
+        keys = [k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw) for k in (fake.first, fake.second)]
+        try:
+            reader.run(fake.plan, jobs.digest(fake.plan), Path(directory), supervisor, fake, *keys)
+        except OSError:
+            assert not fake.calls and not list(Path(directory).iterdir())
+        else:
+            raise AssertionError("missing close challenge")
+    print("PASS 21 literal reads + health, pre-arm entropy failure, lost lock, closure, denial, replay")
 
 
 if __name__ == "__main__":
