@@ -13,6 +13,7 @@ import secrets
 import time
 
 import stage_native as native
+import stage_purchase_key as purchase_key
 import stage_owner as owner
 
 require = native.require
@@ -183,7 +184,7 @@ class Link:
         policy = self.policy
         if policy is None:
             return
-        require(type(policy) is Spend and type(policy.public_key) is bytes and len(policy.public_key) == 32
+        require(type(policy) is Spend and type(policy.public_key) is bytes and policy.public_key == purchase_key.KEY
                 and re.fullmatch("[a-f0-9]{64}", policy.account))
         roles = (policy.pricing, policy.approval, policy.executor, self, self.custody,
                  authority, retirement, authority.issuer, authority.fence)
@@ -208,16 +209,13 @@ class Link:
         key = policy.public_key
         self._check()
         signature = policy.approval.sign_exact(message)
-        require(type(signature) is bytes and len(signature) == 64)
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-        Ed25519PublicKey.from_public_bytes(key).verify(signature, message)
+        require(purchase_key.verify(key, message, signature) is True)
         self.approved = native.digest(message + signature)
         self.proof = message, signature
         self._check()
         return message, signature, challenge, limits, key, policy
 
     def _validate(self, authorization, receipt, quote):
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         message, signature, challenge, limits, key, policy = authorization
         self.separate(self.authority, self.retirement, self.journal)
         require(self.policy is SPEND is policy and policy.public_key == key
@@ -226,7 +224,7 @@ class Link:
                 and receipt == _public(self.source, self.bundle, self.binding, self.plan)
                 and self.quote == quote and quote["valid_until"] >= self.end
                 and self._message(receipt, quote, challenge) == message)
-        Ed25519PublicKey.from_public_bytes(key).verify(signature, message)
+        require(purchase_key.verify(key, message, signature) is True)
 
     def commit(self, fd, identity, receipt, authorization):
         """Only from native.review after its second exact review, still under lock."""
@@ -246,6 +244,11 @@ class Link:
         self._budget(60)
         require(native.locked() == self.lock)
         self._validate(authorization, receipt, quote)
+        # Hardware verification may have consumed the remaining launch budget.
+        self._live()
+        require(native.locked() == self.lock and os.path.samestat(identity, os.fstat(fd))
+                and native.digest(native.sealed(fd)) == self.plan)
+        self._budget(60)
         require(self.policy.executor.execute_once(fd, receipt, authorization[:2], self.end) is True)
         self._live()
         args = (self.pins, self.attempt, self.binding, self.plan)
