@@ -4,6 +4,38 @@ This library is inactive. It has no installed job, credential reader, public
 endpoint or schedule. Never import the test double as a gateway adapter.
 An approved worker must supply the following authenticated operations.
 
+## Approved credits
+
+The inactive `approved_credit.Awards` path supports staff, gifts and promotions.
+It requires a separate authenticated Staff decision by Samuel for each award.
+Pin his immutable subject and issuer on the server. Verify the purpose,
+environment, exact organisation ID, Metronome customer, contract, amount in
+AUD cents, reason, expiry and unique request ID before sending. Never accept
+an email address, client role, chat message or generic login as approval.
+Store only the non-secret decision ID. Verify its continued validity from
+durable records separately from the short-lived approval session.
+
+Use one private durable SQLite journal in autocommit mode. Keep its unique
+decision and request IDs across restarts. The provider adapter must write
+one contract-specific CREDIT with SPEND access for the shared AUD product,
+using the same request ID for correlation and idempotency. It must reject
+collection, overage, auto-recharge, a missing or shared owner, or an
+unverified schedule. An uncertain write is read-only recovery by request ID.
+Never create another award to repair a lost response.
+
+A null expiry records an entitlement without expiry. The provider's
+[contract edit schedule](https://docs.metronome.com/api-reference/contracts/edit-a-contract)
+requires an end date. Refuse a no-expiry award unless continuous access can
+be verified, including any needed extension of the same schedule item with
+no new money. No extension job or Staff-to-provider adapter is installed here.
+
+On this path the existing server funding selector `first_paid` and wallet
+reader `purchase` return source `credit`, a stable `award_` reference,
+and no Stripe session or paid flag. Both recheck the award journal and the
+same grant. Provisioning still requires confirmed eligibility and grant
+readback. Reservations still require the current balance, owner, limits
+and signed evidence. Keep any existing subscription separate.
+
 ## Start from a paid organisation
 
 Re-read the earliest successful credit_topups row for the existing account,

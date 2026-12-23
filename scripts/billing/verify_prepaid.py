@@ -7,6 +7,7 @@ Balances use integer 1e-8 AUD only after verifying the provider pricing unit.
 from dataclasses import dataclass
 from copy import deepcopy
 import re
+import approved_credit
 
 
 @dataclass(frozen=True, repr=False)
@@ -104,10 +105,20 @@ def verify_grant(mapping, inventory, binding, at, readers, *, service="ai", reso
         need(identifier(row["evidence"]))
         need(type(row["observedAt"]) is int and type(row["expires"]) is int
              and 0 < row["observedAt"] <= at < row["expires"] <= 2**53 - 1)
-    need(payment["paid"] is True and payment["disputed"] is False and payment["refunded"] is False)
-    need(re.fullmatch(r"cs_live_[a-zA-Z0-9]+", payment["session"]))
     need(type(payment["creditCents"]) is int and payment["creditCents"] > 0)
-    need(grant["type"] == "PREPAID" and grant["accessType"] == "SPEND"
+    expires = min(payment["expires"], grant["expires"])
+    if binding["purchase"].startswith("award_"):
+        need(payment.get("source") == "credit" and "session" not in payment and "paid" not in payment)
+        need(grant["type"] == "CREDIT")
+        award = approved_credit.verified_award(readers.awards, payment, payment["creditCents"])
+        if award.expires is not None:
+            expires = min(expires, award.expires)
+            need(at < expires)
+    else:
+        need(payment.get("source", "stripe") == "stripe" and grant["type"] == "PREPAID")
+        need(payment["paid"] is True and payment["disputed"] is False and payment["refunded"] is False)
+        need(re.fullmatch(r"cs_live_[a-zA-Z0-9]+", payment["session"]))
+    need(grant["accessType"] == "SPEND"
          and grant["active"] is True and grant["voided"] is False and grant["archived"] is False)
     need(grant["exclusive"] is True and grant["alias"] == account)
     need(grant["metric"] == "shared_aud_usage" and grant["service"] == service
@@ -130,11 +141,11 @@ def verify_grant(mapping, inventory, binding, at, readers, *, service="ai", reso
     if service != "ai":
         return ResourceProof(account, payer.customer, payer.contract, payer.grant_id, binding["purchase"],
                              service, provider, target.tenant, target.resource_id, binding["revision"], at,
-                             min(payment["expires"], grant["expires"]),
+                             expires,
                              (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]),
                              grant["remaining"], grant["observedAt"], grant["evidence"], tuple(sorted(reflected)))
     return GrantProof(account, project, key, binding["serviceAccountId"], payer.customer, payer.contract, payer.grant_id,
                       binding["purchase"], binding["version"], binding["revision"], at,
-                      min(payment["expires"], grant["expires"]),
+                      expires,
                       (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]),
                       grant["remaining"], grant["observedAt"], grant["evidence"], tuple(sorted(reflected)))
