@@ -2542,6 +2542,10 @@ PANELS = "58b17435f7408c62ac8daaf57fa02fbdaf55b5e271d914a3e14a0ad8cee63570"
 TERM = ' or label_replace(vector(1), "box", "c235hc", "", "^$")'
 
 
+# Only fixed stage names can reach stderr. Never include input or exception text.
+stage = "plan decode"
+
+
 def require(ok):
     if not ok:
         raise ValueError()
@@ -2566,13 +2570,19 @@ def decode(raw):
 
 
 def request(path, body=None):
+    global stage
+    endpoint = stage
+    stage = "Grafana authentication"
     token = os.environ["GRAFANA_AUTH"]
     require(re.fullmatch(r"[A-Za-z0-9_=-]{20,512}", token))
+    stage = endpoint
     conn = http.client.HTTPSConnection("arcforgelabs.grafana.net", timeout=20)
     try:
         conn.request("GET" if body is None else "POST", path, body=body,
                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         reply = conn.getresponse()
+        if reply.status in (401, 403):
+            raise PermissionError()
         require(reply.status == 200)
         raw = reply.read(4194305)
         require(len(raw) <= 4194304)
@@ -2582,9 +2592,13 @@ def request(path, body=None):
 
 
 def check_plan(plan):
+    global stage
+    stage = "state drift" if plan.get("resource_drift") else "plan completeness"
     require(not any(plan.get(k) for k in ("resource_drift", "deferred_changes", "errored")))
     require(all(plan.get(k, True) is True for k in ("complete", "applyable")))
+    stage = "plan outputs"
     require(all(c["actions"] == ["no-op"] for c in plan.get("output_changes", {}).values()))
+    stage = "resource actions"
     updates = []
     for row in plan["resource_changes"]:
         c = row["change"]
@@ -2597,6 +2611,7 @@ def check_plan(plan):
                 and c["actions"] == ["update"] and not c.get("after_unknown") and not c.get("replace_paths"))
         updates.append(c)
     change, = updates
+    stage = "resource identity and metadata"
     old, new = (dict(change[k]) for k in ("before", "after"))
     configs = [decode(v.pop("config_json")) for v in (old, new)]
     require(encode(old) == encode(new) and old["folder"] == FOLDER and old["overwrite"] is False
@@ -2619,6 +2634,8 @@ ACCESS = "3d85ccee24c3646d2f59746b80d69a4afdee1a2b21bd8d98b1d9772a37fabd5c"
 
 
 def read():
+    global stage
+    stage = "public sharing"
     shares = request("/api/dashboards/public-dashboards?perpage=100&page=1")
     items = shares["publicDashboards"]
     require(isinstance(items, list) and type(shares["totalCount"]) is int
@@ -2626,6 +2643,7 @@ def read():
     permissions = []
     principals = []
     for path in ("/api/access-control/folders/" + FOLDER, "/api/access-control/dashboards/" + UID):
+        stage = "folder permissions" if path.startswith("/api/access-control/folders/") else "dashboard permissions"
         acl = request(path)
         require(isinstance(acl, list) and acl)
         rows = []
@@ -2635,8 +2653,11 @@ def read():
                          a.get("isInherited", False), a.get("isServiceAccount", False)])
         principals.append(sorted(rows))
         permissions.append(sorted(acl, key=encode))
+    stage = "access fingerprint"
     require(digest(principals) == ACCESS)
+    stage = "dashboard read"
     current = request(PATH)
+    stage = "dashboard metadata"
     d, meta = current["dashboard"], current["meta"]
     require(meta["folderUid"] == FOLDER and meta.get("provisioned") is False
             and encode(meta["version"]) == encode(d["version"]))
@@ -2644,16 +2665,21 @@ def read():
 
 
 def run(plan, approved):
+    global stage
     ident, configs = check_plan(plan)
     d, acl = read()
+    stage = "dashboard identity and revision"
     require(encode(d["id"]) == encode(ident) and digest({k: v for k, v in d.items() if k != "id"}) == BASE)
+    stage = "panel baseline"
     require(digest(d["panels"]) == PANELS and d["panels"][8]["id"] == 9)
     proposed = copy.deepcopy(d)
     query = proposed["panels"][8]["targets"][0]
     require(query["refId"] == "A" and query["expr"].count(TERM) == query["expr"].count("c235hc") == 1)
     query["expr"] = query["expr"].replace(TERM, "")
+    stage = "provider projection"
     require(encode(configs) == encode([normalized(d), normalized(proposed)]))
     body = encode(dict(dashboard=proposed, folderUid=FOLDER, overwrite=False))
+    stage = "preview binding"
     proof = digest([plan, acl, d, decode(body)])
     if not approved:
         print(proof)
@@ -2697,7 +2723,10 @@ if __name__ == "__main__":
                 reconcile(decode(source.read()), data)
         else:
             run(data, sys.argv[1:])
-    except Exception:
+    except Exception as error:
+        if len(sys.argv) == 1:
+            denied = " (access denied)" if isinstance(error, PermissionError) else ""
+            print("Fleet preview stopped at " + stage + denied + ".", file=sys.stderr)
         sys.exit("Fleet snapshot refused or uncertain. Inspect dashboard, permissions and state before any retry.")
 PY
 }
