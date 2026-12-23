@@ -139,6 +139,24 @@ class FleetSnapshot(unittest.TestCase):
         drift["change"]["after"]["version"] = 3
         self.assertRaises(ValueError, self.owner["reconcile"], self.plan, refresh)
 
+    def test_access_summary_is_aggregate_only(self):
+        rows = [["private-role", "", "private-level", False, False],
+                ["", "private-user", "Admin", True, True],
+                ["", "another-user", "Admin", True, True],
+                ["", "", "View", False, False]]
+        summary = self.owner["access_summary"]([[["Admin", "", "Admin", False, False]], rows])
+        self.assertEqual(summary, "folder matches / dashboard differs: 1 direct built-in other, "
+                                  "1 direct user View without UID, 2 inherited service Admin")
+        self.permission = "private-level"
+        with mock.patch("sys.argv", ["checker"]), mock.patch("sys.stderr") as err:
+            self.assertRaises(ValueError, self.owner["run"], self.plan, [])
+            self.assertIn("Access comparison", str(err.write.call_args_list))
+            self.assertNotIn("private", str(err.write.call_args_list))
+        with mock.patch("sys.argv", ["checker", "proof"]), mock.patch("sys.stderr") as err:
+            self.assertRaises(ValueError, self.owner["run"], self.plan, self.proof)
+            err.write.assert_not_called()
+        self.assertFalse(self.writes)
+
     def test_fixed_preview_diagnostics(self):
         script = FUNCTIONS.split("fleet_snapshot() {", 1)[1].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
         for plan, stage in ((dict(self.plan, resource_drift=["private"]), "state drift"),
