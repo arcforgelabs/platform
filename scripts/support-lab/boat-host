@@ -48,7 +48,6 @@ git checkout -q --detach "$3"
 chmod -R a+rX,go-w "$PWD"
 git diff --quiet HEAD --
 useradd -m -s /bin/bash "$LAB_USER"
-runuser -u "$LAB_USER" -- git config --global --add safe.directory "$PWD"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
 apt-get -qq install -y podman netavark socat netcat-openbsd bubblewrap python3 curl openssl util-linux xz-utils libatomic1

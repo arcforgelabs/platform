@@ -20,6 +20,23 @@ spec.loader.exec_module(boat)
 
 
 class LabChecks(unittest.TestCase):
+    def test_boat_revision_is_checked_without_a_user_git_config(self):
+        sha = "a" * 40
+        with patch.object(ci, "ROOT", Path("/opt/support-lab")), patch.object(Path, "stat") as stat_call, \
+                patch.object(ci.subprocess, "run") as run:
+            stat_call.return_value = SimpleNamespace(st_uid=0, st_mode=0o755)
+            run.return_value = SimpleNamespace(returncode=0, stdout=sha.encode())
+            ci.verify_revision(sha)
+            self.assertEqual(run.call_args.args[0], [
+                "/usr/bin/git", "-c", f"safe.directory={ci.ROOT}", "rev-parse", "HEAD",
+            ])
+            self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
+            with self.assertRaises(SystemExit):
+                ci.verify_revision("b" * 40)
+            stat_call.return_value = SimpleNamespace(st_uid=0, st_mode=0o777)
+            with self.assertRaises(SystemExit):
+                ci.verify_revision(sha)
+
     def test_boat_tunnel_leaves_gateway_listener_free(self):
         self.assertNotEqual(boat.TUNNEL_PORT, inference.PORT)
         gateway = Path(__file__).with_name("gateway").read_text()
