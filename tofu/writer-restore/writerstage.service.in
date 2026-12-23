@@ -1,0 +1,20 @@
+[Unit]
+Description=One attended writer staging window
+
+[Service]
+Type=exec
+Slice=system.slice
+Delegate=yes
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/writerstage/launch
+Restart=no
+KillMode=control-group
+KillSignal=SIGKILL
+SendSIGKILL=yes
+RuntimeMaxSec=1200s
+RuntimeRandomizedExtraSec=0
+LimitCORE=0
+UMask=0077
+StandardInput=null
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=yes
