@@ -44,16 +44,15 @@ def _addresses(conn, address):
             and ip_address(remote) in net and remote != address and 0 < port <= 65535)
 
 
-def _frame(sock):
+def _frame(sock, deadline):
     # cloud_transport._post uses HTTPSConnection with a fixed explicit Host.
-    deadline = time.monotonic() + 4
 
     def read(count):
         remaining = deadline - time.monotonic()
         require(remaining > 0)
         sock.settimeout(remaining)
         block = sock.recv(count)
-        require(block)
+        require(block and time.monotonic() < deadline)
         return block
 
     packet = bytearray()
@@ -87,39 +86,59 @@ def _frame(sock):
 
 
 def _request(sock, action):
-    received, token, data = _frame(sock)
+    received, token, data = _frame(sock, time.monotonic() + 4)
     require(received == action)
     return token, data
 
 
-def serve_one(conn, address, ctx, stream, next_step):
+def serve_one(conn, address, ctx, stream, next_step, *, deadline):
     """Take ownership of a socket. next_step(phase, sequence) is local only.
 
     Returns no job result. A bad frame, uncertain write or interruption
     permanently holds this stream. Never resume after disconnect failure.
     """
+    def remaining():
+        left = deadline - time.monotonic()
+        require(0 < left <= 4)
+        return left
+
+    def timed(callback):
+        def bounded():
+            remaining()
+            value = callback()
+            remaining()
+            return value
+        return bounded
+
     with conn, stream.lock:
         try:
             require(type(stream) is Stream and stream.phase not in ("held", "pending", "retired"))
             _addresses(conn, address)
             relay = stream.relay
             require(type(relay) is Relay and relay.stream is stream and not relay.held)
-            conn.settimeout(4)
+            conn.settimeout(remaining())
             with ctx.wrap_socket(conn, server_side=True) as sock:
                 require(sock.server_side and sock.version() == "TLSv1.3" and not sock.session_reused)
                 _addresses(sock, address)
-                received, token, raw = _frame(sock)
+                received, token, raw = _frame(sock, deadline)
+                remaining()
                 if received in ("proof-owner", "proof-github"):
                     encoded = relay.receive(sock, token, received, raw)
                 else:
                     require(not relay.paths)
                     action, expected, local = next_step(stream.phase, stream.seq)
+                    remaining()
                     require(re.fullmatch("[a-z]{3,12}", action) and action == received)
+                    if local is not None:
+                        local = timed(local)
                     encoded = stream.receive(sock, token, "/v1/pilot/" + action, raw,
                                              action=action, expected=expected, local=local)
-                sock.settimeout(4)
-                sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                response = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
                              b"Content-Length: " + str(len(encoded)).encode("ascii") + b"\r\n\r\n" + encoded)
+                sock.settimeout(remaining())
+                remaining()
+                sock.sendall(response)
+                remaining()
             return
         except BaseException:
             if stream.phase != "retired":
@@ -138,6 +157,7 @@ def deployment(project_number, subjects, pins):
     subjects, pins = subjects.copy(), pins.copy()
     trusted = cloud_jobs.identity()
     require(cloud_jobs.inventory(project_number, subjects) == trusted.inventory
+            and trusted.inventory == cloud_jobs.APPROVED_INVENTORY
             and digest([trusted.inventory, pins]) == REGISTRY)
     return requests(pins)
 
@@ -219,14 +239,15 @@ class Exchange:
             self._workers[lane] = stream
             self._routes[address] = stream, next_step
 
-    def handle(self, conn):
+    def handle(self, conn, *, deadline):
         with conn:
+            require(0 < deadline - time.monotonic() <= 4)
             _addresses(conn, self._address)
             address, _ = conn.getpeername()
             with self._lock:
                 require(address in self._routes)
                 stream, step = self._routes[address]
-            serve_one(conn, self._address, self._context, stream, step)
+            serve_one(conn, self._address, self._context, stream, step, deadline=deadline)
 
     def finalize(self, lane):
         """Local owner only. Preserve independent execution and retirement checks."""

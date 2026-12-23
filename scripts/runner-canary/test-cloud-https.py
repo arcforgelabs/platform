@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 import socket
+import time
 import ssl
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
@@ -52,6 +53,7 @@ class Boundary(TestCase):
         identity = cloud_jobs.Identity(inventory, common["network"], "2"*64, args["dispatch_key"],
                                        args["observer_key"], common["delegation"])
         self.enterContext(patch.object(cloud_jobs, "IDENTITY", identity))
+        self.enterContext(patch.object(cloud_jobs, "APPROVED_INVENTORY", inventory))
         self.enterContext(patch.object(front, "REGISTRY", front.digest([inventory, pins])))
         hub = front.Exchange(self.root, self.server, changes.pop("context", ctx), **(args | changes), **common)
         common.pop("project_number")
@@ -86,6 +88,9 @@ class Boundary(TestCase):
     def test_deployment_uses_same_registry_as_exchange(self):
         hub, _, subjects = self.exchange()
         pins = hub._pins.copy()
+        with patch.object(cloud_jobs, "APPROVED_INVENTORY", "f" * 64):
+            with self.assertRaises(RuntimeError):
+                front.deployment("1234", subjects, pins)
         jobs = {}
         for lane, (_, request) in front.deployment("1234", subjects, pins).items():
             jobs[lane] = dict(request, name=cloud_jobs.PARENT + "/jobs/writer-" + lane,
@@ -108,7 +113,7 @@ class Boundary(TestCase):
                 args = worker(i)
                 hub.bind(**args)
                 self.conn.getpeername.return_value = (args["address"], 32000)
-                hub.handle(self.conn)
+                hub.handle(self.conn, deadline=time.monotonic()+4)
                 conn, server, _, stream, step = serve.call_args.args
                 self.assertIs(conn, self.conn)
                 self.assertEqual(server, self.server)
@@ -119,10 +124,36 @@ class Boundary(TestCase):
                 self.assertEqual(stream.peer["device"], args["device"])
             self.conn.getpeername.return_value = ("100.100.0.99", 32000)
             with self.assertRaises(RuntimeError):
-                hub.handle(self.conn)
+                hub.handle(self.conn, deadline=time.monotonic()+4)
             self.assertEqual(serve.call_count, 5)
             with self.assertRaises(RuntimeError):
                 hub.finalize("requester")
+
+    def test_response_suppressed_when_callback_exhausts_phase(self):
+        hub, worker, _ = self.exchange()
+        args = worker(0)
+        hub.bind(**args)
+        stream = hub._workers[args["lane"]]
+        context = hub._context = MagicMock()
+        sock = context.wrap_socket.return_value.__enter__.return_value
+        sock.version.return_value = "TLSv1.3"
+        sock.session_reused = False
+        clock = [100.0]
+
+        def late(*args):
+            clock[0] = 100.25
+            return b"{}"
+
+        with (patch.object(front.time, "monotonic", side_effect=lambda: clock[0]),
+              patch.object(front, "_addresses"),
+              patch.object(front, "_frame", return_value=("proof-owner", "token", b"{}")),
+              patch.object(stream.relay, "receive", side_effect=late) as callback,
+              self.assertRaises(RuntimeError)):
+            hub.handle(self.conn, deadline=100.25)
+        callback.assert_called_once()
+        self.conn.settimeout.assert_called_once_with(0.25)
+        sock.sendall.assert_not_called()
+        self.assertEqual(stream.phase, "held")
 
     def test_no_reassignment_or_wrong_order(self):
         hub, worker, subjects = self.exchange()
@@ -188,7 +219,7 @@ class Boundary(TestCase):
               patch.object(client.cloud_signer, "_metadata", return_value="a.b.c"),
               patch.object(stream, "_verify") as verify, ThreadPoolExecutor(1) as pool):
             local, remote = socket.socketpair()
-            served = pool.submit(hub.handle, remote)
+            served = pool.submit(hub.handle, remote, deadline=time.monotonic()+4)
             self.assertEqual(client._challenge(cert_pin, public, stream.peer), stream.pin)
             self.assertIsNone(served.result(timeout=5))
             choose.assert_called_once_with("challenge", 0)
@@ -197,7 +228,7 @@ class Boundary(TestCase):
             local, remote = socket.socketpair()
             callback = Mock()
             choose.return_value = ("input", None, callback)
-            served = pool.submit(hub.handle, remote)
+            served = pool.submit(hub.handle, remote, deadline=time.monotonic()+4)
             with self.assertRaises(OSError):
                 client._post(cert_pin, "reserve", {})
             with self.assertRaises(RuntimeError):

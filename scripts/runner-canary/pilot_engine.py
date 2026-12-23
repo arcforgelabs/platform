@@ -4,6 +4,7 @@ Private journal and exclusive service are installation inputs. There is no
 workflow-controlled path, alternate compute, replay or CLI. Uncertain attempts
 remain reserved, including transport loss before the run number is known.
 """
+from contextlib import ExitStack
 from dataclasses import asdict
 import json
 import time
@@ -61,7 +62,7 @@ def _execute(service, installed, order, terms, inputs, approval, release):
     source, pin, scope = order["source"], order["delegation"], digest(order)
     operation, plan, journal = terms.operation, terms.plan_sha256, service.journal
     release.check(PILOT, plan, operation, "github", time.time())
-    with service.exclusive(pin, scope) as fence:
+    with service.exclusive(pin, scope) as fence, ExitStack() as admission_stack:
         require(fence.check() is True and type(fence.generation) is int and fence.generation > 0
                 and UUID(fence.pause_id).int and str(UUID(fence.pause_id)) == fence.pause_id)
         key = dict(scope=scope, generation=fence.generation, pause_id=fence.pause_id, fence=fence.identity)
@@ -78,6 +79,7 @@ def _execute(service, installed, order, terms, inputs, approval, release):
         else:
             require(not (journal / "intent-remove").exists())
         sent = False
+        admission = None
 
         def current():
             require(fence.identity == key["fence"] and fence.generation == key["generation"]
@@ -88,20 +90,27 @@ def _execute(service, installed, order, terms, inputs, approval, release):
 
             @staticmethod
             def post(path, body):
-                nonlocal sent
+                nonlocal sent, admission
                 require(not sent and path == DISPATCH_PATH and canonical(body) == canonical(terms.dispatch_body()))
                 sent = True
                 require(service.api.get("commits/main")["sha"] == source)
                 release.check(PILOT, plan, operation, "github", time.time())
                 current()
                 if release is not writer_release:
+                    import cloud_listener
+                    admission = admission_stack.enter_context(cloud_listener.preflight(service, key, operation))
+                    current()
                     release.claim()
+                    admission()
                     current()
                 record(journal, "intent-" + operation, dict(order=order, key=key))
                 require(service.consume(key, approval) is True)
                 require(service.api.get("commits/main")["sha"] == source)
                 current()
                 release.check(PILOT, plan, operation, "github", time.time())
+                if release is not writer_release:
+                    admission()
+                    current()
                 return service.api.post(DISPATCH_PATH, terms.dispatch_body())
 
         if operation == "create":
@@ -130,21 +139,42 @@ def _execute(service, installed, order, terms, inputs, approval, release):
         require(service.window_verified(key, job, digest(window), approved) is True)
         current()
 
-        def send(lane, claims, receipt):
-            current()
-            result = service.exchange(key, lane, claims, receipt)
-            current()
-            return result
+        try:
+            with ExitStack() as stack:
+                workers = service if release is writer_release else None
 
-        removal = {k: inputs[k] for k in ("created", "observed")} if operation == "remove" else None
-        receipt = stage(job, service.api.get, window, installed, approved, journal,
-                        lambda claims, row: send("cleanup", claims, row), send, removal=removal)
-        current()
-        service.await_retirement(key, job, digest(receipt))
-        current()
-        for prefix in ("reserved-", "watching-", "staged-", "retired-"):
-            require(digest(read(journal, prefix + run)) == digest(receipt))
-        require(not any((journal / (p + run)).exists() for p in ("uncertain-", "reconcile-")))
+                def send(lane, claims, receipt):
+                    nonlocal workers
+                    current()
+                    if workers is None:
+                        # The reservation now exists. Bind the exact supervised dispatch
+                        # before invoking the first worker, with no reviewed fallback.
+                        import cloud_listener
+                        require(lane == "cleanup")
+                        workers = stack.enter_context(cloud_listener.lifecycle(service, key, job, receipt, admission))
+                        current()
+                    result = workers.exchange(key, lane, claims, receipt)
+                    current()
+                    return result
+
+                removal = {k: inputs[k] for k in ("created", "observed")} if operation == "remove" else None
+                receipt = stage(job, service.api.get, window, installed, approved, journal,
+                                lambda claims, row: send("cleanup", claims, row), send, removal=removal)
+                current()
+                require(workers is not None)
+                if release is not writer_release:
+                    record(journal, "retirement-intent-" + run, dict(key=key, receipt=digest(receipt)))
+                workers.await_retirement(key, job, digest(receipt))
+            current()
+            for prefix in ("reserved-", "watching-", "staged-", "retired-"):
+                require(digest(read(journal, prefix + run)) == digest(receipt))
+            require(not any((journal / (p + run)).exists() for p in ("uncertain-", "reconcile-")))
+            if release is not writer_release:
+                record(journal, "retirement-confirmed-" + run, dict(key=key, receipt=digest(receipt)))
+        except BaseException:
+            if release is not writer_release and not (journal / ("uncertain-" + run)).exists():
+                record(journal, "reconcile-" + run, dict(key=key, run=run))
+            raise
         proof = service.observation(key, job)
         require(type(proof["provider_id"]) is int and proof["provider_id"] > 0)
         credentials = service.credential_context(key)

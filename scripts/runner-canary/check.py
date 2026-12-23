@@ -28,6 +28,9 @@ def check(account):
     if account == "writer-dispatch":
         from dispatch_transport import serve_one
         import cloud_https, cloud_peer, release_snapshot, dispatch_channel, dispatch_evidence, github_evidence
+        import cloud_listener, cloud_readers
+        if cloud_listener.INSTALLATION is not None or cloud_listener.cloud_assignment.AUTHORITY is not None:
+            raise PermissionError("Unexpected dispatch binding during sealed check")
         from jwt.algorithms import get_default_algorithms
         get_default_algorithms()["RS256"]
         return Client, serve_one, release_snapshot.owner, cloud_https.Stream, cloud_peer.google
