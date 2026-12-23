@@ -131,6 +131,61 @@ class Death(unittest.TestCase):
         self.assertFalse(self.result.result(timeout=3))
         self.assertEqual(len(self.deletes), 1)
 
+    def test_owner_loss_slow_post_retires_authenticated_id(self):
+        import socket
+        from threading import Event
+        import time
+        from unittest.mock import patch
+        import stage_ipc as ipc
+
+        # Keep real pidfd supervision, ledger and broker. Stand in only for
+        # supervisor peer provisioning, and advance the wire clock during POST.
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        for sock in (a, b):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            sock.settimeout(3)
+        uid = self.local.window.uid
+        parties = [ipc.Party(i+50, uid+j, uid+j, i+10) for i, j in enumerate((1, 0, 2, 3))]
+        pins = ipc.Pins(*parties, self.local.window, self.local.attempt, time.monotonic_ns()+1190_000_000_000)
+        submitted, finish = Event(), Event()
+        tick = Mock(wraps=time)
+        offset = 0
+        tick.monotonic_ns.side_effect = lambda: time.monotonic_ns() + offset
+
+        def delayed(api, method, *args):
+            reply = self.request(api, method, *args)
+            if method == "POST":
+                submitted.set()
+                self.assertTrue(finish.wait(3))
+            return reply
+
+        self.local.mint.Api.request.side_effect = delayed
+        with patch.object(ipc, "time", tick), patch.object(ipc._Wire, "_ready"), ThreadPoolExecutor(2) as pool:
+            service = pool.submit(ipc.serve_watch_broker, b, pins, self.broker)
+            try:
+                self.monitor.broker = ipc.watch_broker(a, pins)
+                issuing = pool.submit(watch.provider._Expiry(self.local).issue)
+                self.assertTrue(submitted.wait(2))
+                self.owner.stdin.close()
+                self.owner.wait(timeout=2)
+                until = time.monotonic()+2
+                while not self.broker.stopped and time.monotonic() < until:
+                    time.sleep(0.005)
+                self.assertTrue(self.broker.stopped)
+                offset = 45_000_000_000
+                finish.set()
+                with self.assertRaises(RuntimeError):
+                    issuing.result(timeout=2)
+                self.assertFalse(self.result.result(timeout=3))
+                self.assertEqual(self.deletes, [watch.provider.BASE + "/" + self.parent])
+                self.assertIn("received", self.local.ledger.records)
+                self.assertIn("closed", self.local.ledger.records)
+                self.assertIsNone(self.local.source._vault)
+            finally:
+                finish.set()
+                a.close()
+                self.assertFalse(service.result(timeout=4))
+
     def test_death(self):
         watch.provider._Expiry(self.local).issue()
         self.assertFalse(self.lost())
