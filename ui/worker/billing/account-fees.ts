@@ -1,3 +1,4 @@
+import type Stripe from 'stripe'
 import { minimumCredits } from './credit-quote'
 import type { Pilot } from './reconcile'
 
@@ -145,7 +146,7 @@ export function quoteAccount(
   const deal = d && d.from <= now && now < d.until ? d : undefined
   if (deal) cap = Math.min(cap, rate(deal.bps))
   // Each band starts at its inclusive lower bound. Allocate rounded
-  // differences so the invoice always sums to one rounded service fee.
+  // differences so the internal portions sum to one rounded service fee.
   const lines = []
   let weighted = 0
   let fee = 0
@@ -247,4 +248,46 @@ export function verifyGrant(
       c.amountCents === q.face
   )
   return c.id
+}
+
+// Use the existing tax-coded products. Names are catalogue configuration.
+// Never expose contract IDs, subscription IDs or internal allocations.
+export function creditCheckoutDetails(
+  q: ReturnType<typeof quoteAccount>,
+  creditProduct: string,
+  feeProduct: string
+) {
+  check(creditProduct && feeProduct && creditProduct !== feeProduct)
+  const reasons = new Set<string>()
+  for (const part of q.lines) {
+    if (part.bps >= 3000) continue
+    if (part.bps === part.tier) reasons.add('Lifetime purchase discount')
+    else if (part.bps === q.perkBps) reasons.add('Subscription discount')
+    else reasons.add('Negotiated rate')
+  }
+  const saved = Math.round((q.face * 3000) / 10000) - q.fee
+  const message =
+    reasons.size === 0
+      ? 'Standard credit purchase fee of 30%.'
+      : saved === 0
+        ? [...reasons].join(' + ') + ' applied before rounding.'
+        : `${[...reasons].join(' + ')}. You saved A$${(saved / 100).toFixed(2)} on the standard 30% fee.`
+  const item = (product: string, unit_amount: number) => ({
+    quantity: 1,
+    price_data: {
+      product,
+      unit_amount,
+      currency: 'aud',
+      tax_behavior: 'exclusive' as const,
+    },
+  })
+  return {
+    line_items: [
+      item(creditProduct, q.face),
+      ...(q.fee ? [item(feeProduct, q.fee)] : []),
+    ],
+    custom_text: { submit: { message } },
+    invoice_creation: { enabled: true, invoice_data: { description: message } },
+    automatic_tax: { enabled: true },
+  } satisfies Stripe.Checkout.SessionCreateParams
 }

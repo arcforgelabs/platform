@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest'
-import { quoteAccount, reconcilePurchase, verifyGrant } from './account-fees'
+import {
+  creditCheckoutDetails,
+  quoteAccount,
+  reconcilePurchase,
+  verifyGrant,
+} from './account-fees'
 import { parseCreditAmount, quickCredits } from './credit-quote'
 
 const pilot = { accountId: 'c12345', customer: 'cus_one', live: false }
@@ -233,4 +238,63 @@ it('spans all bands with one rounding and immutable fee lines', () => {
   )
   expect(split.lines.map((l) => l.fee)).toEqual([2, 124])
   expect(split.fee).toBe(126)
+})
+it('shows one purchase fee and the same savings explanation at Checkout and on the invoice', () => {
+  const q = quoteAccount({ ...account, paid: [paid] }, 'next', 2000, 10)
+  const details = creditCheckoutDetails(q, 'prod_credits', 'prod_fee')
+  expect(
+    details.line_items.map((i) => [
+      i.price_data.product,
+      i.price_data.unit_amount,
+    ])
+  ).toEqual([
+    ['prod_credits', 2000],
+    ['prod_fee', 550],
+  ])
+  const memo = details.invoice_creation.invoice_data.description
+  expect(memo).toContain('Lifetime purchase discount')
+  expect(memo).toContain('A$0.50')
+  expect(details.custom_text.submit.message).toBe(memo)
+  expect(
+    creditCheckoutDetails(quote(500), 'credit', 'fee').custom_text.submit
+      .message
+  ).toContain('Standard')
+})
+it('names the winning benefit and omits waived charges', () => {
+  const a = {
+    ...account,
+    subscription: {
+      ...pilot,
+      id: 'sub_private',
+      status: 'active',
+      paidUntil: 11,
+      bps: 2000,
+    },
+  }
+  const render = (bps: number) =>
+    creditCheckoutDetails(
+      quoteAccount(
+        {
+          ...a,
+          deal: {
+            accountId: pilot.accountId,
+            id: 'private',
+            from: 1,
+            until: 12,
+            bps,
+          },
+        },
+        'new',
+        500,
+        10
+      ),
+      'credits',
+      'fee'
+    )
+  expect(render(2500).custom_text.submit.message).toContain(
+    'Subscription discount'
+  )
+  expect(render(0).custom_text.submit.message).toContain('Negotiated rate')
+  expect(render(0).line_items).toHaveLength(1)
+  expect(JSON.stringify(render(0))).not.toContain('private')
 })

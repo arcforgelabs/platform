@@ -7,7 +7,7 @@ Do not reuse that path for these prices.
 Split the purchase where lifetime paid face reaches A$100, A$1,000 and
 A$100,000. Each portion gets the lowest of its band (30%, 25%, 20%, 15%),
 active paid subscription rate and signed rate. Round the cumulative fee
-to cents, halves up, and assign the difference to each invoice line.
+to cents, halves up. Keep each portion in the internal quote only.
 With A$90 paid, A$20 buys A$20 credit. Charge A$3 on the first A$10 and
 A$2.50 on the next A$10. Total A$25.50 before Stripe Tax. No fee on spending. Keep the A$5 minimum, A$20/50/100
 shortcuts and custom amounts from `credit-quote.ts`.
@@ -32,7 +32,11 @@ shortcuts and custom amounts from `credit-quote.ts`.
    creating [Checkout](https://docs.stripe.com/api/checkout/sessions/create).
    Bind customer, product IDs, session and mode. Use one idempotency key per
    request. Store separate exclusive-tax AUD face and fee lines.
-   Emit one fee line per nonzero portion and verify the full breakdown. Check final
+   Use products named “Arc Forge credits” and “Credit purchase fee”.
+   Send one combined fee line, omitted when waived. Verify the combined
+   amount against the saved quote. Show the same savings explanation in
+   Checkout and the [invoice memo](https://docs.stripe.com/invoicing/customize).
+   Confirm product names, tax codes and rendered copy in a sandbox before use. Check final
    totals against Stripe limits. Parallel quotes see only settled purchases
    plus their own amount. Retries must reload the saved quote.
 4. Verify [webhook signatures](https://docs.stripe.com/webhooks), then
