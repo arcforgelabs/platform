@@ -138,6 +138,14 @@ class Authority:
                 require(db.execute("SELECT target FROM targets WHERE target=?", (target,)).fetchone() == (target,))
             active = {row[0] for row in db.execute("SELECT target FROM attempts WHERE released IS NULL")}
             require(not active if restore else target not in active and ALL not in active)
+            if target == "pilot":
+                # Refuse an lease that cannot be released before creating a durable hold.
+                # The same BEGIN IMMEDIATE covers admission and the insert.
+                rows = db.execute("SELECT pause,released,evidence,signature FROM attempts "
+                                  "WHERE target='pilot' LIMIT 2").fetchall()
+                require(len(rows) < 2)
+                if rows:
+                    self._predecessor(rows[0], pause)
             if restore:
                 pause = str(uuid4())
                 db.execute("UPDATE authority SET pause=?", (pause,))
@@ -160,11 +168,37 @@ class Authority:
         with self.transaction() as (db, pause):
             return self.matches(db, pause, attempt) and time.time() < attempt.deadline
 
-    def release(self, attempt, completion, observer):
+    def continuity(self, db, attempt, previous):
+        # This installation has exactly one pilot pair. Other targets neither
+        # consume a position nor serialize behind this evidence check.
+        if attempt.target != "pilot":
+            require(previous is None)
+            return
+        rows = db.execute("SELECT pause,released,evidence,signature FROM attempts "
+                          "WHERE target='pilot' AND generation < ?", (attempt.generation,)).fetchall()
+        if previous is None:
+            require(not rows)
+            return
+        require(re.fullmatch("[a-f0-9]{64}", previous) and len(rows) == 1)
+        require(self._predecessor(rows[0], attempt.pause_id) == previous)
+
+    def _predecessor(self, row, expected_pause):
+        pause, released, data, signature = row
+        require(pause == expected_pause and type(data) is type(signature) is bytes)
+        statement = json.loads(data)
+        require(data == canonical(statement) and digest(statement) == released
+                and re.fullmatch("[a-f0-9]{64}", statement["completion"]) and statement["target"] == "pilot"
+                and statement["installation"] == self.control and statement["delegation"] == self.delegation
+                and statement["pause_id"] == pause and "prior_completion" not in statement)
+        Ed25519PublicKey.from_public_bytes(self.audit_key).verify(signature, b"writer-2059/fence-release\0" + data)
+        return statement["completion"]
+
+    def release(self, attempt, completion, observer, *, previous=None):
         """Independent supervisor only. Closing a context never frees a slot."""
         require(re.fullmatch("[a-f0-9]{64}", completion))
         with self.transaction() as (db, pause):
             require(self.matches(db, pause, attempt))
+            self.continuity(db, attempt, previous)
         started = time.monotonic()
         issued = int(time.time())
         challenge = dict(installation=self.control, delegation=self.delegation,
@@ -174,11 +208,15 @@ class Authority:
                          completion=completion, nonce=str(uuid4()))
         expected = dict(challenge, cumulative=True, complete=True, signed_out=True,
                         credentials_retired=True, executor_stopped=True, pending=[], uncertain=[])
+        if previous is not None:
+            challenge["prior_completion"] = previous
+            expected.update(prior_completion=previous, no_intervening_admin=True, no_intervening_pilot=True)
         raw, signature = observer(json.loads(canonical(challenge)))
         require(type(raw) is bytes and type(signature) is bytes and raw == canonical(expected))
         Ed25519PublicKey.from_public_bytes(self.audit_key).verify(signature, b"writer-2059/fence-release\0" + raw)
         with self.transaction() as (db, pause):
             require(self.matches(db, pause, attempt))
+            self.continuity(db, attempt, previous)
             require(issued <= time.time() < issued + 5 and 0 <= time.monotonic() - started < 5)
             require(db.execute("UPDATE attempts SET released=?, evidence=?, signature=? WHERE generation=? AND released IS NULL",
                                (digest(expected), raw, signature, attempt.generation)).rowcount == 1)

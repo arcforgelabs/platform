@@ -182,7 +182,7 @@ def _execute(cfg, job, order, data, staff, approval, check):
         return result
 
 
-def _complete():
+def _complete(binding=None):
     cfg = INSTALLATION
     require(type(cfg) is Installation and os.getuid() == os.geteuid() > 0
             and cfg.workspace.is_absolute() and cfg.workspace.resolve(strict=True) == cfg.workspace
@@ -193,6 +193,11 @@ def _complete():
             and not set(os.environ).intersection({"SSL_CERT_DIR", "SSL_CERT_FILE", "SSLKEYLOGFILE"}))
     private(cfg.journal)
     job, order, data, staff, approval = _bind(cfg)
+
+    if binding is not None:
+        expected = dict(key=data["key"], run=order["run"], dispatch=order["dispatch"],
+                        receipt=digest(data["receipt"]))
+        require(type(binding) is bytes and binding == canonical(expected))
 
     def check():
         require(INSTALLATION is cfg and cfg.current(dict(data["key"])) is True
@@ -213,7 +218,22 @@ def _complete():
         record(cfg.journal, "completion-retired", order)
     check()
     record(cfg.journal, "completion-confirmed", dict(order, result=result))
-    return digest(dict(order, result=result))
+    confirmed = digest(dict(order, result=result))
+    if binding is None:
+        return confirmed
+    return dict(binding=digest(expected), confirmed=confirmed, provider_id=result["provider_id"],
+                lineage=result["lineage"], effect=staff["effect"], created=digest(data["plan_receipt"]),
+                generation=result["generation"], evidence=order["evidence"], database=order["database"])
+
+
+def bound(binding):
+    """Authenticated private Runner B ingress only. No caller-selected evidence."""
+    try:
+        require(type(binding) is bytes and 0 < len(binding) <= 1024)
+        return _complete(binding)
+    except Exception:
+        pass
+    raise RuntimeError("Bound completion held. Reconcile without replay.")
 
 
 def complete():
