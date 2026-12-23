@@ -47,7 +47,12 @@ class Wiring(unittest.TestCase):
 
     def test_broker_exact_once(self):
         party = worker.Party(381, 0, 0, 11)
-        local = worker.Broker("a"*32, "b"*32, Mock(), party, Mock(), Mock(), Mock(), Mock())
+        self.enterContext(patch.object(worker.state, "INSTALLATION", None))
+        pair = (object(), object())
+        lease = self.enterContext(patch.object(worker.state, "lease", return_value=nullcontext(pair)))
+        serve = Mock(return_value=nullcontext())
+        local = worker.Broker("a"*32, "b"*32, Mock(), party, Mock(), Mock(), Mock(), Mock(),
+                              Mock(), serve)
         install = self.install("broker", local)
         client = object()
         channel = Mock(return_value=nullcontext(object()))
@@ -68,6 +73,8 @@ class Wiring(unittest.TestCase):
             self.assertIs(result.mint, local.mint)
             self.assertEqual(set(vars(result)), {"api", "mint", "readback"})
             readback.assert_called_once_with(self.pins.window, self.pins.attempt, local.mint, client)
+        lease.assert_called_once_with(self.pins, local.mint, client)
+        serve.assert_called_once_with(self.pins, pair)
         channel.assert_called_once_with(self.pins, party)
         self.opening.assert_called_once_with(self.pins)
 

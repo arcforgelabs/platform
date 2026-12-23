@@ -10,6 +10,7 @@ from stage_ipc import Party, Pins
 from stage_ledger import require
 from stage_readback import Readback
 import stage_provider as provider
+import stage_state_lease as state
 import stage_runtime as runtime
 import stage_staff as staff
 import stage_staff_channel as handoff
@@ -37,6 +38,8 @@ class Broker:
     volatile_scratch: object
     cleanup_armed: object
     private_config: object
+    state_gate: object
+    serve_state: object
 
 
 @dataclass(frozen=True)
@@ -101,16 +104,20 @@ def _broker(pins, local, current):
         with handoff.connect(pins, peer) as receiver:
             yield receiver
 
-    require(staff.INSTALLATION is None)
+    require(staff.INSTALLATION is None and state.INSTALLATION is None
+            and local.state_gate is not None and callable(local.serve_state))
+    state.INSTALLATION = local.state_gate
     staff.INSTALLATION = SimpleNamespace(mint=local.mint, isolated=local.isolated,
         volatile_scratch=local.volatile_scratch, cleanup_armed=local.cleanup_armed,
         private_config=local.private_config, staff_channel=connect)
     with staff.account(pins) as api:
         require(used)
         current()
-        readback = Readback(pins.window, pins.attempt, local.mint, api)
-        current()
-        yield SimpleNamespace(mint=local.mint, api=api, readback=readback)
+        with state.lease(pins, local.mint, api) as pair, local.serve_state(pins, pair):
+            current()
+            readback = Readback(pins.window, pins.attempt, local.mint, api)
+            current()
+            yield SimpleNamespace(mint=local.mint, api=api, readback=readback)
 
 
 def bind(role, implementation):

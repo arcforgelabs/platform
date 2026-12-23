@@ -38,8 +38,12 @@ def canonical(value):
 
 def private(fd):
     info = os.fstat(fd)
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0
             and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= 16384)
+    if info.st_nlink != 1:
+        require(fd == 8 and info.st_nlink == 0 and not os.get_inheritable(fd)
+                and os.readlink("/proc/self/fd/8") == "/memfd:restore-profile (deleted)"
+                and fcntl.fcntl(fd, fcntl.F_GET_SEALS) & SEALS == SEALS)
     data = os.pread(fd, 16385, 0)
     require(len(data) == info.st_size and b"\x00" not in data)
     return data.decode()
@@ -125,13 +129,22 @@ class Reader:
             ticket = dict(self.ticket)
             require(self.owner.matches(ticket) is True)
             env["TF_VAR_boot_ticket"] = canonical(ticket).decode()
-        result = subprocess.run([self.core, *args], env=env, stdin=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, stdout=subprocess.PIPE if show else subprocess.DEVNULL,
-                                timeout=min(120, self.limit-time.monotonic()), check=False,
-                                pass_fds=(self.fd,) if plan or show else ())
-        require(result.returncode == 0)
+        try:
+            if getattr(self, "supervised", False):
+                from stage_process import invoke
+                out = invoke(self, args, env, min(120, self.limit-time.monotonic()),
+                             show=show, saved=plan or show)
+            else:
+                result = subprocess.run([self.core, *args], env=env, stdin=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, stdout=subprocess.PIPE if show else subprocess.DEVNULL,
+                                        timeout=min(120, self.limit-time.monotonic()), check=False,
+                                        pass_fds=(self.fd,) if plan or show else ())
+                require(result.returncode == 0)
+                out = result.stdout
+        finally:
+            env.clear()
         self.check()
-        return result.stdout
+        return out
 
     def prepare(self):
         require(not self.started)
@@ -163,12 +176,13 @@ def review(source, *, continuation=None):
     require(os.getuid() == os.geteuid() == 0 and owner is not None and owner.source == source
             and re.fullmatch("[a-f0-9]{40}", source) and re.fullmatch("[a-f0-9]{64}", owner.bundle))
     locked()
-    env = profile()
+    env = profile() if continuation is None else {}
     path = Path(__file__).with_name("stage_plan.py")
     require(digest(path.read_bytes()) == owner.verifier_sha256)
     # This must durably consume the unique qualified offer before any plan.
     attempt, ticket = owner.claim(source, owner.bundle)
     fd = os.memfd_create("restore-private", os.MFD_ALLOW_SEALING | os.MFD_CLOEXEC)
+    reader = executor = None
     try:
         identity = os.fstat(fd)
         reader = Reader(owner, source, attempt, ticket, env, fd)
@@ -177,7 +191,14 @@ def review(source, *, continuation=None):
         spec.loader.exec_module(module)
         module.SOURCE, module.DIGEST, module.READER = source, reader.bundle, reader
         gate = module.review
-        reader.prepare()
+        if continuation is None:
+            reader.prepare()
+        else:
+            from stage_execute import Executor
+            require(continuation is owner is INSTALLATION and type(owner.policy.executor) is Executor)
+            reader.supervised = True
+            executor = owner.policy.executor
+            executor.prepare_once(reader)
         receipt = gate(attempt, reader.ticket, reader.saved)
         exact = canonical(receipt)
         reader.check()
@@ -193,6 +214,13 @@ def review(source, *, continuation=None):
             reader.check()
             continuation.commit(fd, identity, exact, authorization)
     finally:
+        env.clear()
+        if reader is not None:
+            reader.env.clear()
+            reader.ticket.clear()
+            reader.saved = None
+        if executor is not None:
+            executor.reader = executor.pair = None
         os.close(fd)
 
 

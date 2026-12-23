@@ -18,7 +18,11 @@ base = import_module("test-stage-link")
 class Purchase(unittest.TestCase):
     def setUp(self):
         key = Ed25519PrivateKey.generate()
-        self.pricing, self.approval, self.executor = Mock(), Mock(), Mock()
+        from stage_execute import Executor
+        self.pricing, self.approval = Mock(), Mock()
+        self.executor = object.__new__(Executor)
+        self.executor.prepare_once = native.Reader.prepare
+        self.executor.execute_once = Mock()
         def synthetic(pin, message, signature):
             self.assertEqual(pin, link.purchase_key.KEY)
             key.public_key().verify(signature, message)
