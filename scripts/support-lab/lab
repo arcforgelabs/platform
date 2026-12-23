@@ -51,12 +51,18 @@ case ${1:-up} in
     systemctl is-active --quiet "$prefix-open"
     echo 'Open http://127.0.0.1:32903/chatwoot in the address bar within two minutes.'
     exit;;
-  up|db|preview|check) ;;
-  *) echo 'Usage: lab up|status|stop|check|preview|open [conversation]'; exit 2;;
+  up|db|preview|check|multiplayer) ;;
+  *) echo 'Usage: lab up|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
 esac
 user=${LAB_USER:-${SUDO_USER:-arcforge-local-pilot}}
 [[ $(id -u "$user") != 0 ]] || { echo 'Select an unprivileged LAB_USER'; exit 1; }
 home=$(getent passwd "$user" | cut -d: -f6)
+if [[ ${1:-} == multiplayer ]]; then
+  owned web
+  systemctl is-active --quiet "$prefix-desk-proxy"
+  runuser -u "$user" -- /usr/bin/python3 -I scripts/support-lab/multiplayer.py <"$state/staff.json"
+  exit
+fi
 preview(){
   local mode=$1
   local opts=(env -i "HOME=$home" PATH=/usr/local/bin:/usr/bin:/bin PORT=32886)

@@ -313,7 +313,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       }
       ctx.staffAccount='cstaf0'
       ctx.draftPortal={slug:'lab',locale:'en'}
-      ctx.supportRuntime=real?desk.runtime(lab.runtime):lab.runtime
+      ctx.supportRuntime=real?desk.runtime(lab.runtime,noteRoute[1]):lab.runtime
       ctx.dir={...dir,roleOf:async (org,user)=>org==='cstaf0' && user===uid?'owner':real?
         (await one('select role from fixture.membership where account=$1 and uid=$2',org,user))?.role:dir.roleOf(org,user)}
       ctx.claws={get:async key=>key==='claws'?JSON.stringify([...JSON.parse(await claws.get(key)),

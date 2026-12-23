@@ -75,6 +75,25 @@ or existing OpenClaw agent are required.
    another user, another account and a fresh ticket by the original user.
    The preview simulates staff access. Use a trusted single-user machine.
 
+## Test staff handover
+
+Run `sudo bash scripts/support-lab/lab multiplayer` after lab up. This opt-in
+test creates a new synthetic ticket, sends public replies through the local
+Chatwoot API as Avery Lab and Morgan Lab, and adds a private decoy note.
+It checks that the follow-up draft uses Morgan’s correction, that the two
+staff messages are the only public replies and that separate tickets, users
+and accounts do not receive these codes. Test staff credentials stay outside
+the preview profile in a root-only file and go to the test driver via stdin.
+
+For manual testing, send a public reply from the local Chatwoot dashboard,
+then ask a follow-up from Platform. At draft time the bridge reads the
+verified public text history in order, including staff display names. Staff
+messages alone do not run the model. Chatwoot private notes are excluded.
+The model can still see its own earlier drafts in its session. Check the
+draft against the actual replies before using it. If the history changes
+during generation, exceeds 20,000 UTF-8 bytes or cannot be verified, the
+bridge withholds the draft for human handling.
+
 ## Commands
 
 Use these arguments with `sudo bash scripts/support-lab/lab`.
@@ -86,6 +105,7 @@ Use these arguments with `sudo bash scripts/support-lab/lab`.
 | preview | Rebuild and restart only the kit preview after Worker changes. |
 | stop | Stop kit services and remove the containers. Keep data and login. |
 | up | Start the services, apply migrations, seed missing records and run the preview. |
+| multiplayer | Exercise two synthetic staff identities and follow-up isolation. |
 | check | Create a synthetic ticket and verify automatic private drafting. |
 
 Loopback ports are 32886 for Platform, 32900 for Chatwoot and 32901 for account

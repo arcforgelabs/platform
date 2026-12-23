@@ -17,6 +17,19 @@ unless inbox
 end
 abort unless inbox.channel.hmac_mandatory?
 inbox.inbox_members.find_or_create_by!(user: user)
+# Two distinct human test identities. Their tokens are only for the local test driver.
+staff = %w[Avery Morgan].map do |name|
+  agent = User.find_or_initialize_by(email: "#{name.downcase}@example.invalid")
+  if agent.new_record?
+    agent.name = "#{name} Lab"
+    agent.password = "Ll1!#{SecureRandom.hex(24)}"
+    agent.skip_confirmation!
+    agent.save!
+  end
+  account.account_users.find_or_create_by!(user: agent) { |u| u.role = :agent }
+  inbox.inbox_members.find_or_create_by!(user: agent)
+  {id: agent.id, name: agent.name, token: agent.access_token.token}
+end
 portal = account.portals.find_or_create_by!(slug: 'lab') do |p|
   p.name = 'Support Lab'
   p.config = { 'default_locale' => 'en', 'allowed_locales' => ['en'] }
@@ -45,4 +58,4 @@ end
 hook = account.webhooks.find_or_initialize_by(url: 'http://127.0.0.1:32902/webhooks/chatwoot')
 hook.update!(subscriptions: %w[message_created message_updated conversation_status_changed])
 ::Redis::Alfred.delete(::Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
-puts 'LAB_CONFIG=' + {webhookSecret:hook.secret,accountId:account.id,inboxId:inbox.id,token:user.access_token.token,identityKey:inbox.channel.hmac_token}.to_json
+puts 'LAB_CONFIG=' + {staff:staff,webhookSecret:hook.secret,accountId:account.id,inboxId:inbox.id,token:user.access_token.token,identityKey:inbox.channel.hmac_token}.to_json

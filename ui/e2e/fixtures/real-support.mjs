@@ -45,8 +45,11 @@ export async function localPools(load) {
 
 export async function realChatwoot(load, data) {
   const { accountId, inboxId, token, identityKey, webhookSecret } = profile()
-  const { createChatwootReader, platformContactIdentifier } =
-    await load('chatwoot-api')
+  const {
+    createChatwootReader,
+    platformContactIdentifier,
+    readLinkedChatwootConversation,
+  } = await load('chatwoot-api')
   const { processChatwootProvision } = await load('chatwoot-provision')
   const { processChatwootDelivery } = await load('chatwoot-delivery')
   const scope = { accountId, inboxIds: new Set([inboxId]) }
@@ -119,11 +122,82 @@ export async function realChatwoot(load, data) {
   const link = async (ticket) =>
     db
       .prepare(
-        `SELECT l.conversation_id,l.contact_id,t.account_id,t.opened_by
+        `SELECT l.conversation_id,l.contact_id,t.account_id,t.opened_by,t.box_id
     FROM support_chatwoot_links l JOIN support_tickets t ON l.ticket_id=t.id WHERE l.ticket_id=? AND l.account_id=? AND l.inbox_id=? AND l.destination_blocked=0`
       )
       .bind(ticket, accountId, inboxId)
       .first()
+  // Only accept a complete public transcript of this verified Platform ticket.
+  // The signed event triggers the read but contributes no text or identities.
+  async function publicHistory(ticket, input) {
+    const row = await link(ticket)
+    if (!row || row.conversation_id !== input.conversation) return null
+    const scope = await platformContactIdentifier(
+      row.account_id,
+      JSON.stringify([row.opened_by, row.box_id])
+    )
+    if (
+      input.conversationScope !==
+      (await platformContactIdentifier(
+        scope,
+        JSON.stringify([
+          ticket,
+          accountId,
+          inboxId,
+          row.conversation_id,
+          row.contact_id,
+        ])
+      ))
+    )
+      return null
+    const snapshot = await readLinkedChatwootConversation(reader, {
+      accountId,
+      inboxId,
+      conversationId: row.conversation_id,
+      contactId: row.contact_id,
+      expectedIdentifier: await platformContactIdentifier(
+        row.account_id,
+        row.opened_by
+      ),
+    })
+    const latest = snapshot.messages.at(-1)
+    if (
+      snapshot.channel !== 'Channel::Api' ||
+      snapshot.state !== 'open' ||
+      latest?.id !== input.message ||
+      latest.direction !== 'incoming' ||
+      latest.text !== input.question
+    )
+      return null
+    const { results } = await db
+      .prepare(
+        `SELECT d.remote_message_id,d.source_id,m.body FROM support_messages m
+        JOIN support_chatwoot_delivery d ON d.message_id=m.id
+        WHERE m.ticket_id=? AND m.author_kind='customer' AND m.author_uid=? AND d.remote_message_id IS NOT NULL`
+      )
+      .bind(ticket, row.opened_by)
+      .all()
+    const delivered = new Map(results.map((m) => [m.remote_message_id, m]))
+    const history = []
+    for (const m of snapshot.messages) {
+      if (m.direction === 'incoming') {
+        const record = delivered.get(m.id)
+        if (
+          !record ||
+          record.source_id !== m.sourceId ||
+          record.body !== m.text
+        )
+          return null
+        if (m.id !== input.message)
+          history.push({ role: 'customer', text: m.text })
+      } else {
+        if (!m.staffName?.trim()) return null
+        history.push({ role: 'staff', name: m.staffName, text: m.text })
+      }
+    }
+    // Never silently drop a correction from a long conversation.
+    return Buffer.byteLength(JSON.stringify(history)) <= 20000 ? history : null
+  }
   return {
     config: () => ({ reader, accountId, platformInboxId: inboxId, provision }),
     async deliver(ticket) {
@@ -190,7 +264,7 @@ export async function realChatwoot(load, data) {
     },
     listen: (draft) =>
       listen({ load, db, reader, accountId, inboxId, webhookSecret, draft }),
-    runtime(base) {
+    runtime(base, ticket) {
       return {
         ...base,
         async guidedDraft(binding, input) {
@@ -208,7 +282,10 @@ export async function realChatwoot(load, data) {
             createHmac('sha256', identityKey)
               .update(JSON.stringify(parts))
               .digest('hex')
+          const history = await publicHistory(ticket, input)
+          if (!history) return null
           const text = await generate({
+            history,
             ...turn,
             thread: key('thread', accountId, inboxId, turn.conversation),
             owner: key(
@@ -218,6 +295,11 @@ export async function realChatwoot(load, data) {
               conversationScope
             ),
           })
+          if (
+            JSON.stringify(history) !==
+            JSON.stringify(await publicHistory(ticket, input))
+          )
+            return null
           if (typeof text !== 'string' || !text.trim()) return null
           if (/<[^>]+>|tool_calls|function_calls|tool_search/i.test(text))
             return 'Staff review needed.'
