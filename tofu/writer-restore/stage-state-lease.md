@@ -13,7 +13,7 @@ dedicated bucket, expiring at the approved UTC end within 1200 seconds.
 Only the name seed differs. The direct ID and SHA256-derived S3 secret carry
 bucket-wide authority including boot objects. The two intended object paths
 in the durable request constrain the planner contract only. The policy cannot
-enforce them. No session token or provider read/write test is introduced.
+enforce them. No additional session token is introduced.
 The reviewed private planner must constrain its exact versions.tf, default
 workspace, state and lock keys, inherited lock and process tree, backend list
 queries and any provider plugin access. Never log, persist or forward the key
@@ -59,10 +59,13 @@ The independent drain gate must permit cleanup of a never-delivered owned
 token. After exact deletion and inventory restoration accept only an explicit
 invalid-token envelope (code 1000, exact message Invalid API Token and HTTP
 400, 401 or 403). Cloudflare does not guarantee this specific deleted-token
-response. Any other response remains unresolved without a retry. No S3
-operation is performed. This verifies rejection of the account bearer only.
-It cannot demonstrate propagation to R2 S3 or the absence of cached access.
-The broker process must exit to discard any remaining in-memory copies.
+response. Any other response remains unresolved without a retry.
+The same broker separately checks storage access with the same key against
+only terraform.tfstate.tflock. It signs one GET before delivery and one after
+withdrawal inside the original window. Require 404 NoSuchKey first and 403
+InvalidAccessKeyId afterward. The broker discards an unexpected lock response
+and refuses to continue. No state download, lock write or list by the probe.
+A generic refusal, timeout or unexpected response leaves cleanup unresolved.
 
 The broker's finally block is only the normal withdrawal path. The external
 retirement authority must cover failures before ID capture, cancellation,

@@ -172,7 +172,9 @@ def _start(local, connect_once):
         _need(not os.listdir(fd) and local.current() is True)
         pin = local.window.check(local.attempt)
         issued = time.monotonic_ns()
-        _claim(fd, "start", _line({"pin": pin, "issued": issued}))
+        from stage_start import record
+        start = record(local.window, local.attempt, issued)
+        _claim(fd, "start", start)
         _need(local.current() is True and local.window.check(local.attempt) == pin)
         subprocess.run((*_ARGS, "start", "writerstage.service"), timeout=8,
                        check=True, cwd="/", env=_ENV, stdin=_NULL, stdout=_NULL, stderr=_NULL)
@@ -191,6 +193,9 @@ def _start(local, connect_once):
         fds = _identities(stack, row, local)
         with _locked() as fd:
             unit._absent(_CONTROL / "withdraw")
+            _need(_record(_CONTROL / "start") == start
+                  and _record(_CONTROL / "launcher") == _line(dict(
+                      pid=row["launcher"], start=hashlib.sha256(start).hexdigest())))
             _claim(fd, "observed", _line({"hold": digest, "pin": pin}))
         _need(local.current() is True and time.monotonic_ns() < row["deadline_ns"])
         _alive(fds)
