@@ -39,7 +39,7 @@ export async function prepaidControl(request, env, verifyAccessJwt, authorizeAdm
     if (env.ARC_PREPAID_CONTROL !== 'enabled') return new Response(null, { status: 404, headers })
     const action = request.url.slice(request.url.lastIndexOf('/') + 1)
     const h = request.headers
-    if (!['install', 'close', 'slot'].includes(action) ||
+    if (!['install', 'close', 'slot', 'identity'].includes(action) ||
         request.url !== origin + '/v1/admin/prepaid/' + action || request.method !== 'POST' ||
         h.has('origin') || h.has('cookie') || h.has('content-encoding') ||
         !match(/^application\/json(?:;\s*charset=utf-8)?$/i, h.get('content-type')) ||
@@ -63,7 +63,11 @@ export async function prepaidControl(request, env, verifyAccessJwt, authorizeAdm
         !match(/^[a-f0-9]{32}$/, nonce)) return deny()
     const object = env.ARC_PREPAID_DISPATCH.getByName(account)
     let result
-    if (action === 'install') {
+    if (action === 'identity') {
+      if (env.ARC_PREPAID_IDENTITY !== 'enabled' || !exact(payload, ['command', 'signature']) ||
+          payload.command?.account !== account || !match(/^[0-9a-f]{128}$/, payload.signature)) return deny()
+      result = await object.identity(payload)
+    } else if (action === 'install') {
       if (!exact(payload, ['allowance', 'signature']) || payload.allowance.account !== account) return deny()
       result = await object.installAllowance(payload)
     } else {

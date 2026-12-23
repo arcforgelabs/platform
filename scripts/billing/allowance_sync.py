@@ -16,7 +16,7 @@ from wallet_bridge import unique
 
 
 def _post(creds, operation, body):
-    require(operation in ("install", "close", "slot"))
+    require(operation in ("install", "close", "slot", "identity"))
     require(set(creds) == {"access_client_id", "access_client_secret", "admin_token"})
     require(all(type(v) is str and re.fullmatch("[!-~]{1,4096}", v) for v in creds.values()))
     conn = http.client.HTTPSConnection("clawrouter.arcforge.au", timeout=10)

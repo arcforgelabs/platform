@@ -8,6 +8,7 @@ function fixture() {
   const allowanceId = 'edge_pool_' + '1'.repeat(32)
   const nonce = '3'.repeat(32)
   const stub = {
+    identity(payload) { seen.push(payload); return { receipt: {}, signature: '0'.repeat(128) } },
     installAllowance(payload) { seen.push(payload); return { allowanceId, consumed: 0, closed: false } },
     closeAllowance(a, id) { seen.push([a, id]); return { allowanceId: id, consumed: 1, closed: true } },
     allowanceSlot(a, id, slot) { seen.push([a, id, slot]); return { allowanceId: id, slot, receipt: { status: 'held' } } },
@@ -66,4 +67,14 @@ test('control echoes account and nonce and exposes only the three fixed RPCs', a
   }
   assert.equal((await call('dispatch', installation)).status, 403)
   assert.deepEqual(seen, [installation, [account, allowanceId], [account, allowanceId, 1]])
+})
+
+test('identity requires its separate switch and exact tenant scope', async () => {
+  const { call, account, seen, env } = fixture()
+  const payload = { command: { account }, signature: '1'.repeat(128) }
+  assert.equal((await call('identity', payload)).status, 403)
+  env.ARC_PREPAID_IDENTITY = 'enabled'
+  assert.equal((await call('identity', { ...payload, command: { account: 'c00002' } })).status, 403)
+  assert.equal((await call('identity', payload)).status, 200)
+  assert.deepEqual(seen, [payload])
 })
