@@ -38,6 +38,7 @@ class Boundary(unittest.TestCase):
         trust = root / "trust.pem"
         trust.write_bytes(b"".join(cert.read_bytes() for cert, _ in self.clients))
         self.server = transport.server_context(server, key, trust)
+        self.enterContext(patch("dispatch_windows.session", return_value=Mock(end=time.monotonic() + 30)))
         self.handlers = []
         self.enterContext(patch("dispatch_launch.scoped", side_effect=lambda *_: nullcontext()))
         control = Mock()

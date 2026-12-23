@@ -3,6 +3,7 @@
 INSTALLATION contains fixed private ports, never the resident mint credential.
 Only the fixed expiry methods may be exported to the retirement service.
 """
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -42,7 +43,15 @@ def _quiet():
     require(stat.S_ISCHR(info.st_mode) and info.st_rdev == os.makedev(1, 3))
 
 
+# Isolated to the dedicated broker call thread. Never change the pinned
+# mint-token API or another thread's deadline. Each curl can run for 60s.
+_BROKER_END = ContextVar("stage_broker_end", default=None)
+
+
 def _request(api, *args):
+    end = _BROKER_END.get()
+    if end is not None:
+        require(time.monotonic_ns() + 65_000_000_000 < end)
     _quiet()
     try:
         return api.request(*args)
@@ -178,7 +187,7 @@ class Resident:
         return True
 
     def _active(self, binding):
-        require(self.ledger.current(binding) is True and self.current(binding))
+        require(self.current(binding) and self.ledger.current(binding) is True and self.current(binding))
 
     def create(self, binding):
         with self.lock:
@@ -234,7 +243,15 @@ class Resident:
     def drain(self, binding):
         require(self.binding is not None and binding == self.binding)
         self.stopped = True
-        with self.lock:
+        # A POST already in flight must finish and record its returned ID.
+        # Allow one pinned curl plus the received ledger acknowledgement.
+        # Reserve room for the separate issuer drain and its reply.
+        end = _BROKER_END.get()
+        left = min(self.limit - time.monotonic(), self.window.end - time.time(), 120)
+        if end is not None:
+            left = min(left, (end - time.monotonic_ns()) / 1e9 - 15)
+        require(left > 0 and self.lock.acquire(timeout=left))
+        try:
             self.value = None
             if not self.drained:
                 # Latch stop first. Poll only the idempotent drain acknowledgement.
@@ -249,6 +266,8 @@ class Resident:
                     time.sleep(min(left, 0.05))
                 self.drained = True
             return True
+        finally:
+            self.lock.release()
 
     def created(self, binding):
         require(self.drained and self.binding == binding and self.sent)
