@@ -2,6 +2,7 @@
 // may dispatch a signed ticket or look up its observed supplier usage.
 import { installFence } from './prepaid-fence.mjs'
 import { dedicatedSender } from './prepaid-send.mjs'
+import { publishUsage } from './prepaid-wallet.mjs'
 
 const fail = () => { throw Error('Prepaid dispatch held for reconciliation') }
 const need = ok => { if (!ok) fail() }
@@ -111,6 +112,10 @@ export function prepaidObject(Base, transport = fetch) {
           storage.sql.exec('INSERT INTO prepaid_usage VALUES (?, ?, ?, ?, ?)',
             event.reservationId, event.requestId, event.generationId, providerRequest, JSON.stringify(event))
         })
+        // Post only the durable projection. Loss here leaves an observed
+        // receipt for independent recovery, never a second provider attempt.
+        await publishUsage(this.env.ARC_PREPAID_WALLET,
+          this.usage(claim.account, claim.requestId, claim.reservationId))
         return new Response(text, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
       } catch { fail() }
     }

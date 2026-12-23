@@ -213,28 +213,32 @@ class Runtime:
     def record_usage(self, envelope, *, expected_reservation=None):
         """Match a trusted, signed supplier observation to a saved reservation."""
         with self._write():
-            event = self.verify_usage(envelope)
-            if expected_reservation is not None:
-                require(event["reservationId"] == expected_reservation)
-            record = self.db.execute("SELECT * FROM chargeable_calls WHERE reservation=?",
-                                     (event["reservationId"],)).fetchone()
-            require(record is not None)
-            require(self.db.execute("SELECT 1 FROM claims WHERE reservation=?",
-                                    (record["reservation"],)).fetchone())
-            job = self._binding(record["account"], record["revision"])
-            expected = self._dispatch(job, record)
-            require(all(event[k] == v and type(event[k]) is type(v) for k, v in expected.items()))
-            require(identifier(event["generationId"]))
-            require(all(type(event[k]) is int and 0 <= event[k] <= MAX_VERSION
-                        for k in ("input", "output", "cached")))
-            require(event["cached"] <= event["input"])
-            counts = canonical({k: event[k] for k in ("input", "output", "cached")})
-            if record["usage"] is not None:
-                require(record["generation"] == event["generationId"] and record["usage"] == counts)
-                return False
-            self.db.execute("UPDATE calls SET generation=?, usage=? WHERE reservation=?",
-                            (event["generationId"], counts, record["reservation"]))
-            return True
+            return self._record_usage_locked(envelope, expected_reservation)
+
+    def _record_usage_locked(self, envelope, expected_reservation):
+        require(self.db.in_transaction)
+        event = self.verify_usage(envelope)
+        if expected_reservation is not None:
+            require(event["reservationId"] == expected_reservation)
+        record = self.db.execute("SELECT * FROM chargeable_calls WHERE reservation=?",
+                                 (event["reservationId"],)).fetchone()
+        require(record is not None)
+        require(self.db.execute("SELECT 1 FROM claims WHERE reservation=?",
+                                (record["reservation"],)).fetchone())
+        job = self._binding(record["account"], record["revision"])
+        expected = self._dispatch(job, record)
+        require(all(event[k] == v and type(event[k]) is type(v) for k, v in expected.items()))
+        require(identifier(event["generationId"]))
+        require(all(type(event[k]) is int and 0 <= event[k] <= MAX_VERSION
+                    for k in ("input", "output", "cached")))
+        require(event["cached"] <= event["input"])
+        counts = canonical({k: event[k] for k in ("input", "output", "cached")})
+        if record["usage"] is not None:
+            require(record["generation"] == event["generationId"] and record["usage"] == counts)
+            return False
+        self.db.execute("UPDATE calls SET generation=?, usage=? WHERE reservation=?",
+                        (event["generationId"], counts, record["reservation"]))
+        return True
 
     @staticmethod
     def _dispatch(job, record):

@@ -41,7 +41,7 @@ class Wallet:
             ) STRICT;
         """)
 
-    def _checkpoint(self, proof):
+    def _checkpoint(self, proof, *, matched_days=frozenset()):
         grant = proof.grant_id
         owner = canonical([proof.account, proof.customer, proof.contract, proof.purchase])
         prior = self.db.execute("SELECT * FROM balances WHERE grant_id=?", (grant,)).fetchone()
@@ -55,10 +55,14 @@ class Wallet:
             require(confirmed <= received)
             decrease = 0
             for key in received - confirmed:
-                row = self.db.execute("""SELECT outstanding FROM holds WHERE grant_id=?
+                row = self.db.execute("""SELECT outstanding,policy FROM holds WHERE grant_id=?
                     AND reservation=? AND receipt IS NOT NULL AND outstanding>0""", (grant, key)).fetchone()
                 require(row and proof.observed_at > prior["observed"]
                         and prior["evidence"] != proof.balance_evidence)
+                # Only the reconciler with a matched supplier report and
+                # event readback may clear an aggregate OpenAI charge.
+                if key.startswith("openai_day_"):
+                    require(row["policy"] == "key_day" and key in matched_days)
                 decrease += row[0]
                 self.db.execute("UPDATE holds SET reflected=1 WHERE reservation=?", (key,))
             require(prior["remaining"] - decrease == proof.remaining_e8)

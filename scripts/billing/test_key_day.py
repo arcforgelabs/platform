@@ -79,7 +79,8 @@ class Daily(unittest.TestCase):
         self.a.b.payment["expires"] = 2*DAY + 1000
         self.a.g.update(expires=2*DAY + 1000, observedAt=2*DAY, remaining=85000,
                         reflectedIds=[event_id], evidence="after")
-        self.assertEqual(self.w.available_e8(self.a.infra, 1, "compute", "box1"), 85000)
+        self.assertRaises(Held, self.w.available_e8, self.a.infra, 1, "compute", "box1")
+        self.assertEqual(self.w.db.execute("SELECT sum(reflected) FROM holds").fetchone()[0], 0)
 
     def test_unknown_delivery_remains_claimed(self):
         self.call(1)
