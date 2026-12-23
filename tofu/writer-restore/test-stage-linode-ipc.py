@@ -117,6 +117,7 @@ class Test(unittest.TestCase):
                 self.assertEqual(initial,r.inventory(1))
                 self.assertEqual(r.status_once(65,"after"),401)
                 self.assertTrue(r.retired(65))
+                self.assertIs(c.final_ack,phase=='apply')
             result.result()
             self.assertEqual(receipts, ["apply"])
             self.assertEqual(c.seq, s.seq)
@@ -150,6 +151,7 @@ class Test(unittest.TestCase):
         s._send(True,c.pins.deadline_ns)
         with self.assertRaises(RuntimeError):
             c._call("apply","retired",65)
+        self.assertFalse(c.final_ack)
         self.assertEqual(c.sock.fileno(),-1)
 
     def test_watch_loss(self):

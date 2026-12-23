@@ -140,6 +140,7 @@ class Planner(_Wire):
     def __init__(self, sock, pins):
         super().__init__(sock, pins, False)
         self.busy = False
+        self.final_ack = False
 
     def _call(self, phase, op, *args):
         try:
@@ -162,6 +163,7 @@ class Planner(_Wire):
                     require(result is True)
                     self.busy = False
                     self._advance()
+                    self.final_ack = phase == 'apply'
                 return result
         except BaseException:
             self.close()

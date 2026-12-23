@@ -81,8 +81,14 @@ def _issuer(ports, local):
             time.sleep(min(0.02, _left(p)))
         issuer = Issuer(p.window, parent, IssuerPort(remote, source))
         probes = Probes(p.window, p.attempt, parent, issuer)
-        require(local.serve_issuer(p.attempt, issuer.current, probes.credentials) is True and issuer.used)
-        require(ipc.serve_watch_probes(s["watch_probes"], p, probes) is True)
+        try:
+            require(local.serve_issuer(p.attempt, issuer.current, probes.credentials) is True and issuer.used)
+        finally:
+            # A lost planner reply never reverses issuance. Keep the separate
+            # denial path available without converting loss into success.
+            if probes.pair is not None:
+                require(ipc.serve_watch_probes(s["watch_probes"], p, probes) is True)
+        require(probes.used is True)
     return (parent_result.result() is True and source._stopped
             and source._vault._value is None and not source._vault._busy)
 
