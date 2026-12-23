@@ -106,8 +106,8 @@ class ProviderConnection(HTTPSConnection):
 
 
 class Relay(HTTPServer):
-    def __init__(self, key, token, addresses):
-        super().__init__(("127.0.0.1", PORT), Handler)
+    def __init__(self, key, token, addresses, *, port=PORT):
+        super().__init__(("127.0.0.1", port), Handler)
         self.key, self.token, self.addresses = key, token, addresses
         self.calls = self.reserved = 0
         self.active_turn = None

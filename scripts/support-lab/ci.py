@@ -87,6 +87,23 @@ def require_mode(api):
         require_api_relay()
 
 
+def verify_revision(sha):
+    git = ["/usr/bin/git"]
+    # The Boat host owns the read-only checkout. The sanitized subprocess
+    # has no HOME and cannot read a lab user's global Git configuration.
+    if ROOT == Path("/opt/support-lab"):
+        info = ROOT.stat()
+        require(info.st_uid == 0 and not info.st_mode & 0o022, "Invalid Boat checkout ownership")
+        git.extend(["-c", f"safe.directory={ROOT}"])
+    head = subprocess.run(
+        [*git, "rev-parse", "HEAD"], cwd=ROOT,
+        env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+    )
+    require(head.returncode == 0 and head.stdout.strip() == sha.encode(),
+            "Checkout does not match the dispatched revision")
+
+
 def main():
     require(sys.argv[1:] in (["--run"], ["--run-api"]),
             "Opt in with --run or --run-api on a prepared synthetic lab")
@@ -97,13 +114,7 @@ def main():
     import fcntl
     import pwd
     if "GITHUB_SHA" in os.environ:
-        head = subprocess.run(
-            ["/usr/bin/git", "rev-parse", "HEAD"], cwd=ROOT,
-            env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
-        )
-        require(head.returncode == 0 and head.stdout.strip() == os.environ["GITHUB_SHA"].encode(),
-                "Checkout does not match the dispatched revision")
+        verify_revision(os.environ["GITHUB_SHA"])
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
     node = home / ".cache/arc-console/x64/node-26.13.1/bin/node"
     require(os.access(node, os.X_OK) and SOCKET.is_socket() and os.access(SOCKET, os.W_OK),
