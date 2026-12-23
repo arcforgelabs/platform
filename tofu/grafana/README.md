@@ -27,6 +27,12 @@ Compare the plan with the classic API response from `GET /api/dashboards/uid/:ui
 (schema 39 for revision 1). The viewer can render that same revision as schema
 42 with extra defaults. Stop if the plan includes that migration.
 
+Check the root folder and dashboard together. The connector may show only
+the built-in admin on the folder. Check its direct editor and viewer grants
+and verify the inherited service account against its folder-scoped permissions.
+The gateway must match the complete reviewed roster, including the exact
+service account and inheritance flags. Never accept counts alone.
+
 The provider drops panel IDs and forces overwrite on update. The wrapper
 checks a targeted plan against the complete revision 1 dashboard, checks
 sharing and permissions, then repeats the checks after confirmation. It

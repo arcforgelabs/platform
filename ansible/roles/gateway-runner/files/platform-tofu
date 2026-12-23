@@ -2630,14 +2630,16 @@ def normalized(d):
 
 
 # Pin the reviewed Grafana organization roles and service accounts without logging them.
-ACCESS = "3d85ccee24c3646d2f59746b80d69a4afdee1a2b21bd8d98b1d9772a37fabd5c"
+# Pin the gateway's complete folder roster and the unchanged dashboard roster.
+# The connector's folder-only view omits grants visible as inherited on the dashboard.
+ACCESS = "1f731714e701346a99994df45ed0a97b27e439bb1cdb99258c1569b983ca076d"
 
 
 def access_summary(principals):
     # These per-endpoint digests explain a failed ACCESS check only. They cannot authorize a save.
     summaries = []
     for label, expected, rows in (
-        ("folder", "2e708d1fb9f021adf8dc7f4505df466dc984b3361426969ed1b87a28616eda23", principals[0]),
+        ("folder", "fbef00c99791c9132f3b5bf3f4c4326b1c5be4d7720b77dcd7b42c542a6c6d65", principals[0]),
         ("dashboard", "01ecdef59fd9c6c45c5fd22da2d7fd5f31d5ea3f0943fda1d1b0a2b241df97da", principals[1]),
     ):
         if digest(rows) == expected:
