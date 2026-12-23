@@ -24,8 +24,8 @@ MAX_RESPONSE = 1_000_000
 
 def payload(raw):
     incoming = json.loads(raw)
-    if incoming["model"] != MODEL or incoming.get("tools") or incoming.get("functions"):
-        raise ValueError("scope")
+    if incoming["model"] != MODEL:
+        raise ValueError("model")
     messages = []
     for msg in incoming["messages"]:
         role, content = msg["role"], msg["content"]
@@ -39,6 +39,8 @@ def payload(raw):
             raise ValueError("text only")
         messages.append({"role": role, "content": content})
     stream = incoming.get("stream") is True
+    # The gateway can declare internal tools even when the lab denies tools.
+    # Only text messages go upstream, regardless of the caller's declarations.
     request = {
         "model": MODEL, "messages": messages, "reasoning_effort": "low",
         "max_completion_tokens": MAX_OUTPUT, "store": False, "service_tier": "default",
@@ -113,7 +115,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("size")
             request = payload(self.rfile.read(size))
             outbound = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            reason = str(error)
+            if reason not in {"model", "role", "text only", "size"}:
+                reason = type(error).__name__
+            print("Relay rejected request:", reason, flush=True)
             self.send_error(400)
             return
         if not self.server.reserve(len(outbound)):

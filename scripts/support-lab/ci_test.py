@@ -19,14 +19,15 @@ class LabChecks(unittest.TestCase):
     def test_api_request_is_pinned_to_text_model_reasoning_and_cost(self):
         incoming = {"model": "gpt-6.2-sol", "messages": [{"role": "user", "content": "a fixture"}],
                     "stream": True, "store": True, "service_tier": "priority",
-                    "reasoning_effort": "high", "max_completion_tokens": 65000}
+                    "reasoning_effort": "high", "max_completion_tokens": 65000,
+                    "tools": [{"type": "function"}], "tool_choice": "required"}
         result = inference.payload(json.dumps(incoming))
         self.assertEqual(result, {
             "model": "gpt-6.2-sol", "messages": incoming["messages"], "stream": True,
             "reasoning_effort": "low", "service_tier": "default", "store": False,
             "max_completion_tokens": 640, "stream_options": {"include_usage": True},
         })
-        for override in ({"model": "other"}, {"tools": [{"type": "function"}]},
+        for override in ({"model": "other"},
                          {"messages": [{"role": "tool", "content": "fixture"}]},
                          {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]}):
             with self.assertRaises(ValueError):
