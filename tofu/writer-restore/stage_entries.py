@@ -35,14 +35,15 @@ def enter(name):
             window, attempt = INSTALLATION.reserved_once()
             files = entries()
             hashes = {role: sha256(files[role]).hexdigest() for role in stage_launch.WORKERS}
-            ok = stage_launch.supervise(window, attempt, hashes)
+            ok = stage_launch.supervise(window, attempt, hashes, INSTALLATION.planner)
         elif name == "linode":
             if os.getuid() == 0 or os.getgid() == 0:
                 os._exit(1)
-            window, attempt, deadline, watch = stage_launch.receive_linode()
+            window, attempt, deadline, watch, planner = stage_launch.receive_linode()
             try:
-                ok = INSTALLATION.linode(window, attempt, deadline, watch)
+                ok = INSTALLATION.linode(window, attempt, deadline, watch, planner)
             finally:
+                os.close(planner.pidfd)
                 os.close(watch.pidfd)
         else:
             if name not in stage_launch.ROLES or os.getuid() == 0:

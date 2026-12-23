@@ -13,7 +13,7 @@ class Supervision(unittest.TestCase):
             self.assertIn(extra.fileno(), launch._descriptors())
             with patch.object(launch, "_private"), patch.object(launch, "accounts") as lookup:
                 with self.assertRaises(Exception):
-                    launch.supervise(None, None, {})
+                    launch.supervise(None, None, {}, object())
                 lookup.assert_not_called()
 
     def test_abnormal_watcher_exit_never_certifies_shutdown(self):

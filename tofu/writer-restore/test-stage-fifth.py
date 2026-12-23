@@ -26,7 +26,7 @@ class Fifth(unittest.TestCase):
                 patch.object(launch, "_launch") as start:
             with self.assertRaises(RuntimeError):
                 launch._fifth(SimpleNamespace(window=self.window, deadline_ns=self.row["deadline_ns"]),
-                              self.ids, 90, 18)
+                              self.ids, 90, 18, "fixture")
             start.assert_not_called()
 
     def test_membership_required_before_publication(self):
@@ -40,15 +40,22 @@ class Fifth(unittest.TestCase):
              patch.object(os, "close"), patch.object(launch, "_publish") as publish, \
              patch.object(launch.cutoff, "_peers", side_effect=RuntimeError()) as peers:
             with self.assertRaises(RuntimeError):
-                launch._fifth(p, self.ids, 90, 18)
+                launch._fifth(p, self.ids, 90, 18, "fixture")
             peers.assert_called_once_with(p, 11, linode=party)
             publish.assert_not_called()
             self.assertEqual(send.call_count, 1)
             peers.side_effect = None
             peers.return_value = "f"*64
-            self.assertIs(launch._fifth(p, self.ids, 90, 18), party)
-            publish.assert_called_once_with(p, 90, 18, party)
-            self.assertEqual(send.call_args.args[1], {"release":"f"*64})
+            with patch("stage_planner_child.start", side_effect=RuntimeError()) as child:
+                with self.assertRaises(RuntimeError):
+                    launch._fifth(p, self.ids, 90, 18, "fixture")
+                publish.assert_not_called()
+                self.assertEqual(send.call_count, 2)
+                child.side_effect = None
+                planner = child.return_value
+                self.assertEqual(launch._fifth(p, self.ids, 90, 18, "fixture"), (party, planner))
+                publish.assert_called_once_with(p, 90, 18, party, planner)
+            self.assertEqual(send.call_args.args[1], {"release":"f"*64, "planner":planner.pid})
 
     def test_frozen_roster_not_live_process_count(self):
         def read(path):

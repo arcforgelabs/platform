@@ -43,9 +43,9 @@ class Test(unittest.TestCase):
         self.raw = registry._canonical(self.row)
         self.sig = self.signer.sign(registry.DOMAIN+self.raw)
 
-    def close(self):
+    def close(self, result):
         self.events.append("close")
-        if (self.path/"signed").exists():
+        if result is not None:
             self.commit = sha256((self.path/"signed").read_bytes()[64:]).hexdigest()
         return True
 
@@ -80,7 +80,7 @@ class Test(unittest.TestCase):
         self.refused()
 
     def test_false_closure(self):
-        self.local.close_once=lambda:False
+        self.local.close_once=lambda result:False
         with self.assertRaises(RuntimeError), registry.reserve() as job:
             job.install_once(self.raw,self.sig)
         self.refused()

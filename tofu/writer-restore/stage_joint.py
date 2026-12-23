@@ -21,7 +21,7 @@ def _send(channel, token, current):
 
 
 def _deliver(local, reservation, first, second):
-    # The planner creates one attempt only after both human approvals.
+    # The coordinator reserves one attempt only after both human approvals.
     with local.reserve_once(reservation) as site:
         require(site is service.INSTALLATION and site.current() is True
                 and local is INSTALLATION and local.bound(reservation, site) is True)
@@ -33,7 +33,7 @@ def _deliver(local, reservation, first, second):
             broker = stack.enter_context(service.start_once())
             require(broker.local is site and broker.row["pin"] == pin)
             base, linode = listener._peers(stack, window, attempt, broker.row)
-            planner = listener._party(stack, local.planner_pid, 0, 0)
+            planner = listener._party(stack, broker.row["planner"], 0, 0)
             pins = ipc.Pins(planner, linode, base.watch, window, attempt,
                             base.deadline_ns, local.account)
             require(ipc.validate(pins) == pin and local.peers_once(pin, pins) is True)
@@ -45,7 +45,7 @@ def _deliver(local, reservation, first, second):
                         and ipc.validate(pins) == pin)
 
             # The Cloudflare broker starts the state-key clock on delivery.
-            # Reuse all seven pidfds, cutoff and independent withdrawal marker.
+            # Reuse all eight pidfds, cutoff and independent withdrawal marker.
             # A distinct phase counter preserves the original broker exchange.
             guarded = service._Handoff(site, vendor, broker.row, broker.fds)
             _send(guarded, first, current)

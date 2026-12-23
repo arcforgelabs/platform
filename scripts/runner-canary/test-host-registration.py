@@ -101,7 +101,7 @@ class LocalLeaf(unittest.TestCase):
         receipt = sha256(body).hexdigest()
         local = SimpleNamespace(directory=Path(self.enterContext(TemporaryDirectory())),
             pins=self.pins, current=lambda: True, claim_once=lambda _: True,
-            close_once=lambda: True, closed=lambda value: value == receipt)
+            close_once=lambda result: True, closed=lambda value: value == receipt)
         self.enterContext(patch.object(registry, "INSTALLATION", local))
         self.enterContext(patch.object(registry, "_identity"))
         self.enterContext(patch.object(registry, "_ONCE", Lock()))

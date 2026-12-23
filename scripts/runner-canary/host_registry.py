@@ -181,6 +181,7 @@ def reserve():
     with _directory(local) as fd:
         _need(not os.listdir(fd))
         attempt = _Attempt(local,p,fd)
+        commit = None
         try:
             _record(fd,"reserved",scope.encode())
             _need(local.claim_once(scope) is True)
@@ -188,9 +189,10 @@ def reserve():
             yield attempt
             _need(attempt.result is not None)
             attempt._current()
+            commit = attempt.result
         finally:
             attempt.finished = True
-            _need(local.close_once() is True)
+            _need(local.close_once(commit) is True)
         result = attempt.result
         _need(local is INSTALLATION and local.closed(result) is True and validate() is p)
         _need(_read(fd,"reserved") == scope.encode())

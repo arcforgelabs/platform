@@ -36,15 +36,15 @@ class EntryTests(unittest.TestCase):
                 hold.chmod(0o600)
                 with patch.object(launch.os, "fstat", self._root_metadata):
                     with self.assertRaises(Exception):
-                        launch._publish(pins, 123, fd, broker)
+                        launch._publish(pins, 123, fd, broker, broker)
                     self.assertEqual(os.listdir(tmp), ["hold"])
                     row = dict(pin="b"*64, end=window.end, deadline_ns=pins.deadline_ns)
                     hold.write_bytes(launch.wire.encode(row)+b"\n")
-                    launch._publish(pins, 123, fd, broker)
-                    row.update(launcher=os.getpid(), watchdog=123, **{role:os.getpid() for role in launch.WORKERS})
+                    launch._publish(pins, 123, fd, broker, broker)
+                    row.update(launcher=os.getpid(), watchdog=123, planner=os.getpid(), **{role:os.getpid() for role in launch.WORKERS})
                     self.assertEqual(Path(tmp, "armed").read_bytes(), launch.wire.encode(row)+b"\n")
                     with self.assertRaises(Exception):
-                        launch._publish(pins, 123, fd, broker)
+                        launch._publish(pins, 123, fd, broker, broker)
             finally:
                 os.close(fd)
 
