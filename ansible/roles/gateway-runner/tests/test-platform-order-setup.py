@@ -70,7 +70,13 @@ class MetronomeCatalogue(unittest.TestCase):
             service.update(not_in_values=[])
             row["event_type_filter"].update(not_in_values=None)
             row["property_filters"].reverse()
-            check()
+            for spelling in ("sum", "Sum", "SUM"):
+                with patch.dict(row, aggregation_type=spelling):
+                    check()
+            for invalid in ("count", "max", "latest", "unique", "sUm", "sum ", None, ["SUM"]):
+                with patch.dict(row, aggregation_type=invalid), self.assertRaisesRegex(
+                        m.Refused, "^unexpected prepaid metric: aggregation$"):
+                    check()
             for target, field, value, reason in (
                     (row, "group_keys", [], "grouping"), (row, "sql", "private", "sql"),
                     (amount, "in_values", [], "amount filter"), (service, "exists", 1, "required property"),
