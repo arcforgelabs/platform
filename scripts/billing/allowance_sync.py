@@ -151,7 +151,8 @@ def cycle(wallet, authority, account):
     if row:
         if now < row["expires"]:
             _, grant = _load(wallet, row["id"])
-            if authority.install_verified(dict(grant), now) is True and now >= grant["at"]:
+            if (authority.current_plan(account) is not None
+                    and authority.install_verified(dict(grant), now) is True and now >= grant["at"]):
                 return "reserved"
         drain(wallet, authority, row["id"])
     else:

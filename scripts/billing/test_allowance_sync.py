@@ -60,11 +60,11 @@ class Sync(unittest.TestCase):
         args = (*self.args[:2], self.owner)
         self.assertEqual(cycle(*args), "reserved")
         self.assertFalse(self.requests)
-        self.f.auth.install_verified.return_value = False
+        self.f.auth.current_plan.reset_mock()
         self.f.auth.current_plan.return_value = None
         self.status = "held"
         self.assertEqual(cycle(*args), "awaiting_usage")
-        self.f.auth.current_plan.assert_not_called()
+        self.f.auth.current_plan.assert_called_once_with(self.owner)
         self.status = "observed"
         self.assertEqual(cycle(*args), "stopped")
         self.assertEqual(self.requests, ["close", "slot", "close", "slot"])
