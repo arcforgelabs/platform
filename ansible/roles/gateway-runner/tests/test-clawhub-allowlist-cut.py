@@ -139,6 +139,21 @@ class FleetSnapshot(unittest.TestCase):
         drift["change"]["after"]["version"] = 3
         self.assertRaises(ValueError, self.owner["reconcile"], self.plan, refresh)
 
+    def test_fixed_preview_diagnostics(self):
+        script = FUNCTIONS.split("fleet_snapshot() {", 1)[1].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        for plan, stage in ((dict(self.plan, resource_drift=["private"]), "state drift"),
+                            (dict(resource_changes=[]), "resource actions"),
+                            (self.plan, "Grafana authentication")):
+            for args in ([], ["private"]):
+                result = subprocess.run(["python3", "-I", "-c", script, *args],
+                                        input=json.dumps(plan), text=True, capture_output=True, env={})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+                self.assertNotIn("private", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn("Fleet snapshot refused", result.stderr)
+                self.assertEqual("Fleet preview stopped at " + stage + "." in result.stderr, not args)
+
     def test_refuse_viewer_migration(self):
         for side in ("before", "after"):
             for extra in ({"schemaVersion": 42}, {"links": []}):
