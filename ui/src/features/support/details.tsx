@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Bot,
   ChevronDown,
@@ -8,6 +9,7 @@ import {
   ListChecks,
   Users,
 } from 'lucide-react'
+import { useMe } from '@/lib/api'
 import { initials, since } from '@/lib/format'
 import { type TicketThread, requestChannelLabel } from '@/lib/support-api'
 import { cn } from '@/lib/utils'
@@ -19,6 +21,39 @@ import {
 } from '@/components/ui/popover'
 import { ArcForgeMark } from '@/components/arc-forge-mark'
 
+type SupportSession = {
+  conversation: number
+  privateOnly: true
+  turns: number
+  people: {
+    name: string
+    photo?: string
+    kind: 'customer' | 'staff' | 'agent'
+  }[]
+}
+
+function useSupportSession(ticket: string) {
+  const me = useMe()
+  const enabled =
+    location.origin === 'http://127.0.0.1:32886' && me.data?.staff === true
+  const result = useQuery({
+    queryKey: ['lab-session', ticket],
+    enabled,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 30000,
+    queryFn: async ({ signal }): Promise<SupportSession | null> => {
+      const response = await fetch(
+        '/api/staff/tickets/' + encodeURIComponent(ticket) + '/support-details',
+        { signal, cache: 'no-store' }
+      )
+      if (!response.ok) return null
+      return response.json()
+    },
+  })
+  return enabled && !result.isError ? result.data : null
+}
+
 function People({
   thread,
   earlier,
@@ -26,25 +61,41 @@ function People({
   thread: TicketThread
   earlier: boolean
 }) {
+  const session = useSupportSession(thread.ticket.id)
   const names = new Map<
     string,
-    { name: string; kind: 'customer' | 'staff' | 'agent' }
+    { name: string; photo?: string; kind: 'customer' | 'staff' | 'agent' }
   >()
   function add(name: string, kind: 'customer' | 'staff' | 'agent') {
     if (name.trim()) names.set(kind + '/' + name, { name, kind })
   }
   add(thread.ticket.openedName, 'customer')
   for (const m of thread.messages) add(m.author, m.kind)
+  if (session) {
+    names.clear()
+    session.people.forEach((person, index) => names.set(String(index), person))
+  }
   return (
     <section>
+      {session && (
+        <div className='mb-4 space-y-1 border-b pb-3'>
+          <h3 className='font-medium'>Chatwoot #{session.conversation}</h3>
+          <p className='text-xs text-muted-foreground'>
+            OpenClaw · Private drafts only
+          </p>
+          <p className='text-xs text-muted-foreground'>
+            Customer turns · {session.turns}
+          </p>
+        </div>
+      )}
       <h3 className='mb-2 text-sm text-muted-foreground'>People</h3>
       <ul className='space-y-0.5'>
-        {Array.from(names, ([id, { name, kind }]) => (
+        {Array.from(names, ([id, { name, kind, photo }]) => (
           <li key={id} className='flex min-h-7 items-center gap-2 text-sm'>
             <span
               aria-hidden
               className={cn(
-                'grid size-4 shrink-0 place-items-center rounded-full text-[9px] font-semibold text-white',
+                'grid size-6 shrink-0 place-items-center overflow-hidden rounded-full text-[9px] font-semibold text-white',
                 kind === 'staff'
                   ? 'bg-teal-700'
                   : kind === 'agent'
@@ -52,10 +103,21 @@ function People({
                     : 'bg-sky-700'
               )}
             >
-              {initials(name)}
+              {photo &&
+              kind === 'customer' &&
+              photo.startsWith('data:image/png;base64,') ? (
+                <img src={photo} alt='' className='size-full object-cover' />
+              ) : (
+                initials(name)
+              )}
             </span>
             <span className='min-w-0 wrap-anywhere'>
               {name}
+              {session && kind !== 'agent' && (
+                <span className='ms-1.5 text-xs text-muted-foreground'>
+                  {kind === 'staff' ? 'Arc Forge' : 'Customer'}
+                </span>
+              )}
               {kind === 'staff' && (
                 <span
                   title='Arc Forge team member'
@@ -82,7 +144,7 @@ function People({
           </li>
         ))}
       </ul>
-      {earlier && (
+      {earlier && !session && (
         <p className='mt-2 text-xs text-muted-foreground'>
           Load earlier messages to see more participants.
         </p>

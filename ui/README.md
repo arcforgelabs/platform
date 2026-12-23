@@ -25,6 +25,12 @@ and builds in the Linux user cache. It needs no cloud credentials.
 It uses the code in your checkout. After a pull or edits, stop with Ctrl+C
 and rerun. Unchanged inputs reuse the build. No Git operations run at startup.
 
+For native Windows lab servers, run `wsl -d Ubuntu -- bash ui/preview --export`
+from the repository root. This copies the same pinned preview build into
+`ui/dist-local`. Standard and Agents servers share those files. Support Lab
+uses the same build recipe in its isolated Linux cache. Restart each server
+after fixture changes. The production bundle uses a separate `dist` directory.
+
 Append `--check` to run the fixture and HTTP checks and exit. Stop the server
 first or set PORT to another free port. The default database resets on restart.
 Use `--persist` to retain data for that build and port, or `--bare` to skip the

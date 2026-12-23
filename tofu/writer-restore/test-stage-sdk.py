@@ -63,7 +63,7 @@ with patch.object(m,'_request',request), patch.object(m._Object,'_sign',sign), p
         return True
     path=m.PREFIX+digest+".json"
     writer=m.Session(path,m.WRITE,int(time.time())+1140,'a'*32,'b'*64,'w'*32)
-    reader=m.Session(path,m.READ,int(time.time())+960,'c'*32,'d'*64,'r'*32+'+/=')
+    reader=m.Session(path,m.READ,int(time.time())+1100,'c'*32,'d'*64,'r'*32+'+/=')
     assert m.stage(digest,writer,reader,owner,consume)
     assert '%2B%2F%3D' in signed[0] and 'w'*32 not in signed[0]
     owner.cleared.assert_called_once()

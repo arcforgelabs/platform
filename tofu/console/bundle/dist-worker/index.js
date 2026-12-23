@@ -266,51 +266,51 @@ function validateB64(protectedHeader, extensions) {
 __name(validateB64, "validateB64");
 
 // node_modules/.pnpm/jose@6.2.13/node_modules/jose/dist/webapi/lib/key.js
-var tag = /* @__PURE__ */ __name((key) => key[Symbol.toStringTag], "tag");
-var jwkMatchesOp = /* @__PURE__ */ __name((entry, key, usage2) => {
+var tag = /* @__PURE__ */ __name((key2) => key2[Symbol.toStringTag], "tag");
+var jwkMatchesOp = /* @__PURE__ */ __name((entry, key2, usage2) => {
   const { alg } = entry;
-  if (key.use !== void 0) {
+  if (key2.use !== void 0) {
     const expected = usage2 === "sign" || usage2 === "verify" ? "sig" : "enc";
-    if (key.use !== expected)
+    if (key2.use !== expected)
       throw new TypeError(`Invalid key for this operation, its "use" must be "${expected}" when present`);
   }
-  if (key.alg !== void 0 && key.alg !== alg)
+  if (key2.alg !== void 0 && key2.alg !== alg)
     throw new TypeError(`Invalid key for this operation, its "alg" must be "${alg}" when present`);
-  if (Array.isArray(key.key_ops)) {
+  if (Array.isArray(key2.key_ops)) {
     const expectedKeyOp = usage2 === "encrypt" || usage2 === "decrypt" ? entry.ops?.[usage2 === "encrypt" ? 0 : 1] : usage2;
-    if (expectedKeyOp && !key.key_ops.includes(expectedKeyOp))
+    if (expectedKeyOp && !key2.key_ops.includes(expectedKeyOp))
       throw new TypeError(`Invalid key for this operation, its "key_ops" must include "${expectedKeyOp}" when present`);
   }
 }, "jwkMatchesOp");
-async function prepareKey(entry, key, usage2) {
+async function prepareKey(entry, key2, usage2) {
   const { alg, secret } = entry, requiresPrivateKey = usage2 === "decrypt" || usage2 === "sign";
-  if (secret && key instanceof Uint8Array)
-    return key;
+  if (secret && key2 instanceof Uint8Array)
+    return key2;
   let normalized, keyObject;
-  if (isObject(key)) {
-    if (normalized = normalizeJwk(key), typeof normalized.kty != "string")
-      throw invalidKeyType(alg, key, secret);
+  if (isObject(key2)) {
+    if (normalized = normalizeJwk(key2), typeof normalized.kty != "string")
+      throw invalidKeyType(alg, key2, secret);
     if (!(secret ? normalized.kty === "oct" && typeof normalized.k == "string" : normalized.kty !== "oct" && (requiresPrivateKey ? normalized.kty === "AKP" && typeof normalized.priv == "string" || typeof normalized.d == "string" : normalized.d === void 0 && normalized.priv === void 0)))
       throw new TypeError(secret ? 'JSON Web Key for symmetric algorithms must have JWK "kty" (Key Type) equal to "oct" and the JWK "k" (Key Value) present' : `JSON Web Key for this operation must be a ${requiresPrivateKey ? "private" : "public"} JWK`);
     if (jwkMatchesOp(entry, normalized, usage2), normalized.kty === "oct")
       return decode(normalized.k);
-    if (!Object.isFrozen(key)) {
-      const { key_ops } = key;
-      Array.isArray(key_ops) && Object.freeze(key_ops), Object.freeze(key);
+    if (!Object.isFrozen(key2)) {
+      const { key_ops } = key2;
+      Array.isArray(key_ops) && Object.freeze(key_ops), Object.freeze(key2);
     }
   } else {
-    if (!isKeyLike(key))
-      throw invalidKeyType(alg, key, secret);
+    if (!isKeyLike(key2))
+      throw invalidKeyType(alg, key2, secret);
     const expectedType = secret ? "secret" : requiresPrivateKey ? "private" : "public";
-    if (key.type !== expectedType && (secret || ["secret", "public", "private"].includes(key.type)))
-      throw new TypeError(`${tag(key)} instances must be of type "${expectedType}" for the ${alg} algorithm`);
-    if (isCryptoKey(key))
-      return key;
-    if (keyObject = key, keyObject.type === "secret")
+    if (key2.type !== expectedType && (secret || ["secret", "public", "private"].includes(key2.type)))
+      throw new TypeError(`${tag(key2)} instances must be of type "${expectedType}" for the ${alg} algorithm`);
+    if (isCryptoKey(key2))
+      return key2;
+    if (keyObject = key2, keyObject.type === "secret")
       return keyObject.export();
   }
   cache ||= /* @__PURE__ */ new WeakMap();
-  const cacheKey = key;
+  const cacheKey = key2;
   let cached = cache.get(cacheKey);
   if (cached?.[alg])
     return cached[alg];
@@ -328,17 +328,17 @@ var nist = {
   secp384r1: "P-384",
   secp521r1: "P-521"
 };
-var isCryptoKey = /* @__PURE__ */ __name((key) => {
-  if (key?.[Symbol.toStringTag] === "CryptoKey")
+var isCryptoKey = /* @__PURE__ */ __name((key2) => {
+  if (key2?.[Symbol.toStringTag] === "CryptoKey")
     return true;
   try {
-    return key instanceof CryptoKey;
+    return key2 instanceof CryptoKey;
   } catch {
     return false;
   }
 }, "isCryptoKey");
-var isKeyObject = /* @__PURE__ */ __name((key) => key?.[Symbol.toStringTag] === "KeyObject", "isKeyObject");
-var isKeyLike = /* @__PURE__ */ __name((key) => isCryptoKey(key) || isKeyObject(key), "isKeyLike");
+var isKeyObject = /* @__PURE__ */ __name((key2) => key2?.[Symbol.toStringTag] === "KeyObject", "isKeyObject");
+var isKeyLike = /* @__PURE__ */ __name((key2) => isCryptoKey(key2) || isKeyObject(key2), "isKeyLike");
 function message(msg, actual, ...types2) {
   if (types2.length > 2) {
     const last = types2.pop();
@@ -353,19 +353,19 @@ function invalidKeyType(alg, actual, secret) {
 }
 __name(invalidKeyType, "invalidKeyType");
 var unusable = /* @__PURE__ */ __name((name, prop = "algorithm.name") => new TypeError(`CryptoKey does not support this operation, its ${prop} must be ${name}`), "unusable");
-function checkUsage(key, usage2) {
-  if (usage2 && !key.usages.includes(usage2))
+function checkUsage(key2, usage2) {
+  if (usage2 && !key2.usages.includes(usage2))
     throw new TypeError(`CryptoKey does not support this operation, its usages must include ${usage2}.`);
 }
 __name(checkUsage, "checkUsage");
-function checkModulusLength(alg, key) {
-  const { modulusLength } = key.algorithm;
+function checkModulusLength(alg, key2) {
+  const { modulusLength } = key2.algorithm;
   if (typeof modulusLength != "number" || modulusLength < 2048)
     throw new TypeError(`${alg} requires key modulusLength to be 2048 bits or larger`);
 }
 __name(checkModulusLength, "checkModulusLength");
-function checkCryptoKey(key, expected, usage2) {
-  const algorithm = key.algorithm;
+function checkCryptoKey(key2, expected, usage2) {
+  const algorithm = key2.algorithm;
   if (algorithm.name !== expected.name)
     throw unusable(expected.name);
   if (expected.hash && algorithm.hash?.name !== expected.hash)
@@ -374,7 +374,7 @@ function checkCryptoKey(key, expected, usage2) {
     throw unusable(expected.namedCurve, "algorithm.namedCurve");
   if (expected.length !== void 0 && algorithm.length !== expected.length)
     throw unusable(expected.length, "algorithm.length");
-  checkUsage(key, usage2);
+  checkUsage(key2, usage2);
 }
 __name(checkCryptoKey, "checkCryptoKey");
 function snapshotJwk(jwk) {
@@ -401,8 +401,8 @@ async function jwkToKey(entry, jwk, extractable) {
   return keyData.kty !== "AKP" && delete keyData.alg, delete keyData.use, crypto.subtle.importKey("jwk", keyData, algorithm, keyData.ext ?? !isPrivate, jwk.key_ops ?? entry.usages[isPrivate ? 1 : 0]);
 }
 __name(jwkToKey, "jwkToKey");
-async function rawKey(key, expected, usage2, extractable = false) {
-  return key instanceof Uint8Array && (key = await crypto.subtle.importKey("raw", key, expected, extractable, [usage2])), checkCryptoKey(key, expected, usage2), key;
+async function rawKey(key2, expected, usage2, extractable = false) {
+  return key2 instanceof Uint8Array && (key2 = await crypto.subtle.importKey("raw", key2, expected, extractable, [usage2])), checkCryptoKey(key2, expected, usage2), key2;
 }
 __name(rawKey, "rawKey");
 
@@ -510,7 +510,7 @@ function encodeCompactUnencodedPayload(payload) {
   }
 }
 __name(encodeCompactUnencodedPayload, "encodeCompactUnencodedPayload");
-async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedProtected) {
+async function verifySignature(jws, shared, key2, encodeUnencodedPayload, parsedProtected) {
   const { protected: encodedProtectedHeader, header, payload: inputPayload } = jws, protectedHeader = parsedProtected ?? parseProtectedHeader(encodedProtectedHeader);
   if (!isDisjoint(protectedHeader, header))
     throw new JWSInvalid("JWS Protected and JWS Unprotected Header Parameter names must be disjoint");
@@ -526,8 +526,8 @@ async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedP
     throw new JWSInvalid("JWS Payload must be a string or an Uint8Array instance");
   const signingPayload = b642 || typeof inputPayload != "string" ? inputPayload : encodeUnencodedPayload(inputPayload);
   let resolvedKey = false;
-  typeof key == "function" && (key = await key(protectedHeader, jws), resolvedKey = true);
-  const entry = jwsAlgorithm(alg), signingInput = concat(encodedProtectedHeader !== void 0 ? encode(encodedProtectedHeader) : new Uint8Array(), encode("."), typeof signingPayload == "string" ? shared[2] ??= encodeAsciiMember(signingPayload, "payload", JWSInvalid) : signingPayload), signature = decodeBase64url(jws.signature, "signature", JWSInvalid), verificationKey = await prepareKey(entry, key, "verify"), cryptoKey = await rawKey(verificationKey, entry.subtle, "verify");
+  typeof key2 == "function" && (key2 = await key2(protectedHeader, jws), resolvedKey = true);
+  const entry = jwsAlgorithm(alg), signingInput = concat(encodedProtectedHeader !== void 0 ? encode(encodedProtectedHeader) : new Uint8Array(), encode("."), typeof signingPayload == "string" ? shared[2] ??= encodeAsciiMember(signingPayload, "payload", JWSInvalid) : signingPayload), signature = decodeBase64url(jws.signature, "signature", JWSInvalid), verificationKey = await prepareKey(entry, key2, "verify"), cryptoKey = await rawKey(verificationKey, entry.subtle, "verify");
   entry.minRsaBits && checkModulusLength(entry.alg, cryptoKey);
   let verified = false;
   try {
@@ -541,13 +541,13 @@ async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedP
   return encodedProtectedHeader !== void 0 && (result.protectedHeader = protectedHeader), header !== void 0 && (result.unprotectedHeader = header), resolvedKey ? [{ ...result, key: verificationKey }, b642] : [result, b642];
 }
 __name(verifySignature, "verifySignature");
-async function verifyCompact(jws, shared, key) {
+async function verifyCompact(jws, shared, key2) {
   if (jws instanceof Uint8Array && (jws = decoder.decode(jws)), typeof jws != "string")
     throw new JWSInvalid("Compact JWS must be a string or Uint8Array");
   const { 0: protectedHeader, 1: payload, 2: signature, length } = jws.split(".");
   if (length !== 3)
     throw new JWSInvalid("Invalid Compact JWS");
-  return verifySignature({ payload, protected: protectedHeader, signature }, shared, key, encodeCompactUnencodedPayload);
+  return verifySignature({ payload, protected: protectedHeader, signature }, shared, key2, encodeCompactUnencodedPayload);
 }
 __name(verifyCompact, "verifyCompact");
 
@@ -645,8 +645,8 @@ function validateClaimsSet(protectedHeader, claimsSetBytes, options = {}) {
 __name(validateClaimsSet, "validateClaimsSet");
 
 // node_modules/.pnpm/jose@6.2.13/node_modules/jose/dist/webapi/jwt/verify.js
-async function jwtVerify(jwt, key, options) {
-  const [verified, b642] = await verifyCompact(jwt, prepareVerify(options), key);
+async function jwtVerify(jwt, key2, options) {
+  const [verified, b642] = await verifyCompact(jwt, prepareVerify(options), key2);
   if (!b642)
     throw new JWTInvalid("JWTs MUST NOT use unencoded payload");
   const payload = validateClaimsSet(verified.protectedHeader, verified.payload, options);
@@ -663,10 +663,10 @@ __name(isUsableJWK, "isUsableJWK");
 async function importWithAlgCache(cache2, jwk, entry) {
   const cached = cache2.get(jwk) || cache2.set(jwk, {}).get(jwk), { alg } = entry;
   if (cached[alg] === void 0) {
-    const pending2 = jwkToKey(entry, jwk, true).then((key) => {
-      if (key.type !== "public")
+    const pending2 = jwkToKey(entry, jwk, true).then((key2) => {
+      if (key2.type !== "public")
         throw new JWKSInvalid("JSON Web Key Set members must be public keys");
-      return cached[alg] = key, key;
+      return cached[alg] = key2, key2;
     }).catch((error) => {
       throw cached[alg] === pending2 && delete cached[alg], error;
     });
@@ -1342,10 +1342,10 @@ async function withAppearances(db, claws, records, connectorEnabled = false) {
     const used = /* @__PURE__ */ new Map();
     const tally = /* @__PURE__ */ __name((acct, kind, value) => {
       if (!value) return;
-      const key = `${acct}/${kind}`;
-      const m = used.get(key) ?? /* @__PURE__ */ new Map();
+      const key2 = `${acct}/${kind}`;
+      const m = used.get(key2) ?? /* @__PURE__ */ new Map();
       m.set(value, (m.get(value) ?? 0) + 1);
-      used.set(key, m);
+      used.set(key2, m);
     }, "tally");
     const rows2 = await inChunks(
       accounts,
@@ -1745,21 +1745,21 @@ __name(deskSignInLink, "deskSignInLink");
 async function supportChat(env, uid2) {
   const url = deskOrigin(env);
   const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
-  const key = env.CHATWOOT_IDENTITY_KEY ?? "";
-  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key || !uid2) return null;
+  const key2 = env.CHATWOOT_IDENTITY_KEY ?? "";
+  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key2 || !uid2) return null;
   return {
     url,
     websiteToken: token,
     identifier: uid2,
-    identifierHash: await hmac2(key, uid2)
+    identifierHash: await hmac2(key2, uid2)
   };
 }
 __name(supportChat, "supportChat");
-async function hmac2(key, text6) {
+async function hmac2(key2, text6) {
   const enc3 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
-    enc3.encode(key),
+    enc3.encode(key2),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
@@ -1995,18 +1995,18 @@ function insertMessage(db, ticketId, input2, now) {
   ).bind(ticketId, by, name, kind, body8, now);
 }
 __name(insertMessage, "insertMessage");
-async function creationReceipt(db, account2, uid2, key, body8, box5, suppliedTitle) {
+async function creationReceipt(db, account2, uid2, key2, body8, box5, suppliedTitle) {
   const bytes2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(
-      JSON.stringify([account2, uid2, key, body8, box5, suppliedTitle])
+      JSON.stringify([account2, uid2, key2, body8, box5, suppliedTitle])
     )
   );
   const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes2)));
   return {
-    receipt: { key, digest: digest2 },
+    receipt: { key: key2, digest: digest2 },
     async lookup() {
-      const row = await db.prepare(findReceipt).bind(account2, uid2, key).first();
+      const row = await db.prepare(findReceipt).bind(account2, uid2, key2).first();
       if (!row) return null;
       if (row.creation_digest !== digest2) return "conflict";
       const ticket = await getTicket(db, row.id);
@@ -2891,8 +2891,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
       let payload = fields2;
       if (message2.image) {
         const form = new FormData();
-        for (const [key, value] of Object.entries(fields2))
-          form.set(key, String(value));
+        for (const [key2, value] of Object.entries(fields2))
+          form.set(key2, String(value));
         const file = decodeImage(message2.image);
         form.append("attachments[]", file, "image." + file.type.slice(6));
         payload = form;
@@ -3060,14 +3060,14 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
     signature.match(/../g),
     (pair) => Number.parseInt(pair, 16)
   );
-  const key = await crypto.subtle.importKey(
+  const key2 = await crypto.subtle.importKey(
     "raw",
     encoder2.encode(config.secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["verify", "sign"]
   );
-  if (!await crypto.subtle.verify("HMAC", key, supplied, signed))
+  if (!await crypto.subtle.verify("HMAC", key2, supplied, signed))
     throw new ChatwootWebhookError(401, "invalid webhook signature");
   let reference2;
   try {
@@ -3090,7 +3090,7 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
   const receiptBytes = new Uint8Array(receiptPrefix.length + body8.length);
   receiptBytes.set(receiptPrefix);
   receiptBytes.set(body8, receiptPrefix.length);
-  const mac = await crypto.subtle.sign("HMAC", key, receiptBytes);
+  const mac = await crypto.subtle.sign("HMAC", key2, receiptBytes);
   const deliveryReceipt = Array.from(
     new Uint8Array(mac),
     (byte) => byte.toString(16).padStart(2, "0")
@@ -3130,7 +3130,7 @@ async function queueWebhook(db, ref2, now) {
   `);
   await db.batch([
     ...keys.map(
-      (key) => receipt2.bind(key, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
+      (key2) => receipt2.bind(key2, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
     ),
     db.prepare(
       `
@@ -3892,10 +3892,10 @@ function envelope(d) {
 }
 __name(envelope, "envelope");
 async function keyFor(d) {
-  const key = JSON.stringify([d.accountId, d.eventId, d.recipientId, d.channel]);
+  const key2 = JSON.stringify([d.accountId, d.eventId, d.recipientId, d.channel]);
   const bytes2 = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(key)
+    new TextEncoder().encode(key2)
   );
   return Array.from(
     new Uint8Array(bytes2),
@@ -3949,17 +3949,17 @@ function notifications(services) {
   return {
     async enqueue(d) {
       if (!services.enabled || !await resolve(services, d)) return null;
-      const key = await keyFor(d);
+      const key2 = await keyFor(d);
       await services.store.update(
-        key,
+        key2,
         (existing) => existing ?? { delivery: envelope(d), state: "queued", attempts: 0 }
       );
-      return key;
+      return key2;
     },
-    async dispatch(key) {
+    async dispatch(key2) {
       if (!services.enabled) return;
       const claim3 = crypto.randomUUID();
-      const entry = await services.store.update(key, (existing) => {
+      const entry = await services.store.update(key2, (existing) => {
         return existing?.state === "queued" ? {
           ...existing,
           claim: claim3,
@@ -3972,12 +3972,12 @@ function notifications(services) {
       let state = "suppressed";
       let attempted = false;
       try {
-        const recipient = await keyFor(d) === key ? await resolve(services, d) : null;
+        const recipient = await keyFor(d) === key2 ? await resolve(services, d) : null;
         if (recipient) {
           attempted = true;
           const result = await services.send(
-            recipient.email ? { key, category: d.category, email: recipient.email } : {
-              key,
+            recipient.email ? { key: key2, category: d.category, email: recipient.email } : {
+              key: key2,
               category: d.category,
               accountId: d.accountId,
               recipientId: d.recipientId,
@@ -3994,7 +3994,7 @@ function notifications(services) {
         state = attempted ? "uncertain" : entry.attempts < 3 ? "queued" : "dead";
       }
       await services.store.update(
-        key,
+        key2,
         (current5) => current5?.state === "sending" && current5.claim === claim3 ? { ...current5, state } : current5
       );
       return state;
@@ -4006,9 +4006,9 @@ __name(notifications, "notifications");
 // worker/account/notice-store.ts
 function noticeStore(db, account2) {
   return {
-    async update(key, change3) {
+    async update(key2, change3) {
       for (let attempt = 0; attempt < 5; attempt++) {
-        const row = await db.prepare(selectDelivery).bind(account2, key).first();
+        const row = await db.prepare(selectDelivery).bind(account2, key2).first();
         const current5 = row ? JSON.parse(row.entry_json) : null;
         if (current5 && current5.delivery.accountId !== account2)
           throw new Error("Invalid account");
@@ -4023,7 +4023,7 @@ function noticeStore(db, account2) {
           JSON.stringify(next),
           Date.now(),
           account2,
-          key
+          key2
         ];
         const result = row ? await db.prepare(replaceDelivery).bind(...params, row.revision).run() : await db.prepare(insertDelivery).bind(...params, next.delivery.category).run();
         if (result.meta.changes === 1) return next;
@@ -4757,30 +4757,30 @@ function valueToString(value) {
 __name(valueToString, "valueToString");
 function stringifyRequestData(data) {
   const pairs = [];
-  function encode2(key, value) {
+  function encode2(key2, value) {
     if (value === void 0) {
       return;
     }
     if (value === null || typeof value !== "object" || value instanceof Date) {
-      pairs.push(encodeQueryValue(key) + "=" + encodeQueryValue(valueToString(value)));
+      pairs.push(encodeQueryValue(key2) + "=" + encodeQueryValue(valueToString(value)));
       return;
     }
     if (Array.isArray(value)) {
       for (let i = 0; i < value.length; i++) {
         if (value[i] !== void 0) {
-          encode2(key + "[" + i + "]", value[i]);
+          encode2(key2 + "[" + i + "]", value[i]);
         }
       }
       return;
     }
     for (const k of Object.keys(value)) {
-      encode2(key + "[" + k + "]", value[k]);
+      encode2(key2 + "[" + k + "]", value[k]);
     }
   }
   __name(encode2, "encode");
   if (typeof data === "object" && data !== null) {
-    for (const key of Object.keys(data)) {
-      encode2(key, data[key]);
+    for (const key2 of Object.keys(data)) {
+      encode2(key2, data[key2]);
     }
   }
   return pairs.join("&");
@@ -4866,9 +4866,9 @@ function removeNullish(obj) {
   if (typeof obj !== "object") {
     throw new Error("Argument must be an object");
   }
-  return Object.keys(obj).reduce((result, key) => {
-    if (obj[key] != null) {
-      result[key] = obj[key];
+  return Object.keys(obj).reduce((result, key2) => {
+    if (obj[key2] != null) {
+      result[key2] = obj[key2];
     }
     return result;
   }, {});
@@ -4904,8 +4904,8 @@ __name(isObject2, "isObject");
 function flattenAndStringify(data) {
   const result = {};
   const step = /* @__PURE__ */ __name((obj, prevKey) => {
-    Object.entries(obj).forEach(([key, value]) => {
-      const newKey = prevKey ? `${prevKey}[${key}]` : key;
+    Object.entries(obj).forEach(([key2, value]) => {
+      const newKey = prevKey ? `${prevKey}[${key2}]` : key2;
       if (isObject2(value)) {
         if (!(value instanceof Uint8Array) && !Object.prototype.hasOwnProperty.call(value, "data")) {
           return step(value, newKey);
@@ -4966,9 +4966,9 @@ function createApiKeyAuthenticator(apiKey) {
   return authenticator;
 }
 __name(createApiKeyAuthenticator, "createApiKeyAuthenticator");
-function dateTimeReplacer(key, value) {
-  if (this[key] instanceof Date) {
-    return Math.floor(this[key].getTime() / 1e3).toString();
+function dateTimeReplacer(key2, value) {
+  if (this[key2] instanceof Date) {
+    return Math.floor(this[key2].getTime() / 1e3).toString();
   }
   return value;
 }
@@ -4998,8 +4998,8 @@ function parseHttpHeaderAsString(header) {
 }
 __name(parseHttpHeaderAsString, "parseHttpHeaderAsString");
 function parseHeadersForFetch(headers2) {
-  return Object.entries(headers2).map(([key, value]) => {
-    return [key, parseHttpHeaderAsString(value)];
+  return Object.entries(headers2).map(([key2, value]) => {
+    return [key2, parseHttpHeaderAsString(value)];
   });
 }
 __name(parseHeadersForFetch, "parseHeadersForFetch");
@@ -5342,11 +5342,11 @@ var SubtleCryptoProvider = class extends CryptoProvider {
   /** @override */
   async computeHMACSignatureAsync(payload, secret) {
     const encoder3 = new TextEncoder();
-    const key = await this.subtleCrypto.importKey("raw", encoder3.encode(secret), {
+    const key2 = await this.subtleCrypto.importKey("raw", encoder3.encode(secret), {
       name: "HMAC",
       hash: { name: "SHA-256" }
     }, false, ["sign"]);
-    const signatureBuffer = await this.subtleCrypto.sign("hmac", key, encoder3.encode(payload));
+    const signatureBuffer = await this.subtleCrypto.sign("hmac", key2, encoder3.encode(payload));
     const signatureBytes = new Uint8Array(signatureBuffer);
     const signatureHexCodes = new Array(signatureBytes.length);
     for (let i = 0; i < signatureBytes.length; i++) {
@@ -7195,9 +7195,9 @@ var coerceV2RequestObject = /* @__PURE__ */ __name((data, schema) => {
   }
   const obj = data;
   const result = {};
-  for (const key of Object.keys(obj)) {
-    const fieldSchema = schema.fields[key];
-    result[key] = fieldSchema ? coerceV2RequestData(obj[key], fieldSchema) : obj[key];
+  for (const key2 of Object.keys(obj)) {
+    const fieldSchema = schema.fields[key2];
+    result[key2] = fieldSchema ? coerceV2RequestData(obj[key2], fieldSchema) : obj[key2];
   }
   return result;
 }, "coerceV2RequestObject");
@@ -7242,9 +7242,9 @@ var coerceV2ResponseObject = /* @__PURE__ */ __name((data, schema) => {
     return data;
   }
   const obj = data;
-  for (const key of Object.keys(schema.fields)) {
-    if (key in obj) {
-      obj[key] = coerceV2ResponseData(obj[key], schema.fields[key]);
+  for (const key2 of Object.keys(schema.fields)) {
+    if (key2 in obj) {
+      obj[key2] = coerceV2ResponseData(obj[key2], schema.fields[key2]);
     }
   }
   return obj;
@@ -24080,7 +24080,7 @@ var Stripe = class _Stripe {
       ..._Stripe.aiAgent ? { ai_agent: _Stripe.aiAgent } : {}
     };
   }
-  constructor(key, config = {}, constructorOptions) {
+  constructor(key2, config = {}, constructorOptions) {
     this._authenticator = null;
     const props = this._getPropsFromConfig(config);
     this._platformFunctions = _Stripe._platformFunctions;
@@ -24116,7 +24116,7 @@ var Stripe = class _Stripe {
     if (props.appInfo) {
       this._setAppInfo(props.appInfo);
     }
-    this._setAuthenticator(key, props.authenticator || null);
+    this._setAuthenticator(key2, props.authenticator || null);
     this.errors = Error_exports;
     this.Decimal = Decimal;
     this.webhooks = _Stripe.webhooks;
@@ -24218,17 +24218,17 @@ var Stripe = class _Stripe {
   /**
    * @private
    */
-  _setAuthenticator(key, authenticator) {
-    if (!key && !authenticator) {
+  _setAuthenticator(key2, authenticator) {
+    if (!key2 && !authenticator) {
       authenticator = this._platformFunctions.createDefaultAuthenticator();
     }
-    if (key && authenticator) {
+    if (key2 && authenticator) {
       throw new Error("Can't specify both apiKey and authenticator");
     }
-    if (!key && !authenticator) {
+    if (!key2 && !authenticator) {
       throw new Error("Neither apiKey nor config.authenticator provided");
     }
-    this._authenticator = key ? createApiKeyAuthenticator(key) : authenticator;
+    this._authenticator = key2 ? createApiKeyAuthenticator(key2) : authenticator;
   }
   /**
    * @private
@@ -24424,8 +24424,8 @@ var Stripe = class _Stripe {
    * @private
    * This may be removed in the future.
    */
-  _setApiField(key, value) {
-    this._api[key] = value;
+  _setApiField(key2, value) {
+    this._api[key2] = value;
   }
   /**
    * @private
@@ -24434,8 +24434,8 @@ var Stripe = class _Stripe {
    *
    * It may be deprecated and removed in the future.
    */
-  getApiField(key) {
-    return this._api[key];
+  getApiField(key2) {
+    return this._api[key2];
   }
   _buildEventNotification(parsed) {
     if (parsed.object === "event") {
@@ -24829,12 +24829,12 @@ var crypto2 = {
       }, "digest")
     }), "update")
   }), "createHash"),
-  createHmac: /* @__PURE__ */ __name((type, key) => ({
+  createHmac: /* @__PURE__ */ __name((type, key2) => ({
     update: /* @__PURE__ */ __name((x) => ({
       digest: /* @__PURE__ */ __name(async () => Buffer2.from(
         await Crypto.subtle.sign(
           "HMAC",
-          await Crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+          await Crypto.subtle.importKey("raw", key2, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
           textEncoder.encode(x)
         )
       ), "digest")
@@ -26470,8 +26470,8 @@ function md5(x) {
   return crypto2.createHash("md5").update(x).digest("hex");
 }
 __name(md5, "md5");
-function hmac3(key, x) {
-  return crypto2.createHmac("sha256", key).update(x).digest();
+function hmac3(key2, x) {
+  return crypto2.createHmac("sha256", key2).update(x).digest();
 }
 __name(hmac3, "hmac");
 function sha256(x) {
@@ -26679,13 +26679,13 @@ function parse(x, state, parsers2, handle, transform) {
       let i = 1;
       const relation = state[x2.readUInt32BE(i)];
       i += 4;
-      const key = x2[i] === 75;
+      const key2 = x2[i] === 75;
       handle(
-        key || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
+        key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
         {
           command: "delete",
           relation,
-          key
+          key: key2
         }
       );
     }, "D"),
@@ -26693,14 +26693,14 @@ function parse(x, state, parsers2, handle, transform) {
       let i = 1;
       const relation = state[x2.readUInt32BE(i)];
       i += 4;
-      const key = x2[i] === 75;
-      const xs = key || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
+      const key2 = x2[i] === 75;
+      const xs = key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
       xs && (i = xs.i);
       const { row } = tuples(x2, relation.columns, i + 3, transform);
       handle(row, {
         command: "update",
         relation,
-        key,
+        key: key2,
         old: xs && xs.row
       });
     }, "U"),
@@ -26729,8 +26729,8 @@ function parseEvent(x) {
   const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
   if (!xs)
     throw new Error("Malformed subscribe pattern: " + x);
-  const [, command, path2, key] = xs;
-  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key ? "=" + key : "");
+  const [, command, path2, key2] = xs;
+  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key2 ? "=" + key2 : "");
 }
 __name(parseEvent, "parseEvent");
 
@@ -27370,10 +27370,10 @@ __name(pgBackupData, "pgBackupData");
 
 // worker/credits.ts
 function creditsMode(env) {
-  const key = env.STRIPE_SECRET_KEY || "";
-  if (env.CREDITS_MODE === "sandbox" && /^(?:sk|rk)_test_.+/.test(key))
+  const key2 = env.STRIPE_SECRET_KEY || "";
+  if (env.CREDITS_MODE === "sandbox" && /^(?:sk|rk)_test_.+/.test(key2))
     return false;
-  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key) && (stripeTax(env) || gstRates(env)))
+  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key2) && (stripeTax(env) || gstRates(env)))
     return true;
   return null;
 }
@@ -27424,12 +27424,12 @@ function configured(env) {
   };
 }
 __name(configured, "configured");
-function metronomeClient(key) {
+function metronomeClient(key2) {
   return async (method, path2, body8) => {
     const res = await fetch(METRONOME + path2, {
       method,
       headers: {
-        authorization: "Bearer " + key,
+        authorization: "Bearer " + key2,
         "content-type": "application/json"
       },
       body: body8 === void 0 ? void 0 : JSON.stringify(body8),
@@ -28052,9 +28052,9 @@ function planAllowance(env, sku) {
   }
 }
 __name(planAllowance, "planAllowance");
-function keyMode(key) {
-  if (/^(?:sk|rk)_test_.+/.test(key || "")) return false;
-  if (/^rk_live_.+/.test(key || "")) return true;
+function keyMode(key2) {
+  if (/^(?:sk|rk)_test_.+/.test(key2 || "")) return false;
+  if (/^rk_live_.+/.test(key2 || "")) return true;
   return null;
 }
 __name(keyMode, "keyMode");
@@ -28655,10 +28655,10 @@ async function readSubscription(env, id3) {
 __name(readSubscription, "readSubscription");
 function publishableKey(env) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
-  const key = env.STRIPE_PUBLISHABLE_KEY || "";
-  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key))
+  const key2 = env.STRIPE_PUBLISHABLE_KEY || "";
+  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key2))
     reject2(503, "Embedded checkout is not configured");
-  return key;
+  return key2;
 }
 __name(publishableKey, "publishableKey");
 async function buyerLimit(env, uid2) {
@@ -28961,12 +28961,12 @@ function sessionOrigin(value) {
   if (value === void 0) return void 0;
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new HttpError(400, "invalid session origin");
-  const { key, id: id3, revision } = value;
-  if (Object.keys(value).length !== 3 || typeof key !== "string" || !key.trim() || key.length > 512 || Array.from(key).some(
+  const { key: key2, id: id3, revision } = value;
+  if (Object.keys(value).length !== 3 || typeof key2 !== "string" || !key2.trim() || key2.length > 512 || Array.from(key2).some(
     (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127
   ) || typeof id3 !== "string" || !TRANSCRIPT_ID.test(id3) || typeof revision !== "string" || !TRANSCRIPT_ID.test(revision))
     throw new HttpError(400, "invalid session origin");
-  return { key, id: id3, revision };
+  return { key: key2, id: id3, revision };
 }
 __name(sessionOrigin, "sessionOrigin");
 async function availableOrigin(db, value) {
@@ -29606,9 +29606,9 @@ __name(latest, "latest");
 var path = /^\/api\/accounts\/([a-z0-9]{6})\/session-activity$/;
 var day = 864e5;
 var pageSize = 50;
-function cursor(key, row) {
+function cursor(key2, row) {
   const data = new TextEncoder().encode(
-    JSON.stringify([key, row.lastActivity, row.sessionId])
+    JSON.stringify([key2, row.lastActivity, row.sessionId])
   );
   return btoa(String.fromCharCode(...data)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
@@ -29676,12 +29676,12 @@ function sessionActivity(source) {
       "SHA-256",
       new TextEncoder().encode(filters)
     );
-    const key = btoa(String.fromCharCode(...new Uint8Array(hash2)));
+    const key2 = btoa(String.fromCharCode(...new Uint8Array(hash2)));
     let start2 = 0;
     if (after) {
       for (const row of sessions) {
         start2++;
-        if (cursor(key, row) === after) break;
+        if (cursor(key2, row) === after) break;
       }
       if (start2 >= sessions.length) return json({ error: "conflict" }, 409);
     }
@@ -29693,7 +29693,7 @@ function sessionActivity(source) {
       if (row.status === "running" && row.memberId) present.add(row.memberId);
     }
     const rows2 = sessions.slice(start2, start2 + pageSize);
-    const nextCursor = start2 + pageSize < sessions.length ? cursor(key, rows2[rows2.length - 1]) : null;
+    const nextCursor = start2 + pageSize < sessions.length ? cursor(key2, rows2[rows2.length - 1]) : null;
     return json({
       sessions: rows2,
       total: sessions.length,
@@ -29723,10 +29723,10 @@ function validAgent(agent2) {
   return validHost(agent2) && id2(agent2.agentId) && id2(agent2.upstreamAgentId);
 }
 __name(validAgent, "validAgent");
-function uniqueBy(rows2, key) {
+function uniqueBy(rows2, key2) {
   const index = /* @__PURE__ */ new Map();
   for (const row of rows2) {
-    const value = key(row);
+    const value = key2(row);
     index.set(value, index.has(value) ? null : row);
   }
   return index;
@@ -30160,11 +30160,11 @@ function decodeProof(value, size2) {
   return bytes2;
 }
 __name(decodeProof, "decodeProof");
-async function verifyLocalProof(key, signature, fields2) {
+async function verifyLocalProof(key2, signature, fields2) {
   try {
     const publicKey = await crypto.subtle.importKey(
       "raw",
-      decodeProof(key, 32),
+      decodeProof(key2, 32),
       "Ed25519",
       false,
       ["verify"]
@@ -30402,8 +30402,8 @@ function identity2({ accountId, target: t }) {
 }
 __name(identity2, "identity");
 async function verifyInventory(source, query2) {
-  const key = await source.key(query2);
-  if (!key) return;
+  const key2 = await source.key(query2);
+  if (!key2) return;
   const challenge = crypto.randomUUID();
   const fields2 = [
     "customize.read.v1",
@@ -30416,7 +30416,7 @@ async function verifyInventory(source, query2) {
   const { observedAt, revision, body: body8, signature } = reply2;
   if (typeof signature !== "string" || signature.length !== 86 || typeof revision !== "string" || !revision.trim() || revision.length > 256 || !Number.isSafeInteger(observedAt) || observedAt < 0 || typeof body8 !== "string" || body8.length > 262144 || new TextEncoder().encode(body8).length > 262144)
     return;
-  if (await source.key(query2) !== key || !await verifyLocalProof(key, signature, [
+  if (await source.key(query2) !== key2 || !await verifyLocalProof(key2, signature, [
     ...fields2,
     observedAt,
     revision,
@@ -30437,6 +30437,11 @@ function profile(input2) {
   if (!input2 || typeof input2 !== "object" || !("name" in input2) || input2.name !== null && (typeof input2.name !== "string" || !FIELDS["agent.name"].check(input2.name, "console")))
     return;
   const result = { name: input2.name ?? "" };
+  if ("picture" in input2) {
+    if (typeof input2.picture !== "string" || !/^[a-f0-9]{64}$/.test(input2.picture))
+      return;
+    result.picture = input2.picture;
+  }
   for (const field of ["defaults", "overrides"]) {
     if (!Object.hasOwn(input2, field)) continue;
     const values2 = input2[field];
@@ -30534,7 +30539,7 @@ async function saveVersion(db, ctx, target, base, documentId, previous2, source)
 }
 __name(saveVersion, "saveVersion");
 function versionScope(ctx, t, kind, documentId) {
-  const key = [
+  const key2 = [
     ctx.accountId,
     ctx.actorId,
     t.computerId,
@@ -30545,7 +30550,7 @@ function versionScope(ctx, t, kind, documentId) {
     kind,
     documentId
   ];
-  return key;
+  return key2;
 }
 __name(versionScope, "versionScope");
 async function restoreDraft(db, ctx, target, kind, documentId, version) {
@@ -30664,7 +30669,7 @@ function customizeRoute(services) {
     if (request.method !== (action3 === "preview" || saving ? "POST" : "GET"))
       return json({ code: "denied" }, 405);
     const q = url.searchParams;
-    const get = /* @__PURE__ */ __name((key) => q.getAll(key).length === 1 ? q.get(key) : "", "get");
+    const get = /* @__PURE__ */ __name((key2) => q.getAll(key2).length === 1 ? q.get(key2) : "", "get");
     const selected = {
       scope: "agent",
       computerId: get("computerId"),
@@ -32344,6 +32349,39 @@ async function consoleRoute(request, ctx, pilot) {
 }
 __name(consoleRoute, "consoleRoute");
 
+// worker/home-agent.ts
+var key = /* @__PURE__ */ __name((uid2, account2) => "home-agent:" + JSON.stringify([uid2, account2]), "key");
+async function withPrimary(store, uid2, claws) {
+  if (!uid2) return claws;
+  const accounts = new Set(claws.flatMap((c) => c.account ? [c.account] : []));
+  const choices = new Map(
+    await Promise.all(
+      [...accounts].map(
+        async (account2) => [account2, await store.get(key(uid2, account2))]
+      )
+    )
+  );
+  return claws.map(
+    (c) => c.account && choices.get(c.account) === c.name && (!c.archive || c.archive === "available") ? { ...c, primary: true } : c
+  );
+}
+__name(withPrimary, "withPrimary");
+async function replacePrimary(req, store, uid2, account2, visible2) {
+  if (req.method !== "PUT") return json({ error: "method not allowed" }, 405);
+  if (!uid2) return json({ error: "forbidden" }, 403);
+  const body8 = await req.json().catch(() => null);
+  const agent2 = body8?.agent;
+  if (typeof agent2 !== "string" || !agent2 || !body8 || Object.keys(body8).length !== 1)
+    return json({ error: "Choose an agent." }, 400);
+  if (!visible2.some(
+    (c) => c.account === account2 && c.name === agent2 && (!c.archive || c.archive === "available")
+  ))
+    return json({ error: "Agent unavailable." }, 404);
+  await store.put(key(uid2, account2), agent2);
+  return json({ agent: agent2 });
+}
+__name(replacePrimary, "replacePrimary");
+
 // worker/pg/schema.ts
 var schema_default = (
   /* sql */
@@ -33517,10 +33555,10 @@ END $$;
 var LOGINS = ["app_a", "app_b", "system_a", "system_b"];
 var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
 var b64 = /* @__PURE__ */ __name((bytes2) => btoa(String.fromCharCode(...new Uint8Array(bytes2))), "b64");
-async function hmac4(key, text6) {
+async function hmac4(key2, text6) {
   const k = await crypto.subtle.importKey(
     "raw",
-    key,
+    key2,
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
@@ -33530,7 +33568,7 @@ async function hmac4(key, text6) {
 __name(hmac4, "hmac");
 async function scram(password, iterations = 4096) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey(
+  const key2 = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(password),
     "PBKDF2",
@@ -33539,7 +33577,7 @@ async function scram(password, iterations = 4096) {
   );
   const salted = await crypto.subtle.deriveBits(
     { name: "PBKDF2", hash: "SHA-256", salt, iterations },
-    key,
+    key2,
     256
   );
   const stored = await crypto.subtle.digest(
@@ -33945,7 +33983,7 @@ async function streamBytes(data, stream) {
   return new Uint8Array(await out);
 }
 __name(streamBytes, "streamBytes");
-async function seal(dumped, key, objectKey2) {
+async function seal(dumped, key2, objectKey2) {
   const plain = await streamBytes(
     new TextEncoder().encode(JSON.stringify(dumped)),
     new CompressionStream("gzip")
@@ -33958,7 +33996,7 @@ async function seal(dumped, key, objectKey2) {
         iv,
         additionalData: new TextEncoder().encode(objectKey2)
       },
-      await aesKey(key),
+      await aesKey(key2),
       plain
     )
   );
@@ -33969,7 +34007,7 @@ async function seal(dumped, key, objectKey2) {
   return out;
 }
 __name(seal, "seal");
-async function open(bytes2, key, objectKey2) {
+async function open(bytes2, key2, objectKey2) {
   if (bytes2.length < MAGIC.length + IV + 16 || !MAGIC.every((b2, i) => bytes2[i] === b2))
     throw new BackupRefused("not a console backup");
   let plain;
@@ -33981,7 +34019,7 @@ async function open(bytes2, key, objectKey2) {
           iv: bytes2.slice(MAGIC.length, MAGIC.length + IV),
           additionalData: new TextEncoder().encode(objectKey2)
         },
-        await aesKey(key),
+        await aesKey(key2),
         bytes2.slice(MAGIC.length + IV)
       )
     );
@@ -34077,7 +34115,7 @@ async function listBackups(bucket, limit = 7) {
   }));
 }
 __name(listBackups, "listBackups");
-async function fetchBackup(bucket, key, name) {
+async function fetchBackup(bucket, key2, name) {
   const object3 = name ?? (await listBackups(bucket, 1))[0]?.object;
   if (!object3) throw new BackupRefused("there is no console backup yet");
   if (!OBJECT.test(object3)) throw new BackupRefused("not a backup name");
@@ -34085,7 +34123,7 @@ async function fetchBackup(bucket, key, name) {
   if (!stored) throw new BackupRefused("there is no backup with that name");
   return {
     object: object3,
-    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key, object3)
+    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key2, object3)
   };
 }
 __name(fetchBackup, "fetchBackup");
@@ -34921,12 +34959,12 @@ async function cookieKey(source, purpose = "me-account-cookie-v1") {
   );
 }
 __name(cookieKey, "cookieKey");
-async function seal2(key, value) {
+async function seal2(key2, value) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(
     await crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
-      key,
+      key2,
       enc.encode(JSON.stringify(value))
     )
   );
@@ -34936,13 +34974,13 @@ async function seal2(key, value) {
   return b64url(out);
 }
 __name(seal2, "seal");
-async function open2(key, sealed, now) {
+async function open2(key2, sealed, now) {
   if (!sealed) return null;
   try {
     const raw = fromB64url(sealed);
     const pt = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: raw.slice(0, 12) },
-      key,
+      key2,
       raw.slice(12)
     );
     const v = JSON.parse(dec.decode(pt));
@@ -35135,14 +35173,14 @@ async function handleSignIn(request, env, deps = {}, access) {
   if (await limited2(request, env)) return noStore(429, { "retry-after": "60" });
   const now = deps.now ?? Date.now();
   const flowKey = await keyOf(env, "flow");
-  const key = await keyOf(env, "held");
+  const key2 = await keyOf(env, "held");
   const origin = env.CONSOLE_ORIGIN || url.origin;
   const redirectUri = `${origin}${CALLBACK}`;
   if (url.pathname === SIGN_IN) {
     const box5 = url.searchParams.get("archive");
     const archive = archiveAccess && box5 && BOX2.test(box5) && access ? { ...access, box: box5 } : void 0;
     if (archiveAccess && !archive) return noStore(404);
-    if (!archiveAccess && cookieOf(request, SIGNIN_TRIED_COOKIE) && !await open2(key, cookieOf(request, SIGNIN_COOKIE), now))
+    if (!archiveAccess && cookieOf(request, SIGNIN_TRIED_COOKIE) && !await open2(key2, cookieOf(request, SIGNIN_COOKIE), now))
       return failed([setCookie(SIGNIN_TRIED_COOKIE, "", 0)]);
     const flow2 = {
       state: random(24),
@@ -35231,7 +35269,7 @@ async function handleSignIn(request, env, deps = {}, access) {
     checked: now,
     exp: now + SESSION_SECONDS * 1e3
   };
-  const sealed = await seal2(key, held2);
+  const sealed = await seal2(key2, held2);
   if (sealed.length > MAX_COOKIE) return failed([clearFlow]);
   const headers2 = new Headers({
     location: flow.to,
@@ -35264,14 +35302,14 @@ __name(identityOf, "identityOf");
 var clearSignIn = /* @__PURE__ */ __name(() => setCookie(SIGNIN_COOKIE, "", 0), "clearSignIn");
 async function hasSession(request, env, now = Date.now()) {
   if (!signInOn(env)) return true;
-  const key = await keyOf(env, "held");
-  return !!await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
+  const key2 = await keyOf(env, "held");
+  return !!await open2(key2, cookieOf(request, SIGNIN_COOKIE), now);
 }
 __name(hasSession, "hasSession");
 async function sessionOf(request, env, deps = {}) {
   const now = deps.now ?? Date.now();
-  const key = await keyOf(env, "held");
-  const held2 = await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
+  const key2 = await keyOf(env, "held");
+  const held2 = await open2(key2, cookieOf(request, SIGNIN_COOKIE), now);
   if (!held2 || typeof held2.rt !== "string" || !UID2.test(held2.uid))
     return { identity: null };
   if (now - held2.checked < CHECK_MS) return { identity: identityOf(held2) };
@@ -35290,7 +35328,7 @@ async function sessionOf(request, env, deps = {}) {
       identity: identityOf(held2),
       cookie: setCookie(
         SIGNIN_COOKIE,
-        await seal2(key, wait),
+        await seal2(key2, wait),
         Math.max(1, Math.floor((held2.exp - now) / 1e3))
       )
     };
@@ -35311,7 +35349,7 @@ async function sessionOf(request, env, deps = {}) {
     identity: identityOf(next),
     cookie: setCookie(
       SIGNIN_COOKIE,
-      await seal2(key, next),
+      await seal2(key2, next),
       Math.max(1, Math.floor((next.exp - now) / 1e3))
     )
   };
@@ -35635,10 +35673,10 @@ async function putImportPart(ctx, db, record3, id3, n, request) {
     throw new BadRequest("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
     throw new BadRequest("a part is 1 byte to 32 MiB");
-  const key = await uploading(db, record3.name, id3);
+  const key2 = await uploading(db, record3.name, id3);
   const bytes2 = await request.arrayBuffer();
   if (bytes2.byteLength !== length) throw new BadRequest("send the whole part");
-  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes2);
+  const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putImportPart, "putImportPart");
@@ -35657,10 +35695,10 @@ async function finishImport(ctx, db, record3, id3, value) {
       throw new BadRequest("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key = await uploading(db, record3.name, id3);
-  const done2 = await exports.resumeMultipartUpload(key, upload).complete(list3);
+  const key2 = await uploading(db, record3.name, id3);
+  const done2 = await exports.resumeMultipartUpload(key2, upload).complete(list3);
   if (done2.size > IMPORT_MAX_BYTES) {
-    await exports.delete(key);
+    await exports.delete(key2);
     await db.prepare(
       `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
     ).bind(Date.now(), id3).run();
@@ -36341,7 +36379,7 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   const input2 = await request.json().catch(() => null);
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some(
-    (key) => !["id", "account", "recipient", "agent_name"].includes(key)
+    (key2) => !["id", "account", "recipient", "agent_name"].includes(key2)
   ))
     throw new HttpError(
       400,
@@ -37632,15 +37670,15 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   if (request.method === "PUT" && id3) {
     await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
-    let key;
+    let key2;
     let name;
     try {
       const proof = await request.json();
       if (proof.version !== 1 || typeof proof.key !== "string" || typeof proof.signature !== "string" || typeof proof.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,63}$/.test(proof.name))
         return json({ error: "Invalid pairing response." }, 400);
-      key = proof.key;
+      key2 = proof.key;
       name = proof.name;
-      if (!await verifyLocalProof(key, proof.signature, [
+      if (!await verifyLocalProof(key2, proof.signature, [
         "arcforge-local-v1",
         account2,
         id3,
@@ -37657,7 +37695,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
        SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
        WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?
        ON CONFLICT DO NOTHING`
-    ).bind(name, key, now, id3, account2, identity3.uid, now).run();
+    ).bind(name, key2, now, id3, account2, identity3.uid, now).run();
     if (!result.meta.changes)
       return json(
         {
@@ -37711,7 +37749,7 @@ function issuerUrl(issuer, path2) {
   return `${issuer.replace(/\/+$/, "")}${path2}`;
 }
 __name(issuerUrl, "issuerUrl");
-async function start(ctx, key, now, opts) {
+async function start(ctx, key2, now, opts) {
   const { issuer } = ctx.meAccount;
   const flow = {
     uid: ctx.identity.uid,
@@ -37748,7 +37786,7 @@ async function start(ctx, key, now, opts) {
     status: 302,
     headers: {
       location: `${issuerUrl(issuer, "/protocol/openid-connect/auth")}?${q}`,
-      "set-cookie": setCookie(FLOW_COOKIE, await seal2(key, flow), FLOW_SECONDS2),
+      "set-cookie": setCookie(FLOW_COOKIE, await seal2(key2, flow), FLOW_SECONDS2),
       "cache-control": "no-store"
     }
   });
@@ -37772,9 +37810,9 @@ function back(done2, cookies, page = PAGE) {
   return new Response(null, { status: 302, headers: headers2 });
 }
 __name(back, "back");
-async function done(request, ctx, key, now) {
+async function done(request, ctx, key2, now) {
   const p = ctx.url.searchParams;
-  const flow = await open2(key, cookieOf(request, FLOW_COOKIE), now);
+  const flow = await open2(key2, cookieOf(request, FLOW_COOKIE), now);
   const clearFlow = setCookie(FLOW_COOKIE, "", 0);
   const status2 = p.get("kc_action_status");
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
@@ -37783,7 +37821,7 @@ async function done(request, ctx, key, now) {
   if (flow.end) return endKeycloak(ctx, flow, p.get("code"), clearFlow);
   const page = flow.page ?? PAGE;
   if (p.get("error") === "login_required" && flow.silent)
-    return flow.action ? start(ctx, key, now, {
+    return flow.action ? start(ctx, key2, now, {
       silent: false,
       action: flow.action,
       page: flow.page
@@ -37826,7 +37864,7 @@ async function done(request, ctx, key, now) {
   const held2 = { token, sub, exp: now + seconds * 1e3 };
   return back(
     shown,
-    [clearFlow, setCookie(TOKEN_COOKIE, await seal2(key, held2), seconds)],
+    [clearFlow, setCookie(TOKEN_COOKIE, await seal2(key2, held2), seconds)],
     page
   );
 }
@@ -37880,8 +37918,8 @@ var NeedSignIn = class extends Error {
     __name(this, "NeedSignIn");
   }
 };
-async function held(request, ctx, key, now) {
-  const h = await open2(key, cookieOf(request, TOKEN_COOKIE), now);
+async function held(request, ctx, key2, now) {
+  const h = await open2(key2, cookieOf(request, TOKEN_COOKIE), now);
   if (!h || h.sub !== ctx.identity.uid) throw new NeedSignIn();
   return h.token;
 }
@@ -37959,16 +37997,16 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       headers: { location: SIGNED_OUT_PATH, "cache-control": "no-store" }
     });
   if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
-  const key = await cookieKey(ctx.meAccount.keySource);
+  const key2 = await cookieKey(ctx.meAccount.keySource);
   const now = Date.now();
   const path2 = url.pathname.slice(BASE2.length);
   if (request.method === "GET" && path2 === "/done")
-    return done(request, ctx, key, now);
+    return done(request, ctx, key2, now);
   if (request.method === "GET" && path2 === "/end")
-    return start(ctx, key, now, { silent: true, end: true });
+    return start(ctx, key2, now, { silent: true, end: true });
   const page = url.searchParams.get("from") === "general" ? GENERAL : void 0;
   if (request.method === "GET" && path2 === "/connect")
-    return start(ctx, key, now, {
+    return start(ctx, key2, now, {
       silent: url.searchParams.get("ask") !== "1",
       page
     });
@@ -37987,7 +38025,7 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     if (!action3) throw new HttpError(400, "unknown action");
     if (remove || link) {
       try {
-        const token = await held(request, ctx, key, now);
+        const token = await held(request, ctx, key2, now);
         const { methods, linked } = await overview(ctx, token);
         if (remove && (!methods.some(
           (m) => m.id === remove && [
@@ -38012,14 +38050,14 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
         throw e;
       }
     }
-    return start(ctx, key, now, {
+    return start(ctx, key2, now, {
       silent: true,
       action: action3,
       page: add === "name" ? GENERAL : page
     });
   }
   try {
-    const token = await held(request, ctx, key, now);
+    const token = await held(request, ctx, key2, now);
     if (request.method === "GET" && path2 === "")
       return json(await overview(ctx, token));
     if (request.method === "POST" && path2 === "/sign-out") {
@@ -39777,7 +39815,7 @@ async function contractUsage(db, account2, now, range2, read2) {
           cost: line.amount / 1e6
         });
     }
-    const minor = /* @__PURE__ */ __name((key) => sums[key] === void 0 ? null : sums[key] / 1e6, "minor");
+    const minor = /* @__PURE__ */ __name((key2) => sums[key2] === void 0 ? null : sums[key2] / 1e6, "minor");
     return {
       date,
       computersMinor: minor("compute"),
@@ -40029,14 +40067,14 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = Object.entries(PATHS).map(([name2, re]) => [name2, path2.match(re)]).find(([, m2]) => m2);
   if (!match) return null;
   const [name, m] = match;
-  const key = `${request.method} ${name}`;
+  const key2 = `${request.method} ${name}`;
   const staff = /* @__PURE__ */ __name((action3) => authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, action3), "staff");
   const customer = /* @__PURE__ */ __name((id3) => {
     if (id3 === ctx.staffAccount)
       throw new ConflictError("Change the Arc Forge team on its own page");
     return id3;
   }, "customer");
-  switch (key) {
+  switch (key2) {
     case "POST invites": {
       await staff("staff.invite");
       const id3 = customer(m[1]);
@@ -40786,8 +40824,8 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ACCOUNT_ID.test(id3) || !ctx.dir) return json({ error: "not found" }, 404);
   const dir = ctx.dir;
   const me = ctx.identity;
-  const key = `${request.method} ${name}`;
-  switch (key) {
+  const key2 = `${request.method} ${name}`;
+  switch (key2) {
     case "GET team":
       return team(ctx, id3);
     case "GET access":
@@ -41647,8 +41685,8 @@ async function exportAsk(db, id3) {
 __name(exportAsk, "exportAsk");
 async function startUpload(db, exports, id3) {
   if (!exports) return json({ error: "not found" }, 404);
-  const key = await exportAsk(db, id3);
-  const upload = await exports.createMultipartUpload(key, {
+  const key2 = await exportAsk(db, id3);
+  const upload = await exports.createMultipartUpload(key2, {
     httpMetadata: { contentType: "application/gzip" }
   });
   return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
@@ -41663,10 +41701,10 @@ async function putPart(db, exports, id3, n, request) {
     throw new BadRequest5("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
     throw new BadRequest5("a part is 1 byte to 32 MiB");
-  const key = await exportAsk(db, id3);
+  const key2 = await exportAsk(db, id3);
   const bytes2 = await request.arrayBuffer();
   if (bytes2.byteLength !== length) throw new BadRequest5("send the whole part");
-  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes2);
+  const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putPart, "putPart");
@@ -41684,9 +41722,9 @@ async function finishUpload(db, exports, id3, value) {
       throw new BadRequest5("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key = await exportAsk(db, id3);
-  await exports.resumeMultipartUpload(key, upload).complete(list3);
-  return json({ object: key });
+  const key2 = await exportAsk(db, id3);
+  await exports.resumeMultipartUpload(key2, upload).complete(list3);
+  return json({ object: key2 });
 }
 __name(finishUpload, "finishUpload");
 var PG_ROUTES = {
@@ -41764,9 +41802,9 @@ function whoOf(identity3) {
   return identity3.uid || identity3.email;
 }
 __name(whoOf, "whoOf");
-async function checkSession(request, identity3, key, now, use) {
+async function checkSession(request, identity3, key2, now, use) {
   const who = whoOf(identity3);
-  const held2 = await open2(key, cookieOf(request, SESSION_COOKIE), now);
+  const held2 = await open2(key2, cookieOf(request, SESSION_COOKIE), now);
   const signedIn = (identity3.issuedAt ?? now / 1e3) * 1e3;
   const last = Math.max(
     held2 && held2.who === who && typeof held2.used === "number" ? held2.used : 0,
@@ -41781,7 +41819,7 @@ async function checkSession(request, identity3, key, now, use) {
   return {
     idle: false,
     leftMs,
-    cookie: setCookie(SESSION_COOKIE, await seal2(key, clock), COOKIE_SECONDS)
+    cookie: setCookie(SESSION_COOKIE, await seal2(key2, clock), COOKIE_SECONDS)
   };
 }
 __name(checkSession, "checkSession");
@@ -42075,6 +42113,14 @@ async function routeApi(request, env, url, identity3, deps) {
     )?.[1];
     if (account2 && account2 !== ctx.staffAccount && deps.pilot?.enabled(account2))
       ctx.grantPolicy = deps.pilot.grantPolicy;
+    if (account2 && url.pathname === "/api/accounts/" + account2 + "/primary-agent")
+      return await replacePrimary(
+        request,
+        ctx.claws,
+        identity3.uid,
+        account2,
+        (await visibleAgents2(ctx)).claws
+      );
     const systems2 = await handleSystems(request, ctx, deps.pilot);
     if (systems2) return systems2;
     const response = await consoleRoute(request, ctx, deps.pilot);
@@ -42107,6 +42153,23 @@ async function looks(...args) {
   }
 }
 __name(looks, "looks");
+async function visibleAgents2(ctx) {
+  const { dir, identity: identity3 } = ctx;
+  const records = parseClaws(await ctx.claws.get("claws"));
+  const on = dir && identity3.uid ? await boxesOn(dir, identity3.uid, records) : [];
+  const claws = clawsFor(identity3.email, records, on);
+  if (ctx.data && claws.some((claw) => claw.account)) {
+    const archived = await openArchives(ctx.data.system());
+    for (const claw of claws) {
+      if (!claw.account) continue;
+      const row = archived.get(claw.name);
+      if (row || ctx.archiveBoxes?.has(claw.name))
+        claw.archive = row ? archiveStatus(row) : "available";
+    }
+  }
+  return { claws, records };
+}
+__name(visibleAgents2, "visibleAgents");
 async function builtIn(url, env, ctx, pilot) {
   const { identity: identity3, dir } = ctx;
   switch (url.pathname) {
@@ -42157,18 +42220,8 @@ async function builtIn(url, env, ctx, pilot) {
       });
     }
     case "/api/me/claws": {
-      const records = parseClaws(await env.CLAWS.get("claws"));
-      const on = dir && identity3.uid ? await boxesOn(dir, identity3.uid, records) : [];
-      const claws = clawsFor(identity3.email, records, on);
-      if (ctx.data && claws.some((claw) => claw.account)) {
-        const archived = await openArchives(ctx.data.system());
-        for (const claw of claws) {
-          if (!claw.account) continue;
-          const row = archived.get(claw.name);
-          if (row || ctx.archiveBoxes?.has(claw.name))
-            claw.archive = row ? archiveStatus(row) : "available";
-        }
-      }
+      const { claws: visible2, records } = await visibleAgents2(ctx);
+      const claws = await withPrimary(ctx.claws, identity3.uid, visible2);
       const live = await boxStatuses(
         env,
         claws.map((c) => c.name)

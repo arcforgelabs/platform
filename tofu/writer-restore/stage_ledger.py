@@ -86,7 +86,7 @@ class Cutoff:
     def _request(self, data):
         require(self.step < 4 and type(data) is bytes)
         writer = self.step < 2
-        ttl = 1140 if writer else 960
+        ttl = 1140 if writer else 1100
         actions = ["GetObject", "PutObject", "DeleteObject"] if writer else ["GetObject"]
         require(data == canonical(dict(bucket="arcforge-platform-tfstate-writer-restore",
             objects=["boot/" + self.window.digest + ".json"], actions=actions,

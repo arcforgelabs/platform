@@ -139,6 +139,63 @@ class FleetSnapshot(unittest.TestCase):
         drift["change"]["after"]["version"] = 3
         self.assertRaises(ValueError, self.owner["reconcile"], self.plan, refresh)
 
+    def test_exact_folder_roster(self):
+        m = self.owner
+        folder = [["Admin", "", "Admin", False, False], ["Editor", "", "Edit", False, False],
+                  ["Viewer", "", "View", False, False], ["", "fixture-service", "Admin", False, True]]
+        dashboard = [folder[0]] + [[r, u, p, True, s] for r, u, p, _, s in folder[1:]]
+        m["ACCESS"] = m["digest"]([sorted(folder), sorted(dashboard)])
+        request = m["request"]
+
+        def read(path, body=None):
+            if not path.startswith("/api/access-control/"):
+                return request(path, body)
+            rows = current if "/folders/" in path else dashboard
+            return [dict(builtInRole=r, userUid=u, permission=p, isInherited=i, isServiceAccount=s)
+                    for r, u, p, i, s in rows]
+
+        m["request"] = read
+        current = folder
+        self.assertEqual(m["read"]()[0], self.live)
+        for current in (folder[:1], folder + [folder[0]], dashboard,
+                        folder[:-1] + [["", "different-service", "Admin", False, True]]):
+            with self.assertRaises(ValueError), mock.patch("sys.stderr"):
+                m["run"](self.plan, [])
+        self.assertFalse(self.writes)
+
+    def test_access_summary_is_aggregate_only(self):
+        rows = [["private-role", "", "private-level", False, False],
+                ["", "private-user", "Admin", True, True],
+                ["", "another-user", "Admin", True, True],
+                ["", "", "View", False, False]]
+        summary = self.owner["access_summary"]([[["Admin", "", "Admin", False, False]], rows])
+        self.assertEqual(summary, "folder differs: 1 direct built-in Admin / dashboard differs: 1 direct built-in other, "
+                                  "1 direct user View without UID, 2 inherited service Admin")
+        self.permission = "private-level"
+        with mock.patch("sys.argv", ["checker"]), mock.patch("sys.stderr") as err:
+            self.assertRaises(ValueError, self.owner["run"], self.plan, [])
+            self.assertIn("Access comparison", str(err.write.call_args_list))
+            self.assertNotIn("private", str(err.write.call_args_list))
+        with mock.patch("sys.argv", ["checker", "proof"]), mock.patch("sys.stderr") as err:
+            self.assertRaises(ValueError, self.owner["run"], self.plan, self.proof)
+            err.write.assert_not_called()
+        self.assertFalse(self.writes)
+
+    def test_fixed_preview_diagnostics(self):
+        script = FUNCTIONS.split("fleet_snapshot() {", 1)[1].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        for plan, stage in ((dict(self.plan, resource_drift=["private"]), "state drift"),
+                            (dict(resource_changes=[]), "resource actions"),
+                            (self.plan, "Grafana authentication")):
+            for args in ([], ["private"]):
+                result = subprocess.run(["python3", "-I", "-c", script, *args],
+                                        input=json.dumps(plan), text=True, capture_output=True, env={})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+                self.assertNotIn("private", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn("Fleet snapshot refused", result.stderr)
+                self.assertEqual("Fleet preview stopped at " + stage + "." in result.stderr, not args)
+
     def test_refuse_viewer_migration(self):
         for side in ("before", "after"):
             for extra in ({"schemaVersion": 42}, {"links": []}):

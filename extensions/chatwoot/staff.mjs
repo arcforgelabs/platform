@@ -30,14 +30,39 @@ export function staffMessage(input, binding) {
     .digest('hex')
   return {
     role: 'user',
-    content:
-      '[Chatwoot · ' + input.name + ' · sent to customer]\n' + input.text,
+    content: input.text,
     timestamp: Date.now(),
     idempotencyKey: 'chatwoot:' + id,
     __openclaw: {
-      senderName: input.name,
+      senderName: 'Arc Forge · ' + input.name.trim(),
       senderIsOwner: false,
       senderId: 'chatwoot:' + input.staffId,
     },
   }
+}
+
+// Only a server-authorised run can label a customer message. Never trust a name in the text.
+export function customerMessage(message, sessionKey, pending) {
+  if (
+    !pending ||
+    message.role !== 'user' ||
+    sessionKey !== pending.session_key ||
+    message.idempotencyKey !== pending.run_id + ':user' ||
+    typeof message.content !== 'string' ||
+    createHash('sha256').update(message.content).digest('hex') !==
+      pending.digest ||
+    typeof pending.name !== 'string' ||
+    !pending.name.trim() ||
+    pending.name.length > 128 ||
+    /[\p{Cc}\p{Cf}]/u.test(pending.name)
+  )
+    return
+  const meta = {
+    ...message.__openclaw,
+    senderName: 'Customer · ' + pending.name.trim(),
+    senderId: 'chatwoot:customer:' + pending.thread,
+    senderIsOwner: false,
+  }
+  delete meta.senderIdentity
+  return { message: { ...message, __openclaw: meta } }
 }

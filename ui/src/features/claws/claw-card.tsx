@@ -1,4 +1,5 @@
 import { type RefObject, useRef, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
   Archive,
@@ -17,10 +18,10 @@ import {
   Undo2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { useIllustration, useHomeAgent } from '@/lib/agent-palette'
+import { useIllustration } from '@/lib/agent-palette'
 import { type AgentPicture, useBlobMotion } from '@/lib/agent-picture'
 import { agentNotice, lastState } from '@/lib/agent-status'
-import { type Claw, demo, useMe } from '@/lib/api'
+import { type Claw, demo, useMe, sendJson } from '@/lib/api'
 import {
   type ClawBackups,
   useBackups,
@@ -179,7 +180,6 @@ export function ClawCard({
   const row = layout === 'row'
   const { data: me } = useMe()
   const readOnly = claw.connection && claw.connection !== 'connected'
-  const { remember } = useHomeAgent(me?.uid, claw.account)
   const canRename =
     demo ||
     me?.accounts?.some(
@@ -204,7 +204,7 @@ export function ClawCard({
     <ClawActions
       claw={claw}
       split={!row}
-      managed={Boolean(backup)}
+      managed={claw.appearance?.syncAvatar ? canRename : Boolean(backup)}
       menuButton={menuButton}
       renamePending={Boolean(readOnly) || rename.isPending || editingName}
       onRename={canRename ? () => setEditingName(true) : undefined}
@@ -216,7 +216,6 @@ export function ClawCard({
       ref={openLink}
       data-near={nearOpen}
       href={claw.url}
-      onClick={() => remember(claw.name)}
       target='_blank'
       rel='noopener noreferrer'
       aria-label={`Open ${claw.label}`}
@@ -341,6 +340,13 @@ export function ClawCard({
               >
                 {claw.label}
               </h3>
+            )}
+            {claw.primary && !editingName && (
+              <Star
+                role='img'
+                aria-label={claw.label + ' is your primary agent'}
+                className='size-3.5 shrink-0 fill-primary text-primary'
+              />
             )}
           </div>
           {claw.nameUpdate?.state === 'pending' && (
@@ -515,8 +521,31 @@ function ClawActions({
   onRename?: () => void
 }) {
   const { data: me } = useMe()
-  const { primary, setPrimary } = useHomeAgent(me?.uid, claw.account)
-  const pinned = primary === claw.name
+  const pinned = claw.primary === true
+  const client = useQueryClient()
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!claw.account || pinned) throw Error()
+      if (!demo) {
+        const saved = await sendJson<{ agent: string }>(
+          'PUT',
+          '/api/accounts/' + claw.account + '/primary-agent',
+          { agent: claw.name }
+        )
+        if (saved.agent !== claw.name) throw Error()
+      }
+      await client.cancelQueries({ queryKey: ['claws'] })
+      client.setQueryData<Claw[]>(['claws'], (rows) =>
+        rows?.map((c) =>
+          c.account === claw.account
+            ? { ...c, primary: c.name === claw.name }
+            : c
+        )
+      )
+    },
+    onError: () => toast.error('Could not save your Home preference.'),
+    onSuccess: () => toast.success(claw.label + ' is now your primary agent.'),
+  })
   const owner =
     Boolean(claw.account) &&
     me?.accounts?.some((a) => a.id === claw.account && a.role === 'owner')
@@ -601,22 +630,14 @@ function ClawActions({
           >
             {/* View backups and Update OpenClaw are off the menu for now
                 (Samuel, 24 Nov 2026); their routes stay. */}
-            {me?.uid && active && (
+            {me?.uid && claw.account && active && (
               <>
                 <DropdownMenuItem
-                  onSelect={() => {
-                    if (!setPrimary(pinned ? null : claw.name))
-                      toast.error('Could not save your Home preference.')
-                    else
-                      toast.success(
-                        pinned
-                          ? 'Home will choose an agent automatically.'
-                          : claw.label + ' is now your primary agent.'
-                      )
-                  }}
+                  disabled={pinned || save.isPending}
+                  onSelect={() => save.mutate()}
                 >
                   <Star className={cn(pinned && 'fill-primary text-primary')} />
-                  {pinned ? 'Remove primary' : 'Set as primary'}
+                  {pinned ? 'Primary agent' : 'Set as primary'}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator className='mx-2 my-1' />
               </>

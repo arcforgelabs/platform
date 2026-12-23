@@ -27,10 +27,10 @@ export type OperationStorage = {
     receipt?: string
   ): Promise<boolean>
 }
-function canonical({ change: c, name }: Operation) {
+function canonical({ change: c, name, picture }: Operation) {
   const t = c.target
   return JSON.stringify([
-    'agent.name',
+    picture ? 'agent.picture' : 'agent.name',
     t.computerId,
     t.gatewayId,
     t.generation,
@@ -41,6 +41,7 @@ function canonical({ change: c, name }: Operation) {
     c.healthRevision,
     c.expiresAt,
     name,
+    ...(picture ? [picture] : []),
   ])
 }
 
@@ -115,6 +116,7 @@ export async function reconcileExpired(
     observedAt: number
     revision: string
     name: string
+    picture?: string
   }
 ) {
   const c = op.change
@@ -167,6 +169,7 @@ export async function reconcileExpired(
     outcome.status !== 'applied' ||
     outcome.revision !== evidence.revision ||
     evidence.revision === c.expectedRevision ||
+    (op.picture && evidence.picture !== op.picture) ||
     evidence.name !== op.name
   )
     return false

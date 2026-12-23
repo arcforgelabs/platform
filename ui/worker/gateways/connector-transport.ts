@@ -32,7 +32,7 @@ export type ConnectorChannel = Scope & {
     signal: AbortSignal
   ): Promise<Reply | null>
   request(
-    method: 'arcforge.inventory.rename',
+    method: 'arcforge.inventory.rename' | 'arcforge.inventory.picture',
     query: { operationId: string; enrollmentRevision: string },
     signal: AbortSignal
   ): Promise<Receipt | null>
@@ -288,7 +288,7 @@ export function connectorTransport(service: Connection) {
       if (!route) return null
       if (!route.current() || Date.now() >= c.expiresAt) return null
       const receipt = await route.channel.request(
-        'arcforge.inventory.rename',
+        op.picture ? 'arcforge.inventory.picture' : 'arcforge.inventory.rename',
         { operationId: c.operationId, enrollmentRevision: route.revision },
         signal
       )

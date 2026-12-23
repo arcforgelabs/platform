@@ -39,7 +39,7 @@ def child(role, controls, gate, ready, window, attempt, deadline, identities):
                       broker_ledger=ipc._BROKER_LEDGER, broker_issuer=ipc._SEAL,
                       issuer_ledger=ipc._ISSUER_LEDGER, watch_expiry=ipc._EXPIRY,
                       issuer_cutoff=ipc._ISSUER_CUTOFF, owner_cutoff=ipc._OWNER_CUTOFF,
-                      watch_probes=ipc._WATCH_PROBES)
+                      watch_probes=ipc._WATCH_PROBES, watch_readback=ipc._WATCH_READBACK)
         assert set(ports.sockets) == {name for name, route in routes.items() if role in route[:2]}
         for name, sock in ports.sockets.items():
             route = routes[name]
@@ -55,6 +55,20 @@ def child(role, controls, gate, ready, window, attempt, deadline, identities):
 
 @unittest.skipUnless(os.getuid() == 0, "needs isolated Linux fixture with setuid")
 class Setup(unittest.TestCase):
+    def test_readback_shape(self):
+        client, server, kind, methods = ipc._WATCH_READBACK
+        self.assertEqual((client, server, kind), ("watch", "broker", ipc.Readback))
+        (method, shape), = methods
+        self.assertIs(method, ipc.Readback.matches)
+        for phase, parent in (("before", None), ("active", "a"*32), ("removed", "b"*32)):
+            ipc._check(shape, ["c"*64, phase, parent], "d"*64, 0)
+        for phase, parent in (("before", "a"*32), ("removed", None), ("active", "invalid"),
+                              ("GET", None), ("active", None)):
+            with self.assertRaises(RuntimeError):
+                ipc._check(shape, ["c"*64, phase, parent], "d"*64, 0)
+        with self.assertRaises(RuntimeError):
+            ipc._result(method, {"unexpected": True})
+
     def run_group(self, swap=False, loss=None):
         now = int(time.time())
         window = ipc.Window("a"*40, "b"*64, 61002, now-1, now+1199)

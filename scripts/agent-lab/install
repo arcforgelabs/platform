@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Install the compiled repository plugin with the lab admission entry.
+set -euo pipefail
+cd "$(dirname "$0")"
+src=../../extensions/connector
+runtime=/opt/arc-agent-lab
+files=("$src"/dist/control-ui/*/index.js "$src"/lib/*.js "$src"/openclaw.plugin.json "$src"/package.json host.mjs)
+for source in "$src"/src/*.ts; do
+  [[ $source == *.test.ts ]] && continue
+  target=$src/lib/$(basename "$source" .ts).js
+  if [[ ! -f $target || $target -ot $source ]]; then
+    echo 'Compile extensions/connector with tsc -p tsconfig.json before starting the lab.' >&2
+    exit 1
+  fi
+done
+digest=$(sha256sum "${files[@]}" ./install | sha256sum | cut -c1-24)
+dest=$runtime/connector-$digest
+if [[ ! -d $dest ]]; then
+  temp=$(mktemp -d "$runtime/connector.XXXXXXXX")
+  install -dm755 "$temp/lib"
+  install -m644 "$src"/lib/*.js "$temp/lib/"
+  for asset in "$src"/dist/control-ui/*/index.js; do
+    install -Dm644 "$asset" "$temp/${asset#"$src/"}"
+  done
+  install -m644 host.mjs "$src"/openclaw.plugin.json "$temp/"
+  python3 -I - "$src/package.json" "$temp/package.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    manifest = json.load(f)
+manifest["openclaw"]["extensions"] = ["./host.mjs"]
+manifest["openclaw"].pop("controlUi", None)
+with open(sys.argv[2], "x") as f:
+    json.dump(manifest, f)
+PY
+  chmod 644 "$temp/package.json"
+  chmod -R go+rX "$temp"
+  mv -T "$temp" "$dest"
+fi
+echo "$dest"

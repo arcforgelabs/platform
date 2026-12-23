@@ -229,6 +229,7 @@ export function draftAgentName(
     grantRevision: string
     expectedRevision: string
     name: string
+    picture?: string
   }
 ) {
   if (
@@ -250,6 +251,10 @@ export function draftAgentName(
   if (
     typeof edit.expectedRevision !== 'string' ||
     !edit.expectedRevision ||
+    (edit.picture !== undefined &&
+      (typeof edit.picture !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(edit.picture) ||
+        edit.name !== view.profile.data.name)) ||
     !FIELDS['agent.name'].check(edit.name, 'console')
   )
     return failure('invalid')
@@ -268,7 +273,10 @@ export function draftAgentName(
       target: view.target,
       grantRevision: ctx.access.grantRevision,
       expectedRevision: view.profile.revision,
-      patch: { 'agent.name': edit.name },
+      patch: {
+        'agent.name': edit.name,
+        ...(edit.picture ? { 'agent.picture': edit.picture } : {}),
+      },
     },
   } as const
 }

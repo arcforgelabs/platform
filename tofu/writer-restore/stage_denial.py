@@ -82,6 +82,8 @@ class Observer:
         require(pin == ledger.pin and parent == watch.parent == ledger.parent)
         with ledger.lock:
             ledger._check()
+            # The independent owner-loss path must finish withdrawal first.
+            require("deleted" in ledger.records and "closed" in ledger.records)
             watch._inventory()
         require("closed" in ledger.records and "deleted" in ledger.records
                 and len(receipts) == 2 and receipts[0][0] != receipts[1][0]

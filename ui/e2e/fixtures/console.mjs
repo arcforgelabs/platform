@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { localChatwoot } from './chatwoot.mjs'
 
-export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false,billingSnapshot) {
-  if (billingSnapshot && (dataDir || real || supportLabEnabled || hub))
+export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false,billingSnapshot,agents=false) {
+  if (billingSnapshot && (dataDir || real || supportLabEnabled || hub || agents))
     throw Error('Billing Lab requires an isolated in-memory console')
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const server = await createServer({
@@ -65,12 +65,18 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
   const kit=real?await import('./real-support.mjs'):null
   const pools = kit?await kit.localPools(load):await testPools(dataDir)
   const { pg } = pools
+  const {withPrimary,replacePrimary}=await load('home-agent')
   const rows = async (sql, ...values) => (await pg.query(sql, values)).rows
   const one = async (...args) => (await rows(...args))[0]
   if (!(await one("select to_regclass('fixture.org') as org")).org)
     await pg.exec(
       readFileSync(new URL('./console-seed.sql', import.meta.url), 'utf8')
     )
+  await pg.exec('CREATE TABLE IF NOT EXISTS fixture.home_agent(key text primary key, agent text not null)')
+  const preferences={
+    get:async key=>(await one('select agent from fixture.home_agent where key=$1',key))?.agent??null,
+    put:async (key,name)=>pg.query('insert into fixture.home_agent values ($1,$2) on conflict(key) do update set agent=excluded.agent',[key,name])
+  }
   await pg.exec('CREATE TABLE IF NOT EXISTS fixture.agent_template(agent text primary key references fixture.agent, request_id uuid unique not null, avatar text, release jsonb not null)')
   // Legacy agents own a gateway unless they share another agent's host.
   await pg.exec(`
@@ -105,13 +111,19 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
   }
   const models=['Gateway default','Claude Sonnet 4.5','GPT-5 mini','Gemini 2.5 Flash']
   const data = pgData(pools, async (id) =>
-    (await rows('select id from fixture.agent where account=$1 and host_id is null', id)).map(
+    (await rows('select id from fixture.agent where account=$1'+(agents?'':' and host_id is null'), id)).map(
       (a) => a.id
     )
   )
+  const agentLab=agents ? await (await import('./agent-lab.mjs')).createAgentLab({load,data,pg,system:pools.system}) : null
   const json = Response.json
   const missing = () => json({ error: 'Not found' }, { status: 404 })
-  const desk = kit?await kit.realChatwoot(load,data):await localChatwoot(pg, load, data)
+  if (kit) await pg.exec('CREATE TABLE IF NOT EXISTS fixture.support_photo(uid text primary key references fixture.person, png bytea NOT NULL CHECK(octet_length(png) <= 32768))')
+  async function profilePhoto(account, uid) {
+    const photo = await one('SELECT encode(png,\'hex\') AS bytes FROM fixture.support_photo JOIN fixture.membership USING(uid) WHERE account=$1 AND uid=$2',account,uid)
+    return photo?.bytes?.startsWith('89504e470d0a1a0a') ? Buffer.from(photo.bytes,'hex').toString('base64') : null
+  }
+  const desk = kit?await kit.realChatwoot(load,data,profilePhoto):await localChatwoot(pg, load, data)
   const lab = supportLabEnabled ? await (await load('routes/support-lab.fixture')).supportLab('cstaf0','blab01',new Map()) : null
   if (lab) await lab.runtime.bindAgent('cstaf0','blab01')
   if (real && lab) await desk.listen(ticket => read(
@@ -119,17 +131,19 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     'staff', {method:'POST',headers:{'content-type':'application/json'},body:'{}'}
   ),lab.runtime)
   async function read(url, mode, init) {
+    const renameRoute=agentLab && /^\/api\/claws\/[bc][a-z0-9]{5}\/(?:label|avatar)$/.test(url.pathname) && init?.method==='PUT'
+    const primaryRoute=/^\/api\/accounts\/(c[a-z0-9]{5})\/primary-agent$/.exec(url.pathname)
     const noteRoute = lab && /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/draft-note$/.exec(url.pathname)
     if (noteRoute && mode !== 'staff') return missing()
     if (
-      init && !(noteRoute && init.method==='POST') && !(init.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(url.pathname)) &&
+      init && !renameRoute && !(primaryRoute && init.method==='PUT') && !(noteRoute && init.method==='POST') && !(init.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(url.pathname)) &&
       (init.method !== 'PUT' ||
         !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
           url.pathname
         ))
     )
       return missing()
-    if (init?.method === 'PUT' && !url.pathname.endsWith('/read')) {
+    if (!renameRoute && !primaryRoute && init?.method === 'PUT' && !url.pathname.endsWith('/read')) {
       try {
         const body = JSON.parse(init.body)
         if (typeof body.title !== 'string' || typeof body.expectedTitle !== 'string') return missing()
@@ -167,6 +181,11 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       accounts.map((a) => a.id),
       uid
     )
+    // The local dashboard provides gateway-wide operator access.
+    const labOwner = agentLab && accounts.some(a => a.id === 'c7k2mq' && a.role === 'owner')
+    if (agentLab && path.startsWith('/api/preview/open/'))
+      return labOwner ? agentLab.launch(path.slice('/api/preview/open/'.length), all) : missing()
+    if(primaryRoute)return replacePrimary(new Request(url,init),preferences,uid,primaryRoute[1],all.map(a=>({name:a.id,account:a.account})))
     const agentTarget = a => ({
       agentId: a.id, upstreamAgentId: a.host===a.id?'main':a.id,
       computerId:a.host,gatewayId:a.host,generation:1,
@@ -304,6 +323,13 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
         BILLING_RATED_USAGE: 'enabled',
       },
     }
+    if(renameRoute)return agentLab.rename(new Request(url,init),ctx,all)
+    const detailsRoute = /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/support-details$/.exec(path)
+    if (detailsRoute) {
+      if (!real || !lab || !staff || mode !== 'staff' || init) return missing()
+      const details = await desk.details(detailsRoute[1], lab.runtime).catch(() => null)
+      return details ? json(details) : missing()
+    }
     if (noteRoute && staff) {
       // Only the synthetic staff viewer can use the test broker. Nothing is sent to a remote desk.
       if (!init) {
@@ -370,9 +396,8 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
         methods: (await provider(null, 'methods/' + uid)) ?? [],
         linked: (await provider(null, 'linked/' + uid)) ?? [],
       })
-    if (path === '/api/me/claws')
-      return json({
-        claws: all.map((a) => ({
+    if (path === '/api/me/claws') {
+      const visible=await withPrimary(preferences,uid,all.map((a) => ({
           name: a.id,
           label: a.label,
           account: a.account,
@@ -386,8 +411,10 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
               state: a.status === 'online' ? 'ok' : 'unknown',
             },
           ],
-        })),
-      })
+        })))
+      const live=agentLab ? await agentLab.list(visible) : visible
+      return json({claws:labOwner ? live.map(c=>c.url.startsWith('http://127.0.0.1:') ? {...c,url:url.origin+'/api/preview/open/'+c.name} : c) : live.map((c,i)=>({...c,url:visible[i].url}))})
+    }
 
     if (path.startsWith('/api/preview/clawhub-template')) {
       const key = path + (url.search ? '?' + url.searchParams.toString() : '')

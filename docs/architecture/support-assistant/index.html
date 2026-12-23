@@ -917,11 +917,23 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
           "label": "OpenClaw draft",
           "title": "OpenClaw draft",
           "icon": "terminal",
-          "summary": "Start a clean workspace for each draft. Send only the question and the approved guide.",
+          "summary": "OpenClaw drafts privately. Support Lab keeps one session per verified conversation.",
           "facts": [
             [
-              "Check",
-              "Support Lab uses local test data. The model gets no prior chats, tools or account credentials."
+              "Local channel",
+              "Platform verifies the ticket and contact. Customer and Arc Forge labels come from the sender role. Public staff replies appear as separate messages. Model instructions and articles stay outside the visible chat."
+            ],
+            [
+              "V0 access",
+              "Customers use Platform. Staff review in Chatwoot. A sender label grants no OpenClaw access. Temporary staff participation belongs to V1."
+            ],
+            [
+              "Proposed Details panel",
+              "The OpenClaw plugin would report the session, agent, participants and run state directly to Platform. The connector currently returns drafts. A live details feed is still proposed."
+            ],
+            [
+              "Authority",
+              "Platform checks identity, membership and ticket access. Chatwoot confirms what was actually sent. Keep internal notes, model inputs and private drafts out of customer views."
             ]
           ],
           "links": [
@@ -1835,6 +1847,10 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
         [
           "Pass when",
           "Verify one private note, working source links, staff takeover, no duplicate and no public delivery. Disable the feature on any failure."
+        ],
+        [
+          "V0 boundary",
+          "Only existing staff use Chatwoot for review. Temporary OpenClaw session invitations are planned for V1."
         ]
       ],
       "links": [
@@ -1849,6 +1865,40 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
         [
           "Rollout #2324",
           "https://github.com/arcforgelabs/platform/issues/2324"
+        ]
+      ]
+    },
+    "participation": {
+      "name": "V1 · Staff access",
+      "icon": "key",
+      "status": "waiting",
+      "summary": "Invite a staff specialist into one support session for a limited time. V0 has no guest invitations.",
+      "facts": [
+        [
+          "Owner",
+          "Platform and Support leads"
+        ],
+        [
+          "Build",
+          "Verify the staff profile and ticket assignment. Grant access to one conversation with an expiry and explicit limits on tools. Keep the customer outside the internal session."
+        ],
+        [
+          "Pass when",
+          "A specialist can join only the selected session. Expiry, removal and lost membership end access. Audit invitations and revocations. No permission to send a public reply is inherited."
+        ],
+        [
+          "Compatibility",
+          "Confirm the deployed OpenClaw version supports the intended participation limits before enabling this feature."
+        ]
+      ],
+      "links": [
+        [
+          "Design",
+          "#design--agent"
+        ],
+        [
+          "OpenClaw multiplayer",
+          "https://docs.openclaw.ai/start/multiplayer"
         ]
       ]
     }
@@ -1989,12 +2039,16 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
           0.375
         ],
         "memory": [
-          0.5,
+          0.75,
           0.625
         ],
         "action": [
-          0.5,
+          0.75,
           0.875
+        ],
+        "participation": [
+          0.25,
+          0.625
         ]
       },
       "compact": {
@@ -2011,12 +2065,16 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
           0.375
         ],
         "memory": [
-          0.5,
+          0.75,
           0.625
         ],
         "action": [
-          0.5,
+          0.75,
           0.875
+        ],
+        "participation": [
+          0.25,
+          0.625
         ]
       },
       "edges": [

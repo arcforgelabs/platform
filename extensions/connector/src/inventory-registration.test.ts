@@ -1,8 +1,13 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { expect, it, vi } from "vitest";
 import { registerInventory, type HostAdmission } from "./inventory-registration.js";
 import type { Rename } from "./signed-inventory.js";
+
+const file = vi.hoisted(() => ({ snapshot: {} as Record<string, unknown> }));
+vi.mock("openclaw/plugin-sdk/config-mutation", () => ({
+  readConfigFileSnapshotForWrite: async () => file,
+}));
 
 vi.mock("openclaw/plugin-sdk/gateway-method-runtime", () => ({
   dispatchGatewayMethod: async () => ({ ok: true, payload: { agents: [{ id: "main" }, { id: "writer" }] } }),
@@ -24,7 +29,7 @@ it("registers only admitted RPCs and guards the name and cursor at the same publ
     enrolledKey: pair.publicKey.export({ format: "jwk" }).x!,
     expiresAt: Date.now() + 60000,
     online: true,
-    verified: ["agents.list", "profile.read", "agent.name"] as const,
+    verified: ["agents.list", "profile.read", "agent.name", "agent.picture"] as const,
     capabilities: ["discover", "agent.open", "agent.edit"],
     agents: [target],
   };
@@ -76,12 +81,14 @@ it("registers only admitted RPCs and guards the name and cursor at the same publ
     },
     plugins: { entries: { "arcforgelabs-connector": { config: { profileCursor: "a".repeat(64) } } } },
   };
+  file.snapshot = { exists: true, valid: true, path: "config", hash: "before", config: cfg };
+  const runtimeSnapshot = structuredClone(cfg);
   const registerGatewayMethod = vi.fn();
   const api = {
     registerGatewayMethod,
     runtime: {
       config: {
-        current: () => cfg,
+        current: () => runtimeSnapshot,
         mutateConfigFile: async ({
           mutate,
           writeOptions,
@@ -96,7 +103,8 @@ it("registers only admitted RPCs and guards the name and cursor at the same publ
           writeOptions?.assertCurrent?.();
           cfg = draft;
           commits++;
-          return { previousHash: "before", persistedHash: "after" };
+          file.snapshot = { ...file.snapshot, hash: "after", config: cfg };
+          return { path: "config", previousHash: "before", persistedHash: "after" };
         },
       },
     },
@@ -156,4 +164,22 @@ it("registers only admitted RPCs and guards the name and cursor at the same publ
   expect(cfg.plugins.entries["arcforgelabs-connector"].config.profileCursor).not.toBe("a".repeat(64));
   expect(await rename()).toBeNull();
   expect(commits).toBe(1);
+
+  command.action = "agent.picture";
+  command.avatar =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  command.expectedRevision = receipt.revision;
+  const picture = () =>
+    request("arcforge.inventory.picture", { operationId: "op", enrollmentRevision: "e1" });
+  command.picture = "a".repeat(64);
+  expect(await picture()).toBeNull();
+  command.picture = createHash("sha256").update(command.avatar).digest("hex");
+  expect(await rename()).toBeNull();
+  expect(commits).toBe(1);
+  expect(await picture()).toMatchObject({ operationId: "op" });
+  expect(JSON.parse((await read()).body)).toEqual({ name: "Editor", picture: command.picture });
+  expect(cfg.agents.entries.writer.identity).toEqual({ name: "Editor", emoji: "x", avatar: command.avatar });
+  expect(cfg.agents.entries.main).toEqual({ name: "First" });
+  expect(await picture()).toBeNull();
+  expect(commits).toBe(2);
 });

@@ -4,7 +4,7 @@ import { signedInventory, type ConnectorPort } from "./signed-inventory.js";
 
 type Authority = NonNullable<ReturnType<ConnectorPort["current"]>>;
 type Method = Parameters<ConnectorPort["snapshot"]>[0];
-type Capability = Method | "agent.name";
+type Capability = Method | "agent.name" | "agent.picture";
 type Profile = { revision: string; observedAt: number; entries: Record<string, unknown> };
 
 export type RuntimeSession = {
@@ -62,7 +62,7 @@ export function connectorRuntime(runtime: Runtime, session: RuntimeSession) {
     if (method === "agents.list" || method === "node.list") return true;
     return (
       a.capabilities.includes("agent.open") &&
-      (method !== "agent.name" || a.capabilities.includes("agent.edit"))
+      ((method !== "agent.name" && method !== "agent.picture") || a.capabilities.includes("agent.edit"))
     );
   }
   async function call(method: Exclude<Method, "profile.read">, params: { agentId?: string }) {
@@ -132,7 +132,7 @@ export function connectorRuntime(runtime: Runtime, session: RuntimeSession) {
         !atomic ||
         typeof input?.expectedRevision !== "string" ||
         input.expectedRevision.startsWith("readonly-") ||
-        !admitted("agent.name") ||
+        !admitted(input.action) ||
         !admitted("profile.read")
       )
         return null;
@@ -143,12 +143,12 @@ export function connectorRuntime(runtime: Runtime, session: RuntimeSession) {
           async commit(operationId, apply) {
             if (
               !(await listed(c.target.upstreamAgentId)) ||
-              !admitted("agent.name") ||
+              !admitted(input.action) ||
               !admitted("profile.read")
             )
               return null;
             return atomic.commit(operationId, (state) => {
-              if (!admitted("agent.name") || !admitted("profile.read")) return null;
+              if (!admitted(input.action) || !admitted("profile.read")) return null;
               return apply(state);
             });
           },
@@ -157,7 +157,7 @@ export function connectorRuntime(runtime: Runtime, session: RuntimeSession) {
       );
       // Let ambiguous commit/transport failures propagate. Never retry here.
       const receipt = await writer.execute(c);
-      return admitted("agent.name") && admitted("profile.read") ? receipt : null;
+      return admitted(input.action) && admitted("profile.read") ? receipt : null;
     },
   };
 }

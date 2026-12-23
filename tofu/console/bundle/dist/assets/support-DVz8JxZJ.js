@@ -1,0 +1,1 @@
+import{u as e}from"./page-Bgq2__wS.js";var t=e;export{t as component};

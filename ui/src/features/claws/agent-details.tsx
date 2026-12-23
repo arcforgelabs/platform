@@ -1,7 +1,6 @@
 import { Server, X, ExternalLink } from 'lucide-react'
-import { useHomeAgent } from '@/lib/agent-palette'
 import { agentNotice } from '@/lib/agent-status'
-import { type Claw, useMe } from '@/lib/api'
+import { type Claw } from '@/lib/api'
 import { useBackups } from '@/lib/console-api'
 import { since } from '@/lib/format'
 import { Button } from '@/components/ui/button'
@@ -18,7 +17,6 @@ import { BackupStatus, StatusIcon } from './claw-card'
 import type { Agent } from './index'
 
 function CloudDetails({ claw }: { claw: Claw }) {
-  const { remember } = useHomeAgent(useMe().data?.uid, claw.account)
   const backups = useBackups()
   const backup = backups.data?.find((item) => item.claw === claw.name)
   const last = backup?.points.reduce(
@@ -100,12 +98,7 @@ function CloudDetails({ claw }: { claw: Claw }) {
       {(!claw.archive || claw.archive === 'available') && (
         <div className='pt-4'>
           <Button variant='secondary' className='w-full' asChild>
-            <a
-              href={claw.url}
-              target='_blank'
-              rel='noopener noreferrer'
-              onClick={() => remember(claw.name)}
-            >
+            <a href={claw.url} target='_blank' rel='noopener noreferrer'>
               Open agent <ExternalLink />
             </a>
           </Button>
