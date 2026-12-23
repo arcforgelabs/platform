@@ -1,7 +1,7 @@
 # Temporary staging unit
 
 Disabled operator-host template only. Keep this verifier outside the temporary
-package. No installer or launch command is supplied. Use the approved exclusive
+package. The package helpers have no operator command or live admission. Use the approved exclusive
 maintenance interval, trusted host namespaces and unfiltered host procfs. The
 deadline contract still requires independent external expiry, synchronized UTC,
 suspend inhibition, reviewed code and dependency pins, and protected durable
@@ -36,3 +36,29 @@ storage. This check alone cannot prove those conditions.
   Missing evidence, including failures before the watchdog armed, requires
   separate reconciliation even when local removal succeeds. This result never
   proves provider retirement or authorizes release of a hold.
+
+## Installation and withdrawal
+
+Build the flat file map offline from the exact reviewed source. The bundle
+helper returns the original payload bytes without needing a checkout on the
+gateway. Keep stage_package, stage_withdraw, stage_service and stage_unit in
+a separately pinned root release outside both disposable directories. Bind
+the package digest to that release, unit, files and reserved system IDs in
+the reviewed deployment. Never take hashes, file contents or IDs from a job.
+
+The independent controller must hold the host deployment and account locks,
+verify manager and host prerequisites and arm a separate cutoff before the
+first mutation. Require fresh Staff denial and an independently verified
+armed deadline for this exact pin. Call install once. It reloads the manager
+and checks an inactive service. Keep start disabled until a separately
+reviewed immutable entry binding, provider custody and Staff route exist.
+
+On every outcome including interruption, the external controller must revoke
+Staff access and call stage_service.withdraw even if local records are missing.
+Verify stop, persistent mask and live denial independently. Only after a
+complete install, bind authority.owns to exclusive lock ownership and
+stage_package.installed with the original approved pins. Bind retire_once to
+the fixed local account removal. Call stage_withdraw.remove once and confirm
+verified independently. Preserve reservation and hold records. Reconcile any
+partial state against receipts before any further action. Never adopt or
+replay a partial install. A local denial cannot establish provider revocation.
