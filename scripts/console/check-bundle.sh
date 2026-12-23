@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves tofu/console/bundle/ is a fresh build of ui/ at this commit: builds
+# Proves tofu/console/bundle/ is a fresh build of the selected ui/ source: builds
 # ui/ in a temporary copy (pnpm install --frozen-lockfile, pnpm build,
 # pnpm build:worker) and compares every file. With --write it replaces the
 # bundle with that build instead. The gateway never runs pnpm; the bundle
@@ -14,14 +14,28 @@ root="$(git rev-parse --show-toplevel)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-# Tracked files only, so local node_modules or dist never leak into the build.
-git -C "$root" ls-files -z ui | (cd "$root" && xargs -0 cp --parents -t "$work")
+# Temporary production cut for #2688. Revert this pin and restore the
+# development bundle together before taking another Console change.
+live=5bd54359cc7f91a388ab1ab621cfaca091810731
+fix=dcfb9a6cd9179000959a16e587155334900bbbd2
+if ! git -C "$root" diff --quiet "$fix" -- ui; then
+  echo "Restore the development bundle before changing ui/ (#2688)." >&2
+  exit 1
+fi
+git -C "$root" archive "$live" ui | tar -xf - -C "$work"
+git -C "$root" diff --no-ext-diff --no-textconv --binary "$fix^" "$fix" -- ui |
+  (cd "$work" && git apply --whitespace=error -)
 (
   cd "$work/ui"
   pnpm install --frozen-lockfile --silent
+  pnpm exec vitest run --project worker worker/keycloak.test.ts worker/routes/accounts.test.ts \
+    worker/routes/staff-people.test.ts worker/routes/team.test.ts worker/checkout.test.ts
   pnpm build >/dev/null
   pnpm build:worker >/dev/null
 )
+# This cut must not change a single served page.
+git -C "$root" archive "$live" tofu/console/bundle/dist | tar -xf - -C "$work"
+diff -qr "$work/tofu/console/bundle/dist" "$work/ui/dist"
 
 # The bundle: dist/ and the Worker script with its map. wrangler's
 # dist-worker/README.md holds a build time, so it is left out.
