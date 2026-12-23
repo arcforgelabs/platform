@@ -55,6 +55,7 @@ class Bridge:
             require(re.fullmatch("[0-9a-f]{32}", nonce) and type(p) is dict)
             with self.w.runtime._write():
                 now = self.w.readers.now_ms()
+                require(self.w.readers.authoritative_time(now) is True)
                 require(type(now) is int and type(at) is int and now - 5000 <= at <= now + 1000)
                 self.w.db.execute("DELETE FROM bridge_nonces WHERE until_ms < ?", (now,))
                 self.w.db.execute("INSERT INTO bridge_nonces VALUES (?,?)", (nonce, at + 5000))
@@ -120,9 +121,8 @@ class Bridge:
                               (rid, p["providerRequest"], digest))
             require(self.w.db.execute("SELECT digest FROM bridge_observations WHERE reservation=?",
                                       (rid,)).fetchone()[0] == digest)
-        # An interrupted write may replay only the identical authenticated
-        # observation. It cannot cause a second dispatch or final settlement.
-        self.w.runtime.record_usage(envelope, expected_reservation=rid)
+            # Invalid receipts must not squat on a reservation or provider ID.
+            self.w.runtime._record_usage_locked(envelope, rid)
         try:
             key_day.update_pending(self.w, rid)
         except Exception:

@@ -55,6 +55,8 @@ class Private(unittest.TestCase):
         del e["nonce"]
         p = dict(status="observed", event=e, sha256=ticket["sha256"], providerRequest="req_test")
         self.call("observe", dict(p, sha256="0"*64), 503)
+        self.call("observe", dict(p, event=dict(e, cached=e["input"] + 1)), 503)
+        self.call("observe", dict(p, event=dict(e, customer="wrong")), 503)
         self.a.r.usage_ceiling_micros.return_value = 200
         for _ in range(2):
             self.assertEqual(self.call("observe", p), dict(status="recorded"))
@@ -63,6 +65,9 @@ class Private(unittest.TestCase):
         self.auth.sign_ed25519_once.assert_called_once()
 
     def test_transport_and_replay(self):
+        self.a.r.authoritative_time.return_value = False
+        self.call(code=503)
+        self.a.r.authoritative_time.return_value = True
         self.call(skew=-5001, code=503)
         self.call("classify", self.ident)
         self.n -= 1

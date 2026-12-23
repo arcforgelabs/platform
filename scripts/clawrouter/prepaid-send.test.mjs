@@ -55,7 +55,7 @@ test('canonical signer fixture and exact single egress', async t => {
   assert.equal(calls.length, 1)
   const { url, init } = calls[0]
   assert.equal(url, 'https://api.openai.com/v1/responses')
-  assert.equal(init.redirect, 'error')
+  assert.equal(init.redirect, 'manual')
   assert.equal(init.headers['openai-project'], ticket.claim.project)
   assert.equal(init.headers['x-client-request-id'], ticket.claim.requestId)
   assert.equal(new TextDecoder().decode(init.body),
@@ -112,10 +112,18 @@ test('box routing requires explicit ownership and sends only the claimed text op
     body: { input: ticket.input, model: catalog, max_output_tokens: 32 },
   })
   let mode = 'dedicated'
-  let result = { status: 'claimed', ticket }
+  const wire = { claim: ticket.claim, priceId: ticket.priceId, maximumE8: ticket.maximumE8,
+    sha256: ticket.sha256, signature: Buffer.from(ticket.signature).toString('hex') }
+  let result = { status: 'claimed', ticket: wire }
   const operations = []
   const env = {
-    ARC_PREPAID_WALLET: { classify: () => mode, admit(op) { operations.push(op); return result } },
+    ARC_PREPAID_WALLET: { async fetch(request) {
+      const { nonce, payload } = await request.json()
+      if (request.url === 'https://wallet.internal/v1/classify') return Response.json({ nonce, mode })
+      assert.equal(request.url, 'https://wallet.internal/v1/admit')
+      operations.push(payload)
+      return Response.json({ nonce, ...result })
+    } },
     ARC_PREPAID_DISPATCH: { getByName: account => account === state.account && { dispatch: send } },
   }
   assert.equal((await prepaidRoute({}, auth, select)).status, 503)
@@ -134,10 +142,10 @@ test('box routing requires explicit ownership and sends only the claimed text op
     result = { status }
     assert.equal((await prepaidRoute(env, auth, select)).status, code)
   }
-  result = { status: 'claimed', ticket: { ...ticket, input: 'different' } }
+  result = { status: 'claimed', ticket: { ...wire, input: 'different' } }
   assert.equal((await prepaidRoute(env, auth, select)).status, 503)
   assert.equal(calls.length, 0)
-  result = { status: 'claimed', ticket }
+  result = { status: 'claimed', ticket: wire }
   const replies = await Promise.all([prepaidRoute(env, auth, select), prepaidRoute(env, auth, select)])
   assert.deepEqual(replies.map(r => r.status).sort(), [200, 503])
   assert.equal(calls.length, 1)
@@ -167,7 +175,14 @@ async function objectFixture(t) {
   const reply = { object: 'response', id: 'resp_fixture', model: state.model, status: 'completed',
     error: null, output: 'private response',
     usage: { input_tokens: 50, output_tokens: 20, total_tokens: 70, input_tokens_details: { cached_tokens: 5 } } }
+  const published = []
   const env = {
+    ARC_PREPAID_WALLET: { async fetch(request) {
+      assert.equal(request.url, 'https://wallet.internal/v1/observe')
+      const { nonce, payload } = await request.json()
+      published.push(payload)
+      return Response.json({ nonce, status: 'recorded' })
+    } },
     ARC_PREPAID_DISPATCH: { idFromName: name => name },
     ARC_PREPAID_VERIFY_KEY: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('hex'),
     ARC_PREPAID_CUSTODY: { readDedicated(owner) {
@@ -184,7 +199,7 @@ async function objectFixture(t) {
   const object = open()
   change({})
   const usage = () => open().usage(state.account, ticket.claim.requestId, ticket.claim.reservationId)
-  return { object, open, ticket, change, env, reply, usage, reads: () => reads, sends: () => sends }
+  return { object, open, ticket, change, env, reply, usage, published, reads: () => reads, sends: () => sends }
 }
 
 test('private object commits one usage receipt and supports restart and repeat read', async t => {
@@ -198,6 +213,7 @@ test('private object commits one usage receipt and supports restart and repeat r
   assert.deepEqual(receipt, { status: 'observed', sha256: f.ticket.sha256, providerRequest: 'req_test',
     event: { ...expected, generationId: 'resp_fixture', input: 50, output: 20, cached: 5 } })
   assert.deepEqual(f.usage(), receipt)
+  assert.deepEqual(f.published, [receipt])
   assert.throws(() => f.object.usage('c00002', 'r1', 'hold1'), /held/)
   assert.deepEqual(f.object.usage('c00001', 'other', 'hold1'), { status: 'held' })
 })
@@ -207,7 +223,19 @@ test('ambiguous response leaves consumed ticket held without a usage receipt', a
   f.reply.usage.input_tokens_details.cached_tokens = 51
   await assert.rejects(f.object.dispatch(f.ticket), /held/)
   assert.deepEqual(f.usage(), { status: 'held' })
+  assert.deepEqual(f.published, [])
   await assert.rejects(f.open().dispatch(f.ticket), /held/)
+  assert.equal(f.sends(), 1)
+})
+
+test('private observation acknowledgement loss retains receipt and prevents duplicate egress', async t => {
+  const f = await objectFixture(t)
+  let posts = 0
+  f.env.ARC_PREPAID_WALLET.fetch = () => { posts++; throw Error('private bridge failure') }
+  await assert.rejects(f.object.dispatch(f.ticket), /held/)
+  assert.equal(f.usage().status, 'observed')
+  await assert.rejects(f.open().dispatch(f.ticket), /held/)
+  assert.equal(posts, 1)
   assert.equal(f.sends(), 1)
 })
 

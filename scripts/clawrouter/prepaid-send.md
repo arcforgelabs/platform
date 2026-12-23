@@ -81,7 +81,7 @@ credential reader, receipt publisher or upstream patch is active here.
 ## Optional Worker overlay
 
 This patch is for openclaw/clawrouter at 2572a527. Normal and staging builds
-exclude prepaid-overlay.patch and the four private modules. Only a reviewed
+exclude prepaid-overlay.patch and its private modules. Only a reviewed
 `prepaid_overlay=v1` entry in bundle/RELEASE opts the hosted build in. This
 requires a separate SQLite Durable Object migration for PrepaidDispatch and
 verified bindings before cutover. Do not deploy this cut alone. Without
@@ -89,7 +89,7 @@ authoritative classification the guard denies
 Arc Forge box traffic, including legacy boxes. Preserve the running release
 until the inventory, bindings and client request IDs are ready.
 
-- ARC_PREPAID_WALLET.classify({account,policy,generation,credentialId}) checks
+- The wallet client classifies {account,policy,generation,credentialId} against
   a current tenant assignment for each authorization. Only exact "legacy"
   allows normal provider selection. Require positive verified legacy membership
   and freeze and drain older HTTP, socket and background work before transitions.
@@ -102,7 +102,7 @@ until the inventory, bindings and client request IDs are ready.
   generation, provider controls, service tier, model, price, current binding,
   input digest, hard limits, funds and output cap under the reservation lock.
   These checks are required because this path exits before prepareSelected.
-- ARC_PREPAID_WALLET.admit receives the classification fields plus resource,
+- Wallet admission receives the classification fields plus resource,
   requestId, catalog, model (upstream), input and outputLimit. Return
   {status:"claimed",ticket} once with signature as Uint8Array, or return
   status "insufficient" (402), "duplicate" (409) or unavailable (503).
@@ -122,6 +122,41 @@ until the inventory, bindings and client request IDs are ready.
   identityVerified, responsesOnly and expires (UTC milliseconds). Freeze and
   update this table on the same object before retiring credentials.
 
+## Private wallet binding
+
+ARC_PREPAID_WALLET must be a private Fetcher service binding restricted to
+this Worker and its tenant objects. The bridge must verify the caller and
+use authenticated transport to the pinned production gateway. Never register
+a public bridge endpoint. The synthetic origin https://wallet.internal is
+only a routing label inside the binding. There is no global fetch fallback.
+
+The separate prepaid-relay-worker.mjs entry is disabled until a reviewed
+direct HTTPS origin replaces the empty pin. Restrict the named WalletRelay
+entrypoint to this service binding and do not configure a public route. Keep
+ARC_WALLET_MTLS on the relay alone. The gateway must require client TLS and
+verify the exact certificate fingerprint. Verify reachability independently.
+[Cloudflare mTLS bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/mtls/)
+cannot present client certificates to Cloudflare-proxied origins. No
+certificate, gateway listener, DNS change or binding is installed here.
+
+Each operation sends one POST of UTF-8 JSON {nonce,at,payload} with a fresh
+128-bit lowercase hex challenge and UTC millisecond time. The gateway rejects
+replays, authenticates its peer and echoes the challenge in the response.
+Responses must be compact ASCII JSON with exact keys, no duplicate fields,
+HTTP 200 and application/json. Limits are 1 MiB request, 16 KiB response and
+five seconds. Never log bodies, tickets or raw bridge errors.
+
+- /v1/classify returns {nonce,mode}. Only explicit legacy continues to
+  ordinary routing. Only dedicated permits a subsequent admission attempt.
+- /v1/admit returns {nonce,status} for duplicate or insufficient funds.
+  A claimed reply adds ticket {claim,priceId,maximumE8,sha256,signature}.
+  The client decodes the 128 lowercase hex signature characters and supplies
+  the original input and outputLimit. No prompt is returned by the gateway.
+- /v1/observe accepts the durable observed receipt and returns
+  {nonce,status:"recorded"}. A lost reply leaves the existing receipt
+  available for reconciliation. Only the same verified observation can be
+  replayed with a fresh envelope. Never repeat the provider request.
+
 The private usage(account, requestId, reservationId) reader returns held or
 observed. Observed includes the request hash, supplier request ID and the
 event fields expected by Runtime.record_usage. It never returns credentials,
@@ -129,4 +164,4 @@ input or output text. Missing observations do not prove non-use. An authenticate
 reader must verify the source, attest the observation for verify_usage and
 match it to the stored claim before daily supplier cost reconciliation. No
 debit follows from token counts alone. The installer, bindings, wallet signer
-and gateway receipt transport still need implementation or installation.
+and authenticated bridge transport still need installation and verification.

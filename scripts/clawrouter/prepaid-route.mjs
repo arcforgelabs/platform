@@ -1,5 +1,6 @@
 // Only the authenticated upstream adapter supplies identity and selection.
 // The wallet is a private service binding. No URL, client tenant or mode.
+import { walletClient } from './prepaid-wallet.mjs'
 const accountId = /^c[0-9a-hjkmnp-tv-z]{5}$/
 const policyId = /^box_[bc][0-9a-hjkmnp-tv-z]{5}$/
 const token = /^[a-zA-Z0-9_-]{1,180}$/
@@ -23,7 +24,7 @@ export async function prepaidRoute(env, identity, select) {
     if (!accountId.test(account) || account === 'c8g5zq' || !policy.enabled ||
         !policy.generation || !id) return stop()
     const owner = { account, policy: id, generation: policy.generation, credentialId }
-    const wallet = env.ARC_PREPAID_WALLET
+    const wallet = walletClient(env.ARC_PREPAID_WALLET)
     const mode = await wallet.classify(owner)
     if (mode === 'legacy') return null
     if (mode !== 'dedicated') return stop()

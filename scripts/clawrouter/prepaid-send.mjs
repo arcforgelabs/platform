@@ -67,7 +67,7 @@ export function dedicatedSender({ storage, account, walletPublicKey, current, pr
         // No client fetch options, no SDK retries, no alternate provider. A
         // failed or lost reply leaves both IDs consumed and the wallet held.
         const response = await transport(endpoint, {
-          method: 'POST', redirect: 'error', signal, body: bytes,
+          method: 'POST', redirect: 'manual', signal, body: bytes,
           headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json',
             'openai-project': checked.project, 'x-client-request-id': checked.requestId },
         })
