@@ -146,7 +146,8 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     if (!renameRoute && !primaryRoute && init?.method === 'PUT' && !url.pathname.endsWith('/read')) {
       try {
         const body = JSON.parse(init.body)
-        if (typeof body.title !== 'string' || typeof body.expectedTitle !== 'string') return missing()
+        const close = real && body?.state === 'closed' && Object.keys(body).length === 1
+        if (!close && (typeof body.title !== 'string' || typeof body.expectedTitle !== 'string')) return missing()
       } catch { return missing() }
     }
     if (url.pathname.includes('/tickets') && !real) await desk.reconcile()

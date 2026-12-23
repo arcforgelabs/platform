@@ -43,14 +43,14 @@ Use the same launcher from the repository root. On Windows prefix the commands
 with `wsl -d Ubuntu -u root --`. Use only a trusted checkout on an isolated
 development machine. Do not provide production keys or customer data.
 
-| Command | What it exercises |
-| --- | --- |
-| `bash ui/preview --refresh` | Rebuild browser assets on the running combined console. Reload port 32886. Does not reload Worker code or run TypeScript. |
-| `bash scripts/support-lab/lab full-preview` | Rebuild the combined console after Worker, fixture or dependency changes. |
-| `bash ui/preview --verify` | Refresh the running full lab, check real local Chatwoot drafts and ticket isolation with synthetic records, then run the candidate rehearsal. |
-| `bash ui/preview --candidate` | Build the working UI and Worker with production settings and run the release browser test. Stage new files before testing to match CI inputs. |
-| `bash ui/preview --interactive` | Run the candidate check and keep it open for manual sign-in. Use a fresh browser profile at the printed URL, then Ctrl+C to clean up. |
-| `bash ui/preview --release` | Test the exact bundle, realm source and image pins from HEAD with the current rehearsal. Uncommitted app edits are excluded. |
+| Command                                     | What it exercises                                                                                                                             |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bash ui/preview --refresh`                 | Rebuild browser assets on the running combined console. Reload port 32886. Does not reload Worker code or run TypeScript.                     |
+| `bash scripts/support-lab/lab full-preview` | Rebuild the combined console after Worker, fixture or dependency changes.                                                                     |
+| `bash ui/preview --verify`                  | Refresh the running full lab, check real local Chatwoot drafts and ticket isolation with synthetic records, then run the candidate rehearsal. |
+| `bash ui/preview --candidate`               | Build the working UI and Worker with production settings and run the release browser test. Stage new files before testing to match CI inputs. |
+| `bash ui/preview --interactive`             | Run the candidate check and keep it open for manual sign-in. Use a fresh browser profile at the printed URL, then Ctrl+C to clean up.         |
+| `bash ui/preview --release`                 | Test the exact bundle, realm source and image pins from HEAD with the current rehearsal. Uncommitted app edits are excluded.                  |
 
 The [release workflow](../.github/workflows/console-release-staging.yml) and
 local launcher run the same [services](../scripts/console/release-services)
