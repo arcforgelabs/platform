@@ -4,7 +4,10 @@ import { chromium } from 'playwright'
 assert.equal(process.argv[2], '--run')
 const browser = await chromium.launch()
 const page = await browser.newPage()
-const base = 'http://127.0.0.1:32888'
+const base =
+  process.env.FULL_LAB === '1'
+    ? 'http://127.0.0.1:32886'
+    : 'http://127.0.0.1:32888'
 page.setDefaultTimeout(20000)
 const list = async () =>
   (await (await page.request.get(base + '/api/me/claws')).json()).claws

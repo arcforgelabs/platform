@@ -1,5 +1,12 @@
 # Agents preview gateways
 
+For the [combined console](../../ui/README.md#combined-local-console), run
+`sudo bash scripts/support-lab/lab full` after installing both kits.
+Use port 32886 for all console pages. The agent checks accept `FULL_LAB=1`.
+The profile client runs through a private Unix socket restricted to the local
+lab user. Only synthetic accounts belong here. Stop the combined setup with
+`sudo bash scripts/support-lab/lab stop` and `sudo bash scripts/agent-lab/lab stop`.
+
 Use only with the synthetic Agents preview on a trusted single-user workstation. Build the connector first with `npm ci` and `npm run build` from `extensions/connector` on Windows. The launcher installs the build with the lab entry selecting `withInventory`. Run from a root shell in Ubuntu WSL2 with systemd. The launcher uses the pinned Node 26.13.1 and OpenClaw 2026.12.4 dependency caches described in [Support Lab](../support-lab/README.md). Set LAB_USER to the non-root Linux cache owner if different from arcforge-local-pilot. The launcher copies dependencies once into /opt/arc-agent-lab. No existing OpenClaw profile or credentials are reused.
 
 ```sh

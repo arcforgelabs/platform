@@ -12,6 +12,19 @@ stay in that repo. The root [AGENTS.md](../AGENTS.md) rules apply here, and
 Address: `platform.arcforge.au`. Account pages live at `accounts.arcforge.au`
 (the self-hosted Keycloak sign-in service).
 
+## Combined local console
+
+For everyday testing with the installed [agent gateways](../scripts/agent-lab/README.md)
+and [Chatwoot kit](../scripts/support-lab/README.md), use one console at
+[127.0.0.1:32886](http://127.0.0.1:32886/). From the repository root run
+
+    wsl -d Ubuntu -u root -- bash scripts/support-lab/lab full
+
+This starts the local services and verifies the signed profile controls, ticket
+list and template catalogue. It uses the Support Lab PostgreSQL database.
+Use `full-preview` for a rebuild when Chatwoot is already running.
+The separate lightweight preview below is optional.
+
 ## Start a local console
 
 From the Platform root on Windows with Ubuntu on WSL2, run this in PowerShell.

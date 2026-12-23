@@ -2,16 +2,17 @@ const fs = require('fs'),
   p = require('path'),
   http = require('http')
 const base = p.resolve(__dirname, '../..')
-const agents = process.argv.includes('--agent-lab')
+const full = process.argv.includes('--full-lab')
+const agents = full || process.argv.includes('--agent-lab')
 const root = p.resolve(base, 'dist-local')
-const real = process.argv.includes('--real-lab')
+const real = full || process.argv.includes('--real-lab')
 const billing = process.argv.includes('--billing-lab')
 const lab = real || process.argv.includes('--support-lab')
-const port = Number(process.env.PORT || (agents ? 32888 : billing ? 32887 : real ? 32886 : lab ? 32885 : 32883))
+const port = Number(process.env.PORT || (real ? 32886 : agents ? 32888 : billing ? 32887 : lab ? 32885 : 32883))
 if (billing && (lab || port !== 32887 || process.argv.includes('--persist') || process.argv.includes('--check')))
   throw Error('Billing Lab requires its own disposable preview')
-if (agents && (billing || lab || port !== 32888)) throw Error('Use a separate Agents lab port')
-if (lab && (port!==(real?32886:32885) || process.argv.includes('--persist') || process.argv.includes('--check'))) throw Error('Use a separate in-memory Support Lab port')
+if (agents && !full && (billing || lab || port !== 32888)) throw Error('Use a separate Agents lab port')
+if (lab && (port!==(real?32886:32885) || process.argv.includes('--persist') || process.argv.includes('--check'))) throw Error('Support and full labs require their own port without --persist or --check')
 if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw Error('Invalid PORT')
 if ((!lab || real) && !billing) fs.accessSync(p.join(root, 'index.html'))
@@ -25,7 +26,7 @@ async function start() {
       : undefined,hub,lab,real, billing ? () => balances.get('reflected') : undefined,agents
   )
   const snapshot = p.join(__dirname, 'catalog.json')
-  if (!agents && !lab && !hub && !process.argv.includes('--bare')) {
+  if (full || (!agents && !lab && !hub && !process.argv.includes('--bare'))) {
     const rows = JSON.parse(fs.readFileSync(snapshot, 'utf8'))
     await app.pg.transaction(async (tx) => {
       await tx.exec('delete from fixture.catalog')
