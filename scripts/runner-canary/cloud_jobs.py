@@ -30,6 +30,9 @@ class Identity(NamedTuple):
 
 # Public pins in reviewed source only. No CLI, remote input or environment.
 IDENTITY = None
+# Attended project and five service account GETs on 2026-12-23.
+# This public inventory digest grants no invocation or deployment rights.
+APPROVED_INVENTORY = "a71160108d6049f2e866565acd34a0d3411d80b12cb8de7a6c7ac8e48366f812"
 
 
 def inventory(number, subjects):

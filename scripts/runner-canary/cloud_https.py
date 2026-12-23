@@ -138,6 +138,7 @@ def deployment(project_number, subjects, pins):
     subjects, pins = subjects.copy(), pins.copy()
     trusted = cloud_jobs.identity()
     require(cloud_jobs.inventory(project_number, subjects) == trusted.inventory
+            and trusted.inventory == cloud_jobs.APPROVED_INVENTORY
             and digest([trusted.inventory, pins]) == REGISTRY)
     return requests(pins)
 

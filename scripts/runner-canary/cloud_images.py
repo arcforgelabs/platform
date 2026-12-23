@@ -101,6 +101,9 @@ ENTRYPOINT ["/usr/local/bin/python3","-I","-B","/opt/writer/{job}"]
 def render(out, mapping, ubuntu, tailscale, snapshot, network):
     require(sys.version_info[:2] == (3, 14) and not out.exists())
     require(mapping.is_file() and not mapping.is_symlink() and mapping.stat().st_size <= 2048)
+    if cloud_jobs.IDENTITY is not None:
+        trust = cloud_jobs.identity()
+        require(trust.inventory == cloud_jobs.APPROVED_INVENTORY and trust.network == network)
     raw = mapping.read_bytes()
     for lane in cloud_jobs.LANES:
         cloud_network.mapped_client(raw, lane, network)

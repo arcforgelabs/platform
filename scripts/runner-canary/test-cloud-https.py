@@ -52,6 +52,7 @@ class Boundary(TestCase):
         identity = cloud_jobs.Identity(inventory, common["network"], "2"*64, args["dispatch_key"],
                                        args["observer_key"], common["delegation"])
         self.enterContext(patch.object(cloud_jobs, "IDENTITY", identity))
+        self.enterContext(patch.object(cloud_jobs, "APPROVED_INVENTORY", inventory))
         self.enterContext(patch.object(front, "REGISTRY", front.digest([inventory, pins])))
         hub = front.Exchange(self.root, self.server, changes.pop("context", ctx), **(args | changes), **common)
         common.pop("project_number")
@@ -86,6 +87,9 @@ class Boundary(TestCase):
     def test_deployment_uses_same_registry_as_exchange(self):
         hub, _, subjects = self.exchange()
         pins = hub._pins.copy()
+        with patch.object(cloud_jobs, "APPROVED_INVENTORY", "f" * 64):
+            with self.assertRaises(RuntimeError):
+                front.deployment("1234", subjects, pins)
         jobs = {}
         for lane, (_, request) in front.deployment("1234", subjects, pins).items():
             jobs[lane] = dict(request, name=cloud_jobs.PARENT + "/jobs/writer-" + lane,
