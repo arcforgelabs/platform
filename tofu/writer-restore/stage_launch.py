@@ -181,13 +181,19 @@ def receive_linode():
         watch.alive()
         sock.settimeout(_remaining(end, window.end, 10))
         wire.send(sock, {"bound": pin})
-        require(wire.receive(sock, expected) == {"release": pin})
+        release = wire.receive(sock, expected)
+        require(set(release) == {"release", "planner"} and release["release"] == pin
+                and type(release["planner"]) is int and release["planner"] > 1
+                and release["planner"] not in (os.getpid(), watch.pid, expected[0]))
+        planner = Party(release["planner"], 0, 0, os.pidfd_open(release["planner"]))
+        planner.alive()
         watch.alive()
         require(window.check(attempt) == pin and time.monotonic_ns() < end)
-        return window, attempt, end, watch
+        return window, attempt, end, watch, planner
 
 
-def _fifth(pins, ids, pid, fd):
+def _fifth(pins, ids, pid, fd, binding):
+    import stage_planner_child as child
     end, wall = pins.deadline_ns, pins.window.end
     require(not select.select([fd], [], [], 0)[0])
     party, control = _launch("linode", ids["linode"], end, wall)
@@ -204,14 +210,16 @@ def _fifth(pins, ids, pid, fd):
             require(cutoff._peers(pins, group, linode=party) == pin)
         finally:
             os.close(group)
-        _publish(pins, pid, fd, party)
+        planner = child.start(pins, party, pid, fd, binding)
+        _publish(pins, pid, fd, party, planner)
         require(not select.select([fd], [], [], 0)[0])
         control.settimeout(_remaining(end, wall, 5))
-        wire.send(control, {"release": pin})
-    return party
+        planner.alive()
+        wire.send(control, {"release": pin, "planner": planner.pid})
+    return party, planner
 
 
-def _publish(pins, pid, fd, linode):
+def _publish(pins, pid, fd, linode, planner):
     """Publish only after the private arm pipe and independent hold agree."""
     directory = os.open(cutoff._HOLD, cutoff._DIRECTORY)
     try:
@@ -230,8 +238,9 @@ def _publish(pins, pid, fd, linode):
             os.close(hold)
         parties = {role: getattr(pins, role) for role in ROLES}
         parties["linode"] = linode
-        row.update(launcher=os.getpid(), watchdog=pid, **{k: p.pid for k, p in parties.items()})
+        row.update(launcher=os.getpid(), watchdog=pid, planner=planner.pid, **{k: p.pid for k, p in parties.items()})
         cutoff._store(directory, ".arming", wire.encode(row) + b"\n")
+        planner.alive()
         for party in parties.values():
             party.alive()
         require(not select.select([fd], [], [], 0)[0]
@@ -255,14 +264,14 @@ def _observe(pid, fd, end, wall):
             return os.waitpid(pid, 0) == (pid, 0) and time.time() < wall and time.monotonic_ns() < end
 
 
-def supervise(window, attempt, hashes):
+def supervise(window, attempt, hashes, binding):
     """First operation in a private service. Only local shutdown is reported.
 
     Caller must exit immediately on any failure so KillMode=control-group
     enforces supervisor loss. No in-process credentials or inherited leases.
     """
     _private()
-    require(_descriptors() == {0, 1, 2}
+    require(binding is not None and _descriptors() == {0, 1, 2}
             and os.getresuid() == os.getresgid() == (0, 0, 0) and not os.getgroups()
             and type(window) is Window and type(attempt) is Attempt
             and 1170 <= window.end-window.start <= 1200 and window.check(attempt)
@@ -291,7 +300,7 @@ def supervise(window, attempt, hashes):
     pid, fd, end = _watch(pins, controls)
     try:
         pins = Pins(**parties, window=window, attempt=attempt, deadline_ns=end)
-        linode = _fifth(pins, ids, pid, fd)
+        linode, planner = _fifth(pins, ids, pid, fd, binding)
         for role, sock in controls.items():
             require(not select.select([fd], [], [], 0)[0] and time.monotonic_ns() < end)
             sock.setblocking(False)
@@ -302,6 +311,8 @@ def supervise(window, attempt, hashes):
         for sock in controls.values():
             sock.close()
     require(_observe(pid, fd, end, window.end))
+    import stage_planner_child as child
+    require(child.finish(planner))
     all_workers = (*parties.values(), linode)
     statuses = [os.waitpid(p.pid, 0) for p in all_workers]
     return statuses == [(p.pid, 0) for p in all_workers]

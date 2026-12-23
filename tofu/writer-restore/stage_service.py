@@ -80,11 +80,11 @@ def _record(path):
 def _proof(local, pin, issued):
     armed = _record(unit.HOLD / "armed")
     row = json.loads(armed)
-    _need(set(row) == {"pin", "deadline_ns", "end", "launcher", "watchdog", *unit.ROLES}
+    _need(set(row) == {"pin", "deadline_ns", "end", "launcher", "watchdog", "planner", *unit.ROLES}
           and armed == _line(row) and row["pin"] == pin and row["end"] == local.window.end
           and all(type(row[k]) is int for k in row if k != "pin")
           and time.monotonic_ns() < row["deadline_ns"] <= issued + 1200_000_000_000)
-    pids = [row[k] for k in ("launcher", "watchdog", *unit.ROLES)]
+    pids = [row[k] for k in ("launcher", "watchdog", "planner", *unit.ROLES)]
     _need(min(pids) > 1 and len(set(pids)) == len(pids))
     hold = _line({k: row[k] for k in ("pin", "deadline_ns", "end")})
     _need(_record(unit.HOLD / "hold") == hold)
@@ -101,7 +101,7 @@ def _identities(stack, row, local):
     _need(set(ids) == set(unit.ROLES) and {k:v[0] for k,v in ids.items()} == local.worker_uids
           and {k:v[1] for k,v in ids.items()} == local.worker_gids)
     fds = []
-    for key in ("launcher", "watchdog", *unit.ROLES):
+    for key in ("launcher", "watchdog", "planner", *unit.ROLES):
         pid = row[key]
         fd = os.pidfd_open(pid)
         stack.callback(os.close, fd)

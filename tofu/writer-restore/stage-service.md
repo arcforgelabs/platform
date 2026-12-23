@@ -15,12 +15,27 @@ entry_hashes, worker_uids, worker_gids, window, attempt and current(). Require c
 to check the exact live approval, unique claims, installation
 pins, independent cleanup readiness and unexpired lease. It must never renew.
 
+The installed root launcher must supply INSTALLATION.planner with the reviewed
+account fingerprint and armed, listening_once, run_once and completed methods.
+Only the original supervisor forks the planner, after watchdog readiness and
+the five-worker roster check. The planner verifies the original hold through
+armed before the public armed receipt exists. It closes inherited control
+sockets, binds the state and Linode channels, and reports readiness on a
+private pipe. Its run_once(pins, peers, receive, accept) must wait for
+authenticated handoffs. The launcher records the planner PID in armed and
+delivers it on the original private release channel to the Linode worker.
+INSTALLATION.linode(window, attempt, deadline, watch, planner) receives two
+live peer handles, never a caller-selected endpoint. The Staff process checks
+all eight handles and uses only the recorded planner. No legacy release frame.
+A clean supervisor exit also requires the planner to exit successfully.
+Do not install until the immutable bindings and independent evidence exist.
+
 The root-only Staff job calls stage_service.start_once(). It binds the
 private listener after Staff approval and before service admission. Its
 context retains the one bound socket until acceptance or failure. After the
 watchdog readiness pipe and before peer dispatch, the supervisor must atomically
 publish a root 0600 armed file next to hold. Use the identical sorted compact
-JSON line with newline plus integer launcher, watchdog, owner, watch, broker,
+JSON line with newline plus integer launcher, watchdog, planner, owner, watch, broker,
 issuer and linode PIDs. Pass the entire verified row to connect_once(row).
 The adapter checks both records, kernel identities, process parents, pidfds
 and active manager PID. stage_listener.bound supplies connect_once, using

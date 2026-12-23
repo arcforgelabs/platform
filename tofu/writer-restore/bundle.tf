@@ -31,6 +31,8 @@ locals {
     "dispatch_windows.py",
     "host_registration.py",
     "host_registry.py",
+    "host_registry_authority.py",
+    "host_google.py",
     "enroll.py",
     "fence_socket.py",
     "first_install.py",
