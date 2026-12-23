@@ -77,3 +77,56 @@ The private caller must parse and authenticate successful usage and record
 the provider request and response IDs before acknowledging reconciliation.
 Do not forward raw provider headers or use a 200 as cost evidence. No private signing authority,
 credential reader, receipt publisher or upstream patch is active here.
+
+## Optional Worker overlay
+
+This patch is for openclaw/clawrouter at 2572a527. Normal and staging builds
+exclude prepaid-overlay.patch and the four private modules. Only a reviewed
+`prepaid_overlay=v1` entry in bundle/RELEASE opts the hosted build in. This
+requires a separate SQLite Durable Object migration for PrepaidDispatch and
+verified bindings before cutover. Do not deploy this cut alone. Without
+authoritative classification the guard denies
+Arc Forge box traffic, including legacy boxes. Preserve the running release
+until the inventory, bindings and client request IDs are ready.
+
+- ARC_PREPAID_WALLET.classify({account,policy,generation,credentialId}) checks
+  a current tenant assignment for each authorization. Only exact "legacy"
+  allows normal provider selection. Require positive verified legacy membership
+  and freeze and drain older HTTP, socket and background work before transitions.
+  Dedicated, pending and unknown owners cannot use alternate grant paths.
+- Only a dedicated service proxy key matching box_<resource>_key can submit a
+  POST /v1/responses with a stable Idempotency-Key, an explicit catalogue
+  model, text input and max_output_tokens. No streams, tools or continuations.
+  Reuse the same ID on retries. The authenticated private wallet must scope
+  the ID to its owner, enforce durable uniqueness and verify the policy
+  generation, provider controls, service tier, model, price, current binding,
+  input digest, hard limits, funds and output cap under the reservation lock.
+  These checks are required because this path exits before prepareSelected.
+- ARC_PREPAID_WALLET.admit receives the classification fields plus resource,
+  requestId, catalog, model (upstream), input and outputLimit. Return
+  {status:"claimed",ticket} once with signature as Uint8Array, or return
+  status "insufficient" (402), "duplicate" (409) or unavailable (503).
+  Never retry after an uncertain result. Preserve the hold until reconciled.
+- ARC_PREPAID_DISPATCH.getByName(account).dispatch(ticket) is a private
+  tenant object RPC wrapping dedicatedSender above. It records the provider
+  usage observation before returning a successful Response.
+  External callers must have no direct path to the object or wallet.
+- ARC_PREPAID_VERIFY_KEY is the pinned wallet public verification key as
+  64 lowercase hex characters. ARC_PREPAID_CUSTODY.readDedicated receives
+  account, project, serviceAccountId, keyRef, version and revision. Require a
+  private authenticated service restricted to that exact installed binding.
+  It returns the same fields plus responsesOnly and the dedicated credential.
+  The credential is transient. Never persist it in the identity table.
+- The trusted installer must maintain prepaid_identity for policy and resource.
+  Its binding JSON contains the current metadata described above plus
+  identityVerified, responsesOnly and expires (UTC milliseconds). Freeze and
+  update this table on the same object before retiring credentials.
+
+The private usage(account, requestId, reservationId) reader returns held or
+observed. Observed includes the request hash, supplier request ID and the
+event fields expected by Runtime.record_usage. It never returns credentials,
+input or output text. Missing observations do not prove non-use. An authenticated
+reader must verify the source, attest the observation for verify_usage and
+match it to the stored claim before daily supplier cost reconciliation. No
+debit follows from token counts alone. The installer, bindings, wallet signer
+and gateway receipt transport still need implementation or installation.

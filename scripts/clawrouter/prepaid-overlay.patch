@@ -1,0 +1,111 @@
+diff --git a/worker/access.ts b/worker/access.ts
+index ddb4644..2c2aafc 100644
+--- a/worker/access.ts
++++ b/worker/access.ts
+@@ -1,3 +1,4 @@
++import { prepaidRoute } from "./prepaid-route.mjs";
+ import { admitIdentity, admittedEffectivePolicy, identityPlan } from "./identity-admission.ts";
+ import { PolicyCollection, admitEffectivePolicies, admitPolicyIds, policyCollectionFailure } from "./policy-collection.ts";
+ import { recordAdmissionDuration } from "./admission-timing.ts";
+@@ -140,6 +141,14 @@ export async function sessionPolicies(session: AccessSession, env: Env): Promise
+   const entries = await resolvePolicies(env, ids, collection);
+   admitEffectivePolicies(entries, ids, session.budgetOverrides);
+   const byId = new Map(entries.map((entry) => [entry.policyId, entry]));
++  // Check the whole set before selecting any fallback, including explicit pool
++  // and response-control paths that call sessionPolicyIdentity directly.
++  for (const entry of entries) {
++    if (entry.policy.enabled) {
++      const refusal = await prepaidRoute(env, { ...entry, credentialId: null });
++      if (refusal) throw refusal;
++    }
++  }
+   return ids.flatMap((id) => {
+     const entry = byId.get(id);
+     return entry?.policy.enabled ? [{ ...entry, policy: admittedEffectivePolicy(id, entry.policy, session.budgetOverrides) }] : [];
+diff --git a/worker/index.ts b/worker/index.ts
+index d785f47..e79833a 100644
+--- a/worker/index.ts
++++ b/worker/index.ts
+@@ -1,3 +1,6 @@
++import { DurableObject as ArcObject } from "cloudflare:workers";
++import { prepaidObject } from "./prepaid-dispatch.mjs";
++export class PrepaidDispatch extends prepaidObject(ArcObject) {}
+ declare const __CLAWROUTER_LARGE_RUNTIME__: boolean;
+ import { emptyUsageSnapshot } from "./usage-sharding.ts";
+ import { sessionUsageReport } from "./usage-report-session.ts";
+diff --git a/worker/proxy-auth.ts b/worker/proxy-auth.ts
+index 3e4850a..756f1a7 100644
+--- a/worker/proxy-auth.ts
++++ b/worker/proxy-auth.ts
+@@ -1,3 +1,4 @@
++import { prepaidRoute } from "./prepaid-route.mjs";
+ import { admitAdmission, admitIdentity, admittedEffectivePolicy, identityFailure, identityPlan } from "./identity-admission.ts";
+ import { videoControlVersion, videoUnavailable, type MiniMaxVideoOperation } from "./minimax-video-operation.ts";
+ import { authorityCall } from "./authority.ts";
+@@ -48,7 +49,16 @@ export async function authenticateProxyKey(headers: Headers, env: Env, providers
+   return authenticateParsedProxyKey(parsed, env, providers, allConnections, sessionId, selection, freshness, search, video, cover, admissionStart);
+ }
+
+-async function authenticateParsedProxyKey(parsed: NonNullable<ReturnType<typeof parseProxyKey>>, env: Env, providers: AdmissionProvider[] = [], allConnections = false, sessionId?: string | null, selection?: AdmissionSelection, freshness: "cached" | "authoritative" = "cached", search?: MiniMaxSearchOperation, video?: MiniMaxVideoOperation, cover?: MiniMaxMusicCoverControl, admissionStart = performance.now()): Promise<AuthorizedIdentity | Response> {
++// Only the concrete Responses entry may supply a prepaid operation. Authenticate
++// without grant selection so a missing or disabled wallet cannot pick an alternate.
++export async function prepaidBox(headers: Headers, env: Env, select: () => unknown): Promise<Response | null> {
++  const { parsed } = proxyKeyIngress(headers);
++  if (!parsed?.kid.startsWith("box_")) return null;
++  const auth = await authenticateParsedProxyKey(parsed, env, [], false, undefined, undefined, "authoritative", undefined, undefined, undefined, performance.now(), select);
++  return auth instanceof Response ? auth : null;
++}
++
++async function authenticateParsedProxyKey(parsed: NonNullable<ReturnType<typeof parseProxyKey>>, env: Env, providers: AdmissionProvider[] = [], allConnections = false, sessionId?: string | null, selection?: AdmissionSelection, freshness: "cached" | "authoritative" = "cached", search?: MiniMaxSearchOperation, video?: MiniMaxVideoOperation, cover?: MiniMaxMusicCoverControl, admissionStart = performance.now(), select?: () => unknown): Promise<AuthorizedIdentity | Response> {
+   // parseProxyKey accepts ASCII only: units equal encoded bytes. Check before encoding/hash.
+   if (parsed.secret.length > 4096) throw identityFailure("limit");
+   const secretSha256 = await sha256Hex(parsed.secret);
+@@ -90,6 +100,8 @@ async function authenticateParsedProxyKey(parsed: NonNullable<ReturnType<typeof
+     contentRetentionDisabled: owner?.record.contentRetentionDisabled ?? false,
+   };
+   if (!cover && !video && !search) admitIdentity(identity);
++  const prepaid = await prepaidRoute(env, identity, select);
++  if (prepaid) return prepaid;
+   recordAdmissionDuration(identity, admissionStart, cache);
+   verifiedKeys.set(identity, Object.freeze({ kind: "proxy_key", credentialId: parsed.kid, principalId: identity.principalId, secretSha256, expiresAt: credentialEntry.credential.expiresAt }));
+   admissions.set(identity, admission);
+diff --git a/worker/proxy.ts b/worker/proxy.ts
+index 80672f5..6e11e95 100644
+--- a/worker/proxy.ts
++++ b/worker/proxy.ts
+@@ -72,7 +72,8 @@ import { grantStickyInput } from "./grant-sticky.ts";
+ import { assertPolicyModel } from "./policy-models.ts";
+ import { assessModelRequest } from "../shared/model-request-parameters.ts";
+ import { admitAccountingFacts, createProxyAccounting, estimateCost, type CompoundRequestContext } from "./proxy-accounting";
+-import { authenticateProxyKey, proxySessionHash } from "./proxy-auth";
++import { prepaidRoute } from "./prepaid-route.mjs";
++import { authenticateProxyKey, prepaidBox, proxySessionHash } from "./proxy-auth";
+ import { queueGrantRuntime } from "./admission-cache.ts";
+ import { evictGrantCredentials } from "./credential-cache.ts";
+ import { admissionCacheState, admissionDuration, credentialWait } from "./admission-timing.ts";
+@@ -362,6 +363,16 @@ async function proxyUnifiedOpenAi(request: Request, env: Env, context: Execution
+   const modelId = typeof body.model === "string" ? body.model : "";
+   const preparation = new PreparationAdmission();
+   const earlySelection = concreteOpenAiSelection(path, body, env, undefined, preparation);
++  if (mode === "proxy_key" && path === "/v1/responses") {
++    const terminal = await prepaidBox(request.headers, env, () => {
++      if (isSelectionFailure(earlySelection) || earlySelection.provider.id !== "openai"
++          || earlySelection.capability !== "llm.responses" || admission.expanded
++          || identitySelectionDenied(request, "openai")) return null;
++      validateSelectedInput(earlySelection);
++      return { request, body, catalog: earlySelection.model?.id, model: selectionUpstreamModel(earlySelection) };
++    });
++    if (terminal) return terminal;
++  }
+   const preauthenticated = await preauthenticate(request, env, mode, mode === "proxy_key" ? modelRoute(modelId, capabilityForPath(path) ?? undefined)?.provider.id : undefined, undefined, isSelectionFailure(earlySelection) ? undefined : earlySelection);
+   if (preauthenticated instanceof Response) return preauthenticated;
+   if (!modelId) return errorResponse("model_required", "model is required", 400);
+@@ -1552,6 +1563,8 @@ async function selectedAuth(request: Request, env: Env, mode: AuthMode, selectio
+ }
+
+ export async function prepareSelected(request: Request, env: Env, selection: ProxySelection, queryInput: ProxyQuery, auth: AuthorizedIdentity, excludedGrantKeys: ReadonlySet<string> = new Set(), recordSelection = true, resolvedConnection?: ProviderConnection, pinned?: PinnedGrant, transport: "http" | "websocket" = "http", recoverBackground = false, wan?: WanManagedOperation, searchOwner?: MiniMaxSearchOperation, video?: MiniMaxVideoOperation, signal = request.signal, reservedGrant?: PinnedGrant): Promise<PreparedUpstream> {
++  const refusal = await prepaidRoute(env, auth);
++  if (refusal) throw new HttpError(refusal.status, "prepaid_denied", "prepaid route required");
+   // Direct prepareSelected callers are standalone preparation entries. Retain
+   // the token on their selection for internal retries and subsequent calls.
+   const preparation = selection.preparation ??= new PreparationAdmission();
