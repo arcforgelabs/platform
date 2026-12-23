@@ -28,6 +28,7 @@ locals {
     "dispatch_launch.py",
     "dispatch_socket.py",
     "dispatch_transport.py",
+    "dispatch_windows.py",
     "enroll.py",
     "fence_socket.py",
     "first_install.py",

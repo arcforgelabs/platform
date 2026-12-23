@@ -62,7 +62,7 @@ def server_context(cert, key, client_ca):
     return context
 
 
-def confirm(conn, fingerprint, scope):
+def confirm(conn, fingerprint, scope, end):
     require(conn.server_side and conn.version() == "TLSv1.3" and not conn.session_reused
             and conn.context.verify_mode == ssl.CERT_REQUIRED
             and conn.selected_alpn_protocol() == PROTOCOL)
@@ -71,7 +71,7 @@ def confirm(conn, fingerprint, scope):
             and compare_digest(sha256(peer).hexdigest(), fingerprint))
     # One fixed-length frame per connection. Never parse remote job arguments.
     expected = (scope + "\n").encode("ascii")
-    deadline = time.monotonic() + 5
+    deadline = min(end, time.monotonic() + 5)
     received = bytearray()
     while len(received) < len(expected):
         remaining = deadline - time.monotonic()
@@ -292,9 +292,12 @@ def serve_one(sock, context, fingerprint, service, installed, source, operation,
         pin = engine.digest(installed)
         terms = engine.WriterInputs(engine.PILOT, plan, operation, "github")
         scope = engine.digest(dict(source=source, delegation=pin, inputs=asdict(terms)))
-        sock.settimeout(5)
-        with context.wrap_socket(sock, server_side=True) as conn:
-            confirm(conn, fingerprint, scope)
+        from dispatch_windows import session
+        signal = session(sock, context, fingerprint, service, installed, source, operation, plan, inputs, approval)
+        sock.settimeout(min(5, signal.end - time.monotonic()))
+        with context.wrap_socket(sock, server_side=True, suppress_ragged_eofs=False) as conn:
+            confirm(conn, fingerprint, scope, signal.end)
+            signal.claim(conn, scope)
             # Local approval and release checks still precede acquisition. A lost
             # reply cannot authorize replay. Only the local journal records outcome.
             require(callable(service.sign_dispatch))

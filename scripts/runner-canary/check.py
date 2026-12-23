@@ -32,6 +32,9 @@ def check(account):
         return factory()
     if account == "writer-dispatch":
         from dispatch_transport import serve_one
+        import dispatch_windows
+        if dispatch_windows.INSTALLATION is not None:
+            raise PermissionError("Unexpected workstation binding")
         import cloud_https, cloud_peer, release_snapshot, dispatch_channel, dispatch_evidence, github_evidence
         import cloud_listener, cloud_readers
         if cloud_listener.INSTALLATION is not None or cloud_listener.cloud_assignment.AUTHORITY is not None:
