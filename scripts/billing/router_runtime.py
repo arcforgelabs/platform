@@ -53,6 +53,23 @@ class Runtime:
             CREATE TABLE IF NOT EXISTS versions(
                 account TEXT, revision INTEGER, binding TEXT NOT NULL, key_id TEXT UNIQUE NOT NULL,
                 PRIMARY KEY(account,revision)) STRICT;
+            CREATE TABLE IF NOT EXISTS edge_allowances(
+                id TEXT PRIMARY KEY, account TEXT NOT NULL, revision INTEGER NOT NULL,
+                issued INTEGER NOT NULL, expires INTEGER NOT NULL, closed TEXT
+            ) STRICT;
+            CREATE UNIQUE INDEX IF NOT EXISTS one_edge_pool
+                ON edge_allowances(account) WHERE closed IS NULL;
+            CREATE TABLE IF NOT EXISTS edge_imports(
+                pool TEXT NOT NULL, request TEXT PRIMARY KEY, reservation TEXT UNIQUE NOT NULL,
+                receipt TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS bridge_observations(
+                reservation TEXT PRIMARY KEY, provider_request TEXT UNIQUE NOT NULL,
+                digest TEXT NOT NULL) STRICT;
+            CREATE TABLE IF NOT EXISTS prepaid_operations(
+                request TEXT PRIMARY KEY, reservation TEXT UNIQUE NOT NULL,
+                digest TEXT NOT NULL, quote TEXT NOT NULL
+            ) STRICT;
             CREATE TABLE IF NOT EXISTS claims(
                 reservation TEXT PRIMARY KEY, epoch TEXT NOT NULL
             ) STRICT;
@@ -125,6 +142,8 @@ class Runtime:
     def frozen_and_drained(self, account):
         row = self._row(account)
         require(row and row["frozen"])
+        require(not self.db.execute("SELECT 1 FROM edge_allowances WHERE account=? AND closed IS NULL",
+                                    (account,)).fetchone())
         require(not self.db.execute("SELECT 1 FROM chargeable_calls WHERE account=? AND usage IS NULL",
                                     (account,)).fetchone())
         job = self._binding(account, row["revision"]) if row["revision"] else None
@@ -215,9 +234,12 @@ class Runtime:
         with self._write():
             return self._record_usage_locked(envelope, expected_reservation)
 
-    def _record_usage_locked(self, envelope, expected_reservation):
+    def _record_usage_locked(self, envelope, expected_reservation, *, imported=False):
         require(self.db.in_transaction)
         event = self.verify_usage(envelope)
+        slot = self.db.execute("SELECT 1 FROM edge_imports WHERE reservation=?",
+                               (event["reservationId"],)).fetchone()
+        require(bool(slot) == imported)
         if expected_reservation is not None:
             require(event["reservationId"] == expected_reservation)
         record = self.db.execute("SELECT * FROM chargeable_calls WHERE reservation=?",
@@ -257,6 +279,9 @@ class Runtime:
             require(scope is not None)
             job = json.loads(scope["binding"])
             require(job["project"] == project)
+            require(not self.db.execute("""SELECT 1 FROM edge_allowances WHERE account=? AND revision=?
+                AND issued>=? AND issued<? AND closed IS NULL""",
+                (job["account"], scope["revision"], start, start + 86400000)).fetchone())
             rows = self.db.execute("""SELECT * FROM chargeable_calls WHERE account=? AND revision=?
                 AND at>=? AND at<? ORDER BY at,request""",
                                    (job["account"], scope["revision"], start, start + 86400000))

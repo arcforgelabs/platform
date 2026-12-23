@@ -17,28 +17,33 @@ export function installFence(storage) {
   ) STRICT`)
 }
 
-export async function sendOnce(storage, authority, claim, bytes, send, clock = Date.now) {
-  // Copy before the first await. Store no prompt, credentials or supplier response.
-  const c = Object.freeze({ ...claim })
+// The caller holds transactionSync. Any duplicate aborts the entire
+// transaction, including a local allowance slot allocation.
+export function consumeDispatch(storage, c, digest, now) {
   check(Object.keys(c).length === fields.length && fields.every(k => Object.hasOwn(c, k)))
   check(ids.every(k => typeof c[k] === 'string' && /^(?!sk-)[a-zA-Z0-9_-]{1,180}$/.test(c[k])))
   check(numbers.every(k => Number.isSafeInteger(c[k]) && c[k] > 0))
   check(c.supplier === 'openai' && c.ceilingMicros <= 100000 &&
     typeof c.model === 'string' && c.model.length > 0 && c.model.length <= 180 &&
     typeof c.freezeId === 'string' && /^[a-f0-9]{64}$/.test(c.freezeId))
+  check(Number.isSafeInteger(now) && c.at <= now && now < c.expires &&
+    Math.floor(c.at / 86400000) === Math.floor(now / 86400000))
+  // Neither a new request ID for a consumed reservation nor a new reservation
+  // for an already dispatched request permits another provider attempt.
+  storage.sql.exec('INSERT INTO prepaid_dispatch VALUES (?, ?, ?, ?)',
+    c.requestId, c.reservationId, digest, now)
+}
+
+export async function sendOnce(storage, authority, claim, bytes, send, clock = Date.now) {
+  // Copy before the first await. Store no prompt, credentials or supplier response.
+  const c = Object.freeze({ ...claim })
   check(bytes instanceof Uint8Array && bytes.length > 0)
   const body = new Uint8Array(bytes)
   const hash = await crypto.subtle.digest('SHA-256', body)
   const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
   storage.transactionSync(() => {
     check(authority.currentAndVerified(c, digest) === true)
-    const now = clock()
-    check(Number.isSafeInteger(now) && c.at <= now && now < c.expires &&
-      Math.floor(c.at / 86400000) === Math.floor(now / 86400000))
-    // Neither a new request ID for a consumed reservation nor a new reservation
-    // for an already dispatched request permits another provider attempt.
-    storage.sql.exec('INSERT INTO prepaid_dispatch VALUES (?, ?, ?, ?)',
-      c.requestId, c.reservationId, digest, now)
+    consumeDispatch(storage, c, digest, clock())
   })
   // The object output gate must cover egress. Any error after consume is
   // indeterminate, even if the caller lost the first response. Never release here.

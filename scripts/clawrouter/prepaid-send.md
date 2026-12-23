@@ -165,3 +165,57 @@ reader must verify the source, attest the observation for verify_usage and
 match it to the stored claim before daily supplier cost reconciliation. No
 debit follows from token counts alone. The installer, bindings, wallet signer
 and authenticated bridge transport still need installation and verification.
+
+## Local allowances
+
+The overlay is still excluded by default. For a separate reviewed cut,
+ARC_PREPAID_MODE=allowance disables ticket and legacy routing for Arc boxes.
+Use this only once every affected box is mapped or intentionally paused.
+ARC_PREPAID_CONTROL=enabled admits the private gateway operations.
+ARC_PREPAID_SEND=enabled separately permits local dispatch. Turn off sending
+first for rollback, close all pools and import all slots before switching
+modes. Retain the same tenant object and SQLite history across upgrades.
+
+Install uses the signed edge_allowance.message format, one active allocation
+per tenant. The trusted issuer locks the full amount before signing. The
+per-call maximum must include the model's full input byte limit, request
+overhead and maximum output tokens. The object enforces these signed limits
+and caps validity at 60 seconds within one UTC day. At most 1,000 slots
+and 100,000 total USD micros are admitted. Reinstalling the same signed
+allocation restores the transient credential after a cold start. A missing
+credential blocks calls. Reinstall cannot restore capacity or reopen a
+closed allocation. No private key, input text or response text is journaled.
+
+Each local call consumes one slot and both dispatch IDs in one SQLite
+transaction before egress. There is no admission, custody or publication
+request to the gateway on the local call path. An ambiguous result retains
+the slot. The gateway must pull the receipt later. Never infer a release
+from expiry, network loss, an empty retry or a missing receipt.
+
+### Gateway controls
+
+POST compact JSON {account,nonce,payload} to the exact Router host and
+/v1/admin/prepaid/install, /close or /slot under that prefix. The response
+is {account,nonce,result}. Use a fresh 32-character lowercase hex nonce.
+Verify the gateway's actual destination, echoed account, nonce, allowance
+and exact result before accepting a reply. No redirect or automatic retry.
+All controls require the Router admin bearer token and a verified
+[Cloudflare service-token assertion](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/).
+Pin ARC_PREPAID_ACCESS_AUD and ARC_PREPAID_ACCESS_CLIENT_ID to the intended
+application and service token. Browser sessions are ineligible.
+
+- Install takes {allowance,signature} and returns {allowanceId,closed:false,consumed}.
+  The existing installed identity must also match generation and credentialId.
+- Close takes {allowanceId} and returns {allowanceId,closed:true,consumed}.
+  This operation permanently closes even a never-installed ID. The gateway
+  must verify the target matches the original funding account.
+- Slot takes {allowanceId,slot}, numbered from 1 through consumed. It returns
+  {allowanceId,slot,requestId,reservationId,at,sha256,receipt}. Import every
+  consumed slot before releasing unused funds. A held receipt keeps its
+  own maximum reserved for later reconciliation.
+
+Both dedicated routes derive requestId once at authenticated ingress as
+req_ plus lowercase SHA-256 hex of UTF-8 JSON.stringify([account, key]),
+where key is the validated Idempotency-Key. Retries across modes or boxes
+within an account share the same ID. Different accounts can reuse the same
+client key without colliding in the gateway. Keep this namespace stable.

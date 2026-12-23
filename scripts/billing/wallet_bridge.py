@@ -37,9 +37,6 @@ class Bridge:
         self.w.db.execute("""CREATE TABLE IF NOT EXISTS bridge_nonces(
             nonce TEXT PRIMARY KEY, until_ms INTEGER NOT NULL) STRICT""")
         self.w.db.execute("CREATE INDEX IF NOT EXISTS bridge_expiry ON bridge_nonces(until_ms)")
-        self.w.db.execute("""CREATE TABLE IF NOT EXISTS bridge_observations(
-            reservation TEXT PRIMARY KEY, provider_request TEXT UNIQUE NOT NULL,
-            digest TEXT NOT NULL) STRICT""")
 
     def post(self, sock, path, body):
         """Return HTTP status and compact JSON bytes. No exception details."""
