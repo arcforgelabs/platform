@@ -168,6 +168,7 @@ it.each([
             case '/v1/customers':
               return Response.json({
                 data: init?.method === 'POST' ? { id: 'customer' } : [],
+                next_page: null,
               })
             case '/v1/prices/price_test':
               return Response.json({
@@ -199,6 +200,8 @@ it.each([
               })
             case '/v1/checkout/sessions/cs_test_one':
               return Response.json(session())
+            case '/v2/contracts/list':
+              return Response.json({ data: [] })
             case '/v1/contracts/create':
               return Response.json({ data: { id: 'contract' } })
             case '/v2/contracts/edit': {

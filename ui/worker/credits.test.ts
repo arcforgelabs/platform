@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { creditsMode } from './credits'
+import { creditsMode, ensureContract, linkExistingContract } from './credits'
 
 // The real Worker, a real D1, and the Stripe and Metronome wire boundary.
 const origin = 'https://console.example'
@@ -177,9 +177,11 @@ beforeAll(async () => {
           if (metronomeDown)
             return RuntimeResponse.json({ message: 'down' }, { status: 500 })
           if (url.pathname === '/v1/customers' && request.method === 'GET')
-            return RuntimeResponse.json({ data: [] })
+            return RuntimeResponse.json({ data: [], next_page: null })
           if (url.pathname === '/v1/customers')
             return RuntimeResponse.json({ data: { id: 'cust-1' } })
+          if (url.pathname === '/v2/contracts/list')
+            return RuntimeResponse.json({ data: [] })
           if (url.pathname === '/v1/contracts/create')
             return RuntimeResponse.json({ data: { id: 'contract-1' } })
           if (url.pathname === '/v2/contracts/edit') {
@@ -309,9 +311,13 @@ describe.sequential(
           .status
       ).toBe(200)
       expect(edits).toHaveLength(1)
-      expect(
-        calls.filter((c) => c.startsWith('api.metronome.com'))
-      ).toHaveLength(4)
+      expect(calls.filter((c) => c.startsWith('api.metronome.com'))).toEqual([
+        'api.metronome.com/v1/customers',
+        'api.metronome.com/v1/customers',
+        'api.metronome.com/v2/contracts/list',
+        'api.metronome.com/v1/contracts/create',
+        'api.metronome.com/v2/contracts/edit',
+      ])
     })
 
     it('recovers a lost Metronome answer by the uniqueness key, never a second commit', async () => {
@@ -654,5 +660,307 @@ describe('credits mode', () => {
       { CREDITS_MODE: 'other', STRIPE_SECRET_KEY: 'rk_test_x' },
     ])
       expect(creditsMode(env)).toBeNull()
+  })
+})
+
+describe('shared prepaid contracts', () => {
+  const account = 'c00007'
+  const customer = '55555555-5555-4555-8555-555555555555'
+  const contract = '66666666-6666-4666-8666-666666666666'
+  const product = '77777777-7777-4777-8777-777777777777'
+  const legacy = {
+    rate_card_id: RATE_CARD,
+    credit_product_id: PRODUCT,
+    credit_type_id: AUD,
+  }
+  const mc = { ...legacy, usage_product_id: product }
+  const now = Date.parse('2026-11-15T13:03:00Z')
+  const starting_at = '2026-11-15T13:00:00.000Z'
+  const terms = {
+    usage_filter: [],
+    commits: [],
+    scheduled_charges: [],
+    transitions: [],
+    id: contract,
+    customer_id: customer,
+    rate_card_id: RATE_CARD,
+    starting_at,
+    usage_statement_schedule: {
+      frequency: 'MONTHLY',
+      billing_anchor_date: '2026-11-01T00:00:00Z',
+    },
+  }
+  const rate = {
+    product_id: product,
+    rate_card_id: RATE_CARD,
+    starting_at,
+    entitled: true,
+    list_rate: {
+      price: 1,
+      rate_type: 'FLAT',
+      credit_type: { id: AUD, name: 'AUD' },
+    },
+  }
+  const alias = { id: customer, ingest_aliases: [account] }
+  const provider = (...pages: unknown[]) => {
+    const calls: unknown[] = []
+    const request: Parameters<typeof ensureContract>[1] = async (
+      method,
+      path,
+      body
+    ) => {
+      calls.push({ method, path, body })
+      const data = pages.shift()
+      if (!data) throw Error('Unexpected request')
+      return { status: data === 'conflict' ? 409 : 200, data }
+    }
+    return { calls, request }
+  }
+  const reset = async () => {
+    await db
+      .prepare('DELETE FROM credit_accounts WHERE account_id = ?')
+      .bind(account)
+      .run()
+  }
+  const pin = { accountId: account, customer, contract }
+  const readLink = () =>
+    db
+      .prepare('SELECT * FROM credit_accounts WHERE account_id = ?')
+      .bind(account)
+      .first()
+  it('links only an explicitly approved existing manual account and is repeatable', async () => {
+    await reset()
+    for (let n = 0; n < 2; n++) {
+      const p = provider(
+        { data: [alias], next_page: null },
+        { data: [terms] },
+        { data: [rate] }
+      )
+      await expect(
+        linkExistingContract(db, p.request, mc, pin, now)
+      ).resolves.toEqual({ customer, contract })
+      expect(p.calls.map((call) => (call as { path: string }).path)).toEqual([
+        '/v1/customers?ingest_alias=' + account,
+        '/v2/contracts/list',
+        '/v1/contracts/getContractRateSchedule',
+      ])
+    }
+  })
+  it('never creates or partially links on failed manual verification', async () => {
+    await reset()
+    const first = { data: [alias], next_page: null }
+    for (const pages of [
+      [{ data: [alias] }],
+      [{ data: [], next_page: null }],
+      [{ data: [{ ...alias, id: PRODUCT }], next_page: null }],
+      [first, { data: [] }],
+      [first, { data: [{ ...terms, id: PRODUCT }] }],
+      ...[
+        { hierarchy_configuration: {} },
+        { discounts: [{}] },
+        {
+          usage_statement_schedule: {
+            ...terms.usage_statement_schedule,
+            minimum_config: {},
+          },
+        },
+        { minimum_config: {} },
+      ].map((change) => [first, { data: [{ ...terms, ...change }] }]),
+      ...[
+        { minimum_config: {} },
+        { billing_frequency: 'ANNUAL' },
+        {
+          list_rate: {
+            ...rate.list_rate,
+            pricing_group_values: { category: 'other' },
+          },
+        },
+      ].map((change) => [
+        first,
+        { data: [terms] },
+        { data: [{ ...rate, ...change }] },
+      ]),
+    ]) {
+      const p = provider(...pages)
+      await expect(
+        linkExistingContract(db, p.request, mc, pin, now)
+      ).rejects.toThrow()
+      expect(JSON.stringify(p.calls)).not.toContain('/create')
+      expect(p.calls).toHaveLength(pages.length)
+      expect(await readLink()).toBeNull()
+    }
+  })
+  it('rejects normalized reverse collisions without saving the link', async () => {
+    await reset()
+    const other = 'c00009'
+    for (const ids of [
+      [' ' + customer + ' ', 'other'],
+      ['other', ' ' + contract + ' '],
+    ]) {
+      await db
+        .prepare('INSERT INTO credit_accounts VALUES(?,?,?)')
+        .bind(other, ...ids)
+        .run()
+      try {
+        const p = provider(
+          { data: [alias], next_page: null },
+          { data: [terms] },
+          { data: [rate] }
+        )
+        await expect(
+          linkExistingContract(db, p.request, mc, pin, now)
+        ).rejects.toThrow()
+        expect(await readLink()).toBeNull()
+      } finally {
+        await db
+          .prepare('DELETE FROM credit_accounts WHERE account_id = ?')
+          .bind(other)
+          .run()
+      }
+    }
+  })
+  it('adopts and revalidates the one manual contract without another creation', async () => {
+    await reset()
+    const p = provider(
+      { data: [alias], next_page: null },
+      { data: [terms] },
+      { data: [rate] },
+      { data: [alias], next_page: null },
+      { data: [terms] },
+      { data: [{ ...rate, entitled: false }] }
+    )
+    await expect(
+      ensureContract(db, p.request, mc, account, now)
+    ).resolves.toEqual({ customer, contract })
+    await expect(
+      ensureContract(db, p.request, mc, account, now)
+    ).rejects.toThrow()
+    expect(p.calls).toHaveLength(6)
+    expect(JSON.stringify(p.calls)).not.toContain('/create')
+  })
+  it.each([false, true])(
+    'creates monthly usage only, verifies effective entitlement (conflict %s)',
+    async (conflict) => {
+      await reset()
+      const p = provider(
+        { data: [], next_page: null },
+        { data: { id: customer } },
+        { data: [] },
+        conflict ? 'conflict' : { data: { id: contract } },
+        { data: [terms] },
+        { data: [rate] }
+      )
+      await expect(
+        ensureContract(db, p.request, mc, account, now)
+      ).resolves.toEqual({ customer, contract })
+      expect(p.calls[3]).toEqual({
+        method: 'POST',
+        path: '/v1/contracts/create',
+        body: {
+          customer_id: customer,
+          rate_card_id: RATE_CARD,
+          starting_at,
+          uniqueness_key: 'credits-' + account,
+          usage_statement_schedule: {
+            frequency: 'MONTHLY',
+            day: 'FIRST_OF_MONTH',
+          },
+          overrides: [{ product_id: product, starting_at, entitled: true }],
+        },
+      })
+    }
+  )
+  it('blocks ambiguous aliases and contract history even in legacy mode', async () => {
+    for (const cfg of [legacy, mc]) {
+      for (const page of [
+        {},
+        { data: [], next_page: 'more' },
+        { data: [terms], cursor: 'more' },
+        { data: [terms, terms] },
+        {
+          data: [
+            { ...terms, commits: [{ type: 'PREPAID', invoice_schedule: {} }] },
+          ],
+        },
+        { data: [{ ...terms, usage_filter: [{ group_key: 'service' }] }] },
+        { data: [{ ...terms, rate_card_id: PRODUCT }] },
+        { data: [{ ...terms, ending_before: starting_at }] },
+        {
+          data: [
+            {
+              ...terms,
+              customer_billing_provider_configuration: {
+                billing_provider: 'stripe',
+              },
+            },
+          ],
+        },
+      ]) {
+        await reset()
+        const p = provider({ data: [alias], next_page: null }, page)
+        await expect(
+          ensureContract(db, p.request, cfg, account, now)
+        ).rejects.toThrow()
+        expect(p.calls).toHaveLength(2)
+      }
+      await reset()
+      const p = provider({ data: [alias, alias], next_page: null })
+      await expect(
+        ensureContract(db, p.request, cfg, account, now)
+      ).rejects.toThrow()
+      expect(p.calls).toHaveLength(1)
+    }
+  })
+  it('refuses off-cycle billing and invalid or ambiguous rates', async () => {
+    await reset()
+    const period = provider(
+      { data: [alias], next_page: null },
+      {
+        data: [
+          {
+            ...terms,
+            usage_statement_schedule: {
+              ...terms.usage_statement_schedule,
+              frequency: 'ANNUAL',
+            },
+          },
+        ],
+      }
+    )
+    await expect(
+      ensureContract(db, period.request, mc, account, now)
+    ).rejects.toThrow()
+    expect(period.calls).toHaveLength(2)
+    for (const rates of [
+      [rate, rate],
+      [
+        {
+          ...rate,
+          override_rate: {
+            ...rate.list_rate,
+            credit_type: { id: AUD, name: 'USD' },
+          },
+        },
+      ],
+      [{ ...rate, override_rate: { ...rate.list_rate, minimum_config: {} } }],
+      [{ ...rate, entitled: false }],
+    ]) {
+      const p = provider(
+        { data: [alias], next_page: null },
+        { data: [terms] },
+        { data: rates }
+      )
+      await expect(
+        ensureContract(db, p.request, mc, account, now)
+      ).rejects.toThrow()
+      expect(p.calls).toHaveLength(3)
+    }
+    const saved = await db
+      .prepare(
+        'SELECT metronome_contract_id FROM credit_accounts WHERE account_id = ?'
+      )
+      .bind(account)
+      .first('metronome_contract_id')
+    expect(saved).toBeNull()
   })
 })

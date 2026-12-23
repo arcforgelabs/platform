@@ -62,6 +62,8 @@ type MetronomeConfig = {
   rate_card_id: string
   credit_product_id: string
   credit_type_id: string
+  // Explicit whole-AUD shared usage card. Never infer this from the legacy AI product.
+  usage_product_id?: string
   // AI use (ClawRouter's router_usage at our cost) and the plan's monthly
   // AI allowance. Both or neither: with neither, no allowance is added.
   ai_product_id?: string
@@ -139,6 +141,10 @@ function configured(env: CreditsEnv) {
     !UUID.test(mc.rate_card_id) ||
     !UUID.test(mc.credit_product_id) ||
     !UUID.test(mc.credit_type_id) ||
+    (mc.usage_product_id !== undefined &&
+      (!UUID.test(mc.usage_product_id) ||
+        mc.usage_product_id === mc.credit_product_id ||
+        mc.ai_product_id != null)) ||
     (mc.ai_product_id == null) !== (mc.allowance_product_id == null) ||
     (mc.ai_product_id != null && !UUID.test(mc.ai_product_id)) ||
     (mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
@@ -166,6 +172,7 @@ export function metronomeClient(key: string) {
   ): Promise<{ status: number; data: unknown }> => {
     const res = await fetch(METRONOME + path, {
       method,
+      redirect: 'manual',
       headers: {
         authorization: 'Bearer ' + key,
         'content-type': 'application/json',
@@ -204,9 +211,165 @@ const hour = (ms: number) => {
   return d
 }
 
-// One customer and contract for each account. The account ID is the
-// customer's ingest alias, so use events name the account. Both calls are
-// safe to repeat: a second create finds the first.
+type ProviderReply = Awaited<ReturnType<Metronome>>
+
+function unavailable(): never {
+  return reject(503, 'Credits provider unavailable')
+}
+
+// Never interpret missing data, a second result or a cursor as an empty list.
+function single(reply: ProviderReply, requireCursor = false) {
+  const data = at(reply.data, 'data')
+  if (
+    reply.status !== 200 ||
+    !Array.isArray(data) ||
+    data.length > 1 ||
+    (requireCursor && at(reply.data, 'next_page') !== null) ||
+    at(reply.data, 'cursor') != null ||
+    at(reply.data, 'next_page') != null ||
+    (data.length && !text(at(data[0], 'id')))
+  )
+    unavailable()
+  return data[0] as unknown
+}
+
+function active(record: unknown, now: number) {
+  const start = Date.parse(text(at(record, 'starting_at')) ?? '')
+  const end = at(record, 'ending_before')
+  return start <= now && (end == null || now < Date.parse(text(end) ?? ''))
+}
+
+function checkContract(
+  record: unknown,
+  customer: string,
+  mc: MetronomeConfig,
+  now: number
+) {
+  const id = text(at(record, 'id'))
+  const commits = at(record, 'commits')
+  const credits = at(record, 'credits') ?? []
+  if (
+    !Array.isArray(commits) ||
+    !Array.isArray(credits) ||
+    !Array.isArray(at(record, 'transitions')) ||
+    !Array.isArray(at(record, 'scheduled_charges')) ||
+    commits.some(
+      (c) =>
+        at(c, 'type') !== 'PREPAID' ||
+        at(c, 'invoice_schedule') != null ||
+        at(c, 'invoice_contract') != null
+    ) ||
+    credits.some((c) => at(c, 'invoice_schedule') != null)
+  )
+    unavailable()
+  if (
+    !id ||
+    at(record, 'customer_id') !== customer ||
+    at(record, 'rate_card_id') !== mc.rate_card_id ||
+    !active(record, now) ||
+    [
+      'archived_at',
+      'minimum_config',
+      'hierarchy_configuration',
+      'billing_provider_configuration',
+      'customer_billing_provider_configuration',
+      'prepaid_balance_threshold_configuration',
+      'spend_threshold_configuration',
+    ].some((k) => at(record, k) != null) ||
+    [
+      'usage_filter',
+      'credit_type_conversion_schedules',
+      'discounts',
+      'billing_provider_configuration_schedule',
+      'scheduled_charges',
+      'subscriptions',
+      'recurring_commits',
+      'recurring_credits',
+      'transitions',
+      'professional_services',
+    ].some(
+      (k) =>
+        at(record, k) != null &&
+        (!Array.isArray(at(record, k)) || rows(at(record, k)).length)
+    ) ||
+    Object.values(at(record, 'has_more') ?? {}).some((v) => v !== false)
+  )
+    unavailable()
+  if (mc.usage_product_id) {
+    const schedule = at(record, 'usage_statement_schedule')
+    const anchor = text(at(schedule, 'billing_anchor_date')) ?? ''
+    if (
+      !UUID.test(id) ||
+      !Array.isArray(at(record, 'usage_filter')) ||
+      at(schedule, 'minimum_config') != null ||
+      id === customer ||
+      !['MONTHLY', 'monthly'].includes(text(at(schedule, 'frequency')) ?? '') ||
+      !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?Z$/.test(anchor) ||
+      !Number.isFinite(Date.parse(anchor))
+    )
+      unavailable()
+  }
+  return id
+}
+
+async function checkEntitlement(
+  metronome: Metronome,
+  customer: string,
+  contract: string,
+  mc: MetronomeConfig,
+  now: number
+) {
+  const reply = await metronome(
+    'POST',
+    '/v1/contracts/getContractRateSchedule',
+    {
+      customer_id: customer,
+      contract_id: contract,
+      at: new Date(now).toISOString(),
+      selectors: [{ product_id: mc.usage_product_id }],
+    }
+  )
+  const data = at(reply.data, 'data')
+  if (
+    reply.status !== 200 ||
+    !Array.isArray(data) ||
+    data.length !== 1 ||
+    at(reply.data, 'cursor') != null ||
+    at(reply.data, 'next_page') != null
+  )
+    unavailable()
+  const row = data[0] as unknown
+  const rate = at(row, 'override_rate') ?? at(row, 'list_rate')
+  const noGroups = (value: unknown) =>
+    value == null ||
+    (typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.keys(value).length === 0)
+  if (
+    at(row, 'product_id') !== mc.usage_product_id ||
+    at(row, 'rate_card_id') !== mc.rate_card_id ||
+    at(row, 'entitled') !== true ||
+    !active(row, now) ||
+    !noGroups(at(row, 'pricing_group_values')) ||
+    !noGroups(at(rate, 'pricing_group_values')) ||
+    (at(row, 'billing_frequency') !== undefined &&
+      at(row, 'billing_frequency') !== 'MONTHLY') ||
+    at(row, 'minimum_config') != null ||
+    at(rate, 'rate_type') !== 'FLAT' ||
+    at(rate, 'price') !== 1 ||
+    at(rate, 'minimum_config') != null ||
+    (at(rate, 'tiers') != null &&
+      (!Array.isArray(at(rate, 'tiers')) || rows(at(rate, 'tiers')).length)) ||
+    at(rate, 'credit_type', 'id') !== mc.credit_type_id ||
+    !['AUD', 'AUD (dollars)'].includes(
+      text(at(rate, 'credit_type', 'name')) ?? ''
+    )
+  )
+    unavailable()
+}
+
+// Resolve the alias and inspect all non-archived contracts before creation.
+// A manual contract has no Console uniqueness key. Only reuse an exact match.
 export async function ensureContract(
   db: ConsoleDb,
   metronome: Metronome,
@@ -214,68 +377,210 @@ export async function ensureContract(
   accountId: string,
   now: number
 ): Promise<{ customer: string; contract: string }> {
-  const row = await db
-    .prepare('SELECT * FROM credit_accounts WHERE account_id = ?')
-    .bind(accountId)
-    .first<{ metronome_customer_id: string; metronome_contract_id: string }>()
-  if (row?.metronome_contract_id)
+  return resolveContract(db, metronome, mc, accountId, now, null)
+}
+
+type Pin = { accountId: string; customer: string; contract: string }
+
+// Internal operator only. Supply the approved immutable account binding and
+// the uncached system database. No create, contract edit or funding here.
+export async function linkExistingContract(
+  db: ConsoleDb,
+  metronome: Metronome,
+  mc: MetronomeConfig,
+  pin: Readonly<Pin>,
+  now: number
+) {
+  const { accountId, customer, contract } = pin
+  const ids = [
+    customer,
+    contract,
+    mc.rate_card_id,
+    mc.credit_product_id,
+    mc.credit_type_id,
+    mc.usage_product_id,
+  ]
+  if (
+    typeof accountId !== 'string' ||
+    !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(accountId) ||
+    accountId === 'c8g5zq' ||
+    !ids.every((id) => typeof id === 'string' && UUID.test(id)) ||
+    new Set(ids).size !== ids.length ||
+    mc.ai_product_id != null ||
+    mc.allowance_product_id != null
+  )
+    unavailable()
+  return resolveContract(db, metronome, mc, accountId, now, {
+    accountId,
+    customer,
+    contract,
+  })
+}
+
+async function resolveContract(
+  db: ConsoleDb,
+  metronome: Metronome,
+  mc: MetronomeConfig,
+  accountId: string,
+  now: number,
+  pin: Pin | null
+) {
+  const link = () =>
+    db
+      .prepare('SELECT * FROM credit_accounts WHERE account_id = ?')
+      .bind(accountId)
+      .first<{
+        metronome_customer_id: string
+        metronome_contract_id: string | null
+      }>()
+  const row = await link()
+  if (row?.metronome_contract_id && !mc.usage_product_id)
     return {
       customer: row.metronome_customer_id,
       contract: row.metronome_contract_id,
     }
-  let customer = row?.metronome_customer_id
-  if (!customer) {
-    const found = await metronome(
+  const found = single(
+    await metronome(
       'GET',
       '/v1/customers?ingest_alias=' + encodeURIComponent(accountId)
+    ),
+    true
+  )
+  let customer = text(at(found, 'id'))
+  if (customer) {
+    const aliases = at(found, 'ingest_aliases')
+    if (
+      !Array.isArray(aliases) ||
+      aliases.length !== 1 ||
+      aliases[0] !== accountId ||
+      at(found, 'archived_at') != null ||
+      (row && row.metronome_customer_id !== customer)
     )
-    if (found.status !== 200) reject(503, 'Credits provider unavailable')
-    customer = text(at(found.data, 'data', 0, 'id'))
-    if (!customer) {
-      const made = await metronome('POST', '/v1/customers', {
-        name: accountId,
-        ingest_aliases: [accountId],
-      })
-      customer =
-        made.status === 200 ? text(at(made.data, 'data', 'id')) : undefined
-      if (!customer) reject(503, 'Credits provider unavailable')
-    }
-    await db
-      .prepare(
-        'INSERT INTO credit_accounts(account_id, metronome_customer_id) VALUES (?, ?) ON CONFLICT(account_id) DO NOTHING'
-      )
-      .bind(accountId, customer)
-      .run()
-  }
-  let contract: string | undefined
-  const made = await metronome('POST', '/v1/contracts/create', {
-    customer_id: customer,
-    rate_card_id: mc.rate_card_id,
-    starting_at: hour(now).toISOString(),
-    uniqueness_key: 'credits-' + accountId,
-  })
-  if (made.status === 200) contract = text(at(made.data, 'data', 'id'))
-  else if (made.status === 409) {
-    const list = await metronome('POST', '/v2/contracts/list', {
-      customer_id: customer,
+      unavailable()
+  } else {
+    if (row || pin) unavailable()
+    const made = await metronome('POST', '/v1/customers', {
+      name: accountId,
+      ingest_aliases: [accountId],
     })
-    contract = text(
-      at(
-        rows(at(list.data, 'data')).find(
-          (c) => at(c, 'rate_card_id') === mc.rate_card_id
-        ),
-        'id'
-      )
-    )
+    customer = text(at(made.data, 'data', 'id'))
+    if (made.status !== 200 || !customer) unavailable()
   }
-  if (!contract) reject(503, 'Credits provider unavailable')
-  await db
-    .prepare(
-      'UPDATE credit_accounts SET metronome_contract_id = ? WHERE account_id = ?'
+  if (
+    (mc.usage_product_id && !UUID.test(customer)) ||
+    (pin && customer !== pin.customer)
+  )
+    unavailable()
+  if (
+    mc.usage_product_id &&
+    (await db
+      .prepare(
+        'SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(account_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1'
+      )
+      .bind(accountId, accountId, customer)
+      .first())
+  )
+    unavailable()
+  const list = async () =>
+    single(
+      await metronome('POST', '/v2/contracts/list', {
+        customer_id: customer,
+        include_archived: false,
+      })
     )
-    .bind(contract!, accountId)
-    .run()
-  return { customer: customer!, contract: contract! }
+  let record = await list()
+  let contract: string | undefined
+  if (!record) {
+    if (pin || row?.metronome_contract_id) unavailable()
+    const starting_at = hour(now).toISOString()
+    const made = await metronome('POST', '/v1/contracts/create', {
+      customer_id: customer,
+      rate_card_id: mc.rate_card_id,
+      starting_at,
+      uniqueness_key: 'credits-' + accountId,
+      ...(mc.usage_product_id && {
+        usage_statement_schedule: {
+          frequency: 'MONTHLY',
+          day: 'FIRST_OF_MONTH',
+        },
+        overrides: [
+          { product_id: mc.usage_product_id, starting_at, entitled: true },
+        ],
+      }),
+    })
+    if (made.status === 200) {
+      contract = text(at(made.data, 'data', 'id'))
+      if (!contract) unavailable()
+    } else if (made.status !== 409) unavailable()
+    if (mc.usage_product_id || !contract) record = await list()
+  }
+  if (record || mc.usage_product_id || !contract) {
+    const checked = checkContract(record, customer, mc, now)
+    if (contract && checked !== contract) unavailable()
+    contract = checked
+  }
+  if (
+    !contract ||
+    (pin && pin.contract !== contract) ||
+    (row?.metronome_contract_id && row.metronome_contract_id !== contract)
+  )
+    unavailable()
+  if (mc.usage_product_id)
+    await checkEntitlement(metronome, customer, contract, mc, now)
+  if (
+    pin &&
+    (rows(at(record, 'commits')).length || rows(at(record, 'credits')).length)
+  )
+    unavailable()
+  // Keep both provider IDs together. Do not replace another binding, including
+  // a concurrently completed first purchase or a differently cased duplicate.
+  if (!row?.metronome_contract_id) {
+    const statement = mc.usage_product_id
+      ? db
+          .prepare(
+            `INSERT INTO credit_accounts(account_id, metronome_customer_id, metronome_contract_id)
+       SELECT ?, ?, ? WHERE NOT EXISTS (
+         SELECT 1 FROM credit_accounts WHERE account_id <> ? AND
+         (lower(trim(account_id)) = ? OR lower(trim(metronome_customer_id)) = ? OR lower(trim(metronome_contract_id)) = ?))
+       ON CONFLICT(account_id) DO UPDATE SET metronome_contract_id = excluded.metronome_contract_id
+       WHERE credit_accounts.metronome_customer_id = excluded.metronome_customer_id AND credit_accounts.metronome_contract_id IS NULL`
+          )
+          .bind(
+            accountId,
+            customer,
+            contract,
+            accountId,
+            accountId,
+            customer,
+            contract
+          )
+      : db
+          .prepare(
+            `INSERT INTO credit_accounts(account_id, metronome_customer_id, metronome_contract_id)
+       VALUES (?, ?, ?)
+       ON CONFLICT(account_id) DO UPDATE SET metronome_contract_id = excluded.metronome_contract_id
+       WHERE credit_accounts.metronome_customer_id = excluded.metronome_customer_id AND credit_accounts.metronome_contract_id IS NULL`
+          )
+          .bind(accountId, customer, contract)
+    await statement.run()
+  }
+  const saved = await link()
+  if (
+    saved?.metronome_customer_id !== customer ||
+    saved.metronome_contract_id !== contract
+  )
+    unavailable()
+  if (
+    mc.usage_product_id &&
+    (await db
+      .prepare(
+        'SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(metronome_contract_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1'
+      )
+      .bind(accountId, contract, customer)
+      .first())
+  )
+    unavailable()
+  return { customer, contract }
 }
 
 // A paid plan order gives its account a Metronome customer and contract at once,
