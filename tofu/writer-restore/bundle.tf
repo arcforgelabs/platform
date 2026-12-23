@@ -32,6 +32,7 @@ locals {
     "host_registration.py",
     "host_registry.py",
     "host_registry_authority.py",
+    "host_registry_pair.py",
     "host_google.py",
     "enroll.py",
     "fence_socket.py",

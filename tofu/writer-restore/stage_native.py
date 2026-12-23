@@ -41,8 +41,9 @@ def private(fd):
     require(stat.S_ISREG(info.st_mode) and info.st_uid == 0
             and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= 16384)
     if info.st_nlink != 1:
-        require(fd == 8 and info.st_nlink == 0 and not os.get_inheritable(fd)
-                and os.readlink("/proc/self/fd/8") == "/memfd:restore-profile (deleted)"
+        expected = {7: "writer-restore-state", 8: "restore-profile"}
+        require(fd in expected and info.st_nlink == 0 and not os.get_inheritable(fd)
+                and os.readlink(f"/proc/self/fd/{fd}") == f"/memfd:{expected[fd]} (deleted)"
                 and fcntl.fcntl(fd, fcntl.F_GET_SEALS) & SEALS == SEALS)
     data = os.pread(fd, 16385, 0)
     require(len(data) == info.st_size and b"\x00" not in data)
