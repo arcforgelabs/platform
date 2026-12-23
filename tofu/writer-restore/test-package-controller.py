@@ -21,7 +21,7 @@ class Watch(unittest.TestCase):
 
     def test_interrupted(self):
         with patch.object(c, "_channel"), patch.object(c, "_check_pin"), patch.object(
-                c.os, "pidfd_open", side_effect=RuntimeError), patch.object(c.service, "withdraw") as stop:
+                c.os, "pidfd_open", side_effect=RuntimeError), patch.object(c.expiry, "admitted", return_value=True), patch.object(c.expiry, "emergency") as stop:
             custody = Mock()
             custody.obligation.return_value = custody.independent_expiry.return_value = True
             custody.locked.return_value = custody.staff_denied.return_value = True

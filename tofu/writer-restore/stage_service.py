@@ -177,6 +177,7 @@ def _start(local, connect_once):
         start = record(local.window, local.attempt, issued)
         _claim(fd, "start", start)
         _need(local.current() is True and local.window.check(local.attempt) == pin)
+        _need(1170 <= local.window.end - time.time() <= 1200)
         subprocess.run((*_ARGS, "start", "writerstage.service"), timeout=8,
                        check=True, cwd="/", env=_ENV, stdin=_NULL, stdout=_NULL, stderr=_NULL)
     while True:

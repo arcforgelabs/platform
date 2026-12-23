@@ -1,0 +1,17 @@
+[Unit]
+Description=Withdraw the one recovery setup on interruption
+RefuseManualStart=yes
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/writerstage-expiry/withdraw
+StandardInput=null
+StandardOutput=null
+StandardError=null
+TimeoutStartSec=50s
+NoNewPrivileges=yes
+LimitCORE=0
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

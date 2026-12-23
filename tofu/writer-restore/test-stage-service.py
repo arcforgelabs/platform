@@ -29,13 +29,21 @@ class ServiceTest(unittest.TestCase):
         self.addCleanup(stack.close)
         self.run = stack.enter_context(patch.object(subprocess, "run"))
         self.local = Mock()
-        self.local.window.end = 1234
+        self.local.window.end = int(s.time.time()) + 1199
         self.local.window.check.return_value = "a"*64
         self.local.current.return_value = True
         stack.enter_context(patch.object(s, "_root", return_value=self.local))
         stack.enter_context(patch.object(s, "_locked", return_value=nullcontext(19)))
         self.claim = stack.enter_context(patch.object(s, "_claim"))
         self.mask = stack.enter_context(patch.object(s, "_mask"))
+
+    def test_late_start_denied(self):
+        self.local.window.end = int(s.time.time()) + 1169
+        with patch("stage_start.record", return_value=b"fixture"), patch.object(
+                s.unit, "admit", return_value=True), patch.object(s.os, "listdir", return_value=[]):
+            with self.assertRaises(RuntimeError), s._start(self.local, None):
+                self.fail()
+        self.run.assert_not_called()
 
     def test_lost_start_reply_stays_claimed(self):
         self.enterContext(patch("stage_start.record", return_value=b"fixture"))
@@ -51,7 +59,7 @@ class ServiceTest(unittest.TestCase):
 
     def test_deadline_and_identity(self):
         issued = s.time.monotonic_ns()
-        row = dict(pin="a"*64, end=1234, deadline_ns=issued+10**9)
+        row = dict(pin="a"*64, end=self.local.window.end, deadline_ns=issued+10**9)
         armed = dict(row, launcher=12, watchdog=13, planner=19, broker=14, owner=15, issuer=16, watch=17, linode=18)
         for delta in ({}, {"planner": 13}, {"linode": 14}, {"broker": 12}, {"end": 1235}, {"deadline_ns": issued},
                       {"pin": "b"*64}, {"extra": 1}):
