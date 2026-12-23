@@ -18,6 +18,7 @@ variable "boot_ticket" {
 }
 
 variable "state_passphrase" {
+  ephemeral   = true
   type        = string
   sensitive   = true
   description = "This stack's own state passphrase, from secrets/tofu-state/writer-restore.sops.yaml. platform-tofu sets it; never type it."
@@ -29,6 +30,7 @@ variable "state_passphrase" {
 }
 
 variable "linode_token" {
+  ephemeral   = true
   type        = string
   sensitive   = true
   description = "Linode token that may write Linodes and firewalls. From apply/writer-restore.env (TF_VAR_linode_token); a plan gets a read-only one."

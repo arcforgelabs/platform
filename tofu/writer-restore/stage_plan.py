@@ -119,17 +119,17 @@ def validate(doc, ticket):
         require(not doc.get(key))
     prior = doc.get("prior_state", {}).get("values", {})
     require(not prior.get("root_module") and not prior.get("outputs"))
-    require(set(doc["variables"]) == {"boot_ticket", "linode_token", "state_passphrase"}
+    require(set(doc["variables"]) == {"boot_ticket"}
             and encode(doc["variables"]["boot_ticket"]) == encode(dict(value=ticket)))
-    for key, size in (("linode_token", 1), ("state_passphrase", 32)):
-        value = doc["variables"][key]["value"]
-        require(type(value) is str and len(value) >= size)
     root = doc["configuration"]["root_module"]
     planned = doc["planned_values"]
     require(not root.get("module_calls") and not root.get("outputs") and not planned.get("outputs")
             and not planned["root_module"].get("child_modules"))
-    require(set(root["variables"]) == set(doc["variables"])
-            and all(decl["sensitive"] is True for decl in root["variables"].values()))
+    inputs = root["variables"]
+    require(set(inputs) == {"boot_ticket", "linode_token", "state_passphrase"}
+            and all(decl["sensitive"] is True for decl in inputs.values())
+            and all(inputs[key].get("ephemeral") is True and "default" not in inputs[key]
+                    for key in ("linode_token", "state_passphrase")))
     configs = doc["configuration"]["provider_config"]
     require(set(configs) == {"linode", "tailscale"})
     for vendor, config in configs.items():

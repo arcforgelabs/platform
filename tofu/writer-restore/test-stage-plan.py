@@ -44,12 +44,13 @@ class Plan(unittest.TestCase):
                         planned_values=dict(root_module=dict(resources=values)),
                         configuration=dict(root_module=dict(resources=conf)),
                         resource_changes=self.rows,
-                        variables=dict(boot_ticket=dict(value=deepcopy(self.ticket)), linode_token=dict(value="fixture"),
-                                       state_passphrase=dict(value="fixture"*6)))
+                        variables=dict(boot_ticket=dict(value=deepcopy(self.ticket))))
         self.saved = b"opaque-private-ciphertext"
 
         config = self.doc["configuration"]
         config["root_module"]["variables"] = {k:dict(sensitive=True) for k in self.doc["variables"]}
+        for name in ("state_passphrase", "linode_token"):
+            config["root_module"]["variables"][name] = dict(sensitive=True, ephemeral=True)
         config["provider_config"] = {
             v: dict(name=v, full_name="registry.opentofu.org/" + v + "/" + v, expressions=e)
             for v,e in (("tailscale", dict(tailnet=dict(constant_value="-"))),
@@ -71,6 +72,10 @@ class Plan(unittest.TestCase):
     def test_explicit_denials(self):
         original = self.doc
         for mutate in (
+            lambda d: d["variables"].update(linode_token=dict(value="fixture")),
+            lambda d: d["variables"].update(state_passphrase=dict(value="fixture")),
+            lambda d: d["configuration"]["root_module"]["variables"]["state_passphrase"].update(ephemeral=False),
+            lambda d: d["configuration"]["root_module"]["variables"]["linode_token"].pop("ephemeral"),
             lambda d: d.update(resource_drift=[{}]),
             lambda d: d["resource_changes"].append(self.rows[1]),
             lambda d: d["resource_changes"][1]["change"].update(actions=["delete", "create"]),
