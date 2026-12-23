@@ -2,7 +2,7 @@ import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { consoleData } from '../data'
-import type { AccountsDirectory, Role } from '../keycloak'
+import type { AccountsDirectory } from '../keycloak'
 import { discoverPayer } from './payer-read'
 
 it('checks live ownership and refuses conflicting or incomplete links on the active store', async () => {
@@ -34,22 +34,24 @@ it('checks live ownership and refuses conflicting or incomplete links on the act
 
     const account = 'c00001'
     const owner = { uid: 'fixture', name: '', email: '', orgs: [account] }
-    const roleOf = vi.fn<AccountsDirectory['roleOf']>()
-    const dir = { roleOf } as unknown as AccountsDirectory
+    const inGroup = vi.fn<AccountsDirectory['inGroup']>()
+    const dir = { inGroup } as unknown as AccountsDirectory
     const prepare = vi.fn((sql: string) => db.prepare(sql))
     const read = () =>
       discoverPayer(dir, owner, account, { prepare, batch: db.batch })
-    for (const role of [null, 'member', 'admin'] as (Role | null)[]) {
-      roleOf.mockResolvedValue(role)
-      await expect(read()).rejects.toMatchObject({ status: role ? 403 : 404 })
-    }
+    await expect(
+      discoverPayer(dir, { ...owner, uid: '' }, account, db)
+    ).rejects.toMatchObject({ status: 404 })
+    expect(inGroup).not.toHaveBeenCalled()
+    inGroup.mockResolvedValue(false)
+    await expect(read()).rejects.toMatchObject({ status: 404 })
     await expect(discoverPayer(dir, owner, 'c8g5zq', db)).rejects.toMatchObject(
       { status: 404 }
     )
     expect(prepare).not.toHaveBeenCalled()
-    roleOf.mockResolvedValue('owner')
+    inGroup.mockResolvedValue(true)
     expect(await read()).toEqual({ state: 'unlinked', account })
-    expect(roleOf).toHaveBeenLastCalledWith(account, owner.uid)
+    expect(inGroup).toHaveBeenLastCalledWith(account, owner.uid, 'owners')
     await db
       .prepare(
         "INSERT INTO credit_topups(id,account_id,created_by,sku,price_id,price_cents,commit_cents,created_at) VALUES ('t',?,'owner','test','test',500,500,1)"
