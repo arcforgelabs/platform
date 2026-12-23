@@ -62,6 +62,9 @@ def _hold(digest):
 
 
 def _manifest(local, files):
+    import stage_sdk
+    wheels = {p.name: d for p, (_, d) in files.items() if p.parent == LIB and p.suffix == ".whl"}
+    _need(not wheels or wheels == stage_sdk.PINS)
     entries = {}
     for path, (mode, digest) in files.items():
         _need(isinstance(path, Path) and path.parent in (unit.BASE, LIB)
@@ -69,7 +72,7 @@ def _manifest(local, files):
         if path.parent == unit.BASE:
             entries[path.name] = digest
         else:
-            _need(path.name in ("prepare-bundle.py", "install-recovery.py") or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.py", path.name))
+            _need(path.name in wheels or path.name in ("prepare-bundle.py", "install-recovery.py") or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.py", path.name))
     _need(entries == local.entry_hashes and set(entries) == {"launch", *unit.ROLES}
           and len(files) > len(entries) and re.fullmatch("[a-f0-9]{64}", local.unit_sha256))
 

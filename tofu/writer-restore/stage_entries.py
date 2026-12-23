@@ -11,6 +11,8 @@ try:
     if not sys.flags.isolated or not sys.dont_write_bytecode or len(sys.argv) != 1:
         os._exit(1)
     sys.path.insert(0, "/usr/lib/writerstage")
+    import stage_sdk
+    stage_sdk.activate()
     import stage_entries
     stage_entries.enter("""
 _SUFFIX = b""")

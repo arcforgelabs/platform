@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import stage_package as p
+import stage_sdk
 
 
 class Package(unittest.TestCase):
@@ -50,11 +51,25 @@ class Package(unittest.TestCase):
                 _reserved=Mock(), admit=Mock(return_value=True))
         self.auth = Mock()
         self.auth.staff_denied.return_value = self.auth.armed.return_value = True
-        self.unit, self.files = p.build()
+        wheel = b"fixture"
+        replace(stage_sdk, LIB=p.inverse.LIB, PINS={"fixture.whl": sha256(wheel).hexdigest()})
+        (root / "fixture.whl").write_bytes(wheel)
+        self.unit, self.files = p.build(root)
         self.local.unit_sha256 = sha256(self.unit).hexdigest()
         self.local.entry_hashes = {k.name: sha256(v).hexdigest()
                                    for k, v in self.files.items() if k.parent == p.unit.BASE}
         self.local.package_sha256 = p._proof(self.local, p.manifest(self.files))
+
+    def test_missing_or_changed_wheel(self):
+        self.fixture()
+        path = p.inverse.LIB / "fixture.whl"
+        self.files[path] = b"changed"
+        with self.assertRaises(Exception):
+            self.install()
+        del self.files[path]
+        with self.assertRaises(Exception):
+            self.install()
+        self.assertFalse(p.RECEIPTS.exists())
 
     def install(self):
         return p.install(self.local, self.unit, self.files, self.auth)
