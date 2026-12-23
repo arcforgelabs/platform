@@ -10,6 +10,7 @@ type Settings = {
   skills?: string[]
 }
 export type AgentProfile = {
+  picture?: string
   name: string
   defaults?: Settings
   overrides?: Settings

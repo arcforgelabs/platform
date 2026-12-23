@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import shellColors from '../../vendor/openclaw-lobsterdex/shell-colors.json'
 import type { Claw } from './api'
-import { useScope } from './organisation-context'
 
 // The image and its backdrop share the same validated upstream palette.
 export function agentPalette(claw: Claw) {
@@ -27,7 +26,7 @@ function subscribe(callback: () => void) {
 // A device preference. Never submit illustration names to the pixel mascot API.
 export function useIllustration(claw: Claw) {
   const key = JSON.stringify(['lobsterdex', claw.account ?? null, claw.name])
-  const stored = useSyncExternalStore(
+  const local = useSyncExternalStore(
     subscribe,
     () => {
       try {
@@ -38,6 +37,9 @@ export function useIllustration(claw: Claw) {
     },
     () => null
   )
+  const stored = claw.appearance?.syncAvatar
+    ? claw.appearance.illustration
+    : local
   const fallback = agentPalette(claw).id
   const id =
     stored && illustrations.includes(stored)
@@ -59,45 +61,5 @@ export function useIllustration(claw: Claw) {
         return false
       }
     },
-  }
-}
-
-export function useHomeAgent(uid?: string, account?: string) {
-  const { id } = useScope()
-  const key = (kind: string) =>
-    JSON.stringify(['home-agent', uid, id ?? account, kind])
-  const read = (kind: string) => {
-    try {
-      return uid ? localStorage.getItem(key(kind)) : null
-    } catch {
-      return null
-    }
-  }
-  function write(kind: string, name: string | null) {
-    if (!uid) return false
-    try {
-      if (name) localStorage.setItem(key(kind), name)
-      else localStorage.removeItem(key(kind))
-      window.dispatchEvent(new Event(changed))
-      return true
-    } catch {
-      return false
-    }
-  }
-  const primary = useSyncExternalStore(
-    subscribe,
-    () => read('primary'),
-    () => null
-  )
-  const recent = useSyncExternalStore(
-    subscribe,
-    () => read('recent'),
-    () => null
-  )
-  return {
-    primary,
-    recent,
-    setPrimary: (name: string | null) => write('primary', name),
-    remember: (name: string) => write('recent', name),
   }
 }

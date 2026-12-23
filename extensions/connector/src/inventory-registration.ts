@@ -8,9 +8,7 @@ export type HostAdmission = {
   verifiedRequests: boolean;
   verifiedAtomicRoot?: boolean;
   // Resolve from the live authenticated connection only. Never trust params.
-  resolve(
-    client: Client,
-  ): Promise<
+  resolve(client: Client): Promise<
     | (Omit<RuntimeSession, "atomic"> & {
         currentEnrollment?(): { revision: string; expiresAt: number } | null;
         dispatch?(id: string): Dispatch | null;
@@ -21,7 +19,8 @@ export type HostAdmission = {
 export function registerInventory(api: OpenClawPluginApi, host: HostAdmission) {
   if (host.verifiedRequests !== true) return;
   const writes = host.verifiedAtomicRoot === true;
-  function handler(execute: boolean): Handler {
+  function handler(action?: "agent.name" | "agent.picture"): Handler {
+    const execute = !!action;
     return async ({ client, params, respond, assertHandlerCurrent }) => {
       async function invoke() {
         if (!client || !assertHandlerCurrent || host.verifiedRequests !== true) return null;
@@ -77,6 +76,7 @@ export function registerInventory(api: OpenClawPluginApi, host: HostAdmission) {
         if (
           !op ||
           op.enrollmentRevision !== enrollmentRevision ||
+          op.approved.action !== action ||
           op.approved.operationId !== params.operationId
         )
           return null;
@@ -88,12 +88,17 @@ export function registerInventory(api: OpenClawPluginApi, host: HostAdmission) {
       respond(true, result);
     };
   }
-  api.registerGatewayMethod("arcforge.inventory.read", handler(false), {
+  api.registerGatewayMethod("arcforge.inventory.read", handler(), {
     scope: "operator.read",
     profileAccess: "required",
   });
   if (writes)
-    api.registerGatewayMethod("arcforge.inventory.rename", handler(true), {
+    api.registerGatewayMethod("arcforge.inventory.rename", handler("agent.name"), {
+      scope: "operator.write",
+      profileAccess: "required",
+    });
+  if (writes)
+    api.registerGatewayMethod("arcforge.inventory.picture", handler("agent.picture"), {
       scope: "operator.write",
       profileAccess: "required",
     });

@@ -517,3 +517,64 @@ describe('box routes', () => {
     expect(await res.json()).toEqual({ error: 'not connected' })
   })
 })
+
+it('stores a replacement only for the signed-in viewer and a visible account agent', async () => {
+  const prefs = new Map<string, string>()
+  const e = env()
+  e.CLAWS = {
+    get: async (k: string) =>
+      k === 'claws' ? JSON.stringify(records) : (prefs.get(k) ?? null),
+    put: async (k: string, v: string) => {
+      prefs.set(k, v)
+    },
+  } as unknown as KVNamespace
+  const { dir } = fakeDir()
+  dir.accountsOf = async () => [{ id: 'cqrs00', name: 'Test', role: 'member' }]
+  const request = (
+    uid: string,
+    method: string,
+    body?: unknown,
+    org = 'cqrs00'
+  ) =>
+    handleApi(
+      new Request(
+        ORIGIN +
+          (method === 'GET'
+            ? '/api/me/claws'
+            : '/api/accounts/' + org + '/primary-agent'),
+        {
+          method,
+          headers: { origin: ORIGIN, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      ),
+      e,
+      { verify: as(uid), directory: dir }
+    )
+  const selected = async (uid: string) =>
+    (
+      (await (await request(uid, 'GET')).json()) as {
+        claws: { primary?: boolean; name: string }[]
+      }
+    ).claws.find((c) => c.primary)?.name
+  const choice = { agent: 'cqrs00' }
+  expect((await request(USER, 'PUT', choice)).status).toBe(200)
+  expect(await selected(USER)).toBe('cqrs00')
+  dir.boxUsers = async () => [
+    { uid: USER, email: 'one@example.test', level: 'operate' },
+    { uid: OTHER, email: 'two@example.test', level: 'operate' },
+  ]
+  expect(await selected(OTHER)).toBeUndefined()
+  expect((await request(USER, 'PUT', { agent: 'b4x9tz' })).status).toBe(200)
+  expect(await selected(USER)).toBe('b4x9tz')
+  expect((await request(USER, 'PUT', { agent: null })).status).toBe(400)
+  expect((await request(USER, 'PUT', { ...choice, uid: OTHER })).status).toBe(
+    400
+  )
+  expect((await request(USER, 'DELETE')).status).toBe(405)
+  expect((await request(USER, 'PUT', choice, 'czed00')).status).toBe(404)
+  dir.inGroup = async () => true
+  expect((await request(USER, 'PUT', choice)).status).toBe(404)
+  expect(await selected(USER)).toBeUndefined()
+  expect(prefs.size).toBe(1)
+})

@@ -35,6 +35,13 @@ it('keeps compact Directory cards at every width and switches to Board', async (
       ).toBeLessThan(card.querySelector('h3')!.getBoundingClientRect().left)
       expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth)
     }
+    await s.getByRole('button', { name: 'Portfolio' }).click()
+    await expect
+      .element(s.getByRole('button', { name: 'Portfolio' }))
+      .toHaveAttribute('aria-pressed', 'true')
+    await expect
+      .element(s.getByRole('link', { name: 'Open Acme assistant' }))
+      .toBeVisible()
     await s.getByRole('button', { name: 'Board' }).click()
     await expect
       .element(s.getByRole('heading', { name: /Online/ }))

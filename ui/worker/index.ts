@@ -42,6 +42,7 @@ import type { CreditsEnv } from './credits'
 import { consoleData, pgBackupData } from './data'
 import { WritesPaused } from './db'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
+import { withPrimary, replacePrimary } from './home-agent'
 import {
   ConflictError,
   KeycloakError,
@@ -496,6 +497,17 @@ async function routeApi(
     )?.[1]
     if (account && account !== ctx.staffAccount && deps.pilot?.enabled(account))
       ctx.grantPolicy = deps.pilot.grantPolicy
+    if (
+      account &&
+      url.pathname === '/api/accounts/' + account + '/primary-agent'
+    )
+      return await replacePrimary(
+        request,
+        ctx.claws,
+        identity.uid,
+        account,
+        (await visibleAgents(ctx)).claws
+      )
     const systems = await handleSystems(request, ctx, deps.pilot)
     if (systems) return systems
     const response = await consoleRoute(request, ctx, deps.pilot)
@@ -528,6 +540,25 @@ async function looks(...args: Parameters<typeof withAppearances>) {
     if (e instanceof WritesPaused) return args[1]
     throw e
   }
+}
+
+async function visibleAgents(ctx: RouteContext) {
+  const { dir, identity } = ctx
+  const records = parseClaws(await ctx.claws.get('claws'))
+  const on =
+    dir && identity.uid ? await boxesOn(dir, identity.uid, records) : []
+  const claws = clawsFor(identity.email, records, on)
+  if (ctx.data && claws.some((claw) => claw.account)) {
+    const archived = await openArchives(ctx.data.system())
+    for (const claw of claws) {
+      if (!claw.account) continue
+      const row = archived.get(claw.name)
+      if (row || ctx.archiveBoxes?.has(claw.name))
+        claw.archive = row ? archiveStatus(row) : 'available'
+    }
+  }
+
+  return { claws, records }
 }
 
 async function builtIn(
@@ -612,19 +643,8 @@ async function builtIn(
       })
     }
     case '/api/me/claws': {
-      const records = parseClaws(await env.CLAWS.get('claws'))
-      const on =
-        dir && identity.uid ? await boxesOn(dir, identity.uid, records) : []
-      const claws = clawsFor(identity.email, records, on)
-      if (ctx.data && claws.some((claw) => claw.account)) {
-        const archived = await openArchives(ctx.data.system())
-        for (const claw of claws) {
-          if (!claw.account) continue
-          const row = archived.get(claw.name)
-          if (row || ctx.archiveBoxes?.has(claw.name))
-            claw.archive = row ? archiveStatus(row) : 'available'
-        }
-      }
+      const { claws: visible, records } = await visibleAgents(ctx)
+      const claws = await withPrimary(ctx.claws, identity.uid, visible)
       // The online light from each box's own status series (box-status.ts).
       // No series: the record's status, which the deploy never writes.
       const live = await boxStatuses(

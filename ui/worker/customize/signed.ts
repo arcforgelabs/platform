@@ -104,6 +104,14 @@ function profile(input: unknown): AgentProfile | undefined {
     return
   // An existing unnamed entry has a revision and can receive its first name.
   const result: AgentProfile = { name: input.name ?? '' }
+  if ('picture' in input) {
+    if (
+      typeof input.picture !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(input.picture)
+    )
+      return
+    result.picture = input.picture
+  }
   for (const field of ['defaults', 'overrides'] as const) {
     if (!Object.hasOwn(input, field)) continue
     const values = (input as Record<string, unknown>)[field]
