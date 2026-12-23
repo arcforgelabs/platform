@@ -88,6 +88,21 @@ class MetronomeCredit(unittest.TestCase):
             m.metronome_credit(self.source, SHA)
             catalogue.assert_called_once()
 
+    def test_stage_only(self):
+        args = ["metronome-credit", SHA]
+        for failure, label in [(m.CreditHeld("private"), "SOURCE"), (ValueError("private"), "SOURCE"),
+                               (SystemExit("private"), "SOURCE"), (m.CreditHeld("RATE"), "RATE")]:
+            with patch.object(m, "main", side_effect=failure), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(m.guarded(args), 1)
+                self.assertEqual(out.getvalue(), "METRONOME_CREDIT_HELD " + label + "\n")
+        for record, field, value, label in (
+                (self.unit, "is_currency", False, "AUD"), (self.aliases, "next_page", "private", "ALIAS"),
+                (self.contract, "commits", ["private"], "CONTRACT"), (self.rate, "entitled", False, "RATE"),
+                (self.credit, "type", "PREPAID", "BALANCE"), (self.credit, "balance", 0, "FRESHNESS")):
+            with patch.dict(record, {field: value}), self.assertRaises(m.CreditHeld) as error:
+                self.invoke()
+            self.assertEqual(error.exception.stage, label)
+
     def test_private_read(self):
         self.invoke()
         self.assertEqual(self.out.getvalue(), "Metronome read only: verified AUD original_e8=5000000000 "

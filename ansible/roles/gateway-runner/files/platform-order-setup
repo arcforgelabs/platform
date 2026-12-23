@@ -1642,12 +1642,20 @@ def verify_aud_unit(read, unit):
     raise Refused("unverified AUD unit")
 
 
+class CreditHeld(Refused):
+    def __init__(self, stage):
+        super().__init__("Metronome credit unverified")
+        self.stage = stage
+
+
 def metronome_credit(approved, sha):
     """Private operator readback only. Never forward a provider error or identifier."""
     if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0 or sys.stdin.isatty():
         raise Refused("credit verification requires private direct operator input")
     try:
+        stage = "PARSER"
         parser = credit_parser(approved, sha)
+        stage = "INPUT"
         raw = sys.stdin.buffer.read(1025)
         if len(raw) > 1024:
             raise Refused("invalid input")
@@ -1661,29 +1669,40 @@ def metronome_credit(approved, sha):
             if name != "account":
                 parser.uuid(value)
         now = time.time_ns() // 1_000_000
+        stage = "READER"
         read = metronome_reader()
+        stage = "CATALOGUE"
         prepaid_catalogue(read)
+        stage = "AUD"
         verify_aud_unit(read, scope.aud_unit)
+        stage = "ALIAS"
         aliases = read("/v1/customers?ingest_alias=" + scope.account)
         if (aliases["next_page"] is not None or aliases.get("cursor") is not None
                 or type(aliases["data"]) is not list or len(aliases["data"]) != 1
                 or aliases["data"][0]["id"] != scope.customer):
             raise Refused("ambiguous payer")
 
+        stage = "CUSTOMER"
+
         def query(path, payload):
+            nonlocal stage
             if path == "/v1/customers/" + scope.customer and payload is None:
                 return read(path)
             if path not in ("/v2/contracts/list", "/v1/contracts/getContractRateSchedule",
                             "/v1/contracts/customerBalances/list") or payload["customer_id"] != scope.customer:
                 raise Refused("unexpected credit read")
+            stage = {"/v2/contracts/list": "CONTRACT",
+                     "/v1/contracts/getContractRateSchedule": "RATE",
+                     "/v1/contracts/customerBalances/list": "BALANCE"}[path]
             return read(path, json.dumps(payload))
 
         credit = parser.read_credit(query, scope, now)
+        stage = "FRESHNESS"
         until = min(credit.valid_until, now + 60_000)
         if credit.remaining_e8 <= 0 or not now <= time.time_ns() // 1_000_000 < until:
             raise Refused("unfunded or stale")
     except Exception:
-        raise Refused("Metronome credit unverified") from None
+        raise CreditHeld(stage) from None
     print(f"Metronome read only: verified AUD original_e8={credit.original_e8} "
           f"remaining_e8={credit.remaining_e8} observed_ms={now} valid_until_ms={until}")
 
@@ -1830,6 +1849,18 @@ _JOB = None
 
 
 def guarded(argv):
+    if len(argv) == 2 and argv[0] == "metronome-credit" and SHA.fullmatch(argv[1]):
+        stage = "SOURCE"
+        try:
+            return main(argv)
+        except CreditHeld as exc:
+            if exc.stage in ("PARSER", "INPUT", "READER", "CATALOGUE", "AUD", "ALIAS",
+                              "CUSTOMER", "CONTRACT", "RATE", "BALANCE", "FRESHNESS"):
+                stage = exc.stage
+        except (Exception, SystemExit):
+            pass
+        print("METRONOME_CREDIT_HELD " + stage)
+        return 1
     try:
         return main(argv)
     except Refused as refused:
