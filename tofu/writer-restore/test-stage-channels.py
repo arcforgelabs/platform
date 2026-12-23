@@ -39,7 +39,8 @@ def child(role, controls, gate, ready, window, attempt, deadline, identities):
                       broker_ledger=ipc._BROKER_LEDGER, broker_issuer=ipc._SEAL,
                       issuer_ledger=ipc._ISSUER_LEDGER, watch_expiry=ipc._EXPIRY,
                       issuer_cutoff=ipc._ISSUER_CUTOFF, owner_cutoff=ipc._OWNER_CUTOFF,
-                      watch_probes=ipc._WATCH_PROBES, watch_readback=ipc._WATCH_READBACK)
+                      watch_probes=ipc._WATCH_PROBES, watch_readback=ipc._WATCH_READBACK,
+                      watch_parent=ipc._WATCH_PARENT)
         assert set(ports.sockets) == {name for name, route in routes.items() if role in route[:2]}
         for name, sock in ports.sockets.items():
             route = routes[name]

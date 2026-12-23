@@ -1,7 +1,7 @@
 """Synthetic issuer and real session adapter. No network."""
 from dataclasses import replace
 from importlib import import_module
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import unittest
 
 from stage_ledger import IssuerPort
@@ -10,6 +10,8 @@ from stage_vault import OwnerPort
 
 class PrivateIssuer(unittest.TestCase):
     def setUp(self):
+        self.parent_probe = self.enterContext(patch("stage_vault.ParentProbe")).return_value
+        self.parent_probe.before.return_value = self.parent_probe.denied.return_value = True
         import_module("test-stage-sessions").Sessions.setUp(self)
         self.control = Mock()
         self.control.current.return_value = self.control.claim_seal.return_value = True
@@ -23,6 +25,24 @@ class PrivateIssuer(unittest.TestCase):
 
     def seal(self):
         self.assertTrue(self.vault.seal_once(self.binding, self.pin, self.parent, self.window.end, "t"*40))
+
+    def test_refused_before_never_releases(self):
+        self.parent_probe.before.return_value = False
+        with self.assertRaises(RuntimeError):
+            self.seal()
+        self.assertIsNone(self.vault._vault._value)
+        with self.assertRaises(RuntimeError):
+            self.vault.denied(self.pin, self.parent, "e"*64)
+        self.parent_probe.denied.assert_not_called()
+
+    def test_single_parent_challenge(self):
+        self.seal()
+        self.assertTrue(self.vault.drain(self.binding))
+        self.assertTrue(self.vault.denied(self.pin, self.parent, "e"*64))
+        with self.assertRaises(RuntimeError):
+            self.vault.denied(self.pin, self.parent, "f"*64)
+        self.parent_probe.before.assert_called_once_with()
+        self.parent_probe.denied.assert_called_once_with()
 
     def test_both_requests_then_drain(self):
         self.seal()

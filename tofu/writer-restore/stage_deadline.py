@@ -27,6 +27,51 @@ def _keep(stack, fd):
     return fd
 
 
+def _inhibit(stack):
+    """Only this watchdog owns a sleep lock. No activation or interactive auth."""
+    _need(not any(k.startswith(("DBUS_", "LD_")) for k in os.environ))
+    sd = c.CDLL("libsystemd.so.0")
+    sd.sd_bus_close_unref.restype = sd.sd_bus_message_unref.restype = c.c_void_p
+    sd.sd_bus_message_get_sender.restype = c.c_char_p
+    name, path, interface = (b"org.freedesktop.login1", b"/org/freedesktop/login1",
+                             b"org.freedesktop.login1.Manager")
+    bus, request, reply = c.c_void_p(), c.c_void_p(), c.c_void_p()
+    with ExitStack() as calls:
+        _need(sd.sd_bus_open_system(c.byref(bus)) >= 0 and bus.value)
+        calls.callback(sd.sd_bus_close_unref, bus)
+        _need(sd.sd_bus_set_method_call_timeout(bus, c.c_uint64(1_000_000)) >= 0)
+        _need(sd.sd_bus_message_new_method_call(
+            bus, c.byref(request), name, path, interface, b"Inhibit") >= 0 and request.value)
+        calls.callback(sd.sd_bus_message_unref, request)
+        _need(sd.sd_bus_message_set_auto_start(request, 0) >= 0
+              and sd.sd_bus_message_set_allow_interactive_authorization(request, 0) >= 0
+              and sd.sd_bus_message_append(request, b"ssss", b"sleep", b"writerstage",
+                                           b"Attended setup #2059", b"block") >= 0)
+        _need(sd.sd_bus_call(bus, request, c.c_uint64(1_000_000), None,
+                             c.byref(reply)) >= 0 and reply.value)
+        calls.callback(sd.sd_bus_message_unref, reply)
+        borrowed, preparing = c.c_int(-1), c.c_int(-1)
+        sender = sd.sd_bus_message_get_sender(reply)
+        _need(sender and sender.startswith(b":")
+              and sd.sd_bus_message_has_signature(reply, b"h") > 0
+              and sd.sd_bus_message_read_basic(reply, c.c_char(b"h"), c.byref(borrowed)) > 0
+              and borrowed.value >= 3)
+        # Query the same unique logind instance. A lock cannot undo pending sleep.
+        _need(sd.sd_bus_get_property_trivial(bus, sender, path, interface, b"PreparingForSleep",
+                                             None, c.c_char(b"b"), c.byref(preparing)) >= 0
+              and preparing.value == 0)
+        fd = _keep(stack, fcntl.fcntl(borrowed.value, fcntl.F_DUPFD_CLOEXEC, 3))
+    _need(not os.get_inheritable(fd) and stat.S_ISFIFO(os.fstat(fd).st_mode)
+          and fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_WRONLY)
+    return fd
+
+
+def _held(fd):
+    check = select.poll()
+    check.register(fd, 0)  # POLLERR/HUP/NVAL on lost logind reader or descriptor
+    return not check.poll(0)
+
+
 def _timer(stack, clock, ns):
     # Linux LP64 struct itimerspec = interval, then absolute expiration.
     _need(c.sizeof(c.c_long) == 8)
@@ -145,20 +190,23 @@ def _arm(stack, pins, ready, group, events):
     _need(info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700
           and not os.listdir(directory))
     deadline, end = _bounds(pins)
+    inhibitor = _inhibit(stack)
+    _need(_held(inhibitor) and time.monotonic_ns() < deadline and time.time_ns() < end)
     timers = (_timer(stack, time.CLOCK_MONOTONIC, deadline),
               _timer(stack, time.CLOCK_REALTIME, end))
     row = json.dumps(dict(pin=pin, deadline_ns=deadline, end=pins.window.end),
                      sort_keys=True, separators=(",", ":")).encode() + b"\n"
     _store(directory, "hold", row)
-    _need(_peers(pins, group) == pin and not _empty(events)
+    _need(_peers(pins, group) == pin and not _empty(events) and _held(inhibitor)
           and not select.select(timers, [], [], 0)[0]
           and time.monotonic_ns() < deadline and time.time_ns() < end)
     _need(os.write(ready, row) == len(row))
-    return timers, directory, row
+    return timers, directory, row, inhibitor
 
 
-def _wait(timers, events):
+def _wait(timers, events, inhibitor):
     poll = select.poll()
+    poll.register(inhibitor, 0)
     for fd in timers:
         poll.register(fd, select.POLLIN)
     poll.register(events, select.POLLPRI)
@@ -167,7 +215,7 @@ def _wait(timers, events):
         if any(fd != events or not mask & select.POLLPRI for fd, mask in notices):
             return False
         if _empty(events):
-            return not select.select(timers, [], [], 0)[0]
+            return _held(inhibitor) and not select.select(timers, [], [], 0)[0]
 
 
 def supervise(pins, ready_fd=3):
@@ -178,8 +226,8 @@ def supervise(pins, ready_fd=3):
             try:
                 events = _keep(stack, os.open("cgroup.events", os.O_RDONLY | os.O_NOFOLLOW,
                                               dir_fd=group))
-                timers, directory, row = _arm(stack, pins, ready_fd, group, events)
-                normal = _wait(timers, events)
+                timers, directory, row, inhibitor = _arm(stack, pins, ready_fd, group, events)
+                normal = _wait(timers, events, inhibitor)
             finally:
                 # One kernel operation covers all threads, forks and nested groups.
                 # No peer is singled out. Individual exit does not cancel cleanup.

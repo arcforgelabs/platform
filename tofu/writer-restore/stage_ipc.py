@@ -74,6 +74,7 @@ _ISSUER_CUTOFF = ("issuer", "watch", Cutoff, (
     (Cutoff.current, "pi"), (Cutoff.begin, "pir"), (Cutoff.issued, "pirbu")))
 _OWNER_CUTOFF = ("owner", "watch", Cutoff, ((Cutoff.verified, "p"),))
 _WATCH_PROBES = ("watch", "issuer", Probes, ((Probes.denied, "pibbn"),))
+_WATCH_PARENT = ("watch", "issuer", OwnerPort, ((OwnerPort.denied, "pin"),))
 _WATCH_READBACK = ("watch", "broker", Readback, ((Readback.matches, "baf"),))
 _LIMIT = 192 * 1024
 
@@ -116,7 +117,7 @@ def _check(shape, args, pin, end):
 
 
 def _result(method, value):
-    if method is Probes.denied:
+    if method in (Probes.denied, OwnerPort.denied):
         require(value is True)
         return True
     if method is Resident.proposal:
@@ -197,7 +198,7 @@ class _Wire:
         def request(*args):
             require(self.lock.acquire(blocking=False))
             try:
-                if method is Probes.denied:
+                if method in (Probes.denied, OwnerPort.denied):
                     require(self.seq == 0)
                 _check(shape, args, self.pin, self.pins.window.end)
                 end = min(self.pins.deadline_ns, time.monotonic_ns()+_budget(method))
@@ -272,7 +273,7 @@ class _Wire:
                     del args
                 self._send(result, end)
                 self.seq += 1
-                if method is Cutoff.verified or method is Probes.denied:
+                if method in (Cutoff.verified, Probes.denied, OwnerPort.denied):
                     return result is True
                 if method is _Expiry.retire:
                     return result is True and target.closed and target.done
@@ -302,6 +303,7 @@ watch_expiry, serve_expiry = _port(_EXPIRY)
 issuer_cutoff, serve_issuer_cutoff = _port(_ISSUER_CUTOFF)
 _owner_cutoff, serve_owner_cutoff = _port(_OWNER_CUTOFF)
 watch_probes, serve_watch_probes = _port(_WATCH_PROBES)
+watch_parent, serve_watch_parent = _port(_WATCH_PARENT)
 watch_readback, serve_watch_readback = _port(_WATCH_READBACK)
 
 
