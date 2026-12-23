@@ -33,6 +33,31 @@
   check_mode: false
   tags: [checks]
 
+- name: Check for unfinished plugin activation after maintenance
+  when: openclaw_gateway_upgrade_plugins | default(false) | bool
+  tags: [checks]
+  block:
+    - name: Read the native update report without printing its contents
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['update', 'status', '--json', '--timeout', '10'] }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      register: managed_update_status
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Report plugin work separately from service readiness
+      vars:
+        pending: "{{ managed_update_status.stdout | from_json | plugin_debt }}"
+      ansible.builtin.assert:
+        that: pending | length == 0
+        fail_msg: >-
+          The Gateway answered but OpenClaw reports unfinished plugin work ({{ pending | join(', ') }}).
+          Inspect update status. Use the approved service account to repair and verify activation.
+        quiet: true
+
 # Boot start: linger starts the service user's manager at boot, and the
 # manager starts the Gateway only when its unit is enabled. Stock onboarding
 # enables it; an onboarding that failed and rolled back leaves it disabled,

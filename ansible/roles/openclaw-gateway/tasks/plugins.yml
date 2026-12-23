@@ -1,7 +1,5 @@
 ---
-# Use the supported installer as the service account. Do not copy another host's
-# plugin files, credentials, databases or vaults. The reviewed npm source needs
-# --force for noninteractive trust consent, not an install-policy bypass.
+# The service account owns the plugin registry.
 - name: Read installed plugin versions
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['plugins', 'list', '--json'] }}"
@@ -12,126 +10,13 @@
   changed_when: false
   check_mode: false
 
-- name: Resolve the installed Lossless package
-  ansible.builtin.set_fact:
-    openclaw_gateway_lossless_installed: >-
-      {{ (openclaw_gateway_plugin_inventory.stdout | from_json).plugins
-         | selectattr('id', 'equalto', 'lossless-claw') | list }}
-
-- name: Refuse unexpected plugin drift
-  ansible.builtin.assert:
-    that:
-      - openclaw_gateway_lossless_installed | length <= 1
-      - openclaw_gateway_lossless_installed | length == 0 or openclaw_gateway_lossless_installed[0].version in reviewed_versions
-    fail_msg: >-
-      Lossless version drift: installed={{ openclaw_gateway_lossless_installed | map(attribute='version', default='unknown') | join(', ') }};
-      reviewed={{ reviewed_versions | join(',') }}.
-      Reconcile these versions through the supported plugin update route before another cut.
-    quiet: true
-  vars:
-    # The default remains valid on the selected box during rollout and rollback.
-    reviewed_versions: "{{ [openclaw_gateway_lossless_version, openclaw_gateway_lossless_clawhub_version] | reject('equalto', '') | list }}"
-
-- name: Verify the catalog release on its selected box
-  when:
-    - openclaw_gateway_lossless_clawhub_version | length > 0
-    - openclaw_gateway_lossless_installed | length == 1
-    - openclaw_gateway_lossless_installed[0].version == openclaw_gateway_lossless_clawhub_version
-  block:
-    - name: Read the installed Lossless package record
-      ansible.builtin.command:
-        argv: "{{ openclaw_gateway_cli + ['plugins', 'inspect', 'lossless-claw', '--json'] }}"
-      become: true
-      become_user: "{{ openclaw_gateway_user }}"
-      environment: "{{ openclaw_gateway_env }}"
-      register: openclaw_gateway_lossless_inspect
-      changed_when: false
-      check_mode: false
-      no_log: true
-
-    - name: Require the publisher’s ClawHub package
-      ansible.builtin.assert:
-        that:
-          - install_record.source | default('') == 'clawhub'
-          - install_record.clawhubPackage | default('') == '@martian-engineering/lossless-claw'
-          - install_record.version | default('') == openclaw_gateway_lossless_clawhub_version
-        fail_msg: "Lossless ClawHub provenance does not match the reviewed release for this box."
-        quiet: true
-      vars:
-        install_record: "{{ (openclaw_gateway_lossless_inspect.stdout | from_json).install | default({}, true) }}"
-
-- name: Install the reviewed Lossless package when absent
-  ansible.builtin.command:
-    argv: >-
-      {{ openclaw_gateway_cli + ['plugins', 'install', lossless_selector, '--force']
-         + ([] if openclaw_gateway_lossless_clawhub_version else ['--pin'])
-         + ['--no-enable', '--accept-capabilities'] }}
+- name: Maintain reviewed plugins against the installed OpenClaw release
+  ansible.builtin.import_tasks: managed-plugins.yml
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
-  when:
-    - openclaw_gateway_lossless_installed | length == 0
-    - not ansible_check_mode
-  changed_when: true
-  vars:
-    lossless_selector: >-
-      {{ ('clawhub:' if openclaw_gateway_lossless_clawhub_version else 'npm:')
-         ~ '@martian-engineering/lossless-claw@' ~ (openclaw_gateway_lossless_clawhub_version or openclaw_gateway_lossless_version) }}
 
-# Search, meeting capture and box stats (defaults/main.yml): stock plugins at the
-# box's own OpenClaw version, installed once. Later versions are the stock
-# update's job (`openclaw update` updates installed plugins), so no drift
-# check here.
-- name: Read the running OpenClaw version for managed plugins
-  ansible.builtin.command:
-    argv: "{{ openclaw_gateway_cli + ['--version'] }}"
-  become: true
-  become_user: "{{ openclaw_gateway_user }}"
-  environment: "{{ openclaw_gateway_env }}"
-  register: openclaw_gateway_running_version
-  changed_when: false
-  check_mode: false
-
-- name: The running OpenClaw version reads as a release
-  ansible.builtin.assert:
-    that: openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+') is not none
-    fail_msg: "No release version in: {{ openclaw_gateway_running_version.stdout }}"
-    quiet: true
-
-- name: Check whether this Gateway supports Linux Desktop Browser
-  vars:
-    runtime_version: "{{ openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?') }}"
-  ansible.builtin.set_fact:
-    # OpenClaw orders numeric corrections after the base release.
-    openclaw_gateway_local_browser_supported: >-
-      {{ (runtime_version | regex_replace('-[0-9]+$', ''))
-         is version('2026.12.4', '>=', version_type='semver') }}
-    openclaw_gateway_local_browser_installed: >-
-      {{ (openclaw_gateway_plugin_inventory.stdout | from_json).plugins
-         | selectattr('id', 'equalto', 'arcforgelabs-robo-local-browser') | list | length > 0 }}
-
-- name: Install Linux Desktop Browser from its reviewed ClawHub release
-  ansible.builtin.command:
-    argv: >-
-      {{ openclaw_gateway_cli + ['plugins', 'install',
-         'clawhub:@arcforgelabs/openclaw-robo-local-browser@' ~ openclaw_gateway_local_browser_version,
-         '--no-enable', '--accept-capabilities'] }}
-  become: true
-  become_user: "{{ openclaw_gateway_user }}"
-  environment: "{{ openclaw_gateway_env }}"
-  when:
-    - openclaw_gateway_local_browser_supported | bool
-    - not (openclaw_gateway_local_browser_installed | bool)
-    - not ansible_check_mode
-  register: openclaw_gateway_local_browser_install
-  changed_when: true
-
-- name: Include Linux Desktop Browser settings only when the package is installed
-  ansible.builtin.set_fact:
-    openclaw_gateway_local_browser_ready: >-
-      {{ openclaw_gateway_local_browser_supported | bool
-         and (openclaw_gateway_local_browser_installed | bool or openclaw_gateway_local_browser_install is changed) }}
-
+# OpenClaw owns updates of its release-bound packages.
 - name: Install the stock plugins when absent
   ansible.builtin.command:
     argv: >-

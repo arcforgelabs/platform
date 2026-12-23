@@ -13,10 +13,19 @@ npm install --prefix "$work/oc" --no-audit --no-fund --ignore-scripts --silent "
 plugin_home="$work/plugin-home"
 mkdir -p "$plugin_home/.openclaw"
 printf '{}\n' > "$plugin_home/.openclaw/openclaw.json"
-lossless_version="$(awk '$1 == "openclaw_gateway_lossless_version:" {gsub(/"/, "", $2); print $2}' "$role/defaults/main.yml")"
+read -r lossless_version < <(python3 - "$role" "$version" <<'PYTHON'
+import json, sys
+from pathlib import Path
+role = Path(sys.argv[1])
+sys.path.insert(0, str(role / 'filter_plugins'))
+from managed_plugins import targets
+selected = targets(json.loads((role / 'files/managed-plugins.json').read_text()), sys.argv[2])
+print(selected['lossless-claw'])
+PYTHON
+)
 HOME="$plugin_home" OPENCLAW_STATE_DIR="$plugin_home/.openclaw" OPENCLAW_CONFIG_PATH="$plugin_home/.openclaw/openclaw.json" \
   node "$work/oc/node_modules/openclaw/openclaw.mjs" plugins install \
-  "npm:@martian-engineering/lossless-claw@$lossless_version" --force --pin --no-enable --accept-capabilities
+  "clawhub:@martian-engineering/lossless-claw@$lossless_version" --no-enable --accept-capabilities
 HOME="$plugin_home" OPENCLAW_STATE_DIR="$plugin_home/.openclaw" OPENCLAW_CONFIG_PATH="$plugin_home/.openclaw/openclaw.json" \
   node "$work/oc/node_modules/openclaw/openclaw.mjs" plugins install \
   "npm:@openclaw/parallel-plugin@$version" --force --pin --no-enable --accept-capabilities

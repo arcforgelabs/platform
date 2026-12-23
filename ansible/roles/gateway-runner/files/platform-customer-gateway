@@ -2660,6 +2660,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "backup-now":
             extra["openclaw_gateway_backup_now"] = True
+        if mode in ("check", "apply", "update"):
+            extra["openclaw_gateway_upgrade_plugins"] = True
         if mode == "update":
             extra["openclaw_gateway_update_now"] = True
         if mode == "restore-test":
