@@ -171,8 +171,12 @@ class Authority:
 
 def deliver(window, endpoint, fence, issuer, retirement):
     """Bind from a reviewed private installation only. PRIVATE_PLAN stays independent."""
-    require(owner.AUTHORITY is owner.RETIREMENT is None and callable(owner.PRIVATE_PLAN)
+    require(owner.AUTHORITY is owner.RETIREMENT is None and owner.route()
             and retirement is not issuer and retirement is not fence and callable(retirement.verified))
+    if owner.PLAN_LINK is not None:
+        custody = owner.PLAN_LINK.custody
+        require(custody is not None and custody is not issuer and custody is not fence
+                and custody is not retirement)
     owner.AUTHORITY = Authority(window,endpoint,fence,issuer)
     owner.RETIREMENT = retirement
     return owner.deliver()

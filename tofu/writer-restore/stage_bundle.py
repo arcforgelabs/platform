@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 import ssl
 import hashlib
+import json
 from http.client import HTTPSConnection
 import logging
 from pathlib import Path
@@ -27,6 +28,11 @@ OWNER = "x-amz-meta-writer-attempt"
 def require(ok):
     if not ok:
         raise RuntimeError("Staging refused")
+
+
+def freeze(ticket):
+    require(type(ticket) is dict and all(type(k) is type(v) is str for k, v in ticket.items()))
+    return json.dumps(ticket, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
 def _request(method, path, headers, body):
@@ -179,12 +185,14 @@ def stage(expected, writer, reader, owner, consume, *, nonce=None):
         try:
             require(owner.current(nonce) is True)
             ticket = obj.ticket()
+            original = freeze(ticket)
             installer = runpy.run_path(str(HERE / "install-recovery.py"))
             # Reconstruct the exact same request as first boot, without
             # exporting a URL, shell argument, request trace or bearer.
             url = installer["delivery_path"](ticket, expected, time.time())
             require(installer["download"](ticket, expected, time.time()) == body)
-            require(owner.current(nonce) is True and consume(dict(ticket, digest=expected)) is True)
+            require(owner.current(nonce) is True and freeze(ticket) == original
+                    and consume(dict(ticket, digest=expected)) is True)
         finally:
             _clear(obj, nonce, body, owner, url, etag)
             require(owner.cleared(nonce) is True)

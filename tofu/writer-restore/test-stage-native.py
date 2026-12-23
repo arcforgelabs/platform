@@ -36,7 +36,7 @@ class Native(unittest.TestCase):
         self.assertNotEqual(os.geteuid(), 0)
         root = Path(__file__).resolve().parent
         owner = Mock(bundle="b"*64, core="/usr/bin/tofu")
-        owner.current.return_value = owner.bind.return_value = True
+        owner.current.return_value = owner.bind.return_value = owner.matches.return_value = True
         ticket = dict(issued=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                       digest=owner.bundle, key_id="public-test-name", signature="c"*64,
                       session_token="public-test-marker")
@@ -55,7 +55,7 @@ class Native(unittest.TestCase):
         self.addCleanup(os.close, fd)
         reader = Local(owner, "a"*40, Mock(nonce="d"*64), ticket, env, fd)
         reader.prepare()
-        owner.bind.assert_called_once_with(reader.binding, native.digest(reader.saved))
+        owner.bind.assert_called_once_with(reader.binding, native.digest(reader.saved), fd)
         with self.assertRaises(OSError):
             os.pwrite(fd, b"x", 0)
         raw = reader.show(reader.saved)
