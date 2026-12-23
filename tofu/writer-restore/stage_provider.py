@@ -1,11 +1,12 @@
 """Disabled owner-side parent cutoff. No CLI, credential lookup or gateway grant.
 
-INSTALLATION is private to the existing attended Cloudflare owner process.
+INSTALLATION contains fixed private ports, never the resident mint credential.
 Only the fixed expiry methods may be exported to the retirement service.
 """
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
+from threading import Lock
 import io
 import json
 import os
@@ -55,12 +56,14 @@ def _id(value):
     return value
 
 
-def _inventory(api):
+def _inventory(api, check=None):
     # Do not treat a missing result_info or partial page as proof of absence.
     rows = {}
     counts = None
     page = 1
     while True:
+        if check is not None:
+            check()
         reply = _request(api, "GET", BASE + "?per_page=50&page=" + str(page))
         batch, info = reply["result"], reply["result_info"]
         pages, count = info["total_pages"], info["total_count"]
@@ -119,27 +122,178 @@ def _readback(api, parent, body):
             and group.get("name", ROLE) == ROLE and group.get("scopes", [SCOPE]) == [SCOPE])
 
 
+class Resident:
+    """Private owner process. Serve only fixed methods over provisioned ports.
+
+    The caller has no credential, sender API, private ledger writer or sealing
+    port. Constructor parameters come exclusively from protected startup.
+    """
+    def __init__(self, window, attempt, mint, api, ledger, source):
+        require(type(window) is custody.Window and 1170 <= window.end - window.start <= 1200
+                and sha256(Path(mint.__file__).read_bytes()).hexdigest() == MINT_SHA256
+                and type(api) is mint.Api and api.account == mint.ACCOUNT_ID == ACCOUNT
+                and api.base == BASE and api.curl == mint.CURL
+                and BUCKET == "arcforge-platform-tfstate-writer-restore")
+        self.window, self.attempt, self.mint, self.api = window, attempt, mint, api
+        self.ledger, self.source = ledger, source
+        self.pin, self.principal, self.group = window.check(attempt), _id(PRINCIPAL), _id(GROUP)
+        self.limit = time.monotonic() + min(1200, window.end - time.time())
+        self.lock = Lock()
+        self.request = self.binding = self.parent = self.value = None
+        self.stopped = self.drained = self.sent = self.used = self.deleting = False
+
+    def __reduce__(self):
+        raise TypeError("Private broker")
+
+    def _check(self):
+        require(time.monotonic() < self.limit and self.window.check(self.attempt) == self.pin
+                and PRINCIPAL == self.principal and GROUP == self.group and self.api.base == BASE
+                and self.api.account == ACCOUNT and self.api.curl == self.mint.CURL)
+
+    def proposal(self):
+        with self.lock:
+            self._check()
+            require(self.request is None and not self.stopped)
+            _verified(self.api, self.principal)
+            self._check()
+            self.body = _body(self, self.pin)
+            self.before = _inventory(self.api, self._check)
+            require(self.principal in self.before and self.body["name"] not in self.before.values())
+            self.request = canonical(dict(pin=self.pin, principal=self.principal, account=ACCOUNT,
+                                          body=self.body, baseline=sorted(self.before), end=self.window.end))
+            return self.request
+
+    def arm(self, binding, request):
+        # Called only by Watch before the first submission. No ledger callbacks.
+        self._check()
+        require(self.binding is None and not self.stopped and type(request) is bytes
+                and request == self.request and binding == sha256(request).hexdigest())
+        self.binding = binding
+        return True
+
+    def current(self, binding):
+        # Called while Watch holds its ledger lock. Never wait for the sender.
+        self._check()
+        require(not self.stopped and self.binding is not None and self.binding == binding)
+        return True
+
+    def _active(self, binding):
+        require(self.ledger.current(binding) is True and self.current(binding))
+
+    def create(self, binding):
+        with self.lock:
+            self._active(binding)
+            require(not self.sent and time.time() + 1170 <= self.window.end)
+            self.sent = True
+            require(self.ledger.claim_post(binding) is True)
+            self._active(binding)
+            require(time.time() + 1170 <= self.window.end)
+            created = _request(self.api, "POST", BASE, json.loads(canonical(self.body)))["result"]
+            parent = _id(created["id"])
+            require(parent not in self.before)
+            self.parent = parent
+            # Capture even a late reply for cleanup, never for delivery.
+            require(self.ledger.received(binding, parent) is True)
+            self._active(binding)
+            _readback(self.api, parent, self.body)
+            value = created["value"]
+            require(type(value) is str and re.fullmatch("[A-Za-z0-9_-]{32,200}", value))
+            _quiet()
+            self._active(binding)
+            check = self.mint.Api(value)
+            try:
+                self._active(binding)
+                _verified(check, parent)
+            finally:
+                check.close()
+            self._active(binding)
+            self.value = value
+            return parent
+
+    def seal(self, binding, parent):
+        with self.lock:
+            self._active(binding)
+            require(not self.used and parent == self.parent and self.value is not None)
+            self.used = True
+            try:
+                _readback(self.api, parent, self.body)
+                self._active(binding)
+                require(self.ledger.verified_parent(binding, parent) is True)
+                require(self.source.seal_once(binding, self.pin, parent, self.window.end, self.value) is True)
+            finally:
+                self.value = None
+            self._active(binding)
+            return True
+
+    def sealed(self, binding):
+        with self.lock:
+            self._active(binding)
+            require(self.used and self.value is None and self.source.current(binding) is True)
+            return True
+
+    def drain(self, binding):
+        require(self.binding is not None and binding == self.binding)
+        self.stopped = True
+        with self.lock:
+            self.value = None
+            if not self.drained:
+                # Latch stop first. Poll only the idempotent drain acknowledgement.
+                # The issuer can be finishing a session POST on a separate thread.
+                until = min(self.limit, time.monotonic() + 10)
+                while True:
+                    result = self.source.drain(binding)
+                    left = min(until - time.monotonic(), self.window.end - time.time())
+                    require(left > 0 and type(result) is bool)
+                    if result:
+                        break
+                    time.sleep(min(left, 0.05))
+                self.drained = True
+            return True
+
+    def created(self, binding):
+        require(self.drained and self.binding == binding and self.sent)
+        return _id(self.parent)
+
+    def revoke(self, binding, parent):
+        with self.lock:
+            self._check()
+            require(parent == self.created(binding) and not self.deleting)
+            found = _inventory(self.api, self._check)
+            require(set(found) == set(self.before) | {parent}
+                    and [k for k,v in found.items() if v == self.body["name"]] == [parent])
+            self._check()
+            _readback(self.api, parent, self.body)
+            self._check()
+            require(self.ledger.claim_delete(binding, parent) is True)
+            self.deleting = True
+            self._check()
+            try:
+                reply = _request(self.api, "DELETE", BASE + "/" + parent)
+                require(reply["result"]["id"] == parent)
+            finally:
+                after = _inventory(self.api, self._check)
+                require(set(after) == set(self.before) and self.body["name"] not in after.values())
+            self._check()
+            return self.ledger.deleted(binding, parent) is True
+
+
 class _Expiry:
     def __init__(self, local):
         self.local, self.window, self.attempt = local, local.window, local.attempt
         require(type(self.window) is custody.Window and 1170 <= self.window.end - self.window.start <= 1200
-                and sha256(Path(local.mint.__file__).read_bytes()).hexdigest() == MINT_SHA256
-                and type(local.api) is local.mint.Api and local.api.account == local.mint.ACCOUNT_ID == ACCOUNT
-                and local.api.base == BASE and local.api.curl == local.mint.CURL
-                and BUCKET == "arcforge-platform-tfstate-writer-restore"
-                and local.observer is not local.source and local.observer is not local.ledger)
-        self.api, self.principal = local.api, _id(PRINCIPAL)
+                and len({id(local.observer), id(local.ledger), id(local.broker)}) == 3)
+        self.broker, self.principal = local.broker, _id(PRINCIPAL)
         self.pin = self.window.check(self.attempt)
         self.limit = time.monotonic() + self.window.end - time.time()
-        self.parent = self.value = None
-        self.ledger, self.source, self.observer = local.ledger, local.source, local.observer
+        self.parent = None
+        self.ledger, self.observer = local.ledger, local.observer
         self.sent = self.used = self.active = self.closed = self.done = False
 
     def _current(self):
-        require(not self.closed and self.local is INSTALLATION and self.api is self.local.api
-                and self.ledger is self.local.ledger and self.source is self.local.source
+        require(not self.closed and self.local is INSTALLATION and self.broker is self.local.broker
+                and self.ledger is self.local.ledger
                 and self.observer is self.local.observer and self.window is self.local.window
-                and self.attempt is self.local.attempt and self.api.base == BASE
+                and self.attempt is self.local.attempt
                 and PRINCIPAL == self.principal and self.window.check(self.attempt) == self.pin
                 and time.monotonic() < self.limit and self.ledger.current(self.binding) is True)
 
@@ -161,37 +315,16 @@ class _Expiry:
 
     def issue(self):
         require(not self.sent and not self.closed and self.local is INSTALLATION)
-        _verified(self.api, self.principal)
-        self.body = _body(self.local, self.pin)
-        self.before = _inventory(self.api)
-        require(self.principal in self.before and self.body["name"] not in self.before.values())
-        request = dict(pin=self.pin, principal=self.principal, account=ACCOUNT, body=self.body,
-                       baseline=sorted(self.before), end=self.window.end)
-        self.binding = sha256(canonical(request)).hexdigest()
-        require(self.ledger.reserve(self.pin, self.binding, canonical(request)) is True)
+        request = self.broker.proposal()
+        self.body = json.loads(request)["body"]
+        self.binding = sha256(request).hexdigest()
+        require(self.ledger.reserve(self.pin, self.binding, request) is True)
         self._observe("reserved", None)
         self._current()
-        require(not self.sent and time.time() + 1170 <= self.window.end)
         self.sent = True
-        created = _request(self.api, "POST", BASE, json.loads(canonical(self.body)))["result"]
-        parent = _id(created["id"])
-        require(parent not in self.before)
-        self.parent = parent
-        require(self.ledger.received(self.binding, parent) is True)
+        self.parent = _id(self.broker.create(self.binding))
+        self._observe("active", self.parent)
         self._current()
-        _readback(self.api, parent, self.body)
-        value = created["value"]
-        require(type(value) is str and re.fullmatch("[A-Za-z0-9_-]{32,200}", value))
-        # Verify the returned bearer itself belongs to the independently read ID.
-        _quiet()
-        check = self.local.mint.Api(value)
-        try:
-            _verified(check, parent)
-        finally:
-            check.close()
-        self._observe("active", parent)
-        self._current()
-        self.value = value
 
     def _exact(self, pin, parent, end):
         require(type(end) is int and (pin, parent, end) == (self.pin, self.parent, self.window.end)
@@ -200,14 +333,9 @@ class _Expiry:
     def arm(self, pin, parent, end):
         self._exact(pin, parent, end)
         self._current()
-        require(not self.used and self.value is not None)
+        require(not self.used)
         self.used = True
-        try:
-            _readback(self.api, parent, self.body)
-            self._current()
-            require(self.source.seal_once(self.binding, pin, parent, end, self.value) is True)
-        finally:
-            self.value = None
+        require(self.broker.seal(self.binding, parent) is True)
         self.active = True
         return self.armed(pin, parent, end)
 
@@ -215,7 +343,7 @@ class _Expiry:
         try:
             self._exact(pin, parent, end)
             self._current()
-            require(self.active and self.used and self.value is None and self.source.current(self.binding) is True)
+            require(self.active and self.used and self.broker.sealed(self.binding) is True)
             return True
         except BaseException:
             self.active = False
@@ -227,32 +355,22 @@ class _Expiry:
         return self.done
 
     def _revoke(self):
-        found = _inventory(self.api)
-        matches = [key for key in found if found[key] == self.body["name"] and key not in self.before]
-        require(len(matches) == 1)
-        candidate, = matches
-        require(self.parent in (None, candidate))
+        candidate = _id(self.broker.created(self.binding))
+        require(self.parent in (None, candidate) and candidate != self.principal)
         self.parent = candidate
-        # No delete by caller-supplied ID, name alone or ambiguous ownership.
-        require(self.api.base == BASE and self.api.account == ACCOUNT and candidate != self.principal
-                and self.ledger.revoke_once(self.binding, candidate) is True)
-        try:
-            reply = _request(self.api, "DELETE", BASE + "/" + candidate)
-            require(reply["result"]["id"] == candidate)
-        finally:
-            after = _inventory(self.api)
-            require(candidate not in after and self.body["name"] not in after.values())
+        require(self.ledger.revoke_once(self.binding, candidate) is True)
+        require(self.broker.revoke(self.binding, candidate) is True)
 
     def close(self):
         require(not self.closed)
-        self.closed, self.value = True, None
+        self.closed = True
         if not self.sent:
             return
         try:
             try:
                 require(self.ledger.stop(self.binding) is True)
             finally:
-                require(self.source.drain(self.binding) is True)
+                require(self.broker.drain(self.binding) is True)
         finally:
             try:
                 self._revoke()

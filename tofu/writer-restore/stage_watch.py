@@ -132,21 +132,19 @@ class Watch:
             ledger.stop(binding)
         finally:
             require(self.broker.drain(binding) is True)
-        if "revoke" in ledger.records:
-            # An earlier DELETE may already have reached Cloudflare. Verify
-            # denial but never certify a missing receipt or send another DELETE.
-            require(self.denied(binding, ledger.parent))
-            require("closed" in ledger.records)
-            return
-        # Only the broker retaining the original authenticated POST can
-        # identify its result. A name match or inventory delta cannot.
+        # A durable intent does not mean the broker submitted it. Drain
+        # serializes against any in-flight POST/DELETE. Only the broker can
+        # consume delete-submit, even if the caller races this cleanup.
         parent = provider._id(self.broker.created(binding))
-        require(ledger.revoke_once(binding, parent) is True)
+        if "revoke" not in ledger.records:
+            require(ledger.revoke_once(binding, parent) is True)
         try:
-            require(self.broker.revoke(binding, parent) is True)
+            if "delete-submit" not in ledger.records:
+                require(self.broker.revoke(binding, parent) is True)
+            require("deleted" in ledger.records)
         finally:
             require(self.denied(binding, parent))
-        require(ledger.closed(binding, ledger.parent) is True)
+        require("closed" in ledger.records or ledger.closed(binding, parent) is True)
 
     def supervise(self):
         """Independent thread must be running before reservation is admitted."""
