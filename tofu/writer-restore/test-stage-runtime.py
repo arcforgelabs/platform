@@ -1,0 +1,261 @@
+"""Isolated Linux fixture. Synthetic provider, inventory, operator and evidence."""
+from contextlib import contextmanager
+from importlib import import_module
+import mmap
+import os
+from pathlib import Path
+import resource
+import select
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import fence_socket as wire
+import stage_channels as channels
+import stage_runtime as runtime
+import stage_sessions
+from stage_vault import Vault
+from stage_runtime import ipc, provider, stage_launch
+from stage_ledger import require
+
+fixture = import_module("test-stage-provider")
+
+
+@unittest.skipUnless(os.getuid() == 0, "requires disposable Linux uid fixture")
+class Runtime(unittest.TestCase):
+    observe = fixture.Provider.observe
+    serve = fixture.Provider.serve
+
+    def request(self, api, method, path, body=None):
+        result = fixture.Provider.request(self, api, method, path, body)
+        if method == "POST":
+            self.flags[0] += 1
+        if method == "DELETE":
+            self.flags[1] += 1
+        return result
+
+    def inventory(self, method, path):
+        require(method == "GET")
+        if self.flags[0] and not self.flags[1]:
+            self.grants[self.parent] = dict(self.body, id=self.parent, status="active")
+        else:
+            self.grants.clear()
+        return fixture.Provider.request(self, None, method, path)
+
+    def report(self, binding, phase, nonce):
+        fields = dict(binding=binding, phase=phase, nonce=nonce, principal=self.principal,
+                      end=self.local.window.end)
+        if phase == "armed":
+            return dict(fields, exclusive=True, external_cutoff=True, no_reissue=True)
+        if phase == "created":
+            return dict(fields, parent=self.parent, request_verified=True, exclusive=True)
+        if phase == "drained":
+            return dict(fields, drained=True, no_reissue=True)
+        require(phase == "denied" and self.flags[1] == 1)
+        return dict(fields, parent=self.parent, drained=True, explicitly_denied=True,
+                    control_succeeded=True, no_reissue=True)
+
+    def denied(self, pin, parent, receipts):
+        self.flags[4] += 1
+        return self.mode == "normal" and parent == self.parent and len(receipts) == 2 and self.flags[1] == 1
+
+    def operator(self, attempt):
+        sock = wire.channel()
+        sock.settimeout(4)
+        sock.connect(self.address)
+        return sock
+
+    def issue(self, attempt, current, credentials):
+        while not self.flags[2]:
+            time.sleep(0.005)
+        if self.mode == "loss":
+            return False
+        require(current(attempt))
+        with credentials(attempt) as grant:
+            require(grant.attempt == attempt)
+        self.flags[3] = 1
+        return True
+
+    def child(self, role, sock):
+        signal.alarm(14)
+        with open("/dev/null", "r+b") as sink:
+            for n in range(3):
+                os.dup2(sink.fileno(), n)
+        stage_launch._isolate(sock.detach())
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        uid = self.ids[role]
+        os.setgroups([])
+        os.setgid(uid)
+        os.setuid(uid)
+        provider.INSTALLATION = None
+        replies = iter([dict(accessKeyId=k*32, secretAccessKey=s*64, sessionToken=t*40)
+                        for k, s, t in [("j", "k", "l"), ("m", "n", "o")]])
+        def post(*args):
+            if self.mode == "disconnect":
+                self.flags[5] = 1
+                while not self.flags[6]:
+                    time.sleep(0.005)
+            return next(replies)
+        stage_sessions._post = post
+        if self.mode == "disconnect" and role == "issuer":
+            original = Vault.drain
+
+            def drain(port, binding):
+                result = original(port, binding)
+                if not result:
+                    self.flags[6] = 1
+                return result
+            Vault.drain = drain
+
+        @contextmanager
+        def install(window, attempt, end):
+            if role == "watch":
+                with self.directory("reservation") as first, self.directory("cutoff") as second:
+                    yield SimpleNamespace(reservation_dir=first, cutoff_dir=second,
+                                          inventory=SimpleNamespace(request=self.inventory),
+                                          evidence=SimpleNamespace(read=self.report),
+                                          denial=SimpleNamespace(denied=self.denied), operator=self.operator)
+            elif role == "broker":
+                yield SimpleNamespace(mint=self.local.mint, api=self.local.api)
+            elif role == "issuer":
+                yield SimpleNamespace(serve_issuer=self.issue)
+            else:
+                yield None
+        runtime.INSTALLATION = install
+        os._exit(0 if runtime.run(role) else 1)
+
+    @contextmanager
+    def directory(self, name):
+        fd = os.open(self.base/name, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+
+    def group(self, mode):
+        self.mode = mode
+        quiet = provider._quiet
+        fixture.Provider.setUp(self)
+        provider._quiet = quiet
+        self.flags = self.enterContext(mmap.mmap(-1, 16))
+        self.ids = dict(zip(channels.ROLES, range(61001, 61005)))
+        window, attempt = self.local.window, self.local.attempt
+        object.__setattr__(window, "uid", self.ids["watch"])
+        pin = window.check(attempt)
+        with patch.object(provider, "_quiet"):
+            self.body = provider._body(self.local, pin)
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in (self.base, self.base/"reservation", self.base/"cutoff"):
+            path.mkdir(exist_ok=True, mode=0o700)
+            os.chown(path, window.uid, window.uid)
+        self.address = b"\0" + os.urandom(32)
+        listener = self.enterContext(wire.channel())
+        listener.bind(self.address)
+        listener.listen(1)
+        listener.settimeout(6)
+        deadline = time.monotonic_ns() + 1190_000_000_000
+        controls, parties = {}, {}
+        watchdog = self.enterContext(subprocess.Popen(["/bin/sleep", "15"]))
+        self.addCleanup(watchdog.terminate)
+        guard = os.pidfd_open(watchdog.pid)
+        self.addCleanup(os.close, guard)
+        for role, uid in self.ids.items():
+            parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            for sock in parent, child:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            pid = os.fork()
+            if not pid:
+                try:
+                    self.child(role, child)
+                finally:
+                    os._exit(127)
+            child.close()
+            controls[role] = self.enterContext(parent)
+            parties[role] = ipc.Party(pid, uid, uid, os.pidfd_open(pid))
+            self.addCleanup(os.close, parties[role].pidfd)
+            self.addCleanup(self.reap, pid)
+            parent.settimeout(4)
+            self.assertEqual(wire.receive(parent, (pid, uid, uid)), {"waiting": role})
+        pins = ipc.Pins(**parties, window=window, attempt=attempt, deadline_ns=deadline)
+        for role, sock in controls.items():
+            wire.send(sock, dict(window=vars(window), attempt=vars(attempt), role=role, deadline_ns=deadline))
+        users = {"writer-stage-"+r: SimpleNamespace(pw_uid=u, pw_gid=u) for r, u in self.ids.items()}
+        with patch.object(channels.pwd, "getpwnam", side_effect=users.__getitem__):
+            self.assertTrue(channels.supervisor(controls, pins, guard))
+        conn, _ = listener.accept()
+        with conn:
+            conn.settimeout(5)
+            who = (pins.watch.pid, window.uid, window.uid)
+            self.assertEqual(wire.peer(conn), who)
+            wire.send(conn, dict(attempt=vars(attempt), pin=pin))
+            self.assertEqual(wire.receive(conn, who), dict(armed=pin))
+            if mode == "loss":
+                os.kill(pins.owner.pid, signal.SIGKILL)
+            self.flags[2] = 1
+            if mode == "disconnect":
+                # Disconnect during POST. Return its response only once the
+                # actual vault has refused drain because issuance is busy.
+                until = time.monotonic() + 4
+                while not self.flags[5]:
+                    self.assertLess(time.monotonic(), until)
+                    time.sleep(0.005)
+                conn.close()
+            elif mode != "loss":
+                until = time.monotonic() + 4
+                while not self.flags[3]:
+                    self.assertLess(time.monotonic(), until)
+                    time.sleep(0.005)
+                wire.send(conn, dict(close=pin))
+                if mode == "normal":
+                    self.assertEqual(wire.receive(conn, who), dict(closed=pin))
+                else:
+                    self.assertEqual(conn.recv(256), b"")
+        statuses = {}
+        for role, party in parties.items():
+            self.assertTrue(select.select([party.pidfd], [], [], 8)[0], role)
+            statuses[role] = os.waitstatus_to_exitcode(os.waitpid(party.pid, 0)[1])
+        self.assertEqual(list(self.flags[:2]), [1, 1])
+        if mode == "disconnect":
+            self.assertEqual(list(self.flags[5:7]), [1, 1])
+            self.assertFalse(self.flags[3])
+            self.assertFalse((self.base/"cutoff"/"issued-1").exists())
+        self.assertTrue((self.base/"reservation"/"closed").exists())
+        if mode != "loss":
+            self.assertEqual(self.flags[4], 1)
+        if mode == "normal":
+            self.assertEqual(set(statuses.values()), {0}, statuses)
+            self.assertTrue((self.base/"cutoff"/"retired").exists())
+        else:
+            self.assertNotEqual(statuses["owner"], 0)
+            self.assertNotEqual(statuses["watch"], 0)
+            self.assertFalse((self.base/"cutoff"/"retired").exists())
+
+    @staticmethod
+    def reap(pid):
+        try:
+            if not os.waitpid(pid, os.WNOHANG)[0]:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+
+    def test_positive(self):
+        self.group("normal")
+
+    def test_missing_denial(self):
+        self.group("denial")
+
+    def test_owner_loss(self):
+        self.group("loss")
+
+    def test_operator_disconnect_during_issuance(self):
+        self.group("disconnect")
+
+
+if __name__ == "__main__":
+    unittest.main()

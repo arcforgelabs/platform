@@ -128,7 +128,12 @@ class Cutoff:
             require(self.attempt == attempt and not self.closed)
             # A failed final custody check can leave both receipts present.
             eligible = self.active is True and self.step == 4 and len(self.receipts) == 2
+            self._retirement = threading.Event()
             self.closed, self.active = True, False
+        # The issuer may still hold a busy vault while awaiting current or
+        # issued. Reject that callback immediately so the vault can drain.
+        # No admitted step can mutate the receipts after closed is latched.
+        try:
             try:
                 try:
                     self._record("closing", step=self.step)
@@ -143,10 +148,21 @@ class Cutoff:
                 denied = self.observer.denied(self.pin, self.parent, tuple(self.receipts))
             require(eligible and denied is True)
             self._record("retired")
-            self.certified = True
+            with self.lock:
+                self.certified = True
             return True
+        finally:
+            self._retirement.set()
 
     def verified(self, attempt):
+        with self.lock:
+            if not self.closed or attempt != self.attempt:
+                return False
+            settled = self._retirement
+        if not settled.is_set():
+            left = max(0, min(self.deadline - time.monotonic(), self.window.end - time.time()))
+            if not settled.wait(left):
+                return False
         with self.lock:
             return self.certified and self.closed and attempt == self.attempt
 

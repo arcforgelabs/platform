@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from fence_socket import CREDENTIALS, peer
 from stage_custody import Window
-from stage_ledger import canonical, require
+from stage_ledger import Cutoff, canonical, require
 from stage_provider import Resident, _Expiry, _BROKER_END
 from stage_reservation import Reservation
 from stage_vault import OwnerPort
@@ -68,6 +68,9 @@ _ISSUER_LEDGER = ("issuer", "watch", Reservation, (
     (Reservation.current, "b"), (Reservation.claim_seal, "bi")))
 _EXPIRY = ("watch", "owner", _Expiry, (
     (_Expiry.arm, "pie"), (_Expiry.armed, "pie"), (_Expiry.retire, "pie")))
+_ISSUER_CUTOFF = ("issuer", "watch", Cutoff, (
+    (Cutoff.current, "pi"), (Cutoff.begin, "pir"), (Cutoff.issued, "pirbu")))
+_OWNER_CUTOFF = ("owner", "watch", Cutoff, ((Cutoff.verified, "p"),))
 _LIMIT = 192 * 1024
 
 
@@ -78,7 +81,7 @@ def _budget(method):
         Resident.proposal: 100, Resident.create: 105, Resident.seal: 105,
         Resident.drain: 150, Resident.revoke: 300, OwnerPort.drain: 8,
         Reservation.revoke_once: 150, Reservation.closed: 90,
-        Watch.read: 150, _Expiry.arm: 115, _Expiry.retire: 750,
+        Cutoff.verified: 180, Watch.read: 150, _Expiry.arm: 115, _Expiry.retire: 750,
     }.get(method, 30)
 
 
@@ -89,6 +92,8 @@ def _check(shape, args, pin, end):
             require(value == pin)
         elif kind == "e":
             require(type(value) is int and value == end)
+        elif kind == "u":
+            require(type(value) is int and 0 < value <= end)
         elif kind == "h":
             require(value in ("reserved", "active", "absent"))
         elif kind == "r":
@@ -202,6 +207,8 @@ class _Wire:
             require(type(target) is self.kind)
             if self.kind is OwnerPort:
                 require(target._window.check(target._attempt) == self.pin)
+            elif self.kind is Cutoff:
+                require(target.window == self.pins.window and target.window.uid == self.me.uid)
             elif self.kind in (Resident, _Expiry):
                 require(target.pin == self.pin)
             else:
@@ -220,7 +227,16 @@ class _Wire:
                 _check(shape, args, self.pin, self.pins.window.end)
                 self._ready(end)
                 try:
-                    if self.kind is Resident:
+                    if self.kind is Cutoff:
+                        require(target.window == self.pins.window and target.pin == self.pin
+                                and target.attempt == self.pins.attempt)
+                        if method is Cutoff.verified:
+                            # The peer can ask only about this connection's attempt.
+                            result = target.verified(self.pins.attempt)
+                        else:
+                            require(args[1] == target.parent)
+                            result = method(target, *args)
+                    elif self.kind is Resident:
                         remaining = max(0, self.pins.window.end - time.time())
                         token = _BROKER_END.set(min(end, time.monotonic_ns() + int(remaining*1e9)))
                         try:
@@ -240,6 +256,8 @@ class _Wire:
                     del args
                 self._send(result, end)
                 self.seq += 1
+                if method is Cutoff.verified:
+                    return result is True
                 if method is _Expiry.retire:
                     return result is True and target.closed and target.done
 
@@ -265,3 +283,15 @@ broker_ledger, serve_broker_ledger = _port(_BROKER_LEDGER)
 broker_issuer, serve_broker_issuer = _port(_SEAL)
 issuer_ledger, serve_issuer_ledger = _port(_ISSUER_LEDGER)
 watch_expiry, serve_expiry = _port(_EXPIRY)
+issuer_cutoff, serve_issuer_cutoff = _port(_ISSUER_CUTOFF)
+_owner_cutoff, serve_owner_cutoff = _port(_OWNER_CUTOFF)
+
+
+def owner_cutoff(conn, pins):
+    remote = _owner_cutoff(conn, pins)
+
+    def verified(attempt):
+        require(type(attempt) is type(pins.attempt) and attempt == pins.attempt)
+        return remote.verified(pins.window.check(attempt))
+
+    return SimpleNamespace(verified=verified)
