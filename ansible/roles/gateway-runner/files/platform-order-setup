@@ -1594,7 +1594,7 @@ def credit_parser(approved, sha):
     pins = {
         "approved_credit": "6bb3183a88b42f592058f908979c15f365ef3b890d4ea1168828a67e8d6144d7",
         "metronome_award": "316e87b9bafaa7a641b1d144122f5a960d252867f7de1826f4ed2883cb79702e",
-        "customer_credit": "9ce4ae1ba43e402d420ec7db5a4fb18e7148cf4ecbe18be65775f1d197fb8a88",
+        "customer_credit": "e87b787f6178cb5dfb00a1ce4251fe6be14fd9c968a726b9c113259030a9a3ef",
     }
     root = Path(approved.snapshot(sha)) / "scripts/billing"
     sources = {}
@@ -1866,7 +1866,10 @@ def guarded(argv):
             if exc.stage in ("PARSER", "INPUT", "READER", "CATALOGUE", "AUD", "ALIAS",
                               "CUSTOMER", "CONTRACT", "RATE", "BALANCE", "FRESHNESS",
                               "CONTRACT_HTTP", "CONTRACT_ENVELOPE", "CONTRACT_ID", "CONTRACT_WINDOW",
-                              "CONTRACT_FREQUENCY", "CONTRACT_COLLECTION", "CONTRACT_CHARGES", "CONTRACT_MORE"):
+                              "CONTRACT_FREQUENCY", "CONTRACT_COLLECTION", "CONTRACT_CHARGES", "CONTRACT_MORE",
+                              "CONTRACT_MISSING", "CONTRACT_PARSE", "CONTRACT_START", "CONTRACT_END",
+                              "RATE_MISSING", "RATE_PARSE", "RATE_START", "RATE_END",
+                              "BALANCE_MISSING", "BALANCE_PARSE", "BALANCE_START", "BALANCE_END"):
                 stage = exc.stage
         except (Exception, SystemExit):
             pass

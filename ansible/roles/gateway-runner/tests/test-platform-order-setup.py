@@ -124,7 +124,12 @@ class MetronomeCredit(unittest.TestCase):
         for row, change, label in (
                 (self.pages[3], dict(cursor="private"), "CONTRACT_ENVELOPE"),
                 (self.contract, dict(customer_id="other"), "CONTRACT_ID"),
-                (self.contract, dict(ending_before=empty["effective_at"]), "CONTRACT_WINDOW"),
+                (self.contract, dict(ending_before=empty["effective_at"]), "CONTRACT_END"),
+                (self.contract, dict(starting_at=None), "CONTRACT_MISSING"),
+                (self.contract, dict(starting_at="private"), "CONTRACT_PARSE"),
+                (self.contract, dict(starting_at="1970-01-01T01:00:00.001Z"), "CONTRACT_START"),
+                (self.rate, dict(starting_at="private"), "RATE_PARSE"),
+                (self.credit["access_schedule"]["schedule_items"][0], dict(ending_before=None), "BALANCE_MISSING"),
                 (self.contract, dict(usage_statement_schedule={}), "CONTRACT_FREQUENCY"),
                 (self.contract, dict(customer_billing_provider_configuration={}), "CONTRACT_COLLECTION"),
                 (self.contract, dict(has_more={"credits": True}), "CONTRACT_MORE")):
