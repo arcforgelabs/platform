@@ -1310,13 +1310,13 @@ function agentNames(rows2) {
   return new Map(
     rows2.map((row) => {
       const read2 = /* @__PURE__ */ __name((text6) => text6 ? JSON.parse(text6)["agent.name"] : void 0, "read");
-      const active2 = read2(row.reported);
+      const active3 = read2(row.reported);
       const wanted = read2(row.wanted);
-      const state = !wanted || active2 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active2 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
+      const state = !wanted || active3 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active3 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
       return [
         row.box_id,
         {
-          label: active2 || row.label || void 0,
+          label: active3 || row.label || void 0,
           ...wanted && state ? { nameUpdate: { target: wanted, state } } : {}
         }
       ];
@@ -27409,7 +27409,7 @@ function configured(env) {
   }
   const live = creditsMode(env);
   const data = consoleData(env);
-  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.usage_product_id !== void 0 && (!UUID.test(mc.usage_product_id) || mc.usage_product_id === mc.credit_product_id || mc.ai_product_id != null) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
     reject(503, "Credits are not configured");
   return {
     live,
@@ -27428,6 +27428,7 @@ function metronomeClient(key2) {
   return async (method, path2, body8) => {
     const res = await fetch(METRONOME + path2, {
       method,
+      redirect: "manual",
       headers: {
         authorization: "Bearer " + key2,
         "content-type": "application/json"
@@ -27457,61 +27458,202 @@ var hour = /* @__PURE__ */ __name((ms) => {
   d.setUTCMinutes(0, 0, 0);
   return d;
 }, "hour");
+function unavailable2() {
+  return reject(503, "Credits provider unavailable");
+}
+__name(unavailable2, "unavailable");
+function single(reply2, requireCursor = false) {
+  const data = at(reply2.data, "data");
+  if (reply2.status !== 200 || !Array.isArray(data) || data.length > 1 || requireCursor && at(reply2.data, "next_page") !== null || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null || data.length && !text2(at(data[0], "id")))
+    unavailable2();
+  return data[0];
+}
+__name(single, "single");
+function active(record3, now) {
+  const start2 = Date.parse(text2(at(record3, "starting_at")) ?? "");
+  const end = at(record3, "ending_before");
+  return start2 <= now && (end == null || now < Date.parse(text2(end) ?? ""));
+}
+__name(active, "active");
+function checkContract(record3, customer, mc, now) {
+  const id3 = text2(at(record3, "id"));
+  const commits = at(record3, "commits");
+  const credits = at(record3, "credits") ?? [];
+  if (!Array.isArray(commits) || !Array.isArray(credits) || !Array.isArray(at(record3, "transitions")) || !Array.isArray(at(record3, "scheduled_charges")) || commits.some(
+    (c) => at(c, "type") !== "PREPAID" || at(c, "invoice_schedule") != null || at(c, "invoice_contract") != null
+  ) || credits.some((c) => at(c, "invoice_schedule") != null))
+    unavailable2();
+  if (!id3 || at(record3, "customer_id") !== customer || at(record3, "rate_card_id") !== mc.rate_card_id || !active(record3, now) || [
+    "archived_at",
+    "minimum_config",
+    "hierarchy_configuration",
+    "billing_provider_configuration",
+    "customer_billing_provider_configuration",
+    "prepaid_balance_threshold_configuration",
+    "spend_threshold_configuration"
+  ].some((k) => at(record3, k) != null) || [
+    "usage_filter",
+    "credit_type_conversion_schedules",
+    "discounts",
+    "billing_provider_configuration_schedule",
+    "scheduled_charges",
+    "subscriptions",
+    "recurring_commits",
+    "recurring_credits",
+    "transitions",
+    "professional_services"
+  ].some(
+    (k) => at(record3, k) != null && (!Array.isArray(at(record3, k)) || rows(at(record3, k)).length)
+  ) || Object.values(at(record3, "has_more") ?? {}).some((v) => v !== false))
+    unavailable2();
+  if (mc.usage_product_id) {
+    const schedule = at(record3, "usage_statement_schedule");
+    const anchor = text2(at(schedule, "billing_anchor_date")) ?? "";
+    if (!UUID.test(id3) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id3 === customer || !["MONTHLY", "monthly"].includes(text2(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?Z$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
+      unavailable2();
+  }
+  return id3;
+}
+__name(checkContract, "checkContract");
+async function checkEntitlement(metronome, customer, contract, mc, now) {
+  const reply2 = await metronome(
+    "POST",
+    "/v1/contracts/getContractRateSchedule",
+    {
+      customer_id: customer,
+      contract_id: contract,
+      at: new Date(now).toISOString(),
+      selectors: [{ product_id: mc.usage_product_id }]
+    }
+  );
+  const data = at(reply2.data, "data");
+  if (reply2.status !== 200 || !Array.isArray(data) || data.length !== 1 || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null)
+    unavailable2();
+  const row = data[0];
+  const rate = at(row, "override_rate") ?? at(row, "list_rate");
+  const noGroups = /* @__PURE__ */ __name((value) => value == null || typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0, "noGroups");
+  if (at(row, "product_id") !== mc.usage_product_id || at(row, "rate_card_id") !== mc.rate_card_id || at(row, "entitled") !== true || !active(row, now) || !noGroups(at(row, "pricing_group_values")) || !noGroups(at(rate, "pricing_group_values")) || at(row, "billing_frequency") !== void 0 && at(row, "billing_frequency") !== "MONTHLY" || at(row, "minimum_config") != null || at(rate, "rate_type") !== "FLAT" || at(rate, "price") !== 1 || at(rate, "minimum_config") != null || at(rate, "tiers") != null && (!Array.isArray(at(rate, "tiers")) || rows(at(rate, "tiers")).length) || at(rate, "credit_type", "id") !== mc.credit_type_id || !["AUD", "AUD (dollars)"].includes(
+    text2(at(rate, "credit_type", "name")) ?? ""
+  ))
+    unavailable2();
+}
+__name(checkEntitlement, "checkEntitlement");
 async function ensureContract(db, metronome, mc, accountId, now) {
-  const row = await db.prepare("SELECT * FROM credit_accounts WHERE account_id = ?").bind(accountId).first();
-  if (row?.metronome_contract_id)
+  return resolveContract(db, metronome, mc, accountId, now, null);
+}
+__name(ensureContract, "ensureContract");
+async function resolveContract(db, metronome, mc, accountId, now, pin) {
+  const link = /* @__PURE__ */ __name(() => db.prepare("SELECT * FROM credit_accounts WHERE account_id = ?").bind(accountId).first(), "link");
+  const row = await link();
+  if (row?.metronome_contract_id && !mc.usage_product_id)
     return {
       customer: row.metronome_customer_id,
       contract: row.metronome_contract_id
     };
-  let customer = row?.metronome_customer_id;
-  if (!customer) {
-    const found = await metronome(
+  const found = single(
+    await metronome(
       "GET",
       "/v1/customers?ingest_alias=" + encodeURIComponent(accountId)
-    );
-    if (found.status !== 200) reject(503, "Credits provider unavailable");
-    customer = text2(at(found.data, "data", 0, "id"));
-    if (!customer) {
-      const made2 = await metronome("POST", "/v1/customers", {
-        name: accountId,
-        ingest_aliases: [accountId]
-      });
-      customer = made2.status === 200 ? text2(at(made2.data, "data", "id")) : void 0;
-      if (!customer) reject(503, "Credits provider unavailable");
-    }
-    await db.prepare(
-      "INSERT INTO credit_accounts(account_id, metronome_customer_id) VALUES (?, ?) ON CONFLICT(account_id) DO NOTHING"
-    ).bind(accountId, customer).run();
-  }
-  let contract;
-  const made = await metronome("POST", "/v1/contracts/create", {
-    customer_id: customer,
-    rate_card_id: mc.rate_card_id,
-    starting_at: hour(now).toISOString(),
-    uniqueness_key: "credits-" + accountId
-  });
-  if (made.status === 200) contract = text2(at(made.data, "data", "id"));
-  else if (made.status === 409) {
-    const list3 = await metronome("POST", "/v2/contracts/list", {
-      customer_id: customer
+    ),
+    true
+  );
+  let customer = text2(at(found, "id"));
+  if (customer) {
+    const aliases = at(found, "ingest_aliases");
+    if (!Array.isArray(aliases) || aliases.length !== 1 || aliases[0] !== accountId || at(found, "archived_at") != null || row && row.metronome_customer_id !== customer)
+      unavailable2();
+  } else {
+    if (row || pin) unavailable2();
+    const made = await metronome("POST", "/v1/customers", {
+      name: accountId,
+      ingest_aliases: [accountId]
     });
-    contract = text2(
-      at(
-        rows(at(list3.data, "data")).find(
-          (c) => at(c, "rate_card_id") === mc.rate_card_id
-        ),
-        "id"
-      )
-    );
+    customer = text2(at(made.data, "data", "id"));
+    if (made.status !== 200 || !customer) unavailable2();
   }
-  if (!contract) reject(503, "Credits provider unavailable");
-  await db.prepare(
-    "UPDATE credit_accounts SET metronome_contract_id = ? WHERE account_id = ?"
-  ).bind(contract, accountId).run();
+  if (mc.usage_product_id && !UUID.test(customer) || pin && customer !== pin.customer)
+    unavailable2();
+  if (mc.usage_product_id && await db.prepare(
+    "SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(account_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1"
+  ).bind(accountId, accountId, customer).first())
+    unavailable2();
+  const list3 = /* @__PURE__ */ __name(async () => single(
+    await metronome("POST", "/v2/contracts/list", {
+      customer_id: customer,
+      include_archived: false
+    })
+  ), "list");
+  let record3 = await list3();
+  let contract;
+  if (!record3) {
+    if (pin || row?.metronome_contract_id) unavailable2();
+    const starting_at = hour(now).toISOString();
+    const made = await metronome("POST", "/v1/contracts/create", {
+      customer_id: customer,
+      rate_card_id: mc.rate_card_id,
+      starting_at,
+      uniqueness_key: "credits-" + accountId,
+      ...mc.usage_product_id && {
+        usage_statement_schedule: {
+          frequency: "MONTHLY",
+          day: "FIRST_OF_MONTH"
+        },
+        overrides: [
+          { product_id: mc.usage_product_id, starting_at, entitled: true }
+        ]
+      }
+    });
+    if (made.status === 200) {
+      contract = text2(at(made.data, "data", "id"));
+      if (!contract) unavailable2();
+    } else if (made.status !== 409) unavailable2();
+    if (mc.usage_product_id || !contract) record3 = await list3();
+  }
+  if (record3 || mc.usage_product_id || !contract) {
+    const checked3 = checkContract(record3, customer, mc, now);
+    if (contract && checked3 !== contract) unavailable2();
+    contract = checked3;
+  }
+  if (!contract || pin && pin.contract !== contract || row?.metronome_contract_id && row.metronome_contract_id !== contract)
+    unavailable2();
+  if (mc.usage_product_id)
+    await checkEntitlement(metronome, customer, contract, mc, now);
+  if (pin && (rows(at(record3, "commits")).length || rows(at(record3, "credits")).length))
+    unavailable2();
+  if (!row?.metronome_contract_id) {
+    const statement2 = mc.usage_product_id ? db.prepare(
+      `INSERT INTO credit_accounts(account_id, metronome_customer_id, metronome_contract_id)
+       SELECT ?, ?, ? WHERE NOT EXISTS (
+         SELECT 1 FROM credit_accounts WHERE account_id <> ? AND
+         (lower(trim(account_id)) = ? OR lower(trim(metronome_customer_id)) = ? OR lower(trim(metronome_contract_id)) = ?))
+       ON CONFLICT(account_id) DO UPDATE SET metronome_contract_id = excluded.metronome_contract_id
+       WHERE credit_accounts.metronome_customer_id = excluded.metronome_customer_id AND credit_accounts.metronome_contract_id IS NULL`
+    ).bind(
+      accountId,
+      customer,
+      contract,
+      accountId,
+      accountId,
+      customer,
+      contract
+    ) : db.prepare(
+      `INSERT INTO credit_accounts(account_id, metronome_customer_id, metronome_contract_id)
+       VALUES (?, ?, ?)
+       ON CONFLICT(account_id) DO UPDATE SET metronome_contract_id = excluded.metronome_contract_id
+       WHERE credit_accounts.metronome_customer_id = excluded.metronome_customer_id AND credit_accounts.metronome_contract_id IS NULL`
+    ).bind(accountId, customer, contract);
+    await statement2.run();
+  }
+  const saved = await link();
+  if (saved?.metronome_customer_id !== customer || saved.metronome_contract_id !== contract)
+    unavailable2();
+  if (mc.usage_product_id && await db.prepare(
+    "SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(metronome_contract_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1"
+  ).bind(accountId, contract, customer).first())
+    unavailable2();
   return { customer, contract };
 }
-__name(ensureContract, "ensureContract");
+__name(resolveContract, "resolveContract");
 async function meterOrder(env, orderId, month, now = Date.now()) {
   let c;
   try {
@@ -32124,7 +32266,7 @@ AND NOT EXISTS (
     AND parent.resource='gateway' AND parent.source='probe' AND parent.state='offline'
     AND (s.resource<>'gateway' OR s.source<>'probe')
 ) ORDER BY s.opened_ms DESC,s.occurrence`;
-async function active(db, grant3, now, includeDismissed) {
+async function active2(db, grant3, now, includeDismissed) {
   if (!(grant3.expiresAt > now) || !grant3.recipient) return [];
   const rows2 = await db.prepare(feed).bind(
     grant3.recipient,
@@ -32138,9 +32280,9 @@ async function active(db, grant3, now, includeDismissed) {
     (r) => r.resource === "gateway" || visible2.has(r.resource)
   );
 }
-__name(active, "active");
+__name(active2, "active");
 async function inbox(db, grant3, now) {
-  return (await active(db, grant3, now, false)).map((r) => ({
+  return (await active2(db, grant3, now, false)).map((r) => ({
     occurrence: r.occurrence,
     title: titles[r.state],
     at: r.opened_ms,
@@ -36288,12 +36430,12 @@ function shadowRoute(reader = legacyReader) {
     if (!env || !pilot) throw new HttpError(404, "not found");
     if (request.method !== (portal ? "POST" : "GET"))
       return json({ error: "method not allowed" }, 405);
-    const unavailable3 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
+    const unavailable4 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
     try {
       const source = reader(env, pilot.live);
-      if (!ctx.data || !source) return unavailable3();
+      if (!ctx.data || !source) return unavailable4();
       if (portal) {
-        if (pilot.live || !("openMethod" in source)) return unavailable3();
+        if (pilot.live || !("openMethod" in source)) return unavailable4();
         const text6 = await request.text();
         const body8 = text6.trim() ? JSON.parse(text6) : {};
         if (ctx.url.search || !body8 || typeof body8 !== "object" || Array.isArray(body8) || Object.keys(body8).length)
@@ -36303,7 +36445,7 @@ function shadowRoute(reader = legacyReader) {
           pilot,
           source
         );
-        if (inventory.state !== "observed") return unavailable3();
+        if (inventory.state !== "observed") return unavailable4();
         await authorize(
           ctx.dir,
           ctx.identity,
@@ -36315,7 +36457,7 @@ function shadowRoute(reader = legacyReader) {
         return json({ url });
       }
       if (match[2] !== "reconciliation") {
-        if (!("invoices" in source)) return unavailable3();
+        if (!("invoices" in source)) return unavailable4();
         return await statement(
           await ctx.data.forAccount(pilot.accountId),
           pilot,
@@ -36332,7 +36474,7 @@ function shadowRoute(reader = legacyReader) {
         )
       );
     } catch {
-      return unavailable3();
+      return unavailable4();
     }
   };
 }
@@ -38514,36 +38656,36 @@ async function retryChatwootSend(db, desk, kind, id3, attemptedAt, now = Date.no
 __name(retryChatwootSend, "retryChatwootSend");
 
 // worker/routes/support-draft.ts
-function unavailable2() {
+function unavailable3() {
   throw new HttpError(409, "Continue with human support.");
 }
-__name(unavailable2, "unavailable");
+__name(unavailable3, "unavailable");
 async function provisioned(ctx, agent2) {
   const matches2 = parseClaws(await ctx.claws.get("claws")).filter(
     (r) => r.name === agent2
   );
   if (typeof agent2 !== "string" || ctx.supportDraftBox && agent2 !== ctx.supportDraftBox || matches2.length !== 1 || matches2[0].account !== ctx.staffAccount)
-    unavailable2();
+    unavailable3();
   return agent2;
 }
 __name(provisioned, "provisioned");
 async function context(ctx, id3) {
-  if (!ctx.data || !ctx.dir) unavailable2();
+  if (!ctx.data || !ctx.dir) unavailable3();
   const t = await getTicket(ctx.data.system(), id3);
   if (!t || t.state !== "open" || t.source !== "console" || t.channel || t.originBox || !await ctx.dir.roleOf(t.account, t.openedBy) || t.box && (ctx.usesVersionedGrants?.(t.account) || ctx.grantPolicy || await blockedFrom(ctx.dir, t.account, t.box, t.openedBy)))
-    unavailable2();
+    unavailable3();
   if (t.box) {
     const boxes = parseClaws(await ctx.claws.get("claws")).filter(
       (r) => r.name === t.box
     );
-    if (boxes.length !== 1 || boxes[0].account !== t.account) unavailable2();
+    if (boxes.length !== 1 || boxes[0].account !== t.account) unavailable3();
   }
   const db = await ctx.data.forAccount(t.account);
   const m = await db.prepare(
     "SELECT id,author_uid,author_kind,body FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1"
   ).bind(id3).first();
   if (!m || m.author_kind !== "customer" || m.author_uid !== t.openedBy || !m.body.trim() || m.body.length > BODY_MAX)
-    unavailable2();
+    unavailable3();
   return {
     scope: await platformContactIdentifier(
       t.account,
@@ -38580,7 +38722,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     const agent2 = await provisioned(ctx, body8.agent);
     const b3 = await runtime.bindAgent(account2, agent2);
     if (b3.staffAccount !== account2 || b3.agent !== agent2 || b3.mode !== "isolated-drafts" || !b3.revision)
-      unavailable2();
+      unavailable3();
     await audit(ctx, account2, "support.agent.connect", agent2);
     return json({ connected: true, agent: agent2 });
   }
@@ -38589,7 +38731,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
   if (req.body) await readBody(req, [], "No draft parameters allowed.");
   const b2 = await runtime.binding(account2);
   if (!b2 || b2.staffAccount !== account2 || b2.mode !== "isolated-drafts" || !b2.revision)
-    unavailable2();
+    unavailable3();
   await provisioned(ctx, b2.agent);
   const input2 = await context(ctx, match[1]);
   const recheck = /* @__PURE__ */ __name(async () => {
@@ -38597,12 +38739,12 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     await provisioned(ctx, b2.agent);
     const current5 = await runtime.binding(account2);
     if (!current5 || current5.revision !== b2.revision || current5.agent !== b2.agent || current5.staffAccount !== account2 || current5.mode !== b2.mode || JSON.stringify(await context(ctx, input2.ticket)) !== JSON.stringify(input2))
-      unavailable2();
+      unavailable3();
   }, "recheck");
   if (match[2]) {
     const portal = ctx.draftPortal;
     const desk = ctx.chatwootClaims?.();
-    if (!portal || !desk?.provision || !runtime.guidedDraft) unavailable2();
+    if (!portal || !desk?.provision || !runtime.guidedDraft) unavailable3();
     const db = ctx.data.system();
     const lookup = /* @__PURE__ */ __name(() => db.prepare(
       `SELECT l.conversation_id,l.contact_id,d.remote_message_id,t.account_id,t.opened_by
@@ -38612,7 +38754,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
       AND m.image_data IS NULL AND d.remote_message_id IS NOT NULL AND d.draft_attempted_at IS NULL`
     ).bind(input2.ticket, input2.message, desk.accountId, desk.platformInboxId).first(), "lookup");
     const row = await lookup();
-    if (!row) unavailable2();
+    if (!row) unavailable3();
     const link = {
       accountId: desk.accountId,
       inboxId: desk.platformInboxId,
@@ -38627,7 +38769,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     try {
       await desk.reader.checkDraft(link, row.remote_message_id, input2.question);
       const article = await guide();
-      if (!article) unavailable2();
+      if (!article) unavailable3();
       await recheck();
       const draft2 = await runtime.guidedDraft(b2, {
         question: input2.question,
@@ -38648,7 +38790,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
         message: row.remote_message_id
       });
       if (typeof draft2 !== "string" || !draft2.trim() || draft2.length > BODY_MAX || JSON.stringify(await guide()) !== JSON.stringify(article))
-        unavailable2();
+        unavailable3();
       const id3 = await desk.reader.privateDraft(
         link,
         row.remote_message_id,
@@ -38692,7 +38834,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
   }
   const draft = await runtime.draft(b2, input2);
   if (typeof draft !== "string" || !draft.trim() || draft.length > BODY_MAX)
-    unavailable2();
+    unavailable3();
   await recheck();
   return json({ draft, message: input2.message });
 }, "supportDraft");
@@ -40641,11 +40783,11 @@ async function handleSystems(request, ctx, pilot) {
     return json({ error: "not found" }, 404);
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  const unavailable3 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
+  const unavailable4 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
   try {
     const role = await authorize(dir, identity3, accountId, "boxes.read");
     const raw = await ctx.claws.get("claws");
-    if (!raw) return unavailable3();
+    if (!raw) return unavailable4();
     const records = parseClaws(raw, accountId);
     const mine = records.filter((r) => r.account === accountId);
     const ids2 = /* @__PURE__ */ new Set();
@@ -40657,7 +40799,7 @@ async function handleSystems(request, ctx, pilot) {
     const computers = [];
     for (const { name: computerId, label } of mine) {
       if (!/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(computerId) || duplicates.has(computerId))
-        return unavailable3();
+        return unavailable4();
       if (role !== "owner" && await blockedFrom(dir, accountId, computerId, identity3.uid))
         continue;
       if (role === "member" && !(await dir.boxUsers(accountId, computerId)).some(
@@ -40674,14 +40816,14 @@ async function handleSystems(request, ctx, pilot) {
       });
     }
     if (await authorize(dir, identity3, accountId, "boxes.read") !== role)
-      return unavailable3();
+      return unavailable4();
     return json({
       accountId,
       computers: computers.sort((a, b2) => a.label.localeCompare(b2.label))
     });
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    return unavailable3();
+    return unavailable4();
   }
 }
 __name(handleSystems, "handleSystems");

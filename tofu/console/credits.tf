@@ -49,18 +49,23 @@ variable "metronome_config" {
     rate_card_id         = string
     credit_product_id    = string
     credit_type_id       = string
+    usage_product_id     = optional(string)
     ai_product_id        = optional(string)
     allowance_product_id = optional(string)
   })
-  description = "The Metronome rate card, credit product, credit type (AUD), AI use product and plan AI allowance product IDs."
+  description = "The Metronome rate card, credit product, credit type (AUD), and either the shared usage product or the legacy AI use and plan allowance product IDs."
   default     = null
 
   validation {
     condition = var.metronome_config == null || (
       alltrue([for v in values(var.metronome_config) : v == null || can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", v))]) &&
-      (try(var.metronome_config.ai_product_id, null) == null) == (try(var.metronome_config.allowance_product_id, null) == null)
+      (try(var.metronome_config.ai_product_id, null) == null) == (try(var.metronome_config.allowance_product_id, null) == null) &&
+      (try(var.metronome_config.usage_product_id, null) == null || (
+        try(var.metronome_config.ai_product_id, null) == null &&
+        try(var.metronome_config.usage_product_id != var.metronome_config.credit_product_id, false)
+      ))
     )
-    error_message = "Give Metronome IDs as lowercase UUIDs, with the AI use and allowance products both or neither."
+    error_message = "Give Metronome IDs as lowercase UUIDs, with a separate shared usage product or the legacy AI use and allowance pair."
   }
 }
 
