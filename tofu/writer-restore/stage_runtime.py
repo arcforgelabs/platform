@@ -52,11 +52,15 @@ def _broker(ports, local):
                                ipc.broker_issuer(s["broker_issuer"], p))
     # The watcher calls current under its ledger lock while the owner thread
     # may be awaiting a ledger reply. It must also drain after caller death.
-    with ThreadPoolExecutor(2) as pool:
+    require(local.readback.api is local.api and local.readback.window is p.window
+            and local.readback.attempt is p.attempt and local.readback.pin == broker.pin)
+    with ThreadPoolExecutor(3) as pool:
+        pool.submit(ipc.serve_watch_readback, s["watch_readback"], p, local.readback)
         pool.submit(ipc.serve_watch_broker, s["watch_broker"], p, broker)
         pool.submit(ipc.serve_owner_broker, s["owner_broker"], p, broker)
     # EOF cannot certify withdrawal. Report only local broker shutdown.
-    return broker.drained and broker.value is None and broker.deleting
+    return (broker.drained and broker.value is None and broker.deleting
+            and local.readback.removed and not local.readback.failed)
 
 
 def _issuer(ports, local):
@@ -120,7 +124,8 @@ class _Bound:
 def _watch(ports, local):
     p, s = ports.pins, ports.sockets
     monitor = Watch(local.reservation_dir, p.window, p.attempt, p.owner.pid,
-                    local.inventory, local.evidence, ipc.watch_broker(s["watch_broker"], p))
+                    ipc.watch_readback(s["watch_readback"], p), local.evidence,
+                    ipc.watch_broker(s["watch_broker"], p))
     p.owner.alive()
     servers = (
         ("broker_ledger", ipc.serve_broker_ledger, monitor.ledger),
@@ -170,7 +175,7 @@ def run(role):
         try:
             p = ports.pins
             require(getattr(p, role).pid == os.getpid())
-            with INSTALLATION(p.window, p.attempt, p.deadline_ns) as local:
+            with INSTALLATION(role, p) as local:
                 require(services[role](ports, local) is True)
                 _left(p)
                 return True

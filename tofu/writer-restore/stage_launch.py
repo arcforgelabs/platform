@@ -158,6 +158,37 @@ def _watch(pins, controls):
         os.close(read)
 
 
+def _publish(pins, pid, fd):
+    """Publish only after the private arm pipe and independent hold agree."""
+    directory = os.open(cutoff._HOLD, cutoff._DIRECTORY)
+    try:
+        info = os.fstat(directory)
+        require(info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700
+                and os.listdir(directory) == ["hold"])
+        row = dict(pin=pins.window.check(pins.attempt), deadline_ns=pins.deadline_ns,
+                   end=pins.window.end)
+        hold = os.open("hold", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            info = os.fstat(hold)
+            require(stat.S_ISREG(info.st_mode) and not info.st_uid and info.st_nlink == 1
+                    and stat.S_IMODE(info.st_mode) == 0o600
+                    and os.read(hold, 1024) == wire.encode(row) + b"\n")
+        finally:
+            os.close(hold)
+        row.update(launcher=os.getpid(), watchdog=pid, broker=pins.broker.pid)
+        cutoff._store(directory, ".arming", wire.encode(row) + b"\n")
+        pins.broker.alive()
+        require(not select.select([fd], [], [], 0)[0]
+                and time.monotonic_ns() < pins.deadline_ns and time.time() < pins.window.end)
+        # Only this supervisor can create the staging file. Never expose
+        # an intermediate two-link inode to the strict receipt reader.
+        require(set(os.listdir(directory)) == {"hold", ".arming"})
+        os.rename(".arming", "armed", src_dir_fd=directory, dst_dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def _observe(pid, fd, end, wall):
     # Peer failure must not take the independent watcher down mid-cleanup.
     while True:
@@ -204,6 +235,7 @@ def supervise(window, attempt, hashes):
     pid, fd, end = _watch(pins, controls)
     try:
         pins = Pins(**parties, window=window, attempt=attempt, deadline_ns=end)
+        _publish(pins, pid, fd)
         for role, sock in controls.items():
             require(not select.select([fd], [], [], 0)[0] and time.monotonic_ns() < end)
             sock.setblocking(False)

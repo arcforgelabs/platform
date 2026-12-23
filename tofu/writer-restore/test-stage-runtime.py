@@ -41,14 +41,6 @@ class Runtime(unittest.TestCase):
             self.flags[1] += 1
         return result
 
-    def inventory(self, method, path):
-        require(method == "GET")
-        if self.flags[0] and not self.flags[1]:
-            self.grants[self.parent] = dict(self.body, id=self.parent, status="active")
-        else:
-            self.grants.clear()
-        return fixture.Provider.request(self, self.local.api, method, path)
-
     def report(self, binding, phase, nonce):
         fields = dict(binding=binding, phase=phase, nonce=nonce, principal=self.principal,
                       end=self.local.window.end)
@@ -121,17 +113,17 @@ class Runtime(unittest.TestCase):
             Vault.drain = drain
 
         @contextmanager
-        def install(window, attempt, end):
+        def install(assigned, pins):
+            require(assigned == role and type(pins) is ipc.Pins and getattr(pins, role).pid == os.getpid())
+            window, attempt = pins.window, pins.attempt
             if role == "watch":
                 with self.directory("reservation") as first, self.directory("cutoff") as second:
-                    self.local.api.request = self.inventory
-                    inventory = Readback(window, attempt, self.local.mint, self.local.api)
                     yield SimpleNamespace(reservation_dir=first, cutoff_dir=second,
-                                          inventory=SimpleNamespace(matches=inventory.matches),
                                           evidence=SimpleNamespace(read=self.report),
                                           operator=self.operator)
             elif role == "broker":
-                yield SimpleNamespace(mint=self.local.mint, api=self.local.api)
+                readback = Readback(window, attempt, self.local.mint, self.local.api)
+                yield SimpleNamespace(mint=self.local.mint, api=self.local.api, readback=readback)
             elif role == "issuer":
                 yield SimpleNamespace(serve_issuer=self.issue)
             else:
@@ -154,12 +146,20 @@ class Runtime(unittest.TestCase):
         provider._quiet = quiet
         self.flags = self.enterContext(mmap.mmap(-1, 16))
         self.ids = dict(zip(channels.ROLES, range(61001, 61005)))
+        # The isolated broker cannot traverse the maintainer's checkout.
+        # Give it only the same pinned source that Readback hashes in service.
+        package = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        source = package / "mint-token"
+        source.write_bytes(Path(self.local.mint.__file__).read_bytes())
+        os.chown(package, 0, self.ids["broker"])
+        os.chown(source, 0, self.ids["broker"])
+        source.chmod(0o440)
+        package.chmod(0o710)
+        self.local.mint.__file__ = str(source)
         window, attempt = self.local.window, self.local.attempt
         object.__setattr__(window, "uid", self.ids["watch"])
         pin = window.check(attempt)
-        with patch.object(provider, "_quiet"):
-            self.body = provider._body(self.local, pin)
-        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
         for path in (self.base, self.base/"reservation", self.base/"cutoff"):
             path.mkdir(exist_ok=True, mode=0o700)
             os.chown(path, window.uid, window.uid)
