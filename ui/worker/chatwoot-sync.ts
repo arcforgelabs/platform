@@ -44,6 +44,7 @@ type TicketLink = {
   destination_blocked: number
   platform_account: string
   opened_by: string
+  title: string
   ticket_updated_at: number
 }
 
@@ -56,7 +57,7 @@ async function findLink(db: ConsoleDb, ref: ChatwootSyncHint) {
     .prepare(
       `
     SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
-           t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
+           t.title, t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
       FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
   `
@@ -257,7 +258,8 @@ async function applySnapshot(
 export async function processChatwootInbound(
   db: ConsoleDb,
   reader: Reader,
-  platformInboxId?: number
+  platformInboxId?: number,
+  syncTitles = false
 ) {
   const claim = await claimChatwootConversation(db)
   if (!claim) return 'idle'
@@ -279,7 +281,7 @@ export async function processChatwootInbound(
       await completeChatwootConversation(db, claim)
       return 'held'
     }
-    const snapshot = await readLinkedChatwootConversation(reader, {
+    const destination = {
       ...claim,
       contactId: link.contact_id,
       destinationProof: link.destination_proof,
@@ -289,7 +291,8 @@ export async function processChatwootInbound(
             link.platform_account,
             link.opened_by
           ),
-    })
+    }
+    const snapshot = await readLinkedChatwootConversation(reader, destination)
     await applySnapshot(db, claim, link, snapshot, Date.now())
     if (
       claim.inboxId === platformInboxId &&
@@ -302,6 +305,42 @@ export async function processChatwootInbound(
         link.opened_by,
         snapshot.contactLastSeen
       )
+    if (
+      syncTitles &&
+      claim.inboxId === platformInboxId &&
+      destination.expectedIdentifier &&
+      snapshot.channel === 'Channel::Api' &&
+      snapshot.platformTitle !== link.title
+    ) {
+      // A rename or relink during the network round trip supersedes this write.
+      await reader.syncPlatformTitle(destination, link.title, async () =>
+        Boolean(
+          await db
+            .prepare(
+              `
+        SELECT 1 FROM support_chatwoot_inbound q
+        JOIN support_chatwoot_links l ON l.account_id=q.account_id AND l.inbox_id=q.inbox_id AND l.conversation_id=q.conversation_id
+        JOIN support_tickets t ON t.id=l.ticket_id
+        WHERE q.account_id=? AND q.inbox_id=? AND q.conversation_id=? AND q.revision=? AND q.lease_token=? AND q.lease_until>?
+        AND l.destination_blocked=0 AND l.contact_id=? AND l.destination_proof IS NULL
+        AND t.id=? AND t.account_id=? AND t.opened_by=? AND t.title=?
+      `
+            )
+            .bind(
+              ...referenceValues(claim),
+              claim.revision,
+              claim.leaseToken,
+              Date.now(),
+              link.contact_id,
+              link.ticket_id,
+              link.platform_account,
+              link.opened_by,
+              link.title
+            )
+            .first()
+        )
+      )
+    }
     await completeChatwootConversation(db, claim)
     return 'processed'
   } catch (error) {
@@ -354,6 +393,7 @@ async function flushBridge(env: ChatwootProvisionEnv, db: ConsoleDb) {
   })
   const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID)
   const provision = chatwootProvisionConfig(env)
+  const syncTitles = env.CHATWOOT_BRIDGE_TITLE_MERGE === 'true'
   const syncToDesk = chatwootStatusConfigured(env)
   const outcomes = await Promise.allSettled([
     pruneChatwootWebhookReceipts(db),
@@ -361,14 +401,15 @@ async function flushBridge(env: ChatwootProvisionEnv, db: ConsoleDb) {
       const result = await processChatwootInbound(
         db,
         reader,
-        provision?.inboxId
+        provision?.inboxId,
+        syncTitles
       )
       if (
         result === 'idle' &&
         syncToDesk &&
         (await enqueueChatwootRecheck(db, scope))
       )
-        await processChatwootInbound(db, reader, provision?.inboxId)
+        await processChatwootInbound(db, reader, provision?.inboxId, syncTitles)
     })(),
     syncToDesk
       ? processChatwootDelivery(db, reader, scope, platformInbox)

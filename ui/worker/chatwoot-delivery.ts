@@ -28,6 +28,7 @@ type PendingMessage = {
   platform_account: string
   opened_by: string
   author_kind: string
+  image_data: string | null
   body: string
   channel: 'email' | 'sms' | null
 }
@@ -47,7 +48,7 @@ export async function processChatwootDelivery(
       `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
            l.destination_proof, t.account_id AS platform_account, t.opened_by,
-           m.author_kind, m.body, c.channel
+           m.author_kind, m.body, m.image_data, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
       JOIN support_tickets t ON t.id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
@@ -125,6 +126,7 @@ export async function processChatwootDelivery(
   const message: ChatwootPlatformMessage = {
     sourceId: delivery.source_id,
     ...platformMessage(pending),
+    ...(pending.image_data ? { image: pending.image_data } : {}),
   }
   let remoteId: number | undefined
   let attempted = false

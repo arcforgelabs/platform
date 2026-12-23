@@ -1,6 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Server } from 'lucide-react'
-import { since } from '@/lib/format'
 import {
   localGatewayRequest,
   localGatewaysPath,
@@ -10,14 +9,7 @@ import {
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { AgentKind, AgentStatus } from './agent-card-metadata'
-
-const states = {
-  disabled: { label: 'Paired', state: 'off' },
-  paused: { label: 'Remote access paused', state: 'paused' },
-  unavailable: { label: 'Remote unavailable', state: 'down' },
-  ready: { label: 'Ready', state: 'ok' },
-} as const
+import { type states } from './agent-labels'
 
 export function SelfHostedCard({
   gateway,
@@ -32,10 +24,6 @@ export function SelfHostedCard({
   const path = `${localGatewaysPath(account)}/${encodeURIComponent(id)}`
   const client = useQueryClient()
   const canOpen = status === 'ready' && remote?.canOpen
-  const lastSeen =
-    remote?.lastSeen != null
-      ? `Last seen ${since(new Date(remote.lastSeen).toISOString())}`
-      : undefined
   const change = useMutation({
     mutationFn: (settings: { enabled: boolean; revision: number }) =>
       localGatewayRequest(`${path}/remote`, 'PUT', settings),
@@ -61,10 +49,7 @@ export function SelfHostedCard({
             {gateway.accountName}
           </p>
         </div>
-        <div className='flex flex-wrap items-center gap-1'>
-          <AgentStatus {...states[status]} detail={lastSeen} />
-          <AgentKind local />
-        </div>
+
         {remote && (canOpen || remote.canManage) && (
           <div className='flex flex-wrap gap-2'>
             {canOpen && (

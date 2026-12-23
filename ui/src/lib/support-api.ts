@@ -47,6 +47,7 @@ type TicketMessage = {
   author: string
   kind: 'customer' | 'staff' | 'agent'
   originBox?: string
+  hasImage?: boolean
   sessionLink?: string
   body: string
   at: string
@@ -108,7 +109,10 @@ export function useTickets(selectedAccount?: string) {
 }
 
 // staff: read through the staff route (any account).
-const threadPath = (t: Pick<Ticket, 'id' | 'account'>, staff: boolean) =>
+export const threadPath = (
+  t: Pick<Ticket, 'id' | 'account'>,
+  staff: boolean
+) =>
   staff
     ? `/api/staff/tickets/${t.id}`
     : `/api/accounts/${t.account}/tickets/${t.id}`
@@ -275,12 +279,15 @@ export function useTicketAction(
   const client = useQueryClient()
   const pending = useRef<{
     path: string
+    image?: string
     body: string
     requestId: string
   } | null>(null)
   return useMutation({
     mutationFn: async (
-      input: { body: string; state?: TicketState } | { state: TicketState }
+      input:
+        | { body: string; image?: string; state?: TicketState }
+        | { state: TicketState }
     ) => {
       if (demo) throw new Error(demoNote)
       const path = threadPath(ticket, staff)
@@ -288,18 +295,20 @@ export function useTicketAction(
         if (
           !pending.current ||
           pending.current.path !== path ||
-          pending.current.body !== input.body
+          pending.current.body !== input.body ||
+          pending.current.image !== input.image
         )
           pending.current = {
             path,
             body: input.body,
+            image: input.image,
             requestId: crypto.randomUUID(),
           }
         const attempt = pending.current
         const result = await sendJson<{ messageId: number }>(
           'POST',
           path + '/messages',
-          { body: input.body, requestId: attempt.requestId }
+          { body: input.body, image: input.image, requestId: attempt.requestId }
         )
         if (!Number.isSafeInteger(result.messageId) || result.messageId <= 0)
           throw new Error('Could not confirm your reply.')

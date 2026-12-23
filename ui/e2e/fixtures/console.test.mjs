@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs'
+import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openConsole } from './console.mjs'
@@ -13,11 +15,94 @@ test('Local console follows Postgres records, account policies and Worker reads'
   }
   const north = '/api/accounts/c7k2mq/',
     studio = '/api/accounts/c235hc/'
+  const inventory = await read(north+'agents?view=customize')
+  assert.equal(inventory.machines.length,2)
+  assert.deepEqual(inventory.agents.filter(a=>a.gatewayId==='bef456').map(a=>a.label),['Luna','Nova'])
+  assert.deepEqual((await read(north+'team')).boxes.map(b=>b.id).sort(),['bbc123','bef456'])
+  const memberInventory=await (await get(north+'agents?view=customize','member')).json()
+  assert.deepEqual(memberInventory.agents.map(a=>a.label),['Scout'])
+  const nova='customize?agentId=bnv789&computerId=bef456&gatewayId=bef456&generation=1&upstreamAgentId=bnv789'
+  assert.equal((await read(north+nova)).plugins.data[0].id,'Google Drive')
+  assert.equal((await get(north+nova.replace('gatewayId=bef456','gatewayId=bbc123'))).status,404)
+  const agentView = 'customize?agentId=bbc123&computerId=bbc123&gatewayId=bbc123&generation=1&upstreamAgentId=main'
+  assert.equal((await read(north+agentView)).plugins.data[0].id,'GitHub')
+  assert.equal((await get(studio+agentView)).status,404)
+  assert.equal((await get(north+agentView.replace('agentId=bbc123','agentId=bef456'))).status,404)
+  const post = (path, body) => app.read(new URL(north + path,'http://localhost'),'team',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
+  const luna=nova.replace('agentId=bnv789','agentId=bef456').replace('upstreamAgentId=bnv789','upstreamAgentId=main')
+  const shared={agent:'bnv789',gateway:'bef456',kind:'plugin',ref:'GitHub',on:true}
+  const change=patch=>post('customize',{...shared,...patch})
+  assert.equal((await change({gateway:'bbc123'})).status,404)
+  assert.equal((await change({ref:'unknown-tool'})).status,404)
+  assert.equal((await change({})).status,200)
+  assert.ok((await read(north+luna)).plugins.data.some(item=>item.id==='GitHub'))
+  assert.equal((await change({kind:'access',on:false})).status,200)
+  assert.deepEqual((await read(north+nova)).localTools.blocked,['GitHub'])
+  assert.deepEqual((await read(north+luna)).localTools.blocked,[])
+  assert.equal((await change({kind:'access'})).status,200)
+  assert.equal((await change({on:false})).status,200)
+  assert.equal((await change({kind:'skill',ref:'Meeting notes'})).status,200)
+  assert.ok(!(await read(north+luna)).skills.data.some(item=>item.id==='Meeting notes'))
+  assert.equal((await change({kind:'skill',ref:'Meeting notes',on:false})).status,200)
+  const technicalRequest = {box:'bnv789', title:'Technical', body:'Shared gateway test', requestId:'local-nova-ticket-001'}
+  const technical = await post('tickets', technicalRequest)
+  assert.equal(technical.status,201)
+  const novaTicket = (await technical.json()).ticket
+  const novaThread = await read(north+'tickets/'+novaTicket.id)
+  assert.equal(novaThread.ticket.box,'bef456')
+  assert.equal(novaThread.messages[0].body,'Shared gateway test')
+  const inbox = async ticket => (await app.pg.query(`SELECT c.additional_attributes AS attrs,m.content
+    FROM chatwoot.conversations c JOIN chatwoot.messages m ON m.conversation_id=c.display_id
+    WHERE c.ticket_id=$1 ORDER BY m.id`,[ticket])).rows
+  const replay = await post('tickets',technicalRequest)
+  assert.equal(replay.status,200)
+  assert.equal((await replay.json()).ticket.id,novaTicket.id)
+  const novaMessages = await inbox(novaTicket.id)
+  assert.equal(novaMessages.length,1)
+  const [novaMessage] = novaMessages
+  assert.equal(novaMessage.content,'Shared gateway test')
+  assert.equal(novaMessage.attrs.arcforge_agent_name,'Nova')
+  assert.equal(novaMessage.attrs.arcforge_agent_id,'bnv789')
+  assert.equal(novaMessage.attrs.arcforge_ticket_title,'Technical')
+  assert.equal((await get(studio+'tickets/'+novaTicket.id)).status,404)
+  const general = await post('tickets',{box:null,title:'General',body:'General question'})
+  assert.equal(general.status,201)
+  const [generalMessage] = await inbox((await general.json()).ticket.id)
+  assert.equal(generalMessage.content,'General question')
+  assert.equal(generalMessage.attrs.arcforge_agent_id,undefined)
+  assert.equal(generalMessage.attrs.arcforge_agent_name,undefined)
+  const created=await post('tickets',{box:'bbc123',title:'Billing',body:'Can you explain this invoice?'})
+  assert.equal(created.status,201)
+  const conversation='tickets/'+(await created.json()).ticket.id
+  assert.equal((await post(conversation+'/messages',{body:'More context'})).status,201)
+  assert.equal((await read(north+conversation)).messages.length,2)
+  const scoutMessages = await inbox(conversation.split('/')[1])
+  assert.equal(scoutMessages.length,2)
+  assert.equal(scoutMessages[1].attrs.arcforge_agent_name,'Scout')
+  assert.equal(scoutMessages[1].attrs.arcforge_agent_id,'bbc123')
+  assert.equal(scoutMessages[1].content,'More context')
+  assert.equal((await get(studio+conversation)).status,404)
+  const rename = (prefix, title) => app.read(new URL(prefix+conversation,'http://localhost'),'team',{
+    method:'PUT', headers:{'content-type':'application/json'},body:JSON.stringify({title,expectedTitle:'Billing'})
+  })
+  assert.equal((await rename(studio,'Other')).status,404)
+  assert.equal((await rename(north,'  ')).status,400)
+  assert.equal((await rename(north,'Invoice question')).status,200)
+  assert.equal((await rename(north,'Stale')).status,409)
+  assert.equal((await read(north+conversation)).ticket.title,'Invoice question')
   const sessions =
     'session-activity?from=' + (Date.now() - 86400000) + '&until=' + Date.now()
   assert.equal((await read(north + sessions)).total, 2)
   assert.equal((await read(north + sessions + '&person=member')).total, 0)
   assert.equal((await read(studio + sessions)).total, 0)
+  const feed=await read(north+sessions)
+  assert.deepEqual(feed.online.map(m=>m.uid),['owner'])
+  assert.deepEqual((await read(studio+sessions)).online,[])
+  assert.ok(feed.sessions.every(r=>r.title && r.preview))
+  await app.pg.exec("update fixture.session set title='Updated title',preview='Updated preview' where agent='bbc123';update fixture.presence set online_until=now() where uid='owner'")
+  const changed=await read(north+sessions)
+  assert.deepEqual(changed.online,[])
+  assert.ok(changed.sessions.some(r=>r.title==='Updated title' && r.preview==='Updated preview'))
   const profile =
     'session-activity?person=owner&from=' +
     (Date.now() - 30 * 86400000) +
@@ -75,7 +160,7 @@ test('Local console follows Postgres records, account policies and Worker reads'
   assert.ok(
     (
       await app.pg.query(
-        'select contact_last_seen_at from chatwoot.conversations'
+        'select contact_last_seen_at from chatwoot.conversations where display_id=51'
       )
     ).rows[0].contact_last_seen_at
   )
@@ -99,7 +184,7 @@ test('Local console follows Postgres records, account policies and Worker reads'
   assert.ok(
     (
       await app.pg.query(
-        'select contact_last_seen_at from chatwoot.conversations'
+        'select contact_last_seen_at from chatwoot.conversations where display_id=51'
       )
     ).rows[0].contact_last_seen_at
   )
@@ -113,11 +198,39 @@ test('Local console follows Postgres records, account policies and Worker reads'
   assert.equal(statement.state, 'observed')
   assert.equal(statement.invoices[0].reference, 'INV-1001')
   assert.equal(statement.profile.card.last4, '4242')
+  assert.equal(statement.profile.canUpdate,true)
+  assert.equal('previewCard' in statement.profile,false)
+  assert.deepEqual(await (await post('billing/portal', {})).json(),{url:north+'billing/preview-card'})
+  assert.equal((await post('billing/preview-card', {number:'invalid'})).status,404)
+  assert.equal((await post('billing/preview-card', {})).status,200)
+  assert.equal((await read(north+'billing/statement')).profile.card.last4,'4444')
   assert.equal((await get(studio + 'billing/statement')).status, 404)
   const month = await read(north + 'billing/usage?range=30')
   assert.equal(month.days.length, 30)
+  const hours=month.days.flatMap(d=>d.meters.filter(m=>m.meter==='vultr_hour'))
+  assert.equal(hours.reduce((sum,m)=>sum+m.quantity,0),144)
+  assert.ok(hours.every(m=>m.quantity>0 && m.quantity<=24))
+  for (const day of month.days) {
+    assert.ok(Math.abs(day.meters.reduce((sum,m)=>sum+m.cost,0)-(day.computersMinor??0)-day.backupsMinor)<1e-9)
+  }
+  assert.equal(month.days.at(-1).meters.find(m=>m.meter==='r2_gb_month').quantity,4)
+  assert.equal(month.days.at(-1).tokenUnits, 30000)
   assert.equal(month.days[0].computersMinor, null)
-  assert.equal(month.days[0].backupsMinor, 9)
+  // Change the contract event alone. The usage response must follow the
+  // precise debit, without using the raw provider estimate or another payer.
+  await app.pg.exec('create temporary table saved_usage as select * from fixture.usage_event')
+  try {
+    await app.pg.exec(`update fixture.usage_event set event=jsonb_set(event,'{properties,amount_aud_1e8}','"15000"') where meter='tokens'`)
+    const changed = await read(north+'billing/usage?range=7')
+    assert.equal(changed.days.at(-1).tokensMinor,0.015)
+    assert.equal(changed.days.at(-1).tokenUnits,30000)
+    assert.ok((await read(north+'billing/statement')).prepaidAudMinor>statement.prepaidAudMinor)
+    assert.ok((await read(north+'billing/funding')).availableE8>4750000000)
+    assert.doesNotMatch(JSON.stringify(changed),/local-customer|local-contract|transaction_id/)
+    await app.pg.exec("update fixture.usage_event set contract='other' where meter='tokens'")
+    assert.equal((await read(north+'billing/usage?range=7')).days.at(-1).tokensMinor,null)
+  } finally { await app.pg.exec('delete from fixture.usage_event; insert into fixture.usage_event select * from saved_usage; drop table saved_usage') }
+  assert.equal(month.days[0].backupsMinor, 9.9)
   assert.equal((await read(north + 'billing/usage?range=7')).days.length, 7)
   assert.equal(
     (await read(north + 'billing/usage?range=7')).days.at(-1).tokensMinor,
@@ -127,7 +240,7 @@ test('Local console follows Postgres records, account policies and Worker reads'
   assert.equal((await read('/api/backups')).length, 2)
   assert.equal((await read('/api/claws/bbc123/support')).events.length, 1)
   await app.pg.exec(
-    "update fixture.agent set label='Renamed' where id='bbc123'; update console.support_tickets set title='Updated ticket' where id='sa00000000'; update fixture.funding set wallet=jsonb_set(wallet,'{prepaidE8}','6000000000') where account='c7k2mq'"
+    "update fixture.agent set label='Renamed' where id='bbc123'; update console.support_tickets set title='Updated ticket' where id='sa00000000'; update console.credit_topups set commit_cents=commit_cents+1000,price_cents=price_cents+1100 where account_id='c7k2mq'"
   )
   for (const path of [
     '/api/me/claws',
@@ -142,5 +255,51 @@ test('Local console follows Postgres records, account policies and Worker reads'
     'Updated ticket'
   )
   assert.equal((await read(north + 'billing/funding')).availableE8, 5750000000)
+  assert.equal((await read(north + 'billing/statement')).prepaidAudMinor,6000)
   assert.deepEqual((await read(studio + 'systems')).computers, [])
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+  const payload={body:'Screen capture',requestId:'local-image-test-001',image:'data:image/png;base64,'+png}
+  const endpoint='tickets/sa00000000/messages'
+  assert.equal((await post(endpoint,{...payload,image:'data:image/png;base64,AAAA'})).status,400)
+  const sent=await post(endpoint,payload)
+  assert.equal(sent.status,201)
+  const imagePath=endpoint+'/'+(await sent.json()).messageId+'/image'
+  const image=await get(north+imagePath)
+  assert.equal(image.headers.get('content-type'),'image/png')
+  assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'),png)
+  assert.equal((await get(studio+imagePath)).status,404)
+  assert.equal((await post(endpoint,payload)).status,201)
+  const files=await app.pg.query("SELECT attachment FROM chatwoot.messages WHERE conversation_id=51 AND mime='image/png' AND content='Screen capture'")
+  assert.equal((await post(conversation+'/messages',payload)).status,201)
+  const extra=await app.pg.query("SELECT attachment FROM chatwoot.messages WHERE conversation_id<>51 AND mime='image/png'")
+  assert.equal(extra.rows.length,1)
+  assert.equal(files.rows.length,1)
+  assert.equal(Buffer.from(files.rows[0].attachment).toString('base64'),png)
+})
+
+test('template creation pins the catalog release and scopes inventory to the owner',async t=>{
+ const app=await openConsole()
+ t.after(()=>app.close())
+ const rows=JSON.parse(readFileSync(new URL('./catalog.json',import.meta.url),'utf8'))
+ const row=rows.find(r=>r.path.includes('templates?id=')&&r.path.includes('sdr&'))
+ const data=Buffer.from(row.data,'base64')
+ const {template}=JSON.parse(data)
+ await app.pg.query('insert into fixture.catalog(path,mime,data) values ($1,$2,$3)',[row.path,row.mime,data])
+ const body={name:'Test agent',avatar:template.icon??'',template:template.id,version:template.version,requestId:randomUUID()}
+ const url=path=>new URL('/api/accounts/c7k2mq/'+path,'http://localhost')
+ const create=(fields={},mode='team')=>app.read(url('template-agents'),mode,{method:'POST',body:JSON.stringify({...body,...fields})})
+ assert.equal((await create({},'member')).status,404)
+ assert.equal((await create({version:'invalid'})).status,404)
+ const {agent}=await (await create()).json()
+ assert.ok(agent)
+ assert.equal((await (await create()).json()).agent,agent)
+ await app.pg.exec('delete from fixture.catalog')
+ const target=url('customize?agentId='+agent+'&computerId='+agent+'&gatewayId='+agent+'&generation=1&upstreamAgentId=main')
+ const view=await (await app.read(target)).json()
+ assert.equal(view.appliedTemplate.soul,template.soul)
+ assert.deepEqual(view.appliedTemplate.dependencies,template.dependencies)
+ for(const kind of ['plugin','skill'])assert.deepEqual(view[kind+'s'].data.map(d=>d.id),template.dependencies.filter(d=>d.kind===kind).map(d=>d.ref))
+ assert.equal((await app.read(target,'member')).status,404)
+ target.pathname=target.pathname.replace('c7k2mq','c235hc')
+ assert.equal((await app.read(target)).status,404)
 })

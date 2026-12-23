@@ -13,8 +13,11 @@ type PageProps = {
   title: string
   pageHeading?: boolean
   fluid?: boolean
+  contentClassName?: string
+  wide?: boolean
   narrow?: boolean
   hideHeading?: boolean
+  plainHeader?: boolean
   mobileTitle?: string
   titleContext?: React.ReactNode
   description?: React.ReactNode
@@ -28,8 +31,11 @@ export function Page({
   title,
   pageHeading,
   fluid,
+  contentClassName,
+  wide,
   narrow,
   hideHeading,
+  plainHeader,
   mobileTitle,
   titleContext,
   description,
@@ -48,9 +54,9 @@ export function Page({
         {phoneAction ? actions : null}
       </Header>
       <Main
-        fluid={fluid}
+        fluid={fluid || wide}
         className={
-          hideHeading
+          hideHeading && !plainHeader
             ? 'bg-[radial-gradient(ellipse_90%_240px_at_18%_0%,rgba(86,187,214,0.29),transparent)]'
             : undefined
         }
@@ -62,7 +68,9 @@ export function Page({
         <div
           className={cn(
             !fluid && 'mx-auto w-full max-w-5xl',
-            narrow && 'max-w-[840px]'
+            wide && 'max-w-[86rem]',
+            narrow && 'max-w-[840px]',
+            contentClassName
           )}
         >
           <HeaderActionsSlot value={slot}>
@@ -104,7 +112,7 @@ export function Page({
                 )}
               </div>
               {toolbar && <div className='min-w-0 flex-1'>{toolbar}</div>}
-              {actions && !(phone && phoneAction) && (
+              {!hideHeading && actions && !(phone && phoneAction) && (
                 <div className='flex gap-2'>{actions}</div>
               )}
             </div>

@@ -37,6 +37,7 @@ export type TicketMessage = {
   author: string
   kind: AuthorKind
   originBox?: string
+  hasImage?: boolean
   sessionLink?: string
   body: string
   at: string
@@ -157,6 +158,7 @@ function insertMessage(
     kind: AuthorKind
     body: string
     originSession?: TicketSessionOrigin
+    image?: string
     requestId?: string
   },
   now: number
@@ -165,7 +167,16 @@ function insertMessage(
   if (kind === 'customer' && input.requestId) {
     return db
       .prepare(insertKeyedMessage)
-      .bind(ticketId, by, name, kind, body, now, input.requestId)
+      .bind(
+        ticketId,
+        by,
+        name,
+        kind,
+        body,
+        now,
+        input.requestId,
+        input.image ?? null
+      )
   }
   if (kind === 'agent' && originSession) {
     return db
@@ -412,7 +423,7 @@ export async function ticketMessagePage(
   const includeSession = !!sessionLink && (await acceptsSessionOrigin(db))
   const rows = await db
     .prepare(
-      `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ', origin_session_key, origin_session_id, origin_session_revision' : ''}
+      `SELECT id, author_uid, author_name, author_kind, body, at, CASE WHEN image_data IS NULL THEN 0 ELSE 1 END AS has_image${includeSession ? ', origin_session_key, origin_session_id, origin_session_revision' : ''}
        FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
        ORDER BY at DESC, id DESC LIMIT ?`
     )
@@ -424,6 +435,7 @@ export async function ticketMessagePage(
       author_kind: AuthorKind
       body: string
       at: number
+      has_image: number
       origin_session_key?: string | null
       origin_session_id?: string | null
       origin_session_revision?: string | null
@@ -437,6 +449,7 @@ export async function ticketMessagePage(
         author: m.author_name,
         kind: m.author_kind,
         body: m.body,
+        ...(m.has_image ? { hasImage: true } : {}),
         at: new Date(m.at).toISOString(),
       }
       if (
@@ -549,6 +562,7 @@ export async function customerReply(
     by: string
     name: string
     body: string
+    image?: string
     requestId: string
     syncStatusInChatwoot?: boolean
   }
@@ -557,7 +571,7 @@ export async function customerReply(
     db
       .prepare(readKeyedMessage)
       .bind(ticket.id, input.by, input.requestId)
-      .first<{ id: number; body: string }>()
+      .first<{ id: number; body: string; image_data: string | null }>()
   let row = await receipt()
   if (!row) {
     try {
@@ -570,7 +584,9 @@ export async function customerReply(
   }
   if (!row || !Number.isSafeInteger(row.id))
     throw new Error('Unconfirmed support reply')
-  return row.body === input.body ? row.id : null
+  return row.body === input.body && row.image_data === (input.image ?? null)
+    ? row.id
+    : null
 }
 
 // Adds a reply and sets the ticket's new state in one batch.
@@ -583,6 +599,7 @@ export async function reply(
     kind: AuthorKind
     body: string
     originSession?: TicketSessionOrigin
+    image?: string
     requestId?: string
     state: TicketState
     syncStatusInChatwoot?: boolean
@@ -679,6 +696,20 @@ function ticketStateWrite(
         .bind(state, now, id)
 }
 
+// A rename does not change message order or read state.
+export async function renameTicket(
+  db: ConsoleDb,
+  ticket: Ticket,
+  title: string
+) {
+  const write = db
+    .prepare(
+      'UPDATE support_tickets SET title = ? WHERE id = ? AND account_id = ? AND title = ?'
+    )
+    .bind(title, ticket.id, ticket.account, ticket.title)
+  return (await write.run()).meta.changes === 1
+}
+
 // Sets the box the ticket is for (null: the whole account).
 export async function setBox(
   db: ConsoleDb,
@@ -695,7 +726,7 @@ export async function setBox(
 }
 
 const insertKeyedMessage =
-  'INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id) VALUES (?,?,?,?,?,?,?)'
+  'INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id,image_data) VALUES (?,?,?,?,?,?,?,?)'
 
 const readKeyedMessage =
-  "SELECT id,body FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'"
+  "SELECT id,body,image_data FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'"

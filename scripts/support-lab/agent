@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Called by ui/preview with its pinned Node on PATH, as the lab user.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+[[ $(uname -m) = x86_64 && $EUID != 0 ]] || exit 1
+dest="$HOME/.cache/arc-support-deps"
+mkdir -p "$dest"
+key=$(sha256sum package-lock.json | cut -d' ' -f1)
+if [[ ! -x "$dest/node_modules/@oven/bun-linux-x64/bin/bun" || ! -f "$dest/.ready-$key" ]]; then
+  cp package.json package-lock.json "$dest/"
+  (
+    cd "$dest"
+    npm ci --no-fund --no-audit --ignore-scripts --omit=optional
+    npm rebuild openclaw --no-fund --no-audit --ignore-scripts=false
+    node_modules/@oven/bun-linux-x64/bin/bun node_modules/openclaw/openclaw.mjs --version
+    touch ".ready-$key"
+  )
+fi
+python3 - <<'PY'
+import json, http.client
+conn = http.client.HTTPConnection('127.0.0.1', 11434, timeout=5)
+conn.request("GET", "/api/tags")
+models = json.load(conn.getresponse())["models"]
+if not any(m.get("name") == "muse-glimmer-1.5:30b-q4_K" and
+           m.get("digest") == "3f2693b5ab12fd2daa553a1ea6f1866cde3c0e3687283c31a637ffdff82e2edf"
+           for m in models):
+    raise SystemExit("Load the pinned local model with ollama pull muse-glimmer-1.5:30b-q4_K")
+PY

@@ -29,7 +29,6 @@ type PurchaseOptions = {
   feeBps: number
 }
 type Funding = Snapshot & {
-  included?: { name: string; used: number; limit: number; reset: number }
   purchaseOptions?: PurchaseOptions
   prepaidE8: number
   heldE8: number
@@ -201,63 +200,6 @@ function FundingOptions({ options }: { options: PurchaseOptions }) {
   )
 }
 
-export function IncludedUsage({
-  account,
-  fallback,
-  children,
-}: {
-  account: string
-  children?: React.ReactNode
-  fallback: React.ReactNode
-}) {
-  const { data } = useSnapshot<Funding>(account, 'funding')
-  const plan = data?.included
-  if (
-    data?.state !== 'verified' ||
-    !plan ||
-    !(plan.limit > 0) ||
-    !(plan.used >= 0) ||
-    !Number.isFinite(plan.reset)
-  )
-    return (
-      <div>
-        {fallback}
-        {children}
-      </div>
-    )
-  const percent = Math.round((100 * plan.used) / plan.limit)
-  return (
-    <div className='grid gap-2 rounded-xl bg-card p-5'>
-      <div className='flex items-center justify-between gap-2 text-sm'>
-        <span className='font-semibold'>{plan.name}</span>
-        <span className='text-muted-foreground'>Weekly included usage</span>
-      </div>
-      <p className='text-sm text-muted-foreground'>
-        <strong className='text-xl font-semibold text-foreground'>
-          {percent}%
-        </strong>{' '}
-        used
-      </p>
-      <progress
-        aria-label='Weekly included usage'
-        className='h-1 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary'
-        value={plan.used}
-        max={plan.limit}
-      />
-      <p className='text-right text-xs text-muted-foreground'>
-        Resets{' '}
-        {new Date(plan.reset).toLocaleDateString('en-AU', {
-          timeZone: 'UTC',
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        })}{' '}
-        (UTC)
-      </p>
-      {children}
-    </div>
-  )
-}
 export function Credits({
   account,
   compact,
@@ -303,6 +245,9 @@ export function Credits({
             </DialogTrigger>
             <DialogContent>
               <DialogTitle>Add credits</DialogTitle>
+              <p className='text-sm text-muted-foreground'>
+                Local estimate only. Checkout is disabled in this preview.
+              </p>
               <FundingOptions options={b.purchaseOptions} />
             </DialogContent>
           </Dialog>
@@ -367,6 +312,7 @@ function Estimate({
 
 export function CloudAgent({
   local,
+  templateReview,
   draft,
   edit,
   account,
@@ -375,6 +321,7 @@ export function CloudAgent({
   account: string
   name?: string
   local: React.ReactNode
+  templateReview?: React.ReactNode
   draft: Identity
   edit: () => void
 }) {
@@ -394,28 +341,32 @@ export function CloudAgent({
         </div>
         <div className='grid gap-2'>
           {draft.template && (
-            <p className='text-sm text-muted-foreground'>{draft.template}</p>
+            <p className='text-sm text-muted-foreground'>
+              {draft.template.name}
+            </p>
           )}
           <Button variant='outline' onClick={edit}>
             Edit identity
           </Button>
         </div>
       </div>
-      <div className='grid gap-4'>
-        <Estimate account={account} local={local} />
-        <Credits key={account} account={account} />
-        <div className='flex flex-wrap items-center justify-between gap-3'>
-          <Link
-            to='/usage'
-            search={{ account }}
-            className='inline-flex w-fit items-center gap-1 text-sm font-medium hover:underline'
-          >
-            View usage and credits
-            <ArrowUpRight className='size-4' />
-          </Link>
-          <Button disabled>Create agent</Button>
+      {templateReview ?? (
+        <div className='grid gap-4'>
+          <Estimate account={account} local={local} />
+          <Credits key={account} account={account} />
+          <div className='flex flex-wrap items-center justify-between gap-3'>
+            <Link
+              to='/usage'
+              search={{ account }}
+              className='inline-flex w-fit items-center gap-1 text-sm font-medium hover:underline'
+            >
+              View usage and credits
+              <ArrowUpRight className='size-4' />
+            </Link>
+            <Button disabled>Create agent</Button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

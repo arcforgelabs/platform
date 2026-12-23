@@ -7,7 +7,11 @@ import { consolePreview } from '@/lib/console-preview'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import './new-agent.css'
 
-export type Identity = { name: string; avatar: string; template?: string }
+export type Identity = {
+  name: string
+  avatar: string
+  template?: import('../customize/template-browser').Release
+}
 const art = (id: string) => '/lobsterdex/' + id + '.svg'
 const modes = ['Blobster', 'Generate', 'Upload'] as const
 function generate(prompt: string, seed: number) {
@@ -166,7 +170,7 @@ export function NewAgent({
                 )}
               </div>
               {draft.template && (
-                <p className='truncate text-center'>{draft.template}</p>
+                <p className='truncate text-center'>{draft.template.name}</p>
               )}
               <input
                 ref={name}

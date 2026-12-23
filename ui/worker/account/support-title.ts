@@ -1,3 +1,5 @@
+import { localTitle } from './local-title'
+
 // The utility service has no tools or access to ticket actions. Pass only
 // recognised symptom words. Never forward names, links, IDs or message text.
 export type TitleModel = (request: {
@@ -14,7 +16,7 @@ const vocabulary = new Set(
 
 export async function supportTitle(body: string, model?: TitleModel) {
   const fallback = 'Support request'
-  if (!model) return fallback
+  if (!model) return localTitle(body)
   const words = body
     .slice(0, 240)
     .toLowerCase()

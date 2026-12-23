@@ -1,12 +1,6 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import {
-  Plug,
-  Sparkles,
-  WandSparkles,
-  LayoutTemplate,
-  Settings2,
-} from 'lucide-react'
+import { Plug, Sparkles, LayoutTemplate, Settings2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { readCustomize } from '../../../worker/customize/inventory'
@@ -22,6 +16,7 @@ type Props = {
   view: Inventory
   agentLabel: string
   computerLabel: string
+  externalSection?: string
   picker: React.ReactNode
   preview: (
     target: Inventory['target'],
@@ -32,13 +27,12 @@ type Props = {
 const sections = [
   ['Plugins', Plug],
   ['Skills', Sparkles],
-  ['Skill workshop', WandSparkles],
   ['Templates', LayoutTemplate],
   ['Agent settings', Settings2],
 ] as const
 
 // The shell unmounts this component while resolving a selection or on grant
-// loss. Never carry pending previews or notes into a sibling or new revision.
+// loss. Never carry pending previews into a sibling or new revision.
 export function CustomizePage(props: Props) {
   const { accountId, actorId, grantRevision, view } = props
   return (
@@ -59,14 +53,14 @@ function Workspace({
   view,
   agentLabel,
   computerLabel,
+  externalSection,
   picker,
   preview,
   actorId,
   accountId,
 }: Props) {
-  const [section, select] = useState<string>('Plugins')
-  const [notes, setNotes] = useState('')
-  const [versions, save] = useState<string[]>([])
+  const [internal, select] = useState<string>('Plugins')
+  const section = externalSection ?? internal
   const [plan, setPlan] = useState<Plan | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
@@ -102,36 +96,48 @@ function Workspace({
     }
   }
   return (
-    <main className='customize-page mx-auto w-full max-w-5xl space-y-6 p-4'>
-      <header className='flex items-center justify-between gap-4'>
-        <div>
-          <h1 className='text-2xl font-semibold'>Customize</h1>
-          <p className='text-sm text-muted-foreground'>
-            {agentLabel} · {computerLabel}
-          </p>
-        </div>
-        {picker}
-      </header>
-      <div className='customize-layout grid gap-6'>
-        <nav
-          aria-label='Customize'
-          className='flex gap-1 overflow-auto md:flex-col'
-        >
-          {sections.map(([label, Icon]) => (
-            <Button
-              key={label}
-              variant={label === section ? 'secondary' : 'ghost'}
-              aria-pressed={label === section}
-              className='justify-start'
-              onClick={() => select(label)}
-            >
-              <Icon />
-              {label}
-            </Button>
-          ))}
-        </nav>
+    <div
+      className={
+        externalSection
+          ? ''
+          : 'customize-page mx-auto w-full max-w-5xl space-y-6 p-4'
+      }
+    >
+      {!externalSection && (
+        <header className='flex items-center justify-between gap-4'>
+          <div>
+            <h1 className='text-2xl font-semibold'>Customize</h1>
+            <p className='text-sm text-muted-foreground'>
+              {agentLabel} · {computerLabel}
+            </p>
+          </div>
+          {picker}
+        </header>
+      )}
+      <div className={externalSection ? '' : 'customize-layout grid gap-6'}>
+        {!externalSection && (
+          <nav
+            aria-label='Customize'
+            className='flex gap-1 overflow-auto md:flex-col'
+          >
+            {sections.map(([label, Icon]) => (
+              <Button
+                key={label}
+                variant={label === section ? 'secondary' : 'ghost'}
+                aria-pressed={label === section}
+                className='justify-start'
+                onClick={() => select(label)}
+              >
+                <Icon />
+                {label}
+              </Button>
+            ))}
+          </nav>
+        )}
         <section className='min-w-0 space-y-4'>
-          <h2 className='text-lg font-semibold'>{section}</h2>
+          {!externalSection && (
+            <h2 className='text-lg font-semibold'>{section}</h2>
+          )}
           {(section === 'Plugins' || section === 'Skills') && (
             <>
               <p>
@@ -161,7 +167,12 @@ function Workspace({
                       {list.data.map((item) => (
                         <li
                           key={item.id}
-                          className='flex flex-wrap items-center justify-between gap-2 p-4'
+                          id={
+                            section === 'Plugins'
+                              ? 'plugin-' + item.id
+                              : undefined
+                          }
+                          className='flex flex-wrap items-center justify-between gap-2 p-4 target:bg-muted'
                         >
                           <strong>{item.id}</strong>
                           <span>
@@ -185,40 +196,6 @@ function Workspace({
                   )}
                 </>
               )}
-            </>
-          )}
-          {section === 'Skill workshop' && (
-            <>
-              <p>
-                Private working notes for {agentLabel}. Versions stay in this
-                tab until you leave, switch agents or reload. Keep credentials
-                out of notes.
-              </p>
-              <textarea
-                aria-label='Skill draft'
-                className='customize-notes w-full rounded-lg border p-3'
-                maxLength={8192}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-              <Button
-                disabled={
-                  !view.canDraftName ||
-                  !notes.trim() ||
-                  versions.length >= 20 ||
-                  notes === versions[versions.length - 1]
-                }
-                onClick={() => save([...versions, notes])}
-              >
-                Save local version
-              </Button>
-              <div className='flex flex-wrap gap-2'>
-                {versions.map((v, i) => (
-                  <Button key={i} variant='outline' onClick={() => setNotes(v)}>
-                    Restore version {i + 1}
-                  </Button>
-                ))}
-              </div>
             </>
           )}
           {section === 'Templates' && (
@@ -312,6 +289,6 @@ function Workspace({
             ))}
         </section>
       </div>
-    </main>
+    </div>
   )
 }

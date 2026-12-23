@@ -1,6 +1,7 @@
 // What every account route gets. index.ts builds it once per request; each
 // part of the account model keeps its routes in its own file.
 import type { Identity } from '../access'
+import type { UsageReader } from '../billing/contract-usage'
 import type { chatwootClaimsConfig } from '../chatwoot-claims'
 import type { CheckoutEnv } from '../checkout'
 import type { ConsoleData } from '../db'
@@ -17,6 +18,7 @@ export type RouteContext = {
   // The console database (data.ts). Ask it for forAccount(id) once the
   // person is authorised for that account, or system() on staff routes.
   data?: ConsoleData
+  sharedUsage?: UsageReader
   connectorEnabled?: boolean
   selfHosted?: Pilot
   // The box list (KV key "claws", written by tofu/console).
@@ -30,6 +32,9 @@ export type RouteContext = {
   checkout?: CheckoutEnv
   // The Arc Forge account ID (tofu/keycloak output internal_account_id).
   // Its members are staff; the staff roster owns its member list.
+  usesVersionedGrants?: (account: string) => boolean
+  draftPortal?: { slug: string; locale: string }
+  supportRuntime?: import('./support-draft').SupportRuntime
   staffAccount?: string
   reefDiagnostics?: boolean
   // The Owner's box delete is open (tofu/console box_removals). Unset: the

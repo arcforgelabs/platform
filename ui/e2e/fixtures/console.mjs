@@ -1,10 +1,11 @@
 // Local console with isolated read receipts. Load Worker modules without deploying or contacting providers.
+import {randomBytes} from 'node:crypto'
 import { createServer } from 'vite'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { localChatwoot } from './chatwoot.mjs'
 
-export async function openConsole(dataDir) {
+export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false) {
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const server = await createServer({
     root,
@@ -15,6 +16,7 @@ export async function openConsole(dataDir) {
   const load = (name) => server.ssrLoadModule('/worker/' + name + '.ts')
   const { testPools } = await load('pg/test-pool')
   const { pgData } = await load('db')
+  const {readCustomize}=await load('customize/inventory')
   const { sessionActivity } = await load('account/session-activity')
   const routes = []
   for (const name of [
@@ -32,6 +34,7 @@ export async function openConsole(dataDir) {
         'handle' + name[0].toUpperCase() + name.slice(1)
       ]
     )
+  const { creditLeftCents } = await load('claw-day')
   const { shadowRoute } = await load('routes/billing')
   routes.push(
     shadowRoute((env) => {
@@ -49,11 +52,16 @@ export async function openConsole(dataDir) {
         subscription: (id) => lookup('subscription', id),
         invoice: (id) => lookup('invoice', id),
         invoices: (id) => lookup('invoices', id),
-        profile: (p) => lookup('profile', p.customer),
+        profile: async (p) => {
+          const { previewCard, ...profile } = await lookup('profile', p.customer)
+          return { ...profile, canUpdate: Boolean(previewCard) }
+        },
+        openMethod: async (p) => '/api/accounts/' + p.accountId + '/billing/preview-card',
       }
     })
   )
-  const pools = await testPools(dataDir)
+  const kit=real?await import('./real-support.mjs'):null
+  const pools = kit?await kit.localPools(load):await testPools(dataDir)
   const { pg } = pools
   const rows = async (sql, ...values) => (await pg.query(sql, values)).rows
   const one = async (...args) => (await rows(...args))[0]
@@ -61,24 +69,71 @@ export async function openConsole(dataDir) {
     await pg.exec(
       readFileSync(new URL('./console-seed.sql', import.meta.url), 'utf8')
     )
+  await pg.exec('CREATE TABLE IF NOT EXISTS fixture.agent_template(agent text primary key references fixture.agent, request_id uuid unique not null, avatar text, release jsonb not null)')
+  // Legacy agents own a gateway unless they share another agent's host.
+  await pg.exec(`
+    ALTER TABLE fixture.agent ADD COLUMN IF NOT EXISTS host_id text REFERENCES fixture.agent(id);
+    INSERT INTO fixture.agent(account,id,label,palette,host_id)
+    SELECT account,'bnv789','Nova','watermelon',id FROM fixture.agent WHERE id='bef456' AND account='c7k2mq'
+    ON CONFLICT DO NOTHING;
+    INSERT INTO fixture.customize(agent,plugins,skills)
+    SELECT id,'{}','{Research notes}' FROM fixture.agent WHERE id='bnv789' AND host_id='bef456'
+    ON CONFLICT DO NOTHING;
+  `)
+  await pg.exec(`
+    ALTER TABLE fixture.customize ADD COLUMN IF NOT EXISTS blocked text[] NOT NULL DEFAULT '{}';
+    ALTER TABLE fixture.customize ADD COLUMN IF NOT EXISTS model text;
+    CREATE TABLE IF NOT EXISTS fixture.tool_catalog(kind text,ref text,data jsonb,primary key(kind,ref));
+  `)
+  await pg.exec(`insert into fixture.tool_catalog
+    select kind,ref,jsonb_build_object('kind',kind,'ref',ref,'label',ref)
+    from (select 'plugin' as kind,unnest(plugins) as ref from fixture.customize
+    union select 'skill',unnest(skills) from fixture.customize) seeded
+    where ref not like '@%' on conflict do nothing`)
+
+  const localPlugins=[
+    ['GitHub','Review repositories, pull requests and issues.','Development',['Repositories','Pull requests','Issues']],
+    ['Slack','Connect channels, direct messages and app events.','Channels',['Channels','Direct messages','App events']],
+    ['Calendar','View events and coordinate meeting times.','Scheduling',['Events','Availability']],
+    ['Google Drive','Find and organise files in Google Drive.','Productivity',['Files','Folders']],
+    ['Sheets','Read and update spreadsheet data.','Productivity',['Spreadsheets','Cell ranges']]
+  ]
+  for(const [ref,summary,category,capabilities] of localPlugins){
+    await pg.query("update fixture.tool_catalog set data=data || $2::jsonb where kind='plugin' and ref=$1",[ref,JSON.stringify({summary,categories:[category],capabilities:capabilities.map(name=>({name}))})])
+  }
+  const models=['Gateway default','Claude Sonnet 4.5','GPT-5 mini','Gemini 2.5 Flash']
   const data = pgData(pools, async (id) =>
-    (await rows('select id from fixture.agent where account=$1', id)).map(
+    (await rows('select id from fixture.agent where account=$1 and host_id is null', id)).map(
       (a) => a.id
     )
   )
   const json = Response.json
   const missing = () => json({ error: 'Not found' }, { status: 404 })
-  const desk = await localChatwoot(pg, load, data)
+  const desk = kit?await kit.realChatwoot(load,data):await localChatwoot(pg, load, data)
+  const lab = supportLabEnabled ? await (await load('routes/support-lab.fixture')).supportLab('cstaf0','blab01',new Map()) : null
+  if (lab) await lab.runtime.connect('cstaf0','blab01')
+  if (real && lab) await desk.listen(ticket => read(
+    new URL('/api/staff/tickets/'+ticket+'/draft-note','http://127.0.0.1:32886'),
+    'staff', {method:'POST',headers:{'content-type':'application/json'},body:'{}'}
+  ))
   async function read(url, mode, init) {
+    const noteRoute = lab && /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/draft-note$/.exec(url.pathname)
+    if (noteRoute && mode !== 'staff') return missing()
     if (
-      init &&
+      init && !(noteRoute && init.method==='POST') && !(init.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(url.pathname)) &&
       (init.method !== 'PUT' ||
-        !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/read$/.test(
+        !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
           url.pathname
         ))
     )
       return missing()
-    if (url.pathname.includes('/tickets')) await desk.reconcile()
+    if (init?.method === 'PUT' && !url.pathname.endsWith('/read')) {
+      try {
+        const body = JSON.parse(init.body)
+        if (typeof body.title !== 'string' || typeof body.expectedTitle !== 'string') return missing()
+      } catch { return missing() }
+    }
+    if (url.pathname.includes('/tickets') && !real) await desk.reconcile()
     const path = url.pathname
     const viewer = await one(
       "select v.*,p.email,p.first,p.last,concat_ws(' ',p.first,p.last) as name from fixture.viewer v join fixture.person p using(uid) where mode=$1",
@@ -101,10 +156,19 @@ export async function openConsole(dataDir) {
         uid
       )
     const all = await rows(
-      "select a.* from fixture.agent a join fixture.membership m using(account) where account=any($1::text[]) and m.uid=$2 and (role<>'member' or $2=any(users)) order by id",
+      `select a.id,a.label,a.palette,a.account,t.avatar,h.id as host,h.users,h.status,h.metrics,h.retention,h.last_backup
+       from fixture.agent a
+       join fixture.agent h on h.id=coalesce(a.host_id,a.id) and h.account=a.account and h.host_id is null
+       left join fixture.agent_template t on t.agent=a.id
+       join fixture.membership m on m.account=a.account
+       where a.account=any($1::text[]) and m.uid=$2 and (m.role<>'member' or $2=any(h.users)) order by a.id`,
       accounts.map((a) => a.id),
       uid
     )
+    const agentTarget = a => ({
+      agentId: a.id, upstreamAgentId: a.host===a.id?'main':a.id,
+      computerId:a.host,gatewayId:a.host,generation:1,
+    })
     const list = (id) => all.filter((a) => a.account === id)
     const provider = async (account, key) =>
       (
@@ -149,7 +213,7 @@ export async function openConsole(dataDir) {
       get: async (key) =>
         key === 'claws'
           ? JSON.stringify(
-              all.map((a) => ({
+              all.filter(a=>a.id===a.host).map((a) => ({
                 name: a.id,
                 label: a.label,
                 hostname: a.id + '.example.test',
@@ -164,21 +228,108 @@ export async function openConsole(dataDir) {
     if (match && !account) return missing()
     const resource = match?.[2],
       id = account?.id
+    if (resource === 'billing/preview-card' && init?.method === 'POST') {
+      if (account.role !== 'owner' || !account.shadow || init.body !== '{}') return missing()
+      const changed = await one(
+        "update fixture.service set body = body || jsonb_build_object('card',body->'previewCard','previewCard',body->'card') where account=$1 and path=$2 and body ? 'previewCard' returning account",
+        id, 'profile/' + account.shadow.split(':')[2]
+      )
+      return changed ? json({ updated: true }) : missing()
+    }
+    if(resource==='template-agents' && init?.method==='POST'){
+      if(account.role!=='owner')return missing()
+      const invalid=()=>json({error:'Invalid template or identity'},{status:400})
+      let body
+      try{body=JSON.parse(init.body)}catch{return invalid()}
+      const {template,version,name:label,avatar,requestId}=body??{}
+      if(typeof label!=='string'||!label.trim()||label.length>40||
+         typeof template!=='string'||typeof version!=='string'||typeof avatar!=='string'||
+         typeof requestId!=='string'||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(requestId))return invalid()
+      let release
+      if(hub){
+        const selected=(await hub.list()).find(t=>t.id===template&&t.version===version)
+        if(!selected)return missing()
+        release=await hub.detail(selected)
+      }else{
+        const path='/api/preview/clawhub-templates?'+new URLSearchParams({id:template,version})
+        const row=await one("select data from fixture.catalog where path=$1 and mime='application/json'",path)
+        if(!row)return missing()
+        release=JSON.parse(Buffer.from(row.data).toString()).template
+      }
+      if(!release?.usable||release.id!==template||release.version!==version||!release.soul||!Array.isArray(release.dependencies))return invalid()
+      if(avatar && avatar!==release.icon && !/^(?:\/lobsterdex\/[a-z0-9-]+\.svg$|data:image\/png;base64,|data:image\/svg\+xml,%3Csvg)/.test(avatar))return invalid()
+      const existing=await one('select agent,account from fixture.agent_template join fixture.agent on agent=id where request_id=$1',requestId)
+      if(existing)return existing.account===id?json({agent:existing.agent}):missing()
+      const refs=kind=>[...new Set(release.dependencies.filter(d=>d.kind===kind).map(d=>d.ref))]
+      const agent='b'+randomBytes(3).toString('hex').slice(0,5)
+      await pg.transaction(async tx=>{
+        await tx.query("insert into fixture.agent(account,id,label,palette,users) values ($1,$2,$3,'crimson','{}')",[id,agent,label.trim()])
+        await tx.query("insert into fixture.customize(agent,plugins,skills) values ($1,$2,$3)",[agent,refs('plugin'),refs('skill')])
+        await tx.query('insert into fixture.agent_template(agent,request_id,avatar,release) values ($1,$2,$3,$4)',[agent,requestId,avatar,JSON.stringify(release)])
+      })
+      return json({agent})
+    }
+    // Authorise against the gateway, but identify the selected agent in Chatwoot.
+    const creatingTicket = account && resource === 'tickets' && init?.method === 'POST'
+    let ticketAgent
+    if (creatingTicket) {
+      let request
+      try { request = JSON.parse(init.body) } catch { return json({error:'Invalid request'},400) }
+      const agent = list(id).find(a => a.id === request?.box)
+      if (agent) {
+        ticketAgent = {id:agent.id, name:agent.label}
+        init = {...init, body: JSON.stringify({...request,box:agent.host})}
+      }
+    }
     const ctx = {
       url,
       dir,
       identity,
       claws,
       data,
+      sharedUsage: ({account,customer,contract,start,end}) => rows(
+        `select contract,event,pending,meter,quantity::float8 as quantity
+        from fixture.usage_event join fixture.meter using(account,day,meter)
+        where account=$1 and contract=$2 and event->>'customer_id'=$3 and day between $4 and $5
+        order by day desc, case when meter='r2_gb_month' then 0 else 1 end, meter`,
+        account,contract,customer,start,end
+      ),
       chatwootClaims: desk.config,
+      provisionInChatwoot:real,
       checkout: {
         BILLING_SHADOW: account?.shadow,
+        BILLING_SANDBOX_PORTAL: 'bpc_preview',
         BILLING_RATED_USAGE: 'enabled',
       },
+    }
+    if (noteRoute && staff) {
+      // Only the synthetic staff viewer can use the test broker. Nothing is sent to a remote desk.
+      if (!init) {
+        const note = real?await desk.note(noteRoute[1]):await one(`SELECT m.id,m.content FROM chatwoot.messages m
+          JOIN chatwoot.conversations c ON c.display_id=m.conversation_id
+          JOIN console.support_chatwoot_delivery d ON d.draft_note_id=m.id
+          WHERE c.ticket_id=$1 AND m.private AND m.direction=1 ORDER BY m.id DESC LIMIT 1`, noteRoute[1])
+        return note ? json({private:true,...note}) : missing()
+      }
+      ctx.staffAccount='cstaf0'
+      ctx.draftPortal={slug:'lab',locale:'en'}
+      ctx.supportRuntime=real?desk.runtime(lab.runtime):lab.runtime
+      ctx.dir={...dir,roleOf:async (org,user)=>org==='cstaf0' && user===uid?'owner':real?
+        (await one('select role from fixture.membership where account=$1 and uid=$2',org,user))?.role:dir.roleOf(org,user)}
+      ctx.claws={get:async key=>key==='claws'?JSON.stringify([...JSON.parse(await claws.get(key)),
+        {name:'blab01',label:'Support Lab',account:'cstaf0',hostname:'lab.example'}]):null}
+      const {supportDraft}=await load('routes/support-draft')
+      return await supportDraft(new Request(url,init),ctx) ?? missing()
     }
     if (account || path.startsWith('/api/claws/') || path === '/api/backups') {
       for (const route of routes) {
         const res = await route(new Request(url, init), ctx)
+        if (creatingTicket && res?.ok) {
+          const {ticket} = await res.clone().json()
+          await desk.deliver(ticket.id, ticketAgent)
+        }
+        if(res?.ok && init?.method==='PUT' && /^tickets\/s[0-9a-z]{9}$/.test(resource)) await desk.syncTitle(resource.split('/')[1])
+        if(res?.status===201 && path.endsWith('/messages')) await desk.deliver(path.split('/').at(-2))
         if (res) return res
       }
     }
@@ -226,7 +377,7 @@ export async function openConsole(dataDir) {
           url: 'https://' + a.id + '.example.test',
           status: a.status ?? undefined,
           connection: a.status === 'online' ? 'connected' : 'unknown',
-          appearance: { style: 'lobster', palette: a.palette },
+          appearance: { style: 'lobster', palette: a.palette, avatar:a.avatar||undefined },
           checks: [
             {
               at: new Date().toISOString(),
@@ -261,6 +412,8 @@ export async function openConsole(dataDir) {
       })
 
     if (resource === 'session-activity') {
+      const summaries = new Map()
+      let online = []
       const route = sessionActivity({
         enabled: true,
         async read(accountId, actorId, from, until) {
@@ -268,11 +421,13 @@ export async function openConsole(dataDir) {
           const observedAt = Date.now()
           const agents = list(accountId)
           const history = await rows(
-            'select agent,at_ms,uid,status from fixture.session where agent=any($1::text[]) and at_ms>=$2 and at_ms<$3',
+            'select agent,at_ms,uid,status,title,preview from fixture.session where agent=any($1::text[]) and at_ms>=$2 and at_ms<$3',
             agents.map((a) => a.id),
             from,
             until
           )
+          for(const r of history) summaries.set(r.agent+'-'+r.at_ms,r)
+          online=await rows('select uid, floor(extract(epoch from online_since)*1000)::bigint as since from fixture.presence where account=$1 and uid=any($2::text[]) and now()>=online_since and now()<online_until', accountId,members.map(m=>m.uid))
           return {
             observedAt,
             canSeeMember: (user) => members.some((m) => m.uid === user),
@@ -281,11 +436,7 @@ export async function openConsole(dataDir) {
               sessionId: r.agent + '-' + r.at_ms,
               target: {
                 scope: 'agent',
-                agentId: r.agent,
-                upstreamAgentId: 'main',
-                computerId: r.agent,
-                gatewayId: r.agent,
-                generation: 1,
+                ...agentTarget(agents.find(a=>a.id===r.agent)),
               },
               actor: { kind: 'member', uid: r.uid },
               lastActivity: r.at_ms,
@@ -321,16 +472,68 @@ export async function openConsole(dataDir) {
           }
         },
       })
-      return route(new Request(url), ctx)
+      // Enrich only rows returned by the scoped Worker. Never expose raw conversation bodies.
+      const response=await route(new Request(url),ctx)
+      if(!response.ok) return response
+      const page=await response.json()
+      for(const row of page.sessions){
+        const source=summaries.get(row.sessionId)
+        if(source && source.uid===row.memberId){
+          row.title=source.title
+          row.preview=source.preview
+        }
+      }
+      return json({...page,online})
     }
-    if (resource === 'agents' && pilot) {
+    if(resource==='customize'){
+      if(init?.method==='POST'){
+        if(!['owner','admin'].includes(account.role))return missing()
+        let body
+        try{body=JSON.parse(init.body)}catch{return missing()}
+        const a=list(id).find(a=>a.id===body?.agent)
+        if(!a || body.gateway!==a.host || typeof body.ref!=='string' || body.ref.length>200)return missing()
+        const {kind,ref,on}=body
+        if(kind==='model' && models.includes(ref)){
+          await pg.query('update fixture.customize set model=$2 where agent=$1',[a.id,ref])
+        }else if(kind==='access' && typeof on==='boolean'){
+          const result=await pg.query('update fixture.customize set blocked=case when $3 then array_remove(blocked,$2) else array_append(array_remove(blocked,$2),$2) end where agent=$1 and $2=any(select unnest(plugins) from fixture.customize where agent=$4) returning agent',[a.id,ref,on,a.host])
+          if(!result.rows.length)return missing()
+        }else if((kind==='skill'||kind==='plugin') && typeof on==='boolean'){
+          if(on&&ref.startsWith('@')){
+            const tool=hub?.offered(kind,ref)
+            if(!tool)return missing()
+            await pg.query('insert into fixture.tool_catalog(kind,ref,data) values ($1,$2,$3) on conflict(kind,ref) do update set data=excluded.data',[kind,ref,JSON.stringify(tool)])
+          }
+          const key=kind==='plugin'?a.host:a.id
+          const field=kind==='plugin'?'plugins':'skills'
+          const result=await pg.query(`update fixture.customize set ${field}=case when $3 then array_append(${field},$2) else array_remove(${field},$2) end where agent=$1 and (($3 and not ($2=any(${field})) and exists(select 1 from fixture.tool_catalog where kind=$4 and ref=$2)) or (not $3 and $2=any(${field}))) returning agent`,[key,ref,on,kind])
+          if(!result.rows.length)return missing()
+        }else return missing()
+        return json({ok:true})
+      }
+      const p=url.searchParams
+      const agent=list(id).find(a=>a.id===p.get('agentId'))
+      if(!agent)return missing()
+      const record=await one('select * from fixture.customize left join fixture.agent_template using(agent) where agent=$1',agent.id)
+      if(!record)return missing()
+      const host={computerId:agent.host,gatewayId:agent.host,generation:1}
+      const target={...agentTarget(agent),scope:'agent'}
+      const gateway=await one('select plugins from fixture.customize where agent=$1',agent.host)
+      const now=Date.now()
+      const base={version:1,accountId:id}
+      const access={...base,...host,actorId:uid,grantRevision:id,capabilities:['discover','agent.open',...(account.role==='member'?[]:['agent.edit'])],expiresAt:now+360000}
+      const report={...base,revision:id,observedAt:now,target}
+      const view=readCustomize({...base,enabled:true,now,actorId:uid,access,inventory:{...base,computer:host,agents:[target]},reports:{
+        plugins:{...report,target:{...host,scope:'gateway'},data:gateway.plugins.map(id=>({id,bundled:false,enabled:true,status:'loaded',restartRequired:false}))},
+        skills:{...report,data:record.skills.map(id=>({id,origin:'workspace',eligible:true,missingRequirements:0}))},
+        profile:{...report,data:{name:agent.label,defaults:{skills:record.skills},overrides:{}}}
+      }},{...Object.fromEntries(p),scope:'agent',generation:Number(p.get('generation'))})
+      return view.ok?json({...view,localTools:{catalog:(await rows("select data from fixture.tool_catalog where ref not like '@%' or (kind='plugin' and ref=any($1::text[])) or (kind='skill' and ref=any($2::text[])) order by data->>'label'",gateway.plugins,record.skills)).map(row=>row.data),models,model:record.model??models[0],blocked:record.blocked},appliedTemplate:record.release??undefined,accountId:id,actorId:uid,grantRevision:id,expiresAt:access.expiresAt}):missing()
+    }
+    if (resource === 'agents' && (pilot||url.searchParams.get('view')==='customize')) {
       const agents = list(id).map((a) => ({
-        agentId: a.id,
-        upstreamAgentId: 'main',
-        label: a.label,
-        computerId: a.id,
-        gatewayId: a.id,
-        generation: 1,
+        ...agentTarget(a),
+        label:a.label,
         canOpen: true,
       }))
       return json({
@@ -338,21 +541,18 @@ export async function openConsole(dataDir) {
         actorId: uid,
         grantRevision: id,
         expiresAt: Date.now() + 360000,
-        customize: false,
+        customize: true,
         agents,
-        machines: list(id).map((a) => ({
+        machines: list(id).filter(a=>a.id===a.host).map((a) => ({
           target: {
             computerId: a.id,
             gatewayId: a.id,
             generation: 1,
             nodeId: null,
           },
-          agents: [{ agentId: a.id, upstreamAgentId: a.label }],
+          agents: agents.filter(item=>item.computerId===a.id).map(item=>({agentId:item.agentId,upstreamAgentId:item.label})),
           metrics: a.metrics,
-          backup: {
-            retentionDays: a.retention,
-            lastSuccess: a.last_backup.getTime(),
-          },
+          backup: a.last_backup ? {retentionDays:a.retention,lastSuccess:a.last_backup.getTime()}:null,
           desktop: null,
         })),
       })
@@ -379,7 +579,8 @@ export async function openConsole(dataDir) {
             })
           : missing()
       if (!row?.wallet) return missing()
-      const w = row.wallet
+      const prepaidE8 = (await creditLeftCents(await data.forAccount(id),id,asOf)) * 1_000_000
+      const w = {...row.wallet,prepaidE8}
       return json({
         ...w,
         accountId: id,
@@ -399,6 +600,7 @@ export async function openConsole(dataDir) {
     pg,
     data,
     close: async () => {
+      await lab?.close()
       await pg.close()
       await server.close()
     },
@@ -407,7 +609,8 @@ export async function openConsole(dataDir) {
         .then(() => read(url, mode, init))
         .catch((e) => {
           if (e.status) return json({ error: e.message }, { status: e.status })
-          console.error(e)
+          if(real)console.error('Lab request failed',e.name,e.code,e.stack?.split('\n').find(line=>line.includes('/worker/'))?.slice(-110))
+          else console.error(e)
           return json({ error: 'Unavailable' }, { status: 503 })
         })
       tail = result.then(() => {})

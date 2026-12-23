@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Portable source snapshot for a trusted workstation. Never include runtime state.
+set -euo pipefail
+umask 077
+out=$(realpath -m "${1:?provide a new .tar.gz file path}")
+[[ ! -e "$out" && $out == *.tar.gz ]] || exit 1
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+root=$tmp/platform-support-lab
+mkdir -p "$root"/{scripts/support-lab,tofu/chatwoot-host,ui}
+cp scripts/support-lab/{lab,agent,bridge.py,open.py,gateway,config.py,seed.rb,package.json,package-lock.json,README.md,pack} "$root/scripts/support-lab/"
+cp scripts/support-lab/README.md "$root/"
+# Only the three image declarations belong in a lab distribution.
+sed -n '/^variable "\(chatwoot\|postgres\|redis\)_image" {/,/^}/p' tofu/chatwoot-host/variables.tf >"$root/tofu/chatwoot-host/variables.tf"
+[[ $(grep -c '^variable ' "$root/tofu/chatwoot-host/variables.tf") == 3 ]]
+(
+  cd ui
+  tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' --exclude='.git' \
+    --exclude='*.pem' --exclude='*.key' --exclude='*.log' --exclude='*.sqlite*' --exclude='*.db' \
+    -cf - src public worker vendor e2e/fixtures index.html package.json pnpm-lock.yaml \
+    pnpm-workspace.yaml theme/package.json tsconfig*.json vite.config.ts preview
+) | tar -xf - -C "$root/ui"
+[[ -z $(find "$root" -type l -print -quit) ]] || { echo 'Unexpected symlink'; exit 1; }
+find "$root" -type f -exec chmod 644 {} +
+find "$root" -type d -exec chmod 755 {} +
+tar --sort=name --mtime=@0 --owner=0 --group=0 -C "$tmp" -czf "$out" platform-support-lab
+sha256sum "$out"

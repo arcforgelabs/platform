@@ -10,6 +10,8 @@ export function AgentAvatar({
   className?: string
 }) {
   const palette = useIllustration(claw).id
+  if (claw.appearance?.avatar)
+    return <img src={claw.appearance.avatar} alt='' className={className} />
   if (claw.appearance?.style === 'pixel')
     return <PixelIcon name={claw.name} className={className} />
 

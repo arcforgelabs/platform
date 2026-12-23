@@ -972,7 +972,10 @@ class PlaceKeyTests(unittest.TestCase):
             os.chmod(file, 0o600)
             code, _, err = self.run_main([target, config], valid)
             self.assertEqual(code, 0, err)
-            for invalid in (valid.replace("34,56", "34,34"),
+            merge = valid[:-1] + ',"title_merge":true}'
+            self.assertEqual(self.run_main([target, config, "--replace"], merge)[0], 0)
+            for invalid in (valid[:-1] + ',"title_merge":1}',
+                            valid.replace("34,56", "34,34"),
                             valid.replace('"platform_inbox_id":34', '"platform_inbox_id":57'),
                             valid.replace('"account_id":12', '"account_id":true'),
                             valid.replace('"account_id":12', '"account_id":9007199254740992'),

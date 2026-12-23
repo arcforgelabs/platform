@@ -472,7 +472,8 @@ def valid_chatwoot_bridge(value: str) -> bool:
     except ValueError:
         return False
     if (not isinstance(config, dict)
-            or set(config) != {"account_id", "inbox_ids", "platform_inbox_id"}
+            or set(config) - {"title_merge"} != {"account_id", "inbox_ids", "platform_inbox_id"}
+            or type(config.get("title_merge", False)) is not bool
             or json.dumps(config, separators=(",", ":")) != value):
         return False
     inboxes = config["inbox_ids"]

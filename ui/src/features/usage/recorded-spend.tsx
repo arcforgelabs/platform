@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { CalendarDays, Download } from 'lucide-react'
 import {
   Area,
   AreaChart,
@@ -14,14 +13,20 @@ import { ApiError, getJson, useMe } from '@/lib/api'
 import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { useOrganisation } from '@/components/layout/use-organisation'
+import type { UsageMeter } from '../../../worker/billing/usage-contract'
 import { FilterSelect } from './filter-select'
+import { type Period, presets, periodQuery } from './period'
+import { PeriodPicker } from './period-picker'
 import { OrganisationStatement } from './statement'
+import { UsageEvents } from './usage-events'
 
 type Day = {
   date: string
   computersMinor: number | null
   tokensMinor: number | null
   backupsMinor: number | null
+  accessMinor?: number | null
+  meters?: UsageMeter[]
   tokenUnits?: number | null
   pending: boolean
 }
@@ -35,22 +40,35 @@ type Usage = {
   nextCursor: string | null
 }
 type Spend = {
-  days: { date: string; computerCents: number; pending: boolean }[]
+  days: {
+    date: string
+    computerCents: number
+    pending: boolean
+  }[]
   currency: 'AUD'
   more: boolean
 }
+const chartDate = new Intl.DateTimeFormat('en-AU', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+})
+
+const product = 'Arc Forge PAYG'
 export function RecordedSpend() {
   const me = useMe()
-  const [group, setGroup] = useState('Product')
+  const [group, setGroup] = useState('Usage type')
   const [interval, setInterval] = useState('Day')
+  const [usageType, setUsageType] = useState('All usage types')
   const [filter, setFilter] = useState('All products')
-  const [range, setRange] = useState('30')
+  const [period, setPeriod] = useState<Period>(() => presets()[2])
+  const { range, start, before } = periodQuery(period)
   const { active: current } = useOrganisation()
   const id = !me.isError && current?.role === 'owner' ? current.id : undefined
   const q = useInfiniteQuery({
-    queryKey: ['spend', id, range],
+    queryKey: ['spend', id, range, before],
     enabled: Boolean(id),
-    initialPageParam: '',
+    initialPageParam: before,
     queryFn: async ({
       pageParam,
     }): Promise<{
@@ -88,7 +106,8 @@ export function RecordedSpend() {
         nextCursor: page.more ? page.days[0].date : null,
       }
     },
-    getNextPageParam: (page) => page.nextCursor,
+    getNextPageParam: (page) =>
+      page.nextCursor && page.nextCursor > start ? page.nextCursor : null,
     gcTime: 0,
     retry: false,
   })
@@ -105,46 +124,77 @@ export function RecordedSpend() {
     q.data?.pages
       .slice()
       .reverse()
-      .flatMap((p) => p.days) ?? []
+      .flatMap((p) => p.days)
+      .filter((day) => day.date >= start) ?? []
   const fmt = (n: number | null) =>
     n === null ? 'Unavailable' : money(n / 100, 'AUD')
   const services = [
-    ['computersMinor', 'Computers'],
+    ['computersMinor', 'Cloud hosting'],
     ['tokensMinor', 'Tokens'],
     ['backupsMinor', 'Backups'],
+    ['accessMinor', 'Users'],
   ] as const
-  const totals = services.map(([key, label]) => {
-    const amounts = days.map((d) => d[key]).filter((n) => n !== null)
-    const value = amounts.reduce((a, b) => a + b, 0)
-    return {
-      key,
-      label,
-      value: amounts.length && Number.isSafeInteger(value) ? value : null,
-      partial: amounts.length > 0 && amounts.length < days.length,
-    }
-  })
+  const totals = services
+    .filter(
+      ([key]) =>
+        key !== 'accessMinor' || days.some((d) => d.accessMinor != null)
+    )
+    .map(([key, label]) => {
+      const amounts = days.map((d) => d[key]).filter((n) => n != null)
+      const value = amounts.reduce((a, b) => a + Math.round(b * 1e6), 0)
+      return {
+        key,
+        label,
+        value:
+          amounts.length && Number.isSafeInteger(value) ? value / 1e6 : null,
+        partial:
+          amounts.length > 0 && (q.hasNextPage || amounts.length < days.length),
+      }
+    })
 
-  const colors = ['#fb633e', '#489aff', '#a788ff']
+  const colors = ['#fb633e', '#489aff', '#a788ff', '#14b8a6']
   const selected = totals.filter(
-    (t) => filter === 'All products' || filter === t.label
+    (t) => usageType === 'All usage types' || usageType === t.label
   )
   const events = days
     .slice()
     .reverse()
     .flatMap((day) =>
-      selected.flatMap((t) =>
-        day[t.key] === null
-          ? []
-          : [
-              {
-                date: day.date,
-                dayPending: day.pending,
-                product: t.label,
-                cost: day[t.key]!,
-                units: t.key === 'tokensMinor' ? day.tokenUnits : null,
-              },
-            ]
-      )
+      totals.flatMap((t) => {
+        const cost = day[t.key]
+        if (cost == null) return []
+        const common = {
+          date: day.date,
+          dayPending: day.pending,
+          product,
+          type: t.label,
+          cost,
+        }
+        if (t.key === 'tokensMinor')
+          return [{ ...common, units: day.tokenUnits ?? null }]
+        // Storage and operation counts have different units. Use the daily ledger total.
+        if (t.key === 'backupsMinor') return [{ ...common, units: null }]
+        const meter = t.key === 'computersMinor' ? 'vultr_hour' : 'access_seat'
+        const readings = day.meters?.filter((m) => m.meter === meter) ?? []
+        const complete =
+          readings.length > 0 &&
+          readings.every(
+            (m) =>
+              Number.isSafeInteger(m.quantity) &&
+              m.quantity >= 0 &&
+              Number.isSafeInteger(Math.round(m.cost * 1e6))
+          ) &&
+          readings.reduce((sum, m) => sum + Math.round(m.cost * 1e6), 0) ===
+            Math.round(cost * 1e6)
+        return [
+          {
+            ...common,
+            units: complete
+              ? readings.reduce((sum, m) => sum + m.quantity, 0)
+              : null,
+          },
+        ]
+      })
     )
   const rows = new Map<string, Record<string, number>>()
   let previous: string | undefined
@@ -163,7 +213,7 @@ export function RecordedSpend() {
     const row = rows.get(key) ?? {}
     for (const t of selected) {
       const v = d[t.key]
-      if (v === null) continue
+      if (v == null) continue
       const name = group === 'Total' ? 'Recorded total' : t.label
       row[name] = (row[name] ?? 0) + v
     }
@@ -175,43 +225,21 @@ export function RecordedSpend() {
     group === 'Total'
       ? ['Recorded total']
       : selected.filter((t) => t.value !== null).map((t) => t.label)
-  const csv = [
-    'Date (UTC),Product,Tokens,Cost (AUD),Day includes pending charges',
-    ...events.map((e) =>
-      [
-        e.date,
-        e.product,
-        e.units ?? '',
-        (e.cost / 100).toFixed(2),
-        e.dayPending ? 'Yes' : 'No',
-      ].join(',')
-    ),
-  ].join('\n')
   return (
     <div className='mx-auto grid w-full max-w-[1080px] min-w-0 grid-cols-1 gap-4 pb-8'>
       <div className='flex flex-wrap items-center gap-2'>
-        <label className='relative'>
-          <CalendarDays className='pointer-events-none absolute top-2 left-3 z-10 size-4' />
-          <FilterSelect
-            aria-label='Spend period'
-            className='pl-9'
-            value={range}
-            onChange={(e) => setRange(e.target.value)}
-          >
-            {['7', '30', '90', 'all'].map((r) => (
-              <option key={r} value={r}>
-                {r === 'all' ? 'All time' : 'Last ' + r + ' days'}
-              </option>
-            ))}
-          </FilterSelect>
-        </label>
+        <PeriodPicker
+          label='Spend period'
+          value={period}
+          onChange={setPeriod}
+        />
         <FilterSelect
-          aria-label='Filter by product'
+          aria-label='Filter by usage type'
 
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          value={usageType}
+          onChange={(e) => setUsageType(e.target.value)}
         >
-          {['All products', ...totals.map((t) => t.label)].map((x) => (
+          {['All usage types', ...totals.map((t) => t.label)].map((x) => (
             <option key={x}>{x}</option>
           ))}
         </FilterSelect>
@@ -230,7 +258,13 @@ export function RecordedSpend() {
         <p role='status'>No charges recorded for this period.</p>
       ) : (
         <>
-          <dl className='grid gap-3 @lg/content:grid-cols-3'>
+          <dl
+            className={
+              totals.length === 4
+                ? 'grid gap-3 @lg/content:grid-cols-4'
+                : 'grid gap-3 @lg/content:grid-cols-3'
+            }
+          >
             {totals.map((t) => (
               <div key={t.key} className='rounded-xl bg-card p-4'>
                 <dt className='text-sm text-muted-foreground'>{t.label}</dt>
@@ -245,11 +279,6 @@ export function RecordedSpend() {
               </div>
             ))}
           </dl>
-          <p className='text-xs text-muted-foreground'>
-            AUD excluding GST &middot; UTC{' '}
-            {q.hasNextPage && ' \u00b7 Loaded days only'}{' '}
-            {days.some((d) => d.pending) && ' \u00b7 Includes pending charges'}
-          </p>
           <h2 className='mt-3 text-lg font-medium'>
             Spend per {interval.toLowerCase()}
           </h2>
@@ -260,7 +289,7 @@ export function RecordedSpend() {
               value={group}
               onChange={(e) => setGroup(e.target.value)}
             >
-              <option>Product</option>
+              <option>Usage type</option>
               <option>Total</option>
             </FilterSelect>
             <FilterSelect
@@ -282,11 +311,7 @@ export function RecordedSpend() {
                       <XAxis
                         dataKey='date'
                         tickFormatter={(v: string) =>
-                          new Date(v).toLocaleDateString('en-AU', {
-                            day: 'numeric',
-                            month: 'short',
-                            timeZone: 'UTC',
-                          })
+                          chartDate.format(new Date(v))
                         }
                         minTickGap={18}
                         fontSize={11}
@@ -301,11 +326,48 @@ export function RecordedSpend() {
                         tickLine={false}
                       />
                       <Tooltip
-                        formatter={(v) => fmt(Number(v))}
-                        contentStyle={{
-                          background: 'var(--card)',
-                          borderRadius: 12,
-                          border: '1px solid var(--border)',
+                        cursor={false}
+                        offset={16}
+                        isAnimationActive={false}
+                        content={({ active, label, payload }) => {
+                          if (!active || !payload?.length || !label) return null
+                          return (
+                            <div className='rounded-lg bg-popover px-3 py-2 text-[12px] leading-4 font-medium text-popover-foreground shadow-md ring-1 ring-border'>
+                              <div className='mb-1 font-semibold'>
+                                {chartDate.format(new Date(label))}
+                              </div>
+                              <div className='grid grid-cols-[8px_auto_auto] items-center gap-x-1.5'>
+                                {payload.map(({ name, color, value }) => (
+                                  <div className='contents' key={String(name)}>
+                                    <span
+                                      className='size-2 rounded-[2px]'
+                                      style={{ backgroundColor: color }}
+                                    />
+                                    <span>{name}</span>
+                                    <span className='ps-3 text-end tabular-nums'>
+                                      {fmt(Number(value))}
+                                    </span>
+                                  </div>
+                                ))}
+                                {payload.length > 1 && (
+                                  <>
+                                    <span className='col-start-2 font-semibold'>
+                                      Total
+                                    </span>
+                                    <span className='ps-3 text-end font-semibold tabular-nums'>
+                                      {fmt(
+                                        payload.reduce(
+                                          (sum, item) =>
+                                            sum + Number(item.value),
+                                          0
+                                        )
+                                      )}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          )
                         }}
                       />
                       {series.map((name) => {
@@ -318,6 +380,7 @@ export function RecordedSpend() {
                             dataKey={name}
                             stroke={color}
                             strokeWidth={1.6}
+                            activeDot={{ r: 4, stroke: 'none' }}
                             fill={color}
                             fillOpacity={0.08}
                             dot={chart.length < 10 ? { r: 2 } : false}
@@ -345,57 +408,20 @@ export function RecordedSpend() {
                 </div>
               </>
             ) : (
-              <p>No recorded charges for this product.</p>
+              <p>No recorded charges for this usage type.</p>
             )}
           </div>
-          <div className='mt-4 flex items-center justify-between'>
-            <h2 className='text-lg font-medium'>Usage events</h2>
-            {!!events.length && (
-              <a
-                download='usage.csv'
-                href={'data:text/csv;charset=utf-8,' + encodeURIComponent(csv)}
-                className='flex items-center gap-2 text-sm'
-              >
-                <Download className='size-4' />
-                Export CSV
-              </a>
-            )}
-          </div>
-          <div className='max-h-80 overflow-auto'>
-            <table
-              className='w-full text-left text-sm tabular-nums'
-              aria-label='Daily charges'
-            >
-              <thead className='sticky top-0 bg-background text-xs text-muted-foreground'>
-                <tr>
-                  <th className='py-3'>Date (UTC)</th>
-                  <th>Product</th>
-                  <th className='text-right'>Tokens</th>
-                  <th className='text-right'>Cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((e) => (
-                  <tr className='border-t' key={e.date + e.product}>
-                    <td className='py-3'>
-                      {e.date}
-                      {e.dayPending && (
-                        <span className='ml-1 text-xs text-muted-foreground'>
-                          {' '}
-                          (day pending)
-                        </span>
-                      )}
-                    </td>
-                    <td>{e.product}</td>
-                    <td className='text-right'>
-                      {e.units?.toLocaleString() ?? '\u2014'}
-                    </td>
-                    <td className='text-right'>{fmt(e.cost)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <UsageEvents
+            key={id}
+            events={events}
+            value={period}
+            onChange={setPeriod}
+            product={filter}
+            products={[product]}
+            onProduct={setFilter}
+            type={usageType}
+            setType={setUsageType}
+          />
           {q.hasNextPage && (
             <Button
               variant='outline'

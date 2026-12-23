@@ -29,6 +29,7 @@ import type { AccountsDirectory } from './keycloak'
 import { migratedD1 } from './pg/d1-migrated'
 import {
   createTicket,
+  renameTicket,
   getTicket,
   reply,
   setState,
@@ -115,6 +116,7 @@ function chatwoot() {
     inbox_id: 7,
     status: 'resolved',
     updated_at: 1797089000.25,
+    custom_attributes: { existing: 'keep' } as Record<string, string>,
     additional_attributes: { mail_subject: '' },
     last_non_activity_message: {
       conversation: { contact_inbox: { source_id: '+61400000001' } },
@@ -150,6 +152,16 @@ function chatwoot() {
           channel_type: 'Channel::Api',
           hmac_mandatory: requiresIdentity,
         })
+      if (url.pathname.endsWith('/custom_attributes')) {
+        expect(init?.method).toBe('POST')
+        const body = JSON.parse(String(init?.body))
+        expect(body.merge).toBe(true)
+        snapshot.custom_attributes = {
+          ...snapshot.custom_attributes,
+          ...body.custom_attributes,
+        }
+        return new Response(null, { status: 204 })
+      }
       if (url.pathname.endsWith('/toggle_status')) {
         expect(init?.method).toBe('POST')
         const { status } = JSON.parse(String(init?.body))
@@ -268,6 +280,7 @@ function chatwoot() {
     onStatusWrite(callback: () => Promise<void>) {
       afterStatusWrite = callback
     },
+    attrs: () => snapshot.custom_attributes,
     statusWrites: () =>
       fetcher.mock.calls.flatMap(([url, init]) =>
         String(url).endsWith('/toggle_status')
@@ -1281,4 +1294,43 @@ it('keeps unmatched conversations pending and refuses mismatched accounts and co
   expect((await ticketMessages(db, initial.id)).map((m) => m.body)).toEqual([
     'Customer asks for help.',
   ])
+})
+
+it('syncs a renamed Platform title once, with no message or change to other fields', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  await renameTicket(db, initial, 'Account access')
+  async function sync(on: boolean) {
+    await enqueueChatwootConversation(db, ref)
+    return processChatwootInbound(db, desk.reader, 7, on)
+  }
+  await sync(false)
+  expect(desk.attrs()).toEqual({ existing: 'keep' })
+  await sync(true)
+  expect(desk.attrs()).toEqual({
+    existing: 'keep',
+    arcforge_ticket_title: 'Account access',
+  })
+  await sync(true)
+  const writes = desk.fetcher.mock.calls.filter(
+    ([, init]) => init?.method === 'POST'
+  )
+  expect(writes).toHaveLength(1)
+  expect(String(writes[0][0])).toMatch(
+    /\/conversations\/113\/custom_attributes$/
+  )
+  desk.setContact(501)
+  expect(await sync(true)).toBe('held')
+})
+it('skips stale title updates when a newer rename arrives during sync', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  desk.onMessageRead(async () => {
+    await renameTicket(db, initial, 'Newer')
+  })
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader, 7, true)
+  expect(desk.attrs()).toEqual({ existing: 'keep' })
 })

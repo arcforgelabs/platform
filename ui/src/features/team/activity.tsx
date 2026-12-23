@@ -58,21 +58,13 @@ export function Activity() {
             {sessions && selected && (
               <Sessions
                 key={'sessions-' + selected.id}
+                audit={audit && <History id={audit.id} embedded />}
                 id={selected.id}
                 agents={sessions.agents}
                 viewer={me.data?.uid}
               />
             )}
-            {audit && sessions ? (
-              <details key={'audit-' + audit.id} className='border-t pt-4'>
-                <summary className='cursor-pointer text-sm font-medium'>
-                  Organisation changes
-                </summary>
-                <div className='mt-3'>
-                  <History id={audit.id} embedded />
-                </div>
-              </details>
-            ) : audit ? (
+            {!sessions && audit ? (
               <History key={'audit-' + audit.id} id={audit.id} />
             ) : (
               !sessions && (
@@ -93,7 +85,9 @@ function Sessions({
   agents,
   viewer,
   person,
+  audit,
 }: {
+  audit?: React.ReactNode
   person?: string
   id: string
   agents: { id: string; name: string }[]
@@ -109,9 +103,14 @@ function Sessions({
     data.me !== viewer
   )
     return (
-      <p role='status'>
-        {team.isPending ? 'Loading sessions…' : 'Session history unavailable.'}
-      </p>
+      <>
+        <p role='status'>
+          {team.isPending
+            ? 'Loading sessions…'
+            : 'Session history unavailable.'}
+        </p>
+        {!team.isPending && audit && <History id={id} />}
+      </>
     )
   if (person) {
     const member = data.members.find((m) => m.uid === person && !m.invited)
@@ -132,6 +131,7 @@ function Sessions({
       account={id}
       viewer={viewer}
       agents={agents}
+      audit={audit}
       members={data.members.flatMap((m) =>
         m.uid && !m.invited ? [{ id: m.uid, name: m.name }] : []
       )}

@@ -160,6 +160,9 @@ export interface Env
     SelfHostedEnv,
     SignInEnv,
     SupportDeskEnv {
+  SUPPORT_DRAFT_PORTAL?: string
+  SUPPORT_DRAFT_LOCALE?: string
+  SUPPORT_RUNTIME?: import('./routes/support-draft').SupportRuntime
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
@@ -245,7 +248,17 @@ function writeRefused(request: Request, env: Env): Response | null {
   }
   if (request.method !== 'DELETE' && !type.startsWith('application/json'))
     return json({ error: 'unsupported media type' }, 415)
-  const max = IMPORT_DONE_PATH.test(path) ? MAX_IMPORT_DONE_BODY : MAX_BODY
+  // Keep the base64 image and message within the D1 row limit.
+  const imageReply =
+    request.method === 'POST' &&
+    /^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/messages$/.test(
+      path
+    )
+  const max = imageReply
+    ? 2_000_000
+    : IMPORT_DONE_PATH.test(path)
+      ? MAX_IMPORT_DONE_BODY
+      : MAX_BODY
   if (!Number.isFinite(length) || length > max)
     return json({ error: 'too large' }, 413)
   return null
@@ -455,6 +468,12 @@ async function routeApi(
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
+    usesVersionedGrants: (account) => !!deps.pilot?.enabled(account),
+    supportRuntime: env.SUPPORT_RUNTIME,
+    draftPortal:
+      env.SUPPORT_DRAFT_PORTAL && env.SUPPORT_DRAFT_LOCALE
+        ? { slug: env.SUPPORT_DRAFT_PORTAL, locale: env.SUPPORT_DRAFT_LOCALE }
+        : undefined,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
     reefDiagnostics: env.REEF_DIAGNOSTICS === 'cw42km',
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === 'on',

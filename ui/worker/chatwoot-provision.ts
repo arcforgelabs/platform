@@ -16,6 +16,7 @@ import type { TicketState } from './support-tickets'
 type Reader = ReturnType<typeof createChatwootReader>
 
 export type ChatwootProvisionEnv = ChatwootInboundEnv & {
+  CHATWOOT_BRIDGE_TITLE_MERGE?: string
   CHATWOOT_BRIDGE_URL?: string
   CHATWOOT_BRIDGE_API_TOKEN?: string
   CHATWOOT_BRIDGE_DESTINATION_KEY?: string

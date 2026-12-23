@@ -3,6 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   Cpu,
+  Activity,
+  PanelRightOpen,
+  PanelLeft,
+  RotateCw,
+  Check,
+  ListFilter,
+  ChevronRight,
+  X,
   HardDrive,
   MemoryStick,
   Monitor,
@@ -11,13 +19,24 @@ import {
   DatabaseBackup,
 } from 'lucide-react'
 import { ApiError, getJson, useMe } from '@/lib/api'
+import { consolePreview } from '@/lib/console-preview'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from '@/components/ui/popover'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { QueryView } from '@/components/page'
 import { GatewayContext, type Picker } from './context'
+import { DesktopAccess } from './desktop-access'
+import { type Agent, systemName, useSystemAgents } from './system-access'
+import { AgentGroup } from './system-agents'
+import { sampleNodes, sampleHost } from './system-samples'
+import { SystemStatistics } from './system-statistics'
 
 type Machine = NonNullable<Picker['machines']>[number]
 type Computer = {
@@ -28,9 +47,14 @@ type Computer = {
   history: null
   desktop: null
 }
-type Device = { id: string; name: string; group: string } & (
-  { machine: Machine } | { record: Computer }
-)
+type Device = {
+  id: string
+  name: string
+  group: string
+  agents?: Agent[]
+  spec?: ReturnType<typeof sampleHost>
+  host?: string
+} & ({ machine: Machine } | { record: Computer })
 
 export function SystemsWorkspace() {
   const data = useContext(GatewayContext)
@@ -54,7 +78,7 @@ export function SystemsWorkspace() {
               data.actorId,
               data.grantRevision,
             ])}
-            managed={false}
+
             devices={data.machines.map((machine) => ({
               id: JSON.stringify(machine.target),
               name: machine.target.nodeId ?? machine.target.computerId,
@@ -95,6 +119,11 @@ function ManagedInventory() {
                 key={JSON.stringify([viewer.uid ?? viewer.email, active.id])}
                 viewer={viewer.uid ?? viewer.email}
                 account={active.id}
+                sample={
+                  consolePreview &&
+                  active.id === 'c7k2mq' &&
+                  active.role === 'owner'
+                }
               />
             )}
           </div>
@@ -105,11 +134,14 @@ function ManagedInventory() {
 }
 function AccountInventory({
   viewer,
+  sample,
   account,
 }: {
   viewer: string
+  sample: boolean
   account: string
 }) {
+  const agents = useSystemAgents(account, viewer)
   const query = useQuery({
     queryKey: ['systems', viewer, account],
     gcTime: 0,
@@ -145,119 +177,412 @@ function AccountInventory({
     <QueryView query={query} what='Computers'>
       {(rows) => (
         <Inventory
-          managed
-          devices={rows.map((record) => ({
-            id: record.computerId,
-            name: record.label,
-            group: 'Managed computers',
-            record,
-          }))}
+          refresh={() => void query.refetch()}
+          fetching={query.isFetching}
+          devices={[
+            ...rows.map((record) => ({
+              agents: agents?.filter((a) => a.computerId === record.computerId),
+              spec:
+                sample && ['bbc123', 'bef456'].includes(record.computerId)
+                  ? sampleHost(record.computerId)
+                  : undefined,
+              id: record.computerId,
+              name: systemName(record.computerId, record.label, agents),
+              group: 'Gateways',
+              record,
+            })),
+            ...(sample
+              ? sampleNodes
+                  .filter((node) =>
+                    rows.some((r) => r.computerId === node.host)
+                  )
+                  .map((node) => ({
+                    id: node.id,
+                    name: node.name,
+                    group: 'Paired nodes',
+                    host: node.host,
+                    spec: node,
+                    record: {
+                      computerId: node.id,
+                      label: node.name,
+                      backupClawId: null,
+                      capabilities: { desktop: false, resourceHistory: false },
+                      history: null,
+                      desktop: null,
+                    } satisfies Computer,
+                  }))
+              : []),
+          ]}
         />
       )}
     </QueryView>
   )
 }
 
+const control =
+  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground disabled:opacity-50 [&>svg]:size-4'
 function Inventory({
   devices,
-  managed,
+  refresh,
+  fetching,
 }: {
   devices: Device[]
-  managed: boolean
+  refresh?: () => void
+  fetching?: boolean
 }) {
-  const [search, setSearch] = useState('')
-  const [selected, setSelected] = useState<string>()
-  const filtered = devices.filter((d) =>
-    d.name.toLowerCase().includes(search.trim().toLowerCase())
+  const [search, find] = useState('')
+  const [selected, pick] = useState<string>()
+  const [compact, collapse] = useState(false)
+  const [stats, showStats] = useState(true)
+  const [details, showDetails] = useState(!consolePreview)
+  const [sort, sortBy] = useState('Name')
+  const [group, filter] = useState('All')
+  const visible = devices
+    .filter(
+      (d) =>
+        (group === 'All' || d.group === group) &&
+        [d.name, d.id, d.spec?.os, d.agents?.map((a) => a.label).join(' ')]
+          .join(' ')
+          .toLowerCase()
+          .includes(search.trim().toLowerCase())
+    )
+    .sort((a, b) =>
+      sort === 'Name'
+        ? a.name.localeCompare(b.name)
+        : b.name.localeCompare(a.name)
+    )
+  const groups = ['Gateways', 'Paired nodes']
+    .map((label) => ({ label, list: visible.filter((d) => d.group === label) }))
+    .filter((g) => g.list.length)
+  const current = visible.find((d) => d.id === selected) ?? groups[0]?.list[0]
+  const related = devices.filter(
+    (d) =>
+      current && (current.host ? d.id === current.host : d.host === current.id)
   )
-  const current = filtered.find((d) => d.id === selected) ?? filtered[0]
   return (
-    <div className='grid min-w-0 gap-5 md:grid-cols-[14rem_minmax(0,1fr)]'>
-      <aside className='min-w-0 md:min-h-[calc(100svh-4rem)] md:border-e md:pe-4'>
-        {!managed && (
-          <h1 className='console-page-title mb-4 text-lg font-semibold text-strong'>
-            Systems
-          </h1>
+    <div className='flex min-w-0 flex-col gap-5 md:flex-row md:gap-7'>
+      <aside
+        aria-label='Devices'
+        className={cn(
+          'min-w-0 md:sticky md:top-4 md:max-h-[calc(100svh-5rem)] md:shrink-0 md:self-start md:overflow-auto',
+          compact ? 'md:w-9' : 'md:w-64 md:border-e md:pe-4'
         )}
-        <div className='relative'>
-          <Search className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
-          <Input
-            type='search'
-            className='ps-9'
-            aria-label='Search systems'
-            placeholder='Find a device'
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+      >
+        {!refresh && <h1 className='console-page-title mb-4'>Systems</h1>}
+        <div className='flex items-center gap-1'>
+          <button
+            aria-label={compact ? 'Expand devices' : 'Collapse devices'}
+            className={cn(control, 'hidden md:flex')}
+            onClick={() => collapse(!compact)}
+          >
+            <PanelLeft />
+          </button>
+          <div
+            className={cn(
+              'flex min-w-0 flex-1 items-center gap-1',
+              compact && 'md:hidden'
+            )}
+          >
+            <div className='relative min-w-0 grow'>
+              <Search className='absolute start-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
+              <Input
+                type='search'
+                aria-label='Search systems'
+                className='border-none bg-card ps-8 text-xs shadow-none md:text-xs'
+                placeholder='Find a device'
+                value={search}
+                onChange={(e) => find(e.target.value)}
+              />
+            </div>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  className={control}
+                  aria-label='Filter & sort devices'
+                  aria-pressed={group !== 'All' || sort !== 'Name'}
+                >
+                  <ListFilter />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                align='end'
+                className='w-60 divide-y rounded-2xl p-2'
+                aria-label='Filter & sort devices'
+              >
+                {[
+                  {
+                    label: 'Sort by',
+                    values: ['Name', 'Name (Z to A)'],
+                    chosen: sort,
+                    set: sortBy,
+                  },
+                  {
+                    label: 'Device type',
+                    values: ['All', 'Gateways', 'Paired nodes'],
+                    chosen: group,
+                    set: filter,
+                  },
+                ].map((g) => (
+                  <div key={g.label} className='py-1'>
+                    <p className='px-3 py-2 text-xs text-muted-foreground'>
+                      {g.label}
+                    </p>
+                    {g.values.map((v) => (
+                      <button
+                        key={v}
+                        aria-pressed={g.chosen === v}
+                        onClick={() => g.set(v)}
+                        className='flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-accent'
+                      >
+                        {v}
+                        {g.chosen === v && <Check size={15} />}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </PopoverContent>
+            </Popover>
+            {refresh && (
+              <button
+                className={control}
+                aria-label='Refresh devices'
+                disabled={fetching}
+                onClick={refresh}
+              >
+                <RotateCw
+                  className={cn(fetching && 'motion-safe:animate-spin')}
+                />
+              </button>
+            )}
+          </div>
         </div>
-        <div className='max-h-44 overflow-y-auto md:max-h-[calc(100svh-10rem)]'>
-          {['Gateways', 'Paired nodes', 'Managed computers'].map((group) => {
-            const list = filtered.filter((d) => d.group === group)
-            if (!list.length) return null
-            const Icon =
-              group === 'Gateways'
-                ? Server
-                : group === 'Paired nodes'
-                  ? Monitor
-                  : Server
-            return (
-              <section key={group}>
-                <h2 className='mt-5 mb-1 flex justify-between px-2 text-xs font-medium text-muted-foreground'>
-                  {group}
-                  <span>{list.length}</span>
-                </h2>
-                {list.map((d) => (
+        {current && (
+          <select
+            aria-label='Select a device'
+            value={current.id}
+            onChange={(e) => pick(e.target.value)}
+            className='mt-2 w-full rounded-lg bg-card p-3 text-sm md:hidden'
+          >
+            {groups.map((g) => (
+              <optgroup key={g.label} label={g.label}>
+                {g.list.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        )}
+        <div className={cn('hidden', !compact && 'md:block')}>
+          {groups.map((g) => (
+            <nav key={g.label} aria-label={g.label}>
+              <h2 className='mt-6 mb-2 flex justify-between px-3 text-xs font-medium text-muted-foreground'>
+                {g.label}
+                <span>{g.list.length}</span>
+              </h2>
+              {g.list.map((d) => {
+                const Icon = d.group === 'Gateways' ? Server : Monitor
+                return (
                   <button
-                    type='button'
                     key={d.id}
-                    aria-pressed={d === current}
-                    onClick={() => setSelected(d.id)}
-                    className={cn(
-                      'flex w-full items-center gap-2 rounded-md px-2 py-2 text-start text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset',
-                      d === current && 'bg-accent font-medium text-strong'
-                    )}
+                    aria-pressed={current === d}
+                    onClick={() => pick(d.id)}
+                    className='flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-3 text-start text-sm transition-colors hover:bg-accent/60 aria-pressed:bg-accent'
                   >
                     <Icon
                       className={cn(
                         'size-4 shrink-0',
-                        d === current ? 'text-primary' : 'text-muted-foreground'
+                        current === d ? 'text-primary' : 'text-muted-foreground'
                       )}
                     />
-                    <span className='truncate'>{d.name}</span>
+                    <span className='min-w-0 grow'>
+                      <span className='block truncate font-medium'>
+                        {d.name}
+                      </span>
+                      {d.agents?.length ? (
+                        <span className='block truncate text-xs text-muted-foreground'>
+                          {d.agents.map((a) => a.label).join(', ')}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className='truncate text-xs text-muted-foreground'>
+                      {d.spec?.os.replace(/ LTS$/, '')}
+                    </span>
                   </button>
-                ))}
-              </section>
-            )
-          })}
+                )
+              })}
+            </nav>
+          ))}
         </div>
       </aside>
-      <section className='mx-auto w-full max-w-5xl min-w-0 space-y-5 [overflow-wrap:anywhere]'>
+      <section className='@container mx-auto min-w-0 flex-1 space-y-5 wrap-anywhere md:max-w-6xl'>
         {!current ? (
           <p role='status'>
             {devices.length
-              ? 'No matches for this search.'
+              ? 'No devices match your filters.'
               : 'No devices are visible to you.'}
           </p>
         ) : (
           <>
-            <div className='flex flex-wrap items-center justify-between gap-3'>
+            <header className='flex flex-wrap items-center justify-between gap-3'>
               <div className='min-w-0'>
-                <h2 className='text-xl font-medium text-strong'>
-                  {current.name}
-                </h2>
+                <h2 className='text-xl font-semibold'>{current.name}</h2>
                 <p className='mt-1 text-sm text-muted-foreground'>
-                  {'machine' in current
-                    ? current.machine.target.nodeId
+                  {[
+                    current.group === 'Gateways' ? 'Gateway' : 'Paired node',
+                    current.spec?.os,
+                    'machine' in current && current.machine.target.nodeId
                       ? 'Paired with ' + current.machine.target.computerId
-                      : 'Gateway'
-                    : 'Managed computer'}
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
               </div>
-            </div>
+              <div className='flex items-center gap-1'>
+                {current.spec && (
+                  <>
+                    <small className='me-2 text-xs text-muted-foreground'>
+                      Sample data
+                    </small>
+                    <button
+                      aria-pressed={stats}
+                      aria-label={stats ? 'Hide statistics' : 'Show statistics'}
+                      className={control}
+                      onClick={() => showStats(!stats)}
+                    >
+                      <Activity />
+                    </button>
+                  </>
+                )}
+                {'record' in current && (
+                  <button
+                    className={control}
+                    aria-label='Device details'
+                    aria-expanded={details}
+                    onClick={() => showDetails(!details)}
+                  >
+                    <PanelRightOpen />
+                  </button>
+                )}
+              </div>
+            </header>
             {'machine' in current ? (
               <MachineDetails machine={current.machine} />
             ) : (
-              <ComputerDetails record={current.record} />
+              <>
+                {current.spec && stats && (
+                  <SystemStatistics key={current.id} spec={current.spec} />
+                )}
+                <div className='flex flex-col gap-4 @4xl:flex-row'>
+                  {consolePreview && (
+                    <div className='min-w-0 flex-1'>
+                      <DesktopAccess
+                        key={current.id}
+                        computerId={current.id}
+                        label={current.name}
+                      />
+                    </div>
+                  )}
+                  {details && (
+                    <aside
+                      aria-label='Device details'
+                      className={cn(
+                        'order-first w-full space-y-4 rounded-2xl bg-card p-4 text-sm motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-3 @4xl:order-last @4xl:self-start',
+                        consolePreview && '@4xl:w-64'
+                      )}
+                    >
+                      <div className='flex items-center justify-between'>
+                        <h3 className='font-semibold'>Device details</h3>
+                        <button
+                          aria-label='Close details'
+                          className={control}
+                          onClick={() => showDetails(false)}
+                        >
+                          <X />
+                        </button>
+                      </div>
+                      <dl className='space-y-3'>
+                        {[
+                          ['Computer ID', current.id],
+                          ['Platform', current.spec?.os],
+                          [
+                            current.host ? 'Processor' : 'Hosting',
+                            current.spec?.location,
+                          ],
+                          ['CPU', current.spec?.cpu],
+                          ['Memory', current.spec && current.spec.ram + ' GB'],
+                        ].map(
+                          ([label, value]) =>
+                            value && (
+                              <div
+                                className='flex justify-between gap-2'
+                                key={label}
+                              >
+                                <dt className='text-muted-foreground'>
+                                  {label}
+                                </dt>
+                                <dd>{value}</dd>
+                              </div>
+                            )
+                        )}
+                      </dl>
+                    </aside>
+                  )}
+                </div>
+                <section className='divide-y rounded-2xl bg-card text-sm'>
+                  {current.agents?.length ? (
+                    <div className='flex flex-wrap items-center gap-3 p-4'>
+                      <h3 className='me-auto font-medium'>
+                        Agents on this computer
+                      </h3>
+                      <AgentGroup agents={current.agents} />
+                      {current.agents.map((a) => a.label).join(' + ')}
+                    </div>
+                  ) : null}
+                  {related.length > 0 && (
+                    <div className='p-4'>
+                      <h3 className='mb-2 font-medium'>
+                        {current.host ? 'Connected through' : 'Paired nodes'}
+                      </h3>
+                      {related.map((d) => (
+                        <button
+                          className='flex w-full items-center gap-3 rounded-lg px-2 py-3 hover:bg-accent'
+                          key={d.id}
+                          onClick={() => {
+                            filter('All')
+                            find('')
+                            pick(d.id)
+                          }}
+                        >
+                          {d.host ? (
+                            <Monitor size={16} />
+                          ) : (
+                            <Server size={16} />
+                          )}
+                          {d.name}
+                          <span className='ms-auto text-xs text-muted-foreground'>
+                            {d.spec?.os}
+                          </span>
+                          <ChevronRight size={15} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {current.record.backupClawId && (
+                    <Link
+                      className='flex items-center gap-3 rounded-b-2xl p-4 hover:bg-accent'
+                      to='/agents'
+                      search={{ backup: current.record.backupClawId }}
+                    >
+                      <DatabaseBackup size={16} />
+                      View backups
+                      <ChevronRight className='ms-auto' size={15} />
+                    </Link>
+                  )}
+                </section>
+              </>
             )}
           </>
         )}
@@ -265,7 +590,6 @@ function Inventory({
     </div>
   )
 }
-
 function Metric({
   title,
   value,
@@ -348,30 +672,5 @@ function MachineDetails({ machine }: { machine: Machine }) {
         </section>
       )}
     </>
-  )
-}
-function ComputerDetails({ record }: { record: Computer }) {
-  return (
-    <section className='divide-y rounded-xl border bg-card text-sm'>
-      <div className='flex items-center justify-between gap-3 p-4'>
-        <span className='text-muted-foreground'>Computer ID</span>
-        <code>{record.computerId}</code>
-      </div>
-      {record.backupClawId && (
-        <div className='flex flex-wrap items-center justify-between gap-3 p-4'>
-          <span className='inline-flex items-center gap-2'>
-            <DatabaseBackup className='size-4 text-muted-foreground' />
-            Backups
-          </span>
-          <Link
-            className='font-medium text-primary hover:underline'
-            to='/agents'
-            search={{ backup: record.backupClawId }}
-          >
-            View backups →
-          </Link>
-        </div>
-      )}
-    </section>
   )
 }

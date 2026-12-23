@@ -1,10 +1,9 @@
 import { useState, useContext } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useSearch, useNavigate } from '@tanstack/react-router'
 import {
   ArrowLeft,
   ChevronDown,
-  FileText,
   Package,
   ArrowRight,
   ChevronRight,
@@ -31,7 +30,7 @@ type Entry = {
   icon?: string
   categories: string[]
 }
-type Release = Entry & {
+export type Release = Entry & {
   usable: boolean
   files?: number
   includes?: string[]
@@ -72,7 +71,7 @@ function Icon({ item }: { item: Entry }) {
     </span>
   )
 }
-export function TemplateBrowser() {
+export function TemplateBrowser({ picker }: { picker: React.ReactNode }) {
   const { draft, save } = useContext(TemplateContext)
   const { active } = useOrganisation()
   const account =
@@ -82,14 +81,20 @@ export function TemplateBrowser() {
   const navigate = useNavigate()
   const [category, filter] = useState('All')
   const [query, search] = useState('')
-  const [item, open] = useState<Entry>()
+  const location = useSearch({ from: '/_authenticated/customize' })
+  const open = (entry?: Entry) =>
+    void navigate({
+      to: '/customize',
+      search: { ...location, section: 'templates', template: entry?.id },
+    })
   const catalog = useQuery({
     queryKey: ['official-templates'],
     queryFn: async () =>
       (await read<{ templates: Entry[] }>(endpoint)).templates,
     retry: false,
-    staleTime: 300000,
+    staleTime: 60_000,
   })
+  const item = catalog.data?.find((t) => t.id === location.template)
   const detail = useQuery({
     queryKey: ['official-template', item],
     enabled: !!item,
@@ -106,7 +111,7 @@ export function TemplateBrowser() {
       return template
     },
   })
-  function resume(selected?: Entry, reset = false) {
+  function resume(selected?: Release, reset = false) {
     if (!account) return
     const identity = draft?.identity ?? { name: '', avatar: '' }
     save({
@@ -122,7 +127,7 @@ export function TemplateBrowser() {
               )
                 ? selected.icon
                 : ''),
-            template: selected.name,
+            template: selected,
           }
         : reset
           ? { ...identity, template: undefined }
@@ -161,25 +166,9 @@ export function TemplateBrowser() {
     .filter((g) => g.items.length)
   return (
     <Page
-      title='Customize'
-      titleContext={
-        <>
-          <ChevronRight className='size-4 text-muted-foreground max-md:hidden' />
-          {item ? (
-            <Button
-              variant='ghost'
-              size='sm'
-              className='px-0 text-muted-foreground hover:bg-transparent'
-              onClick={() => open(undefined)}
-            >
-              <ArrowLeft className='md:hidden' />
-              Templates
-            </Button>
-          ) : (
-            <span className='text-sm font-medium'>Templates</span>
-          )}
-        </>
-      }
+      title='Templates'
+      plainHeader
+      hideHeading={!!item}
       actions={
         <div className='flex flex-wrap gap-2'>
           {draft ? (
@@ -191,14 +180,7 @@ export function TemplateBrowser() {
             >
               <ArrowLeft /> Back to draft
             </Button>
-          ) : (
-            <Link
-              className='self-center text-sm text-muted-foreground hover:text-foreground'
-              to='/customize'
-            >
-              All tools
-            </Link>
-          )}
+          ) : null}
           {!item && account && (
             <Button
               variant='outline'
@@ -214,6 +196,26 @@ export function TemplateBrowser() {
       <section className='template-setup-page min-w-0'>
         {item ? (
           <article className='template-detail'>
+            <nav
+              aria-label='Breadcrumb'
+              className='flex items-center gap-2 text-sm text-muted-foreground'
+            >
+              <button
+                className='hover:text-foreground'
+                onClick={() => open(undefined)}
+              >
+                Templates
+              </button>
+              <ChevronRight aria-hidden className='size-3' />
+              <span aria-current='page' className='truncate text-foreground'>
+                {item.name}
+              </span>
+              {draft && (
+                <button className='ms-auto shrink-0' onClick={() => resume()}>
+                  Back to draft
+                </button>
+              )}
+            </nav>
             <header className='flex flex-wrap items-center gap-4 border-b py-5'>
               <Icon item={item} />
               <div className='min-w-0 flex-1 basis-40'>
@@ -229,15 +231,15 @@ export function TemplateBrowser() {
                 <Button
                   className='w-full @lg/content:w-auto'
                   disabled={!release?.usable}
-                  onClick={() => resume(item)}
+                  onClick={() => resume(release)}
                 >
                   Use template <ArrowRight />
                 </Button>
               )}
             </header>
-            <div className='grid items-start gap-7 pt-6 @3xl/content:grid-cols-[minmax(0,1fr)_16rem]'>
+            <div className='grid items-start gap-8 pt-7 @3xl/content:grid-cols-[minmax(0,1fr)_14rem] @3xl/content:gap-16'>
               <div className='min-w-0 space-y-6'>
-                <p className='max-w-prose leading-relaxed'>{item.summary}</p>
+                <p className='text-[15px] leading-6'>{item.summary}</p>
                 {detail.isError ? (
                   <Button
                     variant='outline'
@@ -257,34 +259,42 @@ export function TemplateBrowser() {
                     {release.soul && (
                       <Personality text={release.soul} summary={item.summary} />
                     )}
-                    {!!release.dependencies?.length && (
-                      <section>
-                        <h3 className='mb-3 font-medium'>Included tools</h3>
-                        <ul className='divide-y rounded-xl border bg-card'>
-                          {release.dependencies.map((tool, i) => (
-                            <li
-                              key={i}
-                              className='flex items-center gap-3 px-4 py-3 text-sm'
-                            >
-                              <Package className='size-4 shrink-0 text-muted-foreground' />
-                              <span className='min-w-0 wrap-anywhere'>
-                                {tool.label}
-                              </span>
-                              <span className='ms-auto text-xs text-muted-foreground capitalize'>
-                                {tool.kind} {tool.version}
-                              </span>
-                            </li>
-                          ))}
+                    {Array.from(
+                      new Set(release.dependencies?.map((t) => t.kind))
+                    ).map((kind) => (
+                      <section key={kind}>
+                        <h3 className='mb-2 text-sm text-muted-foreground capitalize'>
+                          {kind}s
+                        </h3>
+                        <ul className='divide-y rounded-2xl bg-card'>
+                          {release.dependencies
+                            ?.filter((t) => t.kind === kind)
+                            .map((tool) => (
+                              <li
+                                key={tool.label}
+                                className='flex items-center gap-3 p-4 text-sm'
+                              >
+                                <span className='grid size-9 shrink-0 place-items-center rounded-lg bg-muted'>
+                                  <Package className='size-4' />
+                                </span>
+                                <span className='min-w-0 font-medium wrap-anywhere'>
+                                  {tool.label}
+                                </span>
+                                <span className='ms-auto text-xs text-muted-foreground'>
+                                  {tool.version}
+                                </span>
+                              </li>
+                            ))}
                         </ul>
                       </section>
-                    )}
+                    ))}
                   </>
                 )}
               </div>
               <aside className='min-w-0 space-y-4'>
-                <section className='rounded-xl border bg-card px-4'>
-                  <h3 className='pt-4 pb-1 font-medium'>Template details</h3>
-                  <dl className='divide-y text-sm'>
+                <section className='min-w-0'>
+                  <h3 className='sr-only'>Template details</h3>
+                  <dl className='space-y-5 text-sm'>
                     {[
                       ['Version', item.version],
                       ['Category', item.categories.join(', ')],
@@ -306,38 +316,35 @@ export function TemplateBrowser() {
                       ['Includes', release?.includes?.join(' · ')],
                     ].map(([label, value]) =>
                       value != null && value !== '' ? (
-                        <div
-                          key={label}
-                          className='flex justify-between gap-2 py-3'
-                        >
-                          <dt className='text-muted-foreground'>{label}</dt>
-                          <dd className='text-right capitalize tabular-nums'>
-                            {value}
-                          </dd>
+                        <div key={label} className='grid gap-1.5'>
+                          <dt className='text-xs text-muted-foreground'>
+                            {label}
+                          </dt>
+                          <dd className='capitalize tabular-nums'>{value}</dd>
                         </div>
                       ) : null
                     )}
                   </dl>
                 </section>
-                <p className='px-1 text-xs leading-relaxed text-muted-foreground'>
-                  Your draft uses the template name and artwork only.
-                </p>
               </aside>
             </div>
           </article>
         ) : (
           <>
-            <label className='relative block'>
-              <Search className='absolute start-3 top-2.5 size-4 text-muted-foreground' />
-              <Input
-                type='search'
-                aria-label='Search templates'
-                placeholder='Search templates'
-                className='ps-9'
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
-            </label>
+            <div className='flex items-center gap-3'>
+              <label className='relative min-w-0 flex-1'>
+                <Search className='absolute start-3 top-2.5 size-4 text-muted-foreground' />
+                <Input
+                  type='search'
+                  aria-label='Search templates'
+                  placeholder='Search templates'
+                  className='ps-9'
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+              </label>
+              {picker}
+            </div>
             <nav
               className='profile-catalog-chips mt-3'
               aria-label='Template categories'
@@ -401,37 +408,73 @@ export function TemplateBrowser() {
   )
 }
 
-function Personality({ text, summary }: { text: string; summary: string }) {
+export function Personality({
+  text,
+  summary,
+}: {
+  text: string
+  summary: string
+}) {
+  return (
+    <DocumentPreview
+      text={text}
+      summary={summary}
+      title='Personality'
+      file='SOUL.md'
+    />
+  )
+}
+export function DocumentPreview({
+  title,
+  file,
+  text,
+  summary,
+}: {
+  text: string
+  summary: string
+  title: string
+  file?: string
+}) {
   const [expanded, toggle] = useState(false)
   // Render the document as text. Never load remote images or execute markup.
   const blocks = text
     .trim()
-    .split(/\n\s*\n/)
+    .split(/(```[^\n]*\n[\s\S]*?```)/)
+    .flatMap((part, i) => (i % 2 ? [part] : part.split(/\n\s*\n/)))
+    .map((b) => b.trim())
+    .filter(Boolean)
     .filter(
-      (b) =>
-        !/^#\s/.test(b) && b.trim() !== summary && b.trim() !== '## Purpose'
+      (b) => !file || (!/^#\s/.test(b) && b !== summary && b !== '## Purpose')
     )
   const clipped = blocks.length > 3 || text.length > 600
   return (
     <section>
-      <div className='mb-3 flex items-center justify-between'>
-        <h3 className='font-medium'>Personality</h3>
-        <span className='flex items-center gap-1.5 text-xs text-muted-foreground'>
-          <FileText className='size-3.5' />
-          SOUL.md
-        </span>
+      <div className='mb-2 flex items-center gap-2 text-sm text-muted-foreground'>
+        <h3 className='font-medium'>{title}</h3>
+        {file && (
+          <span className='rounded-md bg-muted px-2 py-1 font-mono text-xs'>
+            {file}
+          </span>
+        )}
       </div>
-      <div className='overflow-hidden rounded-xl border bg-card'>
+      <div className='overflow-hidden rounded-2xl bg-card'>
         <div
           className={
             clipped && !expanded
-              ? 'max-h-56 overflow-hidden [mask-image:linear-gradient(black_75%,transparent)]'
+              ? 'max-h-32 overflow-hidden [mask-image:linear-gradient(black_75%,transparent)]'
               : ''
           }
         >
           <div className='space-y-3 p-5 text-sm leading-relaxed wrap-anywhere'>
             {blocks.map((b, i) =>
-              b.startsWith('##') ? (
+              b.startsWith('```') ? (
+                <pre
+                  key={i}
+                  className='overflow-x-auto rounded-xl bg-background/60 p-4 text-xs leading-relaxed'
+                >
+                  <code>{b.slice(b.indexOf('\n') + 1, -3).trimEnd()}</code>
+                </pre>
+              ) : /^#+\s/.test(b) ? (
                 <h4 key={i} className='font-semibold'>
                   {b.replace(/^#+\s*/, '')}
                 </h4>
@@ -457,11 +500,11 @@ function Personality({ text, summary }: { text: string; summary: string }) {
         </div>
         {clipped && (
           <button
-            className='flex w-full items-center justify-center gap-2 border-t p-3 text-sm text-muted-foreground hover:bg-muted hover:text-foreground'
+            className='flex w-full items-center gap-2 px-5 py-3 text-sm text-muted-foreground hover:bg-muted hover:text-foreground'
             aria-expanded={expanded}
             onClick={() => toggle(!expanded)}
           >
-            {expanded ? 'Show less' : 'Read more'}
+            {expanded ? 'Show less' : 'Show more'}
             <ChevronDown
               className={expanded ? 'size-4 rotate-180' : 'size-4'}
             />
