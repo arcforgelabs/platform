@@ -34,34 +34,18 @@ resource "grafana_dashboard" "fleet" {
   folder    = grafana_folder.box.uid
   overwrite = false
   config_json = jsonencode({
-    uid           = "managed-box-health"
-    title         = "Managed VPS health"
-    schemaVersion = 42
-    annotations = { list = [{
-      builtIn    = 1
-      datasource = { type = "grafana", uid = "-- Grafana --" }
-      enable     = true
-      hide       = true
-      iconColor  = "rgba(0, 211, 255, 1)"
-      name       = "Annotations & Alerts"
-      type       = "dashboard"
-    }] }
-    editable             = true
-    fiscalYearStartMonth = 0
-    graphTooltip         = 0
-    links                = []
-    timepicker           = {}
-    timezone             = ""
-    weekStart            = ""
-    tags                 = ["support"]
-    refresh              = "5m"
-    time                 = { from = "now-24h", to = "now" }
+    uid   = "managed-box-health"
+    title = "Managed VPS health"
+    # Match the classic dashboard API used by the provider, not the migrated viewer model.
+    schemaVersion = 39
+    tags          = ["support"]
+    refresh       = "5m"
+    time          = { from = "now-24h", to = "now" }
     templating = { list = [{
       name       = "box", label = "Box", type = "query", multi = true, includeAll = true, allValue = ".+"
       current    = { text = "All", value = "$__all" }
       datasource = { type = "prometheus", uid = local.prom }
       query      = "label_values(up{collector=\"alloy-status\"}, box)"
-      options    = []
       refresh    = 2
     }] }
     panels = [for i, p in local.fleet_panels : {

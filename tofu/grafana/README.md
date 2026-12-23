@@ -23,6 +23,10 @@ Use the journal and source checks above. Verify inventory sync, the private
 folder, permissions and the exact panel 9 A change independently before
 confirmation. Never activate unrelated tool changes for this cut.
 
+Compare the plan with the classic API response from `GET /api/dashboards/uid/:uid`
+(schema 39 for revision 1). The viewer can render that same revision as schema
+42 with extra defaults. Stop if the plan includes that migration.
+
 The provider drops panel IDs and forces overwrite on update. The wrapper
 checks a targeted plan against the complete revision 1 dashboard, checks
 sharing and permissions, then repeats the checks after confirmation. It
