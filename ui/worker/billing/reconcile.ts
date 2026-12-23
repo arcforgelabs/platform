@@ -56,7 +56,7 @@ export async function reconcile(
   const { accountId, customer, live } = pilot
   const { results } = await db
     .prepare(
-      'SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? ORDER BY id LIMIT 21'
+      "SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? AND NOT (origin = 'sandbox-order' AND COALESCE(request_livemode, 1) = 0) ORDER BY id LIMIT 21"
     )
     .bind(accountId)
     .all<Order>()

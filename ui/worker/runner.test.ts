@@ -34,6 +34,7 @@ beforeAll(async () => {
   for (const file of [
     '0001_checkout.sql',
     '0002_order_account.sql',
+    '0008_embedded_checkout.sql',
     '0003_account_audit.sql',
     '0005_order_runner.sql',
     '0010_box_backups.sql',
@@ -48,7 +49,7 @@ beforeAll(async () => {
     )
     await db.batch(
       sql
-        .split(';')
+        .split(/;(?!\s*END;)/)
         .filter((s) => s.trim())
         .map((s) => db.prepare(s))
     )

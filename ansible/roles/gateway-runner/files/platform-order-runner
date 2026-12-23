@@ -1727,6 +1727,50 @@ def timing_lines(times: dict) -> list:
     return lines
 
 
+def sandbox_key(slot):
+    try:
+        with open(SECRETS + "/order-runner/stripe-sandbox-" + slot, encoding="ascii") as f:
+            key = f.read(256).strip()
+        if re.fullmatch(r"rk_test_[A-Za-z0-9]{20,200}", key):
+            return key
+    except (OSError, ValueError):
+        pass
+    raise Wait("sandbox Stripe slot unavailable")
+
+
+def order_provider(row, deps, removing=False):
+    """No provider fallback. Only the installed order may use test credentials."""
+    if "sandbox_reader" not in deps:
+        return deps["stripe"], None
+    candidate = deps["candidate"]({**row, "livemode": False})
+    if candidate is None:
+        if row.get("sandbox") is not None:
+            raise Refused("no installed binding for this sandbox order")
+        return deps["stripe"], None
+    sub_id = row.get("subscription_id")
+    if (row.get("sandbox") is not True or row.get("sku") != "personal"
+            or not isinstance(sub_id, str) or not SUBSCRIPTION.fullmatch(sub_id)):
+        raise Refused("invalid sandbox order")
+    state = load_state(deps, row["order_id"])
+    if state and (state.get("test_candidate") != candidate or state.get("test_subscription") != sub_id):
+        raise Refused("sandbox subscription or candidate changed")
+    if removing and (not state or state.get("cut") != candidate or state.get("box") != row.get("box_id") or 9 not in state.get("done", [])
+                     or state.get("order", {}).get("account_id") != row["account_id"]
+                     or state["order"].get("livemode") is not False):
+        raise Refused("no matching completed sandbox build")
+
+    def read(path):
+        if path.split("?")[0] != "/v1/subscriptions/" + sub_id:
+            raise Refused("unexpected sandbox read")
+        sub = deps["sandbox_reader"](path)
+        if (sub.get("livemode") is not False or sub.get("id") != sub_id
+                or sub.get("metadata", {}).get("order_id") != row["order_id"]):
+            raise Refused("unexpected sandbox subscription")
+        return sub
+
+    return read, candidate
+
+
 def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     """Stages 1 to 3 of one order from a checkout of main at main_sha.
 
@@ -1740,7 +1784,10 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     """
     api, gh = deps["api"], deps["gh"]
     catalogue, test_accounts, promotions = load_catalogue(root)
-    order = verify_order(row, deps["stripe"], deps["owner"], catalogue, test_accounts, promotions)
+    reader, selected = order_provider(row, deps)
+    order = verify_order(row, reader, deps["owner"], catalogue, test_accounts, promotions)
+    if selected and (order["livemode"] is not False or not order["buyer_uid"]):
+        raise Refused("sandbox purchase requires the authenticated owner")
     api.report(order["order_id"], "building", 1)
     state = load_state(deps, order["order_id"])
     path = f"{CUSTOMERS}/{order['account_id']}.yaml"
@@ -1766,7 +1813,10 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
                                          deps["choose"], build, plan_of(order["sku"], catalogue))
         state = {"order": order, "box": box, "build": box_build(rendered, order["account_id"], box),
                  "rendered": rendered, "on_main": not new}
-        if "candidate" in deps:
+        if selected:
+            state["test_subscription"] = row["subscription_id"]
+            state["test_candidate"] = selected
+        elif "candidate" in deps:
             candidate = deps["candidate"](order)
             if candidate is not None:
                 state["test_candidate"] = candidate
@@ -2842,7 +2892,7 @@ def stripe_writer(key: str, call=https):
     return cancel
 
 
-def verify_removal(row: dict, existing: str | None, stripe_get, is_owner) -> dict:
+def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, sandbox=False) -> dict:
     """Stage 1: the ask from the console row, checked again. Returns
     {removal_id, account, box, order_id, sub, build, moved}."""
     if not isinstance(row, dict):
@@ -2851,6 +2901,10 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner) -> dic
     # Never silently discard a future agent, generation or PAYG scope.
     fields = {"removal_id", "account_id", "box_id", "order_id", "sku", "subscription_id",
               "requested_by", "requested_at", "state", "stage"}
+    if sandbox:
+        fields.add("sandbox")
+        if row.get("sandbox") is not True:
+            raise Refused("sandbox removal lost its order binding")
     if (set(row) != fields or row.get("state") not in ("requested", "removing")
             or type(row.get("stage")) is not int
             or (row["stage"] != 0 if row["state"] == "requested" else not 1 <= row["stage"] <= 7)):
@@ -3096,7 +3150,8 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     if "main" in deps:
         main_sha = deps["main"]()
     existing = blob_at(gh, path, main_sha).decode("utf-8", "replace") or None
-    ask = verify_removal(row, existing, deps["stripe"], deps["owner"])
+    reader, sandbox = order_provider(row, deps, removing=True)
+    ask = verify_removal(row, existing, reader, deps["owner"], sandbox=bool(sandbox))
     box, account, build = ask["box"], ask["account"], ask["build"]
     seen = int(row.get("stage") or 0) if isinstance(row.get("stage"), int) else 0
     record = open_removal_record(gh, ask)
@@ -3112,7 +3167,7 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     def recheck(*, moved, canceled=True):
         if "main" in deps:
             current = blob_at(gh, path, deps["main"]()).decode("utf-8")
-            latest = verify_removal(row, current, deps["stripe"], deps["owner"])
+            latest = verify_removal(row, current, reader, deps["owner"], sandbox=bool(sandbox))
             if (latest["moved"] != moved or latest["build"] != build
                     or (canceled and latest["status"] != "canceled")):
                 raise Refused("the current removal is no longer confirmed")
@@ -3123,18 +3178,27 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
 
     step(2)
     if seen < 6 and "removal_server" in deps:
-        with deps["checkout"](main_sha) as dest:
+        with (deps["checkout"](sandbox, data=main_sha) if sandbox else deps["checkout"](main_sha)) as dest:
             identity = deps["removal_server"](dest, row, build)
             removal_fence(deps["state"], ask, identity, resume=seen >= 3)
     if not ask["moved"] and seen < 3:
         recheck(moved=False, canceled=False)
-        deps["gateway"]("backup-now", box, main_sha)
+        if sandbox:
+            deps["gateway"]("backup-now", box, sandbox, main_sha)
+        else:
+            deps["gateway"]("backup-now", box, main_sha)
         step(3, f"Stage 3: a last verified backup of `{box}` is in `{box}-gw-backups`.")
     if ask["status"] != "canceled":
         recheck(moved=False, canceled=False)
-        deps["cancel"](ask["sub"])
+        if sandbox:
+            result = deps["sandbox_cancel"](ask["sub"])
+            if (result.get("livemode") is not False or result.get("id") != ask["sub"]
+                    or result.get("status") != "canceled"):
+                raise Refused("sandbox cancellation not confirmed")
+        else:
+            deps["cancel"](ask["sub"])
         # A successful transport response alone is not cancellation evidence.
-        confirmed = verify_removal(row, existing, deps["stripe"], deps["owner"])
+        confirmed = verify_removal(row, existing, reader, deps["owner"], sandbox=bool(sandbox))
         if confirmed["status"] != "canceled":
             raise Refused("Stripe cancellation is not confirmed")
         step(4, f"Stage 4: Stripe subscription `{ask['sub']}` cancelled now, with no proration and no refund.")
@@ -3149,7 +3213,7 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
                 title=f"feat(customers): delete box {box} of account {account} (order runner)")
         sha = soon(retire, {**deps, "soon_for": min(60, deps.get("soon_for", 0))})
         step(5, f"Stage 5: `{path}` moves `{box}` to removed, merged as {sha}.")
-    with deps["checkout"](sha) as dest:
+    with (deps["checkout"](sandbox, data=sha) if sandbox else deps["checkout"](sha)) as dest:
         stack, tofu = box_state(box), deps["tofu"]
         tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
         planfile, plan = saved_plan(tofu, dest, stack, f"removal-{rid}-customers", deps["state"])
@@ -4641,6 +4705,8 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
             if archive_only:
                 return archive_tick(deps, main_sha)
             deps["candidate"] = lambda order: test_order_cut(order, approved, root)
+            deps["sandbox_reader"] = lambda path: stripe_reader(sandbox_key("read"))(path)
+            deps["sandbox_cancel"] = lambda sid: stripe_writer(sandbox_key("cancel"))(sid)
             return tick(deps, root, main_sha, pool=True)
     except Exception as error:
         # Before any order started: GitHub, the lock, a key file. No halt;

@@ -2564,10 +2564,36 @@ class PromotedCut(unittest.TestCase):
             invoice = {"status": "paid", "livemode": False, "total": 4500, "amount_paid": 4500}
             deps.update(Tick().deps(d, api, stripe=lambda path: subscription(livemode=False, latest_invoice=invoice), gh=gh))
             deps["candidate"] = candidate
+            api.rows = [row(sandbox=True)]
+            deps["stripe"] = lambda path: self.fail("sandbox read reached live Stripe")
+            deps["sandbox_reader"] = lambda path: subscription(id=SUB, livemode=False, latest_invoice=invoice)
             self.assertEqual(r.tick(deps, d, MAIN), 0)
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
             return r.load_state(deps, ORDER_A), gh
         return r.build_box(state, deps), gh
+
+    def test_sandbox_route_requires_matching_progress_before_delete(self):
+        sub = subscription(id=SUB, livemode=False)
+        state = {"order": order(livemode=False), "test_candidate": LATER_CUT, "test_subscription": SUB,
+                 "box": "c7k2mq", "cut": LATER_CUT, "done": [9]}
+        deps = {"candidate": lambda o: LATER_CUT, "progress": mock.Mock(), "stripe": mock.Mock(),
+                "sandbox_reader": mock.Mock(return_value=sub)}
+        deps["progress"].load.return_value = state
+        ask = removal_row(sandbox=True, sku="personal", subscription_id=SUB)
+        for override in ({"subscription_id": "sub_other12345"}, {"box_id": "b4x9tz"}, {"sandbox": False}):
+            with self.assertRaises(r.Refused):
+                r.order_provider({**ask, **override}, deps, removing=True)
+        deps["sandbox_reader"].assert_not_called()
+        read, chosen = r.order_provider(ask, deps, removing=True)
+        self.assertEqual(chosen, LATER_CUT)
+        self.assertEqual(read("/v1/subscriptions/" + SUB), sub)
+        sub["livemode"] = True
+        with self.assertRaises(r.Refused):
+            read("/v1/subscriptions/" + SUB)
+        deps["candidate"] = lambda o: None
+        with self.assertRaises(r.Refused):
+            r.order_provider(ask, deps)
+        deps["stripe"].assert_not_called()
 
     def test_one_non_live_order_uses_verified_candidate_through_restore(self):
         with tempfile.TemporaryDirectory() as d:
@@ -2588,6 +2614,7 @@ class PromotedCut(unittest.TestCase):
                 tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
                 result, gh = self.run_build(d, tofu, candidate=select)
                 self.assertEqual(approved.snapshot.call_args_list, [mock.call(LATER_CUT)] * 2)
+                self.assertEqual(result["test_subscription"], SUB)
                 self.assertEqual(result["cut"], LATER_CUT)
                 self.assertIn((LATER_CUT, MERGE), self.checkouts)
                 self.assertEqual(self.ran, [("restore-test", LATER_CUT, MERGE)])
@@ -3379,6 +3406,38 @@ class RemoveBox(unittest.TestCase):
                 "cancel": cancel,
                 "gateway": lambda mode, box, sha: self.ran.append((mode, box, sha)),
                 "checkout": checkout}
+
+    def test_sandbox_delete_retries_use_the_build_cut_and_never_live_billing(self):
+        for status in ("active", "canceled"):
+            gh = FakeGitHub()
+            gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+            before = [{"name": "c7k2mq", "account": "c7k2mq"}, {"name": "b4x9tz", "account": "c7k2mq"}]
+            console = {"resource_changes": [change(r.CLAWS_KV, ["update"], "cloudflare_workers_kv",
+                                                   {"value": json.dumps(before)}, {"value": json.dumps(before[1:])})]}
+            tofu = FakeTofu({"tofu/customers@box-c7k2mq": [delete_plan(bucket=False)],
+                             "tofu/console": [console]})
+            deps = self.deps(gh, tofu, RemovalAPI())
+            sub = subscription(id=SUB, livemode=False, status=status)
+            def cancel(sid):
+                self.assertEqual(sid, SUB)
+                sub["status"] = "canceled"
+                return sub
+            state = {"order": order(livemode=False), "test_candidate": LATER_CUT, "cut": LATER_CUT,
+                     "test_subscription": SUB, "box": "c7k2mq", "done": [9]}
+            original = deps["checkout"]
+            deps.update(candidate=lambda o: LATER_CUT, progress=mock.Mock(), gateway=mock.Mock(),
+                        main=lambda: MERGE if gh.merged else MAIN, removal_server=lambda *args: "original",
+                        stripe=lambda path: self.fail("sandbox recheck reached live Stripe"),
+                        sandbox_reader=lambda path: sub, sandbox_cancel=mock.Mock(side_effect=cancel),
+                        checkout=mock.Mock(side_effect=lambda code, data=None: original(code)))
+            deps["progress"].load.return_value = state
+            r.remove_box(removal_row(sandbox=True, sku="personal", subscription_id=SUB), deps, MAIN)
+            deps["gateway"].assert_called_once_with("backup-now", "c7k2mq", LATER_CUT, MAIN)
+            self.assertEqual(deps["checkout"].call_args_list[:2],
+                             [mock.call(LATER_CUT, data=MAIN), mock.call(LATER_CUT, data=MERGE)])
+            deps["retire_router"].assert_called_once_with("c7k2mq", "c7k2mq")
+            self.assertEqual(deps["sandbox_cancel"].call_count, int(status == "active"))
+            self.assertEqual(self.cancelled, [])
 
     def test_impossible_progress_never_skips_backup(self):
         for pending in (removal_row(stage=5), removal_row(state="removing", stage=5),

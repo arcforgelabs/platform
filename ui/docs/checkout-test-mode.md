@@ -189,3 +189,13 @@ webhook replay and reload). No sandbox key was admitted for this source task.
 Synthetic provider fixtures are not real sandbox proof. Draft prices are not
 released by this change. Charged live proof, paid add-ons and live settings
 require their separate explicit authority; do not resume held #1265/#1166 cuts.
+
+## One hosted sandbox order with a real VPS
+
+This opt-in test costs real infrastructure money. Leave the shared order cut and all live Stripe credentials unchanged.
+
+1. Record the release and the permitted owner, account, Personal price and fresh UUIDv4 in the private deployment journal. Verify the installed candidate, empty shared plans and applied Console version. Set the runner's reviewed `platform_order_candidate` to that account, order UUID and candidate commit. Keep it until deletion completes.
+2. Register a Stripe sandbox HTTPS destination for `invoice.paid` at `/webhooks/stripe?sandbox=1` on the Console origin. Use a Stripe version with invoice parent subscription details. After Staff approval use the direct hardware operator command `sudo -n /usr/local/sbin/place-key <slot> --private-terminal` with the fixed `sandbox-checkout`, `sandbox-webhook`, `sandbox-read` and `sandbox-cancel` slots. Confirm subscriptions write is available for cancellation. Never use a CLI signing secret.
+3. Set Console `sandbox_order` with the same `account` and `order`, the SHA-256 hex digest of the trimmed lowercase owner email as `buyer` and the sandbox monthly AUD 865 Personal price ID as `price`. Verify the separate bindings and normal live checkout before choosing **Personal sandbox test** as that owner. Stop if Stripe shows live mode. Save the returned order ID, session, subscription and new box ID privately.
+4. Follow the normal runner to stage 9. Check the stage 8 restore receipt, the running sandbox image, available tools, isolation and OpenClaw update settings. Delete only that new box through the platform. Verify the last backup, canceled test subscription, empty box resource plan, removal from the Console and retained backups per policy.
+5. Remove both opt-ins by reviewed deployment, retire the destination and dedicated keys, verify the offer is gone and record the receipts. On failure retain the binding for recovery and reconcile the original order before retrying.

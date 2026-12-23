@@ -96,7 +96,7 @@ export function billingRoute(portal: (ctx: RouteContext) => PortalPort | null) {
     const orders = (
       await db
         .prepare(
-          'SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL ORDER BY paid_at'
+          'SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL AND COALESCE(request_livemode, 1) <> 0 ORDER BY paid_at'
         )
         .bind(accountId)
         .all<Order>()

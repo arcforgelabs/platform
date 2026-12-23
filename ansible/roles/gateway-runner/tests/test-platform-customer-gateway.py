@@ -2700,6 +2700,9 @@ class DataCommit(unittest.TestCase):
         code, data = "e" * 40, "c" * 40
         self.assertEqual(pcg.split_data(["apply", "bx4k9t", code, "--data", data]), (["apply", "bx4k9t", code], data))
         self.assertEqual(pcg.split_data(["users", "bx4k9t", code, "--data", data]), (["users", "bx4k9t", code], data))
+        self.assertEqual(pcg.split_data(["backup-now", "bx4k9t", code, "--data", data]), (["backup-now", "bx4k9t", code], data))
+        with self.assertRaises(SystemExit):
+            pcg.split_data(["backup-now", "bx4k9t", code, "--data", "main"])
         # Customer files come from main only, never from a release branch.
         self.assertIn("rs.resolve(token_tool.github, repo, token, data, trains=False)", open(os.path.join(FILES, "platform-customer-gateway")).read())
         self.assertEqual(pcg.split_data(["restore-test", "bx4k9t", code]), (["restore-test", "bx4k9t", code], ""))

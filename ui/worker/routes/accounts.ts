@@ -21,6 +21,9 @@ import {
   accountOrderStatus,
   accountProducts,
   createAccountOrder,
+  permittedTest,
+  orderEnv,
+  TEST_OFFER,
   firstBoxStatus,
   resumeAccountOrder,
   type Offer,
@@ -74,13 +77,34 @@ export interface OrdersPort {
   ): Promise<{ status: string; account_id?: string | null }>
 }
 
-export function ordersFrom(env: CheckoutEnv): OrdersPort {
+export function ordersFrom(env: CheckoutEnv, email = ''): OrdersPort {
   return {
-    products: (accountId) => accountProducts(env, accountId),
-    resume: (uid, orderId, accountId) =>
-      resumeAccountOrder(env, uid, orderId, accountId),
-    create: (input) => createAccountOrder(env, input),
-    status: (accountId, orderId) => accountOrderStatus(env, accountId, orderId),
+    products: async (accountId) => {
+      const offers = await accountProducts(env, accountId)
+      if (await permittedTest(env, accountId ?? null, email))
+        offers.push({
+          sku: TEST_OFFER,
+          label: 'Personal sandbox test',
+          summary: 'Real VPS with hosting costs. Stripe payment is simulated.',
+          price_aud_month: 865,
+          on_sale: true,
+        })
+      return offers
+    },
+    resume: async (uid, orderId, accountId) =>
+      resumeAccountOrder(
+        await orderEnv(env, accountId ?? null, email, orderId),
+        uid,
+        orderId,
+        accountId
+      ),
+    create: (input) => createAccountOrder(env, input, email),
+    status: async (accountId, orderId) =>
+      accountOrderStatus(
+        await orderEnv(env, accountId, email, orderId),
+        accountId,
+        orderId
+      ),
     firstStatus: (uid, orderId) => firstBoxStatus(env, uid, orderId),
   }
 }
@@ -344,4 +368,7 @@ async function orderRoute(
 
 // index.ts joins this. Orders read Stripe and D1 from the Worker's env.
 export const handleAccounts: Route = (request, ctx) =>
-  accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx)
+  accountsRoute((c) => ordersFrom(c.checkout ?? {}, c.identity.email))(
+    request,
+    ctx
+  )

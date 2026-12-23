@@ -77,6 +77,41 @@ class PlaceKeyTests(unittest.TestCase):
         pk.check_file(os.path.join(self.dir, slot))
         self.assertFalse(os.path.exists(os.path.join(self.dir, "billing/openai-provisioner")))
 
+    def test_private_sandbox_inputs_are_independent_and_never_replace(self):
+        folder = os.path.join(self.dir, "apply")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        env_path = os.path.join(folder, "console.env")
+        with open(env_path, "w") as stream:
+            stream.write("TF_VAR_stripe_secret_key=preserved\n")
+        os.chmod(env_path, 0o600)
+        patch = unittest.mock.patch
+        out = io.StringIO()
+        with (patch.object(pk, "require_local_owner_slot") as approval,
+              patch.object(pk.getpass, "getpass") as prompt,
+              patch.object(sys.stdin, "isatty", return_value=True),
+              redirect_stdout(out), redirect_stderr(out), patch.object(out, "isatty", return_value=True),
+              patch.dict(os.environ, SUDO_USER="samuel")):
+            for slot, dest in pk.SANDBOX_SLOTS.items():
+                args = [slot, "--private-terminal"]
+                secret = ("whsec_" if slot == "sandbox-webhook" else "rk_test_") + "a" * 32
+                for bad in (list(dest), [*dest, "--replace"], args + ["--replace"], args):
+                    with self.assertRaises(SystemExit):
+                        pk.main(bad, stdin=secret, secrets=self.dir)
+                with patch.dict(os.environ, SUDO_USER="other"), self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                prompt.return_value = "rk_live_" + "b" * 32
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                prompt.return_value = secret
+                pk.main(args, secrets=self.dir)
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                self.assertNotIn(secret, out.getvalue())
+            self.assertEqual(approval.call_count, 12)
+            self.assertEqual(prompt.call_count, 8)
+        with open(env_path) as stream:
+            self.assertIn("TF_VAR_stripe_secret_key=preserved", stream.read())
+
     def test_private_openai_terminal(self):
         args = ["billing/openai-provisioner", "--private-terminal"]
         secret = "sk-admin-" + "x" * 48
@@ -1173,6 +1208,10 @@ class PlaceKeyTests(unittest.TestCase):
 
     def test_key_files_of_root_jobs(self):
         stripe = "rk_live_" + "A1b2" * 8
+        for slot in ("read", "cancel"):
+            target = "order-runner/stripe-sandbox-" + slot
+            self.assertNotEqual(self.run_main([target], "rk_live_" + "A1b2" * 8)[0], 0)
+            self.assertNotEqual(self.run_main([target], "rk_test_" + "A1b2" * 8)[0], 0)
         code, out, _ = self.run_main(["order-runner/stripe-restricted-key"], stripe + "\n")
         self.assertEqual((code, out), (0, "place-key: order-runner/stripe-restricted-key added\n"))
         folder = os.path.join(self.dir, "order-runner")

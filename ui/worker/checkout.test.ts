@@ -15,6 +15,8 @@ import {
   Rejection,
   accountProducts,
   createAccountOrder,
+  orderEnv,
+  handleCheckout,
   gstRates,
   openAccount,
   type CheckoutEnv,
@@ -302,6 +304,7 @@ beforeAll(async () => {
   for (const file of [
     '0001_checkout.sql',
     '0002_order_account.sql',
+    '0008_embedded_checkout.sql',
     '0003_account_audit.sql',
     '0009_cancel_feedback.sql',
   ]) {
@@ -311,7 +314,7 @@ beforeAll(async () => {
     )
     await db.batch(
       migration
-        .split(';')
+        .split(/;(?!\s*END;)/)
         .filter((sql) => sql.trim())
         .map((sql) => db.prepare(sql))
     )
@@ -972,6 +975,172 @@ describe('account order with a grant', () => {
   }
   afterAll(() => vi.unstubAllGlobals())
 
+  it('binds one simulated purchase to the named owner without inheriting live tax or grants', async () => {
+    const t = setup(true, { 'c235hc/personal': 'other' }, 'draft')
+    const email = 'test@example.org'
+    const buyer = Buffer.from(
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email))
+    ).toString('hex')
+    const g = {
+      account: 'c235hc',
+      buyer,
+      order: crypto.randomUUID(),
+      price: 'price_test',
+    }
+    const env = {
+      ...t.env,
+      SANDBOX_ORDER: JSON.stringify(g),
+      SANDBOX_CHECKOUT_KEY: 'rk_test_' + 'a'.repeat(24),
+      SANDBOX_WEBHOOK_SECRET: 'whsec_' + 'b'.repeat(24),
+    }
+    const input = {
+      accountId: g.account,
+      sku: 'personal-sandbox',
+      uid: 'u-1',
+      agentName: 'Proof',
+      requestId: crypto.randomUUID(),
+    }
+    const provider = vi.fn(async () =>
+      Response.json({
+        id: g.price,
+        active: true,
+        livemode: false,
+        type: 'recurring',
+        currency: 'aud',
+        unit_amount: 86500,
+      })
+    )
+    vi.stubGlobal('fetch', provider)
+    await expect(
+      createAccountOrder(env, input, 'other@example.org')
+    ).rejects.toMatchObject({ status: 403 })
+    await expect(
+      createAccountOrder(env, { ...input, accountId: 'c0test' }, email)
+    ).rejects.toMatchObject({ status: 403 })
+    await expect(
+      createAccountOrder(
+        { ...env, SANDBOX_CHECKOUT_KEY: env.STRIPE_SECRET_KEY },
+        input,
+        email
+      )
+    ).rejects.toMatchObject({ status: 403 })
+    expect(provider).not.toHaveBeenCalled()
+    await expect(createAccountOrder(env, input, email)).resolves.toEqual({
+      order_id: g.order,
+    })
+    expect(t.rows[0][3]).toBe('personal')
+    expect(t.rows[0][15]).toBe(0)
+    expect(t.sent[0].has('discounts[0][coupon]')).toBe(false)
+    expect(t.sent[0].has('line_items[0][tax_rates][0]')).toBe(false)
+    expect(
+      (await orderEnv(env, g.account, email, g.order)).STRIPE_SECRET_KEY
+    ).toBe(env.SANDBOX_CHECKOUT_KEY)
+    expect(await orderEnv(env, g.account, email, crypto.randomUUID())).toBe(env)
+    const payload = JSON.stringify({
+      object: 'event',
+      id: 'evt_synthetic',
+      type: 'invoice.paid',
+      livemode: false,
+      data: { object: { livemode: false } },
+    })
+    const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+      payload,
+      secret: env.SANDBOX_WEBHOOK_SECRET,
+    })
+    const send = (path: string) =>
+      handleCheckout(
+        new Request(origin + '/webhooks/stripe' + path, {
+          method: 'POST',
+          headers: { 'stripe-signature': signature },
+          body: payload,
+        }),
+        env
+      )
+    expect((await send('')).status).toBe(400)
+    expect((await send('?sandbox=1')).status).toBe(200)
+    expect(t.rows).toHaveLength(1)
+    const metadata = { order_id: g.order }
+    const invoice = {
+      id: 'in_example',
+      status: 'paid',
+      billing_reason: 'subscription_create',
+      livemode: false,
+      parent: {
+        subscription_details: { metadata, subscription: 'sub_example' },
+      },
+    }
+    const receipt = JSON.stringify({
+      object: 'event',
+      id: 'evt_test',
+      type: 'invoice.paid',
+      livemode: false,
+      data: { object: invoice },
+    })
+    const sign = await Stripe.webhooks.generateTestHeaderStringAsync({
+      payload: receipt,
+      secret: env.SANDBOX_WEBHOOK_SECRET,
+    })
+    const batch = vi.fn(async (writes: unknown[]) => writes)
+    const checkoutDB = {
+      prepare: (sql: string) => ({
+        bind: (...args: unknown[]) => ({
+          sql,
+          args,
+          first: async () => ({
+            id: g.order,
+            account_id: g.account,
+            session_id: 'cs_test',
+            created_by: 'u-1',
+            sku: 'personal',
+            price_id: g.price,
+            request_livemode: 0,
+          }),
+        }),
+      }),
+      batch,
+    }
+    const deliver = () =>
+      handleCheckout(
+        new Request(origin + '/webhooks/stripe?sandbox=1', {
+          method: 'POST',
+          headers: { 'stripe-signature': sign },
+          body: receipt,
+        }),
+        { ...env, CHECKOUT_DB: checkoutDB as unknown as D1Database }
+      )
+    const session = {
+      status: 'complete',
+      livemode: false,
+      metadata,
+      mode: 'subscription',
+      payment_status: 'paid',
+      subscription: 'sub_other',
+    }
+    const sub = {
+      livemode: false,
+      metadata,
+      latest_invoice: invoice.id,
+      items: { data: [{ price: { id: g.price }, quantity: 1 }] },
+    }
+    provider.mockResolvedValueOnce(Response.json(session))
+    expect((await deliver()).status).toBe(400)
+    expect(batch).not.toHaveBeenCalled()
+    session.subscription = 'sub_example'
+    provider
+      .mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(Response.json(sub))
+    expect((await deliver()).status).toBe(200)
+    expect(batch).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({
+        sql: expect.stringContaining('INSERT INTO stripe_events'),
+        args: ['evt_test', g.order, 'sub_example', expect.any(Number)],
+      }),
+      expect.objectContaining({
+        sql: expect.stringContaining('paid_at IS NULL'),
+        args: [expect.any(Number), g.order],
+      }),
+    ])
+  })
   it('shows a live draft plan for sale only to an account whose grant covers it', async () => {
     const onSale = async (t: { env: CheckoutEnv }, account: string | null) =>
       (await accountProducts(t.env, account))[0].on_sale

@@ -17,6 +17,9 @@ export interface CheckoutEnv extends DataEnv {
   TURNSTILE_SITE_KEY?: string
   TURNSTILE_SECRET_KEY?: string
   STRIPE_PUBLISHABLE_KEY?: string
+  SANDBOX_ORDER?: string
+  SANDBOX_CHECKOUT_KEY?: string
+  SANDBOX_WEBHOOK_SECRET?: string
   STRIPE_SECRET_KEY?: string
   STRIPE_WEBHOOK_SECRET?: string
   // tofu/stripe's coupons (tofu/console): {promotion: {coupon, products}}.
@@ -618,11 +621,159 @@ export async function openAccount(
   ])
 }
 
+export const TEST_OFFER = 'personal-sandbox'
+
+type Grant = { account: string; buyer: string; order: string; price: string }
+
+function grant(env: CheckoutEnv): Grant | undefined {
+  if (!env.SANDBOX_ORDER) return
+  let g: Grant
+  try {
+    g = JSON.parse(env.SANDBOX_ORDER) as Grant
+    if (!g || typeof g !== 'object') return
+  } catch {
+    return
+  }
+  if (
+    !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(g.account) ||
+    !/^[a-f0-9]{64}$/.test(g.buyer) ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+      g.order
+    ) ||
+    !/^price_[a-zA-Z0-9]+$/.test(g.price) ||
+    !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(env.SANDBOX_CHECKOUT_KEY ?? '') ||
+    !/^whsec_[a-zA-Z0-9]{16,200}$/.test(env.SANDBOX_WEBHOOK_SECRET ?? '') ||
+    env.SANDBOX_WEBHOOK_SECRET === env.STRIPE_WEBHOOK_SECRET ||
+    keyMode(env.STRIPE_SECRET_KEY) !== true
+  )
+    return
+  return g
+}
+
+function isolated(env: CheckoutEnv, g: Grant): CheckoutEnv {
+  return {
+    ...env,
+    STRIPE_SECRET_KEY: env.SANDBOX_CHECKOUT_KEY,
+    STRIPE_WEBHOOK_SECRET: env.SANDBOX_WEBHOOK_SECRET,
+    STRIPE_PUBLISHABLE_KEY: undefined,
+    CHECKOUT_CATALOGUE: JSON.stringify([
+      {
+        sku: 'personal',
+        label: 'Sandbox',
+        price_id: g.price,
+        price_aud_month: 865,
+      },
+    ]),
+    CHECKOUT_COUPONS: undefined,
+    STRIPE_TAX: undefined,
+    GST_TAX_RATES: undefined,
+    PORTAL_CONFIGURATION: undefined,
+  }
+}
+
+export async function permittedTest(
+  env: CheckoutEnv,
+  account: string | null,
+  email: string
+) {
+  const g = grant(env)
+  return g &&
+    account === g.account &&
+    email &&
+    (await hash(email.trim().toLowerCase())) === g.buyer
+    ? g
+    : undefined
+}
+
+export async function orderEnv(
+  env: CheckoutEnv,
+  account: string | null,
+  email: string,
+  id: string
+) {
+  if (grant(env)?.order !== id) return env
+  const g = await permittedTest(env, account, email)
+  if (!g) return reject(403, 'Test purchase unavailable')
+  return isolated(env, g)
+}
+
+// Only the initial invoice for this hosted session can authorize the runner.
+// Never send test events to the live queue, credits ledger or account creator.
+async function testInvoice(env: CheckoutEnv, g: Grant, event: Stripe.Event) {
+  if (event.type !== 'invoice.paid') return json({ received: true })
+  const invoice = event.data.object
+  const details = invoice.parent?.subscription_details
+  if (
+    details?.metadata?.order_id !== g.order ||
+    invoice.billing_reason !== 'subscription_create'
+  )
+    return json({ received: true })
+  const sub =
+    typeof details.subscription === 'string'
+      ? details.subscription
+      : details.subscription?.id
+  const { db, stripe } = configured(env)
+  const order = await db
+    .prepare('SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?')
+    .bind(g.order, g.account)
+    .first<Order>()
+  if (
+    !sub ||
+    !order?.session_id ||
+    order.request_livemode !== 0 ||
+    order.sku !== 'personal' ||
+    order.price_id !== g.price ||
+    !order.created_by ||
+    invoice.status !== 'paid' ||
+    invoice.livemode !== false
+  )
+    return reject(400, 'Invalid test invoice')
+  const session = await stripe.checkout.sessions.retrieve(order.session_id)
+  if (
+    session.livemode !== false ||
+    session.metadata?.order_id !== g.order ||
+    session.subscription !== sub ||
+    session.status !== 'complete' ||
+    session.payment_status !== 'paid' ||
+    session.mode !== 'subscription'
+  )
+    return reject(400, 'Invalid test session')
+  const subscription = await stripe.subscriptions.retrieve(sub)
+  if (
+    subscription.livemode !== false ||
+    subscription.metadata.order_id !== g.order ||
+    subscription.latest_invoice !== invoice.id ||
+    subscription.items.data.length !== 1 ||
+    subscription.items.data[0].price.id !== g.price ||
+    subscription.items.data[0].quantity !== 1
+  )
+    return reject(400, 'Invalid test subscription')
+  await db.batch([
+    db
+      .prepare(
+        'INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING'
+      )
+      .bind(event.id, g.order, sub, Date.now()),
+    db
+      .prepare(
+        'UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL'
+      )
+      .bind(Date.now(), g.order),
+  ])
+  return json({ received: true })
+}
+
 async function webhook(
   request: Request,
   env: CheckoutEnv,
   accounts: AccountMaker | undefined
 ) {
+  const test = new URL(request.url).searchParams.get('sandbox') === '1'
+  const g = grant(env)
+  if (test) {
+    if (!g) return reject(404, 'Unavailable')
+    env = isolated(env, g)
+  }
   const { db, stripe, live } = configured(env)
   if (!env.STRIPE_WEBHOOK_SECRET) reject(503, 'Webhook not configured')
   const payload = await bounded(request, 262144)
@@ -643,6 +794,7 @@ async function webhook(
     ('livemode' in event.data.object && event.data.object.livemode !== live)
   )
     reject(400, 'Events from the other Stripe mode are not accepted')
+  if (test) return testInvoice(env, g!, event)
   let orderId: string | undefined
   let subscriptionId: string | undefined
   switch (event.type) {
@@ -685,9 +837,16 @@ async function webhook(
   // A signed reference is still not build authority. Backend re-fetches all facts.
   if (!orderId || !subscriptionId) reject(400, 'Missing order reference')
   const order = await db
-    .prepare('SELECT id, sku FROM checkout_orders WHERE id = ?')
+    .prepare(
+      'SELECT id, sku, request_livemode FROM checkout_orders WHERE id = ?'
+    )
     .bind(orderId!)
-    .first<{ id: string; sku: string }>()
+    .first<{ id: string; sku: string; request_livemode?: number }>()
+  if (
+    order?.request_livemode != null &&
+    order.request_livemode !== Number(live)
+  )
+    return reject(400, 'Wrong order mode')
   if (!order) reject(400, 'Unknown order')
   const writes = [
     db
@@ -927,10 +1086,15 @@ async function buyerLimit(env: CheckoutEnv, uid: string) {
 }
 export async function createAccountOrder(
   env: CheckoutEnv,
-  input: AccountOrderInput
+  input: AccountOrderInput,
+  email = ''
 ): Promise<{ order_id: string }> {
+  const test = input.sku === TEST_OFFER
+  const g = test ? await permittedTest(env, input.accountId, email) : undefined
+  if (test && !g) return reject(403, 'Test purchase unavailable')
+  if (g) env = isolated(env, g)
   const { db, stripe, live } = configured(env)
-  publishableKey(env)
+  if (!test) publishableKey(env)
   await buyerLimit(env, input.uid)
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
@@ -955,11 +1119,13 @@ export async function createAccountOrder(
       .first<Order>()
   const existing = await find()
   if (existing) {
-    if (!matches(existing))
+    if ((g && existing.id !== g.order) || !matches(existing))
       reject(409, 'Purchase request already used for another selection')
     return { order_id: existing.id }
   }
-  const product = catalogue(env).find((p) => p.sku === input.sku)
+  const product = catalogue(env).find(
+    (p) => p.sku === (test ? 'personal' : input.sku)
+  )
   if (!product) reject(400, 'Select an available product')
   const coupon = await admit(env, db, live, product!, input.accountId)
   await requireGst(env, stripe, live, coupon)
@@ -971,7 +1137,7 @@ export async function createAccountOrder(
     !shownPrice(product!, price)
   )
     reject(503, 'Subscription price unavailable')
-  const id = crypto.randomUUID()
+  const id = g?.order ?? crypto.randomUUID()
   const tax = checkoutTax(env, 'exclusive')
   // Every provider-create parameter is fixed BEFORE any subscription effect.
   // Retries do not read a changed catalogue, grant, origin or tax configuration.
@@ -1001,7 +1167,7 @@ export async function createAccountOrder(
   }
   await db
     .prepare(
-      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING'
+      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT DO NOTHING'
     )
     .bind(
       id,
@@ -1009,7 +1175,7 @@ export async function createAccountOrder(
       product!.sku,
       product!.price_id,
       Date.now(),
-      env.CHECKOUT_ORIGIN!,
+      test ? 'sandbox-order' : env.CHECKOUT_ORIGIN!,
       input.accountId,
       input.uid,
       input.agentName,
@@ -1022,7 +1188,7 @@ export async function createAccountOrder(
     )
     .run()
   const saved = (await find())!
-  if (!matches(saved))
+  if (!saved || (g && saved.id !== g.order) || !matches(saved))
     reject(409, 'Purchase request already used for another selection')
   return { order_id: saved.id }
 }
