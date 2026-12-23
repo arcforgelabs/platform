@@ -1,0 +1,23 @@
+#!/usr/bin/python3
+"""cato-a2a send CONTEXT < task.txt | cato-a2a get TASK_ID"""
+import json,sys,uuid,pathlib,urllib.request as http,urllib.error
+if len(sys.argv)!=3 or sys.argv[1] not in ('send','get'):sys.exit(__doc__)
+class LocalOnly(http.HTTPRedirectHandler):
+ def redirect_request(self,*args,**kw):return None
+opener=http.build_opener(http.ProxyHandler({}),LocalOnly())
+env=pathlib.Path.home()/'.openclaw/.env'
+key=next(s.split('=',1)[1] for s in env.read_text().splitlines() if s.startswith('A2A_CODEX_LOCAL_TOKEN='))
+uid=str(uuid.uuid4())
+if sys.argv[1]=='send':
+ msg=sys.stdin.read().strip()
+ if not msg:sys.exit('Missing brief')
+ method='SendMessage'
+ params={'message':{'messageId':uid,'contextId':sys.argv[2],'role':'ROLE_USER','parts':[{'text':msg}]},'configuration':{'returnImmediately':True}}
+else:method='GetTask';params={'id':sys.argv[2]}
+data=json.dumps(dict(jsonrpc='2.0',id=uid,method=method,params=params)).encode()
+req=http.Request('http://127.0.0.1:18789/a2a/v1',data,{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+try:
+ with opener.open(req,timeout=30) as result:r=json.load(result)
+except urllib.error.HTTPError as err:sys.exit('HTTP '+str(err.code))
+if 'error' in r:sys.exit(str(r['error']))
+print(json.dumps(r['result'],ensure_ascii=False))

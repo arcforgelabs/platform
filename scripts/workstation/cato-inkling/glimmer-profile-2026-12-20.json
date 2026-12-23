@@ -1,5 +1,5 @@
 {
-  "description": "Cato local inference settings on 2026-12-20. Merge only the listed fields into an existing OpenClaw configuration with the local Ollama provider. Keep authentication and all unrelated settings. Restore the Ollama environment on its service. The image limit is the bundled runner default. Model digests identify the installed downloads.",
+  "description": "Cato local Glimmer profile from 2026-12-20, updated 2026-12-23. See glimmer-restore.md before merging. Keep authentication and unrelated settings. Apply the Ollama environment to its service. The image limit is the bundled runner default. Model digests identify the installed downloads.",
   "openclawVersion": "2026.12.4",
   "ollamaVersion": "0.40.25",
   "ollamaEnvironment": {
@@ -28,6 +28,11 @@
               "thinking": "xhigh"
             }
           }
+        }
+      },
+      "entries": {
+        "main": {
+          "thinkingDefault": "xhigh"
         }
       }
     },
@@ -128,7 +133,7 @@
               },
               "contextWindow": 131072,
               "contextTokens": 131072,
-              "maxTokens": 4096,
+              "maxTokens": 32768,
               "params": {
                 "num_ctx": 131072,
                 "num_batch": 128,
@@ -136,6 +141,34 @@
               }
             }
           ]
+        }
+      }
+    },
+    "skills": {
+      "entries": {
+        "coding-agent": {
+          "enabled": true
+        }
+      }
+    },
+    "plugins": {
+      "entries": {
+        "a2a": {
+          "enabled": true
+        }
+      }
+    },
+    "channels": {
+      "a2a": {
+        "enabled": true,
+        "advertisedUrl": "http://127.0.0.1:18789",
+        "exposeAgents": [
+          "main"
+        ],
+        "peers": {
+          "codex-local": {
+            "token": "${A2A_CODEX_LOCAL_TOKEN}"
+          }
         }
       }
     }
