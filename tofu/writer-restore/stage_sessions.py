@@ -94,7 +94,7 @@ class Issuer:
         self.used = True
         try:
             writer = self._mint(attempt, delivery.WRITE, 1140)
-            reader = self._mint(attempt, delivery.READ, 960, writer)
+            reader = self._mint(attempt, delivery.READ, 1100, writer)
             delivery.check_pair(attempt.path, writer, reader)
             require(self.current(attempt) and reader.expires <= writer.expires)
             grant = custody.Grant(attempt, writer.expires, writer, reader)

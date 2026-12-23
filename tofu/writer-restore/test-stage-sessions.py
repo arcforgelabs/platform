@@ -35,7 +35,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual(self.ledger.issued.call_count, 2)
         self.assertEqual(self.conn.request.call_count, 2)
         for i, (actions, ttl) in enumerate([(["GetObject","PutObject","DeleteObject"],1140),
-                                             (["GetObject"],960)]):
+                                             (["GetObject"],1100)]):
             method, path, data, headers = self.conn.request.call_args_list[i].args
             self.assertEqual((method, path), ("POST", api.ENDPOINT))
             self.assertEqual(json.loads(data), dict(actions=actions, ttlSeconds=ttl,

@@ -70,7 +70,7 @@ class Vault:
             self._active(self._binding)
             require((pin, parent) == (self._pin, self._parent) and self._value is not None
                     and not self._busy and self._index < 2 and type(data) is bytes)
-            actions, ttl = ((delivery.WRITE, 1140), (delivery.READ, 960))[self._index]
+            actions, ttl = ((delivery.WRITE, 1140), (delivery.READ, 1100))[self._index]
             require(data == canonical(dict(bucket=BUCKET, objects=["boot/" + self._window.digest + ".json"],
                                          actions=actions, parentAccessKeyId=parent, ttlSeconds=ttl))
                     and time.time() + ttl + 30 <= self._window.end)
