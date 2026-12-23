@@ -38,6 +38,7 @@ class ServiceTest(unittest.TestCase):
         self.mask = stack.enter_context(patch.object(s, "_mask"))
 
     def test_lost_start_reply_stays_claimed(self):
+        self.enterContext(patch("stage_start.record", return_value=b"fixture"))
         self.run.side_effect = subprocess.TimeoutExpired("fixture", 8)
         with patch("stage_listener.bound", return_value=nullcontext(self.local.connect_once)), patch.object(s.unit, "admit", return_value=True), patch.object(
                 s.os, "listdir", side_effect=[[], ["start"]]):

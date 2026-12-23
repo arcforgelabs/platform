@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import time
 
 import stage_provider as provider
+import stage_parent as proof
+from xml.etree import ElementTree
 from stage_ledger import canonical, require
 
 INSTALLATION = None
@@ -57,6 +59,24 @@ def _verify_account(raw, key, *, revoked):
             return _account_reply(response.status, data, key, revoked=revoked)
         finally:
             connection.close()
+    except Exception:
+        return False
+
+
+def _lock_probe(pins, raw, key, *, revoked):
+    # Only the exact lock. No state download, list, file mutation or redirect.
+    try:
+        path = "/" + _BUCKET + "/" + _OBJECTS[1]
+        query, headers, expiry = proof._prepare(path, key, raw, pins.window.end)
+        require(time.time() < expiry and time.monotonic_ns() < pins.deadline_ns)
+        status, _, _, body = proof.delivery._request("GET", path + "?" + query, headers, None)
+        expected, code = (403, "InvalidAccessKeyId") if revoked else (404, "NoSuchKey")
+        require(status == expected and len(body) <= 8192 and b"<!" not in body
+                and time.time() < expiry and time.monotonic_ns() < pins.deadline_ns)
+        root = ElementTree.fromstring(body.decode("utf-8"))
+        codes = root.findall("Code")
+        return (root.tag == "Error" and len(codes) == 1
+                and not len(codes[0]) and codes[0].text == code)
     except Exception:
         return False
 
@@ -111,7 +131,10 @@ def _retire(pins, pin, api, gate, binding, before, body, key, raw, active):
     require(reply["result"]["id"] == key)
     require(provider._inventory(api, lambda: _check(pins, pin, api, gate)) == before)
     _check(pins, pin, api, gate)
-    require(active is True and _verify_account(raw, key, revoked=True) is True)
+    require(active is True)
+    account_denied = _verify_account(raw, key, revoked=True)
+    storage_denied = _lock_probe(pins, raw, key, revoked=True)
+    require(account_denied is True and storage_denied is True)
     _check(pins, pin, api, gate)
     require(gate.denied(binding, key) is True)
 
@@ -142,7 +165,8 @@ def lease(pins, mint, api):
             require(gate.owned(binding, key) is True)
             raw = result.pop("value")
             require(type(raw) is str and re.fullmatch("[A-Za-z0-9_-]{32,200}", raw))
-            active = _verify_account(raw, key, revoked=False)
+            active = (_verify_account(raw, key, revoked=False) is True
+                      and _lock_probe(pins, raw, key, revoked=False) is True)
             require(active is True)
             secret = sha256(raw.encode("ascii")).hexdigest()
             del result

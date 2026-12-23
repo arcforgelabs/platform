@@ -8,6 +8,22 @@ from unittest.mock import Mock, patch
 import stage_state_lease as state
 
 
+class LockProof(unittest.TestCase):
+    def test_exact_lock_and_explicit_error_only(self):
+        pins = Mock(deadline_ns=time.monotonic_ns()+120_000_000_000)
+        pins.window.end = int(time.time())+120
+        with patch.object(state.proof, "_prepare", return_value=("signed", {}, pins.window.end)), \
+                patch.object(state.proof.delivery, "_request") as get:
+            for status, code, revoked, ok in (
+                    (404, "NoSuchKey", False, True), (403, "InvalidAccessKeyId", True, True),
+                    (403, "AccessDenied", True, False), (404, "NoSuchKey", True, False),
+                    (200, "NoSuchKey", False, False), (403, "ExpiredToken", True, False)):
+                get.return_value = status, None, None, f"<Error><Code>{code}</Code></Error>".encode()
+                self.assertIs(state._lock_probe(pins, "fixture", "id", revoked=revoked), ok)
+                self.assertEqual(get.call_args.args, ("GET",
+                    "/arcforge-platform-tfstate-writer-restore/terraform.tfstate.tflock?signed", {}, None))
+
+
 class State(unittest.TestCase):
     def setUp(self):
         self.gate = Mock()
@@ -25,6 +41,7 @@ class State(unittest.TestCase):
         stack.enter_context(patch.object(state, "_prepare",
                             return_value=(self.before, {"name": "state"}, "binding")))
         stack.enter_context(patch.object(state.provider, "_readback"))
+        self.probe = stack.enter_context(patch.object(state, "_lock_probe", return_value=True))
         self.verify = stack.enter_context(patch.object(state, "_verify_account", return_value=True))
         self.rows = stack.enter_context(patch.object(state.provider, "_inventory",
                            side_effect=[self.active, self.active, self.before]))
@@ -71,6 +88,13 @@ class State(unittest.TestCase):
         with self.assertRaises(RuntimeError), self.lease():
             pass
         self.assertEqual(self.api.call_count, 2)
+        self.gate.denied.assert_not_called()
+
+    def test_storage_denial_required_even_after_account_denial(self):
+        self.probe.side_effect = [True, False]
+        with self.assertRaises(RuntimeError), self.lease():
+            pass
+        self.gate.claim_delete.assert_called_once()
         self.gate.denied.assert_not_called()
 
     def test_drift_blocks_delete(self):
