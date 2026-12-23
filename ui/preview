@@ -6,8 +6,13 @@ cd "$(dirname "$0")"
 if (( $# > 1 )); then echo "Choose one preview option" >&2; exit 2; fi
 case ${1:-} in
   '') exec bash ../scripts/support-lab/lab full ;;
-  --lightweight|--check|--persist|--bare|--export|--real-lab|--full-lab|--prepare-lab) ;;
-  *) echo 'Usage: bash ui/preview [--lightweight|--check|--persist|--bare|--export|--real-lab|--full-lab|--prepare-lab]' >&2; exit 2 ;;
+  --verify)
+    bash ../scripts/support-lab/lab full-preview
+    bash ../scripts/support-lab/lab check
+    exec bash preview --candidate ;;
+  --refresh) exec bash ../scripts/support-lab/lab refresh ;;
+  --candidate|--release|--interactive|--assets|--lightweight|--check|--persist|--bare|--export|--real-lab|--full-lab|--prepare-lab) ;;
+  *) echo 'Usage: bash ui/preview [--refresh|--verify|--candidate|--release|--interactive|--lightweight|--check|--persist|--bare|--export|--real-lab|--full-lab|--prepare-lab]' >&2; exit 2 ;;
 esac
 case $(uname -sm) in
   'Linux x86_64') arch=x64; digest=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;;
@@ -36,6 +41,90 @@ install_tool pnpm-10.28.0 https://registry.npmjs.org/pnpm/-/pnpm-10.28.0.tgz 9b0
 ln -s "$cache/pnpm-10.28.0/bin/pnpm.cjs" "$tmp/pnpm"
 export PATH="$cache/node-26.13.1/bin:$tmp:$PATH"
 pnpm="$cache/pnpm-10.28.0/bin/pnpm.cjs"
+case ${1:-} in
+  --candidate|--release|--interactive)
+    # Use the same Playwright test and services as the release workflow.
+    # No credentials, build outputs or .dev.vars are copied from the checkout.
+    mkdir "$tmp/ui"
+    # Tailwind scans non-TS inputs too. Match check-bundle.sh's tracked tree
+    # with working file contents, including changes that are not committed.
+    git_cmd=git
+    if ! git rev-parse --show-toplevel >/dev/null 2>&1; then git_cmd=git.exe; fi
+    {
+      "$git_cmd" ls-files -z -- . </dev/null
+      "$git_cmd" ls-files -z --others --exclude-standard -- src public worker vendor </dev/null
+    } | while IFS= read -r -d '' file; do
+      if [[ -f $file ]]; then printf '%s\0' "$file"; fi
+    done |
+      tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
+        -cf - --null -T - | tar xf - -C "$tmp/ui"
+    repo=$(cd .. && pwd)
+    if [[ $1 == --release ]]; then
+      (cd "$repo" && "$git_cmd" archive --format=tar HEAD tofu/console/bundle \
+        ui/e2e/realm-arcforge.json ansible/roles/keycloak/defaults/main.yml </dev/null) |
+        tar xf - -C "$tmp"
+      mv "$tmp/tofu/console/bundle" "$tmp/bundle"
+    fi
+    cd "$tmp/ui"
+    pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --loglevel=warn
+    flock -u 9
+    args=()
+    if [[ $1 == --release ]]; then
+      repo_pins="$tmp"
+    else
+      repo_pins="$repo"
+      pnpm build --logLevel warn
+      WRANGLER_SEND_METRICS=false pnpm build:worker
+      mkdir "$tmp/bundle"
+      mv dist dist-worker "$tmp/bundle/"
+      if [[ $1 == --interactive ]]; then args+=(--interactive); fi
+    fi
+    sha256sum "$tmp/bundle"/{dist/index.html,dist-worker/index.js}
+    pnpm exec playwright install chromium
+    services="$repo/scripts/console/release-services"
+    mkdir "$tmp/services"
+    cleanup() {
+      local result=$?
+      if bash "$services" down "$tmp/services"; then
+        rm -rf -- "$tmp"
+      else
+        echo "Check staging cleanup in $tmp/services" >&2
+        exit 1
+      fi
+      return "$result"
+    }
+    trap cleanup EXIT
+    bash "$services" up "$tmp/services" "$PWD/e2e/realm-arcforge.json" \
+      "$repo_pins/ansible/roles/keycloak/defaults/main.yml"
+    export STAGING_BOX_ID
+    STAGING_BOX_ID=$(sed -n 's/^STAGING_BOX_ID=//p' "$tmp/services/services.env")
+    node e2e/release-staging.mjs "$tmp/bundle" "${args[@]}"
+    exit ;;
+esac
+if [[ ${1:-} == --assets ]]; then
+  # Keep the live Worker and signed gateway sessions while rebuilding UI edits.
+  app=$(readlink -e "$cache/full-app")
+  for file in package.json pnpm-lock.yaml pnpm-workspace.yaml theme/package.json; do
+    cmp -s "$app/$file" "$file" || { echo 'Dependencies changed. Run full-preview.' >&2; exit 1; }
+  done
+  mkdir "$tmp/ui"
+  tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
+    -cf - src public worker vendor index.html package.json tsconfig*.json vite.config.ts |
+    tar xf - -C "$tmp/ui"
+  ln -s "$app/node_modules" "$tmp/ui/node_modules"
+  cd "$tmp/ui"
+  pnpm exec vite build --mode console-preview --outDir dist-local --logLevel warn
+  # Only swap complete builds. Keep the last good UI on a build failure.
+  next=blue
+  if [[ $(readlink "$cache/full-static") == "$cache/blue" ]]; then next=green; fi
+  if [[ -d "$cache/$next" ]]; then mv "$cache/$next" "$tmp/previous"; fi
+  mv dist-local "$cache/$next"
+  ln -s "$cache/$next" "$tmp/link"
+  mv -Tf "$tmp/link" "$cache/full-static"
+  curl -fsS http://127.0.0.1:32886/ | cmp "$cache/$next/index.html" -
+  echo 'Refresh http://127.0.0.1:32886/'
+  exit
+fi
 if [[ ${1:-} == --prepare-lab ]]; then
   bash ../scripts/support-lab/agent --prepare-only
   exit
@@ -65,6 +154,11 @@ if [[ ! -d "$app" ]]; then
     node "$pnpm" run build:local --logLevel warn
   )
   mv "$tmp/ui" "$app"
+fi
+if [[ ${1:-} == --full-lab ]]; then
+  ln -sfnT "$app" "$cache/full-app"
+  ln -sfnT "$app/dist-local" "$cache/full-static"
+  export FULL_STATIC="$cache/full-static"
 fi
 flock -u 9
 rm -f "$tmp/ui.tar"
