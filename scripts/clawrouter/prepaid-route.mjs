@@ -24,8 +24,12 @@ export async function prepaidRoute(env, identity, select) {
     if (!accountId.test(account) || account === 'c8g5zq' || !policy.enabled ||
         !policy.generation || !id) return stop()
     const owner = { account, policy: id, generation: policy.generation, credentialId }
-    const wallet = walletClient(env.ARC_PREPAID_WALLET)
-    const mode = await wallet.classify(owner)
+    // Select one deployment mode before any network admission. A missing or
+    // stale pool cannot fall through to ticket admission or a legacy grant.
+    const local = env.ARC_PREPAID_MODE === 'allowance'
+    if (!local && env.ARC_PREPAID_MODE !== undefined && env.ARC_PREPAID_MODE !== 'ticket') return stop()
+    const wallet = local ? null : walletClient(env.ARC_PREPAID_WALLET)
+    const mode = local ? 'dedicated' : await wallet.classify(owner)
     if (mode === 'legacy') return null
     if (mode !== 'dedicated') return stop()
     if (!select || identity.authType !== 'proxy_key' || !policyId.test(id) ||
@@ -34,9 +38,9 @@ export async function prepaidRoute(env, identity, select) {
     if (!selected) return stop(403)
     const { request, body, catalog, model } = selected
     const url = new URL(request.url)
-    const requestId = request.headers.get('idempotency-key')
+    const key = request.headers.get('idempotency-key')
     if (url.pathname !== '/v1/responses' || url.search || request.method !== 'POST' ||
-        !requestId || !token.test(requestId) || requestId.startsWith('sk-') ||
+        !key || !token.test(key) || /^(sk-|allow_|edge_pool_|openai_day_)/.test(key) ||
         !catalog || body.model !== catalog || !model ||
         policy.providers.length && !policy.providers.includes('openai') ||
         policy.models != null && !policy.models.includes(catalog) ||
@@ -46,11 +50,24 @@ export async function prepaidRoute(env, identity, select) {
         !Number.isSafeInteger(body.max_output_tokens) || body.max_output_tokens <= 0 ||
         request.headers.has('x-codex-turn-state')) return stop(403)
 
+    // Gateway request IDs are global across all tenant objects.
+    const bytes = new TextEncoder().encode(JSON.stringify([account, key]))
+    const hash = await crypto.subtle.digest('SHA-256', bytes)
+    const requestId = 'req_' + Array.from(new Uint8Array(hash),
+      byte => byte.toString(16).padStart(2, '0')).join('')
     const resource = id.slice(4)
     const object = env.ARC_PREPAID_DISPATCH.getByName(account)
-    if (typeof object.dispatch !== 'function' || request.signal.aborted) return stop()
+    if (request.signal.aborted) return stop()
     const operation = { ...owner, resource, requestId, catalog, model,
       input: body.input, outputLimit: body.max_output_tokens }
+    if (local) {
+      if (env.ARC_PREPAID_SEND !== 'enabled') return stop()
+      const response = await object.dispatchAllowance(operation)
+      if (!(response instanceof Response) || response.redirected) return stop()
+      if (response.status === 402 || response.status === 409) return stop(response.status)
+      return response.status === 200 ? response : stop()
+    }
+    if (typeof object.dispatch !== 'function') return stop()
     const result = await wallet.admit(operation)
     if (result.status !== 'claimed') {
       if (result.status === 'insufficient') return stop(402)

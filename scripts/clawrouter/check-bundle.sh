@@ -74,7 +74,7 @@ case "$(value prepaid_overlay)" in
     extra="$(realpath scripts/clawrouter/prepaid-overlay.patch)"
     git -C "$work/src" apply --check "$extra"
     git -C "$work/src" apply "$extra"
-    for name in route dispatch send fence wallet; do
+    for name in route dispatch send fence wallet allowance control; do
       module="prepaid-$name.mjs"
       test ! -e "$work/src/worker/$module"
       cp "scripts/clawrouter/$module" "$work/src/worker/$module"

@@ -107,11 +107,13 @@ class Wallet:
             require(set(q) == {"service", "requestId", "reservationId", "resource", "policy",
                                "maximumE8", "priceId", "reservedAt", "expires", "ceilingMicros", "model"})
             require(all(identifier(q[k]) for k in ("requestId", "reservationId", "policy", "priceId")))
-            require(not any(q[k].startswith("openai_day_") for k in ("requestId", "reservationId")))
+            require(not any(q[k].startswith(("openai_day_", "edge_pool_", "allow_")) for k in ("requestId", "reservationId")))
             # Infrastructure identifiers have already passed payer_mapping.Resource.
             require(service != "ai" or identifier(q["resource"]))
             require(type(q["model"]) is str and amount(q["expires"]) > at)
             if service == "ai":
+                require(not self.db.execute("SELECT 1 FROM edge_allowances WHERE account=? AND closed IS NULL",
+                                            (job["account"],)).fetchone())
                 require(at // 86400000 == amount(self.readers.now_ms()) // 86400000)
             require(self.readers.quote_verified(dict(binding), dict(q), proof) is True)
             maximum, ceiling = amount(q["maximumE8"]), amount(q["ceilingMicros"])
@@ -143,6 +145,7 @@ class Wallet:
         validate(job)
         with self.runtime._write():
             key = q["reservationId"]
+            require(not self.db.execute("SELECT 1 FROM edge_imports WHERE reservation=?", (key,)).fetchone())
             row = self.db.execute("""SELECT * FROM holds WHERE reservation=? AND service='ai'
                 AND receipt IS NULL""", (key,)).fetchone()
             require(row and row["quote"] == canonical(q) and not row["reflected"]
@@ -188,6 +191,7 @@ class Wallet:
         require(type(revision) is int and 0 < revision <= MAX_VERSION)
         with self.runtime._write():
             key = q["reservationId"]
+            require(not self.db.execute("SELECT 1 FROM edge_imports WHERE reservation=?", (key,)).fetchone())
             row = self.db.execute("""SELECT * FROM holds WHERE reservation=? AND service='ai'
                 AND receipt IS NULL AND reflected=0""", (key,)).fetchone()
             require(row and row["quote"] == canonical(q) and row["grant_id"] == job["grantId"])
@@ -220,6 +224,7 @@ class Wallet:
             require(set(receipt) == {"reservationId", "sourceId", "amountE8", "micros", "evidence"})
             require(all(identifier(receipt[k]) for k in ("reservationId", "sourceId", "evidence")))
             key = receipt["reservationId"]
+            require(not self.db.execute("SELECT 1 FROM edge_imports WHERE reservation=?", (key,)).fetchone())
             if expected_reservation is not None:
                 require(key == expected_reservation)
             row = self.db.execute("SELECT * FROM holds WHERE reservation=?", (key,)).fetchone()

@@ -3,10 +3,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { prepaidObject } from './prepaid-dispatch.mjs'
+import { allowanceBytes } from './prepaid-allowance.mjs'
 import { prepaidRoute } from './prepaid-route.mjs'
 import { installFence } from './prepaid-fence.mjs'
 import { admissionBytes, dedicatedSender, operationBytes } from './prepaid-send.mjs'
 
+const scoped = account => 'req_' + createHash('sha256')
+  .update(JSON.stringify([account, 'r1'])).digest('hex')
 const keys = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify'])
 
 async function fixture(t) {
@@ -98,7 +101,7 @@ for (const scenario of [{ lost: true }, { status: 307 }, { status: 503 }]) {
 
 test('box routing requires explicit ownership and sends only the claimed text operation', async t => {
   const { send, state, ticket, calls, sign } = await fixture(t)
-  Object.assign(ticket.claim, { policy: 'box_b00001', resource: 'b00001' })
+  Object.assign(ticket.claim, { requestId: scoped(state.account), policy: 'box_b00001', resource: 'b00001' })
   Object.assign(state, ticket.claim)
   ticket.signature = await sign(ticket)
   const catalog = 'openai/model.1'
@@ -142,6 +145,14 @@ test('box routing requires explicit ownership and sends only the claimed text op
     result = { status }
     assert.equal((await prepaidRoute(env, auth, select)).status, code)
   }
+  const other = { ...auth, policy: { ...auth.policy, tenantId: 'c00002' } }
+  const dispatch = env.ARC_PREPAID_DISPATCH
+  env.ARC_PREPAID_DISPATCH = { getByName: () => ({ dispatch: send }) }
+  result = { status: 'duplicate' }
+  assert.equal((await prepaidRoute(env, other, select)).status, 409)
+  assert.equal(operations.at(-1).requestId, scoped('c00002'))
+  assert.notEqual(operations.at(-1).requestId, operations.at(-2).requestId)
+  env.ARC_PREPAID_DISPATCH = dispatch
   result = { status: 'claimed', ticket: { ...wire, input: 'different' } }
   assert.equal((await prepaidRoute(env, auth, select)).status, 503)
   assert.equal(calls.length, 0)
@@ -150,12 +161,14 @@ test('box routing requires explicit ownership and sends only the claimed text op
   assert.deepEqual(replies.map(r => r.status).sort(), [200, 503])
   assert.equal(calls.length, 1)
   assert.deepEqual(operations.at(-1), { account: 'c00001', policy: 'box_b00001',
-    generation: 'one', credentialId: 'box_b00001_key', resource: 'b00001', requestId: 'r1',
+    generation: 'one', credentialId: 'box_b00001_key', resource: 'b00001', requestId: scoped('c00001'),
     catalog, model: 'model.1', input: 'hello', outputLimit: 32 })
 })
 
-async function objectFixture(t) {
+async function objectFixture(t, local = false) {
   const { state, ticket, db } = await fixture(t)
+  if (local) Object.assign(state, { policy: 'box_b00001', resource: 'b00001',
+    generation: 'one', credentialId: 'box_b00001_key' })
   const { credential, ...metadata } = state
   const identity = { ...metadata, expires: Date.now() + 60000, identityVerified: true, responsesOnly: true }
   const storage = {
@@ -199,7 +212,7 @@ async function objectFixture(t) {
   const object = open()
   change({})
   const usage = () => open().usage(state.account, ticket.claim.requestId, ticket.claim.reservationId)
-  return { object, open, ticket, change, env, reply, usage, published, reads: () => reads, sends: () => sends }
+  return { object, open, ticket, change, env, reply, usage, published, db, reads: () => reads, sends: () => sends }
 }
 
 test('private object commits one usage receipt and supports restart and repeat read', async t => {
@@ -256,4 +269,111 @@ test('tenant, expiry, freeze and mid-lookup revision changes cannot send', async
   assert.equal(f.reads(), 1)
   assert.equal(f.sends(), 0)
   assert.deepEqual(f.usage(), { status: 'held' })
+})
+
+async function localFixture(t) {
+  t.mock.timers.enable({ apis: ['Date'], now: 86400001 })
+  const f = await objectFixture(t, true)
+  const { requestId, reservationId, supplier, ...owner } = f.ticket.claim
+  const allowance = { ...owner, allowanceId: 'edge_pool_' + 'a'.repeat(32),
+    policy: 'box_b00001', generation: 'one', credentialId: 'box_b00001_key',
+    resource: 'b00001', priceId: 'daily', maxInputBytes: 5, maxOutputTokens: 32, maximumE8: 37050, calls: 2 }
+  const signature = Buffer.from(await crypto.subtle.sign(
+    'Ed25519', keys.privateKey, allowanceBytes(allowance))).toString('hex')
+  const wire = { allowance, signature }
+  const op = { account: allowance.account, policy: allowance.policy, generation: allowance.generation,
+    credentialId: allowance.credentialId, model: allowance.model, resource: allowance.resource,
+    input: 'hello', outputLimit: 32, requestId, catalog: 'openai/model.1' }
+  const auth = { policyId: op.policy, credentialId: op.credentialId, authType: 'proxy_key',
+    policy: { tenantId: op.account, enabled: true, tokenRole: 'service', generation: op.generation,
+      providers: ['openai'], models: [op.catalog] } }
+  f.env.ARC_PREPAID_MODE = 'allowance'
+  f.env.ARC_PREPAID_DISPATCH.getByName = account => account === op.account && f.object
+  delete f.env.ARC_PREPAID_WALLET
+  const send = (key = requestId) => prepaidRoute(f.env, auth, () => ({
+    request: new Request('https://router.invalid/v1/responses', {
+      method: 'POST', headers: { 'idempotency-key': key },
+    }), model: op.model, catalog: op.catalog,
+    body: { model: op.catalog, input: op.input, max_output_tokens: op.outputLimit },
+  }))
+  const address = [op.account, allowance.allowanceId]
+  return { ...f, wire, op, send, address }
+}
+
+test('limited pool works offline, survives restart and terminally closes', async t => {
+  const f = await localFixture(t)
+  const { allowanceId } = f.wire.allowance
+  assert.equal((await f.send()).status, 503)
+  assert.deepEqual(await f.object.installAllowance(f.wire), { allowanceId, closed: false, consumed: 0 })
+  assert.equal((await f.send()).status, 503)
+  f.env.ARC_PREPAID_SEND = 'enabled'
+  const race = await Promise.all([f.send(), f.send()])
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 409])
+  assert.equal(f.reads(), 1)
+  const slot = f.open().allowanceSlot(...f.address, 1)
+  assert.equal(slot.reservationId, 'allow_' + allowanceId + '_1')
+  assert.equal(slot.sha256, slot.receipt.sha256)
+  assert.equal(slot.receipt.event.at, slot.at)
+  assert.equal(slot.receipt.event.requestId, scoped(f.op.account))
+  assert.equal(slot.receipt.event.reservationId, slot.reservationId)
+  const restarted = f.open()
+  const second = { ...f.op, requestId: 'next' }
+  await assert.rejects(restarted.dispatchAllowance(second), /held/)
+  assert.equal((await restarted.installAllowance(f.wire)).consumed, 1)
+  f.reply.usage.total_tokens = 0
+  await assert.rejects(restarted.dispatchAllowance(second), /held/)
+  assert.deepEqual(restarted.allowanceSlot(...f.address, 2).receipt, { status: 'held' })
+  assert.equal((await f.send('third')).status, 402)
+  const end = { allowanceId, closed: true, consumed: 2 }
+  assert.deepEqual(restarted.closeAllowance(...f.address), end)
+  assert.deepEqual(f.open().closeAllowance(...f.address), end)
+  await assert.rejects(restarted.installAllowance(f.wire), /held/)
+  assert.equal((await f.send()).status, 503)
+  assert.equal(f.sends(), 2)
+  assert.equal(f.reads(), 2)
+})
+
+test('local allowance rejects forgery, wrong lease, unsupported limits and ticket fallback', async t => {
+  const f = await localFixture(t)
+  const { allowance } = f.wire
+  f.env.ARC_PREPAID_SEND = 'enabled'
+  for (const bad of [{ maximumE8: 1 }, { calls: 1001 }, { ceilingMicros: 50001 }, { expires: allowance.expires + 1 }]) {
+    await assert.rejects(f.object.installAllowance({ ...f.wire, allowance: { ...allowance, ...bad } }), /held/)
+  }
+  assert.equal(f.reads(), 0)
+  await f.object.installAllowance(f.wire)
+  for (const bad of [{ input: '🌏🌏' }, { outputLimit: 33 }, { generation: 'two' },
+    { requestId: 'allow_fake' }, { account: 'c00002' }, { model: 'other' }]) {
+    await assert.rejects(f.object.dispatchAllowance({ ...f.op, ...bad }), /held/)
+  }
+  f.env.ARC_PREPAID_MODE = 'ticket'
+  await assert.rejects(f.object.dispatch(f.ticket), /held/)
+  f.env.ARC_PREPAID_MODE = 'allowance'
+  f.change({ frozen: true })
+  assert.equal((await f.send()).status, 503)
+  f.change({})
+  t.mock.timers.tick(60000)
+  assert.equal((await f.send()).status, 503)
+  assert.equal(f.sends(), 0)
+  assert.equal(f.reads(), 1)
+  assert.equal(f.object.closeAllowance(...f.address).consumed, 0)
+})
+
+test('closing before installation fences delayed delivery forever', async t => {
+  const f = await localFixture(t)
+  assert.equal(f.object.closeAllowance(...f.address).consumed, 0)
+  await assert.rejects(f.open().installAllowance(f.wire), /held/)
+  assert.equal(f.reads(), 0)
+})
+
+test('dispatch fence failure rolls back slot consumption atomically', async t => {
+  const f = await localFixture(t)
+  f.env.ARC_PREPAID_SEND = 'enabled'
+  await f.object.installAllowance(f.wire)
+  const reservation = 'allow_' + f.address[1] + '_1'
+  f.db.prepare('INSERT INTO prepaid_dispatch VALUES (?, ?, ?, ?)').run('old', reservation, 'hash', 1)
+  assert.equal((await f.send()).status, 503)
+  assert.equal(f.sends(), 0)
+  assert.equal(f.object.closeAllowance(...f.address).consumed, 0)
+  assert.throws(() => f.object.allowanceSlot(...f.address, 1), /held/)
 })

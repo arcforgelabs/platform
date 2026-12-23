@@ -31,10 +31,6 @@ def admission_bytes(claim, quote, digest):
 class Tickets:
     def __init__(self, wallet, authority):
         self.wallet, self.authority = wallet, authority
-        wallet.db.execute("""CREATE TABLE IF NOT EXISTS prepaid_operations(
-            request TEXT PRIMARY KEY, reservation TEXT UNIQUE NOT NULL,
-            digest TEXT NOT NULL, quote TEXT NOT NULL
-        ) STRICT""")
 
     def reserve(self, job, revision, quote, text, output_limit):
         """First commit the real wallet hold. Only its winner may seal the operation."""

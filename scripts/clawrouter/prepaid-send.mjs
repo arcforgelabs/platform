@@ -63,20 +63,23 @@ export function dedicatedSender({ storage, account, walletPublicKey, current, pr
           return true
         },
       }
-      return await sendOnce(storage, authority, c, body, async (checked, bytes) => {
-        // No client fetch options, no SDK retries, no alternate provider. A
-        // failed or lost reply leaves both IDs consumed and the wallet held.
-        const response = await transport(endpoint, {
-          method: 'POST', redirect: 'manual', signal, body: bytes,
-          headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json',
-            'openai-project': checked.project, 'x-client-request-id': checked.requestId },
-        })
-        need(response.status === 200 && !response.redirected)
-        return response
-      })
+      return await sendOnce(storage, authority, c, body,
+        (checked, bytes) => sendOpenAI(transport, key, checked, bytes, signal))
     } catch {
       // Never propagate provider text, SQL or credential reader errors.
       throw Error('Prepaid dispatch held for reconciliation')
     }
   }
+}
+
+export async function sendOpenAI(transport, key, checked, bytes, signal) {
+  // No client fetch options, no SDK retries, no alternate provider. A
+  // failed or lost reply leaves both IDs consumed and the wallet held.
+  const response = await transport(endpoint, {
+    method: 'POST', redirect: 'manual', signal, body: bytes,
+    headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json',
+      'openai-project': checked.project, 'x-client-request-id': checked.requestId },
+  })
+  need(response.status === 200 && !response.redirected)
+  return response
 }
