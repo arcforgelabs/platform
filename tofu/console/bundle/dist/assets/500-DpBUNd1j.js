@@ -1,0 +1,1 @@
+import{g as e}from"./index-BcrrHlrc.js";var t=e;export{t as component};
