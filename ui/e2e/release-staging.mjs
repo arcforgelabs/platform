@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { chromium } from '@playwright/test'
@@ -7,7 +6,11 @@ import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare'
 
 const consoleOrigin = 'http://127.0.0.1:4173'
 const identityOrigin = 'http://127.0.0.1:8089'
-const email = 'release-test@example.test'
+const owner = 'release-test@example.test'
+const outsider = 'other-test@example.test'
+const password = 'release-only-local-password'
+const account = { id: 'c7k2mq', name: 'Staging test account', role: 'owner' }
+const inventory = consoleOrigin + '/api/accounts/' + account.id + '/boxes'
 const bundle = process.argv[2]
 assert.ok(bundle, 'Pass the extracted Console release bundle')
 const boxId = process.env.STAGING_BOX_ID
@@ -58,8 +61,12 @@ const worker = new Miniflare(
           CONSOLE_SIGNIN: 'on',
           CONSOLE_ORIGIN: consoleOrigin,
           KEYCLOAK_ISSUER: identityOrigin + '/realms/arcforge',
-          // The public OIDC client uses PKCE. This binding seals Worker cookies.
-          KEYCLOAK_CLIENT_SECRET: randomBytes(32).toString('hex'),
+          KEYCLOAK_ADMIN_ORIGIN: identityOrigin,
+          KEYCLOAK_CLIENT_ID: 'console-accounts',
+          KEYCLOAK_CLIENT_SECRET: 'local-test-only-console-accounts',
+          // Local Keycloak accepts the service account directly, without Access.
+          KEYCLOAK_ACCESS_CLIENT_ID: 'local-only',
+          KEYCLOAK_ACCESS_CLIENT_SECRET: 'local-only',
         },
         outboundService: async (request) => {
           if (new URL(request.url).origin !== identityOrigin) {
@@ -78,6 +85,46 @@ const worker = new Miniflare(
   })
 )
 
+async function signIn(browser, email) {
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  await context.route('**/*', (route) => {
+    const origin = new URL(route.request().url()).origin
+    return origin === consoleOrigin || origin === identityOrigin
+      ? route.continue()
+      : route.abort()
+  })
+  assert.equal((await context.request.get(consoleOrigin + '/api/me')).status(), 401)
+  const page = await context.newPage()
+  page.on('response', (response) => {
+    if (response.request().isNavigationRequest()) {
+      const { origin, pathname, searchParams } = new URL(response.url())
+      console.log(`Browser navigation: ${response.status()} ${origin}${pathname}`)
+      const error = searchParams.get('error')
+      if (error && /^[a-z_]{1,40}$/.test(error)) console.error(`OpenID Connect error: ${error}`)
+    }
+  })
+  const loginPage = await page.goto(consoleOrigin + '/auth/sign-in?to=/')
+  assert.equal(loginPage?.ok(), true, 'The Keycloak sign-in page must load')
+  assert.equal(new URL(page.url()).origin, identityOrigin)
+  await page.locator('#username').fill(email)
+  // With organisations enabled, Keycloak can ask for the email first.
+  if (!(await page.locator('#password').isVisible()))
+    await page.locator('#kc-login').click()
+  await page.locator('#password').fill(password)
+  await page.locator('#kc-login').click()
+  await page.waitForURL(consoleOrigin + '/')
+  const me = await context.request.get(consoleOrigin + '/api/me')
+  assert.equal(me.status(), 200)
+  const person = await me.json()
+  assert.equal(person.email, email)
+  assert.equal(person.staff, false)
+  const session = await context.request.get(consoleOrigin + '/api/session')
+  assert.equal(session.status(), 200)
+  const { leftSeconds } = await session.json()
+  assert.ok(leftSeconds > 0 && leftSeconds <= 3600)
+  return { page, request: context.request, person }
+}
+
 try {
   const claws = await worker.getKVNamespace('CLAWS')
   await claws.put(
@@ -87,77 +134,68 @@ try {
         name: 'b5t9k2',
         label: 'Disposable staging box',
         hostname: boxHostname,
-        emails: [email],
+        account: account.id,
       },
       {
         name: 'b5t9k3',
         label: 'Another test user’s box',
         hostname: 'another-box.example.test',
-        emails: ['other-test@example.test'],
+        emails: [outsider],
       },
     ])
   )
   const browser = await chromium.launch()
   try {
-    const context = await browser.newContext({ serviceWorkers: 'block' })
-    await context.route('**/*', (route) => {
-      const origin = new URL(route.request().url()).origin
-      return origin === consoleOrigin || origin === identityOrigin
-        ? route.continue()
-        : route.abort()
-    })
-    assert.equal((await context.request.get(consoleOrigin + '/api/me')).status(), 401)
-    const page = await context.newPage()
-    page.on('response', (response) => {
-      if (response.request().isNavigationRequest()) {
-        const { origin, pathname, searchParams } = new URL(response.url())
-        console.log(`Browser navigation: ${response.status()} ${origin}${pathname}`)
-        const error = searchParams.get('error')
-        if (error && /^[a-z_]{1,40}$/.test(error)) console.error(`OpenID Connect error: ${error}`)
-      }
-    })
-    const signIn = await page.goto(consoleOrigin + '/auth/sign-in?to=/')
-    assert.equal(signIn?.ok(), true, 'The Keycloak sign-in page must load')
-    assert.equal(new URL(page.url()).origin, identityOrigin)
-    await page.locator('#username').fill(email)
-    await page.locator('#password').fill('release-only-local-password')
-    await page.locator('#kc-login').click()
-    await page.waitForURL(consoleOrigin + '/')
-    const me = await context.request.get(consoleOrigin + '/api/me')
-    assert.equal(me.status(), 200)
-    assert.equal((await me.json()).email, email)
-
-    const boxes = await context.request.get(consoleOrigin + '/api/me/claws')
-    assert.equal(boxes.status(), 200)
+    const first = await signIn(browser, owner)
+    assert.deepEqual(first.person.accounts, [account])
+    const assignedBoxes = await first.request.get(inventory)
+    assert.equal(assignedBoxes.status(), 200)
+    const { boxes } = await assignedBoxes.json()
+    assert.deepEqual(boxes.map((box) => box.id), ['b5t9k2'])
+    assert.deepEqual(boxes[0].users, [
+      { uid: first.person.uid, email: owner, level: 'administer' },
+    ])
+    const visible = await first.request.get(consoleOrigin + '/api/me/claws')
+    assert.equal(visible.status(), 200)
     assert.deepEqual(
-      (await boxes.json()).claws.map(({ name, url }) => ({ name, url })),
-      [{ name: 'b5t9k2', url: `https://${boxHostname}/` }]
+      (await visible.json()).claws.map(({ name, url, account }) => ({ name, url, account })),
+      [{ name: 'b5t9k2', url: `https://${boxHostname}/`, account: account.id }]
     )
-    // The test identity has no paid account, so the UI lands at onboarding.
-    await page.getByText('Create an agent', { exact: true }).first().waitFor({ timeout: 10000 })
-
-    // Give the browser a synthetic account to exercise the paid account view.
-    // The sign-in and both box records still go through the real Worker.
-    await page.route(consoleOrigin + '/api/me', async (route) => {
-      const response = await route.fetch()
-      const person = await response.json()
-      await route.fulfill({
-        response,
-        json: {
-          ...person,
-          accounts: [{ id: 'c7k2mq', name: 'Staging test account', role: 'owner' }],
-        },
-      })
-    })
+    const { page } = first
     await page.goto(consoleOrigin + '/agents')
     const assigned = page.getByRole('link', { name: 'Open Disposable staging box', exact: true })
     await assigned.waitFor({ timeout: 10000 })
     assert.equal(await assigned.getAttribute('href'), `https://${boxHostname}/`)
     assert.equal(await page.getByText('Another test user’s box', { exact: true }).count(), 0)
     assert.equal(await page.locator('a[href="https://another-box.example.test/"]').count(), 0)
-    console.log('The release bundle signed in through Keycloak and showed only the assigned box.')
+    const other = await signIn(browser, outsider)
+    assert.notEqual(first.person.uid, other.person.uid)
+    assert.deepEqual(other.person.accounts, [])
+    assert.equal((await other.request.get(inventory)).status(), 404)
+    const legacy = await other.request.get(consoleOrigin + '/api/me/claws')
+    assert.equal(legacy.status(), 200)
+    assert.deepEqual((await legacy.json()).claws.map((box) => box.name), ['b5t9k3'])
+    await other.page.getByText('Create an agent', { exact: true }).first().waitFor({ timeout: 10000 })
+
+    // Exercise the Worker's final cookie clearing step. Access runs outside this lab.
+    await page.close()
+    const signedOut = await first.request.get(consoleOrigin + '/auth/signed-out', {
+      maxRedirects: 0,
+    })
+    assert.equal(signedOut.status(), 302)
+    assert.equal((await first.request.get(inventory)).status(), 401)
+    assert.equal((await other.request.get(consoleOrigin + '/api/session')).status(), 200)
+    console.log('Keycloak sign-in, account inventory, cross-user denial and Console sign-out passed.')
   } finally {
     await browser.close()
+  }
+  if (process.argv.includes('--interactive')) {
+    console.log(`Open ${consoleOrigin}/ in a fresh browser profile. Press Ctrl+C to stop.`)
+    console.log(`Owner: ${owner} | No account: ${outsider} | Local password: ${password}`)
+    await new Promise((resolve) => {
+      process.once('SIGINT', resolve)
+      process.once('SIGTERM', resolve)
+    })
   }
 } finally {
   await worker.dispose()

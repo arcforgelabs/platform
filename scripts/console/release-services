@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Disposable sign-in and box for ui/e2e/release-staging.mjs.
+set -euo pipefail
+
+engine=${CONTAINER_ENGINE:-docker}
+if [[ -z ${CONTAINER_ENGINE:-} ]] && ! command -v docker >/dev/null; then engine=podman; fi
+[[ $engine == docker || $engine == podman ]]
+dir=${2:?Pass an absolute staging directory}
+[[ $dir == /* && -d $dir ]]
+state=$dir/services.id
+
+down() {
+  [[ -f $state ]] || return 0
+  local prefix service failed=0
+  read -r prefix < "$state"
+  [[ $prefix =~ ^console-release-[a-f0-9]{16}$ ]] || return 1
+  if [[ $engine == podman ]] && systemctl is-active --quiet "$prefix"; then
+    systemctl stop "$prefix" || failed=1
+  fi
+  for service in keycloak postgres box; do
+    if "$engine" container inspect "$prefix-$service" >/dev/null 2>&1; then
+      "$engine" rm -fv "$prefix-$service" || failed=1
+    fi
+  done
+  if [[ $engine == docker ]] && docker network inspect "$prefix" >/dev/null 2>&1; then
+    docker network rm "$prefix" || failed=1
+  fi
+  local remaining
+  remaining=$("$engine" ps -aq --filter "name=$prefix-") || failed=1
+  [[ -z $remaining ]] || failed=1
+  (( failed == 0 )) || return 1
+  rm -f "$state" "$dir/services.env" "$dir/arcforge-realm.json"
+}
+
+case $1 in
+  down) down; exit ;;
+  up) [[ $# == 4 ]] ;;
+  *) echo "Usage: $0 up DIR REALM DEFAULTS | down DIR" >&2; exit 2 ;;
+esac
+
+# Podman accepts the digest without the redundant tag.
+kc=$(awk '$1 == "keycloak_image:" {print $2}' "$4" | tr -d '\r')
+pg=$(awk '$1 == "keycloak_postgres_image:" {print $2}' "$4" | tr -d '\r')
+[[ $kc =~ ^quay\.io/keycloak/keycloak:[a-zA-Z0-9_.-]+@sha256:[0-9a-f]{64}$ ]]
+[[ $pg =~ ^docker\.io/library/postgres:[a-zA-Z0-9_.-]+@sha256:[0-9a-f]{64}$ ]]
+prefix=console-release-$(openssl rand -hex 8)
+(set -C; echo "$prefix" > "$state")
+trap down EXIT
+realm=$dir/arcforge-realm.json
+owner=10000000-0000-4000-8000-000000000001
+jq --arg owner "$owner" '
+  def user($name): {
+    username: $name, email: ($name + "@example.test"), firstName: $name, lastName: "Test",
+    emailVerified: true, enabled: true,
+    credentials: [{type: "password", value: "release-only-local-password", temporary: false}]
+  };
+  del(.loginTheme, .emailTheme, .smtpServer)
+  | .clients[0] |= (.clientId = "console-signin"
+      | .redirectUris = ["http://127.0.0.1:4173/auth/callback"]
+      | .webOrigins = ["http://127.0.0.1:4173"]
+      | .fullScopeAllowed = false
+      | .defaultClientScopes = ["basic", "profile", "email", "organization"]
+      | .optionalClientScopes = [])
+  | .clients += [{
+      clientId: "console-accounts", publicClient: false, serviceAccountsEnabled: true,
+      standardFlowEnabled: false, directAccessGrantsEnabled: false,
+      secret: "local-test-only-console-accounts"
+    }]
+  | .users = [(user("release-test") + {id: $owner}), user("other-test"), {
+      username: "service-account-console-accounts", enabled: true,
+      serviceAccountClientId: "console-accounts",
+      clientRoles: {"realm-management": ["manage-organizations"]}
+    }]
+' "$3" > "$realm"
+chmod 644 "$realm"
+
+box=$("$engine" run -d --name "$prefix-box" --network none --read-only --cap-drop ALL \
+  docker.io/library/ubuntu@sha256:2260313b31c8c011cd2eebe728008efac1b3982be73eb71348ea2648d2c0e09b sh -c 'trap "exit 0" TERM; sleep infinity & wait')
+"$engine" exec "$box" sh -ec '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:26.04'
+# Share only the database network namespace. WSL has no bridge firewall or DNS.
+network=(--network none)
+if [[ $engine == docker ]]; then
+  docker network create "$prefix"
+  network=(--network "$prefix" -p 127.0.0.1:8089:8080)
+fi
+password=$(openssl rand -hex 32)
+"$engine" run -d --name "$prefix-postgres" "${network[@]}" \
+  -e POSTGRES_USER=keycloak -e POSTGRES_PASSWORD="$password" \
+  "docker.io/library/postgres@${pg#*@}" -c listen_addresses=127.0.0.1
+for _ in {1..60}; do
+  if "$engine" exec "$prefix-postgres" pg_isready -h 127.0.0.1 -U keycloak >/dev/null; then break; fi
+  sleep 1
+done
+"$engine" exec "$prefix-postgres" pg_isready -h 127.0.0.1 -U keycloak
+admin_password=$(openssl rand -hex 32)
+"$engine" run -d --name "$prefix-keycloak" --network "container:$prefix-postgres" \
+  -v "$realm:/opt/keycloak/data/import/arcforge-realm.json:ro" \
+  -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD="$admin_password" \
+  -e KC_DB=postgres -e KC_DB_URL_HOST=127.0.0.1 \
+  -e KC_DB_USERNAME=keycloak -e KC_DB_PASSWORD="$password" \
+  "quay.io/keycloak/keycloak@${kc#*@}" start-dev --import-realm
+
+if [[ $engine == podman ]]; then
+  pid=$(podman inspect -f '{{.State.Pid}}' "$prefix-postgres")
+  [[ $pid -gt 1 ]]
+  systemd-run --quiet --collect --unit="$prefix" /usr/bin/socat \
+    TCP4-LISTEN:8089,bind=127.0.0.1,fork,reuseaddr \
+    "EXEC:/usr/bin/nsenter -t $pid -n /usr/bin/nc 127.0.0.1 8080"
+  sleep 1
+  systemctl is-active --quiet "$prefix"
+fi
+
+origin=http://127.0.0.1:8089
+for _ in {1..90}; do
+  if curl -fs --max-time 3 "$origin/realms/arcforge/.well-known/openid-configuration" >/dev/null; then break; fi
+  if [[ $("$engine" inspect --format '{{.State.Running}}' "$prefix-keycloak") != true ]]; then
+    "$engine" logs "$prefix-keycloak"
+    exit 1
+  fi
+  sleep 2
+done
+
+# Seed membership through Keycloak so the test exercises its actual directory.
+token=$(curl -fsS "$origin/realms/master/protocol/openid-connect/token" \
+  -d grant_type=password -d client_id=admin-cli -d username=admin -d password="$admin_password" | jq -er .access_token)
+admin() {
+  curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    "$origin/admin/realms/arcforge$1" "${@:2}" || { echo "Keycloak request failed: $1" >&2; return 1; }
+}
+# The Users scopes from ui/e2e/accounts.ts, without a realm-wide view-users role.
+client=$(admin '/clients?clientId=console-accounts' | jq -er '.[0].id')
+permissions=$(admin '/clients?clientId=admin-permissions' | jq -er '.[0].id')
+base="/clients/$permissions/authz/resource-server"
+policy=$(admin "$base/policy/client" \
+  -d "{\"name\":\"console-accounts client\",\"clients\":[\"$client\"],\"logic\":\"POSITIVE\"}" | jq -er .id)
+admin "$base/permission/scope" -d "$(jq -n --arg policy "$policy" '{
+  name: "console-accounts users", resourceType: "Users", policies: [$policy],
+  scopes: ["view", "manage-group-membership", "map-roles"], decisionStrategy: "UNANIMOUS"
+}')" >/dev/null
+directory() { admin "/organizations$1" "${@:2}"; }
+directory '' -d '{"name":"Staging test account (c7k2mq)","alias":"c7k2mq","enabled":true}'
+org=$(directory '' | jq -er '.[] | select(.alias == "c7k2mq").id')
+directory "/$org/members" -d "\"$owner\""
+for group in owners admins boxes; do
+  directory "/$org/groups" -d "{\"name\":\"$group\"}" >/dev/null
+done
+owners=$(directory "/$org/groups" | jq -er '.[] | select(.name == "owners").id')
+directory "/$org/groups/$owners/members/$owner" -X PUT
+token=$(curl -fsS "$origin/realms/arcforge/protocol/openid-connect/token" \
+  -d grant_type=client_credentials -d client_id=console-accounts \
+  -d client_secret=local-test-only-console-accounts | jq -er .access_token)
+directory "/$org/groups/$owners/members" | jq -e --arg owner "$owner" 'map(.id) == [$owner]' >/dev/null
+[[ $box =~ ^[a-f0-9]{64}$ ]]
+printf 'STAGING_BOX_ID=%s\n' "$box" > "$dir/services.env"
+trap - EXIT

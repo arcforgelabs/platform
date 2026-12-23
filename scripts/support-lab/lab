@@ -56,8 +56,8 @@ case ${1:-up} in
     systemctl is-active --quiet "$prefix-open"
     echo 'Open http://127.0.0.1:32903/chatwoot in the address bar within two minutes.'
     exit;;
-  up|db|preview|check|multiplayer|full|full-preview) ;;
-  *) echo 'Usage: lab full|full-preview|up [--api]|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
+  up|db|preview|refresh|check|multiplayer|full|full-preview) ;;
+  *) echo 'Usage: lab full|full-preview|refresh|up [--api]|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
 esac
 if (( $# > 1 )); then [[ $# = 2 && $1 = up && $2 = --api ]] || exit 2; fi
 if [[ -e $state/api-mode && ${2:-} != --api ]]; then
@@ -75,6 +75,11 @@ fi
 user=${LAB_USER:-${SUDO_USER:-arcforge-local-pilot}}
 [[ $(id -u "$user") != 0 ]] || { echo 'Select an unprivileged LAB_USER'; exit 1; }
 home=$(getent passwd "$user" | cut -d: -f6)
+if [[ $1 == refresh ]]; then
+  systemctl is-active --quiet "$prefix-preview" || exit 1
+  systemctl is-active --quiet "$prefix-gateways" || exit 1
+  exec runuser -u "$user" -- env -i HOME="$home" PATH=/usr/local/bin:/usr/bin:/bin bash ui/preview --assets
+fi
 if [[ ${1:-} == multiplayer ]]; then
   owned web
   systemctl is-active --quiet "$prefix-desk-proxy"

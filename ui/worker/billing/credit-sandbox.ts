@@ -32,6 +32,40 @@ function unavailable(): never {
   throw new Error('Credit sandbox unavailable')
 }
 
+// Read-only identity checks shared with the isolated staging smoke.
+export async function readSandboxProviders(
+  b: Pick<Bindings, 'stripeAccount' | 'stripeKey' | 'metronomeSandboxKey'>
+) {
+  if (
+    !/^acct_[A-Za-z0-9]+$/.test(b.stripeAccount) ||
+    !/^(sk|rk)_test_[a-zA-Z0-9]+$/.test(b.stripeKey) ||
+    !b.metronomeSandboxKey?.trim() ||
+    /^(?:sk|rk|pk)_(?:test|live)_/.test(b.metronomeSandboxKey.trim())
+  )
+    unavailable()
+  const stripe = new Stripe(b.stripeKey, {
+    httpClient: Stripe.createFetchHttpClient((url, init) =>
+      fetch(url, { ...init, redirect: 'error' })
+    ),
+    maxNetworkRetries: 0,
+    timeout: 10000,
+  })
+  if ((await stripe.accounts.retrieveCurrent()).id !== b.stripeAccount)
+    unavailable()
+  const metronome = metronomeClient(b.metronomeSandboxKey)
+  const result = await metronome(
+    'POST',
+    '/v1/contract-pricing/rate-cards/get',
+    { id: card }
+  )
+  const data = result.data as {
+    data?: { id?: string; archived_at?: string }
+  } | null
+  if (result.status !== 200 || data?.data?.id !== card || data.data.archived_at)
+    unavailable()
+  return { stripe, metronome }
+}
+
 // Only fetch belongs on the public Worker. start is for an authenticated
 // operator job using the same dedicated bindings and single-use database.
 export function creditSandbox(b: Bindings) {
@@ -40,38 +74,14 @@ export function creditSandbox(b: Bindings) {
       !b.storage ||
       Object.keys(b.storage).length !== 1 ||
       !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(b.accountId) ||
-      !/^acct_[A-Za-z0-9]+$/.test(b.stripeAccount) ||
-      !/^(sk|rk)_test_[a-zA-Z0-9]+$/.test(b.stripeKey) ||
       !/^whsec_[a-zA-Z0-9]+$/.test(b.signingSecret) ||
-      !b.metronomeSandboxKey?.trim() ||
       !b.origin.startsWith('https://') ||
       new URL(b.origin).origin !== b.origin ||
       b.creditProductId !== 'b846d824-874b-4071-93c5-d276fc168314' ||
       !/^price_[a-zA-Z0-9]+$/.test(b.priceId)
     )
       unavailable()
-    const stripe = new Stripe(b.stripeKey, {
-      httpClient: Stripe.createFetchHttpClient(),
-      maxNetworkRetries: 0,
-      timeout: 10000,
-    })
-    if ((await stripe.accounts.retrieveCurrent()).id !== b.stripeAccount)
-      unavailable()
-    const metronome = metronomeClient(b.metronomeSandboxKey)
-    const result = await metronome(
-      'POST',
-      '/v1/contract-pricing/rate-cards/get',
-      { id: card }
-    )
-    const data = result.data as {
-      data?: { id?: string; archived_at?: string }
-    } | null
-    if (
-      result.status !== 200 ||
-      data?.data?.id !== card ||
-      data.data.archived_at
-    )
-      unavailable()
+    const { stripe, metronome } = await readSandboxProviders(b)
     const env: CreditsEnv = {
       ...b.storage,
       CHECKOUT_ORIGIN: b.origin,

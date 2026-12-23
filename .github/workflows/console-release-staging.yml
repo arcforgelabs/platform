@@ -12,6 +12,12 @@ on:
     paths:
       - .github/workflows/console-release-staging.yml
       - .github/workflows/platform-release.yml
+      - scripts/console/release-services
+      - tofu/console/bundle/**
+      - ui/e2e/billing-sandbox*.mjs
+      - ui/worker/billing/credit-sandbox.ts
+      - ui/e2e/realm-arcforge.json
+      - ansible/roles/keycloak/defaults/main.yml
       - ui/e2e/release-staging.mjs
 
 permissions: {}
@@ -60,58 +66,21 @@ jobs:
           corepack enable
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec playwright install chromium
-      - name: Start the isolated sign-in and disposable Ubuntu box
+      - name: Check sandbox credential guards offline
+        working-directory: ui
+        run: node --test e2e/billing-sandbox.test.mjs
+      - name: Start isolated PostgreSQL, Keycloak and the disposable Ubuntu box
+        env:
+          CONTAINER_ENGINE: docker
         run: |
-          set -euo pipefail
-          realm="$STAGING_BUNDLE/arcforge-realm.json"
-          jq '
-            del(.loginTheme, .emailTheme, .smtpServer)
-            | .clients[0] |= (.clientId = "console-signin"
-                | .redirectUris = ["http://127.0.0.1:4173/auth/callback"]
-                | .webOrigins = ["http://127.0.0.1:4173"]
-                | .fullScopeAllowed = false
-                | .defaultClientScopes = ["basic", "profile", "email", "organization"]
-                | .optionalClientScopes = [])
-            | .users = [{
-                username: "release-test",
-                email: "release-test@example.test",
-                firstName: "Release",
-                lastName: "Test",
-                emailVerified: true,
-                enabled: true,
-                credentials: [{type: "password", value: "release-only-local-password", temporary: false}]
-              }]
-          ' "$STAGING_BUNDLE/realm-source.json" > "$realm"
-          docker run -d --name staging-box --network none --read-only --cap-drop ALL \
-            docker.io/library/ubuntu@sha256:2260313b31c8c011cd2eebe728008efac1b3982be73eb71348ea2648d2c0e09b sleep infinity
-          docker exec staging-box sh -ec '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:26.04'
-          box_id="$(docker inspect --format '{{.Id}}' staging-box)"
-          printf 'STAGING_BOX_ID=%s\n' "$box_id" >> "$GITHUB_ENV"
-          image="$(yq -r '.keycloak_image' "$STAGING_BUNDLE/keycloak-defaults.yml")"
-          [[ "$image" =~ ^quay\.io/keycloak/keycloak:[a-zA-Z0-9_.-]+@sha256:[0-9a-f]{64}$ ]]
-          docker run -d --name staging-keycloak -p 127.0.0.1:8089:8080 -p 127.0.0.1:9000:9000 \
-            -v "$realm:/opt/keycloak/data/import/arcforge-realm.json:ro" \
-            "$image" start-dev --import-realm --health-enabled=true
-          for _ in $(seq 1 90); do
-            if curl -fsS --max-time 3 http://127.0.0.1:9000/health/ready >/dev/null 2>&1; then
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs staging-keycloak
-          exit 1
+          bash scripts/console/release-services up "$STAGING_BUNDLE" \
+            "$STAGING_BUNDLE/realm-source.json" "$STAGING_BUNDLE/keycloak-defaults.yml"
+          cat "$STAGING_BUNDLE/services.env" >> "$GITHUB_ENV"
       - name: Check real sign-in and the assigned box in the release bundle
         working-directory: ui
         run: node e2e/release-staging.mjs "$STAGING_BUNDLE/tofu/console/bundle"
       - name: Remove the isolated services
-        if: always()
-        run: |
-          set -euo pipefail
-          status=0
-          for container in staging-box staging-keycloak; do
-            if docker container inspect "$container" >/dev/null 2>&1; then
-              docker rm --force "$container" || status=1
-            fi
-          done
-          remaining="$(docker ps -aq --filter name=^/staging-box$ --filter name=^/staging-keycloak$)"
-          test "$status" -eq 0 && test -z "$remaining"
+        if: always() && env.STAGING_BUNDLE != ''
+        env:
+          CONTAINER_ENGINE: docker
+        run: bash scripts/console/release-services down "$STAGING_BUNDLE"

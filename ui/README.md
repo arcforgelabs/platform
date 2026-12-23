@@ -37,6 +37,46 @@ and provider bindings. It does not exercise production login or edge routing.
 Build the deployable bundle separately with `scripts/console/check-bundle.sh --write`.
 The launcher never deploys or reads production credentials.
 
+### Edit and verify
+
+Use the same launcher from the repository root. On Windows prefix the commands
+with `wsl -d Ubuntu -u root --`. Use only a trusted checkout on an isolated
+development machine. Do not provide production keys or customer data.
+
+| Command                                     | What it exercises                                                                                                                             |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bash ui/preview --refresh`                 | Rebuild browser assets on the running combined console. Reload port 32886. Does not reload Worker code or run TypeScript.                     |
+| `bash scripts/support-lab/lab full-preview` | Rebuild the combined console after Worker, fixture or dependency changes.                                                                     |
+| `bash ui/preview --verify`                  | Refresh the running full lab, check real local Chatwoot drafts and ticket isolation with synthetic records, then run the candidate rehearsal. |
+| `bash ui/preview --candidate`               | Build the working UI and Worker with production settings and run the release browser test. Stage new files before testing to match CI inputs. |
+| `bash ui/preview --interactive`             | Run the candidate check and keep it open for manual sign-in. Use a fresh browser profile at the printed URL, then Ctrl+C to clean up.         |
+| `bash ui/preview --release`                 | Test the exact bundle, realm source and image pins from HEAD with the current rehearsal. Uncommitted app edits are excluded.                  |
+
+The [release workflow](../.github/workflows/console-release-staging.yml) and
+local launcher run the same [services](../scripts/console/release-services)
+and [browser checks](e2e/release-staging.mjs). Use Docker on Linux or root
+Podman on WSL with systemd, socat, nsenter and nc. Install git, curl, jq,
+openssl, tar, xz, flock and Chromium system dependencies. For a Windows
+checkout on WSL, Git for Windows must be on PATH. Leave loopback ports
+4173 and 8089 free. The rehearsal creates a temporary Keycloak realm on
+PostgreSQL, two users and a disposable Ubuntu container. Miniflare serves
+the Worker with isolated inventory in KV. The test exercises account
+membership, other-user denial and session clearing. It does not test the
+Cloudflare Access edge or call the combined lab's provider adapters.
+The temporary origin keeps release authentication separate from the demo
+identity selector. No command deploys.
+
+### Billing sandbox
+
+Run `node --test e2e/billing-sandbox.test.mjs` from ui for the offline guards.
+For a separate private runner with frozen dependencies and verified sandbox
+bindings, run `node e2e/billing-sandbox.mjs --read-only`. Inject only the
+dedicated Stripe test key (`TEST_STRIPE`), expected account
+(`BILLING_SANDBOX_ACCOUNT`) and sandbox Metronome token (`TEST_METRONOME`).
+Never supply these to PR code or the preview. The check verifies the Stripe
+account and pinned active Metronome rate card. Checkout, webhook delivery
+and credit changes require the [isolated credit rehearsal](worker/billing/credit-sandbox.md).
+
 ## Optional lightweight console
 
 Run `bash ui/preview --lightweight` on Linux or prepend `wsl -d Ubuntu --`
