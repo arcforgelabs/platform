@@ -76,7 +76,7 @@ class Provider(unittest.TestCase):
             conn.sendall(b"y")
 
         with patch.object(proof, "_listener"), patch.object(proof.channel, "_addresses"):
-            provider = proof.Provider(self.listener, HOST)
+            provider = proof.Provider(self.listener, HOST, "a"*64)
             with self.assertRaises(PermissionError), provider(handle):
                 self.assertEqual(self.submit().recv(1), b"y")
                 self.assertEqual(self.submit().recv(1), b"y")
@@ -93,7 +93,7 @@ class Provider(unittest.TestCase):
             conn.recv(1)
 
         with patch.object(proof, "_listener"), patch.object(proof.channel, "_addresses"):
-            provider = proof.Provider(self.listener, HOST)
+            provider = proof.Provider(self.listener, HOST, "a"*64)
             with provider(handle):
                 remote = self.submit()
                 self.assertTrue(reading.wait(1))
@@ -114,7 +114,7 @@ class Provider(unittest.TestCase):
             provider.admit(SimpleNamespace(job=proof.TAGS[tags], device=device))
 
         with patch.object(proof, "_listener"), patch.object(proof.channel, "_addresses"):
-            provider = proof.Provider(self.listener, HOST)
+            provider = proof.Provider(self.listener, HOST, "a"*64)
             with provider(handle):
                 for _ in range(2):
                     self.assertEqual(self.submit().recv(1), b"")
@@ -137,7 +137,7 @@ class Provider(unittest.TestCase):
             conn.sendall(b"x")
 
         with patch.object(proof, "_listener"), patch.object(proof.channel, "_addresses"):
-            provider = proof.Provider(self.listener, HOST)
+            provider = proof.Provider(self.listener, HOST, "a"*64)
             with provider(handle):
                 self.assertEqual(self.submit().recv(1), b"x")
             accepted.assert_not_called()

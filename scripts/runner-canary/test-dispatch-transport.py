@@ -39,6 +39,7 @@ class Boundary(unittest.TestCase):
         trust.write_bytes(b"".join(cert.read_bytes() for cert, _ in self.clients))
         self.server = transport.server_context(server, key, trust)
         self.handlers = []
+        self.enterContext(patch("dispatch_launch.scoped", side_effect=lambda *_: nullcontext()))
         control = Mock()
         control.ready.return_value = True
         self.enterContext(patch.object(transport, "Control", type(control)))
@@ -56,6 +57,7 @@ class Boundary(unittest.TestCase):
         self.plan, self.source = "c"*64, "b"*40
         self.scope = engine.digest(dict(source=self.source, delegation=self.pin,
             inputs=asdict(engine.WriterInputs(engine.PILOT, self.plan, "create", "github"))))
+        provider.scope = self.scope
         self.service = Mock()
         self.service.journal = root / "journal"
         self.service.journal.mkdir()
@@ -256,6 +258,7 @@ class Boundary(unittest.TestCase):
         self.operation = "remove"
         self.scope = engine.digest(dict(source=self.source, delegation=self.pin,
             inputs=asdict(engine.WriterInputs(engine.PILOT, self.plan, "remove", "github"))))
+        transport.PROOF_HOST.register.scope = self.scope
         with self.authority.transaction() as (db, pause):
             # Synthetic predecessor. Only the transport and current lease are under test.
             db.execute("INSERT INTO sqlite_sequence(name,seq) VALUES (?,?)", ("attempts", 1))

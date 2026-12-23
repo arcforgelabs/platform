@@ -13,6 +13,7 @@ from typing import Callable
 from types import SimpleNamespace
 
 from dispatch_control import Control
+from dispatch_handoff import receive as receive_provider
 from dispatch_socket import Provider
 from fence_socket import Client
 import pilot_engine as engine
@@ -37,6 +38,17 @@ PROOF_HOST = None
 def require(ok):
     if not ok:
         raise PermissionError("Pilot dispatch refused")
+
+
+@contextmanager
+def prepare_host(conn, context, control, owner):
+    """Build a scoped host value. Never register or activate it here."""
+    with conn:
+        require(PROOF_HOST is None and type(control) is Control and control.ready() is True
+                and type(context) is ssl.SSLContext and context.protocol == ssl.PROTOCOL_TLS_SERVER
+                and callable(owner))
+        with receive_provider(conn) as provider:
+            yield ProofHost(provider.address, context, provider, control, owner)
 
 
 def server_context(cert, key, client_ca):
@@ -200,6 +212,7 @@ def proof_scope(bound, operation, reply):
     require(type(config) is ProofHost and channel._private(config.address)
             and type(config.context) is ssl.SSLContext and config.context.protocol == ssl.PROTOCOL_TLS_SERVER
             and type(config.register) is Provider and config.register.address == config.address
+            and config.register.scope == bound.scope
             and type(config.control) is Control and config.control.ready() is True
             and all(callable(item) for item in (config.register, config.control, config.owner, reply))
             and operation in ("create", "remove") and bound.pin == engine.writer_release.DELEGATION_SHA256)
@@ -284,14 +297,16 @@ def serve_one(sock, context, fingerprint, service, installed, source, operation,
             confirm(conn, fingerprint, scope)
             # Local approval and release checks still precede acquisition. A lost
             # reply cannot authorize replay. Only the local journal records outcome.
-            bound = BoundService(service, pin, scope, PROOF_HOST)
             require(callable(service.sign_dispatch))
+            from dispatch_launch import scoped
+            with scoped(service, operation, pin, scope, approval):
+                bound = BoundService(service, pin, scope, PROOF_HOST)
 
-            def reply(challenge):
-                from dispatch_evidence import original
-                return original(bound, operation, challenge, bound.sign_dispatch)
+                def reply(challenge):
+                    from dispatch_evidence import original
+                    return original(bound, operation, challenge, bound.sign_dispatch)
 
-            # Never reserve or dispatch without an installed private proof host.
-            with proof_scope(bound, operation, reply):
-                return engine.dispatch_reviewed(bound, installed, source, operation, plan, inputs, approval)
+                # Never reserve or dispatch without an installed private proof host.
+                with proof_scope(bound, operation, reply):
+                    return engine.dispatch_reviewed(bound, installed, source, operation, plan, inputs, approval)
             raise PermissionError("dispatch did not complete")

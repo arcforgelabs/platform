@@ -120,6 +120,38 @@ bound to `tailscale0` without port sharing. The handoff must retain no
 duplicate descriptor and close the listener on dispatch failure. Do not
 forward requests through a proxy or share the Google socket on 9443.
 
+The disabled `dispatch_handoff` adapter implements that transfer for one
+approved order. It has no configured installation, executable launcher or
+unit. A trusted launcher must separately provision the exact Tailscale
+IPv4 address, delegation digest, order digest and both process IDs in each
+process. Both processes run as the locked `writer-dispatch` UID and GID
+in the same PID namespace. They need a dedicated connected local sequenced
+packet socket with credential passing enabled. Establish it under the
+actual process credentials. A socket pair inherited from a privileged
+parent fails the peer check.
+
+Only the short-lived host process calls `dispatch_handoff.deliver`. It
+checks the peer, order, interface and address before listening. It passes
+one non-inheritable descriptor and closes its own copy before confirming
+release. Neither the service manager nor another process may retain a copy.
+The disabled `dispatch_launch` module owns the private rendezvous. A
+trusted local launcher must provide its Order in a dedicated host
+process and its matching Runtime in the sandbox. Invoke `host_main` once
+and admit the sandbox only when the private socket in the dispatch
+state directory is ready. The host allows ten seconds for connection.
+Both processes must use the same protected dispatch journal. The host
+records `handoff-create` or `handoff-remove` exclusively before transfer.
+The marker survives failure and process restart.
+
+After authenticating the request and checking local approval,
+`dispatch_transport.serve_one` uses the private handoff and requires
+host exit via pidfd before setting PROOF_HOST. The existing engine
+still checks review and approval and takes its single supervisor lease.
+The sandbox clears registration and closes the provider and observer
+connections on exit. Terminate both single-order processes on error.
+Reconcile the journal and supervisor hold without retry or deletion.
+No launcher credentials, unit changes or network activation are included.
+
 Supply this provider as `ProofHost.register`. The provider serializes
 up to 64 connections in 30 minutes, with a 12-second outer limit per
 connection. Each signed read still requires the original proof protocol.
