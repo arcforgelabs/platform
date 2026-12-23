@@ -6,6 +6,7 @@ import time
 import stage_native as native
 import stage_service as service
 import stage_stack
+import stage_workspace
 from stage_session import Ports
 
 require = native.require
@@ -79,13 +80,15 @@ class Execution:
 
 
 @contextmanager
-def protected(pins, peers, receive, *, authority, link_pins, custody, endpoint,
+def protected(pins, peers, receive, *, authority, job, source_owner, link_pins, custody, endpoint,
               fence, issuer, retirement):
     """Caller supplies reviewed authorities. Keep the original lock through teardown."""
     require(all(authority is not item for item in (None, custody, fence, issuer, retirement)))
     pin = pins.window.check(pins.attempt)
     done = False
-    with stage_stack.held() as lock, ExitStack() as stack:
+    require(link_pins.source == pins.window.source and link_pins.bundle == pins.window.digest)
+    with stage_stack.held() as lock, stage_workspace.workspace(
+            job, pins.window.source, source_owner), ExitStack() as stack:
         value = Execution(pins, peers, receive, stack, authority)
         value.current(pins.attempt)
         yield Ports(link_pins, custody, endpoint, fence, issuer, retirement, value)
