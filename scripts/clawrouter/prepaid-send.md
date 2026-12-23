@@ -219,3 +219,35 @@ req_ plus lowercase SHA-256 hex of UTF-8 JSON.stringify([account, key]),
 where key is the validated Idempotency-Key. Retries across modes or boxes
 within an account share the same ID. Different accounts can reuse the same
 client key without colliding in the gateway. Keep this namespace stable.
+
+## Dedicated route ownership
+
+The optional prepaid overlay adds a separate identity switch. The installed
+Worker has no new bindings from this source change. Before rollout, bind
+ARC_IDENTITY_VERIFY_KEY to the dedicated gateway identity public key, distinct
+from ARC_PREPAID_VERIFY_KEY. ARC_IDENTITY_RECEIPTS.signReceipt(account, bytes)
+requires a private Router-only signer with its public key pinned independently
+on the gateway. Neither signer may issue supplier credentials.
+
+Both ARC_PREPAID_CONTROL and ARC_PREPAID_IDENTITY must be enabled for
+POST /v1/admin/prepaid/identity. Keep public inference off during setup.
+Commands and receipts use different signed byte formats in identity_client.py
+and prepaid-identity.mjs. Only credential metadata and evidence digests cross
+this interface. Verify protected custody separately on every key change.
+
+1. Prove all legacy writers frozen and all previous dispatches accounted for.
+   The first freeze requires an independent proof digest and previous revision.
+2. Close outstanding allowances. Check a fresh signed read for drain and epoch.
+3. Replace the exact previous revision with the next verified version while
+   frozen. Verify credential restrictions, immutable ownership and custody
+   outside this protocol before signing. Read back on uncertainty.
+4. A separate approval covers the exact routes and expiry. After resume,
+   Runtime.confirm_resume must independently read back the active revision
+   before issuing funds. A lost reply requires reconciliation. Never blindly
+   retry a replace, resume or first freeze.
+5. To suspend, stop renewal and sending, freeze, close pools and preserve
+   pending usage and identity history. Never re-enable shared fallback.
+
+The adapters require an installed authority to verify signers, proof digests,
+effective permissions, approval, clock, lease and current owner. A successful
+local test cannot supply that authority or demonstrate exclusive live custody.

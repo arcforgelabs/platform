@@ -1,5 +1,6 @@
 // No fetch handler or public write API. Only the tenant's private RPC binding
 // may dispatch a signed ticket or look up its observed supplier usage.
+import { PrepaidIdentity } from './prepaid-identity.mjs'
 import { LocalPool, allowanceOpen } from './prepaid-allowance.mjs'
 import { installFence } from './prepaid-fence.mjs'
 import { dedicatedSender } from './prepaid-send.mjs'
@@ -93,6 +94,23 @@ export function prepaidObject(Base, transport = fetch) {
       need(typeof raw === 'string' && /^[0-9a-f]{64}$/.test(raw))
       return crypto.subtle.importKey('raw',
         Uint8Array.from(raw.match(/../g), hex => parseInt(hex, 16)), 'Ed25519', false, ['verify'])
+    }
+
+    async identity(envelope) {
+      try {
+        need(this.env.ARC_PREPAID_CONTROL === 'enabled' && this.env.ARC_PREPAID_IDENTITY === 'enabled')
+        const account = envelope.command.account
+        this.#owner(account)
+        const raw = this.env.ARC_IDENTITY_VERIFY_KEY
+        need(typeof raw === 'string' && /^[0-9a-f]{64}$/.test(raw) && raw !== this.env.ARC_PREPAID_VERIFY_KEY)
+        const key = await crypto.subtle.importKey('raw',
+          Uint8Array.from(raw.match(/../g), h => parseInt(h, 16)), 'Ed25519', false, ['verify'])
+        const signer = this.env.ARC_IDENTITY_RECEIPTS
+        need(typeof signer?.signReceipt === 'function')
+        const control = new PrepaidIdentity(this.ctx.storage, account, key,
+          bytes => signer.signReceipt(account, bytes))
+        return await control.execute(envelope)
+      } catch { fail() }
     }
 
     async #credential(c) {
