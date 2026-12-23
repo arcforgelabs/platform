@@ -28503,7 +28503,9 @@ async function openAccount(db, orderId, accounts) {
   if (!accounts) reject2(503, "Accounts unavailable");
   let made;
   try {
-    made = await accounts.createAccount(row.created_by, row.account_name);
+    made = await accounts.createAccount(row.created_by, row.account_name, {
+      orderId
+    });
   } catch {
     return reject2(503, "Account not made yet");
   }
@@ -31642,9 +31644,37 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (res.status === 409) throw new ConflictError("that name is taken");
     await this.ok(res, "rename account");
   }
-  async createAccount(uid2, name) {
+  async createAccount(uid2, name, recipient) {
+    const order = "orderId" in recipient ? recipient.orderId : void 0;
+    const email = "email" in recipient ? recipient.email.trim().toLowerCase() : void 0;
+    if (!email && !order)
+      throw new ConflictError("missing invitation recipient");
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!clean) throw new ConflictError("name is empty");
+    const matches2 = /* @__PURE__ */ __name((org) => ACCOUNT_ID2.test(org.alias) && org.attributes?.created_by?.[0] === uid2 && (order ? org.attributes?.creation_order?.[0] === order : !org.attributes?.creation_order && accountName(org) === clean), "matches");
+    const populated = /* @__PURE__ */ __name(async (org) => (await this.json(
+      await this.call(
+        "GET",
+        `/${org.id}/members?first=0&max=1&briefRepresentation=true`
+      ),
+      "check pending account"
+    )).length > 0, "populated");
+    const recover = /* @__PURE__ */ __name(async (org) => {
+      if (!matches2(org)) return null;
+      if (order && await this.memberGroups(org, uid2))
+        return { id: org.alias, name: accountName(org), pending: false };
+      if (await populated(org)) {
+        if (order) throw new ConflictError("check order account membership");
+        return null;
+      }
+      return finish(org);
+    }, "recover");
+    const finish = /* @__PURE__ */ __name(async (org) => {
+      await this.ensureGroup(org, "owners");
+      await this.ensureGroup(org, "admins");
+      await this.inviteSelf(org, uid2, email);
+      return { id: org.alias, name: accountName(org), pending: true };
+    }, "finish");
     const mine = await this.json(
       await this.call(
         "GET",
@@ -31653,14 +31683,17 @@ var KeycloakDirectory = class _KeycloakDirectory {
       "find pending"
     );
     for (const org of mine) {
-      if (org.attributes?.created_by?.[0] !== uid2) continue;
-      if (await this.memberGroups(org, uid2) === null) {
-        await this.inviteSelf(org, uid2);
-        return { id: org.alias, name: accountName(org), pending: true };
-      }
+      const pending2 = await recover(org);
+      if (pending2) return pending2;
     }
+    const bytes2 = new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify([uid2, clean, order]))
+      )
+    );
     for (let tries = 0; tries < 5; tries++) {
-      const id3 = newAccountId();
+      const id3 = newAccountId((n) => bytes2.slice(tries * n, (tries + 1) * n));
       const res = await this.call("POST", "", {
         name: `${clean} (${id3})`,
         alias: id3,
@@ -31668,16 +31701,22 @@ var KeycloakDirectory = class _KeycloakDirectory {
         redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
         attributes: {
           created_by: [uid2],
+          ...order ? { creation_order: [order] } : {},
           created_at: [new Date(this.now()).toISOString()]
         }
       });
-      if (res.status === 409) continue;
+      if (res.status === 409) {
+        const existing = await this.mustOrg(id3);
+        if (matches2(existing)) {
+          if (order || !await populated(existing))
+            throw new ConflictError(
+              "account creation in progress. Check your email before retrying."
+            );
+        }
+        continue;
+      }
       await this.ok(res, "make account");
-      const org = await this.mustOrg(id3);
-      await this.ensureGroup(org, "owners");
-      await this.ensureGroup(org, "admins");
-      await this.inviteSelf(org, uid2);
-      return { id: id3, name: accountName(org), pending: true };
+      return finish(await this.mustOrg(id3));
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -31709,24 +31748,61 @@ var KeycloakDirectory = class _KeycloakDirectory {
     }
     throw new KeycloakError(500, "no free account ID");
   }
-  // An open invite: send it again. A second invite would get 409 from
-  // Keycloak 26.8.1 AND end the first link, so never send one twice.
+  // Only the signed-in identity or the explicitly invited address can
+  // identify a recipient. Checkout webhooks have just the creator UID.
   async resendOpen(org, email) {
-    const q = email ? `?email=${encodeURIComponent(email)}&exact=true` : "";
-    const open3 = await this.json(await this.call("GET", `/${org.id}/invitations${q}`), "invitations");
-    const mine = open3.find(
-      (i) => (!email || i.email === email) && (i.status ?? "PENDING") === "PENDING"
+    const rows2 = await this.json(
+      await this.call(
+        "GET",
+        `/${org.id}/invitations?email=${encodeURIComponent(email)}`
+      ),
+      "invitations"
     );
-    if (!mine) return false;
-    await this.ok(
-      await this.call("POST", `/${org.id}/invitations/${mine.id}/resend`),
+    const mine = rows2.filter((i) => i.email.toLowerCase() === email);
+    if (!mine.length) return false;
+    if (mine.length !== 1) throw new ConflictError("multiple invitations found");
+    const invite = mine[0];
+    const path2 = await this.invitation(org, invite.id);
+    if (invite.status === "EXPIRED") {
+      await this.ok(await this.call("DELETE", path2), "remove expired invite");
+      return false;
+    }
+    if (invite.status !== "PENDING")
+      throw new ConflictError("check invitation status");
+    await this.inviteResult(
+      await this.call("POST", path2 + "/resend"),
       "resend invite"
     );
     return true;
   }
-  async inviteSelf(org, uid2) {
-    if (await this.resendOpen(org)) return;
-    await this.ok(
+  async inviteResult(res, operation) {
+    if (res.status === 409) {
+      const body8 = await res.json().catch(() => null);
+      if (body8?.errorMessage === "User already a member of the organization")
+        throw new ConflictError("already a member");
+      throw new ConflictError(
+        "invitation conflict. Check pending invitations before retrying."
+      );
+    }
+    await this.ok(res, operation);
+  }
+  async orderInvites(org) {
+    return this.json(
+      await this.call("GET", `/${org.id}/invitations`),
+      "order invitations"
+    );
+  }
+  async inviteSelf(org, uid2, email) {
+    if (email) {
+      if (await this.resendOpen(org, email)) return;
+    } else {
+      const rows2 = await this.orderInvites(org);
+      const issued = org.attributes?.creator_invitation?.[0];
+      if (issued && rows2.some((i) => i.id === issued && i.status === "PENDING"))
+        return;
+      if (rows2.length) throw new ConflictError("check order invitations");
+    }
+    await this.inviteResult(
       await this.call(
         "POST",
         `/${org.id}/members/invite-existing-user`,
@@ -31735,6 +31811,24 @@ var KeycloakDirectory = class _KeycloakDirectory {
       ),
       "invite creator"
     );
+    if (!email) {
+      const rows2 = await this.orderInvites(org);
+      if (rows2.length !== 1 || !rows2[0].id || rows2[0].status !== "PENDING")
+        throw new ConflictError("check order invitations");
+      const current5 = await this.mustOrg(org.alias);
+      if (current5.id !== org.id || current5.attributes?.creation_order?.[0] !== org.attributes?.creation_order?.[0])
+        throw new ConflictError("check order account");
+      await this.ok(
+        await this.call("PUT", `/${org.id}`, {
+          ...current5,
+          attributes: {
+            ...current5.attributes,
+            creator_invitation: [rows2[0].id]
+          }
+        }),
+        "record creator invitation"
+      );
+    }
   }
   async members(accountId) {
     const org = await this.mustOrg(accountId);
@@ -31791,8 +31885,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
         email: address
       }
     );
-    if (res.status === 409) throw new ConflictError("already a member");
-    await this.ok(res, "invite");
+    await this.inviteResult(res, "invite");
   }
   async invitations(accountId) {
     const org = await this.mustOrg(accountId);
@@ -31818,7 +31911,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // Keycloak 26.8.1 gives the resent invite a new ID: list again after it.
   async resendInvite(accountId, inviteId) {
     const org = await this.mustOrg(accountId);
-    await this.ok(
+    await this.inviteResult(
       await this.call("POST", `${await this.invitation(org, inviteId)}/resend`),
       "resend invite"
     );
@@ -34567,7 +34660,9 @@ async function emptyAccount(request, ctx) {
       { error: `You own ${MAX_OWNED} accounts, the most allowed` },
       409
     );
-  const made = await ctx.dir.createAccount(uid2, name);
+  const made = await ctx.dir.createAccount(uid2, name, {
+    email: ctx.identity.email
+  });
   await audit(ctx, made.id, "account.create", made.id);
   return json(made, 201);
 }

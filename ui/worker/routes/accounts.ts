@@ -184,7 +184,9 @@ async function emptyAccount(request: Request, ctx: RouteContext) {
       { error: `You own ${MAX_OWNED} accounts, the most allowed` },
       409
     )
-  const made = await ctx.dir.createAccount(uid, name)
+  const made = await ctx.dir.createAccount(uid, name, {
+    email: ctx.identity.email,
+  })
   await audit(ctx, made.id, 'account.create', made.id)
   return json(made, 201)
 }

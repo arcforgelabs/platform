@@ -100,7 +100,8 @@ export interface AccountsDirectory {
   // the email link. A repeat returns the same pending account.
   createAccount(
     uid: string,
-    name: string
+    name: string,
+    recipient: { email: string } | { orderId: string }
   ): Promise<{ id: string; name: string; pending: boolean }>
   // Staff adoption (routes/adoptions.ts): an account for a customer who
   // paid outside the console. It has no creator; it invites the email, and
@@ -694,10 +695,52 @@ export class KeycloakDirectory implements AccountsDirectory {
     await this.ok(res, 'rename account')
   }
 
-  async createAccount(uid: string, name: string) {
+  async createAccount(
+    uid: string,
+    name: string,
+    recipient: { email: string } | { orderId: string }
+  ) {
+    const order = 'orderId' in recipient ? recipient.orderId : undefined
+    const email =
+      'email' in recipient ? recipient.email.trim().toLowerCase() : undefined
+    if (!email && !order)
+      throw new ConflictError('missing invitation recipient')
     const clean = name.trim().replace(/\s+/g, ' ').slice(0, 80)
     if (!clean) throw new ConflictError('name is empty')
-    // A repeat while the first invite is open returns the same account.
+    const matches = (org: Org) =>
+      ACCOUNT_ID.test(org.alias) &&
+      org.attributes?.created_by?.[0] === uid &&
+      (order
+        ? org.attributes?.creation_order?.[0] === order
+        : !org.attributes?.creation_order && accountName(org) === clean)
+    const populated = async (org: Org) =>
+      (
+        await this.json<KcUser[]>(
+          await this.call(
+            'GET',
+            `/${org.id}/members?first=0&max=1&briefRepresentation=true`
+          ),
+          'check pending account'
+        )
+      ).length > 0
+    const recover = async (org: Org) => {
+      if (!matches(org)) return null
+      if (order && (await this.memberGroups(org, uid)))
+        return { id: org.alias, name: accountName(org), pending: false }
+      // A creator may have left or been removed. Never use a populated account.
+      if (await populated(org)) {
+        if (order) throw new ConflictError('check order account membership')
+        return null
+      }
+      return finish(org)
+    }
+    const finish = async (org: Org) => {
+      await this.ensureGroup(org, 'owners')
+      await this.ensureGroup(org, 'admins')
+      await this.inviteSelf(org, uid, email)
+      return { id: org.alias, name: accountName(org), pending: true }
+    }
+    // Legacy accounts used random aliases. Recover interrupted creates too.
     const mine = await this.json<Org[]>(
       await this.call(
         'GET',
@@ -706,14 +749,19 @@ export class KeycloakDirectory implements AccountsDirectory {
       'find pending'
     )
     for (const org of mine) {
-      if (org.attributes?.created_by?.[0] !== uid) continue
-      if ((await this.memberGroups(org, uid)) === null) {
-        await this.inviteSelf(org, uid)
-        return { id: org.alias, name: accountName(org), pending: true }
-      }
+      const pending = await recover(org)
+      if (pending) return pending
     }
+    // Concurrent requests must contend for the same alias in Keycloak.
+    // The random creator UUID and name are never exposed in the ID.
+    const bytes = new Uint8Array(
+      await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(JSON.stringify([uid, clean, order]))
+      )
+    )
     for (let tries = 0; tries < 5; tries++) {
-      const id = newAccountId()
+      const id = newAccountId((n) => bytes.slice(tries * n, (tries + 1) * n))
       const res = await this.call('POST', '', {
         name: `${clean} (${id})`,
         alias: id,
@@ -721,16 +769,22 @@ export class KeycloakDirectory implements AccountsDirectory {
         redirectUrl: this.env.CONSOLE_ORIGIN || undefined,
         attributes: {
           created_by: [uid],
+          ...(order ? { creation_order: [order] } : {}),
           created_at: [new Date(this.now()).toISOString()],
         },
       })
-      if (res.status === 409) continue
+      if (res.status === 409) {
+        const existing = await this.mustOrg(id)
+        if (matches(existing)) {
+          if (order || !(await populated(existing)))
+            throw new ConflictError(
+              'account creation in progress. Check your email before retrying.'
+            )
+        }
+        continue
+      }
       await this.ok(res, 'make account')
-      const org = await this.mustOrg(id)
-      await this.ensureGroup(org, 'owners')
-      await this.ensureGroup(org, 'admins')
-      await this.inviteSelf(org, uid)
-      return { id, name: accountName(org), pending: true }
+      return finish(await this.mustOrg(id))
     }
     throw new KeycloakError(500, 'no free account ID')
   }
@@ -764,28 +818,72 @@ export class KeycloakDirectory implements AccountsDirectory {
     throw new KeycloakError(500, 'no free account ID')
   }
 
-  // An open invite: send it again. A second invite would get 409 from
-  // Keycloak 26.8.1 AND end the first link, so never send one twice.
-  private async resendOpen(org: Org, email?: string): Promise<boolean> {
-    const q = email ? `?email=${encodeURIComponent(email)}&exact=true` : ''
-    const open = await this.json<
+  // Only the signed-in identity or the explicitly invited address can
+  // identify a recipient. Checkout webhooks have just the creator UID.
+  private async resendOpen(org: Org, email: string): Promise<boolean> {
+    const rows = await this.json<
       { id: string; email: string; status?: string }[]
-    >(await this.call('GET', `/${org.id}/invitations${q}`), 'invitations')
-    const mine = open.find(
-      (i) =>
-        (!email || i.email === email) && (i.status ?? 'PENDING') === 'PENDING'
+    >(
+      await this.call(
+        'GET',
+        `/${org.id}/invitations?email=${encodeURIComponent(email)}`
+      ),
+      'invitations'
     )
-    if (!mine) return false
-    await this.ok(
-      await this.call('POST', `/${org.id}/invitations/${mine.id}/resend`),
+    const mine = rows.filter((i) => i.email.toLowerCase() === email)
+    if (!mine.length) return false
+    if (mine.length !== 1) throw new ConflictError('multiple invitations found')
+    const invite = mine[0]
+    const path = await this.invitation(org, invite.id)
+    // Commit removal separately. A duplicate insert can fail after Keycloak
+    // sends email, leaving the mailed token without a persisted invitation.
+    if (invite.status === 'EXPIRED') {
+      await this.ok(await this.call('DELETE', path), 'remove expired invite')
+      return false
+    }
+    if (invite.status !== 'PENDING')
+      throw new ConflictError('check invitation status')
+    await this.inviteResult(
+      await this.call('POST', path + '/resend'),
       'resend invite'
     )
     return true
   }
 
-  private async inviteSelf(org: Org, uid: string) {
-    if (await this.resendOpen(org)) return
-    await this.ok(
+  private async inviteResult(res: Response, operation: string) {
+    if (res.status === 409) {
+      const body = (await res.json().catch(() => null)) as {
+        errorMessage?: string
+      } | null
+      if (body?.errorMessage === 'User already a member of the organization')
+        throw new ConflictError('already a member')
+      throw new ConflictError(
+        'invitation conflict. Check pending invitations before retrying.'
+      )
+    }
+    await this.ok(res, operation)
+  }
+
+  private async orderInvites(org: Org) {
+    return this.json<{ id: string; status: string }[]>(
+      await this.call('GET', `/${org.id}/invitations`),
+      'order invitations'
+    )
+  }
+
+  private async inviteSelf(org: Org, uid: string, email?: string) {
+    if (email) {
+      if (await this.resendOpen(org, email)) return
+    } else {
+      // Only the same paid order can reach this organization on replay.
+      // No email claim is available. Never rotate or cancel another link.
+      const rows = await this.orderInvites(org)
+      const issued = org.attributes?.creator_invitation?.[0]
+      if (issued && rows.some((i) => i.id === issued && i.status === 'PENDING'))
+        return
+      if (rows.length) throw new ConflictError('check order invitations')
+    }
+    await this.inviteResult(
       await this.call(
         'POST',
         `/${org.id}/members/invite-existing-user`,
@@ -794,6 +892,30 @@ export class KeycloakDirectory implements AccountsDirectory {
       ),
       'invite creator'
     )
+    if (!email) {
+      // The UID-only send returns 204. Record the sole new invitation for
+      // retries after the order write fails. Ambiguous delivery needs review.
+      const rows = await this.orderInvites(org)
+      if (rows.length !== 1 || !rows[0].id || rows[0].status !== 'PENDING')
+        throw new ConflictError('check order invitations')
+      const current = await this.mustOrg(org.alias)
+      if (
+        current.id !== org.id ||
+        current.attributes?.creation_order?.[0] !==
+          org.attributes?.creation_order?.[0]
+      )
+        throw new ConflictError('check order account')
+      await this.ok(
+        await this.call('PUT', `/${org.id}`, {
+          ...current,
+          attributes: {
+            ...current.attributes,
+            creator_invitation: [rows[0].id],
+          },
+        }),
+        'record creator invitation'
+      )
+    }
   }
 
   async members(accountId: string): Promise<Member[]> {
@@ -860,8 +982,7 @@ export class KeycloakDirectory implements AccountsDirectory {
         email: address,
       }
     )
-    if (res.status === 409) throw new ConflictError('already a member')
-    await this.ok(res, 'invite')
+    await this.inviteResult(res, 'invite')
   }
 
   async invitations(accountId: string): Promise<Invitation[]> {
@@ -897,7 +1018,7 @@ export class KeycloakDirectory implements AccountsDirectory {
   // Keycloak 26.8.1 gives the resent invite a new ID: list again after it.
   async resendInvite(accountId: string, inviteId: string): Promise<void> {
     const org = await this.mustOrg(accountId)
-    await this.ok(
+    await this.inviteResult(
       await this.call('POST', `${await this.invitation(org, inviteId)}/resend`),
       'resend invite'
     )
