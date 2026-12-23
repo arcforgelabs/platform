@@ -114,6 +114,13 @@ class Reservation:
             self.parent = parent
             return self._record("received", canonical([binding, parent]))
 
+    def claim_seal(self, binding, parent):
+        with self._guard():
+            self._current(binding)
+            require(self.parent is not None and self.parent == parent
+                    and "received" in self.records and "seal" not in self.records)
+            return self._record("seal", canonical([binding, parent]))
+
     def stop(self, binding):
         with self._guard():
             self._same(binding)
