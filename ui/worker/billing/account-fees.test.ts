@@ -35,15 +35,34 @@ it('quotes AUD cents, once, before Stripe Tax', () => {
     [100000, 2000],
     [10000000, 1500],
   ]) {
-    expect(quote(n - 1).bps).toBe(bps + 500)
-    expect(quote(n).bps).toBe(bps)
-    expect(quote(n + 1).bps).toBe(bps)
+    const from = (prior: number) =>
+      quoteAccount(
+        {
+          ...account,
+          paid: [{ ...paid, face: prior, total: prior + paid.fee + paid.tax }],
+        },
+        'next',
+        500,
+        10
+      )
+    expect(from(n - 1).lines[0]).toMatchObject({ face: 1, bps: bps + 500 })
+    expect(from(n).lines[0].bps).toBe(bps)
+    expect(from(n + 1).lines[0].bps).toBe(bps)
+    expect(quote(n).lines.at(-1)?.bps).toBe(bps + 500)
   }
 })
 it('counts settled face once and holds only disputed or reversed principal', () => {
   const next = (p: typeof paid) =>
     quoteAccount({ ...account, paid: [p, { ...p }] }, 'next', 2000, 10)
-  expect(next(paid)).toMatchObject({ prior: 9000, fee: 500 })
+  expect(next(paid)).toMatchObject({
+    prior: 9000,
+    fee: 550,
+    subtotal: 2550,
+    lines: [
+      { face: 1000, bps: 3000, fee: 300 },
+      { face: 1000, bps: 2500, fee: 250 },
+    ],
+  })
   for (const field of ['refunded', 'lost', 'disputed']) {
     expect(next({ ...paid, [field]: 1001 })).toMatchObject({
       prior: 7999,
@@ -90,24 +109,24 @@ it('uses the better active paid plan or lifetime rate, then applies signed terms
     id: 'sla',
     from: 10,
     until: 12,
-    mode: 'cap' as const,
     bps: 2400,
   }
   const a = { ...account, subscription, deal }
-  expect(quoteAccount(a, 'a', 500, 10).bps).toBe(2200)
-  expect(quoteAccount(a, 'a', 100000, 10).bps).toBe(2000)
-  expect(quoteAccount(a, 'a', 500, 11).bps).toBe(2400)
-  expect(quoteAccount(a, 'a', 500, 12).bps).toBe(3000)
+  expect(quoteAccount(a, 'a', 500, 10).lines[0].bps).toBe(2200)
+  expect(quoteAccount(a, 'a', 100500, 10).lines.at(-1)?.bps).toBe(2000)
+  expect(quoteAccount(a, 'a', 500, 11).lines[0].bps).toBe(2400)
+  expect(quoteAccount(a, 'a', 500, 12).lines[0].bps).toBe(3000)
   expect(
-    quoteAccount({ ...a, deal: { ...deal, mode: 'fixed' } }, 'a', 500, 10).bps
-  ).toBe(2400)
+    quoteAccount({ ...a, deal: { ...deal, bps: 1500 } }, 'a', 500, 10).lines[0]
+      .bps
+  ).toBe(1500)
   expect(
     quoteAccount(
       { ...a, subscription: { ...subscription, status: 'past_due' } },
       'a',
       500,
       10
-    ).bps
+    ).lines[0].bps
   ).toBe(2400)
   expect(() =>
     quoteAccount(
@@ -138,7 +157,7 @@ it('keeps parallel quotes independent and settles against saved terms', () => {
     disputed: 0,
   }
   expect(quoteAccount({ ...a, paid: [paid, p] }, 'third', 500, 11).fee).toBe(
-    125
+    150
   )
   expect(second.fee).toBe(150)
   expect(reconcilePurchase(first, p.session, p)).toEqual({
@@ -200,4 +219,18 @@ it('rejects gifts, staff awards, usage, foreign currencies and pending payments 
       quoteAccount({ ...account, paid: [row] }, 'next', 500, 10)
     ).toThrow()
   }
+})
+it('spans all bands with one rounding and immutable fee lines', () => {
+  const q = quote(10000505)
+  expect(q.lines.map((l) => l.face)).toEqual([10000, 90000, 9900000, 505])
+  expect(q.fee).toBe(3000 + 22500 + 1980000 + 76)
+  expect(Object.isFrozen(q.lines) && q.lines.every(Object.isFrozen)).toBe(true)
+  const split = quoteAccount(
+    { ...account, paid: [{ ...paid, face: 9995, total: 13865 }] },
+    'new',
+    503,
+    10
+  )
+  expect(split.lines.map((l) => l.fee)).toEqual([2, 124])
+  expect(split.fee).toBe(126)
 })

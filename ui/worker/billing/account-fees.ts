@@ -34,7 +34,6 @@ type Account = Pilot & {
     id: string
     from: number
     until: number
-    mode: 'fixed' | 'cap'
     bps: number
   }
 }
@@ -131,35 +130,39 @@ export function quoteAccount(
   )
   const prior = lifetime(a)
   const volume = cents(prior + face)
-  const tier =
-    volume >= 10000000
-      ? 1500
-      : volume >= 100000
-        ? 2000
-        : volume >= 10000
-          ? 2500
-          : 3000
-  let bps = tier
+  let cap = 10000
   const sub = a.subscription
   if (sub) match(a, sub)
   const perk =
     sub?.status === 'active' && cents(sub.paidUntil) > now ? sub : undefined
   if (perk) {
     check(perk.id)
-    bps = Math.min(bps, rate(perk.bps))
+    cap = rate(perk.bps)
   }
   const d = a.deal
   if (d)
-    check(
-      d.id &&
-        d.accountId === a.accountId &&
-        cents(d.from) < cents(d.until) &&
-        (d.mode === 'fixed' || d.mode === 'cap')
-    )
+    check(d.id && d.accountId === a.accountId && cents(d.from) < cents(d.until))
   const deal = d && d.from <= now && now < d.until ? d : undefined
-  if (deal)
-    bps = deal.mode === 'fixed' ? rate(deal.bps) : Math.min(bps, rate(deal.bps))
-  const fee = Math.round((face * bps) / 10000)
+  if (deal) cap = Math.min(cap, rate(deal.bps))
+  // Each band starts at its inclusive lower bound. Allocate rounded
+  // differences so the invoice always sums to one rounded service fee.
+  const lines = []
+  let weighted = 0
+  let fee = 0
+  for (const [start, end, tier] of [
+    [0, 10000, 3000],
+    [10000, 100000, 2500],
+    [100000, 10000000, 2000],
+    [10000000, Infinity, 1500],
+  ]) {
+    const part = Math.min(volume, end) - Math.max(prior, start)
+    if (part <= 0) continue
+    const bps = Math.min(tier, cap)
+    weighted += part * bps
+    const rounded = Math.round(weighted / 10000)
+    lines.push(Object.freeze({ face: part, tier, bps, fee: rounded - fee }))
+    fee = rounded
+  }
   check(face + fee <= 99999999)
   return Object.freeze({
     version: 1,
@@ -170,13 +173,11 @@ export function quoteAccount(
     now,
     prior,
     face,
-    tier,
+    lines: Object.freeze(lines),
     subscription: perk?.id,
     perkBps: perk?.bps,
     deal: deal?.id,
-    mode: deal?.mode,
     dealBps: deal?.bps,
-    bps,
     fee,
     subtotal: face + fee,
   })

@@ -4,12 +4,12 @@ Offline candidate only. No route imports this module. The sandbox in
 `volume-checkout.ts` still recomputes the old 15% quote with optional bonuses.
 Do not reuse that path for these prices.
 
-Assumptions pending confirmation: count the current purchase for its own
-whole-order rate. At A$100, A$1,000 and A$100,000 the fee drops from 30%
-to 25%, 20% and 15% respectively. Apply the better active paid subscription
-rate, then the signed cap or explicit fixed rate. Round once to the nearest
-cent, halves up. A$90 previously paid plus A$20 gives A$20 credit and A$5
-fee before Stripe Tax. No fee on spending. Keep the A$5 minimum, A$20/50/100
+Split the purchase where lifetime paid face reaches A$100, A$1,000 and
+A$100,000. Each portion gets the lowest of its band (30%, 25%, 20%, 15%),
+active paid subscription rate and signed rate. Round the cumulative fee
+to cents, halves up, and assign the difference to each invoice line.
+With A$90 paid, A$20 buys A$20 credit. Charge A$3 on the first A$10 and
+A$2.50 on the next A$10. Total A$25.50 before Stripe Tax. No fee on spending. Keep the A$5 minimum, A$20/50/100
 shortcuts and custom amounts from `credit-quote.ts`.
 
 ## Evidence needed before connecting Checkout
@@ -31,7 +31,8 @@ shortcuts and custom amounts from `credit-quote.ts`.
 3. Atomically save the frozen quote under a unique top-up/request ID before
    creating [Checkout](https://docs.stripe.com/api/checkout/sessions/create).
    Bind customer, product IDs, session and mode. Use one idempotency key per
-   request. Store separate exclusive-tax AUD face and fee lines. Check final
+   request. Store separate exclusive-tax AUD face and fee lines.
+   Emit one fee line per nonzero portion and verify the full breakdown. Check final
    totals against Stripe limits. Parallel quotes see only settled purchases
    plus their own amount. Retries must reload the saved quote.
 4. Verify [webhook signatures](https://docs.stripe.com/webhooks), then
