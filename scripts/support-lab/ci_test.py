@@ -6,7 +6,7 @@ from pathlib import Path
 import stat
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("lab_ci", Path(__file__).with_name("ci.py"))
 ci = importlib.util.module_from_spec(spec)
@@ -73,6 +73,37 @@ class LabChecks(unittest.TestCase):
         ledger.calls = 1
         ledger.reserved = inference.MAX_INPUT_BUDGET
         self.assertFalse(inference.Relay.reserve(ledger, 1))
+
+    def test_api_relay_retries_the_same_turn_until_it_completes(self):
+        turn_id = "12345678-1234-1234-1234-123456789abc"
+        active = (turn_id, {"question": "a fixture"}, float("inf"))
+        incoming = json.dumps({
+            "model": inference.MODEL,
+            "messages": [{"role": "user", "content": f"PLATFORM_SUPPORT_LAB_TURN={turn_id}"}],
+        }).encode()
+        handler = inference.Handler.__new__(inference.Handler)
+        handler.path = inference.ROUTE
+        handler.headers = {"Content-Length": str(len(incoming)), "Authorization": "Bearer fixture"}
+        handler.server = SimpleNamespace(token=b"Bearer fixture", active_turn=active, addresses=[], key="fixture",
+                                         calls=0, reserved=0)
+        handler.server.reserve = lambda size: inference.Relay.reserve(handler.server, size)
+        handler.send_error = Mock()
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+        handler.wfile = BytesIO()
+        with patch.object(inference, "ProviderConnection") as provider, patch("builtins.print"):
+            provider.return_value.getresponse.side_effect = [
+                SimpleNamespace(status=429),
+                SimpleNamespace(status=200, read=lambda _: b'{"choices":[{"finish_reason":"stop"}]}'),
+            ]
+            for _ in range(3):
+                handler.rfile = BytesIO(incoming)
+                handler.do_POST()
+        self.assertEqual([call.args for call in handler.send_error.call_args_list], [(429,), (400,)])
+        handler.send_response.assert_called_once_with(200)
+        self.assertEqual(handler.server.calls, 2)
+        self.assertIsNone(handler.server.active_turn)
 
     def test_paid_checks_require_explicit_api_mode(self):
         mode = SimpleNamespace(

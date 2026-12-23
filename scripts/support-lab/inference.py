@@ -192,7 +192,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             request = payload(incoming, self.server.active_turn)
-            self.server.active_turn = None
             outbound = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
         except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
             reason = str(error)
@@ -226,6 +225,9 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
         else:
+            # Keep the verified turn available for retries until a complete draft
+            # arrives. Every provider attempt uses the same reservation limits.
+            self.server.active_turn = None
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream" if request["stream"] else "application/json")
