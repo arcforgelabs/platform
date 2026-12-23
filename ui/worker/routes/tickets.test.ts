@@ -576,6 +576,17 @@ it('enrols only staff agents with step-up, scopes drafts to the opener and drops
     (await call(STAFF, 'PUT', admin, { agent }, bindings, true)).status
   ).toBe(200)
   expect((await draft(first, USER)).status).toBe(404)
+  expect(
+    (
+      await call(
+        USER,
+        'POST',
+        '/api/staff/tickets/' + first + '/draft-note',
+        {},
+        bindings
+      )
+    ).status
+  ).toBe(404)
   expect((await draft(other, STAFF, { scope })).status).toBe(400)
   expect((await draft(other)).status).toBe(409)
   expect((await draft(secondOrg)).status).toBe(409)

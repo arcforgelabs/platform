@@ -62,7 +62,7 @@ test('model choice survives stale navigation and reopen until reload', async ({
   ).toBeVisible()
   await page.waitForTimeout(11_500)
   await page.getByRole('link', { name: 'People', exact: true }).click()
-  await page.getByRole('heading', { name: /^Members/ }).waitFor()
+  await page.getByRole('heading', { name: 'Permissions', exact: true }).waitFor()
   await page.getByRole('link', { name: 'Usage', exact: true }).click()
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await settings.click()
