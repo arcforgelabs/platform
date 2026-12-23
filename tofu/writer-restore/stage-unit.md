@@ -69,3 +69,25 @@ under the original lock. Verify the entire copy before any provider runs.
 The independent parent must track ownership at creation, supervise process
 exit and remove only that workspace after shutdown on every outcome. Missing
 cleanup evidence blocks further use. No generic operator command is admitted.
+
+### External cutoff
+
+Keep package_controller in the independent deployment release. Never copy it
+into the worker package or expose it as a gateway command. A separate owner
+must already hold the deployment and account locks, record the obligation to
+withdraw and separately arm expiry of provider access and service shutdown.
+An independent manager must enforce the cutoff even if this controller dies.
+Give both sides a fresh loss descriptor signalling any loss of custody. Use
+a dedicated connected Unix seqpacket channel between the two pinned root
+processes after process separation. Neither the channel nor a PID alone is
+admission. Require no inherited copy in another process.
+
+Install only after the controller proves the original package and attempt,
+watch identity, three clocks and sleep lock. Use the approved 721 through 725
+identity map only after live recheck. Spend no more than the original 20
+minutes. The launcher requires 1170 seconds left, so prepare the attended
+approval before the timed interval and refuse a late start. Never restart
+the clock. Treat finish as a request only. The independent owner must handle
+partial records, provider retirement, stop, mask, denial, file withdrawal,
+account retirement and final evidence on every path. The timer and an
+acknowledgement alone are insufficient. No installed authority is provided.
