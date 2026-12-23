@@ -191,6 +191,10 @@ class Runtime(unittest.TestCase):
         listener.settimeout(6)
         deadline = time.monotonic_ns() + 1190_000_000_000
         controls, parties = {}, {}
+        planner = self.enterContext(subprocess.Popen(["/bin/sleep", "15"]))
+        self.addCleanup(planner.terminate)
+        peer = ipc.Party(planner.pid, 0, 0, os.pidfd_open(planner.pid))
+        self.addCleanup(os.close, peer.pidfd)
         watchdog = self.enterContext(subprocess.Popen(["/bin/sleep", "15"]))
         self.addCleanup(watchdog.terminate)
         guard = os.pidfd_open(watchdog.pid)
@@ -214,7 +218,10 @@ class Runtime(unittest.TestCase):
             self.assertEqual(wire.receive(parent, (pid, uid, uid)), {"waiting": role})
         pins = ipc.Pins(**parties, window=window, attempt=attempt, deadline_ns=deadline)
         for role, sock in controls.items():
-            wire.send(sock, dict(window=vars(window), attempt=vars(attempt), role=role, deadline_ns=deadline))
+            packet = dict(window=vars(window), attempt=vars(attempt), role=role, deadline_ns=deadline)
+            if role == "issuer":
+                packet["planner"] = stage_launch._birth(peer)
+            wire.send(sock, packet)
         users = {"writer-stage-"+r: SimpleNamespace(pw_uid=u, pw_gid=u) for r, u in self.ids.items()}
         with patch.object(channels.pwd, "getpwnam", side_effect=users.__getitem__):
             self.assertTrue(channels.supervisor(controls, pins, guard))

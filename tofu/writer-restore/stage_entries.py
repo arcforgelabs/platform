@@ -28,22 +28,36 @@ def entries():
 
 def enter(name):
     try:
-        if INSTALLATION is None or sys.argv != [str(stage_launch.BASE / name)]:
+        if sys.argv != [str(stage_launch.BASE / name)]:
+            os._exit(1)
+        if name == "issuer":
+            if INSTALLATION is not None:
+                os._exit(1)
+            import stage_issuer_entry
+            installation = stage_issuer_entry
+        elif name == "owner":
+            if INSTALLATION is not None:
+                os._exit(1)
+            import stage_owner_entry
+            installation = stage_owner_entry
+        else:
+            installation = INSTALLATION
+        if installation is None:
             os._exit(1)
         if name == "launch":
             if os.getresuid() != (0, 0, 0) or os.getresgid() != (0, 0, 0):
                 os._exit(1)
             os.setgroups([])
-            window, attempt = INSTALLATION.reserved_once()
+            window, attempt = installation.reserved_once()
             files = entries()
             hashes = {role: sha256(files[role]).hexdigest() for role in stage_launch.WORKERS}
-            ok = stage_launch.supervise(window, attempt, hashes, INSTALLATION.planner)
+            ok = stage_launch.supervise(window, attempt, hashes, installation.planner)
         elif name == "linode":
             if os.getuid() == 0 or os.getgid() == 0:
                 os._exit(1)
             window, attempt, deadline, watch, planner = stage_launch.receive_linode()
             try:
-                ok = INSTALLATION.linode(window, attempt, deadline, watch, planner)
+                ok = installation.linode(window, attempt, deadline, watch, planner)
             finally:
                 os.close(planner.pidfd)
                 os.close(watch.pidfd)
@@ -52,7 +66,7 @@ def enter(name):
                 os._exit(1)
             import stage_worker
             import stage_runtime
-            stage_worker.bind(name, INSTALLATION.worker(name))
+            stage_worker.bind(name, installation.worker(name))
             ok = stage_runtime.run(name)
         if ok is True:
             os._exit(0)

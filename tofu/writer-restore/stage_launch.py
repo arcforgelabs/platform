@@ -1,5 +1,6 @@
 """Installed one-window launcher. No CLI, credentials, operator parameters or restart."""
 import ctypes
+from contextlib import ExitStack
 import errno
 import os
 from pathlib import Path
@@ -68,6 +69,57 @@ def _service(role, ids, sock):
     os.execve(PYTHON, [PYTHON, "-I", "-B", str(BASE / role)], ENV)
 
 
+_borrowed = None
+
+
+def _birth(planner):
+    planner.alive()
+    row = Path(f"/proc/{planner.pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
+    ticks = int(row[19])
+    require(ticks > 0)
+    planner.alive()
+    return [planner.pid, ticks]
+
+
+def _open_planner(identity, launcher, resources):
+    require(type(identity) is list and len(identity) == 2
+            and all(type(n) is int and n > 0 for n in identity))
+    pid, _ = identity
+    require(pid > 1 and pid not in (os.getpid(), launcher))
+    # Root retains its original child (unreaped) through the worker handshake.
+    fd = os.pidfd_open(pid)
+    resources.callback(os.close, fd)
+    planner = Party(pid, 0, 0, fd)
+    require(_birth(planner) == identity)
+    return planner
+
+
+def _bind_planner(ports, planner, identity, resources):
+    global _borrowed
+    pins = ports.pins
+    require(_borrowed is None and type(pins) is Pins and pins.issuer.pid == os.getpid()
+            and all(getattr(pins, role).pid != planner.pid for role in ROLES)
+            and _birth(planner) == identity)
+
+    def retire():
+        global _borrowed
+        _borrowed = False
+
+    ports._resources.enter_context(resources.pop_all())
+    ports._resources.callback(retire)
+    _borrowed = pins, planner, identity
+
+
+def resolve_planner(pins):
+    """Borrow only this issuer process's original live handle until ports.close()."""
+    require(type(_borrowed) is tuple)
+    original, planner, identity = _borrowed
+    require(pins is original and pins.issuer.pid == os.getpid()
+            and _birth(planner) == identity)
+    _remaining(pins.deadline_ns, pins.window.end, 1200)
+    return planner
+
+
 def receive_window(role):
     """First instruction of each installed isolated worker after trusted imports."""
     _private()
@@ -80,12 +132,25 @@ def receive_window(role):
         require(role in ROLES and os.getgroups() == [])
         wire.send(sock, {"waiting": role})
         msg = wire.receive(sock, expected)
-        require(set(msg) == {"window", "attempt", "deadline_ns", "role"} and msg["role"] == role)
+        fields = {"window", "attempt", "deadline_ns", "role"}
+        if role == "issuer":
+            fields.add("planner")
+        require(set(msg) == fields and msg["role"] == role)
         window, attempt = Window(**msg["window"]), Attempt(**msg["attempt"])
         window.check(attempt)
         deadline = msg["deadline_ns"]
         require(type(deadline) is int and 0 < deadline - time.monotonic_ns() <= 1200_000_000_000)
-        return channels.worker(role, sock, window, attempt, deadline)
+        if role != "issuer":
+            return channels.worker(role, sock, window, attempt, deadline)
+        with ExitStack() as resources:
+            planner = _open_planner(msg["planner"], expected[0], resources)
+            ports = channels.worker(role, sock, window, attempt, deadline)
+            try:
+                _bind_planner(ports, planner, msg["planner"], resources)
+                return ports
+            except BaseException:
+                ports.close()
+                raise
 
 
 def _remaining(end, wall, cap):
@@ -292,9 +357,13 @@ def supervise(window, attempt, hashes, binding):
         for role, sock in controls.items():
             require(not select.select([fd], [], [], 0)[0] and time.monotonic_ns() < end)
             sock.setblocking(False)
-            wire.send(sock, dict(role=role, window=vars(window), attempt=vars(attempt), deadline_ns=end))
+            msg = dict(role=role, window=vars(window), attempt=vars(attempt), deadline_ns=end)
+            if role == "issuer":
+                msg["planner"] = _birth(planner)
+            wire.send(sock, msg)
         # The owner is released last. Before that no credential can be issued.
         require(channels.supervisor(controls, pins, fd) is True)
+        planner.alive()
     finally:
         for sock in controls.values():
             sock.close()
