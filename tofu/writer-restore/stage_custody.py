@@ -55,6 +55,19 @@ def _socket(sock):
     return peer(sock)
 
 
+def _await_reply(conn, who, end, limit, budget):
+    # One reply, no reconnect. Preserve the shorter send timeout.
+    left = min(end - time.time(), limit - time.monotonic(), budget)
+    require(left > 0)
+    conn.settimeout(left)
+    try:
+        reply = receive(conn, who)
+        require(time.time() < end and time.monotonic() < limit)
+        return reply
+    finally:
+        conn.settimeout(5)
+
+
 def serve(conn, window, cutoff):
     """Independent owner. One accepted Unix connection. Never receives a credential.
 
@@ -115,7 +128,9 @@ class Authority:
         require(self.attempt is None and os.getuid()==os.geteuid()==0
                 and owner.SOURCE==self.window.source and owner.DIGEST==self.window.digest
                 and "SSLKEYLOGFILE" not in os.environ)
+        start = time.monotonic()
         self.attempt, self.pin = attempt, self.window.check(attempt)
+        self.limit = start + min(1200, self.window.end - time.time())
         return self.fence.reserve(attempt) is True
 
     def exclusive(self, attempt):
@@ -148,7 +163,7 @@ class Authority:
             who = _socket(conn)
             require(who[1]==self.window.uid)
             send(conn,dict(attempt=vars(attempt),pin=self.pin))
-            require(receive(conn,who)==dict(armed=self.pin))
+            require(_await_reply(conn, who, self.window.end, self.limit, 120)==dict(armed=self.pin))
             self.conn, self.expiry = conn, self.window.end
             try:
                 require(self.window.check(attempt)==self.pin and self.exclusive(attempt))
@@ -166,7 +181,7 @@ class Authority:
             finally:
                 self.conn = None
                 send(conn,dict(close=self.pin))
-                require(receive(conn,who)==dict(closed=self.pin))
+                require(_await_reply(conn, who, self.window.end, self.limit, 760)==dict(closed=self.pin))
 
 
 def deliver(window, endpoint, fence, issuer, retirement):
