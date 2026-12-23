@@ -19,7 +19,12 @@ class Purchase(unittest.TestCase):
     def setUp(self):
         key = Ed25519PrivateKey.generate()
         self.pricing, self.approval, self.executor = Mock(), Mock(), Mock()
-        self.policy = link.Spend("c"*64, key.public_key().public_bytes_raw(),
+        def synthetic(pin, message, signature):
+            self.assertEqual(pin, link.purchase_key.KEY)
+            key.public_key().verify(signature, message)
+            return True
+        self.enterContext(patch.object(link.purchase_key, "verify", side_effect=synthetic))
+        self.policy = link.Spend("c"*64, link.purchase_key.KEY,
                                  self.pricing, self.approval, self.executor)
         self.enterContext(patch.object(link, "SPEND", self.policy))
         base.Tests.setUp(self)
@@ -76,6 +81,21 @@ class Purchase(unittest.TestCase):
         self.enterContext(patch.multiple(native.Reader, check=check, _run=run))
         self.enterContext(patch.object(native.subprocess, "run", side_effect=AssertionError))
         self.j.qualified(self.a.nonce, self.etag)
+
+    def test_final_verification_exhausts_budget(self):
+        verify = link.purchase_key.verify
+        calls = []
+        def slow(*args):
+            calls.append(1)
+            result = verify(*args)
+            if len(calls) == 3:
+                self.j.reader_end = int(time.time()) + 900
+            return result
+        with patch.object(link.purchase_key, "verify", side_effect=slow):
+            with self.assertRaises(RuntimeError):
+                self.j.consume(self.ticket)
+        self.assertEqual(len(calls), 3)
+        self.executor.execute_once.assert_not_called()
 
     def test_exact(self):
         self.assertIs(self.j.consume(self.ticket), True)
