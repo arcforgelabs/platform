@@ -60,8 +60,9 @@ class Boot(unittest.TestCase):
                 self.assertEqual(chown.call_count, len(boot.ROLES))
                 commands = [call.args[0] for call in run.call_args_list]
                 self.assertIn(["passwd", "-l", "writer-jwks"], commands)
+                self.assertIn(["passwd", "-l", "writer-issuer"], commands)
                 self.assertIn(["systemd-tmpfiles", "--create", str(boot.RULE)], commands)
-                self.assertEqual(boot.RULE.read_text(), "d /run/writer-jwks 2750 writer-jwks writer-dispatch -\n")
+                self.assertEqual(boot.RULE.read_text(), "d /run/writer-jwks 2750 writer-jwks writer-dispatch -\nd /run/writer-issuer 0700 writer-issuer writer-issuer -\nd /run/writer-requester 2710 writer-issuer writer-dispatch -\n")
                 self.assertEqual([c for c in commands if c[0] == "systemctl"], [["systemctl", "daemon-reload"]])
                 self.assertEqual([c[-1] for c in commands if c[0] == "runuser"], list(boot.ROLES))
                 for role in boot.ROLES:
@@ -210,6 +211,7 @@ resource "terraform_data" "fixture" {
             self.assertFalse(code.exists())
             for name in ("cloud_listener.py", "cloud_readers.py", "cloud_assignment.py", "cloud_responder.py",
                          "dispatch_transport.py", "cloud_https.py", "cloud_peer.py", "cloud_relay.py", "release_snapshot.py",
+                         "issuer_projection.py", "issuer_release.py", "issuer_journal.py", "issuer_service.py",
                          "check.py", "dispatch_jwks.py", "jwks_service.py"):
                 incomplete = json.loads(data)
                 del incomplete[name]
@@ -227,7 +229,9 @@ import cloud_https, cloud_peer, cloud_server
 import cloud_assignment, cloud_invoke, cloud_listener, cloud_readers, cloud_release, cloud_responder
 assert cloud_listener.INSTALLATION is cloud_assignment.AUTHORITY is cloud_assignment.READER is None
 assert cloud_invoke.REGISTRY is cloud_responder.REGISTRY is cloud_release.READ is cloud_release.GET is None
-import check, jwks_service
+import check, jwks_service, issuer_service, issuer_projection
+assert issuer_service.INSTALLATION is issuer_projection.PREVIEW is None
+assert "writer-issuer" in check.ROLES
 assert check.ROLES == tuple(sys.argv[2:]) and callable(jwks_service.factory)
 from jwt.algorithms import get_default_algorithms
 assert cloud_https.Stream is cloud_server.Stream
