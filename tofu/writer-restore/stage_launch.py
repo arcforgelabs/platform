@@ -3,7 +3,7 @@ import ctypes
 import errno
 import os
 from pathlib import Path
-import pwd
+from stage_unit import accounts
 import resource
 import select
 import socket
@@ -29,18 +29,6 @@ def _private():
     require(len(os.listdir("/proc/self/task")) == 1)
     require(all(os.path.samestat(os.stat("/dev/null"), os.fstat(i)) for i in range(3)))
     require(resource.getrlimit(resource.RLIMIT_CORE) == (0, 0))
-
-
-def accounts():
-    result = {}
-    for role in WORKERS:
-        entry = pwd.getpwnam("writer-stage-" + role)
-        require(entry.pw_uid > 0 and entry.pw_gid > 0
-                and entry.pw_shell in ("/usr/sbin/nologin", "/bin/false")
-                and entry.pw_dir == "/nonexistent")
-        result[role] = entry.pw_uid, entry.pw_gid
-    require(len(set(u for u, _ in result.values())) == len(set(g for _, g in result.values())) == 5)
-    return result
 
 
 def _descriptors():

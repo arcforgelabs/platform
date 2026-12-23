@@ -142,8 +142,19 @@ def _locked(role, uid, gid):
            and os.getgrouplist(account, gid) == [gid])
 
 
+def accounts():
+    result = {}
+    for role in ROLES:
+        entry = pwd.getpwnam("writer-stage-" + role)
+        _check(entry.pw_uid > 0 and entry.pw_gid > 0
+                and entry.pw_shell in ("/usr/sbin/nologin", "/bin/false")
+                and entry.pw_dir == "/nonexistent")
+        result[role] = entry.pw_uid, entry.pw_gid
+    _check(len(set(u for u, _ in result.values())) == len(set(g for _, g in result.values())) == 5)
+    return result
+
+
 def _reserved(worker_uids, worker_gids):
-    from stage_launch import accounts
     ids = accounts()
     _check(worker_uids == {k: v[0] for k, v in ids.items()}
            and worker_gids == {k: v[1] for k, v in ids.items()})

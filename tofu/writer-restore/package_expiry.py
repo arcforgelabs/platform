@@ -262,3 +262,13 @@ if __name__ == "__main__":
         expire()
     except BaseException:
         raise SystemExit(1) from None
+
+
+def running(pin):
+    """Controller liveness independent of installer traffic."""
+    row = _plan()
+    _NEED(pin == (PACKAGE + ":" + row["attempt"]).encode("ascii"))
+    _NEED(service._record(STATE / "seen") == _beat(row))
+    _NEED(0 <= time.time_ns() - (STATE / "seen").lstat().st_mtime_ns < 4 * _SEC)
+    _open(row)
+    return True

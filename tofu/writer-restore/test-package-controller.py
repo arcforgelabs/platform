@@ -36,7 +36,8 @@ class Watch(unittest.TestCase):
             self.assertEqual(custody.staff_denied.call_count,2)
 
     @unittest.skipUnless(os.getuid()==0,"local root peer fixture")
-    def test_peer(self):
+    @patch.object(c.expiry, "running", return_value=True)
+    def test_peer(self, _running):
         with ExitStack() as stack:
             path = b"\0fixture"+os.urandom(18)
             a = stack.enter_context(socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET))

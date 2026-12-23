@@ -122,7 +122,10 @@ def _watch(link, installer, pin, timers, inhibitor):
     poll.register(link, select.POLLIN)
     sequence = 0
     while True:
-        notices = poll.poll()
+        notices = poll.poll(1000)
+        _need(expiry.running(pin) is True)
+        if not notices:
+            continue
         if notices != [(link.fileno(), select.POLLIN)]:
             raise RuntimeError("Installer connection or deadline ended")
         sequence += 1
@@ -141,7 +144,7 @@ def _timers(stack, utc_end):
     mono, boot, now = time.monotonic_ns(), time.clock_gettime_ns(time.CLOCK_BOOTTIME), time.time_ns()
     remaining = utc_end * _SECOND - now
     _need(type(utc_end) is int and 1170 * _SECOND <= remaining <= 1200 * _SECOND)
-    return [deadline._timer(stack, clock, start + remaining)
+    return [deadline._timer(stack, clock, start + remaining - 60 * _SECOND)
             for clock, start in ((time.CLOCK_MONOTONIC, mono), (time.CLOCK_BOOTTIME, boot),
                                  (time.CLOCK_REALTIME, now))]
 
