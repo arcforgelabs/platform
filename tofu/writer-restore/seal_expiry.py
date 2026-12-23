@@ -16,11 +16,11 @@ def digest(body):
     return sha256(body).hexdigest()
 
 
-def assemble(staff_pin):
+def assemble(staff_pin, wheel_dir=None):
     _need(type(staff_pin) is str and re.fullmatch("[0-9a-f]{64}", staff_pin)
           and staff_pin != "0" * 64)
     root = Path(package.__file__).resolve().parent
-    fragment, workers = package.build()
+    fragment, workers = package.build(wheel_dir)
     ids = dict(zip(unit.ROLES,range(721,726),strict=True))
     files = package.manifest(workers)
     local = SimpleNamespace(unit_sha256=digest(fragment), worker_uids=ids, worker_gids=ids,

@@ -18,10 +18,13 @@ RESERVE = Path("/var/lib/platform-writer-stage")
 _need = service._need
 
 
-def build():
+def build(wheel_dir=None):
     """Offline only, in the reviewed source tree. Never read checkout code as root on target."""
     here = Path(__file__).resolve().parent
     files = {unit.BASE / name: data for name, data in stage_entries.entries().items()}
+    if wheel_dir is not None:
+        import stage_sdk
+        files.update(stage_sdk.wheels(wheel_dir))
     for path in sorted(here.glob("stage_*.py")):
         if path.name not in ("stage_package.py", "stage_withdraw.py"):
             files[inverse.LIB / path.name] = path.read_bytes()
@@ -139,7 +142,9 @@ def install(local, fragment, contents, authority):
     """Caller holds deployment/account locks and independent cutoff through withdrawal."""
     _need(service._root() is local and type(fragment) is bytes
           and sha256(fragment).hexdigest() == local.unit_sha256)
+    import stage_sdk
     contents = dict(contents)
+    _need(all(inverse.LIB / name in contents for name in stage_sdk.PINS))
     _need(all(type(data) is bytes and data for data in contents.values()))
     files = manifest(contents)
     receipt = _receipt(local, files)
