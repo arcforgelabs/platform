@@ -1546,7 +1546,8 @@ def verify_prepaid_metric(row, metric):
 
     require(isinstance(row, dict) and row.get("id") == metric and row.get("archived_at") is None, "identity")
     require(row.get("sql") in (None, ""), "sql")
-    require(row.get("aggregation_type") == "SUM", "aggregation")
+    # The Metronome AggregationType enum lists exactly these spellings for a sum.
+    require(row.get("aggregation_type") in ("sum", "Sum", "SUM"), "aggregation")
     require(row.get("aggregation_key") == "amount_aud_1e8", "amount")
     require(row.get("group_keys") == [["service"]], "grouping")
     event = row.get("event_type_filter")
