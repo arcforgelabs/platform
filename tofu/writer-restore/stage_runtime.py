@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import stage_custody as custody
 import stage_ipc as ipc
 import stage_launch
+from stage_denial import Observer, Probes
 from stage_ledger import Cutoff, IssuerPort, require
 import stage_provider as provider
 from stage_sessions import Issuer
@@ -74,7 +75,9 @@ def _issuer(ports, local):
                     break
             time.sleep(min(0.02, _left(p)))
         issuer = Issuer(p.window, parent, IssuerPort(remote, source))
-        require(local.serve_issuer(p.attempt, issuer.current, issuer.credentials) is True and issuer.used)
+        probes = Probes(p.window, p.attempt, parent, issuer)
+        require(local.serve_issuer(p.attempt, issuer.current, probes.credentials) is True and issuer.used)
+        require(ipc.serve_watch_probes(s["watch_probes"], p, probes) is True)
     return source._stopped and source._vault._value is None and not source._vault._busy
 
 
@@ -133,7 +136,7 @@ def _watch(ports, local):
                 pool.submit(serve, s[name], p, target)
             parent = _active(monitor, p)
             cutoff = Cutoff(local.cutoff_dir, p.window, parent,
-                            ipc.watch_expiry(s["watch_expiry"], p), local.denial)
+                            ipc.watch_expiry(s["watch_expiry"], p), Observer(monitor, ipc.watch_probes(s["watch_probes"], p)))
             pool.submit(ipc.serve_issuer_cutoff, s["issuer_cutoff"], p, cutoff)
             with local.operator(p.attempt) as conn:
                 custody.serve(conn, p.window, _Bound(cutoff, p.attempt))
@@ -144,6 +147,7 @@ def _watch(ports, local):
             # The owner checks our pidfd after receiving the verified reply.
             require(select.select([p.owner.pidfd], [], [], _left(p))[0])
         finally:
+            _shutdown(s["watch_probes"])
             _shutdown(s["watch_expiry"])
             _shutdown(s["owner_cutoff"])
             try:

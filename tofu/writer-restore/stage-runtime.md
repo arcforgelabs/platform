@@ -8,7 +8,8 @@ must bind its own approved implementation before calling stage_runtime.run
 with one fixed role. The eight setup channels in stage-channels.md are joined
 by two private channels to the watcher. The issuer records session requests
 and their results. The owner can only ask whether this attempt was retired.
-All ten must pass the startup barrier.
+A separate eleventh channel allows one watcher challenge to the issuer.
+All eleven must pass the startup barrier.
 
 The watcher starts monitoring the owner before accepting requests. It must
 accept the separate root operator connection only after authenticating the

@@ -19,6 +19,7 @@ import fence_socket as wire
 import stage_channels as channels
 import stage_runtime as runtime
 import stage_sessions
+import stage_denial
 from stage_vault import Vault
 from stage_runtime import ipc, provider, stage_launch
 from stage_ledger import require
@@ -60,9 +61,14 @@ class Runtime(unittest.TestCase):
         return dict(fields, parent=self.parent, drained=True, explicitly_denied=True,
                     control_succeeded=True, no_reissue=True)
 
-    def denied(self, pin, parent, receipts):
+    def probe(self, session, nonce):
+        if not self.flags[1]:
+            self.flags[7] += 1
+            return 404, "NoSuchKey"
         self.flags[4] += 1
-        return self.mode == "normal" and parent == self.parent and len(receipts) == 2 and self.flags[1] == 1
+        if self.mode == "denial" and self.flags[4] == 1:
+            return 404, "NoSuchKey"
+        return 403, "AccessDenied"
 
     def operator(self, attempt):
         sock = wire.channel()
@@ -102,6 +108,7 @@ class Runtime(unittest.TestCase):
                     time.sleep(0.005)
             return next(replies)
         stage_sessions._post = post
+        stage_denial._get = self.probe
         if self.mode == "disconnect" and role == "issuer":
             original = Vault.drain
 
@@ -119,7 +126,7 @@ class Runtime(unittest.TestCase):
                     yield SimpleNamespace(reservation_dir=first, cutoff_dir=second,
                                           inventory=SimpleNamespace(request=self.inventory),
                                           evidence=SimpleNamespace(read=self.report),
-                                          denial=SimpleNamespace(denied=self.denied), operator=self.operator)
+                                          operator=self.operator)
             elif role == "broker":
                 yield SimpleNamespace(mint=self.local.mint, api=self.local.api)
             elif role == "issuer":
@@ -225,8 +232,8 @@ class Runtime(unittest.TestCase):
             self.assertFalse(self.flags[3])
             self.assertFalse((self.base/"cutoff"/"issued-1").exists())
         self.assertTrue((self.base/"reservation"/"closed").exists())
-        if mode != "loss":
-            self.assertEqual(self.flags[4], 1)
+        if mode in ("normal", "denial"):
+            self.assertEqual((self.flags[7], self.flags[4]), (2, 2))
         if mode == "normal":
             self.assertEqual(set(statuses.values()), {0}, statuses)
             self.assertTrue((self.base/"cutoff"/"retired").exists())

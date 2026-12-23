@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 from fence_socket import CREDENTIALS, peer
 from stage_custody import Window
+from stage_denial import Probes
 from stage_ledger import Cutoff, canonical, require
 from stage_provider import Resident, _Expiry, _BROKER_END
 from stage_reservation import Reservation
@@ -71,6 +72,7 @@ _EXPIRY = ("watch", "owner", _Expiry, (
 _ISSUER_CUTOFF = ("issuer", "watch", Cutoff, (
     (Cutoff.current, "pi"), (Cutoff.begin, "pir"), (Cutoff.issued, "pirbu")))
 _OWNER_CUTOFF = ("owner", "watch", Cutoff, ((Cutoff.verified, "p"),))
+_WATCH_PROBES = ("watch", "issuer", Probes, ((Probes.denied, "pibbn"),))
 _LIMIT = 192 * 1024
 
 
@@ -81,7 +83,7 @@ def _budget(method):
         Resident.proposal: 100, Resident.create: 105, Resident.seal: 105,
         Resident.drain: 150, Resident.revoke: 300, OwnerPort.drain: 8,
         Reservation.revoke_once: 150, Reservation.closed: 90,
-        Cutoff.verified: 180, Watch.read: 150, _Expiry.arm: 115, _Expiry.retire: 750,
+        Cutoff.verified: 180, Probes.denied: 45, Watch.read: 150, _Expiry.arm: 115, _Expiry.retire: 750,
     }.get(method, 30)
 
 
@@ -105,6 +107,9 @@ def _check(shape, args, pin, end):
 
 
 def _result(method, value):
+    if method is Probes.denied:
+        require(value is True)
+        return True
     if method is Resident.proposal:
         require(type(value) is dict and set(value) == {"pin", "principal", "account", "body", "baseline", "end"})
         return canonical(value)
@@ -183,6 +188,8 @@ class _Wire:
         def request(*args):
             require(self.lock.acquire(blocking=False))
             try:
+                if method is Probes.denied:
+                    require(self.seq == 0)
                 _check(shape, args, self.pin, self.pins.window.end)
                 end = min(self.pins.deadline_ns, time.monotonic_ns()+_budget(method))
                 values = [json.loads(x) if k == "r" else x for k, x in zip(shape, args)]
@@ -209,7 +216,7 @@ class _Wire:
                 require(target._window.check(target._attempt) == self.pin)
             elif self.kind is Cutoff:
                 require(target.window == self.pins.window and target.window.uid == self.me.uid)
-            elif self.kind in (Resident, _Expiry):
+            elif self.kind in (Resident, _Expiry, Probes):
                 require(target.pin == self.pin)
             else:
                 ledger = target.ledger if self.kind is Watch else target
@@ -256,7 +263,7 @@ class _Wire:
                     del args
                 self._send(result, end)
                 self.seq += 1
-                if method is Cutoff.verified:
+                if method is Cutoff.verified or method is Probes.denied:
                     return result is True
                 if method is _Expiry.retire:
                     return result is True and target.closed and target.done
@@ -285,6 +292,7 @@ issuer_ledger, serve_issuer_ledger = _port(_ISSUER_LEDGER)
 watch_expiry, serve_expiry = _port(_EXPIRY)
 issuer_cutoff, serve_issuer_cutoff = _port(_ISSUER_CUTOFF)
 _owner_cutoff, serve_owner_cutoff = _port(_OWNER_CUTOFF)
+watch_probes, serve_watch_probes = _port(_WATCH_PROBES)
 
 
 def owner_cutoff(conn, pins):

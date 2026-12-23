@@ -26,6 +26,7 @@ ROUTES = {
     "watch_expiry": ("watch", "owner"),
     "issuer_cutoff": ("issuer", "watch"),
     "owner_cutoff": ("owner", "watch"),
+    "watch_probes": ("watch", "issuer"),
 }
 
 
