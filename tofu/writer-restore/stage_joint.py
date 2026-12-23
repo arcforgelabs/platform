@@ -21,9 +21,10 @@ def _send(channel, token, current):
 
 
 def _deliver(local, reservation, first, second):
+    import package_expiry as expiry
     # The coordinator reserves one attempt only after both human approvals.
     with local.reserve_once(reservation) as site:
-        require(site is service.INSTALLATION and site.current() is True
+        require(site is service.INSTALLATION and site.current() is True and expiry.admitted(site) is True
                 and local is INSTALLATION and local.bound(reservation, site) is True)
         window, attempt = site.window, site.attempt
         pin = window.check(attempt)
@@ -42,7 +43,7 @@ def _deliver(local, reservation, first, second):
             def current():
                 return (local is INSTALLATION and service.INSTALLATION is site
                         and local.bound(reservation, site) is True and site.current() is True
-                        and ipc.validate(pins) == pin)
+                        and expiry.admitted(site) is True and ipc.validate(pins) == pin)
 
             # The Cloudflare broker starts the state-key clock on delivery.
             # Reuse all eight pidfds, cutoff and independent withdrawal marker.
@@ -51,6 +52,18 @@ def _deliver(local, reservation, first, second):
             _send(guarded, first, current)
             _send(broker, second, current)
         require(local.accepted(pin) is True)
+
+
+def _retire(local, reservation, mint, role, wrap):
+    # The obligation exists before login. Never pass a secret to the observer.
+    if wrap is None:
+        return
+    accepted = False
+    try:
+        accepted = cloud._drop(mint, wrap) is True
+    finally:
+        require(local.record_retirement(reservation, role, accepted) is True)
+    require(accepted)
 
 
 def approve():
@@ -64,24 +77,36 @@ def approve():
                 and linode is not broker and linode.reservation == reservation
                 and broker.reservation == reservation and local.admitted(reservation) is True
                 and linode.admitted(parent.PATH) is True and broker.admitted() is True)
+        # Consume this process's one admission and prove that no new caller can enter.
+        pid = os.getpid()
+        require(local.close_admission_once(reservation, pid) is True
+                and local.staff_denied() is True
+                and local.pickup_current(reservation, pid) is True)
         mint = cloud._mint(linode)
         require(cloud._mint(broker) is mint)
         first = second = None
         try:
             first = parent._wrapped(linode, reservation, mint)
             require(local is INSTALLATION and linode is parent.INSTALLATION
-                    and broker is cloud.INSTALLATION and broker.claim_login() is True)
+                    and broker is cloud.INSTALLATION and local.staff_denied() is True
+                    and local.pickup_current(reservation, pid) is True
+                    and broker.claim_login() is True)
             second = cloud._wrapped(mint, broker)
             require(first != second and local is INSTALLATION and linode is parent.INSTALLATION
                     and broker is cloud.INSTALLATION and broker.current() is True
-                    and local.pending(reservation) is True)
+                    and local.pending(reservation) is True and local.staff_denied() is True
+                    and local.pickup_current(reservation, pid) is True
+                    and local.logins_retired(reservation) is True)
             _deliver(local, reservation, first, second)
         except BaseException:
             # Either wrapper may already be consumed. Never replay delivery.
             try:
-                cloud._drop(mint, first)
+                _retire(local, reservation, mint, "linode", first)
             finally:
-                cloud._drop(mint, second)
+                if first is not None and first == second:
+                    require(local.record_retirement(reservation, "cloudflare", False) is True)
+                else:
+                    _retire(local, reservation, mint, "cloudflare", second)
             raise
         finally:
             first = second = None

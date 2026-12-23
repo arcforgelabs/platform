@@ -13,7 +13,7 @@ class Install(TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory(dir="/root")))
         self.owner = Mock()
-        for check in ("owns_expiry", "staff_denied", "no_pending_dispatch", "no_provider_access",
+        for check in ("no_enablement_links", "owns_expiry", "staff_denied", "no_pending_dispatch", "no_provider_access",
                       "reserve_once","created","created_exact","staged","staged_exact","expiry_denied",
                       "deadline_matches","original_boot_unstarted","cancel_unstarted_once"):
             getattr(self.owner,check).return_value = True
@@ -43,9 +43,10 @@ class Install(TestCase):
 
     def test_no_boot_link_before_claim(self):
         self.owner.commit_start_once.return_value = False
-        with patch.object(m.x,"arm",return_value=True), patch.object(m.x,"_plan",return_value={}):
+        self.owner.pickup_deadline_matches.return_value = True
+        with patch.object(m.x,"prepare_pickup"), patch.object(m.x,"_pickup_record",return_value=({},0)):
             with self.assertRaises(RuntimeError):
-                m.start_timer(self.owner,self.files,None)
+                m.start_guard(self.owner,self.files,"f"*64)
         self.owner.commit_start_once.assert_called_once()
         self.assertFalse(m._link().is_symlink())
 

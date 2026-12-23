@@ -52,15 +52,23 @@ def _clock():
     return time.time_ns(), time.clock_gettime_ns(time.CLOCK_BOOTTIME), time.monotonic_ns()
 
 
-def _active(row):
-    _NEED(set(row) == {"boot", "controller", "ticks", "package", "unit", "attempt",
+def _shape(row):
+    import re
+    _NEED(type(row) is dict and set(row) == {"boot", "controller", "ticks", "package", "unit", "attempt",
                        "utc", "elapsed", "mono", "end"})
     _NEED(row["package"] == PACKAGE and row["unit"] == FRAGMENT and row["boot"] == _boot())
     _NEED(type(row["controller"]) is int and row["controller"] > 1
-          and _owner(row["controller"]) == row["ticks"])
-    _NEED(all(type(row[key]) is int and row[key] > 0 for key in ("utc","elapsed","mono","end")))
+          and type(row["attempt"]) is str and re.fullmatch("[0-9a-f]{64}", row["attempt"])
+          and row["attempt"] != "0"*64)
+    _NEED(all(type(row[key]) is int and row[key] > 0 for key in ("ticks","utc","elapsed","mono","end")))
     budget = row["end"] * _SEC - row["utc"]
     _NEED(1170 * _SEC <= budget <= 1200 * _SEC)
+    return budget
+
+
+def _active(row):
+    budget = _shape(row)
+    _NEED(_owner(row["controller"]) == row["ticks"])
     offsets = [t - row[k] for t,k in zip(_clock(), ("utc","elapsed","mono"), strict=True)]
     _NEED(min(offsets) >= 0 and max(offsets) < budget - 60 * _SEC
           and max(offsets) - min(offsets) < _SEC)
@@ -84,6 +92,7 @@ def _plan():
 
 
 def _open(row):
+    unit._absent(STAFF)
     unit._absent(STATE / "denied")
     unit._absent(STATE / "stop-claimed")
     unit._absent(service._CONTROL / "withdraw")
@@ -221,6 +230,65 @@ def _shutdown():
         service.INSTALLATION = original
 
 
+def _pickup_record():
+    body = service._record(STATE / "pickup")
+    record = json.loads(body)
+    _NEED(body == service._line(record) and set(record) == {
+        "boot","controller","ticks","utc","elapsed","mono","staff","package","reservation"})
+    _NEED(record["boot"] == _boot() and record["staff"] == STAFF_SHA256
+          and record["package"] == PACKAGE and _owner(record["controller"]) == record["ticks"])
+    offsets = [now-record[key] for now,key in zip(_clock(),("utc","elapsed","mono"),strict=True)]
+    _NEED(min(offsets) >= 0 and max(offsets)-min(offsets) < _SEC and max(offsets) < 300*_SEC)
+    for name in ("denied","stop-claimed","stop-confirmed"):
+        unit._absent(STATE / name)
+    if not _absent(STATE / "picked") or max(offsets) >= 60*_SEC:
+        unit._absent(STAFF)
+    return record, max(offsets)
+
+
+def prepare_pickup(reservation):
+    """Only the external owner can arm the no-provider phase, before publishing access."""
+    import re
+    _state()
+    unit._absent(STAFF)
+    _NEED(not os.listdir(STATE) and re.fullmatch("[0-9a-f]{64}",reservation))
+    utc,elapsed,mono = _clock()
+    pid = os.getpid()
+    row = dict(boot=_boot(),controller=pid,ticks=_owner(pid),utc=utc,elapsed=elapsed,
+               mono=mono,staff=STAFF_SHA256,package=PACKAGE,reservation=reservation)
+    _claim("pickup",service._line(row))
+    _NEED(_pickup_record()[0] == row)
+
+
+def _pickup_tick():
+    row,_ = _pickup_record()
+    path = STATE / "watching"
+    if _absent(path):
+        _claim("watching",service._line(row))
+    _NEED(service._record(path)==service._line(row))
+    os.utime(path,follow_symlinks=False)
+
+
+def guarded(reservation):
+    _state()
+    _manager()
+    unit._absent(STATE / "deadline")
+    row,elapsed = _pickup_record()
+    path = STATE / "watching"
+    _NEED(row["reservation"] == reservation and service._record(path) == service._line(row)
+          and 0 <= time.time_ns()-path.lstat().st_mtime_ns < 4*_SEC)
+    if _absent(STATE/"picked"):
+        _NEED(elapsed < 60*_SEC)
+    return True
+
+
+def picked(reservation):
+    unit._absent(STAFF)
+    _NEED(guarded(reservation) is True)
+    _claim("picked",service._line(dict(reservation=reservation)))
+    _NEED(guarded(reservation) is True)
+
+
 def expire():
     """Timer service only. Never acquire provider credentials or start a worker."""
     _NEED(len(sys.argv) == 1 and os.getppid() == 1 and not os.getgroups()
@@ -228,6 +296,9 @@ def expire():
           and CUSTODY.read_text() == "0::/system.slice/writerstage-expiry.service\n")
     _state()
     try:
+        if _absent(STATE/"deadline") and not _absent(STATE/"pickup"):
+            _pickup_tick()
+            return
         row = _plan()
         _open(row)
         if _absent(STATE / "seen"):
@@ -244,7 +315,13 @@ def expire():
 def arm(local):
     """External controller only, with exclusive ownership and withdrawal already owed."""
     _state()
-    _NEED(not os.listdir(STATE) and local.package_sha256 == PACKAGE and local.unit_sha256 == FRAGMENT)
+    _NEED(local.package_sha256 == PACKAGE and local.unit_sha256 == FRAGMENT)
+    _NEED(set(os.listdir(STATE)) == {"pickup","watching","picked"})
+    unit._absent(STAFF)
+    row,_ = _pickup_record()
+    _NEED(row["controller"] == os.getpid() and local.reservation==row["reservation"]
+          and guarded(local.reservation) is True
+          and service._record(STATE/"picked")==service._line(dict(reservation=row["reservation"])))
     pid = os.getpid()
     utc, elapsed, mono = _clock()
     row = dict(boot=_boot(), controller=pid, ticks=_owner(pid), package=PACKAGE, unit=FRAGMENT,
@@ -253,7 +330,7 @@ def arm(local):
     _active(row)
     _claim("deadline", service._line(row))
     _NEED(_plan() == row)
-    # Parent must enable the pinned timer, wait for seen and verify admitted separately.
+    # Keep the original timer running and wait for its next acknowledgement.
     return True
 
 
