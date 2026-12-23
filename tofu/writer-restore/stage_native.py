@@ -1,4 +1,4 @@
-"""Private restore plan held under platform-tofu's lock. No apply or CLI route."""
+"""Private restore plan held under platform-tofu's lock. No provider write command."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -65,6 +65,7 @@ def locked():
     # Do not reacquire an abandoned lock. Inspect this inherited open description.
     lines = Path("/proc/self/fdinfo/9").read_text().splitlines()
     require(any(re.match(r"lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s+", line) for line in lines))
+    return info.st_dev, info.st_ino
 
 
 def sealed(fd):
@@ -157,7 +158,7 @@ class Reader:
 
 
 @contextmanager
-def review(source):
+def review(source, *, continuation=None):
     owner = INSTALLATION
     require(os.getuid() == os.geteuid() == 0 and owner is not None and owner.source == source
             and re.fullmatch("[a-f0-9]{40}", source) and re.fullmatch("[a-f0-9]{64}", owner.bundle))
@@ -169,6 +170,7 @@ def review(source):
     attempt, ticket = owner.claim(source, owner.bundle)
     fd = os.memfd_create("restore-private", os.MFD_ALLOW_SEALING | os.MFD_CLOEXEC)
     try:
+        identity = os.fstat(fd)
         reader = Reader(owner, source, attempt, ticket, env, fd)
         spec = importlib.util.spec_from_file_location("restore_gate", path)
         module = importlib.util.module_from_spec(spec)
@@ -180,8 +182,16 @@ def review(source):
         exact = canonical(receipt)
         reader.check()
         yield exact
+        if continuation is not None:
+            require(continuation is owner is INSTALLATION)
+            authorization = continuation.approve(exact)
         reader.check()
         require(canonical(gate(attempt, reader.ticket, reader.saved)) == exact)
+        if continuation is not None:
+            require(continuation is owner is INSTALLATION and reader.fd == fd
+                    and os.path.samestat(identity, os.fstat(fd)) and sealed(fd) == reader.saved)
+            reader.check()
+            continuation.commit(fd, identity, exact, authorization)
     finally:
         os.close(fd)
 
