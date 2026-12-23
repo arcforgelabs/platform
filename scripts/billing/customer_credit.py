@@ -46,7 +46,8 @@ class Credit:
 
 def _one(page, *, cursor=True):
     # No merging pages or choosing a winner among overlapping balances.
-    need(page.get("next_page") is None and (not cursor or "next_page" in page))
+    need(page.get("cursor") is None and page.get("next_page") is None
+         and (not cursor or "next_page" in page))
     rows = page["data"]
     need(type(rows) is list and len(rows) == 1)
     return rows[0]

@@ -7,6 +7,7 @@
     platform-order-setup cloudflare-usage <full main SHA>
     platform-order-setup openai-report <full main SHA>
     platform-order-setup metronome-catalogue <full main SHA>
+    platform-order-setup metronome-credit <full main SHA>  # private Scope JSON on stdin
     <key> | platform-order-setup place-key|replace-key <slot>
             platform-order-setup remove-key vultr-owner
 
@@ -134,6 +135,7 @@ an operational prerequisite.
 """
 import datetime
 from decimal import Decimal
+import hashlib
 import http.client
 import importlib.machinery
 import importlib.util
@@ -148,6 +150,8 @@ import sys
 import tempfile
 import time
 import tomllib
+import types
+from urllib.parse import quote
 import uuid
 
 
@@ -176,7 +180,7 @@ VULTR_IDENTITIES = {
 }
 MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check",
-         "cloudflare-usage", "openai-report", "metronome-catalogue")
+         "cloudflare-usage", "openai-report", "metronome-catalogue", "metronome-credit")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
 # bootstrap-apply-revoke: the apply key file of tofu/bootstrap and its token name (tofu/bootstrap README).
@@ -1482,8 +1486,13 @@ def reporting_source(roles, github, repo, token, commit):
     return sha
 
 
-def metronome_catalogue():
-    """Read one production product and its metric. No customer or event access."""
+def unique_metronome_fields(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise Refused("duplicate catalogue field")
+    return dict(pairs)
+
+
+def metronome_reader():
     if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0:
         raise Refused("Metronome catalogue requires direct operator sudo")
     directory = SECRETS / "billing"
@@ -1500,11 +1509,6 @@ def metronome_catalogue():
     if not re.fullmatch(rb"(?!sk-|sk_|rk_|whsec_)[\x21-\x7e]{16,512}\n", raw):
         raise Refused("invalid reader credential")
 
-    def unique(pairs):
-        if len(dict(pairs)) != len(pairs):
-            raise Refused("duplicate catalogue field")
-        return dict(pairs)
-
     def read(path, body=None):
         conn = http.client.HTTPSConnection("api.metronome.com", timeout=15)
         try:
@@ -1517,12 +1521,18 @@ def metronome_catalogue():
             data = response.read(1_000_001)
             if len(data) > 1_000_000 or response.headers.get_content_type() != "application/json":
                 raise Refused("invalid catalogue size or type")
-            return json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_float=Decimal)["data"]
+            return json.loads(data.decode("utf-8"), object_pairs_hook=unique_metronome_fields, parse_float=Decimal)
         finally:
             conn.close()
+    return read
 
-    product = "b1eb470b-a544-4be5-a8d7-9fcf3939967c"
-    item = read("/v1/contract-pricing/products/get", json.dumps({"id": product}))
+
+PREPAID_PRODUCT = "b1eb470b-a544-4be5-a8d7-9fcf3939967c"
+
+
+def prepaid_catalogue(read):
+    product = PREPAID_PRODUCT
+    item = read("/v1/contract-pricing/products/get", json.dumps({"id": product}))["data"]
     version = item["current"]
     metric = version["billable_metric_id"]
     conversion = version["quantity_conversion"]
@@ -1533,8 +1543,13 @@ def metronome_catalogue():
             or conversion["operation"] not in ("divide", "DIVIDE")
             or conversion["conversion_factor"] != 100_000_000):
         raise Refused("unexpected prepaid product")
-    row = read("/v1/billable-metrics/" + metric)
+    row = read("/v1/billable-metrics/" + metric)["data"]
     verify_prepaid_metric(row, metric)
+
+
+def metronome_catalogue():
+    """Read one production product and its metric. No customer or event access."""
+    prepaid_catalogue(metronome_reader())
     print("Metronome read only: prepaid product and metric verified")
 
 
@@ -1571,6 +1586,106 @@ def verify_prepaid_metric(row, metric):
         else:
             require(isinstance(values, list) and all(isinstance(v, str) for v in values)
                     and sorted(values) == ["access", "ai", "compute", "storage"], "services")
+
+
+def credit_parser(approved, sha):
+    # Only the retained, verified, immutable snapshot. No mutable checkout,
+    # path search, pyc or later reopen of files after validating their bytes.
+    pins = {
+        "approved_credit": "6bb3183a88b42f592058f908979c15f365ef3b890d4ea1168828a67e8d6144d7",
+        "metronome_award": "316e87b9bafaa7a641b1d144122f5a960d252867f7de1826f4ed2883cb79702e",
+        "customer_credit": "dbce934e6c112fd68913ac84d75a486718cf18bb3be581b9ca3720d1e3a61ed8",
+    }
+    root = Path(approved.snapshot(sha)) / "scripts/billing"
+    sources = {}
+    for name, digest in pins.items():
+        path = root / (name + ".py")
+        info = approved.trusted(str(path))
+        if (name in sys.modules or not stat.S_ISREG(info.st_mode) or info.st_mode & 0o222
+                or info.st_size > 64_000):
+            raise Refused("invalid billing module")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise Refused("unexpected billing module")
+        sources[name] = data
+    try:
+        for name, data in sources.items():
+            module = types.ModuleType(name)
+            sys.modules[name] = module
+            exec(compile(data, name, "exec"), module.__dict__)
+        return sys.modules["customer_credit"]
+    finally:
+        for name in sources:
+            sys.modules.pop(name, None)
+
+
+def verify_aud_unit(read, unit):
+    # Fiat AUD uses whole dollars. A similarly named custom unit is not AUD.
+    seen = set()
+    path = "/v1/credit-types/list?limit=100"
+    matches = []
+    for _ in range(5):
+        page = read(path)
+        if type(page["data"]) is not list or page.get("cursor") is not None:
+            break
+        matches.extend(row for row in page["data"] if row["id"] == unit)
+        cursor = page["next_page"]
+        if cursor is None:
+            if (len(matches) == 1 and matches[0]["is_currency"] is True
+                    and matches[0]["name"] in ("AUD", "AUD (dollars)")):
+                return
+            break
+        if type(cursor) is not str or not 0 < len(cursor) <= 1024 or cursor in seen:
+            break
+        seen.add(cursor)
+        path = "/v1/credit-types/list?limit=100&next_page=" + quote(cursor, safe="")
+    raise Refused("unverified AUD unit")
+
+
+def metronome_credit(approved, sha):
+    """Private operator readback only. Never forward a provider error or identifier."""
+    if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0 or sys.stdin.isatty():
+        raise Refused("credit verification requires private direct operator input")
+    try:
+        parser = credit_parser(approved, sha)
+        raw = sys.stdin.buffer.read(1025)
+        if len(raw) > 1024:
+            raise Refused("invalid input")
+        fields = json.loads(raw.decode("ascii"), object_pairs_hook=unique_metronome_fields)
+        scope = parser.Scope(**fields)
+        if (scope.usage_product != PREPAID_PRODUCT or not all(type(v) is str for v in fields.values())
+                or not re.fullmatch("c[0-9a-hjkmnp-tv-z]{5}", scope.account) or scope.account == "c8g5zq"
+                or len(set(fields.values())) != 8):
+            raise Refused("invalid scope")
+        for name, value in fields.items():
+            if name != "account":
+                parser.uuid(value)
+        now = time.time_ns() // 1_000_000
+        read = metronome_reader()
+        prepaid_catalogue(read)
+        verify_aud_unit(read, scope.aud_unit)
+        aliases = read("/v1/customers?ingest_alias=" + scope.account)
+        if (aliases["next_page"] is not None or aliases.get("cursor") is not None
+                or type(aliases["data"]) is not list or len(aliases["data"]) != 1
+                or aliases["data"][0]["id"] != scope.customer):
+            raise Refused("ambiguous payer")
+
+        def query(path, payload):
+            if path == "/v1/customers/" + scope.customer and payload is None:
+                return read(path)
+            if path not in ("/v2/contracts/list", "/v1/contracts/getContractRateSchedule",
+                            "/v1/contracts/customerBalances/list") or payload["customer_id"] != scope.customer:
+                raise Refused("unexpected credit read")
+            return read(path, json.dumps(payload))
+
+        credit = parser.read_credit(query, scope, now)
+        until = min(credit.valid_until, now + 60_000)
+        if credit.remaining_e8 <= 0 or not now <= time.time_ns() // 1_000_000 < until:
+            raise Refused("unfunded or stale")
+    except Exception:
+        raise Refused("Metronome credit unverified") from None
+    print(f"Metronome read only: verified AUD original_e8={credit.original_e8} "
+          f"remaining_e8={credit.remaining_e8} observed_ms={now} valid_until_ms={until}")
 
 
 def openai_report():
@@ -1645,7 +1760,7 @@ def main(argv):
         raise Refused("Cloudflare usage requires direct operator sudo")
     if mode == "openai-report" and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("OpenAI reporting requires direct operator sudo")
-    if mode == "metronome-catalogue" and os.environ.get("SUDO_USER") != "samuel":
+    if mode in ("metronome-catalogue", "metronome-credit") and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("Metronome catalogue requires direct operator sudo")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -1672,8 +1787,11 @@ def main(argv):
         repo = json.load(stream)["repo"]
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if mode in ("openai-report", "metronome-catalogue"):
+    if mode in ("openai-report", "metronome-catalogue", "metronome-credit"):
         sha = reporting_source(RS, tt.github, repo, token, commit)
+        if mode == "metronome-credit":
+            metronome_credit(RS.installed_source(), sha)
+            return 0
     elif mode in ("runner-canary-state-bucket", "clawrouter-staging-state-bucket"):
         sha = RS.resolve(tt.github, repo, token, commit, trains=False)
     else:

@@ -30,6 +30,100 @@ loader.exec_module(m)
 SHA = "b" * 40
 
 
+class MetronomeCredit(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        target = self.root / "scripts/billing"
+        target.mkdir(parents=True)
+        for name in ("approved_credit.py", "metronome_award.py", "customer_credit.py"):
+            file = target / name
+            file.write_bytes((FILES.parents[3] / "scripts/billing" / name).read_bytes())
+            file.chmod(0o400)
+        self.source = types.SimpleNamespace(snapshot=lambda sha: self.root if sha == SHA else None,
+                                            trusted=os.lstat)
+        folder = self.root / "billing"
+        folder.mkdir(mode=0o700)
+        key = folder / "metronome-reader"
+        key.write_text("private-reader-fixture\n")
+        key.chmod(0o600)
+        ids = [str(m.uuid.UUID(int=i)) for i in range(1, 8)]
+        self.pin = dict(zip(("customer", "contract", "grant_id", "credit_product", "usage_product",
+                             "aud_unit", "rate_card"), ids))
+        self.pin.update(account="c00001", usage_product=m.PREPAID_PRODUCT)
+        unit = dict(id=ids[5], name="AUD", is_currency=True)
+        self.unit = unit
+        customer = dict(id=ids[0], ingest_aliases=["c00001"])
+        self.aliases = dict(data=[customer], next_page=None)
+        start = "1970-01-01T00:00:00Z"
+        self.contract = dict(id=ids[1], customer_id=ids[0], rate_card_id=ids[6], starting_at=start,
+                             commits=[], usage_filter=[], transitions=[], scheduled_charges=[],
+                             usage_statement_schedule=dict(frequency="MONTHLY", billing_anchor_date=start))
+        self.rate = dict(product_id=m.PREPAID_PRODUCT, rate_card_id=ids[6], starting_at=start, entitled=True,
+                         ending_before="1970-01-01T01:00:30Z",
+                         list_rate=dict(rate_type="FLAT", price=1, credit_type=unit))
+        item = dict(id=str(m.uuid.UUID(int=8)), amount=50, starting_at=start, ending_before="1970-01-02T00:00:00Z")
+        self.credit = dict(id=ids[2], type="CREDIT", product=dict(id=ids[3]), balance=37.72250091,
+                           access_schedule=dict(credit_type=unit, access_type="SPEND", schedule_items=[item]))
+        self.pages = [
+            dict(data=[unit], next_page=None), self.aliases, dict(data=customer),
+            dict(data=[self.contract]), dict(data=[self.rate]), dict(data=[self.credit], next_page=None)]
+
+    def invoke(self, raw=None, *, now=3600000):
+        stdin = types.SimpleNamespace(isatty=lambda: False, buffer=io.BytesIO(
+            json.dumps(self.pin).encode() if raw is None else raw))
+        with patch.object(m.sys, "stdin", stdin), patch.dict(os.environ, SUDO_USER="samuel"), \
+                patch.object(m.os, "geteuid", return_value=0), patch.object(m, "REPORT_OWNER", os.getuid()), \
+                patch.object(m, "SECRETS", self.root), patch.object(m, "prepaid_catalogue") as catalogue, \
+                patch.object(m.time, "time_ns", side_effect=[3600000000000, now * 1000000]), \
+                patch.object(m.http.client, "HTTPSConnection") as conn, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.out = out
+            self.conn = conn
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.headers.get_content_type.return_value = "application/json"
+            response.read.side_effect = [json.dumps(page).encode() for page in self.pages]
+            m.metronome_credit(self.source, SHA)
+            catalogue.assert_called_once()
+
+    def test_private_read(self):
+        self.invoke()
+        self.assertEqual(self.out.getvalue(), "Metronome read only: verified AUD original_e8=5000000000 "
+                         "remaining_e8=3772250091 observed_ms=3600000 valid_until_ms=3630000\n")
+        self.assertEqual([c.args[:2] for c in self.conn.return_value.request.call_args_list], [
+            ("GET", "/v1/credit-types/list?limit=100"), ("GET", "/v1/customers?ingest_alias=c00001"),
+            ("GET", "/v1/customers/" + self.pin["customer"]), ("POST", "/v2/contracts/list"),
+            ("POST", "/v1/contracts/getContractRateSchedule"), ("POST", "/v1/contracts/customerBalances/list")])
+        self.assertFalse(list(self.root.rglob("*.pyc")))
+
+    def test_ambiguity_and_invalid_balance_never_print(self):
+        for record, field, bad in ((self.unit, "is_currency", False), (self.aliases, "next_page", "private"),
+                                   (self.pages[3], "cursor", "more"), (self.rate, "entitled", False),
+                                   (self.credit, "balance", 0), (self.credit, "type", "PREPAID")):
+            with patch.dict(record, {field: bad}), self.assertRaisesRegex(m.Refused, "^Metronome credit unverified$"):
+                self.invoke()
+            self.assertEqual(self.out.getvalue(), "")
+        with self.assertRaises(m.Refused):
+            self.invoke(now=3630000)
+
+    def test_reject_before_read(self):
+        with patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(m.Refused):
+            m.main(["metronome-credit", SHA])
+        for raw in (b'{}', b'{"a":1,"a":2}', b"x"*1025, json.dumps(dict(self.pin, account="c8g5zq")).encode()):
+            with self.assertRaises(m.Refused):
+                self.invoke(raw)
+            self.conn.assert_not_called()
+        parser = self.root / "scripts/billing/customer_credit.py"
+        parser.chmod(0o600)
+        parser.write_text("raise RuntimeError('unexpected code')")
+        parser.chmod(0o400)
+        with self.assertRaises(m.Refused):
+            self.invoke()
+        self.conn.assert_not_called()
+
+
 class MetronomeCatalogue(unittest.TestCase):
     def test_fixed_reads(self):
         with patch.dict(os.environ, SUDO_USER="arc-operator"), self.assertRaises(m.Refused):

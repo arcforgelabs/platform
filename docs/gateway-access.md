@@ -1276,6 +1276,35 @@ checks the event filter, sum and four services. Stop on any mismatch.
 Success does not verify the rate card, customer eligibility, balance or sender.
 No identifiers, raw provider responses or credentials belong in the receipt.
 
+### Verify one customer-level Metronome credit
+
+Use the attended Samuel-only lane `order-setup.metronome-credit`. Verify the
+production Reader role, installed tool shelf, full main commit and approved
+Console owner mapping first. There is no separate Staff approval for this
+read. A funding decision still requires its own Staff approval.
+
+Run `sudo -n /usr/local/sbin/platform-order-setup metronome-credit SHA`
+using that full installed commit and a private, non-recorded pipe. Send one
+ASCII JSON object (at most 1024 bytes) and close stdin. The exact fields are
+`account` (Console organisation ID) and seven lowercase UUIDs named
+`customer`, `contract`, `grant_id`, `credit_product`, `usage_product`,
+`aud_unit` and `rate_card`. Take these from the verified private inventory.
+Keep identifiers out of arguments, logs, chat and approvals. Do not send
+credentials. The command opens the existing production Reader file.
+
+The job checks the fixed shared product and metric, fiat AUD pricing unit,
+customer alias in both directions, one eligible active monthly contract and
+one funded customer-level SPEND credit. It rejects incomplete attribution
+and competing balances. Only the pinned source bytes for approved_credit,
+metronome_award and customer_credit run from the retained immutable snapshot.
+Review and update their digest pins when changing those modules.
+
+The receipt contains original and remaining AUD in units of 10⁻⁸ and UTC
+observation and validity timestamps in milliseconds. Treat it as evidence
+only. It cannot reserve funds or prove the absence of outstanding holds.
+Stop on refusal or expiry. No customer, contract, credit, event or wallet
+changes are made. This read does not verify external collection settings.
+
 ### Read OpenAI reporting totals
 
 After installing the reviewed full role and verifying the register and tool
