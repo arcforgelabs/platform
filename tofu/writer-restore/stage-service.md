@@ -11,7 +11,7 @@ unrelated changes. A daemon reload affects the whole manager.
 Provision /var/lib/writerstage-control once as a new empty, durable, protected
 root 0700 directory separate from the deadline and reservation directories.
 Never clear or replace it. The immutable root binding supplies unit_sha256,
-entry_hashes, worker_uids, window, attempt and current(). Require current()
+entry_hashes, worker_uids, worker_gids, window, attempt and current(). Require current()
 to check the exact live approval, unique claims, installation
 pins, independent cleanup readiness and unexpired lease. It must never renew.
 
@@ -20,7 +20,8 @@ private listener after Staff approval and before service admission. Its
 context retains the one bound socket until acceptance or failure. After the
 watchdog readiness pipe and before peer dispatch, the supervisor must atomically
 publish a root 0600 armed file next to hold. Use the identical sorted compact
-JSON line with newline plus integer launcher, watchdog and broker PIDs.
+JSON line with newline plus integer launcher, watchdog, owner, watch, broker,
+issuer and linode PIDs. Pass the entire verified row to connect_once(row).
 The adapter checks both records, kernel identities, process parents, pidfds
 and active manager PID. stage_listener.bound supplies connect_once, using
 this one listener's accept(pins, staff) with the original approved

@@ -21,7 +21,7 @@ finally:
 
 def entries():
     return {name: _PREFIX + repr(name).encode("ascii") + _SUFFIX
-            for name in ("launch", *stage_launch.ROLES)}
+            for name in ("launch", *stage_launch.WORKERS)}
 
 
 def enter(name):
@@ -34,8 +34,16 @@ def enter(name):
             os.setgroups([])
             window, attempt = INSTALLATION.reserved_once()
             files = entries()
-            hashes = {role: sha256(files[role]).hexdigest() for role in stage_launch.ROLES}
+            hashes = {role: sha256(files[role]).hexdigest() for role in stage_launch.WORKERS}
             ok = stage_launch.supervise(window, attempt, hashes)
+        elif name == "linode":
+            if os.getuid() == 0 or os.getgid() == 0:
+                os._exit(1)
+            window, attempt, deadline, watch = stage_launch.receive_linode()
+            try:
+                ok = INSTALLATION.linode(window, attempt, deadline, watch)
+            finally:
+                os.close(watch.pidfd)
         else:
             if name not in stage_launch.ROLES or os.getuid() == 0:
                 os._exit(1)

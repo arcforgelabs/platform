@@ -80,12 +80,12 @@ def _record(path):
 def _proof(local, pin, issued):
     armed = _record(unit.HOLD / "armed")
     row = json.loads(armed)
-    _need(set(row) == {"pin", "deadline_ns", "end", "launcher", "watchdog", "broker"}
+    _need(set(row) == {"pin", "deadline_ns", "end", "launcher", "watchdog", *unit.ROLES}
           and armed == _line(row) and row["pin"] == pin and row["end"] == local.window.end
           and all(type(row[k]) is int for k in row if k != "pin")
           and time.monotonic_ns() < row["deadline_ns"] <= issued + 1200_000_000_000)
-    pids = [row[k] for k in ("launcher", "watchdog", "broker")]
-    _need(min(pids) > 1 and len(set(pids)) == 3)
+    pids = [row[k] for k in ("launcher", "watchdog", *unit.ROLES)]
+    _need(min(pids) > 1 and len(set(pids)) == len(pids))
     hold = _line({k: row[k] for k in ("pin", "deadline_ns", "end")})
     _need(_record(unit.HOLD / "hold") == hold)
     return row, hashlib.sha256(hold).hexdigest()
@@ -97,20 +97,21 @@ def _alive(fds):
 
 def _identities(stack, row, local):
     from stage_launch import accounts
-    broker_uid, broker_gid = accounts()["broker"]
-    _need(broker_uid == local.worker_uids["broker"])
+    ids = accounts()
+    _need(set(ids) == set(unit.ROLES) and {k:v[0] for k,v in ids.items()} == local.worker_uids
+          and {k:v[1] for k,v in ids.items()} == local.worker_gids)
     fds = []
-    for key in ("launcher", "watchdog", "broker"):
+    for key in ("launcher", "watchdog", *unit.ROLES):
         pid = row[key]
         fd = os.pidfd_open(pid)
         stack.callback(os.close, fd)
         fds.append(fd)
         proc = Path("/proc") / str(pid)
-        subgroup = "peers" if key == "broker" else "supervisor"
+        subgroup = "peers" if key in ids else "supervisor"
         _need((proc / "cgroup").read_text() ==
               "0::/system.slice/writerstage.service/" + subgroup + "\n")
         fields = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines())
-        uid, gid = (broker_uid, broker_gid) if key == "broker" else (0, 0)
+        uid, gid = ids.get(key, (0, 0))
         _need(fields["Uid"].split() == [str(uid)] * 4
               and fields["Gid"].split() == [str(gid)] * 4
               and int(fields["PPid"]) == (1 if key == "launcher" else row["launcher"]))
@@ -167,7 +168,7 @@ def start_once():
 @contextmanager
 def _start(local, connect_once):
     _need(local.current() is True and
-          unit.admit(local.unit_sha256, local.entry_hashes, local.worker_uids) is True)
+          unit.admit(local.unit_sha256, local.entry_hashes, local.worker_uids, local.worker_gids) is True)
     with _locked() as fd:
         _need(not os.listdir(fd) and local.current() is True)
         pin = local.window.check(local.attempt)
@@ -199,7 +200,7 @@ def _start(local, connect_once):
             _claim(fd, "observed", _line({"hold": digest, "pin": pin}))
         _need(local.current() is True and time.monotonic_ns() < row["deadline_ns"])
         _alive(fds)
-        with connect_once(row["broker"], row["deadline_ns"]) as channel:
+        with connect_once(row) as channel:
             handoff = _Handoff(local, channel, row, fds)
             yield handoff
             _need(handoff.phase == 3)
@@ -253,5 +254,5 @@ def verified(hold_sha256):
         _need(_record(_CONTROL / "observed") ==
               _line({"hold": hold_sha256, "pin": start["pin"]}))
         unit._absent(Path("/run/writerstage-broker"))
-        _need(unit.removed(local.worker_uids, hold_sha256) is True)
+        _need(unit.removed(local.worker_uids, local.worker_gids, hold_sha256) is True)
     return True

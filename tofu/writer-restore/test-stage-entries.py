@@ -16,7 +16,7 @@ import stage_launch as launch
 class EntryTests(unittest.TestCase):
     def test_fixed_files(self):
         files = entries.entries()
-        self.assertEqual(len(set(files.values())), 5)
+        self.assertEqual(len(set(files.values())), 6)
         self.assertIsNone(entries.INSTALLATION)
         for role, data in files.items():
             self.assertIn(b"stage_entries.enter(" + repr(role).encode() + b")", data)
@@ -29,22 +29,22 @@ class EntryTests(unittest.TestCase):
             fd = os.pidfd_open(os.getpid())
             try:
                 broker = launch.Party(os.getpid(), os.getuid(), os.getgid(), fd)
-                pins = SimpleNamespace(window=window, attempt=None, broker=broker,
+                pins = SimpleNamespace(window=window, attempt=None, broker=broker, owner=broker, watch=broker, issuer=broker,
                                        deadline_ns=time.monotonic_ns()+20_000_000_000)
                 hold = Path(tmp, "hold")
                 hold.write_bytes(b"bad")
                 hold.chmod(0o600)
                 with patch.object(launch.os, "fstat", self._root_metadata):
                     with self.assertRaises(Exception):
-                        launch._publish(pins, 123, fd)
+                        launch._publish(pins, 123, fd, broker)
                     self.assertEqual(os.listdir(tmp), ["hold"])
                     row = dict(pin="b"*64, end=window.end, deadline_ns=pins.deadline_ns)
                     hold.write_bytes(launch.wire.encode(row)+b"\n")
-                    launch._publish(pins, 123, fd)
-                    row.update(launcher=os.getpid(), watchdog=123, broker=os.getpid())
+                    launch._publish(pins, 123, fd, broker)
+                    row.update(launcher=os.getpid(), watchdog=123, **{role:os.getpid() for role in launch.WORKERS})
                     self.assertEqual(Path(tmp, "armed").read_bytes(), launch.wire.encode(row)+b"\n")
                     with self.assertRaises(Exception):
-                        launch._publish(pins, 123, fd)
+                        launch._publish(pins, 123, fd, broker)
             finally:
                 os.close(fd)
 

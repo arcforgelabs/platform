@@ -44,13 +44,13 @@ class UnitChecks(unittest.TestCase):
                 unit._effective(dict(row, **change), True)
 
     def test_survivor(self):
-        uids = {10, 11, 12, 13}
-        root = b"Uid:\t0 0 0 0\n"
-        unit._process(root, b"0::/init.scope", uids)
+        uids = {10, 11, 12, 13, 14}
+        root = b"Uid:\t0 0 0 0\nGid: 0 0 0 0\nGroups:\n"
+        unit._process(root, b"0::/init.scope", uids, uids)
         for status, group in ((root, b"0::/system.slice/writerstage.service/supervisor"),
                               (b"Uid:\t0 0 13 0\n", b"0::/elsewhere"), (root, b"")):
             with self.assertRaises(RuntimeError):
-                unit._process(status, group, uids)
+                unit._process(status, group, uids, uids)
 
 
 if __name__ == "__main__":

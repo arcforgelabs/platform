@@ -52,8 +52,8 @@ class ServiceTest(unittest.TestCase):
     def test_deadline_and_identity(self):
         issued = s.time.monotonic_ns()
         row = dict(pin="a"*64, end=1234, deadline_ns=issued+10**9)
-        armed = dict(row, launcher=12, watchdog=13, broker=14)
-        for delta in ({}, {"broker": 12}, {"end": 1235}, {"deadline_ns": issued},
+        armed = dict(row, launcher=12, watchdog=13, broker=14, owner=15, issuer=16, watch=17, linode=18)
+        for delta in ({}, {"linode": 14}, {"broker": 12}, {"end": 1235}, {"deadline_ns": issued},
                       {"pin": "b"*64}, {"extra": 1}):
             with patch.object(s, "_record", side_effect=[s._line(dict(armed, **delta)), s._line(row)]):
                 if delta:
@@ -89,7 +89,7 @@ class ServiceTest(unittest.TestCase):
                 s.unit, "removed", return_value=False) as removed:
             with self.assertRaises(RuntimeError):
                 s.verified(digest)
-            removed.assert_called_once_with(self.local.worker_uids, digest)
+            removed.assert_called_once_with(self.local.worker_uids, self.local.worker_gids, digest)
 
 
 if __name__ == "__main__":
