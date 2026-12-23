@@ -9,6 +9,7 @@ import socket
 import struct
 import time
 
+import package_expiry as expiry
 import stage_deadline as deadline
 import stage_service as service
 import stage_unit as unit
@@ -159,7 +160,8 @@ def supervise(link, installer, local, custody):
             pin = _check_pin(local)
             _channel(link, installer)
             _need(custody.locked(local, installer) is True and custody.staff_denied() is True
-                  and custody.independent_expiry(local, pin) is True)
+                  and custody.independent_expiry(local, pin) is True
+                  and expiry.admitted(local) is True)
             pidfd = deadline._keep(stack, os.pidfd_open(installer))
             _need(local.window.check(local.attempt) and custody.locked(local, installer) is True)
             timers = _timers(stack, local.window.end)
@@ -176,7 +178,7 @@ def supervise(link, installer, local, custody):
                     _need(custody.fence_once(local) is True)
             finally:
                 try:
-                    _need(service.withdraw() is True)
+                    _need(expiry.emergency() is True)
                 finally:
                     try:
                         _need(custody.retire_providers_once(local) is True)
@@ -195,4 +197,4 @@ class PackageAuthority:
         return self.admission.staff_denied() is True
 
     def armed(self, pin):
-        return self.probe.armed(pin)
+        return self.probe.armed(pin) and expiry.admitted(self.probe.local)

@@ -15,7 +15,7 @@ privilege, provider access or restart is installed by this module.
 * Provision a single root-owned system unit named writerstage.service in
   system.slice with Type=exec, Delegate=yes, no DelegateSubgroup,
   Restart=no, KillMode=control-group, KillSignal=SIGKILL, SendSIGKILL=yes,
-  RuntimeMaxSec=1200s, LimitCORE=0, UMask=0077 and no stdout or stderr logging.
+  RuntimeMaxSec=1140s, LimitCORE=0, UMask=0077 and no stdout or stderr logging.
   Require service-manager support for these settings and verify effective
   placement before admitting work. Start the launcher alone at the unit root.
   It creates supervisor and peers, then enters supervisor before forking.

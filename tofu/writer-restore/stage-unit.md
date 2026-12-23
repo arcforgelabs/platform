@@ -91,3 +91,7 @@ the clock. Treat finish as a request only. The independent owner must handle
 partial records, provider retirement, stop, mask, denial, file withdrawal,
 account retirement and final evidence on every path. The timer and an
 acknowledgement alone are insufficient. No installed authority is provided.
+
+The relative 19 minute limit is a fallback. Refuse a start with less than 1170
+seconds left in the original 20 minute window. Independent expiry starts
+withdrawal with 60 seconds left. Never extend the deadline after restart.

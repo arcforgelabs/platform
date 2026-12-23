@@ -20,7 +20,7 @@ _QUIET = dict(Id=UNIT, Names=UNIT, ActiveState="inactive", SubState="dead",
 _EXPECTED = dict(LoadState="loaded", UnitFileState="static", FragmentPath=str(FRAGMENT),
                  Type="exec", Slice="system.slice", Delegate="yes", DelegateSubgroup="",
                  Restart="no", KillMode="control-group", KillSignal="9", SendSIGKILL="yes",
-                 RuntimeMaxUSec="20min", RuntimeRandomizedExtraUSec="0",
+                 RuntimeMaxUSec="19min", RuntimeRandomizedExtraUSec="0",
                  LimitCORE="0", LimitCORESoft="0", UMask="0077", StandardInput="null",
                  StandardOutput="null", StandardError="null", NoNewPrivileges="yes",
                  User="", Group="", Environment="", PassEnvironment="")
