@@ -29,8 +29,31 @@ running the same two drivers.
 
 The driver refuses root, missing gateway prerequisites, invalid profile permissions and incomplete proof. Each phase has a 20-minute timeout. Allow more than 40 minutes for the enclosing job. A pass requires follow-up recall, separation by customer, account and ticket, duplicate suppression and private-note visibility checks, then two distinct staff replies, a correction and exclusion of a private decoy. Child output is suppressed. Inspect the private lab journal on failure. Discard the disposable host after use because the kit retains data across stops. These tests use simulated Platform identities and local transport. Production authentication, Worker RPC bindings and tenant isolation need separate verification.
 
-## Boat and future CI
+## Live CI on Boat
 
-The [native Boat workflow](../../.github/workflows/native-boat.yml) gives each of two native package builds seven minutes on `boat-large`. It has no Support Lab preparation or verified model capacity. The [staging island](../plans/staging-island.md) is a separate capped provider path with test-only data, approved main source and teardown requirements. Neither currently runs these checks. No Boat capacity or spend is requested by this driver.
+The [manual workflow](../../.github/workflows/support-lab.yml) takes one fresh
+`boat-large` runner for at most 60 minutes. It accepts the current protected
+main SHA on the first attempt only. The job waits four minutes for an operator.
+Use a new dispatch for a new check. Pull requests keep their offline checks.
 
-For future CI, isolate a dedicated disposable runner from all pull requests, including same-repository PRs. Use a protected manual dispatch on `arcforgelabs/platform` main with an immutable reviewed checkout. Have the trusted host launch the unprivileged process as above, preserving GitHub's event, repository, ref, protection, SHA, Actions and runner environment metadata. The driver checks those values and HEAD. Host policy must enforce the trust boundary and ensure the services actually use that revision. Environment checks alone cannot authenticate the launcher. Keep provider credentials and privileged preparation outside the workflow. Verify capacity, egress isolation, budget and teardown before scheduling any hosted run. No workflow is enabled here.
+Use a trusted Linux workstation with the reviewed main checkout, authenticated
+GitHub CLI and [Boat CLI](https://docs.boat.dev/ci) in the linked billing scope.
+Check available included time before dispatch. Verify the existing plan covers
+Large and the dedicated OpenAI key has its hard cap. Keep the workstation online.
+Dispatch Support Lab on main with `source_sha` set to its full commit ID.
+Pass the returned run ID and that same commit to the launcher. For example,
+with a private key-only file outside the checkout, run
+
+```sh
+python3 -B -I scripts/support-lab/boat.py "$run_id" "$sha" <"$key_file"
+```
+
+The launcher matches the GitHub job to Boat's live sandbox, then runs the
+[host setup](../../scripts/support-lab/boat-host) over SSH. Only a one-use lab
+profile and a per-run relay token live there. Boat reverse forwarding connects
+the gateway over loopback to the workstation's capped relay. The OpenAI key
+stays on the workstation. Only the relay talks to the pinned API host.
+The launcher prints token counts and elapsed seconds for each provider request.
+The CI result requires both drivers and successful shutdown. On interruption,
+cancel the exact workflow run, confirm Boat deleted its sandbox with
+`boat ci job "$job_id"`, and check the job's reported cost.
