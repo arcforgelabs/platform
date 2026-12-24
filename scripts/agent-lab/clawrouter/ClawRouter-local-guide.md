@@ -1,8 +1,8 @@
 # ClawRouter and Metronome on Samuel’s local workstation
 
-Checked on 24 December 2026 at 05:25 UTC. See [the handoff](START-HERE.md) and [PowerShell helper](Test-ClawRouter.ps1). The paths and service names are specific to this workstation.
+Checked on 24 December 2026 at 11:26 UTC. See [the handoff](START-HERE.md) and [PowerShell helper](Test-ClawRouter.ps1). The paths and service names are specific to this workstation.
 
-**At inspection, the running lab used the earlier daily totals.** [PR #2696](https://github.com/arcforgelabs/platform/pull/2696) merged the new per-request connector into Platform at [499b601c](https://github.com/arcforgelabs/platform/commit/499b601c43c05a6c35d8196cb70ef08a3f41a51b). That merge did not install it. A successful chat in the current preview cannot prove the new connector works.
+**The running lab uses the merged per-request connector.** [PR #2696](https://github.com/arcforgelabs/platform/pull/2696) merged the new per-request connector into Platform at [499b601c](https://github.com/arcforgelabs/platform/commit/499b601c43c05a6c35d8196cb70ef08a3f41a51b). The lab was upgraded separately on 24 December at 05:55 UTC. That build includes the [PR #2699](https://github.com/arcforgelabs/platform/pull/2699) upgrade fix. No charge had gone through it at inspection. All 39 stored charges came from earlier builds, so they do not prove the new connector works.
 
 ## Start here
 
@@ -19,7 +19,7 @@ Open PowerShell 7 in the folder containing this guide. Run either command on its
 | Question | Check | What success means |
 |---|---|---|
 | Is the existing lab running? | Status | Three services are active, six loopback ports appear, both routers say ready, and the billing socket exists. Compare the hashes below. |
-| Does the merged code work in isolation? | Offline | All seven package checksums match. Two provider tests, ten billing and receipt tests, and four router checks pass. The last line says “Offline checks passed.” |
+| Does the merged code work in isolation? | Offline | All seven package checksums match. The provider tests, billing and receipt tests, and four router checks pass. The last line says “Offline checks passed.” |
 | Did a real Metronome account lose exactly the right amount? | Coordinated sandbox test | Match the original transaction, customer, usage amount, draft invoice, applied credit and remaining balance. |
 | How long does a customer wait for a real credit check? | Timed integration test | Measure the application, router and billing service on the same request. Separate cached checks and real refreshes. |
 
@@ -41,8 +41,8 @@ The guest and account mapping comes from the lab handoff. The ports, router proc
 2. The router asks platform-lab-billing to reserve credit through /run/arc-billing/billing.sock. One writer owns /var/lib/arc-billing/credits.db. The router chooses the account from its trusted setup.
 3. The writer can reuse a balance for up to 30 seconds. A refresh validates the contract and reads funds and the draft invoice. This balance cache is separate from model prompt caching. The lab also caps AI usage at 225,000 USD millionths per payer, or US$0.225, including prior spend and holds.
 4. Once funded, ClawRouter can call the Australian Bedrock Haiku profile through Sydney. **Local chat can spend real AWS money even when Metronome uses sandbox credits.**
-5. The installed version compares daily token totals before and after each call. The merged version uses a server-generated request ID. It matches the Worker receipt against the completed response, then queues one charge. A partial stream or uncertain outcome leaves money set aside for investigation.
-6. The writer converts USD using the reservation day’s exchange rate in the merged version. It sends shared_aud_usage with service ai and an integer amount in hundred-millionths of an Australian dollar. Retries reuse the transaction ID. A successful upload alone does not establish that credit was deducted.
+5. The connector uses a server-generated request ID. It matches the Worker receipt against the completed response, then queues one charge. A partial stream or uncertain outcome leaves money set aside for investigation.
+6. The writer converts USD using the reservation day’s exchange rate. It sends shared_aud_usage with service ai and an integer amount in hundred-millionths of an Australian dollar. Retries reuse the transaction ID. A successful upload alone does not establish that credit was deducted.
 
 The merged writer also checks North Shore’s daily Claw charges against the same funds. Studio has its own funding. Each lab gateway accepts one active request. This setup does not prove every production service uses the same writer.
 
@@ -50,11 +50,13 @@ The merged writer also checks North Shore’s daily Claw charges against the sam
 
 | Item | SHA-256 at inspection |
 |---|---|
-| Installed /opt/arc-router-lab/native-au.mjs | 385dc6eaf796076048ffb471f8cf39795dce4d8bd63bf9da8b758c11bff36cd0 |
-| Installed /usr/local/lib/arc-billing/service.cjs | c520f0dcfe3017c47fdb692b531d11f014b54849bd9e38918797b029c563eddb |
+| Installed /opt/arc-router-lab/native-au.mjs | a9b98f4584b8f6180a02aabcadd243acd494397d5fd77eea44e32a75a278244d |
+| Installed /usr/local/lib/arc-billing/service.cjs | 7eae0e0d7319fe5b3dc7576ce8bd593485b5ec9e96aacd20328df38949a49a50 |
 | Offline Worker rebuilt from merged source | a9b98f4584b8f6180a02aabcadd243acd494397d5fd77eea44e32a75a278244d |
 
-The two router processes use scripts/agent-lab/router.mjs under the Windows checkout at %USERPROFILE%\.codex\worktrees\console-review-20261222\platform. It contains local preview work. Preserve it. The running billing service uses a separately installed bundle. Refreshing the UI cannot update that bundle.
+The installed Worker matches the offline build. The installed billing service matches a fresh build of ui/e2e/billing-service.mjs from the same source, using the build command in [install-billing.ps1](../../support-lab/install-billing.ps1).
+
+The two router processes use scripts/agent-lab/router.mjs under the Windows checkout at %USERPROFILE%\Documents\Codex\2026-12-22\not\platform-main. Preserve that checkout. The running billing service uses a separately installed bundle. Refreshing the UI cannot update that bundle.
 
 ## Repeating the offline test
 
@@ -98,6 +100,8 @@ The test ran 50 warm-up pairs and 1,000 timed pairs. Each pair used one fresh me
 ## Testing the combined lab later
 
 ### 1. Upgrade in a coordinated window
+
+The 24 December upgrade is complete. Follow these steps for the next one.
 
 The merged commit supplies the connector source. The later preview merge #2695 added the lab launchers and preview files to main. Read [the billing setup](../../support-lab/billing.md) on current main. The local guests, encrypted bindings and dependency caches still live on this workstation.
 

@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { model } from '../clawrouter/bedrock-au.mjs'
 import { bedrockMeter, reconcileAccounts } from './bedrock-meter.mjs'
@@ -313,4 +316,89 @@ test('pre-migration Scout charges count once for AI and day admission, never for
   db.exec('UPDATE router_usage SET sent=0')
   await assert.rejects(open().reserve(turn()))
   assert.equal((await account('c235hc').open().reserve(turn())).funded,true)
+})
+
+test('an expired balance never funds a call while Metronome is unavailable', async t => {
+  t.mock.timers.enable({apis:['Date'], now:Date.UTC(2026,11,24,12)})
+  const {account, db, turn} = harness(t)
+  const a = account('a')
+  let down = false
+  const m = a.open({capMicros:100000, balance: async () => {
+    if (down) throw Error('offline')
+    return {balanceE8:a.state.remaining, commits:['commit-a']}
+  }})
+  assert.equal((await m.reserve(turn())).funded,true)
+  down = true
+  t.mock.timers.tick(29999)
+  assert.equal((await m.reserve(turn())).funded,true)
+  t.mock.timers.tick(1)
+  await assert.rejects(m.reserve(turn()),/offline/)
+  assert.equal(db.prepare('SELECT count(*) n FROM inference_calls').get().n,2)
+  down = false
+  a.state.remaining = 0
+  assert.equal((await m.reserve(turn())).funded,false)
+})
+
+test('separate connections with cached balances cannot both take the last funds', async t => {
+  const {account, turn} = harness(t)
+  const dir = mkdtempSync(join(tmpdir(),'meter-race-'))
+  const dbs = [0,1].map(() => new DatabaseSync(join(dir,'credits.db')))
+  t.after(() => {
+    for (const db of dbs) db.close()
+    rmSync(dir,{recursive:true,force:true})
+  })
+  const a = account('a')
+  a.state.remaining = 2000000
+  const meters = dbs.map(db => a.open({db, capMicros:100000}))
+  // Prime both caches with the full balance before competing for it.
+  for (const m of meters) {
+    const x = turn()
+    assert.equal((await m.reserve(x)).funded,true)
+    assert.equal(m.release(x).released,true)
+  }
+  const results = await Promise.all(meters.map(m => m.reserve(turn())))
+  assert.equal(results.filter(r => r.funded).length,1)
+})
+
+test('a cached balance cannot restore funds after another handle settles', async t => {
+  const {account, turn} = harness(t)
+  const a = account('a')
+  const open = () => a.open({capMicros:100000})
+  const probe = turn(), charge = turn()
+  await open().reserve(probe)
+  const limit = open().outstanding().heldE8
+  open().release(probe)
+  // Exactly two holds fit until a small charge posts through another handle.
+  a.state.remaining = limit * 2
+  const stale = open(), writer = open()
+  assert.equal((await stale.reserve(charge)).funded,true)
+  await writer.reserve(turn())
+  writer.record(charge)
+  await writer.flush()
+  a.state.remaining -= 495
+  a.state.posted = a.state.applied = 495
+  assert.equal(await writer.reconcile(),1)
+  assert.equal(writer.outstanding().heldE8,limit)
+  assert.equal((await stale.reserve(turn())).funded,false)
+})
+
+test('lost reserve replies and half-finished streams keep funds held across restarts', async t => {
+  const {account, events, turn} = harness(t)
+  const a = account('a')
+  const open = () => a.open({capMicros:100000})
+  const lost = turn(), partial = turn()
+  await open().reserve({...lost,paired:true})
+  await open().reserve({...partial,paired:true})
+  const {heldE8} = open().outstanding()
+  // The caller never saw the reply. A retry cannot open a second hold or dispatch.
+  await assert.rejects(open().reserve({...lost,paired:true}))
+  assert.equal(open().outstanding().heldE8,heldE8)
+  assert.equal(open().record({...partial,part:'native'}),false)
+  assert.equal(open().release(partial).released,false)
+  await open().flush()
+  assert.equal(events.size,0)
+  assert.equal(open().outstanding().heldE8,heldE8)
+  assert.equal(open().release(lost).released,true)
+  assert.equal(open().outstanding().heldE8,heldE8/2)
+  assert.throws(() => open().record({...lost,part:'wire'}))
 })
