@@ -2,6 +2,8 @@
 self-hosted-runner:
   labels:
     - boat-large
+    - boat-small
+    - boat
 paths:
   # Intended: the single quotes hold a PowerShell script for pwsh.
   .github/workflows/ci.yml:
