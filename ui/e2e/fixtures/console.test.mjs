@@ -90,6 +90,18 @@ test('Local console follows Postgres records, account policies and Worker reads'
   assert.equal((await rename(north,'Invoice question')).status,200)
   assert.equal((await rename(north,'Stale')).status,409)
   assert.equal((await read(north+conversation)).ticket.title,'Invoice question')
+  // End and reopen send the same fields as the console, checked by the Worker.
+  const setState = (prefix, body) => app.read(new URL(prefix+conversation,'http://localhost'),'team',{
+    method:'PUT', headers:{'content-type':'application/json'},body:JSON.stringify(body)
+  })
+  for (const state of ['closed','open']) {
+    const expectedUpdated = (await read(north+conversation)).ticket.updated
+    assert.equal((await setState(studio,{state,expectedUpdated})).status,404)
+    assert.equal((await setState(north,{state,expectedUpdated:'stale'})).status,409)
+    assert.equal((await setState(north,{state,expectedUpdated})).status,200)
+    assert.equal((await read(north+conversation)).ticket.state,state)
+  }
+  assert.equal((await setState(north,{state:'waiting'})).status,400)
   const sessions =
     'session-activity?from=' + (Date.now() - 86400000) + '&until=' + Date.now()
   assert.equal((await read(north + sessions)).total, 2)

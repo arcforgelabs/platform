@@ -156,13 +156,6 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
         ))
     )
       return missing()
-    if (!renameRoute && !primaryRoute && init?.method === 'PUT' && !url.pathname.endsWith('/read')) {
-      try {
-        const body = JSON.parse(init.body)
-        const close = real && body?.state === 'closed' && Object.keys(body).length === 1
-        if (!close && (typeof body.title !== 'string' || typeof body.expectedTitle !== 'string')) return missing()
-      } catch { return missing() }
-    }
     if (url.pathname.includes('/tickets') && !real) await desk.reconcile()
     const path = url.pathname
     const viewer = await one(
@@ -342,6 +335,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       ),
       chatwootClaims: desk.config,
       provisionInChatwoot:real,
+      syncStatusInChatwoot:real,
       checkout: {
         BILLING_SHADOW: account?.shadow,
         BILLING_SANDBOX_PORTAL: 'bpc_preview',
@@ -395,6 +389,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
         }
         if(res?.ok && init?.method==='PUT' && /^tickets\/s[0-9a-z]{9}$/.test(resource)) await desk.syncTitle(resource.split('/')[1])
         if(res?.status===201 && path.endsWith('/messages')) await desk.deliver(path.split('/').at(-2))
+        if(real && res?.ok && init && resource?.startsWith('tickets/')) await desk.syncStatus()
         if (res) return res
       }
     }
