@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import unittest
+import xml.etree.ElementTree as ET
 import yaml
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar, trust_as_template
@@ -105,6 +106,22 @@ class Desktop(unittest.TestCase):
         for entry in dock:
             self.assertIn(f'<property name="plugin-{entry["id"]}" type="string" value="launcher">', panel)
             self.assertIn(f'<value type="string" value="{entry["app"]}.desktop"/>', panel)
+
+
+class IsolatedDock(unittest.TestCase):
+    def test_console_icons_for_stock_apps(self):
+        image = (ROLE / 'files/tigervnc.Dockerfile').read_text()
+        self.assertIn('librsvg2-common', image)
+        for slot, app, icon, color in [
+            (1, 'firefox-esr', 'globe', '#74d4ff'),
+            (2, 'thunar', 'folder', '#fee685'),
+            (3, 'xfce4-terminal', 'terminal', '#ffffff'),
+        ]:
+            self.assertIn(f"'{slot} {app} {icon}'", image)
+            svg = ET.parse(ROLE / 'files/desktop/icons' / f'{icon}.svg').getroot()
+            self.assertEqual(svg.get('stroke'), color)
+            self.assertEqual(svg.get('viewBox'), '0 0 24 24')
+            self.assertGreater(len(svg), 0)
 
 
 class Wallpaper(unittest.TestCase):

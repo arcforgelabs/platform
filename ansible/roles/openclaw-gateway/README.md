@@ -7,6 +7,8 @@ When explicitly enabled with `openclaw_gateway_isolation_rollout: true`, the fir
 The new profile uses a per-user rootless engine, private sandbox workspaces, a sandbox browser and a separate TigerVNC container connected to OpenClaw Systems through loopback. The desktop does not run as the Gateway user. The isolated setup assumes Ubuntu's openclaw account with a single subordinate ID range. UID 1000 in the container maps to the range start plus 999. Only newly created sandbox directories inherit the access rules. See the [isolated agent lab](../../../scripts/agent-lab/isolation.md) for local testing and deployment limits.
 
 
+New isolated desktop homes use the existing XFCE theme and wallpaper. The three dock shortcuts use the Globe, Folder and Terminal artwork from the [Console preview](../../../ui/src/features/gateways/desktop-access.tsx), exported from lucide-react 1.61.0 with the [upstream license](files/desktop/icons/LICENSE). Only the launcher icons change. Firefox ESR, Thunar and XFCE Terminal keep their packaged commands. Existing home volumes keep their own layout.
+
 The inside of one customer OpenClaw Gateway host: stock
 OpenClaw from upstream, set to the recommended setup, behind Cloudflare Access.
 It copies the hand-built reference, prod-golden (18 October 2026, New
