@@ -17,6 +17,10 @@ case "${1:-test}" in
     systemctl is-active --quiet "$unit" || exit 0
     "${remote[@]}" -n 'test "$(hostname)" = iso-fro && sudo poweroff'
     exit ;;
+  approve-repair)
+    systemctl is-active --quiet "$unit"
+    "${remote[@]}" 'test "$(hostname)" = iso-fro && sudo -n bash -s -- approve-once' < scripts/agent-lab/repair-test
+    exit ;;
   test) ;;
   *) exit 2 ;;
 esac

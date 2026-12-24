@@ -1,0 +1,26 @@
+#!/bin/bash
+# Disposable synthetic lab only. Verify the package can recover workspace data as well as config.
+set -euo pipefail
+[[ $(hostname) == iso-fro && $(id -un) == openclaw ]]
+cd "$HOME"
+umask 077
+if ! compgen -G '.openclaw/sandboxes/*/proof-*/desktop' >/dev/null; then
+  echo 'First run. Repeat after the desktop test for recovery proof.'
+  exit 0
+fi
+snap=$(mktemp -d)
+trap 'rm -rf -- "$snap"' EXIT
+cli=/opt/arc-lab-runtime/current/node_modules/.bin/openclaw
+"$cli" backup create --verify --output "$snap/state.tar.gz" >/dev/null
+"$cli" backup restore "$snap/state.tar.gz" --target "$snap/restored" >/dev/null
+python3 -I - "$snap/restored" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+source = Path.home() / '.openclaw'
+proof = max(source.glob('sandboxes/*/proof-*/desktop'), key=lambda p: p.stat().st_mtime_ns)
+for item in [source / 'openclaw.json', proof, proof.with_name('shell')]:
+    assert any(p.is_file() and p.read_bytes() == item.read_bytes()
+               for p in root.rglob(str(item.relative_to(source)))), item.name
+print('PASS verified local restore of config, workspace and both terminal proofs')
+PY

@@ -18,12 +18,12 @@ TASKS = [
         'test ! -e /agent', 'test ! -S /var/run/docker.sock', 'test ! -w /etc',
         'test ! -e /etc/arc-agent-vm', 'test ! -e /home/openclaw/.arcforge',
         'test ! -e /tmp/.X11-unix/X1',
-        f'mkdir {PROOF}', f'python3 -m venv --without-pip {PROOF}/venv',
+        f'mkdir {PROOF}', f'arc-proof > {PROOF}/shell', f'python3 -m venv --without-pip {PROOF}/venv',
         f'{PROOF}/venv/bin/python -c "print(123)" > {PROOF}/ok',
         f'grep -qx 123 {PROOF}/ok', 'echo WORKSPACE_OK'])}),
     ('browser', {'action': 'tabs', 'target': 'sandbox'}),
     ('browser', {'action': 'tabs', 'target': 'host'}),
-    ('exec', {'command': 'echo STILL_SANDBOXED && id -u'}),
+    ('exec', {'command': 'arc-desktop start && echo STILL_SANDBOXED && id -u'}),
 ]
 
 

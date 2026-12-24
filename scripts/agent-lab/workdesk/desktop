@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(id -u)" = 1000
+export HOME=/tmp/arc-home XDG_RUNTIME_DIR=/tmp/arc-run DISPLAY=:8
+export TMPDIR=/tmp TMP=/tmp TEMP=/tmp
+export XAUTHORITY=$XDG_RUNTIME_DIR/auth
+case "${1:-}" in
+  repair) touch /workspace/.arc-repair-request; echo 'Requested. An independent grant is required.'; exit ;;
+  start) ;;
+  *) echo 'usage: arc-desktop start|repair' >&2; exit 2 ;;
+esac
+mkdir -p "$XDG_RUNTIME_DIR" "$HOME"
+cd /workspace
+if [ -S "$XDG_RUNTIME_DIR/vnc" ] && xdpyinfo >/dev/null 2>&1; then exit; fi
+panel="$HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
+mkdir -p "$panel"
+cp /etc/xdg/xfce4/panel/default.xml "$panel/xfce4-panel.xml"
+touch "$XAUTHORITY"
+xauth add :8 . "$(mcookie)"
+(
+  Xtigervnc :8 -geometry 1280x800 -depth 24 -auth "$XAUTHORITY" -nolisten tcp \
+    -rfbport -1 -rfbunixpath "$XDG_RUNTIME_DIR/vnc" -rfbunixmode 0600 -SecurityTypes None \
+    -AcceptCutText=0 -SendCutText=0 &
+  server=$!
+  trap 'kill "$server" || true' EXIT
+  for i in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep .1; done
+  xdpyinfo >/dev/null
+  dbus-run-session -- sh -c 'xfce4-session & session=$!; sleep 3; xfce4-terminal --disable-server --working-directory=/workspace & wait "$session"'
+) </dev/null >"$XDG_RUNTIME_DIR/log" 2>&1 &
+for i in $(seq 80); do
+  if [ -S "$XDG_RUNTIME_DIR/vnc" ] && xdotool search --onlyvisible --class xfce4-terminal >/dev/null 2>&1; then exit 0; fi
+  sleep .2
+done
+exit 1

@@ -1,0 +1,23 @@
+#!/bin/bash
+# This file runs only as the unprivileged installer in the disposable test guest.
+set -euo pipefail
+[[ $(hostname) == iso-fro && $(id -un) == arc-repair ]]
+base=/opt/arc-agent-lab/current/npm
+cd /opt/arc-lab-runtime
+case "${1:-}" in
+  seed) [[ ! -L current ]] || exit 0 ;;
+  restore) [[ -L current ]] && [[ ${2:-} =~ ^permit\.[a-zA-Z0-9]{10}$ && -f $2 ]] || exit 3
+           mv -T "$2" used ;;
+  rollback) [[ -L previous ]] && mv -Tf previous current; exit ;;
+  *) exit 2 ;;
+esac
+# Only copy the sealed lab package. No input from the sandbox, package manager or hooks.
+test "$(python3 -Ic 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$base/node_modules/openclaw/package.json")" = 2026.12.17
+next=a
+if [[ $(readlink current || true) == a ]]; then next=b; fi
+rm -rf -- "$next"
+cp -a --no-preserve=ownership "$base" "$next"
+diff -qr --no-dereference "$base" "$next" >/dev/null
+if [[ -L current ]]; then cp -PTf current previous; fi
+ln -sfn "$next" pending
+mv -Tf pending current

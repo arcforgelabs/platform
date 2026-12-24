@@ -30,7 +30,7 @@
   ansible.builtin.set_fact:
     openclaw_gateway_isolated: >-
       {{ arc_profile.stat.exists or
-         (openclaw_gateway_profile == 'customer' and
+         (openclaw_gateway_isolation_rollout | default(false) | bool and openclaw_gateway_profile == 'customer' and
           ansible_facts.getent_passwd[openclaw_gateway_user] is none and not arc_home.stat.exists) }}
 
 - name: Persist the profile before the first service account creation
