@@ -24,6 +24,13 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual([call.args[0][len(adapter._ARGS):] for call in self.run.call_args_list],
                              [("stop", "writerstage.service"), ("daemon-reload",)])
 
+    def test_account_lookup_without_temporary_package(self):
+        with patch.dict(sys.modules, {"stage_launch": None}), patch.object(
+                s.unit, "accounts", return_value={}) as lookup:
+            with self.assertRaisesRegex(RuntimeError, "refused"):
+                s._identities(None, {}, self.local)
+        lookup.assert_called_once_with()
+
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
