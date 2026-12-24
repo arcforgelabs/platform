@@ -290,8 +290,6 @@ async function customerRoute(
   )
   const uid = ctx.identity.uid
   const db = await ctx.data.forAccount(account)
-  const attach = (tickets: Ticket[]) =>
-    withReceipts(ctx.data!.system(), uid, tickets)
   // Owners see every box; others lose the boxes they are blocked from.
   const blocked = new Map<string, Promise<boolean>>()
   let groupPaths: Promise<ReadonlySet<string>> | undefined
@@ -305,6 +303,21 @@ async function customerRoute(
     blocked.set(box, check)
     return check
   }
+  // An agent the person is blocked from closes a ticket without its name, as
+  // on its messages.
+  const attach = async (tickets: Ticket[]) =>
+    withReceipts(
+      ctx.data!.system(),
+      uid,
+      await Promise.all(
+        tickets.map(async (t) => {
+          if (!t.closedBy?.box) return t
+          const { box, ...closedBy } = t.closedBy
+          if (await hidden(box)) closedBy.name = 'OpenClaw'
+          return { ...t, closedBy }
+        })
+      )
+    )
   const gone = async (t: Ticket) =>
     (await hidden(t.box)) || (await hidden(t.originBox))
   const mayRead = async (t: Ticket) =>
@@ -568,7 +581,13 @@ async function customerRoute(
     throw new HttpError(400, 'A customer can close or open a ticket again.')
   if (
     ('expectedUpdated' in v && v.expectedUpdated !== ticket.updated) ||
-    !(await updateCustomerState(db, ticket, v.state, ctx.syncStatusInChatwoot))
+    !(await updateCustomerState(
+      db,
+      ticket,
+      v.state,
+      { by: uid, name: ctx.identity.name || 'Customer', kind: 'customer' },
+      ctx.syncStatusInChatwoot
+    ))
   )
     return json(
       { error: 'Refresh this request before changing its status.' },
@@ -659,7 +678,18 @@ async function staffRoute(
     return json({ ok: true })
   }
   const state = pickState(v.state)
-  await setState(db, ticket.id, state, undefined, ctx.syncStatusInChatwoot)
+  await setState(
+    db,
+    ticket.id,
+    state,
+    {
+      by: ctx.identity.uid,
+      name: ctx.identity.name || 'Arc Forge support',
+      kind: 'staff',
+    },
+    undefined,
+    ctx.syncStatusInChatwoot
+  )
   await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id)
   return json({ ok: true })
 }

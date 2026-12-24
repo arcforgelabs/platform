@@ -33,6 +33,7 @@ import {
   getTicket,
   reply,
   setState,
+  updateCustomerState,
   ticketMessages,
   ticketMessagePage,
 } from './support-tickets'
@@ -518,7 +519,14 @@ it('links an email through the staff and customer routes and reconciles signed c
   const closed = await call(customer, requests)
   expect(closed.status).toBe(200)
   expect(await closed.json()).toMatchObject({
-    tickets: [{ id, state: 'closed', channel: 'email' }],
+    tickets: [
+      {
+        id,
+        state: 'closed',
+        channel: 'email',
+        closedBy: { name: 'Arc Forge Support', kind: 'staff' },
+      },
+    ],
   })
 
   const followup = {
@@ -692,7 +700,14 @@ it.each(['inbound', 'delivery', 'status'])(
         await processChatwootDelivery(db, desk.reader, scope, 0, now)
       ).toBe('held')
     } else if (flow === 'status') {
-      await setState(db, id, 'open', now, true)
+      await setState(
+        db,
+        id,
+        'open',
+        { by: 'desk', name: 'Sam', kind: 'staff' },
+        now,
+        true
+      )
       expect(await processChatwootStatus(db, desk.reader, scope, 0, now)).toBe(
         'held'
       )
@@ -787,7 +802,14 @@ it('delivers queued messages before status and recovers a lost status receipt', 
   const desk = chatwoot()
   await linkChatwootTicket(db, ref, initial, 500)
   const now = Date.now()
-  await setState(db, initial.id, 'waiting', now, true)
+  await setState(
+    db,
+    initial.id,
+    'waiting',
+    { by: 'desk', name: 'Sam', kind: 'staff' },
+    now,
+    true
+  )
   expect(
     await processChatwootStatus(db, desk.reader, scope, ref.inboxId, now)
   ).toBe('idle')
@@ -826,7 +848,14 @@ it('holds a Platform change against inbound replay and sends a newer local chang
   const desk = chatwoot()
   await linkChatwootTicket(db, ref, initial, 500)
   const now = Date.now()
-  await setState(db, initial.id, 'waiting', now, true)
+  await setState(
+    db,
+    initial.id,
+    'waiting',
+    { by: 'desk', name: 'Sam', kind: 'staff' },
+    now,
+    true
+  )
   await enqueueChatwootConversation(db, ref)
   expect(await processChatwootInbound(db, desk.reader)).toBe('processed')
   expect((await getTicket(db, initial.id))?.state).toBe('waiting')
@@ -836,7 +865,14 @@ it('holds a Platform change against inbound replay and sends a newer local chang
     ])
   )
   desk.onStatusWrite(async () => {
-    await setState(db, initial.id, 'open', now + 1, true)
+    await setState(
+      db,
+      initial.id,
+      'open',
+      { by: 'desk', name: 'Sam', kind: 'staff' },
+      now + 1,
+      true
+    )
     expect(
       await processChatwootStatus(db, desk.reader, scope, 0, now + 1)
     ).toBe('idle')
@@ -853,7 +889,31 @@ it('holds a Platform change against inbound replay and sends a newer local chang
   desk.setStatus('resolved', 1797089003.25)
   await enqueueChatwootConversation(db, ref)
   await processChatwootInbound(db, desk.reader)
-  expect((await getTicket(db, initial.id))?.state).toBe('closed')
+  const closed = (await getTicket(db, initial.id))!
+  expect(closed).toMatchObject({
+    state: 'closed',
+    closedBy: { name: 'Arc Forge Support', kind: 'staff' },
+  })
+  // A customer's reopen clears the name. Their close survives the desk's echo.
+  const customer = { by: 'u1', name: 'Jordan', kind: 'customer' } as const
+  expect(await updateCustomerState(db, closed, 'open', customer, true)).toBe(
+    true
+  )
+  const open = (await getTicket(db, initial.id))!
+  expect(open.closedBy).toBeUndefined()
+  expect(await updateCustomerState(db, open, 'closed', customer, true)).toBe(
+    true
+  )
+  const later = Date.now() + 1000
+  expect(await processChatwootStatus(db, desk.reader, scope, 0, later)).toBe(
+    'synced'
+  )
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, initial.id))?.closedBy).toMatchObject({
+    name: 'Jordan',
+    kind: 'customer',
+  })
 })
 
 it('does not send status to a reassigned Chatwoot contact', async () => {
@@ -861,7 +921,14 @@ it('does not send status to a reassigned Chatwoot contact', async () => {
   const desk = chatwoot()
   await linkChatwootTicket(db, ref, initial, 500)
   const now = Date.now()
-  await setState(db, initial.id, 'open', now, true)
+  await setState(
+    db,
+    initial.id,
+    'open',
+    { by: 'desk', name: 'Sam', kind: 'staff' },
+    now,
+    true
+  )
   desk.setContact(123)
   await expect(
     processChatwootStatus(db, desk.reader, scope, 0, now)
@@ -944,7 +1011,14 @@ it('surfaces an absent receipt and only releases it for resend after staff revie
   const desk = chatwoot()
   await linkChatwootTicket(db, ref, initial, 500)
   const now = Date.now()
-  await setState(db, initial.id, 'waiting', now, true)
+  await setState(
+    db,
+    initial.id,
+    'waiting',
+    { by: 'desk', name: 'Sam', kind: 'staff' },
+    now,
+    true
+  )
   desk.loseFirstSend()
   const config = {
     ...scope,
@@ -1224,7 +1298,14 @@ it.each(['inbound', 'delivery', 'status'])(
     await linkChatwootTicket(db, ref, initial, 500)
     if (flow === 'status') {
       await processChatwootDelivery(db, desk.reader, scope, ref.inboxId, now)
-      await setState(db, initial.id, 'waiting', now, true)
+      await setState(
+        db,
+        initial.id,
+        'waiting',
+        { by: 'desk', name: 'Sam', kind: 'staff' },
+        now,
+        true
+      )
     }
     desk.fetcher.mockClear()
     desk.setVerifiedIdentity(

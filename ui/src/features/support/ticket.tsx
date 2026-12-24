@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
+  Archive,
   ArrowDown,
   Bot,
   Paperclip,
@@ -8,7 +9,6 @@ import {
   MessageSquare,
   MailOpen,
   LogOut,
-  RotateCcw,
 } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { ApiError } from '@/lib/api'
@@ -89,6 +89,30 @@ export function RequestChannel({
         {requestChannelLabel({ channel, source })}
       </span>
     </>
+  )
+}
+
+// OpenClaw's archive notice: a labelled rule at the end of the conversation.
+function ClosedNotice({ closedBy }: Pick<Ticket, 'closedBy'>) {
+  const team = closedBy?.kind === 'staff' && !/^arc forge/i.test(closedBy.name)
+  const label = closedBy
+    ? `Closed by ${closedBy.name}${team ? ' from Arc Forge' : ''}`
+    : 'Closed'
+  return (
+    <div
+      role='separator'
+      aria-label={label}
+      className='flex items-center gap-2.5 py-4 text-xs text-muted-foreground'
+    >
+      <span className='h-px flex-1 bg-border' />
+      <span className='max-w-[80%] text-center wrap-anywhere'>
+        <span className='font-semibold tracking-wider text-foreground/80 uppercase'>
+          {label}
+        </span>
+        {closedBy && <> · {since(closedBy.at)}</>}
+      </span>
+      <span className='h-px flex-1 bg-border' />
+    </div>
   )
 }
 
@@ -200,7 +224,6 @@ export function TicketBody({
   )
   const readLabel = unread ? 'Mark as read' : 'Mark as unread'
   const closed = ticket?.state === 'closed'
-  const endLabel = closed ? 'Reopen request' : 'End Conversation'
   const controls = ticket && !staff && (
     <div className='ms-auto flex items-center gap-3 text-muted-foreground'>
       {enabled && (
@@ -215,16 +238,18 @@ export function TicketBody({
           {unread ? <MailOpen size={18} /> : <Mail size={18} />}
         </button>
       )}
-      <button
-        type='button'
-        className='rounded-md p-1.5 hover:bg-muted hover:text-foreground'
-        aria-label={endLabel}
-        title={endLabel}
-        disabled={decision.isPending}
-        onClick={() => decision.mutate({ state: closed ? 'open' : 'closed' })}
-      >
-        {closed ? <RotateCcw size={18} /> : <LogOut size={22} />}
-      </button>
+      {!closed && (
+        <button
+          type='button'
+          className='rounded-md p-1.5 hover:bg-muted hover:text-foreground'
+          aria-label='End Conversation'
+          title='End Conversation'
+          disabled={decision.isPending}
+          onClick={() => decision.mutate({ state: 'closed' })}
+        >
+          <LogOut size={22} />
+        </button>
+      )}
     </div>
   )
   const Header = onClose ? 'header' : SheetHeader
@@ -311,9 +336,7 @@ export function TicketBody({
               const reply = request && messages[messages.indexOf(request) + 1]
               return (
                 <>
-                  {(staff || closed) && (
-                    <StateBadge state={live.state} staff={staff} />
-                  )}
+                  {staff && <StateBadge state={live.state} staff />}
                   {thread.hasNextPage && (
                     <div>
                       <Button
@@ -427,6 +450,11 @@ export function TicketBody({
                             )}
                           </li>
                         ))}
+                        {live.state === 'closed' && (
+                          <li>
+                            <ClosedNotice closedBy={live.closedBy} />
+                          </li>
+                        )}
                       </ol>
                     </div>
                     {inline && showLatest && (
@@ -537,6 +565,40 @@ function ReplyForm({
     })
   }
   const closed = ticket.state === 'closed'
+  // OpenClaw replaces the composer of an archived chat. An unsent draft stays
+  // in this component and returns after a reopen.
+  if (closed && !staff)
+    return (
+      <form
+        aria-label='Closed request'
+        className='flex flex-wrap items-center gap-3 rounded-2xl border bg-card px-4 py-3 text-sm'
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!act.isPending) run({ state: 'open' })
+        }}
+      >
+        <Archive
+          aria-hidden='true'
+          className='size-[18px] shrink-0 text-muted-foreground'
+        />
+        <p role='status' className='min-w-0 flex-1 text-muted-foreground'>
+          This request is closed. Reopen it to continue the conversation.
+        </p>
+        <Button
+          type='submit'
+          size='sm'
+          variant='secondary'
+          disabled={act.isPending}
+        >
+          {act.isPending ? 'Reopening…' : 'Reopen'}
+        </Button>
+        {act.error && (
+          <p role='alert' className='w-full text-destructive'>
+            {act.error.message}
+          </p>
+        )}
+      </form>
+    )
   return (
     <form
       className={
@@ -640,7 +702,7 @@ function ReplyForm({
           type='submit'
           disabled={(!body.trim() && !image) || reading || act.isPending}
         >
-          {staff ? 'Send to customer' : closed ? 'Send and reopen' : 'Send'}
+          {staff ? 'Send to customer' : 'Send'}
         </Button>
         {staff && (
           <Button

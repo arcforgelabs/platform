@@ -367,6 +367,52 @@ describe('Support page', () => {
       })
   })
 
+  it('shows who closed a request and swaps the reply box for Reopen', async () => {
+    let request = ticket({
+      state: 'closed',
+      closedBy: {
+        name: 'Sam',
+        kind: 'staff',
+        at: '2026-11-24T01:00:00Z',
+      },
+    })
+    const writes: unknown[] = []
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        writes.push(JSON.parse(String(init.body)))
+        request = ticket({ state: 'open' })
+        return Response.json({ ok: true })
+      }
+      return Response.json(
+        path.endsWith('/' + request.id)
+          ? { ticket: request, messages: [] }
+          : { tickets: [request] }
+      )
+    })
+    const s = await renderRoute(
+      '/support?account=cqrs00&ticket=' + request.id,
+      { me }
+    )
+    await expect
+      .element(
+        s.getByRole('separator', { name: 'Closed by Sam from Arc Forge' })
+      )
+      .toBeVisible()
+    await expect.element(s.getByText(/This request is closed/)).toBeVisible()
+    await expect.element(s.getByLabelText('Reply')).not.toBeInTheDocument()
+    await expect
+      .element(s.getByRole('button', { name: 'End Conversation' }))
+      .not.toBeInTheDocument()
+    await s.getByRole('button', { name: 'Reopen', exact: true }).click()
+    await expect
+      .poll(() => writes)
+      .toEqual([{ state: 'open', expectedUpdated: ticket({}).updated }])
+    await expect.element(s.getByLabelText('Reply')).toBeVisible()
+    await expect
+      .element(s.getByRole('separator', { name: /Closed by/ }))
+      .not.toBeInTheDocument()
+  })
+
   it('opens a closed request directly even when it is outside the current list', async () => {
     const account = 'cqrs01'
     const request = ticket({ account, state: 'closed' })

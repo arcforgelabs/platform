@@ -82,6 +82,7 @@ beforeAll(async () => {
     '0049_account.sql',
     '0051_support_read_positions.sql',
     '0052_support_image.sql',
+    '0054_support_closed_by.sql',
   ]
     .map((file) => readFileSync('worker/migrations/' + file, 'utf8'))
     .join('\n')
@@ -422,6 +423,55 @@ describe('support tickets, customer side', () => {
       'support.staff.reply',
       'support.closed',
     ])
+  })
+
+  it('names who closed a ticket until it is reopened', async () => {
+    const made = await call(USER2, 'POST', base, { title: 'x', body: 'y' })
+    const id = made.data.ticket.id
+    const path = `${base}/${id}`
+    const staffPath = `/api/staff/tickets/${id}`
+    const closedBy = async () =>
+      (await call(USER2, 'GET', path)).data.ticket.closedBy
+    expect(await closedBy()).toBeUndefined()
+
+    await call(USER2, 'PUT', path, { state: 'closed' })
+    expect(await closedBy()).toEqual({
+      name: USER2.slice(0, 4),
+      kind: 'customer',
+      at: expect.any(String),
+    })
+    const listed = await call(USER2, 'GET', base)
+    expect(listed.data.tickets[0].closedBy.kind).toBe('customer')
+    await call(USER2, 'PUT', path, { state: 'open' })
+    expect(await closedBy()).toBeUndefined()
+
+    await call(STAFF, 'POST', staffPath + '/messages', {
+      body: 'All fixed.',
+      state: 'closed',
+    })
+    expect(await closedBy()).toMatchObject({
+      name: STAFF.slice(0, 4),
+      kind: 'staff',
+    })
+    // A reply reopens it, and an old name must not return on a later close.
+    await call(USER2, 'POST', path + '/messages', { body: 'Not yet.' })
+    expect(await closedBy()).toBeUndefined()
+
+    // USER2 is blocked from bqrs01, so its name stays hidden from them.
+    await db
+      .prepare(
+        "UPDATE support_tickets SET state = 'closed', closed_by_uid = 'agent:bqrs01', closed_by_name = 'Ops', closed_by_kind = 'agent', closed_at = 1 WHERE id = ?"
+      )
+      .bind(id)
+      .run()
+    expect(await closedBy()).toEqual({
+      name: 'OpenClaw',
+      kind: 'agent',
+      at: '1970-01-01T00:00:00.001Z',
+    })
+    expect((await call(OWNER, 'GET', path)).data.ticket.closedBy.name).toBe(
+      'Ops'
+    )
   })
 
   it('hides a ticket about a box the person is blocked from', async () => {

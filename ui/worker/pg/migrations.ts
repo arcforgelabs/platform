@@ -711,4 +711,14 @@ ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_attempted_at BIGINT;
 ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_note_id BIGINT;
 `,
   },
+  {
+    version: 30,
+    d1: ['0054'],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN closed_by_uid TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_by_name TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_by_kind TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_at BIGINT;
+`,
+  },
 ]
