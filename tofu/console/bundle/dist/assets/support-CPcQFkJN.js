@@ -1,1 +1,0 @@
-import{u as e}from"./page-Ch3LXZIn.js";var t=e;export{t as component};

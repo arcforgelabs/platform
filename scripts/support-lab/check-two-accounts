@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Explicit operator test. Uses only sandbox bindings. Stop the existing writer
+# before taking its state directory and always restore the service on exit.
+set -euo pipefail
+[[ $EUID == 0 && ${1:-} == --sandbox ]]
+systemctl is-active --quiet platform-lab-billing
+[[ -s /run/arc-billing-key/sandbox.cred ]]
+systemctl stop platform-lab-billing
+trap 'systemctl start platform-lab-billing' EXIT
+systemd-run --quiet --wait --collect --pipe --unit=arc-two-check -p DynamicUser=yes -p User=arc-billing -p Group=arcforge-local-pilot -p StateDirectory=arc-billing -p StateDirectoryMode=0700 -p LoadCredentialEncrypted=sandbox:/run/arc-billing-key/sandbox.cred -p PrivateTmp=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes /usr/local/lib/arc-billing/node /usr/local/lib/arc-billing/service.cjs --two-account-check

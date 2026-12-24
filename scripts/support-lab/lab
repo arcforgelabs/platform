@@ -21,7 +21,7 @@ owned(){
 }
 case ${1:-up} in
   stop)
-    for unit in open preview gateways hook-proxy agent-bridge desk-proxy pg-proxy; do
+    for unit in open preview router router-studio billing gateways hook-proxy agent-bridge desk-proxy pg-proxy; do
       if systemctl is-active --quiet "$prefix-$unit"; then systemctl stop "$prefix-$unit"; fi
     done
     if systemctl is-active --quiet platform-lab-inference; then
@@ -56,10 +56,10 @@ case ${1:-up} in
     systemctl is-active --quiet "$prefix-open"
     echo 'Open http://127.0.0.1:32903/chatwoot in the address bar within two minutes.'
     exit;;
-  up|db|preview|refresh|check|multiplayer|full|full-preview) ;;
-  *) echo 'Usage: lab full|full-preview|refresh|up [--api]|status|stop|check|multiplayer|preview|open [conversation]'; exit 2;;
+  up|db|preview|refresh|check|multiplayer|takeover|copilot|full|full-preview) ;;
+  *) echo 'Usage: lab full|full-preview|refresh|up [--api]|status|stop|check|multiplayer|takeover|copilot Avery|Morgan <number>|preview|open [conversation]'; exit 2;;
 esac
-if (( $# > 1 )); then [[ $# = 2 && $1 = up && $2 = --api ]] || exit 2; fi
+if [[ $1 == copilot ]]; then [[ $# == 3 && $2 =~ ^(Avery|Morgan)$ && $3 =~ ^[1-9][0-9]*$ ]] || exit 2; elif (( $# > 1 )); then [[ $# = 2 && $1 = up && $2 = --api ]] || exit 2; fi
 if [[ -e $state/api-mode && ${2:-} != --api ]]; then
   case ${1:-up} in
     up|db|full|full-preview) echo 'This lab retains API-mode data. Use lab up --api.' >&2; exit 1;;
@@ -79,6 +79,18 @@ if [[ $1 == refresh ]]; then
   systemctl is-active --quiet "$prefix-preview" || exit 1
   systemctl is-active --quiet "$prefix-gateways" || exit 1
   exec runuser -u "$user" -- env -i HOME="$home" PATH=/usr/local/bin:/usr/bin:/bin bash ui/preview --assets
+fi
+if [[ $1 == takeover || $1 == copilot ]]; then
+  owned web
+  [[ $(cat /run/arc-support-lab/inference-mode) == local ]]
+  if [[ $1 == takeover ]]; then
+    runuser -u "$user" -- /usr/bin/python3 -I scripts/support-lab/multiplayer.py --takeover <"$state/staff.json"
+  else
+    read -r -p 'Private question: ' question
+    { tr -d '\n' <"$state/staff.json"; printf '\n%s\n' "$question"; } |
+      runuser -u "$user" -- /usr/bin/python3 -I scripts/support-lab/copilot.py "$2" "$3"
+  fi
+  exit
 fi
 if [[ ${1:-} == multiplayer ]]; then
   owned web
@@ -127,6 +139,12 @@ preview(){
   # Refreshing the support gateway must preserve an active combined console.
   if [[ $mode == full* ]] || systemctl is-active --quiet "$prefix-gateways"; then
     view=--full-lab
+    LAB_USER="$user" bash scripts/agent-lab/prepare-runtime
+    if [[ -f /etc/systemd/system/platform-lab-billing.service ]]; then
+      bash scripts/support-lab/start-billing
+      bash scripts/agent-lab/start-router
+      opts+=(LOCAL_BILLING_SANDBOX=1)
+    fi
     LAB_USER="$user" bash scripts/agent-lab/lab
   fi
   if systemctl is-active --quiet "$prefix-gateways"; then systemctl stop "$prefix-gateways"; fi

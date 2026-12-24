@@ -228,7 +228,9 @@ export function UsageEvents({
                     '-'
                   )}
                 </td>
-                <td className='text-right'>{money(e.cost / 100, 'AUD')}</td>
+                <td className='text-right'>
+                  {money(e.cost / 100, 'AUD', true)}
+                </td>
               </tr>
             ))}
           </tbody>

@@ -1,3 +1,4 @@
+import {handoff,startCopilot} from './support-handoff.mjs'
 import { createHmac, randomBytes } from 'node:crypto'
 // Linux test profile. Fixed loopback endpoints and no .env or cloud URL fallback.
 import { readFileSync } from 'node:fs'
@@ -206,7 +207,7 @@ export async function realChatwoot(load, data, profilePhoto) {
         )
           return null
         if (m.id !== input.message)
-          history.push({ role: 'customer', text: m.text })
+          history.push({ role: 'customer', id:m.id, name:row.opened_name, observed:true, private:false, text: m.text })
       } else {
         if (!m.staffName?.trim()) return null
         history.push({
@@ -223,6 +224,19 @@ export async function realChatwoot(load, data, profilePhoto) {
     return Buffer.byteLength(JSON.stringify(history)) <= 20000
       ? { history, customer: row.opened_name, photo: await profilePhoto(row.account_id, row.opened_by) }
       : null
+  }
+  let control
+  async function context(base,conversation) {
+    const binding=await base.binding('cstaf0')
+    if(binding?.agent!=='blab01'||binding.staffAccount!=='cstaf0') throw Error('Binding')
+    const ticket=(await db.prepare('SELECT ticket_id FROM support_chatwoot_links WHERE account_id=? AND inbox_id=? AND conversation_id=? AND destination_blocked=0')
+      .bind(accountId,inboxId,conversation).first())?.ticket_id
+    const row=ticket && await link(ticket)
+    if(!row||row.conversation_id!==conversation) throw Error('Ticket')
+    const conversationScope=await ticketScope(ticket,row)
+    const snapshot=await publicHistory(ticket,{conversation,conversationScope,mirror:true})
+    if(!snapshot?.history.length) throw Error('Timeline')
+    return {...target(binding,conversation,conversationScope),...snapshot}
   }
   return {
     config: () => ({ reader, accountId, platformInboxId: inboxId, provision }),
@@ -308,8 +322,20 @@ export async function realChatwoot(load, data, profilePhoto) {
           account: accountId,
         }
     },
-    listen: (draft, base) =>
-      listen({
+    async listen(draft, base) {
+      control=handoff({accountId,inboxId,token,context:c=>context(base,c),generate,reader})
+      await startCopilot(control.ask)
+      return listen({
+        mention:control.mention,
+        async observe(conversation,id) {
+          if(!await control.assignment(conversation)) return false
+          const snapshot=await context(base,conversation)
+          if(snapshot.history.some(m=>m.id===id && m.role==='customer')) {
+            const ok=await generate({...snapshot,mirror:true,observe:true,message:id})
+            console.log('Local observed',conversation,id,ok===true?'ok':'withheld')
+          }
+          return true
+        },
         load,
         db,
         reader,
@@ -352,7 +378,8 @@ export async function realChatwoot(load, data, profilePhoto) {
             ok === true ? 'ok' : 'withheld'
           )
         },
-      }),
+      })
+    },
     runtime(base, ticket) {
       return {
         ...base,
@@ -366,6 +393,7 @@ export async function realChatwoot(load, data, profilePhoto) {
             return null
           const { conversationScope, ...turn } = input
           if (!/^arcforge-[0-9a-f]{64}$/.test(conversationScope)) return null
+          if(await control.assignment(turn.conversation)) return null
           const snapshot = await publicHistory(ticket, input)
           if (!snapshot) return null
           const text = await generate({
@@ -374,6 +402,7 @@ export async function realChatwoot(load, data, profilePhoto) {
             ...target(binding, turn.conversation, conversationScope),
           })
           if (
+            await control.assignment(turn.conversation) ||
             JSON.stringify(snapshot) !==
             JSON.stringify(await publicHistory(ticket, input))
           )

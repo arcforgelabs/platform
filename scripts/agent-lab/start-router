@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cred=/etc/credstore.encrypted/arc-scout-bedrock
+if [[ -s "$cred" ]]; then
+  [[ -s /opt/arc-router-lab/native-au.mjs ]] || { echo "Missing native-au.mjs. See scripts/agent-lab/README.md" >&2; exit 1; }
+else
+  [[ -f /opt/arc-router-lab/candidate.mjs ]] || exit 0
+fi
+dir=/run/arc-router-lab
+install -d -m 710 -g arcforge-local-pilot "$dir"
+start_router() {
+  local host=$1 unit=$2 key=$3
+  if [[ ! -s "$dir/$key" ]]; then
+    umask 077
+    openssl rand -hex 32 > "$dir/$key"
+    chgrp arcforge-local-pilot "$dir/$key"
+    chmod 640 "$dir/$key"
+    if systemctl is-active --quiet "arc-agent-lab-$host"; then systemctl stop "arc-agent-lab-$host"; fi
+  fi
+  if ! systemctl is-active --quiet "$unit"; then
+    opts=(-p IPAddressDeny=any -p IPAddressAllow=localhost)
+    args=()
+    if [[ -s "$cred" ]]; then
+      opts=(-p "LoadCredentialEncrypted=bedrock:$cred" -p ProtectSystem=strict -p UMask=0077)
+      args=(--bedrock)
+    fi
+    systemd-run --quiet --collect --unit="$unit" -E LAB_ROUTER_HOST="$host" --uid=arcforge-local-pilot -p NoNewPrivileges=yes "${opts[@]}" -p PrivateTmp=yes -p Restart=on-failure --working-directory=/home/arcforge-local-pilot/.cache/arc-console/x64/full-app /opt/arc-agent-lab/node "$PWD/scripts/agent-lab/router.mjs" "${args[@]}"
+  fi
+  for i in {1..50}; do
+    curl -fs http://127.0.0.1:$4/health >/dev/null && return 0
+    sleep .25
+  done
+  return 1
+}
+start_router bbc123 platform-lab-router key 32919
+start_router bst234 platform-lab-router-studio studio-key 32920

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'scripts/clawrouter/staging/**'
+      - 'scripts/clawrouter/*bedrock-au*'
       - '.github/workflows/clawrouter-staging.yml'
 
 permissions:

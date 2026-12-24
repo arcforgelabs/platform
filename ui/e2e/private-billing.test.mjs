@@ -375,6 +375,11 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
   await assert.rejects(service.inference({ ...turn, costMicros: 10000 }))
   assert.equal(ingested, 2)
   assert.equal(service.receipts()[0].state, 'accepted')
+  const first = service.receipts()[0]
+  const day = first.at.slice(0,10)
+  assert.equal(service.receiptPage(false, day, day, '~')[0].id, first.id)
+  assert.deepEqual(service.receiptPage(false, day, day, first.id), [])
+  assert.deepEqual(service.receiptPage(true, day, day, '~'), [])
   const followUp = { ...turn, id: 'scout-22222222-2222-4222-8222-222222222222' }
   await assert.rejects(service.queue(followUp))
   assert.equal((await service.reserve(followUp)).funded, true)

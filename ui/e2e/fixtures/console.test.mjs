@@ -303,3 +303,69 @@ test('template creation pins the catalog release and scopes inventory to the own
  target.pathname=target.pathname.replace('c7k2mq','c235hc')
  assert.equal((await app.read(target)).status,404)
 })
+
+test('Sandbox checkout uses the Owner route and never mixes in demo funds', async (t) => {
+  const { sandboxCredits } = await import('./sandbox-credits.mjs')
+  const calls = []
+  const sku = 'credits-face-50'
+  const pack = { sku, label: 'Test credits', price_cents: 5000 }
+  let cents = 0
+  const port = sandboxCredits(async (path, input) => {
+    calls.push({ path, input })
+    if (path === '/bindings') return { studio:true, receiptPages:true }
+    if (path.startsWith('/studio/receipts?')) return [{id:'studio-turn',at:new Date().toISOString(),tokens:3220,sent:1,amount_e8:62686}]
+    if (path === '/studio/balance') return {balanceE8:99937314,heldE8:100,settledNotPostedE8:200}
+    if (path === '/packs') return { packs: [pack] }
+    if (path === '/topups') return { topup_id: randomUUID(), url: 'https://checkout.stripe.com/test' }
+    if (path.startsWith('/receipts?')) return [{id:'scout-sample',at:new Date().toISOString(),tokens:2043,sent:1,amount_e8:36548}]
+    if (path === '/balance') return { balanceE8: cents * 1e6 }
+    if (path === '/statement') return {
+      balanceE8: cents * 1e6,
+      invoices: cents ? [{ reference: 'TEST-1', issuedAt: 1725000000000, amountPaidMinor: 5500 }] : [],
+    }
+    assert.fail(path)
+  })
+  const app = await openConsole(undefined, null, false, false, undefined, false, port)
+  t.after(() => app.close())
+  const route = (mode, body, account='c7k2mq', path='topups') =>
+    app.read(new URL('/api/accounts/' + account + '/' + path, 'http://localhost'), mode,
+      body ? { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body) } : undefined)
+  assert.equal((await route('team', {sku}, 'c235hc')).status, 404)
+  assert.equal((await route('member', {sku})).status, 403)
+  assert.equal((await route('team', {sku, uid:'other'})).status, 400)
+  const statement = (mode='team') => route(mode, null, 'c7k2mq', 'billing/statement')
+  assert.equal((await statement('member')).status, 403)
+  assert.equal((await route('team', {}, 'c7k2mq', 'billing/portal')).status, 404)
+  assert.deepEqual(calls.map(x=>x.path), ['/bindings'])
+  const studioUsage = await (await route('team',null,'c235hc','billing/usage')).json()
+  assert.equal(studioUsage.days[0].tokenUnits,3220)
+  assert.equal((await (await route('team',null,'c235hc','billing/funding')).json()).availableE8,99937014)
+  assert.equal((await route('member',null,'c235hc','billing/usage')).status,404)
+  const before = await (await statement()).json()
+  assert.equal(before.sandbox, true)
+  assert.equal(before.profile, null)
+  assert.equal(before.prepaidAudMinor, 0)
+  assert.deepEqual(before.invoices, [])
+  assert.deepEqual(await (await route('team')).json(), { packs: [pack] })
+  const balance = async () => (await route('team', null, 'c7k2mq', 'billing/funding')).json()
+  const usage = await (await route('team', null, 'c7k2mq', 'billing/usage')).json()
+  assert.equal(usage.days[0].tokenUnits,2043)
+  assert.equal(usage.days[0].tokensMinor,0.036548)
+  const empty = await balance()
+  assert.equal(empty.checkout, 'sandbox')
+  assert.equal(empty.availableE8, 0)
+  assert.equal(empty.purchaseOptions, undefined)
+  assert.equal((await route('team', {sku})).status, 201)
+  assert.deepEqual(calls.at(-1), {path:'/topups', input:{sku, uid:'owner', accountId:'c7k2mq'}})
+  assert.equal((await balance()).availableE8, 0)
+  cents = 5000
+  assert.equal((await balance()).availableE8, 5000000000)
+  const after = await (await statement()).json()
+  assert.equal(after.prepaidAudMinor, 5000)
+  assert.equal(after.latestInvoicesPaidMinor, 5500)
+  assert.equal(after.invoices.length, 1)
+  assert.equal(after.invoices[0].reference, 'TEST-1')
+  assert.equal(after.invoices[0].paidMinor, 5500)
+  cents = -1
+  await assert.rejects(port.funding('c7k2mq'), /Invalid sandbox balance/)
+})

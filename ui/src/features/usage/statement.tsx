@@ -34,6 +34,7 @@ type Statement =
       accountId: string
       currency: string
       profile?: BillingProfile | null
+      sandbox?: boolean
       prepaidAudMinor: number
       latestInvoicesPaidMinor: number
       latestInvoicesCreditAppliedMinor: number
@@ -51,6 +52,14 @@ const displayDate = (ms: number) =>
   })
 const date = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 function amount(minor: number, currency: string) {
+  if (currency === 'AUD' && !Number.isInteger(minor))
+    return (
+      'A$' +
+      (minor / 100).toLocaleString('en-AU', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 8,
+      })
+    )
   const formatter = new Intl.NumberFormat('en-AU', {
     style: 'currency',
     currency,
@@ -117,6 +126,13 @@ export function OrganisationStatement({
   }
   const path =
     '/api/accounts/' + encodeURIComponent(accountId) + '/billing/statement'
+  // Stripe returns on cancellation too. Only a fresh statement can confirm payment.
+  const [refreshUntil] = useState(() =>
+    consolePreview &&
+    new URLSearchParams(window.location.search).get('checkout') === 'return'
+      ? Date.now() + 60000
+      : 0
+  )
   const query = useInfiniteQuery({
     queryKey: ['statement', path],
     initialPageParam: '',
@@ -127,6 +143,17 @@ export function OrganisationStatement({
     getNextPageParam: (page) =>
       page.state === 'observed' ? page.nextCursor : null,
     retry: false,
+    refetchInterval: (q) => {
+      const page = q.state.data?.pages[0]
+      if (
+        q.state.error instanceof ApiError &&
+        [401, 403, 404].includes(q.state.error.status)
+      )
+        return false
+      if (page?.state !== 'observed') return false
+      return page.sandbox && Date.now() < refreshUntil ? 5000 : 30000
+    },
+    refetchIntervalInBackground: true,
     gcTime: 0,
   })
   if (query.error instanceof ApiError && query.error.status === 404)
@@ -184,7 +211,9 @@ export function OrganisationStatement({
   const summary = (
     <div className='mt-4 space-y-2'>
       <div className='flex items-center justify-between gap-2 text-sm'>
-        <span className='text-muted-foreground'>Paid on latest invoices</span>
+        <span className='text-muted-foreground'>
+          {first.sandbox ? 'Paid on latest invoice' : 'Paid on latest invoices'}
+        </span>
         <span>{amount(first.latestInvoicesPaidMinor, first.currency)}</span>
       </div>
       {!!first.latestInvoicesCreditAppliedMinor && (
@@ -227,7 +256,7 @@ export function OrganisationStatement({
             </span>
           </div>
         </section>
-        {consolePreview ? (
+        {consolePreview && !first.sandbox ? (
           <Credits account={accountId} compact>
             {summary}
           </Credits>
@@ -244,7 +273,13 @@ export function OrganisationStatement({
               </div>
               <CreditPacks key={accountId} accountId={accountId} />
             </div>
-            {summary}
+            {first.sandbox && (
+              <p className='mt-3 text-xs text-muted-foreground'>
+                Stripe and Metronome sandbox. Use a test card. Agents use the
+                shared sandbox meter.
+              </p>
+            )}
+            {(!first.sandbox || invoices.length > 0) && summary}
           </section>
         )}
       </div>
@@ -403,7 +438,7 @@ export function OrganisationStatement({
                       <tr key={i.id} className='border-t'>
                         <td className='py-4 pr-2'>{displayDate(i.issuedAt)}</td>
                         <td className='hidden @lg/content:table-cell'>
-                          Subscription
+                          {first.sandbox ? 'Credits' : 'Subscription'}
                         </td>
                         <td className='max-w-36 break-words'>
                           {i.hosted ? (

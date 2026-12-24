@@ -106,9 +106,15 @@ async function main() {
           return reply(200, { packs: await billing.packs() })
         if (req.url === '/statement')
           return reply(200, await billing.statement())
+        const page = /^\/(studio\/)?receipts\?start=([0-9-]{10})&end=([0-9-]{10})&before=([a-zA-Z0-9_-]{0,100})$/.exec(req.url)
+        if (page) {
+          const [, studio, start, end, before] = page
+          if (studio) billing.second()
+          return reply(200, billing.receiptPage(!!studio,start,end,before || '~'))
+        }
         if (req.url === '/receipts') return reply(200, billing.receipts())
         if (req.url === '/bindings')
-          return reply(200, { studio: billing.hasStudio() })
+          return reply(200, { studio: billing.hasStudio(), receiptPages: true })
         if (req.url === '/studio/receipts')
           return reply(200, billing.second().receipts())
         if (req.url === '/studio/balance')

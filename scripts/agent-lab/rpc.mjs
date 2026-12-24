@@ -1,10 +1,10 @@
-import { GatewayClient } from "/opt/arc-agent-lab/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js";
+import { GatewayClient } from "/opt/arc-agent-lab/current/npm/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js";
 import { generateKeyPairSync, createPrivateKey, createPublicKey, createHash } from "node:crypto";
 import { readFileSync, existsSync, writeFileSync, unlinkSync } from "node:fs";
 import { basename } from "node:path";
 
 const { binding, method, query, approved } = JSON.parse(readFileSync(0, "utf8"));
-const port = { "arc-agent-lab-bbc123": 18951, "arc-agent-lab-bef456": 18952 }[basename(process.cwd())];
+const port = { "arc-agent-lab-bst234": 18953, "arc-agent-lab-bbc123": 18951, "arc-agent-lab-bef456": 18952 }[basename(process.cwd())];
 const { gateway } = JSON.parse(readFileSync(".openclaw/openclaw.json", "utf8"));
 if (!port || gateway.port !== port) throw Error("Unknown lab");
 const keyFile = "inventory-client.pem";

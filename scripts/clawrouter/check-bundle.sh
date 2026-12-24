@@ -83,6 +83,12 @@ case "$(value prepaid_overlay)" in
   *) echo "bad prepaid_overlay in RELEASE" >&2; exit 1 ;;
 esac
 
+case "$(value bedrock_au)" in
+  "") ;;
+  1) bash scripts/clawrouter/install-bedrock-au "$work/src" ;;
+  *) echo "bad bedrock_au in RELEASE" >&2; exit 1 ;;
+esac
+
 # The upstream default wrapper adds a separate container runtime. Build
 # the canonical Worker entry directly, as in staging, plus the console.
 [[ "$repo" = openclaw/clawrouter && "$tag" = main && "$commit" = 2572a527bde4b06fff48be66e2844b3de4f90b06 ]]
@@ -108,6 +114,9 @@ JS
 [ -d "$work/src/admin/dist" ] || { echo "the build made no admin/dist" >&2; exit 1; }
 
 mkdir -p "$out"
+if [[ "$(value bedrock_au)" == 1 ]]; then
+  AU_SNAPSHOT="$work/src/worker/generated/provider-snapshot.json" node --test scripts/clawrouter/bedrock-au.test.mjs
+fi
 cp "$work/out/index.js" "$out/index.js"
 cp -R "$work/src/admin/dist" "$out/assets"
 # Upstream's own Worker config, for review of the bindings, assets and

@@ -15,10 +15,10 @@ assert.equal((await read('/api/preview/support-lab')).desk, 'chatwoot-ce')
 await read('/api/accounts/c7k2mq/tickets')
 assert.ok((await read('/api/preview/clawhub-templates')).templates.length)
 const { claws } = await read('/api/me/claws')
-for (const id of ['bbc123', 'bef456', 'bnv789']) {
+for (const id of ['bbc123', 'bef456', 'bnv789', 'bst234']) {
   const agent = claws.find((row) => row.name === id)
   assert.equal(agent?.connection, 'connected', id)
   assert.equal(agent?.appearance.syncAvatar, true, id)
   assert.equal(agent?.url, base + '/api/preview/open/' + id)
 }
-console.log('Verified Chatwoot, templates and three local OpenClaw agents')
+console.log('Verified Chatwoot, templates and four local OpenClaw agents')

@@ -6,13 +6,17 @@ cd "$(dirname "$0")"
 if (( $# > 1 )); then echo "Choose one preview option" >&2; exit 2; fi
 case ${1:-} in
   '') exec bash ../scripts/support-lab/lab full ;;
+  --charge-claw-day)
+    curl -fsS --unix-socket /run/arc-billing/billing.sock -X POST http://localhost/usage
+    echo
+    exit ;;
   --verify)
     bash ../scripts/support-lab/lab full-preview
     bash ../scripts/support-lab/lab check
     exec bash preview --candidate ;;
   --refresh) exec bash ../scripts/support-lab/lab refresh ;;
   --candidate|--release|--interactive|--assets|--lightweight|--check|--persist|--bare|--export|--real-lab|--full-lab|--prepare-lab) ;;
-  *) echo 'Usage: bash ui/preview [--refresh|--verify|--candidate|--release|--interactive|--lightweight|--check|--persist|--bare|--export|--real-lab|--full-lab|--prepare-lab]' >&2; exit 2 ;;
+  *) echo 'Usage: bash ui/preview [--refresh|--charge-claw-day|--verify|--candidate|--release|--interactive|--lightweight|--check|--persist|--bare|--export|--real-lab|--full-lab|--prepare-lab]' >&2; exit 2 ;;
 esac
 case $(uname -sm) in
   'Linux x86_64') arch=x64; digest=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;;

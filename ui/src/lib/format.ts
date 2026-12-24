@@ -1,10 +1,11 @@
 const locale = 'en-AU'
 
-export function money(amount: number, currency = 'AUD') {
+export function money(amount: number, currency = 'AUD', precise = false) {
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,
     currencyDisplay: 'narrowSymbol',
+    ...(precise && { maximumFractionDigits: 8 }),
   }).format(amount)
 }
 

@@ -1,3 +1,5 @@
+import { resolveInboundMentionDecision } from 'openclaw/plugin-sdk/channel-mention-gating'
+import { ownerRequest } from './handoff.mjs'
 import { defineChannelPluginEntry } from 'openclaw/plugin-sdk/channel-core'
 import { appendSessionTranscriptMessageByIdentityStrict } from 'openclaw/plugin-sdk/session-transcript-runtime'
 import { DatabaseSync } from 'node:sqlite'
@@ -43,6 +45,9 @@ export default defineChannelPluginEntry({
     },
   },
   registerFull(api) {
+    api.registerGatewayMethod(id + '.ownerRequest', ({params,respond}) => {
+      respond(true, { instruction: ownerRequest(params, resolveInboundMentionDecision) })
+    }, {scope:'operator.admin'})
     api.registerGatewayMethod(id + '.details', async ({params, respond}) => {
       try {
         const {sessionKey} = params
@@ -73,7 +78,7 @@ export default defineChannelPluginEntry({
       try {
         const pending = db
           .prepare(
-            `SELECT p.*,t.session_key FROM pending_customer p JOIN threads t
+            `SELECT p.*,t.session_key,a.staff_id FROM pending_customer p LEFT JOIN owner_runs a ON p.run_id=a.run_id JOIN threads t
           ON t.thread=p.thread AND t.session_id=p.session_id AND t.owner=p.owner
           WHERE t.session_key=? AND p.run_id=?`,
           )

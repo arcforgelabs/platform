@@ -29,6 +29,7 @@ type PurchaseOptions = {
   feeBps: number
 }
 type Funding = Snapshot & {
+  checkout?: 'sandbox'
   purchaseOptions?: PurchaseOptions
   prepaidE8: number
   heldE8: number
@@ -253,7 +254,16 @@ export function Credits({
           </Dialog>
         )}
       </div>
-      {children}
+      {b?.checkout === 'sandbox' ? (
+        <p className='mt-3 text-xs text-muted-foreground'>
+          Stripe and Metronome sandbox.{' '}
+          <Link to='/billing' search={{ account }} className='underline'>
+            Manage credits
+          </Link>
+        </p>
+      ) : (
+        children
+      )}
       {!compact && valid && validOptions(b.purchaseOptions) && (
         <FundingOptions options={b.purchaseOptions} />
       )}

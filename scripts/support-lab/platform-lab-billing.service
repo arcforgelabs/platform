@@ -1,0 +1,21 @@
+[Unit]
+Description=Local credit sandbox
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+User=arc-billing
+Group=arcforge-local-pilot
+RuntimeDirectory=arc-billing
+RuntimeDirectoryMode=0710
+StateDirectory=arc-billing
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+LoadCredentialEncrypted=sandbox:/run/arc-billing-key/sandbox.cred
+ExecStart=/usr/local/lib/arc-billing/node /usr/local/lib/arc-billing/service.cjs
+Restart=on-failure
+RestartSec=15

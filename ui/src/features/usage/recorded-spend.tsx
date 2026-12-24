@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Area,
   AreaChart,
@@ -108,9 +108,39 @@ export function RecordedSpend() {
     },
     getNextPageParam: (page) =>
       page.nextCursor && page.nextCursor > start ? page.nextCursor : null,
+    refetchInterval: ({ state }) => {
+      if (before) return false
+      if (
+        state.error instanceof ApiError &&
+        [401, 403, 404].includes(state.error.status)
+      )
+        return false
+      return state.error ? 30000 : 5000
+    },
+    refetchIntervalInBackground: true,
     gcTime: 0,
     retry: false,
   })
+  // React Query preserves unchanged day arrays even when the read timestamp moves.
+  // Only fetch the full statement early when a charge or its pending state changes.
+  const client = useQueryClient()
+  const latest = q.data?.pages[0]?.days
+  const lastSpend = useRef<{ id: string; days: Day[] } | null>(null)
+  useEffect(() => {
+    const prior = lastSpend.current
+    lastSpend.current = id && latest && !before ? { id, days: latest } : null
+    if (!id || before || !latest || prior?.id !== id || prior.days === latest)
+      return
+    void client.invalidateQueries({
+      queryKey: [
+        'statement',
+        '/api/accounts/' + encodeURIComponent(id) + '/billing/statement',
+      ],
+    })
+    void client.invalidateQueries({
+      queryKey: ['credit-preview', 'funding', id],
+    })
+  }, [client, id, latest, before])
   if (me.isPending) return <p role='status'>Loading organisations…</p>
   if (me.isError)
     return (
@@ -127,7 +157,7 @@ export function RecordedSpend() {
       .flatMap((p) => p.days)
       .filter((day) => day.date >= start) ?? []
   const fmt = (n: number | null) =>
-    n === null ? 'Unavailable' : money(n / 100, 'AUD')
+    n === null ? 'Unavailable' : money(n / 100, 'AUD', true)
   const services = [
     ['computersMinor', 'Cloud hosting'],
     ['tokensMinor', 'Tokens'],
@@ -319,6 +349,7 @@ export function RecordedSpend() {
                         tickLine={false}
                       />
                       <YAxis
+                        allowDecimals={false}
                         tickFormatter={fmt}
                         width={54}
                         fontSize={11}

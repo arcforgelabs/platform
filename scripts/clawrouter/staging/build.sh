@@ -14,6 +14,7 @@ cd "$src"
 git apply --check "$root/haiku-v060.patch"
 git apply "$root/haiku-v060.patch"
 node "$root/disable-direct-vertex.mjs"
+bash "$root/../install-bedrock-au" "$src"
 pnpm install --frozen-lockfile
 pnpm provider:compile -- --output worker/generated/provider-snapshot.json
 # Use the same bundler and canonical Worker source as upstream. Large HTTP is
@@ -27,8 +28,9 @@ JS
 grep -Fq 'anthropic/claude-haiku-5.5' "$RUNNER_TEMP/router.mjs"
 grep -Fq 'google-vertex/global' "$RUNNER_TEMP/router.mjs"
 grep -Fq 'staging_direct_vertex_disabled' "$RUNNER_TEMP/router.mjs"
+export AU_SNAPSHOT="$src/worker/generated/provider-snapshot.json"
 node "$root/wrap.mjs" "$RUNNER_TEMP/router.mjs" "$out/index.js"
-TEST_WRAPPED="file://$out/index.js" EXPECT_VERSION=0.6.0 node --test "$root/test.mjs"
+TEST_WRAPPED="file://$out/index.js" EXPECT_VERSION=0.6.0 node --test "$root/test.mjs" "$root/../bedrock-au.test.mjs"
 (cd "$out" && sha256sum index.js | tee SHA256SUMS)
 printf '%s\n' "$pin" > "$out/upstream.txt"
 printf '%s\n' "$GITHUB_SHA" > "$out/source.txt"

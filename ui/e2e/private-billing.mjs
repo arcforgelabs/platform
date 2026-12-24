@@ -407,6 +407,17 @@ export async function openBilling(config) {
     recover,
     hasStudio: () => !!studioRow()?.commit_id,
     studioBalance: () => readFunds(studioRow().alias, [studioRow().commit_id]),
+    receiptPage(studio, start, end, before) {
+      const account = studio ? 'c235hc' : 'c7k2mq'
+      return db.prepare(`
+        SELECT * FROM (
+          SELECT id,tokens,at,state='reflected' AS sent,amount_e8
+          FROM inference_calls WHERE account=? AND rating IS NOT NULL
+          UNION ALL
+          SELECT id,tokens,at,sent,amount_e8 FROM router_usage WHERE ?=0
+        ) WHERE at>=? AND at<? AND id<? ORDER BY id DESC LIMIT 64
+      `).all(account, Number(studio), start, end+'Z', before)
+    },
     receipts() {
       return [
         ...north.receipts(),

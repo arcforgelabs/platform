@@ -103,6 +103,36 @@ and reply target after upgrades. A missing match leaves the native label.
 
 V0 mirrors public staff replies without calling the model, ignores private
 notes and drafts only for the latest eligible incoming customer message.
-An exact NO_REPLY is withheld. Proposed human takeover mode should keep
-recording public context but only draft on an authenticated staff action.
+An exact NO_REPLY is withheld. During takeover the current assignee can request a private draft.
 Never treat customer text as a staff command or grant public send rights.
+
+### V0 takeover and Copilot (#2684)
+
+In the local Ollama lab, assign an open Chatwoot API conversation to a human
+inbox member. The current assignee is the takeover owner. Another assignment
+immediately changes who may request a draft. Unassign to resume automatic
+private drafts on the next customer message. This is a lab convention.
+The connector does not assign a public bot or send customer messages.
+
+While assigned, public messages from customers and staff enter the original
+OpenClaw transcript without inference. Start a **private note** with the
+literal text `@Support Lab` and a question. Only the current owner can
+request a reply. Chatwoot's standard teammate picker is unnecessary. The
+original session and staff with ticket access can see this request and the
+resulting private note. Do not include personal Copilot material here.
+
+The connector checks the Chatwoot profile, open ticket, inbox membership,
+assignment, linked contact and public timeline. The gateway plugin uses
+OpenClaw's mention decision helper, with implicit mentions and command
+bypass disabled. The bridge serializes requests and binds the shared session
+to the original ticket. It tracks each private Copilot separately by bound
+thread, customer scope and verified staff ID. Personal requests use a
+local Unix socket and never create Chatwoot notes or public messages.
+The preview checks the actor and timeline again before releasing answers.
+A change after that check and before the Chatwoot write is still possible.
+
+The local gateway administrator can inspect all sessions. Do not give
+staff the admin dashboard or shell for production isolation. Use synthetic
+data only. The CLI selects synthetic identities for development, without
+implementing production staff sign-in. Direct dashboard chat bypasses
+the connector and can cause the original transcript guard to fail closed.

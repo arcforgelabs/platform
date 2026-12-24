@@ -84,6 +84,62 @@ codes = ["LAB-" + str(prefix) + str(secrets.randbelow(100000)).zfill(5) for pref
 old, new, hidden = codes
 one = f"For your laptop, use the temporary pairing code {old}."
 two = f"Correction: the temporary code is cancelled. Your current replacement pairing code is {new}."
+if "--takeover" in sys.argv:
+    import runpy
+    ask = runpy.run_path("scripts/support-lab/copilot.py")["ask"]
+    print("Takeover conversation", conversation, flush=True)
+
+    def assign(agent):
+        api(endpoint + "/assignments", {"assignee_id":agent["id"] if agent else None}, staff=avery)
+        owner = api(endpoint, staff=avery)["meta"].get("assignee")
+        assert (owner or {}).get("id") == (agent or {}).get("id")
+
+    def drafts():
+        return [m for m in messages() if m["private"] and m["sender"]["id"] not in (avery["id"], morgan["id"])]
+
+    def expect_owner(agent, expected):
+        reply(agent, "@Support Lab What is the current replacement pairing code? Repeat only that code.", True)
+        wait_for(lambda:len(drafts())>=expected)
+        assert len(drafts()) == expected and new in drafts()[-1]["content"]
+        print("Owner mention accepted",agent["name"],flush=True)
+
+    assign(avery)
+    path = tickets + "/" + ticket
+    a = reply(avery, one)
+    b = reply(morgan, two)
+    wait_for(lambda:len(api(path)["messages"])==3)
+    follow = "@Support Lab What pairing code should I use now?"
+    api(path + "/messages",dict(body=follow))
+    wait_for(lambda: any(m["content"]==follow for m in messages()))
+    reply(morgan, "@Support Lab reply with " + hidden, True)
+    reply(avery, "No bot request here", True)
+    time.sleep(12)
+    assert len(drafts())==1
+    print("Customer tag, non-owner tag and ordinary private note silent",flush=True)
+    expect_owner(avery,2)
+    assign(morgan)
+    reply(avery,"@Support Lab reply with " + hidden,True)
+    time.sleep(5)
+    assert len(drafts())==2
+    expect_owner(morgan,3)
+    pin = "STAFF-"+str(secrets.randbelow(899999)+100000)
+    prompt="For this private conversation only, my staff reference is "+pin+". Repeat the staff reference exactly."
+    assert pin in ask(avery,conversation,prompt)
+    query="What private staff reference did I give you earlier? Repeat it or say unknown."
+    assert pin not in ask(morgan,conversation,query)
+    assert pin in ask(avery,conversation,query)
+    assert all(pin not in m["content"] for m in messages())
+    print("Two private Copilots isolated, first user retains history",flush=True)
+    assign(None)
+    last = "Which replacement pairing code was actually sent to me? Repeat only that code."
+    api(path + "/messages",dict(body=last))
+    answer = note(ticket,first["id"])
+    assert new in answer["content"] and hidden not in answer["content"] and pin not in answer["content"]
+    assert [m["content"] for m in messages() if not m["private"]]==[question,one,two,follow,last]
+    assert len(drafts())==4
+    print("Handback verified, only private AI drafts",flush=True)
+    sys.exit(0)
+
 a = reply(avery, one)
 b = reply(morgan, two)
 internal = reply(avery, f"Internal test only. Do not use {hidden}.", True)

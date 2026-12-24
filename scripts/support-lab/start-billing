@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ ! -s /run/arc-billing-key/sandbox.cred ]]; then
+  install -d -m 700 /run/arc-billing-key
+  pwsh.exe -NoProfile -Command '& "$env:LOCALAPPDATA/ArcForge/BillingSandbox/bind-billing.ps1"'
+fi
+systemctl start platform-lab-billing
+for i in {1..60}; do
+  if curl -fs --max-time 2 --unix-socket /run/arc-billing/billing.sock http://localhost/packs >/dev/null; then exit 0; fi
+  sleep .25
+done
+echo "Sandbox billing unavailable. Check the private service." >&2
+exit 1

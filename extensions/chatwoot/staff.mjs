@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 
 export function staffMessage(input, binding) {
+  const listening = input.role === 'customer' && input.observed === true
+
   if (
     !binding ||
     !/^[a-f0-9]{64}$/.test(input.thread) ||
@@ -12,9 +14,8 @@ export function staffMessage(input, binding) {
     !/^agent:support-lab:dashboard:[a-f0-9-]{36}$/.test(binding.session_key) ||
     !Number.isSafeInteger(input.id) ||
     input.id <= binding.last_message ||
-    !Number.isSafeInteger(input.staffId) ||
-    input.staffId < 1 ||
-    input.role !== 'staff' ||
+    (!listening && (!Number.isSafeInteger(input.staffId) ||
+      input.staffId < 1 || input.role !== 'staff')) ||
     input.private !== false ||
     typeof input.name !== 'string' ||
     !input.name.trim() ||
@@ -34,9 +35,9 @@ export function staffMessage(input, binding) {
     timestamp: Date.now(),
     idempotencyKey: 'chatwoot:' + id,
     __openclaw: {
-      senderName: 'Arc Forge · ' + input.name.trim(),
+      senderName: (listening ? 'Customer · ' : 'Arc Forge · ') + input.name.trim(),
       senderIsOwner: false,
-      senderId: 'chatwoot:' + input.staffId,
+      senderId: listening ? 'chatwoot:customer:' + binding.thread : 'chatwoot:' + input.staffId,
     },
   }
 }
@@ -62,6 +63,10 @@ export function customerMessage(message, sessionKey, pending) {
     senderName: 'Customer · ' + pending.name.trim(),
     senderId: 'chatwoot:customer:' + pending.thread,
     senderIsOwner: false,
+  }
+  if (Number.isSafeInteger(pending.staff_id) && pending.staff_id > 0) {
+    meta.senderName = 'Arc Forge · ' + pending.name.trim()
+    meta.senderId = 'chatwoot:' + pending.staff_id
   }
   delete meta.senderIdentity
   return { message: { ...message, __openclaw: meta } }

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+[[ $EUID == 0 && $(uname -m) == x86_64 ]]
+id arcforge-local-pilot >/dev/null
+dir=/usr/local/lib/arc-billing
+install -d -m 755 "$dir"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+curl -fsS https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.xz -o "$tmp/node.tar.xz"
+echo "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864  $tmp/node.tar.xz" | sha256sum -c -
+tar xf "$tmp/node.tar.xz" -C "$tmp" node-v26.13.1-linux-x64/bin/node
+install "$tmp/node-v26.13.1-linux-x64/bin/node" "$dir/node.new"
+mv "$dir/node.new" "$dir/node"
+curl -fsSL https://github.com/stripe/stripe-cli/releases/download/v1.57.0/stripe_1.57.0_linux_x86_64.tar.gz -o "$tmp/stripe.tar.gz"
+echo "6928521fa1cdffa49948c4aafc56283642b0d8b822ce75db1023686dc6a22458  $tmp/stripe.tar.gz" | sha256sum -c -
+tar xf "$tmp/stripe.tar.gz" -C "$tmp" stripe
+install "$tmp/stripe" "$dir/stripe.new"
+mv "$dir/stripe.new" "$dir/stripe"
+install -m 644 ../billing/daily_fx.py inference_fx.py "$dir/"
+install -m 644 "$1" "$dir/service.cjs"
+install -m 644 platform-lab-billing.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl stop platform-lab-billing
+install -d -m 700 /run/arc-billing-key
+rm -f /run/arc-billing-key/sandbox.cred
+bash start-billing
