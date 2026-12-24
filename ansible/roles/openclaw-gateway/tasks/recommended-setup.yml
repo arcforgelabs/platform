@@ -150,6 +150,12 @@
     - openclaw_gateway_has_clawrouter_key | default(false) | bool
     - openclaw_gateway_config_want.agents.defaults.decisionModel is not defined
 
+- name: Apply the installation boundary after merging customer settings
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | box_isolation }}"
+  when: openclaw_gateway_isolated | default(false) | bool
+  no_log: true
+
 - name: Check merged memory scope before stopping or writing the Gateway
   ansible.builtin.import_tasks: memory-scope.yml
   vars:
@@ -329,6 +335,7 @@
 # one write with the Gateway stopped.
 - name: Prepare the selected shell image even on config-only runs
   ansible.builtin.import_tasks: sandbox-image.yml
+  environment: "{{ openclaw_gateway_env if openclaw_gateway_isolated | default(false) | bool else {} }}"
   tags: [sandbox-host]
   vars:
     shell_image: "{{ openclaw_gateway_config_want.agents.defaults.sandbox.docker.image }}"
@@ -336,11 +343,15 @@
 
 - name: Prepare filtered shell networking before publishing its settings
   ansible.builtin.import_tasks: sandbox-web.yml
+  environment: "{{ openclaw_gateway_env if openclaw_gateway_isolated | default(false) | bool else {} }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user if openclaw_gateway_isolated | bool else 'root' }}"
   tags: [sandbox-host]
   when: openclaw_gateway_config_want.agents.defaults.sandbox.docker.network | default('') == 'arc-sandbox-web'
 
 - name: Prepare the isolated browser image before publishing its settings
   ansible.builtin.import_tasks: sandbox-browser.yml
+  environment: "{{ openclaw_gateway_env if openclaw_gateway_isolated | default(false) | bool else {} }}"
   vars:
     browser: "{{ openclaw_gateway_config_want.agents.defaults.sandbox.browser | default({}) }}"
   when:

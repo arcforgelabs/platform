@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Dedicated local overlay. Never start an identity tunnel or join a shared VM.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+base=/var/lib/arc-agent-vms
+work=$base/isolated-install
+unit=arc-isolation-fro
+test -f "$base/sealed"
+test -c /dev/kvm
+install -d -m700 "$work"
+exec 9>"$work/lock"
+flock -n 9
+remote=(ssh -o BatchMode=yes -o ConnectTimeout=3 -o UserKnownHostsFile="$work/known" -o StrictHostKeyChecking=accept-new -i "$base/key" -p 22518 lab@127.0.0.1)
+case "${1:-test}" in
+  stop)
+    systemctl is-active --quiet "$unit" || exit 0
+    "${remote[@]}" -n 'test "$(hostname)" = iso-fro && sudo poweroff'
+    exit ;;
+  test) ;;
+  *) exit 2 ;;
+esac
+if [[ ! -e $work/box.img ]]; then
+  qemu-img create -f qcow2 -F qcow2 -b "$base/base.img" "$work/box.img" 32G
+  cloud-localds "$work/seed.iso" "$base/init-no-packages" <(printf 'instance-id: iso-fro\nlocal-hostname: iso-fro\n')
+fi
+if ! systemctl is-active --quiet "$unit"; then
+  systemd-run --quiet --collect --unit="$unit" --working-directory="$work" \
+    -p PrivateTmp=yes -p ProtectHome=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ReadWritePaths="$work" \
+    qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 4608 -display none -serial file:console.log \
+    -drive file=box.img,if=virtio -drive file=seed.iso,readonly=on,format=raw,if=virtio \
+    -nic user,hostfwd=tcp:127.0.0.1:22518-:22
+fi
+for i in {1..50}; do
+  if "${remote[@]}" -n true 2>/dev/null; then break; fi
+  sleep 1
+done
+systemctl is-active --quiet "$unit"
+"${remote[@]}" -n 'test "$(hostname)" = iso-fro && test -f /etc/arc-agent-vm && sudo cloud-init status --wait'
+export ANSIBLE_ROLES_PATH=$PWD/ansible/roles ANSIBLE_PIPELINING=true ANSIBLE_NOCOWS=true
+export ANSIBLE_LOCAL_TEMP="$work/ansible-tmp" ANSIBLE_FILTER_PLUGINS=$ANSIBLE_ROLES_PATH/openclaw-gateway/filter_plugins
+ansible-playbook -i '127.0.0.1,' -u lab --private-key "$base/key" \
+  -e "ansible_port=22518 ansible_ssh_common_args=-oUserKnownHostsFile=$work/known" scripts/agent-lab/isolation.yml

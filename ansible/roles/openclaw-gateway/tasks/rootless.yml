@@ -1,0 +1,85 @@
+---
+- name: Require an unprivileged service identity
+  ansible.builtin.command:
+    argv: [id, -Gn, "{{ openclaw_gateway_user }}"]
+  register: arc_groups
+  changed_when: false
+  failed_when: arc_groups.rc != 0 or arc_groups.stdout.split() != [openclaw_gateway_user]
+
+- name: Install rootless prerequisites
+  ansible.builtin.apt:
+    name: [acl, docker.io, uidmap, slirp4netns, rootlesskit, dbus-user-session, nftables]
+    state: present
+
+- name: Install the pinned upstream Docker rootless launcher
+  ansible.builtin.get_url:
+    url: https://raw.githubusercontent.com/moby/moby/docker-v29.1.3/contrib/dockerd-rootless.sh
+    checksum: sha256:8eb00d61b5e78ffc0dcd628f056389b5859cc61d6fe3ce17b4a3a4b08143c8a5
+    dest: /usr/local/bin/arc-dockerd-rootless
+    owner: root
+    group: root
+    mode: "0755"
+  register: arc_launcher
+
+- name: Install the engine and packet policy outside the workspace
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode }}"
+    owner: root
+    group: root
+  loop:
+    - {src: arc-workspace-acl, dest: /usr/local/bin/arc-workspace-acl, mode: '0755'}
+    - {src: arc-sandbox.service, dest: /etc/systemd/user/arc-sandbox.service, mode: '0644'}
+    - {src: arc-filtered-engine, dest: /usr/local/bin/arc-filtered-engine, mode: '0755'}
+    - {src: sandbox-web.nft, dest: /etc/arc-sandbox-web.nft, mode: '0644'}
+  register: arc_runtime_files
+
+- name: Create the gateway service override directory
+  ansible.builtin.file:
+    path: /etc/systemd/user/openclaw-gateway.service.d
+    state: directory
+    mode: "0755"
+
+- name: Bind the gateway to the user engine
+  ansible.builtin.copy:
+    dest: /etc/systemd/user/openclaw-gateway.service.d/40-sandbox.conf
+    mode: "0644"
+    content: |
+      [Unit]
+      Requires=arc-sandbox.service
+      After=arc-sandbox.service
+      [Service]
+      Environment=DOCKER_HOST=unix://%t/docker.sock
+      UnsetEnvironment=DOCKER_CONTEXT DISPLAY WAYLAND_DISPLAY XAUTHORITY
+
+- name: Enable the sandbox daemon for this user only
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+    name: arc-sandbox.service
+    enabled: true
+    state: "{{ 'restarted' if arc_launcher.changed or arc_runtime_files.changed else 'started' }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+
+- name: Require a working rootless engine
+  ansible.builtin.command:
+    argv: [docker, info, --format, "{{ '{{json .SecurityOptions}}' }}"]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: arc_engine
+  changed_when: false
+  until: arc_engine.rc == 0 and 'name=rootless' in (arc_engine.stdout | from_json)
+  retries: 12
+  delay: 2
+
+- name: Grant the mapped sandbox user access only to the workspace
+  ansible.builtin.command:
+    argv: [/usr/local/bin/arc-workspace-acl]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  register: arc_workspace
+  changed_when: arc_workspace.stdout != ''

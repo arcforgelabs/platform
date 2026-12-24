@@ -1,5 +1,12 @@
 # openclaw-gateway
 
+### New customer isolation (local staging only)
+
+The first full run selects the isolated profile before creating the service user. A root-owned marker retains this choice on later runs. Previously provisioned installations stay on their original profile. The legacy desktop, Docker group and administrator exceptions described below do not apply to the new profile. Do not enroll an existing host by manually creating the marker.
+
+The new profile uses a per-user rootless engine, private sandbox workspaces, a sandbox browser and no host desktop. The isolated setup assumes Ubuntu's openclaw account with a single subordinate ID range. UID 1000 in the container maps to the range start plus 999. Only newly created sandbox directories inherit the access rules. See the [isolated agent lab](../../../scripts/agent-lab/isolation.md) for local testing and deployment limits.
+
+
 The inside of one customer OpenClaw Gateway host: stock
 OpenClaw from upstream, set to the recommended setup, behind Cloudflare Access.
 It copies the hand-built reference, prod-golden (18 October 2026, New

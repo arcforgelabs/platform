@@ -1,0 +1,43 @@
+---
+# Decide before creating the account. The root-owned marker survives partial installs.
+- name: Read the installation profile
+  ansible.builtin.stat:
+    path: /etc/arcforge-isolated-v1
+    follow: false
+  register: arc_profile
+
+- name: Check for an existing service account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ openclaw_gateway_user }}"
+    fail_key: false
+
+- name: Detect restored or pre-existing state
+  ansible.builtin.stat:
+    path: "{{ openclaw_gateway_home }}"
+    follow: false
+  register: arc_home
+
+- name: Reject an untrusted profile marker
+  ansible.builtin.assert:
+    that:
+      - arc_profile.stat.isreg | default(false)
+      - arc_profile.stat.uid == 0
+      - arc_profile.stat.mode == '0644'
+  when: arc_profile.stat.exists
+
+- name: Select isolation for fresh customer boxes and enrolled reruns only
+  ansible.builtin.set_fact:
+    openclaw_gateway_isolated: >-
+      {{ arc_profile.stat.exists or
+         (openclaw_gateway_profile == 'customer' and
+          ansible_facts.getent_passwd[openclaw_gateway_user] is none and not arc_home.stat.exists) }}
+
+- name: Persist the profile before the first service account creation
+  ansible.builtin.copy:
+    dest: /etc/arcforge-isolated-v1
+    content: "v1"
+    owner: root
+    group: root
+    mode: "0644"
+  when: openclaw_gateway_isolated | bool and not arc_profile.stat.exists

@@ -118,6 +118,42 @@ def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=Non
     return {'config': want, 'reset': reset}
 
 
+def box_isolation(config):
+    """Enforce the managed ceiling without granting extra application tools."""
+    result = copy.deepcopy(config)
+    denied = ['gateway', 'computer', 'nodes', 'local_browser']
+    agents = result.setdefault('agents', {})
+    defaults = agents.setdefault('defaults', {})
+    entries = agents.get('entries', {})
+    if not isinstance(entries, dict) or agents.get('list'):
+        raise ValueError('unreviewed agent configuration')
+    for agent in [defaults, *entries.values()]:
+        sandbox = agent.setdefault('sandbox', {})
+        sandbox.update(mode='all', backend='docker', scope='session',
+                       sessionToolsVisibility='spawned', workspaceAccess='none')
+        docker = sandbox.setdefault('docker', {})
+        docker.update(user='1000:1000', binds=[], readOnlyRoot=True,
+                      capDrop=['ALL'])
+        if docker.get('network') not in (None, 'none', 'arc-sandbox-web'):
+            raise ValueError('unexpected sandbox network')
+        browser = sandbox.setdefault('browser', {})
+        browser.update(allowHostControl=False, binds=[])
+        if browser.get('network') not in (None, 'openclaw-sandbox-browser'):
+            raise ValueError('unexpected browser network')
+    for scope in [result, *entries.values()]:
+        tools = scope.setdefault('tools', {})
+        tools.setdefault('exec', {})['host'] = 'sandbox'
+        tools.setdefault('elevated', {})['enabled'] = False
+        tools['deny'] = list(dict.fromkeys(tools.get('deny', []) + denied))
+    for role in result['gateway']['roles']['definitions'].values():
+        role['sandbox'] = 'required'
+    result.setdefault('desktop', {})['host'] = {'enabled': False}
+    for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY'):
+        result.get('env', {}).get('vars', {}).pop(name, None)
+    return result
+
+
 class FilterModule:
     def filters(self):
-        return {'box_settings_merge': box_settings_merge, 'box_browser_defaults': box_browser_defaults}
+        return {'box_settings_merge': box_settings_merge, 'box_browser_defaults': box_browser_defaults,
+                'box_isolation': box_isolation}

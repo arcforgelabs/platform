@@ -1,42 +1,45 @@
 ---
-- name: Install the sandbox packet filter
-  ansible.builtin.apt:
-    name: nftables
-    state: present
+- name: Install the host filter only on the legacy daemon
+  when: not (openclaw_gateway_isolated | default(false) | bool)
+  block:
+    - name: Install the sandbox packet filter
+      ansible.builtin.apt:
+        name: nftables
+        state: present
 
-- name: Validate the web policy before installation
-  ansible.builtin.copy:
-    src: sandbox-web.nft
-    dest: /etc/arc-sandbox-web.nft
-    mode: '0644'
-    validate: /usr/sbin/nft --check --file %s
+    - name: Validate the web policy before installation
+      ansible.builtin.copy:
+        src: sandbox-web.nft
+        dest: /etc/arc-sandbox-web.nft
+        mode: '0644'
+        validate: /usr/sbin/nft --check --file %s
 
-- name: Prepare the Docker service override directory
-  ansible.builtin.file:
-    path: /etc/systemd/system/docker.service.d
-    state: directory
-    mode: '0755'
+    - name: Prepare the Docker service override directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        mode: '0755'
 
-- name: Require the sandbox filter before Docker restores containers at boot
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/docker.service.d/arc-sandbox-web.conf
-    mode: '0644'
-    content: |
-      [Unit]
-      After=nftables.service
-      [Service]
-      ExecStartPre=/usr/sbin/nft -f /etc/arc-sandbox-web.nft
-  register: arc_web_unit
+    - name: Require the sandbox filter before Docker restores containers at boot
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker.service.d/arc-sandbox-web.conf
+        mode: '0644'
+        content: |
+          [Unit]
+          After=nftables.service
+          [Service]
+          ExecStartPre=/usr/sbin/nft -f /etc/arc-sandbox-web.nft
+      register: arc_web_unit
 
-- name: Reload the Docker startup rule without restarting Docker
-  ansible.builtin.systemd_service:
-    daemon_reload: true
-  when: arc_web_unit.changed
+    - name: Reload the Docker startup rule without restarting Docker
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: arc_web_unit.changed
 
-- name: Load only the sandbox table before creating the network
-  ansible.builtin.command:
-    argv: [/usr/sbin/nft, -f, /etc/arc-sandbox-web.nft]
-  changed_when: false
+    - name: Load only the sandbox table before creating the network
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, -f, /etc/arc-sandbox-web.nft]
+      changed_when: false
 
 - name: Locate the dedicated network
   ansible.builtin.command:

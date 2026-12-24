@@ -40,13 +40,17 @@
     mode: "0440"
     validate: visudo -cf %s
 
-- name: Make the OpenClaw service user (docker group)
+- name: Choose the installation boundary once
+  ansible.builtin.import_tasks: isolation-profile.yml
+  tags: [always]
+
+- name: Make the OpenClaw service user (docker group only on legacy boxes)
   ansible.builtin.user:
     name: "{{ openclaw_gateway_user }}"
     shell: /bin/bash
     home: "{{ openclaw_gateway_home }}"
-    groups: [docker]
-    append: true
+    groups: "{{ omit if openclaw_gateway_isolated | bool else ['docker'] }}"
+    append: "{{ omit if openclaw_gateway_isolated | bool else true }}"
     password: "!"
   register: openclaw_gateway_account
   # Its uid sets openclaw_gateway_env, which every short job needs; on a built box it changes nothing.
@@ -112,6 +116,16 @@
       XDG_RUNTIME_DIR: "/run/user/{{ uid }}"
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ uid }}/bus"
   tags: [always]
+
+- name: Select the private engine for every sandbox task
+  ansible.builtin.set_fact:
+    openclaw_gateway_env: "{{ openclaw_gateway_env | combine({'DOCKER_HOST': 'unix://' ~ openclaw_gateway_env.XDG_RUNTIME_DIR ~ '/docker.sock'}) }}"
+  when: openclaw_gateway_isolated | bool
+  tags: [always]
+
+- name: Install the isolated sandbox runtime
+  ansible.builtin.import_tasks: rootless.yml
+  when: openclaw_gateway_isolated | bool and not ansible_check_mode
 
 - name: Make the swap file
   ansible.builtin.command:

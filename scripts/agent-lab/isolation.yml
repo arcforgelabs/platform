@@ -1,0 +1,154 @@
+---
+- name: Verify new customer isolation on a disposable agent-lab clone
+  hosts: all
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../../ansible/roles/openclaw-gateway/defaults/main.yml
+  vars:
+    openclaw_gateway_identity: {login: arcforge, support_email: staff@example.test, staff: {emails: []}}
+    openclaw_gateway_box_users: {users: [operator@example.test], administrators: []}
+    openclaw_gateway_customer: {login: arcforge, access: limited}
+    openclaw_gateway_hostname: lab.example.test
+    openclaw_gateway_widget_hostname: widget.example.test
+    openclaw_gateway_r2_account_id: unused
+    openclaw_gateway_bucket: unused
+    openclaw_gateway_backup_prefix: unused
+    openclaw_gateway_agent_id: main
+    openclaw_gateway_profile: customer
+    openclaw_gateway_has_clawrouter_key: false
+    openclaw_gateway_box_stats: false
+    openclaw_gateway_local_browser_ready: true
+    openclaw_gateway_config_want: "{{ lookup('template', '../../ansible/roles/openclaw-gateway/templates/recommended-setup.json.j2') | from_json }}"
+  tasks:
+    - name: Require a disposable machine, never a shared lab guest
+      ansible.builtin.stat:
+        path: /etc/arc-agent-vm
+      register: lab
+    - ansible.builtin.assert:
+        that:
+          - lab.stat.exists
+          - ansible_facts.hostname == 'iso-fro'
+          - ansible_host == '127.0.0.1'
+    - name: Prepare the sealed base account without a privileged group
+      ansible.builtin.user:
+        name: openclaw
+        groups: ""
+        append: false
+    - ansible.builtin.command:
+        cmd: loginctl enable-linger openclaw
+        creates: /var/lib/systemd/linger/openclaw
+    - name: Use a fresh identity to exercise the new installation selector on the sealed base
+      ansible.builtin.include_role:
+        name: openclaw-gateway
+        tasks_from: isolation-profile
+      vars:
+        openclaw_gateway_user: unusedisolated
+        openclaw_gateway_home: /home/unusedisolated
+    - name: Verify the persisted profile with the real lab user
+      ansible.builtin.include_role:
+        name: openclaw-gateway
+        tasks_from: isolation-profile
+    - ansible.builtin.assert:
+        that:
+          - openclaw_gateway_isolated | bool
+          - not openclaw_gateway_desktop | bool
+          - not openclaw_gateway_limited_access | bool
+          - openclaw_gateway_config_want.agents.defaults.sandbox.mode == 'all'
+          - openclaw_gateway_config_want.gateway.roles.default == 'member'
+          - openclaw_gateway_config_want.gateway.roles.definitions.administrator.sandbox == 'required'
+          - not openclaw_gateway_config_want.desktop.host.enabled
+          - "'local_browser' not in openclaw_gateway_config_want.tools.sandbox.tools.alsoAllow"
+    - ansible.builtin.getent:
+        database: passwd
+        key: openclaw
+    - ansible.builtin.set_fact:
+        openclaw_gateway_env:
+          HOME: /home/openclaw
+          XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd.openclaw[1] }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd.openclaw[1] }}/bus"
+          DOCKER_HOST: "unix:///run/user/{{ ansible_facts.getent_passwd.openclaw[1] }}/docker.sock"
+    - ansible.builtin.include_role:
+        name: openclaw-gateway
+        tasks_from: rootless
+    - name: Seed the rootless image cache from the sealed base only once
+      ansible.builtin.shell: |
+        set -eo pipefail
+        for image in "{{ openclaw_gateway_sandbox_image }}" "{{ openclaw_gateway_sandbox_browser_image }}"; do
+          user_engine=(runuser -u openclaw -- env DOCKER_HOST="{{ openclaw_gateway_env.DOCKER_HOST }}" docker)
+          if ! "${user_engine[@]}" image inspect "$image" >/dev/null 2>&1; then
+            docker image save "$image" | "${user_engine[@]}" load
+          fi
+        done
+      args:
+        executable: /bin/bash
+      register: imported
+      changed_when: "'Loaded image:' in imported.stdout"
+    - name: Check the managed shell and browser images and web policy
+      ansible.builtin.include_role:
+        name: openclaw-gateway
+        tasks_from: "{{ stage }}"
+        apply:
+          environment: "{{ openclaw_gateway_env }}"
+          become_user: openclaw
+      loop_control:
+        loop_var: stage
+      loop: [sandbox-image, sandbox-browser, sandbox-web]
+      vars:
+        shell_image: "{{ openclaw_gateway_sandbox_image }}"
+    - ansible.builtin.file:
+        path: /home/openclaw/.openclaw
+        state: directory
+        owner: openclaw
+        mode: "0700"
+    - name: Use the managed policy with no remote providers or production credentials
+      ansible.builtin.copy:
+        dest: /home/openclaw/.openclaw/openclaw.json
+        owner: openclaw
+        mode: "0600"
+        content: >-
+          {{ {'gateway': {'mode': 'local', 'bind': 'loopback', 'roles': cfg.gateway.roles, 'trustedProxies': ['127.0.0.1'],
+              'http': {'endpoints': {'chatCompletions': {'enabled': true}}},
+              'auth': {'mode': 'trusted-proxy', 'trustedProxy': {'userHeader': 'x-lab-identity',
+                        'allowLoopback': true, 'allowUsers': ['operator@example.test']}}},
+              'models': {'providers': {'labtest': {'baseUrl': 'http://127.0.0.1:18236/v1',
+                'api': 'openai-completions', 'apiKey': 'synthetic',
+                'models': [{'id': 'fixture', 'name': 'Fixture', 'contextWindow': 128000, 'maxTokens': 2000}]}}},
+              'desktop': cfg.desktop, 'tools': cfg.tools | dict2items | rejectattr('key', 'in', ['web', 'media']) | items2dict,
+              'agents': {'defaults': {'sandbox': cfg.agents.defaults.sandbox, 'model': {'primary': 'labtest/fixture'}}}} | to_nice_json }}
+      vars:
+        cfg: "{{ openclaw_gateway_config_want | box_isolation }}"
+    - name: Launch the local Gateway using the platform service overrides
+      ansible.builtin.copy:
+        dest: /etc/systemd/user/openclaw-gateway.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Local isolation lab gateway
+          [Service]
+          WorkingDirectory=%h
+          ExecStart=/opt/arc-agent-lab/current/npm/node_modules/.bin/openclaw gateway run --bind loopback --port 18789
+          Restart=no
+    - name: Activate the loopback fixture
+      ansible.builtin.systemd_service:
+        scope: user
+        daemon_reload: true
+        name: openclaw-gateway.service
+        state: restarted
+      become_user: openclaw
+      environment: "{{ openclaw_gateway_env }}"
+    - name: Wait for the private lab gateway
+      ansible.builtin.uri:
+        url: http://127.0.0.1:18789/healthz
+      register: live
+      until: live.status == 200
+      delay: 2
+      retries: 30
+    - name: Check real OpenClaw tools against a scripted local provider
+      ansible.builtin.script: isolation-test.py
+      become_user: openclaw
+      environment: "{{ openclaw_gateway_env }}"
+      register: proof
+      changed_when: false
+    - ansible.builtin.debug:
+        var: proof.stdout_lines
