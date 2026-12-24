@@ -192,6 +192,13 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     # check-shard (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
       env:
@@ -334,6 +341,13 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     # checks-console (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -471,6 +485,13 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     # checks-edge-logs (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -583,6 +604,13 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     # checks-keycloak (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -625,6 +653,13 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     # checks-customers-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -683,6 +718,13 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     # checks-estate-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -831,6 +873,13 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -1015,7 +1064,8 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    # snapshots stays on GitHub: its promtool package is not in Boat's Ubuntu 24.04.
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || matrix.part != 'snapshots' && needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     # 30: on a slow runner the apt step (7 min) and the tool shelf test
     # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
     timeout-minutes: 30
@@ -1544,6 +1594,13 @@ jobs:
       KC_URL: http://localhost:8089
       KC_ADMIN_PASSWORD: local-test-only
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -1701,6 +1758,13 @@ jobs:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
       GRAFANA_KEY_FPR: B53AE77BADB630A683046005963FA27710458545
     steps:
+    # Boat's image has no yq, which GitHub's images include.
+    - if: needs.preflight.outputs.boat != ''
+      name: Add yq on Boat, by checksum
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
