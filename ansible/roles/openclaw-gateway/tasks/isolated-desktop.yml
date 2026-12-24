@@ -62,12 +62,34 @@
           vars:
             shell_image: "{{ openclaw_gateway_sandbox_image }}"
 
-        - name: Build the stock desktop image
-          ansible.builtin.command:
-            argv: [docker, build, --build-arg, "BASE={{ openclaw_gateway_sandbox_image }}", -t, "{{ desktop_image }}", "-"]
-            stdin: "{{ lookup('file', 'tigervnc.Dockerfile') }}"
-          register: build_desktop
-          changed_when: "'Successfully built' in build_desktop.stdout and current_desktop.stdout == ''"
+        - name: Prepare a private build context for the XFCE defaults
+          ansible.builtin.tempfile:
+            state: directory
+          register: desktop_context
+          changed_when: false
+
+        - name: Build TigerVNC with the Platform desktop defaults
+          block:
+            - ansible.builtin.copy:
+                src: desktop/
+                dest: "{{ desktop_context.path }}/"
+                mode: "0644"
+              changed_when: false
+            - ansible.builtin.template:
+                src: xfce4-desktop.xml.j2
+                dest: "{{ desktop_context.path }}/xfce4-desktop.xml"
+                mode: "0644"
+              changed_when: false
+            - ansible.builtin.command:
+                argv: [docker, build, --build-arg, "BASE={{ openclaw_gateway_sandbox_image }}", -t, "{{ desktop_image }}", -f, "-", "."]
+                chdir: "{{ desktop_context.path }}"
+                stdin: "{{ lookup('file', 'tigervnc.Dockerfile') }}"
+              changed_when: false
+          always:
+            - ansible.builtin.file:
+                path: "{{ desktop_context.path }}"
+                state: absent
+              changed_when: false
 
         - name: Keep VNC credentials outside the container home
           ansible.builtin.file:
