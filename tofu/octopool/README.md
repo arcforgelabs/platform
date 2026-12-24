@@ -134,6 +134,16 @@ Use only the existing admitted wrappers and retain their source/admission limits
    An empty policy provides no content filtering; policy-load failures still close dispatch.
    Enroll each authorized caller separately.
 
+## Dashboard access
+
+`/dashboard` needs `dashboard_role = 'admin'`. Upstream's migration grants that role
+only to its own maintainer, and no login or admin API can grant it. The fixed job
+`sudo -n platform-octopool dashboard-admin main` grants it to the GitHub user IDs in
+`DASHBOARD_ADMINS` in `scripts/octopool/migrate.py`. Each person must first run
+`octopool login`. The job refuses unless it finds exactly one active Arc Forge caller,
+then reads the role back. A repeat changes nothing. Change the list through review.
+Removing an ID does not revoke the role.
+
 ## Live acceptance / completion gaps
 
 Record discovery/health, unauthenticated denial, authenticated public read,

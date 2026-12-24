@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed D1 migration executor. Invoked only by installed platform-octopool.
+"""Fixed D1 migration and dashboard-admin executor. Invoked only by installed platform-octopool.
 
 Uses Cloudflare's D1 query API: the complete unchanged SQL plus its migration
 receipt is one transactional request, like Wrangler's D1 migration protocol.
@@ -12,12 +12,18 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import urllib.request
 
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 ENV = Path("/etc/arcforge/secrets/platform/apply/octopool.env")
 # The calling job passes its own shelf's platform-tofu (platform-octopool).
 TOFU = os.environ.get("PLATFORM_TOFU", "/usr/local/sbin/platform-tofu")
+
+# Samuel's immutable GitHub user ID. Upstream seeds only its own maintainer and
+# has no API that grants the dashboard role. Change this list through review.
+DASHBOARD_ADMINS = (7961255,)
+ORG = "arcforgelabs"
 
 
 def migrations(folder):
@@ -52,7 +58,22 @@ def apply(query, entries):
     print("verified complete pinned migration history")
 
 
-def main():
+def grant_dashboard_admin(query):
+    for user in DASHBOARD_ADMINS:
+        where = f"github_user_id = {user} AND org_login = '{ORG}' COLLATE NOCASE AND status = 'active'"
+        # Refuse before the write unless this person already has one active login.
+        if len(query(f"SELECT id FROM callers WHERE {where};")[0]["results"]) != 1:
+            raise ValueError("expected one active caller; run octopool login first")
+        query(f"UPDATE callers SET dashboard_role = 'admin', updated_at = CURRENT_TIMESTAMP WHERE {where} AND dashboard_role <> 'admin';")
+        rows = query(f"SELECT dashboard_role FROM callers WHERE {where};")[0]["results"]
+        if [row["dashboard_role"] for row in rows] != ["admin"]:
+            raise ValueError("dashboard role verification failed")
+    print("verified dashboard admin role")
+
+
+def main(argv=()):
+    if list(argv) not in ([], ["dashboard-admin"]):
+        raise ValueError("unknown job")
     if os.geteuid() != 0:
         raise ValueError("root gateway job only")
     st = ENV.lstat()
@@ -76,12 +97,15 @@ def main():
         if not payload.get("success") or not all(r.get("success") for r in payload.get("result", [])):
             raise ValueError("D1 query failed; inspect private provider diagnostics, keep ingress closed")
         return payload["result"]
-    apply(query, migrations(Path("tofu/octopool/migrations")))
+    if argv:
+        grant_dashboard_admin(query)
+    else:
+        apply(query, migrations(Path("tofu/octopool/migrations")))
 
 
 if __name__ == "__main__":
     try:
-        main()
+        main(sys.argv[1:])
     except Exception as error:
         # HTTP/provider errors can carry SQL or authentication data: type only.
-        raise SystemExit("octopool migration refused: " + type(error).__name__)
+        raise SystemExit("octopool database job refused: " + type(error).__name__)
