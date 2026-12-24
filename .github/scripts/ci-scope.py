@@ -536,7 +536,7 @@ def role_matrix(selected, reuse, keys):
         parts.extend(BAO_PARTS)
     runner = os.environ.get("ROLE_RUNNER")
     passed, reason = {}, "disabled-or-runner"
-    if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604", "boat-small", "boat"):
+    if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604"):
         try:
             passed, reason = job_passes(parts, keys, runner, role_api)
         except Exception:

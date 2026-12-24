@@ -1,17 +1,22 @@
 # CI runners
 
-One repository variable, `PLATFORM_CI_RUNNER`, picks where the heavy lanes of
-[ci.yml](../.github/workflows/ci.yml) run. The lanes and their checks are the
-same on every runner. `preflight`, `platform/ci-gate` and the report jobs stay
-on GitHub. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes to
-our own box. `security-fast` then runs on GitHub.
+One repository variable, `PLATFORM_CI_RUNNER`, picks a paid or other runner for
+[ci.yml](../.github/workflows/ci.yml). The lanes and their checks are the same on
+every runner. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes
+to our own box.
 
-| Value | Heavy lanes run on | Cost |
+Boat is kept for jobs that need big images or a long setup, not to save minutes
+on ordinary lanes. A Boat value moves only the sign-in lane (browser, Keycloak
+and mail server) and the security monitoring lane (Wazuh manager install). Every
+other lane stays on GitHub. The native package build and the Support Lab have
+their own Boat workflows, which this variable does not change.
+
+| Value | Lanes move to | Cost |
 | --- | --- | --- |
 | `off` | GitHub-hosted | Enterprise included minutes, then the Actions budget |
-| `boat-small` | Boat, 2 vCPU and 4 GB | USD 0.00175 a minute |
-| `boat` | Boat, 4 vCPU and 8 GB | USD 0.0035 a minute |
-| `blacksmith` | Blacksmith. Keep off unless Samuel authorises it | Blacksmith invoice |
+| `boat-small` | The two lanes above: Boat, 2 vCPU and 4 GB | USD 0.00175 a minute |
+| `boat` | The two lanes above: Boat, 4 vCPU and 8 GB | USD 0.0035 a minute |
+| `blacksmith` | Heavy lanes: Blacksmith. Keep off unless Samuel authorises it | Blacksmith invoice |
 
 Boat bills CI by the second, from the plan's included money first and then the
 wallet. CI costs more than an ordinary Boat sandbox, so read the money left, not
@@ -29,16 +34,11 @@ boat ci               # recent jobs and refusals
 The GitHub billing page of the enterprise shows the included amount. The API
 does not.
 
-## What Boat does not run
+## Boat notes
 
-The `snapshots` and `guards` role parts, the workstation and Bitwarden lanes, the
-native and c0test builds, `preflight`, the report jobs and the gate stay on GitHub. Boat's image lacks `yq` and `shellcheck`, so the affected lanes
-install the versions of GitHub's image first. On 24 December 2026 one run of
-every lane on `boat-small` cost about USD 0.27.
-
-A Boat pass of the UI, extensions, sign-in, customer setup or monitoring lane
-counts for unchanged inputs on any later runner, so a pass on Ubuntu 24.04 can
-stand in for GitHub's newer image. A role part counts only on the same runner.
+Boat's image lacks `yq` and `shellcheck`, so the two lanes install the versions of
+GitHub's image first. A Boat pass of either lane counts for unchanged inputs on
+any later runner, so a pass on Ubuntu 24.04 can stand in for GitHub's newer image.
 
 ## Change or fall back
 
