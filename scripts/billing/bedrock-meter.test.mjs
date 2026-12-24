@@ -1,0 +1,290 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+import { model } from '../clawrouter/bedrock-au.mjs'
+import { bedrockMeter, reconcileAccounts } from './bedrock-meter.mjs'
+
+function harness(t) {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const events = new Map()
+  const turn = () => ({
+    id: 'scout-' + randomUUID(),
+    model,
+    tokens: 10,
+    inputTokens: 5,
+    outputTokens: 5,
+    usdNanos: 3300,
+    costMicros: 4,
+  })
+  function account(name) {
+    const state = {
+      customer: name,
+      contract: 'contract-' + name,
+      remaining: 10000000,
+      applied: 0,
+      posted: 0,
+    }
+    function open(options = {}) {
+      return bedrockMeter({
+        account: name,
+        db,
+        metric: 'metric',
+        product: 'shared',
+        capMicros: 8100,
+        toAudE8: (n) => Math.round(n * 0.15),
+        payer: () => state,
+        validate: async () => {},
+        balance: async () => ({
+          balanceE8: state.remaining,
+          commits: ['commit-' + name, ...(state.extra ?? [])],
+        }),
+        async metronome(method, path, body) {
+          if (method === 'GET')
+            return {
+              status: 200,
+              data: {
+                data: [
+                  {
+                    id: state.period ?? 'inv-' + name,
+                    status: 'DRAFT',
+                    customer_id: name,
+                    contract_id: state.contract,
+                    line_items: [
+                      ...(state.dayLines ?? []),
+                      {
+                        product_id: 'shared',
+                        type: 'usage',
+                        total: state.posted / 1e8,
+                        quantity: state.posted / 1e8,
+                      },
+                      {
+                        product_id: 'shared',
+                        type: 'applied_commit_or_credit',
+                        total: -state.applied / 1e8,
+                        commit_id: 'commit-' + name,
+                      },
+                    ],
+                  },
+                ],
+              },
+            }
+          if (path === '/v1/ingest') {
+            const [e] = body
+            if (state.fail) throw Error('offline')
+            assert.equal(e.customer_id, name)
+            events.set(e.transaction_id, {
+              ...e,
+              id: randomUUID(),
+              processed_at: e.timestamp,
+              is_duplicate: false,
+              matched_customer: { id: name },
+              billable_metrics: [
+                {
+                  id: 'metric',
+                  aggregation_key: 'amount_aud_1e8',
+                  aggregation_type: 'sum',
+                },
+              ],
+            })
+            return { status: 200 }
+          }
+          assert.equal(path, '/v1/events/search')
+          return {
+            status: 200,
+            data: body.transactionIds.map((id) => events.get(id)).filter(Boolean).reverse(),
+          }
+        },
+        ...options,
+      })
+    }
+    return { state, open }
+  }
+  return { account, events, turn, db }
+}
+
+test('two payers recover independently, duplicate receipts and cross-payer claims cannot move funds', async (t) => {
+  const { account, events, turn } = harness(t)
+  const a = account('a'),
+    b = account('b'),
+    x = turn(),
+    y = turn()
+  const m = a.open(),
+    n = b.open()
+  await Promise.all([m.reserve(x), n.reserve(y)])
+  assert.throws(() => m.record(y))
+  assert.equal(n.release(x).released, false)
+  await assert.rejects(n.reserve(x))
+  m.record(x)
+  n.record(y)
+  await Promise.all([m.flush(), n.flush()])
+  for (const r of [a, b]) {
+    r.state.remaining -= 495
+    r.state.posted = r.state.applied = 495
+  }
+  events.get(x.id).matched_customer.id = 'b'
+  await assert.rejects(reconcileAccounts([a.open(), b.open()]))
+  assert.equal(n.receipts()[0].state, 'reflected')
+  assert.equal(m.outstanding().settledNotPostedE8, 495)
+  events.get(x.id).matched_customer.id = 'a'
+  a.state.applied = 0
+  assert.equal(await m.reconcile(), 0)
+  a.state.applied = 495
+  a.state.remaining++
+  assert.equal(await m.reconcile(), 0)
+  a.state.remaining--
+  assert.equal(await m.reconcile(), 1)
+  m.record(x)
+  assert.equal(await m.reconcile(), 0)
+  assert.equal(events.size, 2)
+  a.state.contract = 'other'
+  await assert.rejects(m.reserve(turn()))
+})
+
+test('an unfunded account cannot borrow another balance and restarts keep outstanding reservations', async (t) => {
+  const { account, turn } = harness(t)
+  const a = account('a'),
+    b = account('b')
+  b.state.remaining = 0
+  const x = turn()
+  assert.equal((await a.open().reserve(x)).funded, true)
+  assert.equal((await b.open().reserve(turn())).funded, false)
+  assert.equal((await a.open().reserve(turn())).funded, false)
+  assert.equal(a.open().release(x).released, true)
+  assert.equal((await a.open().reserve(turn())).funded, true)
+})
+
+test('multiple calls for one tool turn match out-of-order events', async (t) => {
+  const { account, turn } = harness(t)
+  const a = account('a')
+  const m = a.open()
+  for (const row of [turn(), turn()]) {
+    assert.equal((await m.reserve(row)).funded, true)
+    m.record(row)
+  }
+  await m.flush()
+  a.state.remaining -= 990
+  a.state.posted = a.state.applied = 990
+  assert.equal(await m.reconcile(), 2)
+  assert.equal(await m.reconcile(), 0)
+})
+
+test('paired evidence survives restart, reordering, lost delivery and duplicate ACKs', async t => {
+  const {account, events, turn} = harness(t)
+  const a = account('a'), b = account('b')
+  const open = () => a.open({capMicros: 20000})
+  const x = turn(), y = turn(), z = turn()
+  let m = open()
+  const other = b.open()
+  const results = await Promise.all([m.reserve({...x,paired:true}),m.reserve({...y,paired:true}),other.reserve({...z,paired:true})])
+  assert.ok(results.every(r => r.paired))
+  const part = (r,part) => ({...r,part})
+  assert.throws(() => m.record(x))
+  assert.throws(() => other.record(part(x,'native')))
+  assert.equal(m.record(part(x,'wire')),false)
+  assert.equal(m.record(part(y,'native')),false)
+  assert.equal(m.release(y).released,false)
+  assert.equal(other.record(part(z,'native')),false)
+  m = open()
+  assert.throws(() => m.record({...x,part:'native',costMicros:5}))
+  assert.throws(() => m.record({...y,part:'wire',inputTokens:6}))
+  assert.equal(m.receipts().length,0)
+  assert.equal(m.record(part(y,'wire')),true)
+  assert.equal(m.record(part(x,'native')),true)
+  assert.equal(m.record(part(x,'wire')),true)
+  a.state.fail = true
+  await assert.rejects(m.flush())
+  assert.equal(events.size,0)
+  a.state.fail = false
+  await open().flush()
+  assert.equal(events.size,2)
+  assert.deepEqual(Object.keys(events.get(x.id).properties).sort(),['amount_aud_1e8','service'])
+  assert.equal(other.receipts().length,0)
+})
+
+test('one balance cannot fund AI and a claw day together in either order', async t => {
+  const {account, db, turn} = harness(t)
+  db.exec(`CREATE TABLE credit_topups(account_id,commit_cents,commit_id,paid_at);
+    CREATE TABLE credit_usage(transaction_id PRIMARY KEY,account_id,kind,cents,created_at,sent_at);`)
+  const now = Date.now()
+  const day = {day:new Date(now).toISOString().slice(0,10),now,cents:2,balanceE8:2000000}
+  for (const name of ['a','b']) {
+    db.prepare("INSERT INTO credit_topups VALUES(?,2,?,?)").run(name,'commit-'+name,now)
+    const owner = account(name)
+    owner.state.remaining = 2000000
+    const m = owner.open({sharedAlias:name,capMicros:20000})
+    if (name === 'a') {
+      const holds = await Promise.all([m.reserve(turn()),m.reserve(turn())])
+      assert.equal(holds.filter(x=>x.funded).length,1)
+      assert.equal(m.holdDay(day),false)
+    } else {
+      assert.ok(m.holdDay(day))
+      assert.ok(m.holdDay(day))
+      assert.equal((await m.reserve(turn())).funded,false)
+    }
+  }
+})
+
+test('verified top-ups and Claw days reconcile alongside pending AI', async t => {
+  const {account, db, turn} = harness(t)
+  db.exec(`CREATE TABLE credit_topups(account_id,commit_cents,commit_id,paid_at);
+    CREATE TABLE credit_usage(transaction_id PRIMARY KEY,account_id,kind,cents,created_at,sent_at);`)
+  const now = Date.now()
+  db.prepare("INSERT INTO credit_topups VALUES('a',10,'commit-a',?)").run(now)
+  const a = account('a')
+  const m = a.open({sharedAlias:'a'})
+  const row = turn()
+  a.state.remaining -= 2000000
+  await assert.rejects(m.reserve(row))
+  a.state.remaining += 2000000
+  await m.reserve(row)
+  m.record(row)
+  await m.flush()
+  assert.ok(m.holdDay({day:new Date(now).toISOString().slice(0,10), cents:2, now, balanceE8:10000000}))
+  db.prepare("UPDATE credit_usage SET sent_at=?").run(now)
+  db.prepare("INSERT INTO credit_topups VALUES('a',5,'new',?)").run(now)
+  a.state.extra = ['new']
+  a.state.remaining += 5000000 - 2000000 - 495
+  a.state.applied = a.state.posted = 495
+  assert.equal(await m.reconcile(),0)
+  const product_id = 'e4ffd4d3-956f-4ec7-97ef-bbfefd520d8d'
+  a.state.dayLines = [
+    {product_id,type:'usage',total:0.02},
+    {product_id,type:'applied_commit_or_credit',commit_id:'commit-a',total:-0.02}
+  ]
+  assert.equal(await m.reconcile(),1)
+  a.state.period = 'next'
+  a.state.dayLines = []
+  a.state.posted = a.state.applied = 0
+  const next = a.open({sharedAlias:'a'})
+  assert.equal((await next.reserve(turn())).funded,true)
+})
+
+test('settlement uses the rate at reservation even after the daily rate changes', async t => {
+  const {account,db,turn} = harness(t)
+  const a = account('a')
+  const row = turn()
+  const m = a.open()
+  await m.reserve(row)
+  const at = Date.parse(db.prepare('SELECT at FROM inference_calls').get().at)
+  a.open({toAudE8:(nanos,when) => {
+    assert.equal(when,at)
+    return Math.round(nanos * (when === at ? 0.15 : 0.2))
+  }}).record(row)
+  assert.equal(m.outstanding().settledNotPostedE8,495)
+})
+
+test('an unconfirmed day retry cannot block another payer', async t => {
+  const {account,turn} = harness(t)
+  const studio = account('studio')
+  const meter = studio.open()
+  const row = turn()
+  await meter.reserve(row)
+  meter.record(row)
+  studio.state.remaining -= 495
+  studio.state.posted = studio.state.applied = 495
+  const day = {async reconcile() { throw Error('unconfirmed day') }}
+  await assert.rejects(reconcileAccounts([day,meter]))
+  assert.equal(meter.receipts()[0].state,'reflected')
+})

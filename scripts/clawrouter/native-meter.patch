@@ -1,0 +1,85 @@
+diff --git a/worker/accounting.ts b/worker/accounting.ts
+index e999bbe..94e8543 100644
+--- a/worker/accounting.ts
++++ b/worker/accounting.ts
+@@ -4,6 +4,7 @@ import { dailyBudgetMessage, weeklyBudgetMessage, withLimitHint } from "./policy
+ import type { AuthorizedIdentity, BudgetChargeRequest, BudgetReserveRequest, BudgetSettleRequest, Env, ProviderConnection, UsageEvent } from "./types";
+ import { budgetLedgerAddress, dailyBudgetLedgerAddress, weeklyBudgetLedgerAddress, budgetPrincipal, providerBudgetLedgerAddress } from "./budget-scope.ts";
+ import { logCorrelationError } from "./correlation.ts";
++import { publishMeterReceipt } from './meter.ts';
+ import { chargeLedgerNamespace, ingestUsageNamespace, settleLedgerNamespace, musicCoverLedgerControl } from "./ledgers.ts";
+ import { randomId } from "./utils.ts";
+ import { HttpError } from "./http-error.ts";
+@@ -13,10 +14,11 @@ import type { PricingGap } from "./pricing.ts";
+ export interface AccountingSinks {
+   readonly budget: Env["BUDGET_LEDGER"];
+   readonly usage: Env["USAGE_LEDGER"];
++  readonly writer?: Env["METRONOME_WRITER"];
+   readonly queue: Env["USAGE_QUEUE"];
+ }
+ export function accountingSinks(env: Env): AccountingSinks {
+-  return { budget: env.BUDGET_LEDGER, usage: env.USAGE_LEDGER, queue: env.USAGE_QUEUE };
++  return { budget: env.BUDGET_LEDGER, usage: env.USAGE_LEDGER, queue: env.USAGE_QUEUE, writer: env.METRONOME_WRITER };
+ }
+
+ export interface BudgetReservation {
+@@ -234,6 +236,7 @@ async function publishUsage(sinks: AccountingSinks, event: UsageEvent, search?:
+     // A rejected send can still have been accepted. Reuse the event ID so
+     // direct recovery and later queue delivery converge on one stored row.
+     await ingestUsageNamespace(sinks.usage, event, undefined, search);
++    await publishMeterReceipt(sinks.writer, event);
+   }
+ }
+
+diff --git a/worker/ledgers.ts b/worker/ledgers.ts
+index 887f0b3..4e42a6d 100644
+--- a/worker/ledgers.ts
++++ b/worker/ledgers.ts
+@@ -505,10 +505,14 @@ function compareSqlText(left: string | null, right: string | null): number {
+ const grantUsageMetrics = ["requests", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costMicros"] as const;
+ function emptyGrantUsage(): GrantUsageTotals { return { requests: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: 0 }; }
+
++import { publishMeterReceipt } from './meter.ts';
+ export async function queue(batch: MessageBatch<QueueMessage>, env: Env): Promise<void> {
+   for (const message of batch.messages) {
+     try {
+-      if ("type" in message.body) await ingestUsage(env, message.body);
++      if ("type" in message.body) {
++        await ingestUsage(env, message.body);
++        await publishMeterReceipt(env.METRONOME_WRITER, message.body);
++      }
+       else {
+         const job = message.body;
+         const objectName = "ledger" in job ? job.ledger.objectName : `${job.tenant_id}:${job.policy_id}${job.principal_id ? `:${job.principal_id}` : ""}`;
+diff --git a/worker/meter.ts b/worker/meter.ts
+new file mode 100644
+index 0000000..1806ac5
+--- /dev/null
++++ b/worker/meter.ts
+@@ -0,0 +1,14 @@
++import type { Env, UsageEvent } from "./types.ts";
++
++// Private binding only. The writer owns pricing, payer resolution and durable delivery.
++export async function publishMeterReceipt(writer: Env["METRONOME_WRITER"], event: UsageEvent) {
++  if (!writer || event.provider !== "bedrock-au" || event.status !== "success" || event.status_code !== 200) return;
++  const { request_id, tenant_id, policy_id, credential_id, grant_key, provider, model,
++    input_tokens, output_tokens, cached_input_tokens, cache_write_input_tokens, actual_cost_micros } = event;
++  const reply = await writer.fetch("https://meter.internal/usage", {
++    method: "POST", redirect: "manual",
++    body: JSON.stringify({ request_id, tenant_id, policy_id, credential_id, grant_key, provider, model,
++      input_tokens, output_tokens, cached_input_tokens, cache_write_input_tokens, actual_cost_micros })
++  });
++  if (reply.status !== 204) throw Error("Private meter unavailable");
++}
+diff --git a/worker/types.ts b/worker/types.ts
+index c6a78ae..3fab799 100644
+--- a/worker/types.ts
++++ b/worker/types.ts
+@@ -38,6 +38,7 @@ export interface Env extends LargeHttpEnv {
+   USAGE_LEDGER: DurableObjectNamespace;
+   ACCESS_CONTROL: DurableObjectNamespace;
+   GRANT_CREDENTIALS: DurableObjectNamespace;
++  METRONOME_WRITER?: Fetcher;
+   USAGE_QUEUE: Queue<QueueMessage>;
+   CONTENT_ARCHIVE: R2Bucket;
+   CONTENT_CLEANUP: DurableObjectNamespace;

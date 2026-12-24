@@ -294,7 +294,7 @@ async function requireGst(
   }
   reject(503, 'Checkout is not configured')
 }
-function configured(env: CheckoutEnv) {
+function configured(env: CheckoutEnv, webhookOnly = false) {
   const live = keyMode(env.STRIPE_SECRET_KEY)
   const data = consoleData(env)
   if (
@@ -303,7 +303,12 @@ function configured(env: CheckoutEnv) {
     !env.STRIPE_WEBHOOK_SECRET ||
     !env.CHECKOUT_ORIGIN ||
     new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN ||
-    !env.CHECKOUT_ORIGIN.startsWith('https://')
+    (!env.CHECKOUT_ORIGIN.startsWith('https://') &&
+      !(
+        webhookOnly &&
+        live === false &&
+        env.CHECKOUT_ORIGIN === 'http://127.0.0.1:32886'
+      ))
   )
     reject(503, 'Checkout is not configured')
   return {
@@ -780,7 +785,7 @@ async function webhook(
     if (!g) return reject(404, 'Unavailable')
     env = isolated(env, g)
   }
-  const { db, stripe, live } = configured(env)
+  const { db, stripe, live } = configured(env, true)
   if (!env.STRIPE_WEBHOOK_SECRET) reject(503, 'Webhook not configured')
   const payload = await bounded(request, 262144)
   let event: Stripe.Event
