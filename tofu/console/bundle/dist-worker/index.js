@@ -27409,7 +27409,7 @@ function configured(env) {
   }
   const live = creditsMode(env);
   const data = consoleData(env);
-  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.usage_product_id !== void 0 && (!UUID.test(mc.usage_product_id) || mc.usage_product_id === mc.credit_product_id || mc.ai_product_id != null) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") && !(live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.usage_product_id !== void 0 && (!UUID.test(mc.usage_product_id) || mc.usage_product_id === mc.credit_product_id || mc.ai_product_id != null) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
     reject(503, "Credits are not configured");
   return {
     live,
@@ -27475,12 +27475,20 @@ function active(record3, now) {
   return start2 <= now && (end == null || now < Date.parse(text2(end) ?? ""));
 }
 __name(active, "active");
+function noInvoiceSchedule(schedule) {
+  if (schedule == null) return true;
+  const items = at(schedule, "schedule_items");
+  return typeof schedule === "object" && !Array.isArray(schedule) && Object.keys(schedule).every(
+    (key2) => ["credit_type", "schedule_items", "do_not_invoice"].includes(key2)
+  ) && at(schedule, "do_not_invoice") === false && Array.isArray(items) && items.length === 0;
+}
+__name(noInvoiceSchedule, "noInvoiceSchedule");
 function checkContract(record3, customer, mc, now) {
   const id3 = text2(at(record3, "id"));
   const commits = at(record3, "commits");
   const credits = at(record3, "credits") ?? [];
   if (!Array.isArray(commits) || !Array.isArray(credits) || !Array.isArray(at(record3, "transitions")) || !Array.isArray(at(record3, "scheduled_charges")) || commits.some(
-    (c) => at(c, "type") !== "PREPAID" || at(c, "invoice_schedule") != null || at(c, "invoice_contract") != null
+    (c) => at(c, "type") !== "PREPAID" || !noInvoiceSchedule(at(c, "invoice_schedule")) || at(c, "invoice_contract") != null
   ) || credits.some((c) => at(c, "invoice_schedule") != null))
     unavailable2();
   if (!id3 || at(record3, "customer_id") !== customer || at(record3, "rate_card_id") !== mc.rate_card_id || !active(record3, now) || [
@@ -27509,7 +27517,7 @@ function checkContract(record3, customer, mc, now) {
   if (mc.usage_product_id) {
     const schedule = at(record3, "usage_statement_schedule");
     const anchor = text2(at(schedule, "billing_anchor_date")) ?? "";
-    if (!UUID.test(id3) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id3 === customer || !["MONTHLY", "monthly"].includes(text2(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?Z$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
+    if (!UUID.test(id3) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id3 === customer || !["MONTHLY", "monthly"].includes(text2(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
       unavailable2();
   }
   return id3;
@@ -28282,10 +28290,10 @@ async function requireGst(env, stripe, live, coupon) {
   reject2(503, "Checkout is not configured");
 }
 __name(requireGst, "requireGst");
-function configured2(env) {
+function configured2(env, webhookOnly = false) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
   const data = consoleData(env);
-  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://") && !(webhookOnly && live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886"))
     reject2(503, "Checkout is not configured");
   return {
     live,
@@ -28604,7 +28612,7 @@ async function webhook(request, env, accounts) {
     if (!g) return reject2(404, "Unavailable");
     env = isolated(env, g);
   }
-  const { db, stripe, live } = configured2(env);
+  const { db, stripe, live } = configured2(env, true);
   if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
   const payload = await bounded(request, 262144);
   let event2;
