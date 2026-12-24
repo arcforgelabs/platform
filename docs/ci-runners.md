@@ -28,6 +28,13 @@ boat ci               # recent jobs and refusals
 The GitHub billing page of the enterprise shows the included amount. The API
 does not.
 
+## What Boat does not run
+
+The `snapshots` and `guards` role parts, the native builds and the gate jobs
+stay on GitHub. Boat's image lacks `yq` and `shellcheck`, so the affected lanes
+install the versions of GitHub's image first. On 24 December 2026 one run of
+every lane on `boat-small` cost about USD 0.27.
+
 ## Change or fall back
 
 ```sh
