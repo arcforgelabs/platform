@@ -406,6 +406,8 @@ openclaw_gateway_seed_whole:
 # Internal hosts use their own profile, not customers/<id>.yaml.
 # Existing customer calls keep their current version and identity.
 openclaw_gateway_profile: customer
+# Only evaluated before creating the customer account or home.
+openclaw_gateway_isolation_rollout: true
 openclaw_gateway_internal: {}
 # Team storage: root on ext4, worktrees on a separate noatime Btrfs mount, the
 # service guard and stock worktreeRoot. On for the internal team profile and

@@ -109,6 +109,27 @@ class Desktop(unittest.TestCase):
 
 
 class IsolatedDock(unittest.TestCase):
+    def test_new_customer_default_preserves_existing_profiles(self):
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+        self.assertIs(defaults['openclaw_gateway_isolation_rollout'], True)
+        steps = yaml.safe_load((ROLE / 'tasks/isolation-profile.yml').read_text())
+        expression = next(step['ansible.builtin.set_fact']['openclaw_gateway_isolated']
+                          for step in steps if 'ansible.builtin.set_fact' in step)
+        for profile, account, home, marker, rollout, expected in [
+            ('customer', None, False, False, True, True),
+            ('customer', None, False, False, False, False),
+            ('customer', ['existing'], False, False, True, False),
+            ('customer', None, True, False, True, False),
+            ('customer', ['existing'], True, True, False, True),
+            ('team', None, False, False, True, False),
+        ]:
+            variables = dict(openclaw_gateway_profile=profile, openclaw_gateway_user='openclaw',
+                             openclaw_gateway_isolation_rollout=rollout,
+                             ansible_facts=dict(getent_passwd=dict(openclaw=account)),
+                             arc_profile=dict(stat=dict(exists=marker)), arc_home=dict(stat=dict(exists=home)))
+            result = Templar(loader=DataLoader(), variables=variables).template(trust_as_template(expression))
+            self.assertIs(result, expected, variables)
+
     def test_chrome_sandbox(self):
         image = (ROLE / 'files/tigervnc.Dockerfile').read_text()
         self.assertIn('google-chrome-stable', image)
