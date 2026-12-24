@@ -109,10 +109,11 @@ jobs:
       # so a Blacksmith fault never blocks a merge. The own box wins when both
       # are on. Turn the variable off on go-public day.
       #
-      # PLATFORM_CI_RUNNER can instead name a Boat VM size, boat-small or boat,
-      # with the same first-attempt rule (docs/ci-runners.md). Boat runs Ubuntu
-      # 24.04. If Boat refuses a job it stays queued: set the variable to off,
-      # cancel the run and re-run all jobs.
+      # PLATFORM_CI_RUNNER can instead name a Boat VM size, boat-small or boat.
+      # Only the lanes with a big setup (sign-in and security monitoring) move
+      # there, on first attempts; every other lane stays on GitHub
+      # (docs/ci-runners.md). Boat runs Ubuntu 24.04. If Boat refuses a job it
+      # stays queued: set the variable to off, cancel and re-run all jobs.
       env:
         BOX: ${{ vars.PLATFORM_CI_BOX }}
         RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
@@ -138,11 +139,11 @@ jobs:
           echo "blacksmith=$blacksmith"
           echo "boat=$boat"
         } >> "$GITHUB_OUTPUT"
-        echo "heavy lanes on the own box: $box; on Blacksmith: $blacksmith; on Boat: ${boat:-false}"
+        echo "heavy lanes on the own box: $box; on Blacksmith: $blacksmith; big-setup lanes on Boat: ${boat:-false}"
     - name: Select lanes from changed paths
       id: scope
       env:
-        ROLE_RUNNER: ${{ steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.boat || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+        ROLE_RUNNER: ${{ steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
         REUSE_LANES: checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
         REUSE: ${{ vars.PLATFORM_CI_REUSE }}
         GH_TOKEN: ${{ github.token }}
@@ -191,22 +192,9 @@ jobs:
   check-additional:
     needs: preflight
     if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # check-shard (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
       env:
@@ -346,22 +334,9 @@ jobs:
   checks-services:
     needs: preflight
     if: needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-console (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -496,22 +471,9 @@ jobs:
   checks-edge:
     needs: preflight
     if: needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-edge-logs (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -621,22 +583,9 @@ jobs:
   checks-identity:
     needs: preflight
     if: needs.preflight.outputs.checks_keycloak == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-keycloak (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -676,22 +625,9 @@ jobs:
   checks-customer-stacks:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_tofu_test == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-customers-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -747,22 +683,9 @@ jobs:
   checks-estate:
     needs: preflight
     if: needs.preflight.outputs.checks_estate_tofu_test == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-estate-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -908,22 +831,9 @@ jobs:
   security-fast:
     needs: preflight
     if: needs.preflight.outputs.security_fast == 'true'
-    runs-on: ${{ needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -1108,9 +1018,7 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
-    # Two parts stay on GitHub. snapshots: no promtool package on Boat's Ubuntu 24.04.
-    # guards: its container package install passed its 120 s limit on Boat.
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || matrix.part != 'snapshots' && matrix.part != 'guards' && needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     # 30: on a slow runner the apt step (7 min) and the tool shelf test
     # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
     timeout-minutes: 30
@@ -1478,7 +1386,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [worker-1, worker-2, worker-3, browser, build]
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -1544,7 +1452,7 @@ jobs:
     # rounds each job up to a whole minute.
     needs: preflight
     if: needs.preflight.outputs.checks_extensions == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1704,7 +1612,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [setup, profiles, config, settings, internal, sandbox, beta]
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     # 20: the apt step alone passed 10 on a slow runner mirror (PR #1697).
     timeout-minutes: 20
     steps:
@@ -2061,7 +1969,7 @@ jobs:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-workstation-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-workstation'] }}
   lane-pass-markers:
-    # On a Blacksmith or Boat runner, actions/cache writes to the provider's cache,
+    # On a Blacksmith runner, actions/cache writes to Blacksmith's own cache,
     # which preflight cannot see (it asks GitHub's caches API). This small
     # GitHub job saves the markers of the lanes that passed there, so
     # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on. It
@@ -2069,7 +1977,7 @@ jobs:
     # on every runner: those lanes run in parts, and only the one result of all
     # its parts says the lane passed.
     needs: [preflight, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.preflight.outputs.boat != '' || needs.checks-ui.result == 'success' || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-ui.result == 'success' || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -2080,7 +1988,7 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
-    - if: (needs.preflight.outputs.blacksmith == 'true' || needs.preflight.outputs.boat != '') && needs.checks-extensions.result == 'success'
+    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
