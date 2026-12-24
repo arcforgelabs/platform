@@ -109,11 +109,31 @@ class Desktop(unittest.TestCase):
 
 
 class IsolatedDock(unittest.TestCase):
+    def test_chrome_sandbox(self):
+        image = (ROLE / 'files/tigervnc.Dockerfile').read_text()
+        self.assertIn('google-chrome-stable', image)
+        self.assertNotIn('--no-sandbox', image)
+        tasks = yaml.safe_load((ROLE / 'tasks/isolated-desktop.yml').read_text())
+        setup = tasks[-1]['block'][-1]['block']
+        args = next(step['vars']['desktop_args'] for step in setup if 'desktop_args' in step.get('vars', {}))
+        for arg in ('--user=1000:1000', '--cap-drop=ALL', '--read-only', '--security-opt=no-new-privileges',
+                    '--security-opt=seccomp={{ desktop_dir }}/chrome.json'):
+            self.assertIn(arg, args)
+        rules = next(step['vars']['chrome_rules'] for step in setup if 'chrome_rules' in step.get('vars', {}))
+        self.assertEqual({name for rule in rules for name in rule['names']}, {'clone', 'unshare', 'chroot'})
+        for rule in rules:
+            if rule['names'] == ['clone']:
+                arg, = rule['args']
+                self.assertEqual((arg['index'], arg['op'], arg['value']), (0, 'SCMP_CMP_MASKED_EQ', 0x7e020000))
+                self.assertIn(arg['valueTwo'], (0x10000000, 0x20000000, 0x70000000))
+            elif rule['names'] == ['unshare']:
+                self.assertEqual(rule['args'], [dict(index=0, value=0x10000000, op='SCMP_CMP_EQ')])
+
     def test_console_icons_for_stock_apps(self):
         image = (ROLE / 'files/tigervnc.Dockerfile').read_text()
         self.assertIn('librsvg2-common', image)
         for slot, app, icon, color in [
-            (1, 'firefox-esr', 'globe', '#74d4ff'),
+            (1, 'google-chrome', 'globe', '#74d4ff'),
             (2, 'thunar', 'folder', '#fee685'),
             (3, 'xfce4-terminal', 'terminal', '#ffffff'),
         ]:
