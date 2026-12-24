@@ -1,0 +1,29 @@
+# Blacksmith Testbox for trusted maintainers, driven by stock Crabbox.
+# Manual start only: no pull request or push runs it, and it is not a CI gate.
+# It holds no secrets and has read-only repository access. Blacksmith bills by
+# the minute, so the job stops after 15 minutes (docs/ci-runners.md).
+name: Blacksmith Testbox
+on:
+  workflow_dispatch:
+    inputs:
+      testbox_id:
+        type: string
+        description: Testbox session ID
+        required: true
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+    - name: Begin Testbox
+      uses: useblacksmith/begin-testbox@d5b883fecd6a7581c3f7467543b819abf8b80bbf # v2
+      with:
+        testbox_id: ${{ inputs.testbox_id }}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Run Testbox
+      if: success()
+      uses: useblacksmith/run-testbox@9b976c32aa3bcbffb348889673585a5deee1b2f3 # v2

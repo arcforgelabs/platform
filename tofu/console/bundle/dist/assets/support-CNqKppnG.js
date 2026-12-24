@@ -1,1 +1,0 @@
-import{u as e}from"./page-BOhMGd0T.js";var t=e;export{t as component};

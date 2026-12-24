@@ -54,6 +54,27 @@ class Migrations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pinned prefix"):
             m.apply(self.query, self.entries)
 
+    def test_dashboard_admin_changes_only_the_fixed_active_caller(self):
+        m.apply(self.query, self.entries)
+        def caller(name, user, org, status):
+            self.db.execute("INSERT INTO callers (id, name, token_hash, github_login, github_user_id, org_login, status) VALUES (?,?,?,?,?,?,?)",
+                            (name, name, "hash-" + name, name, user, org, status))
+            self.db.commit()
+        roles = lambda: {r[0]: r[1] for r in self.db.execute("SELECT id, dashboard_role FROM callers")}
+        user = m.DASHBOARD_ADMINS[0]
+        caller("other", 1, m.ORG, "active")
+        caller("elsewhere", user, "openclaw", "active")
+        caller("disabled", user, m.ORG, "disabled")
+        with self.assertRaisesRegex(ValueError, "one active caller"):
+            m.grant_dashboard_admin(self.query)
+        self.assertEqual(set(roles().values()), {"none"})
+        caller("samuel", user, "ArcForgeLabs", "active")
+        for _ in range(2):
+            m.grant_dashboard_admin(self.query)
+            self.assertEqual(roles(), {"other": "none", "elsewhere": "none", "disabled": "none", "samuel": "admin"})
+        with self.assertRaisesRegex(ValueError, "unknown job"):
+            m.main(["--sql"])
+
     def test_tampered_input_refuses_before_provider(self):
         with tempfile.TemporaryDirectory() as folder:
             f = Path(folder)

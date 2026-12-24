@@ -19,9 +19,13 @@ import time
 
 TARGET = "prod-forge-gateway"
 ACCOUNT = "samuel-direct"
-CONSOLE_CUT = "5bd54359cc7f91a388ab1ab621cfaca091810731"
-CONSOLE_ORDER = "console-2399-release-5bd54359"
-CONSOLE_PLAN = ("console-plan-2399", "console-plan-2399-status")
+# The reviewed Worker names the #2688 cut. A squash commit cannot name itself,
+# so the operator names the installed commit and the order binds to it.
+CONSOLE_WORKER = "5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872"
+CONSOLE_ORDER = "console-2688-release"
+CONSOLE_ISSUE = "https://github.com/arcforgelabs/platform/issues/2688"
+CONSOLE_ACCOUNT = "samuel-direct-console-release"
+CONSOLE_PLAN = ("console-plan-2688", "console-plan-2688-status")
 CONSOLE_PLAN_ROOT = "/run"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
@@ -184,8 +188,9 @@ MODES = {
 
 
 def parse_request(argv):
-    if len(argv) == 3 and argv[0] in CONSOLE_PLAN and argv[1:] == [CONSOLE_CUT, CONSOLE_ORDER]:
-        return CONSOLE_CUT, CONSOLE_ORDER, None
+    if (len(argv) == 3 and argv[0] in CONSOLE_PLAN and SHA.fullmatch(argv[1])
+            and argv[2] == CONSOLE_ORDER):
+        return argv[1], CONSOLE_ORDER, None
     if (len(argv) == 2 and (argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status") or SHA.fullmatch(argv[0]))
             and JOURNAL.fullmatch(argv[1])):
         return argv[0], argv[1], None
@@ -591,36 +596,47 @@ def console_plan_tail(output):
             "resources=" + ",".join(sorted(resources)), "attributes=" + ",".join(sorted(attributes))]
 
 
-def console_2399_receipt(journals, action, digest, status):
+def console_order(journals):
+    """This order's rows. Earlier orders stay in the journal and must be complete."""
+    private_journal(journals.journal_file(CONSOLE_ACCOUNT), trusted_file)
+    rows = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
+    ended = {(row.get("journal"), row.get("job")) for row in rows if row["event"] == "end"}
+    if any(row["event"] == "start" and row.get("journal") != CONSOLE_ORDER
+           and (row.get("journal"), row.get("job")) not in ended for row in rows):
+        raise ValueError("an earlier Console order requires reconciliation")
+    return [row for row in rows if row.get("journal") == CONSOLE_ORDER]
+
+
+def console_2688_receipt(journals, action, digest, status, sha):
     """Called under the ordinary apply's Console lock. No new command or grant."""
-    account = "samuel-direct-console-release"
-    private_journal(journals.journal_file(account), trusted_file)
-    rows = journals.journal_entries(account, strict=True)
-    record = dict(journal=CONSOLE_ORDER, source=CONSOLE_CUT, target="tofu/console")
-    if (not re.fullmatch("[0-9a-f]{64}", digest) or action not in ("review", "start", "end")
+    rows = console_order(journals)
+    record = dict(journal=CONSOLE_ORDER, source=sha, target="tofu/console")
+    if (not re.fullmatch("[0-9a-f]{64}", digest) or not SHA.fullmatch(sha)
+            or action not in ("review", "start", "end")
             or [row["event"] for row in rows] != ["open", "start", "end"] + (["start"] if action == "end" else [])
             or any(row.get(k) != v for row in rows for k, v in record.items())
-            or rows[0].get("order") != "https://github.com/arcforgelabs/platform/issues/2399"
-            or any(row.get("job") != "console-2399-plan" or row.get("caller") != "samuel"
+            or rows[0].get("order") != CONSOLE_ISSUE
+            or any(row.get("job") != "console-2688-plan" or row.get("caller") != "samuel"
                    or row.get("command") != "platform-tofu plan tofu/console" for row in rows[1:3])
             or rows[2].get("exit") != 0 or rows[2].get("provider_exit") != 0
-            or rows[2]["tail"][:2] != ["add=0 change=2 destroy=0",
-                                        "resources=cloudflare_workers_kv.claws,cloudflare_workers_script.console"]):
+            or rows[2]["tail"][:2] != ["add=0 change=1 destroy=0",
+                                        "resources=cloudflare_workers_script.console"]):
         raise ValueError("Console order requires reconciliation")
     if action == "review":
         return
-    record.update(job="console-2399-apply", caller="samuel", plan_sha256=digest,
-                  command="platform-tofu apply tofu/console " + CONSOLE_CUT)
+    record.update(job="console-2688-apply", caller="samuel", plan_sha256=digest,
+                  command="platform-tofu apply tofu/console " + sha)
     if action == "end":
         if any(rows[3].get(k) != v for k, v in record.items()):
             raise ValueError("Console apply start differs")
         record.update(exit=int(status), tail=["saved plan applied" if status == "0" else "reconcile before retry"])
-    journals.journal_append(account, dict(record, event=action), durable=True)
+    journals.journal_append(CONSOLE_ACCOUNT, dict(record, event=action), durable=True)
 
 
 def console_plan(approval, launcher):
     role, shelf = approval.role, approval.shelf
-    approval.account = "samuel-direct-console-release"
+    approval.account = CONSOLE_ACCOUNT
+    sha = approval.sha
     role.host_lock(role.TOOLS_LOCK)
     role.host_lock("console")
     role.host_lock(role.ROLE_LOCK, shared=True)
@@ -628,11 +644,11 @@ def console_plan(approval, launcher):
         raise ValueError("Console plan launcher changed")
     journals = approval.journal_owner()
     account = approval.account
-    entries = journals.journal_entries(account, strict=True)
     if approval.argv[0] == CONSOLE_PLAN[1]:
+        entries = journals.journal_entries(account, strict=True)
         print(json.dumps([e for e in entries if e.get("journal") == CONSOLE_ORDER]))
         return 0
-    if entries:
+    if console_order(journals):
         raise ValueError("Console plan already opened; reconcile the original journal")
     units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend",
                             "--type=service", "--state=active,activating,deactivating,reloading",
@@ -643,23 +659,25 @@ def console_plan(approval, launcher):
     if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
         raise ValueError("unexpected Console repository")
     github = approval.load("console_plan_github", shelf / "libexec/platform-runner/platform-github-token")
-    role.resolve(github.github, repo, github.installation_token({"contents": "read"}), CONSOLE_CUT, trains=False)
-    role.ci_gate_passed(repo, CONSOLE_CUT)
+    role.resolve(github.github, repo, github.installation_token({"contents": "read"}), sha, trains=False)
+    role.ci_gate_passed(repo, sha)
     installed = role.installed_source()
     current = Path(installed.snapshot(installed.selected()))
     tofu = approval.trusted(shelf / "sbin/platform-tofu")
     for path in (launcher, tofu):
         if path.read_bytes() != (current / "ansible/roles/gateway-runner/files" / path.name).read_bytes():
             raise ValueError("installed Console plan tools differ")
-    with tempfile.TemporaryDirectory(prefix="console-2399-", dir=CONSOLE_PLAN_ROOT) as dest:
-        installed.checkout(CONSOLE_CUT, dest)
+    with tempfile.TemporaryDirectory(prefix="console-2688-", dir=CONSOLE_PLAN_ROOT) as dest:
+        installed.checkout(sha, dest)
+        worker = Path(dest, "tofu/console/bundle/dist-worker/index.js").read_bytes()
+        if hashlib.sha256(worker).hexdigest() != CONSOLE_WORKER:
+            raise ValueError("Console source does not hold the reviewed Worker")
         native = approval.load("console_plan_native", shelf / "sbin/platform-ordinary-provider")
         if approval.admitted_session(native) != approval.session:
             raise ValueError("Console plan session changed")
-        record = dict(journal=CONSOLE_ORDER, source=CONSOLE_CUT, target="tofu/console")
-        journals.journal_append(account, dict(record, event="open",
-                                order="https://github.com/arcforgelabs/platform/issues/2399"), durable=True)
-        record.update(job="console-2399-plan", caller="samuel", command="platform-tofu plan tofu/console")
+        record = dict(journal=CONSOLE_ORDER, source=sha, target="tofu/console")
+        journals.journal_append(account, dict(record, event="open", order=CONSOLE_ISSUE), durable=True)
+        record.update(job="console-2688-plan", caller="samuel", command="platform-tofu plan tofu/console")
         journals.journal_append(account, dict(record, event="start"), durable=True)
         # An interruption leaves the start unresolved. Never infer success or replay.
         result = subprocess.run([str(tofu), "plan", "tofu/console"], cwd=dest, stdin=subprocess.DEVNULL,

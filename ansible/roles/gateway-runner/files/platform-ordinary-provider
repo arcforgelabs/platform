@@ -145,8 +145,20 @@ def native_probe(argv):
         raise ValueError("native SSH qualification command failed or timed out") from None
 
 
-def console_release(argv):
-    return argv == ["apply", "tofu/console", "5bd54359cc7f91a388ab1ab621cfaca091810731"]
+CONSOLE_WORKER = "5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872"
+
+
+def console_apply(argv):
+    return (len(argv) == 3 and argv[:2] == ["apply", "tofu/console"]
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
+
+
+def console_release(argv, source):
+    """The #2688 cut, named by its reviewed Worker in the copied source."""
+    if not console_apply(argv):
+        return False
+    worker = Path(source, "tofu/console/bundle/dist-worker/index.js")
+    return worker.is_file() and hashlib.sha256(worker.read_bytes()).hexdigest() == CONSOLE_WORKER
 
 
 def fleet_snapshot(argv):
@@ -183,8 +195,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         digest = r"[0-9a-f]{40}"
         journal = r"[a-z0-9][a-z0-9-]{2,63}"
         expected_forms = ((digest + "|status|archive-migrate-status|console-d1-004[123]-status", journal),
-                          ("console-plan-2399(?:-status)?", "5bd54359cc7f91a388ab1ab621cfaca091810731",
-                           "console-2399-release-5bd54359"),
+                          ("console-plan-2688(?:-status)?", digest, "console-2688-release"),
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-004[123](?:-reconcile)?", digest, journal),
                           ("reef-support-apply|reef-support-approval-check", digest, journal, r"[0-9a-f]{64}"),
                           ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),
@@ -344,9 +355,8 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         raise ValueError("native authentication floor changed during admission")
     if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
         raise ValueError("native trust changed during admission")
-    if console_release(argv):
-        if account.pw_name != "samuel":
-            raise ValueError("Console release requires Samuel's hardware account")
+    if console_apply(argv):
+        # main() requires Samuel when the copied source is the reviewed cut.
         return account.pw_name
     if fleet_snapshot(argv):
         if account.pw_name != "samuel":
@@ -389,9 +399,9 @@ def main(argv):
         admitted = native_admission(argv)  # recheck after source copy, immediately before effects
         with context.start(__file__, sha, source=dest, authority="installed") as job:
             env = dict(PATH=rs.PATH, HOME="/root", LANG="C.UTF-8")
-            if console_release(argv):
+            if console_release(argv, dest):
                 if admitted != "samuel":
-                    raise ValueError("Console release lost native admission")
+                    raise ValueError("Console release requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted
             if fleet_snapshot(argv):
                 # The attended shell also checks the invoker. Never inherit caller values.

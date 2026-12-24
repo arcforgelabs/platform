@@ -1,0 +1,1 @@
+function e(e,...t){let n=e.trim().toLowerCase();return!n||t.some(e=>e?.toLowerCase().includes(n))}export{e as t};
