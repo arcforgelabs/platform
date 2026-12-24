@@ -3,6 +3,7 @@
 - name: Check the native desktop attachment
   ansible.builtin.assert:
     that:
+      - ansible_facts.architecture == 'x86_64'
       - openclaw_gateway_config_want.desktop.host.port == openclaw_gateway_desktop_port
       - openclaw_gateway_config_want.desktop.host.passwordFile == openclaw_gateway_desktop_dir ~ '/password'
       - not openclaw_gateway_config_want.desktop.host.managed | default(false) | bool
@@ -70,6 +71,19 @@
 
         - name: Build TigerVNC with the Platform desktop defaults
           block:
+            - name: Pin Google's signing key for the desktop image
+              ansible.builtin.get_url:
+                url: "{{ openclaw_gateway_chrome_key_url }}"
+                dest: "{{ desktop_context.path }}/google-linux.asc"
+                checksum: sha256:54dea5f6c2a26091578cf52a999cebc6b64df478d37ad4dce96376b711e3b27c
+                mode: "0644"
+              changed_when: false
+            - name: Refresh the image layer when Google's stable repository changes
+              ansible.builtin.get_url:
+                url: https://dl.google.com/linux/chrome/deb/dists/stable/InRelease
+                dest: "{{ desktop_context.path }}/InRelease"
+                mode: "0644"
+              changed_when: false
             - ansible.builtin.copy:
                 src: desktop/
                 dest: "{{ desktop_context.path }}/"
@@ -96,6 +110,43 @@
             path: "{{ desktop_dir }}"
             state: directory
             mode: "0700"
+
+        - name: Pin the upstream Moby default syscall policy
+          ansible.builtin.get_url:
+            url: https://raw.githubusercontent.com/moby/profiles/8c7b0d245fcc96dcb12ded02e1c2a976933cda90/seccomp/default.json
+            checksum: sha256:3320527d4568265ac97a077609b1bfd4cfd0d789eeb9239b7e094b1526675406
+            dest: "{{ desktop_dir }}/moby.json"
+            mode: "0600"
+
+        - ansible.builtin.slurp:
+            src: "{{ desktop_dir }}/moby.json"
+          register: desktop_moby
+
+        - name: Allow Chrome to create its nested sandbox inside the unprivileged desktop
+          ansible.builtin.copy:
+            dest: "{{ desktop_dir }}/chrome.json"
+            mode: "0600"
+            content: "{{ policy | combine({'syscalls': policy.syscalls + chrome_rules}) | to_json }}"
+          vars:
+            policy: "{{ desktop_moby.content | b64decode | from_json }}"
+            # Only these namespace combinations under Moby's x86 clone mask.
+            # chroot still requires a capability available only in the child namespace.
+            chrome_rules:
+              - names: [chroot]
+                action: SCMP_ACT_ALLOW
+              - names: [unshare]
+                action: SCMP_ACT_ALLOW
+                args: [{index: 0, value: 268435456, op: SCMP_CMP_EQ}]  # NEWUSER
+              - names: [clone]
+                action: SCMP_ACT_ALLOW
+                args: [{index: 0, value: 2114060288, valueTwo: 268435456, op: SCMP_CMP_MASKED_EQ}]  # NEWUSER
+              - names: [clone]
+                action: SCMP_ACT_ALLOW
+                args: [{index: 0, value: 2114060288, valueTwo: 536870912, op: SCMP_CMP_MASKED_EQ}]  # NEWPID
+              - names: [clone]
+                action: SCMP_ACT_ALLOW
+                args: [{index: 0, value: 2114060288, valueTwo: 1879048192, op: SCMP_CMP_MASKED_EQ}]  # NEWUSER|NEWPID|NEWNET
+          register: desktop_policy
 
         - name: Generate the two native TigerVNC password formats
           ansible.builtin.shell: |
@@ -126,9 +177,33 @@
 
         - name: Replace a stale desktop without deleting the home volume
           ansible.builtin.command: docker rm -f openclaw-desktop
-          when: current_desktop.stdout != '' and desktop_state.stdout != desktop_id.stdout ~ ' ' ~ desktop_network
+          when: current_desktop.stdout != '' and (desktop_policy.changed or desktop_state.stdout != desktop_id.stdout ~ ' ' ~ desktop_network)
           changed_when: true
           register: stale
+
+        - name: Upgrade only the unmodified Platform Firefox shortcut in existing homes
+          ansible.builtin.command:
+            argv:
+              - docker
+              - run
+              - --rm
+              - --network=none
+              - --user=1000:1000
+              - --cap-drop=ALL
+              - --security-opt=no-new-privileges
+              - --read-only
+              - --mount=type=volume,src=openclaw-desktop-home,dst=/home/sandbox
+              - "{{ desktop_image }}"
+              - /bin/sh
+              - -ec
+              - |
+                file=.config/xfce4/panel/launcher-1/firefox-esr.desktop
+                if [ -f "$file" ] && [ ! -L "$file" ] &&
+                   echo "38d8c8d0dc27685f442ab2197a6051758676e690c408242bdc2bdac393f6d768  $file" | sha256sum -c --status; then
+                  cp -T --remove-destination /usr/share/arcforge/browser.desktop "$file"
+                fi
+          when: current_desktop.stdout == '' or stale.changed
+          changed_when: false
 
         - name: Publish only the authenticated loopback desktop
           ansible.builtin.command:
@@ -145,6 +220,8 @@
               - --cap-drop=ALL
               - --security-opt=no-new-privileges
               - --read-only
+              - --security-opt=seccomp={{ desktop_dir }}/chrome.json
+              - --shm-size=512m
               - --tmpfs=/tmp
               - --tmpfs=/run/user/1000:uid=1000,gid=1000,mode=0700
               - --env=XDG_RUNTIME_DIR=/run/user/1000
