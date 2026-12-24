@@ -192,13 +192,19 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     # check-shard (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
       env:
@@ -341,13 +347,19 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     # checks-console (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -485,13 +497,19 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     # checks-edge-logs (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -604,13 +622,19 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     # checks-keycloak (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -653,13 +677,19 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     # checks-customers-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -718,13 +748,19 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     # checks-estate-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -873,13 +909,19 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.boat || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -1594,13 +1636,19 @@ jobs:
       KC_URL: http://localhost:8089
       KC_ADMIN_PASSWORD: local-test-only
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -1758,13 +1806,19 @@ jobs:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
       GRAFANA_KEY_FPR: B53AE77BADB630A683046005963FA27710458545
     steps:
-    # Boat's image has no yq, which GitHub's images include.
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
     - if: needs.preflight.outputs.boat != ''
-      name: Add yq on Boat, by checksum
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
       run: |
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
         echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
         sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+        echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
