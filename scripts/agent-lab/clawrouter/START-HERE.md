@@ -5,8 +5,8 @@ Read the [local setup and testing guide](ClawRouter-local-guide.md) before using
 ## What has shipped
 
 - [PR #2696](https://github.com/arcforgelabs/platform/pull/2696) merged per-request billing. [PR #2695](https://github.com/arcforgelabs/platform/pull/2695) merged the combined preview and launchers. Start from current main. Old local patch exports predate review fixes.
-- At the 24 December 2026 check, the shared preview was running on port 32886 with the older daily-total Worker and billing service. Check the current hashes against the guide before assuming an upgrade is still needed. Preserve the shared checkout and avoid a second preview.
-- The offline checks passed on 5d5471d5. They cover the Worker and meter with fake services. They do not verify live Metronome latency or the installed billing service. The original OpenAI wallet benchmark and risk policy were separate experiments.
+- The lab was upgraded on 24 December 2026 at 05:55 UTC. It now runs the per-request Worker and billing service, including the [PR #2699](https://github.com/arcforgelabs/platform/pull/2699) upgrade fix. No charge had gone through the new build when checked at 11:26 UTC. Compare the current hashes with the guide before relying on this. Preserve the shared checkout and avoid a second preview.
+- The offline checks passed on 5d5471d5. They cover the Worker and meter with fake services. They do not verify live Metronome latency or live charges through the installed billing service. The original OpenAI wallet benchmark and risk policy were separate experiments.
 
 ## Resume locally
 
@@ -24,7 +24,7 @@ Read the [agent lab setup](../README.md), [billing service setup](../../support-
 
 ## Remaining work
 
-1. Coordinate an idle window before replacing shared services. Preserve outstanding holds. Upgrade the router, Worker, billing service and exchange-rate helper together if the older build is still installed.
+1. For any later upgrade, coordinate an idle window before replacing shared services. Preserve outstanding holds. Upgrade the router, Worker, billing service and exchange-rate helper together.
 2. Verify both payers, including incomplete streams and safe retries. The sandbox check changes balances and briefly stops billing. Local chats can spend real AWS money. Obtain approval for interruptions, writes or spend before those tests. Use the installed credential launchers. Keep secrets out of logs.
 3. Measure how long the app waits before model dispatch. Separate cached funds from actual Metronome lookups. Record each read and the complete credit check, then report the median, 95th and 99th percentiles. The guide explains the timing boundaries.
 4. Verify final AWS charges separately. Metronome balance changes alone cannot establish supplier cost.
