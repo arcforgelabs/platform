@@ -1,0 +1,90 @@
+---
+# Offline draft. Include outside shelf tags on the activation release only.
+- name: Install the one production recovery supervisor
+  when:
+    - inventory_hostname == 'REVIEW_GATEWAY'
+    - platform_writer_2059_install | default(false) is sameas true
+  vars:
+    writer_source: "{{ role_path }}/files/writer-2059"
+    writer_dir: /usr/libexec/writerstage-supervisor
+    writer_unit: /etc/systemd/system/writerstage-supervisor.service
+    writer_manifest: "{{ lookup('ansible.builtin.file', writer_source ~ '/manifest.json') | from_json }}"
+  block:
+    - name: Hold until both immutable releases and evidence bindings are reviewed
+      ansible.builtin.assert:
+        that:
+          - "false"
+          - platform_writer_2059_withdraw | default(false) is sameas false
+          - platform_direct_role_enabled is sameas true
+          - writer_manifest.files is mapping
+          - "'launch' in writer_manifest.files"
+          - writer_manifest.files | length > 1
+          - writer_manifest.shelf != writer_manifest.base
+          - platform_shelf == platform_tools_dir ~ '/releases/' ~ writer_manifest.shelf
+          - writer_manifest.unit is match('^[0-9a-f]{64}$')
+          - (lookup('ansible.builtin.file', writer_source ~ '/writerstage-supervisor.service', rstrip=false, lstrip=false) | hash('sha256')) == writer_manifest.unit
+    - name: Check the independent payload against the reviewed file list
+      ansible.builtin.assert:
+        that:
+          - item.key is match('^(launch|[A-Za-z_][A-Za-z0-9_]*[.]py)$')
+          - item.value is match('^[0-9a-f]{64}$')
+          - (lookup('ansible.builtin.file', writer_source ~ '/payload/' ~ item.key, rstrip=false, lstrip=false) | hash('sha256')) == item.value
+      loop: "{{ writer_manifest.files | dict2items }}"
+    - name: Verify deployment ownership and absence of previous admission
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -B, "{{ writer_source }}/check_install.py"]
+      check_mode: false
+      changed_when: false
+      no_log: true
+    - name: Report the single planned supervisor installation
+      ansible.builtin.debug:
+        msg: Stage the pinned root supervisor and start it once without a Staff grant.
+      changed_when: true
+      when: ansible_check_mode
+    - name: Install only under the production role lock
+      when: not ansible_check_mode
+      block:
+        - name: Record the one-use reservation and independent cleanup obligation
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, -I, -B, "{{ writer_source }}/reserve.py"]
+          no_log: true
+        - name: Create the independent supervisor directory
+          ansible.builtin.command:
+            argv: [/usr/bin/mkdir, -m, '0700', /usr/libexec/writerstage-supervisor]
+        - name: Stage only the pinned supervisor files
+          ansible.builtin.copy:
+            src: "{{ writer_source }}/payload/{{ item.key }}"
+            dest: "{{ writer_dir }}/{{ item.key }}"
+            owner: root
+            group: root
+            mode: '0600'
+            force: false
+            follow: false
+          loop: "{{ writer_manifest.files | dict2items }}"
+          diff: false
+        - name: Stage the static supervisor unit
+          ansible.builtin.copy:
+            src: "{{ writer_source }}/writerstage-supervisor.service"
+            dest: "{{ writer_unit }}"
+            owner: root
+            group: root
+            mode: '0644'
+            force: false
+            follow: false
+          diff: false
+        - name: Reload the manager without enabling the supervisor at boot
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+        - name: Bind file identities and loaded unit and spend the only start claim
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, -I, -B, "{{ writer_source }}/claim_start.py"]
+          no_log: true
+        - name: Start the fixed supervisor and wait for its readiness notification
+          ansible.builtin.systemd_service:
+            name: writerstage-supervisor.service
+            state: started
+        - name: Verify the original waiting process before any private file or permission exists
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, -I, -B, "{{ writer_source }}/check_ready.py"]
+          changed_when: false
+          no_log: true

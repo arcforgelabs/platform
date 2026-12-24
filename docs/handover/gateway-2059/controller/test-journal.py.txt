@@ -1,0 +1,67 @@
+import os, json, tempfile, unittest, sys
+from pathlib import Path
+from unittest.mock import patch
+import types
+import supervisor_journal as j
+import owner_evidence as e
+
+source="a"*40
+shelf="b"*40
+name="direct-2059-install-fixture"
+who=dict(inventory="c"*64,invocation="d"*32,pid=42,ticks=123)
+row=dict(source=source,journal=name,job="fixture",staff_subject="test",
+         at="2026-12-23T00:00:00Z",target="REVIEW_GATEWAY",proof_sha256="e"*64)
+first=dict(row,event="start",command="role-run "+source)
+last=dict(row,event="end",exit=0,result="done")
+
+
+class Check(unittest.TestCase):
+    def test_reject(self):
+        for rows in ([first],[last,first],[first,last,last],[first,dict(last,exit=False)],
+                     [first,dict(last,job="other")],[first,dict(last,exit=1)],
+                     [dict(first,operation="check"),last],[first,dict(last,source="f"*40)]):
+            with self.assertRaises(RuntimeError):
+                j._completed(b"".join(map(e.line,rows)),name,source)
+
+    def test_retained(self):
+        d=Path(self.enterContext(tempfile.TemporaryDirectory(dir="/root")))
+        for module,names in [(j,"ROLE SYNC JOURNAL SOURCES"),(e,"LOG PRIVATE ENTRY PERMIT PENDING INSTALL")]:
+            for key in names.split():
+                self.enterContext(patch.object(module,key,d/key))
+        v=types.ModuleType("approved_source")
+        v.__file__=sys.argv[1]
+        self.enterContext(patch.object(j,"VERIFIER",__import__("hashlib").sha256(Path(v.__file__).read_bytes()).hexdigest()))
+        exec(compile(Path(v.__file__).read_bytes(),v.__file__,"exec"),vars(v))
+        self.enterContext(patch.dict(sys.modules,approved_source=v))
+        v.SOURCES=str(j.SOURCES)
+        self.enterContext(patch.object(e,"SCOPE","f"*64))
+        self.enterContext(patch.object(e,"inventory",return_value=who["inventory"]))
+        for path in [e.LOG,e.INSTALL,j.ROLE,j.SOURCES]:
+            path.mkdir(0o700)
+        def put(path,data):
+            path.write_bytes(data)
+            path.chmod(0o600)
+        put(e.INSTALL/"ready.json",e.line(who))
+        for path in [j.ROLE/"installed",j.SYNC]:
+            put(path,(source+"\n").encode())
+        tree=j.SOURCES/source
+        tree.mkdir(0o500)
+        v.write_receipt(str(tree),source,"/opt/platform-tools/releases/"+shelf,{})
+        put(j.JOURNAL,e.line(first)+e.line(last))
+        with self.assertRaises(FileNotFoundError):
+            j.capture(who,source,name,shelf)
+        success=j.ROLE/"successful-full-role"
+        put(success,(source+"\n").encode())
+        self.assertEqual(j.capture(who,source,name,shelf),source)
+        with self.assertRaises(FileExistsError):
+            j.capture(who,source,name,shelf)
+        success.unlink()
+        put(j.ROLE/"installed",b"9"*40+b"\n")
+        self.assertEqual(j.retained(who,name,shelf),source)
+        put(j.JOURNAL,e.line(first))
+        with self.assertRaises(RuntimeError):j.retained(who,name,shelf)
+        put(j.JOURNAL,e.line(first)+e.line(last))
+        tree.chmod(0o700)
+        with self.assertRaises(ValueError):j.retained(who,name,shelf)
+
+unittest.main(argv=[sys.argv[0]])

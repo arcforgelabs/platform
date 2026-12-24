@@ -1,0 +1,74 @@
+"""Only temporary directory files. No live service or grant."""
+import runpy, sys, unittest
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
+import supervisor_prepare as p
+
+Base=runpy.run_path('test-supervisor-stage.py')['Files']
+
+
+class Ownership(unittest.TestCase):
+    def test_failure_is_sticky(self):
+        from supervisor_lock import Boundary
+        b=Boundary.__new__(Boundary)
+        b.failed=False
+        owner=p.Preparation.__new__(p.Preparation)
+        owner.live=b
+        owner._identity_current=Mock()
+        with patch.object(b,"_locked",side_effect=OSError):
+            with self.assertRaises(OSError):
+                owner._current()
+        self.assertTrue(b.failed)
+        with self.assertRaises(RuntimeError):
+            owner._current()
+        owner._identity_current.assert_not_called()
+
+
+class Guard(unittest.TestCase):
+    setUp=Base.setUp
+
+    def run_case(self, fault):
+        calls=[]
+        def check(label):
+            calls.append(label)
+            return fault!=label
+        def stage(owner, files, contents):
+            return check('inactive')
+        def guard(owner,files,reservation):
+            self.assertTrue(self.p.ENTRY.exists())
+            self.assertFalse(self.p.PERMIT.exists())
+            return check('start')
+        evidence=SimpleNamespace(post_role_handoff=lambda *a:check("handoff"))
+        self.owner._current=lambda:check("current")
+        args=({},SimpleNamespace(pin="test"),self.p,"3"*64,evidence,{},b"fixture")
+        self.enterContext(patch.object(p.supervisor_dispatch,"stage_directory",return_value=True))
+        with patch.object(p.release_pair,"validated",return_value=("fixture",{})), \
+             patch.object(p.install_expiry,"_paths",return_value={}), \
+             patch.object(p.supervisor_wait,"take_once",side_effect=lambda *a:calls.append("claim")), \
+             patch.object(p,"Preparation",return_value=self.owner), \
+             patch.object(p.install_expiry,"stage",stage), \
+             patch.object(p.install_expiry,"start_guard",guard), \
+             patch.object(p.expiry,"guarded",side_effect=lambda *a:check("verified")):
+            if fault:
+                with self.assertRaises(RuntimeError):p.prepare_once(*args)
+            else:
+                self.assertIs(p.prepare_once(*args),self.owner)
+        self.assertFalse(self.p.PERMIT.exists())
+        return calls
+
+    def test_success(self):
+        self.assertEqual(self.run_case(""),["handoff","claim","inactive","start","verified","current"])
+
+    def test_missing_handoff(self):
+        self.assertEqual(self.run_case("handoff"),["handoff"])
+        self.assertFalse(self.p.PRIVATE.exists())
+
+    def test_missing_timer(self):
+        self.assertEqual(self.run_case("verified")[-1],"verified")
+
+    def test_failed_stage(self):
+        self.assertEqual(self.run_case("inactive")[-1],"inactive")
+        self.assertFalse(self.p.ENTRY.exists())
+
+
+unittest.main(argv=[sys.argv[0]])

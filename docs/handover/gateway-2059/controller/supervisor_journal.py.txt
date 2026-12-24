@@ -1,0 +1,90 @@
+"""Evidence of an attended full installation, before the independent inverse."""
+from datetime import datetime
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+import owner_evidence as e
+from owner_evidence import need, pin
+from supervisor_lock import _read
+
+JOURNAL = Path("/var/lib/platform-operator-journal/REVIEW_OPERATOR-direct/journal.jsonl")
+ROLE = Path("/var/lib/platform-role")
+SYNC = Path("/etc/arcforge/platform/box-users-sync.ref")
+SOURCES = Path("/opt/platform-tools/sources")
+VERIFIER = "UNBOUND"
+
+
+def _unique(items):
+    row = dict(items)
+    need(len(row) == len(items))
+    return row
+
+
+def space_reserved():
+    # Under the same exclusive handback. Keep room for the withdrawal preview,
+    # installation and closure before accepting private work.
+    need(len(_read(JOURNAL,0o600)) < 16*1024*1024 - 64*1024)
+    return True
+
+
+def _completed(raw, name, source):
+    need(re.fullmatch(r"direct-2059-install-[a-z0-9-]+", name) is not None)
+    need(raw.endswith(b"\n"))
+    found = []
+    for line in raw[:-1].split(b"\n"):
+        row = json.loads(line, object_pairs_hook=_unique)
+        need(type(row) is dict)
+        if row.get("journal") == name:
+            found.append(row)
+    need(len(found) == 2)
+    first, last = found
+    shared = dict(journal=name, source=pin(source,40), target="REVIEW_GATEWAY",
+                  proof_sha256=pin(first["proof_sha256"]), job=first["job"],
+                  staff_subject=first["staff_subject"])
+    for value in (shared["job"], shared["staff_subject"]):
+        need(type(value) is str and bool(value.strip()))
+    need(first == dict(shared, event="start", command="role-run "+source, at=first["at"]))
+    need(type(last["exit"]) is int and
+         last == dict(shared, event="end", exit=0, result="done", at=last["at"]))
+    start, end = [datetime.strptime(row["at"], "%Y-%m-%dT%H:%M:%SZ") for row in found]
+    need(start <= end)
+    return sha256(e.line(found)).hexdigest()
+
+
+def _snapshot(source, shelf):
+    # A reviewed copy travels in each protected graph, never load the current link.
+    import approved_source as verifier
+    need(sha256(_read(Path(verifier.__file__))).hexdigest() == VERIFIER)
+    root = SOURCES / pin(source,40)
+    need(verifier.snapshot(source) == str(root))
+    raw = _read(root.with_suffix(".json"),0o600)
+    receipt = json.loads(raw, object_pairs_hook=_unique)
+    need(receipt["shelf"] == "/opt/platform-tools/releases/" + pin(shelf,40))
+    return sha256(raw).hexdigest()
+
+
+def _proof(who, source, name, shelf):
+    need(who == e.record(e.INSTALL,"ready.json") and who["inventory"] == e.inventory())
+    return dict(origin=dict(boot=e.boot(),**who), scope=pin(e.SCOPE),
+                source=source, shelf=shelf, snapshot=_snapshot(source,shelf),
+                journal=_completed(_read(JOURNAL,0o600),name,source))
+
+
+def capture(who, source, name, shelf):
+    need(space_reserved() is True)
+    expected = (pin(source,40)+"\n").encode("ascii")
+    for marker in ("installed","successful-full-role"):
+        need(_read(ROLE/marker,0o600) == expected)
+    need(_read(SYNC) in (expected,expected[:-1]))
+    e.absent(e.LOG/"claimed.json",e.LOG/"closed.json",e.PRIVATE,e.ENTRY,e.PERMIT,e.PENDING)
+    e.claim("activation.json",_proof(who,source,name,shelf))
+    return retained(who,name,shelf)
+
+
+def retained(who, name, shelf):
+    # The inverse role has already invalidated the old full-success marker.
+    row = e.record(e.LOG,"activation.json")
+    need(e.line(row) == e.line(_proof(who,row["source"],name,shelf)))
+    return pin(row["source"],40)

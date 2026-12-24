@@ -1,0 +1,30 @@
+"""Imported from the protected role checkout only. Independent evidence is mandatory."""
+import installer
+from role_checks import installer_exclusive, no_aliases_or_links, original_helper_verified, entry_denied, journal_headroom
+
+
+def reserve_withdrawal_once(scope):
+    import owner_evidence
+    return owner_evidence.reserve_withdrawal_once(scope) is True
+
+
+def withdrawal_reserved():
+    import owner_evidence
+    scope=installer.PINS['scope']
+    return (installer.record('reservation.json')==dict(scope=scope)
+            and owner_evidence.withdrawal_reserved(scope) is True)
+
+
+def ready(pin,pid,ticks,invocation):
+    import owner_evidence
+    return withdrawal_reserved() and owner_evidence.ready(pin,pid,ticks,invocation) is True
+
+
+def denied(pin,invocation):
+    import owner_evidence
+    return owner_evidence.denied(pin,invocation) is True
+
+
+def removed(pin,invocation):
+    import owner_evidence
+    return owner_evidence.removed(pin,invocation) is True

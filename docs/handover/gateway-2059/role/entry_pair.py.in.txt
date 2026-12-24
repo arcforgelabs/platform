@@ -1,0 +1,168 @@
+"""Offline template. No CLI. Independent root release owns all evidence and locks."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+
+ENTRY = Path('/usr/local/sbin/writerstage-pickup')
+PRIVATE = Path('/var/lib/platform-writer-2059-release')
+CURRENT = Path('/opt/platform-tools/current')
+PERMIT = Path('/etc/sudoers.d/writerstage-2059')
+PENDING = PERMIT.with_name('.writerstage-2059.pending')
+ENTRY_HASH = None
+FILES = None
+SHELF = None
+BASE = 'UNBOUND'
+
+
+def need(ok):
+    if ok is not True:
+        raise RuntimeError('Recovery entry review required')
+
+
+def absent(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return
+    raise RuntimeError('Unexpected recovery path')
+
+
+def trusted(parent):
+    for path in (parent, *parent.parents):
+        info = path.lstat()
+        need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+
+
+def boundary(owner, shelf):
+    need(os.getresuid() == os.getresgid() == (0, 0, 0))
+    need(type(FILES) is dict and 'pickup_binding.py' in FILES)
+    need(all(re.fullmatch(r'[a-zA-Z0-9_-]+[.](py|service[.]in|timer[.]in)', n)
+             for n in FILES))
+    need(all(re.fullmatch('[a-f0-9]{64}', d) and d != '0'*64 for d in [ENTRY_HASH,*FILES.values()]))
+    need(bool(re.fullmatch('[a-f0-9]{40}', SHELF)) and SHELF != BASE)
+    need(owner.exclusive_production_pair(ENTRY_HASH, FILES.copy(), SHELF, BASE) is True)
+    for path in (PERMIT, ENTRY, CURRENT, PRIVATE):
+        trusted(path.parent)
+    need(CURRENT.lstat().st_uid == 0 and os.readlink(CURRENT) == '/opt/platform-tools/releases/'+shelf)
+    absent(PERMIT)
+    absent(PENDING)
+    need(owner.staff_denied() is True and owner.no_pending_dispatch() is True)
+
+
+def identity(folder, name, digest, mode):
+    fd = os.open(name, os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+             and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == mode
+             and 'system.posix_acl_access' not in os.listxattr(fd))
+        with os.fdopen(fd, 'rb', closefd=False) as f:
+            need(hashlib.file_digest(f, 'sha256').hexdigest() == digest)
+        need(os.path.samestat(info, os.stat(name,dir_fd=folder,follow_symlinks=False)))
+        return info.st_dev, info.st_ino, info.st_ctime_ns
+    finally:
+        os.close(fd)
+
+
+def directory(path):
+    return os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+
+
+def inventory(folder):
+    info = os.fstat(folder)
+    need(info.st_uid == info.st_gid == 0 and stat.S_IMODE(info.st_mode) == 0o700
+         and not set(os.listxattr(folder)).intersection({'system.posix_acl_access','system.posix_acl_default'}))
+    need(set(os.listdir(folder)) == set(FILES))
+    return {n:identity(folder,n,d,0o600) for n,d in FILES.items()}
+
+
+def stage_entry(owner, body):
+    boundary(owner,SHELF)
+    absent(ENTRY)
+    need(type(body) is bytes and hashlib.sha256(body).hexdigest() == ENTRY_HASH)
+    need(owner.withdrawal_reserved() is True)
+    folder = directory(PRIVATE)
+    try:
+        need(owner.private_stage_verified(inventory(folder)) is True)
+    finally:
+        os.close(folder)
+    parent = directory(ENTRY.parent)
+    try:
+        need(owner.entry_claim_once() is True)
+        fd = os.open(ENTRY.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=parent)
+        with os.fdopen(fd,'wb') as f:
+            need(f.write(body) == len(body))
+            f.flush()
+            need('system.posix_acl_access' not in os.listxattr(fd))
+            os.fchmod(fd,0o700)
+            os.fsync(fd)
+        os.fsync(parent)
+        ref = identity(parent, ENTRY.name, ENTRY_HASH, 0o700)
+        boundary(owner,SHELF)
+        need(owner.entry_receipted(ref) is True)
+    finally:
+        os.close(parent)
+    return True
+
+
+def denied(owner):
+    need(owner.cleanup_proven() is True and owner.provider_denials() is True
+         and owner.callers_drained() is True and owner.expiry_denied() is True)
+
+
+def retire_entry(owner):
+    """Before restoring the old tool shelf. Never continue an interrupted claim."""
+    boundary(owner,SHELF)
+    denied(owner)
+    parent = directory(ENTRY.parent)
+    try:
+        ref = identity(parent, ENTRY.name, ENTRY_HASH, 0o700)
+        need(owner.original_entry(ref) is True and owner.retire_entry_once(ref) is True)
+        boundary(owner,SHELF)
+        denied(owner)
+        need(identity(parent, ENTRY.name, ENTRY_HASH, 0o700) == ref)
+        os.unlink(ENTRY.name,dir_fd=parent)
+        os.fsync(parent)
+        absent(ENTRY)
+        need(owner.entry_denied() is True)
+    finally:
+        os.close(parent)
+    return True
+
+
+def retire_stage(owner):
+    """After restoring the original native helper. Evidence lives outside PRIVATE."""
+    boundary(owner,BASE)
+    denied(owner)
+    absent(ENTRY)
+    need(owner.entry_denied() is True and owner.original_helper_verified() is True)
+    parent = directory(PRIVATE.parent)
+    try:
+        fd = directory(PRIVATE)
+        try:
+            refs = inventory(fd)
+            need(owner.private_stage_verified(refs.copy()) is True)
+            need(owner.retire_stage_once(refs.copy()) is True)
+            boundary(owner,BASE)
+            denied(owner)
+            absent(ENTRY)
+            need(inventory(fd) == refs)
+            for name,digest in FILES.items():
+                need(identity(fd,name,digest,0o600) == refs[name])
+                os.unlink(name,dir_fd=fd)
+            os.fsync(fd)
+            need(not os.listdir(fd) and os.path.samestat(os.fstat(fd),PRIVATE.lstat()))
+            os.rmdir(PRIVATE.name,dir_fd=parent)
+            os.fsync(parent)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+    absent(PRIVATE)
+    absent(ENTRY)
+    boundary(owner,BASE)
+    denied(owner)
+    need(owner.entry_denied() is True and owner.original_helper_verified() is True)
+    return True

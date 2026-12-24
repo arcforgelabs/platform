@@ -1,0 +1,304 @@
+"""Independent role-only checks. No operator CLI. Source and owner bindings pending."""
+from contextlib import contextmanager
+import ctypes
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import select
+import stat
+import subprocess
+
+ROOT = Path('/var/lib/platform-writer-2059-installer')
+PAYLOAD = Path('/usr/libexec/writerstage-supervisor')
+NAME = 'writerstage-supervisor.service'
+UNIT = Path('/etc/systemd/system') / NAME
+GROUP = Path('/sys/fs/cgroup/system.slice') / NAME
+PRIVATE = Path('/var/lib/platform-writer-2059-release')
+ENTRY = Path('/usr/local/sbin/writerstage-pickup')
+STAFF = Path('/etc/sudoers.d/writerstage-2059')
+PENDING = STAFF.with_name('.writerstage-2059.pending')
+CMD = ['/usr/bin/python3','-I','-B',str(PAYLOAD/'launch')]
+PINS = None
+
+
+def need(value):
+    if value is not True:
+        raise RuntimeError('Installer evidence unavailable')
+
+
+def absent(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return
+    raise RuntimeError('Unexpected path')
+
+
+def boundary(owner):
+    need(os.getresuid()==os.getresgid()==(0,0,0))
+    need(type(PINS) is dict and set(PINS)=={'unit','files','scope'})
+    need(type(PINS['files']) is dict and 'launch' in PINS['files'])
+    need(all(re.fullmatch(r'launch|[A-Za-z_][A-Za-z_0-9]*[.]py',name)
+             for name in PINS['files']))
+    need(all(type(d) is str and re.fullmatch('[a-f0-9]{64}',d) and d!='0'*64
+             for d in (PINS['scope'],PINS['unit'],*PINS['files'].values())))
+    need(owner.installer_exclusive(PINS['scope']))
+    for path in (ROOT,UNIT,PAYLOAD,PRIVATE,ENTRY,STAFF):
+        for p in path.parents:
+            s=p.lstat()
+            need(stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode & 0o022)
+    absent(STAFF)
+    absent(PENDING)
+
+
+def line(row):
+    return (json.dumps(row,sort_keys=True,separators=(',',':'))+'\n').encode('ascii')
+
+
+def identity(s):
+    return [s.st_dev,s.st_ino,s.st_ctime_ns]
+
+
+def mount(fd):
+    row,=[r for r in Path(f'/proc/self/fdinfo/{fd}').read_text().splitlines()
+          if r.startswith('mnt_id:')]
+    return int(row.split()[1])
+
+
+@contextmanager
+def folder(path,private=False):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY)
+    try:
+        s=os.fstat(fd)
+        need(s.st_uid==0 and not s.st_mode & 0o022)
+        if private:
+            need(s.st_gid==0 and stat.S_IMODE(s.st_mode)==0o700)
+            need(not {'system.posix_acl_access','system.posix_acl_default'}.intersection(os.listxattr(fd)))
+            with folder(path.parent) as parent:
+                need(mount(parent)==mount(fd))
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def inspect(parent,name,mode,digest=None):
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+    with os.fdopen(fd,'rb') as stream:
+        s=os.fstat(fd)
+        need(stat.S_ISREG(s.st_mode) and stat.S_IMODE(s.st_mode)==mode and s.st_nlink==1
+             and s.st_uid==s.st_gid==0 and 0<s.st_size<=32*1024*1024 and mount(fd)==mount(parent)
+             and 'system.posix_acl_access' not in os.listxattr(fd))
+        body=stream.read()
+        need(len(body)==s.st_size and identity(s)==identity(os.stat(name,dir_fd=parent,follow_symlinks=False)))
+        if digest is None:
+            row=json.loads(body)
+            need(line(row)==body)
+            return row
+        need(sha256(body).hexdigest()==digest)
+        return identity(s)
+
+
+def claim(name,row):
+    with folder(ROOT,True) as fd:
+        absent(ROOT/name)
+        pending=name+'.pending'
+        out=os.open(pending,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
+        with os.fdopen(out,'wb') as f:
+            body=line(row)
+            need(f.write(body)==len(body))
+            f.flush()
+            os.fsync(out)
+        need(inspect(fd,pending,0o600)==row)
+        rename=ctypes.CDLL(None,use_errno=True).renameat2
+        rename.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+        rename.restype=ctypes.c_int
+        need(rename(fd,os.fsencode(pending),fd,os.fsencode(name),1)==0)
+        os.fsync(fd)
+        need(inspect(fd,name,0o600)==row)
+
+
+def record(name):
+    with folder(ROOT,True) as fd:
+        return inspect(fd,name,0o600)
+
+
+def inventory():
+    with folder(PAYLOAD,True) as fd, folder(UNIT.parent) as units:
+        need(set(os.listdir(fd))==set(PINS['files']))
+        return dict(pins=PINS,directory=identity(os.fstat(fd)),
+                    unit=inspect(units,NAME,0o644,PINS['unit']),
+                    files={n:inspect(fd,n,0o600,h) for n,h in PINS['files'].items()})
+
+
+def manager(phase):
+    expected=dict(Id=NAME,Names=NAME,DropInPaths='',Job='',ControlPID='0',
+                  ActiveState='inactive',SubState='dead',MainPID='0',
+                  LoadState='not-found',FragmentPath='')
+    if phase!='absent':
+        expected.update(LoadState='loaded',FragmentPath=str(UNIT),UnitFileState='static',
+                        NeedDaemonReload='no',Type='notify',NotifyAccess='main',Restart='no',
+                        PrivateNetwork='yes',PrivateMounts='no',NoNewPrivileges='yes',KillMode='control-group',
+                        User='root',Group='root',NRestarts='0',TriggeredBy='',ExecStartPre='',
+                        ExecStartPost='',ExecStop='',ExecStopPost='',ExecCondition='',
+                        Environment='',EnvironmentFiles='',PassEnvironment='')
+    extra=[]
+    if phase=='active':
+        expected.update(ActiveState='active',SubState='running',ControlGroup='/system.slice/'+NAME)
+        del expected['MainPID']
+        extra=['MainPID','InvocationID']
+    if phase!='absent':
+        extra.append('ExecStart')
+    fields=list(expected)+extra
+    lines=subprocess.check_output(['/usr/bin/systemctl','--system','--no-ask-password',
+        '--no-pager','show','--all','--property='+','.join(fields),NAME],
+        stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,cwd='/',
+        env={'LC_ALL':'C','PATH':'/usr/bin:/bin'}).decode('ascii').splitlines()
+    row=dict(s.split('=',1) for s in lines)
+    need(len(lines)==len(row) and set(row)<=set(fields))
+    for key,value in expected.items():
+        if key in ('Job','ExecStartPre','ExecStartPost','ExecStop','ExecStopPost','ExecCondition','EnvironmentFiles'):
+            need(not row.get(key))
+        else:
+            need(row.get(key)==value)
+    if phase!='absent':
+        cmd=row['ExecStart']
+        need(cmd.startswith('{ path='+CMD[0]+' ; argv[]='+' '.join(CMD)+' ; ignore_errors=no ; ')
+             and cmd.count('{')==cmd.count('}')==1)
+    if phase=='active':
+        need(bool(re.fullmatch('[0-9a-f]{32}',row['InvocationID'])) and row['InvocationID']!='0'*32)
+        return int(row['MainPID']),row['InvocationID']
+    absent(GROUP)
+
+
+def check_install(owner):
+    boundary(owner)
+    need(owner.journal_headroom())
+    for path in (ROOT,UNIT,PAYLOAD,ENTRY,PRIVATE):
+        absent(path)
+    manager('absent')
+    need(owner.no_aliases_or_links(NAME))
+
+
+def reserve(owner):
+    check_install(owner)
+    ROOT.mkdir(mode=0o700)
+    with folder(ROOT.parent) as fd:
+        os.fsync(fd)
+    claim('reservation.json',dict(scope=PINS['scope']))
+    need(owner.reserve_withdrawal_once(PINS['scope']))
+    need(owner.withdrawal_reserved())
+
+
+def claim_start(owner):
+    boundary(owner)
+    absent(PRIVATE)
+    absent(ENTRY)
+    need(record('reservation.json')==dict(scope=PINS['scope']))
+    need(owner.withdrawal_reserved() and owner.no_aliases_or_links(NAME))
+    manager('idle')
+    row=inventory()
+    claim('inventory.json',row)
+    claim('start.json',dict(inventory=sha256(line(row)).hexdigest()))
+
+
+def proof():
+    row=record('inventory.json')
+    pin=sha256(line(row)).hexdigest()
+    need(row['pins']==PINS and record('start.json')==dict(inventory=pin))
+    return pin,row
+
+
+def process(pid):
+    need(pid>1)
+    proc=Path('/proc')/str(pid)
+    need((proc/'exe').resolve(strict=True)==Path(CMD[0]).resolve(strict=True))
+    need((proc/'cmdline').read_bytes()==b'\0'.join(os.fsencode(a) for a in CMD)+b'\0')
+    need((proc/'cgroup').read_text()=='0::/system.slice/'+NAME+'\n')
+    values=(proc/'stat').read_text().rsplit(')',1)[1].split()
+    need(values[0] not in ('Z','X') and values[1]=='1')
+    return int(values[19])
+
+
+def check_ready(owner):
+    boundary(owner)
+    pin,row=proof()
+    need(inventory()==row and owner.no_aliases_or_links(NAME))
+    pid,inv=manager('active')
+    fd=os.pidfd_open(pid)
+    try:
+        ticks=process(pid)
+        need(owner.ready(pin,pid,ticks,inv))
+        boundary(owner)
+        absent(PRIVATE)
+        absent(ENTRY)
+        need(manager('active')==(pid,inv) and process(pid)==ticks and not select.select([fd],[],[],0)[0])
+        claim('ready.json',dict(inventory=pin,pid=pid,ticks=ticks,invocation=inv))
+    finally:
+        os.close(fd)
+
+
+def check_withdraw(owner):
+    boundary(owner)
+    pin,row=proof()
+    ready=record('ready.json')
+    need(ready['inventory']==pin and inventory()==row)
+    need(owner.denied(pin,ready['invocation']) and owner.no_aliases_or_links(NAME))
+    manager('idle')
+    return pin,row
+
+
+def retire_component(owner, evidence, component):
+    need(component in ('entry','stage'))
+    before=check_withdraw(owner)
+    if component=='stage':
+        need(owner.original_helper_verified())
+    unused=evidence.never_staged()
+    if unused is True:
+        for path in (PRIVATE,ENTRY,PENDING,STAFF):
+            absent(path)
+        need(owner.entry_denied())
+        need(check_withdraw(owner)==before)
+        need(evidence.never_staged())
+        for path in (PRIVATE,ENTRY,PENDING,STAFF):
+            absent(path)
+        return
+    need(unused is False)
+    import entry_pair
+    retire=entry_pair.retire_entry if component=='entry' else entry_pair.retire_stage
+    need(retire(evidence.entry_owner()))
+    need(owner.entry_denied())
+
+
+def retire_supervisor(owner):
+    pin,row=check_withdraw(owner)
+    absent(ENTRY)
+    absent(PRIVATE)
+    need(owner.original_helper_verified() and owner.entry_denied())
+    claim('retiring.json',dict(inventory=pin))
+    need(check_withdraw(owner)==(pin,row))
+    with folder(UNIT.parent) as units, folder(PAYLOAD.parent) as parent, folder(PAYLOAD,True) as fd:
+        need(identity(os.fstat(fd))==row['directory'])
+        need(inspect(units,NAME,0o644,PINS['unit'])==row['unit'])
+        os.unlink(NAME,dir_fd=units)
+        os.fsync(units)
+        for name,digest in PINS['files'].items():
+            need(inspect(fd,name,0o600,digest)==row['files'][name])
+            os.unlink(name,dir_fd=fd)
+        os.fsync(fd)
+        need(os.path.samestat(os.fstat(fd),PAYLOAD.lstat()))
+        os.rmdir(PAYLOAD.name,dir_fd=parent)
+        os.fsync(parent)
+
+
+def check_removed(owner):
+    boundary(owner)
+    pin,_=proof()
+    need(record('retiring.json')==dict(inventory=pin))
+    for path in (UNIT,PAYLOAD,PRIVATE,ENTRY):
+        absent(path)
+    manager('absent')
+    need(owner.no_aliases_or_links(NAME) and owner.original_helper_verified() and owner.entry_denied())
+    need(owner.removed(pin,record('ready.json')['invocation']))
+    claim('removed.json',dict(inventory=pin))

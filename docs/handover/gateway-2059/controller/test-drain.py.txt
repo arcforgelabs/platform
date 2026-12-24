@@ -1,0 +1,60 @@
+"""Local filesystem only. No sudo, provider or system manager."""
+import os
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+from unittest.mock import patch
+import withdrawal_proof as proof
+
+class Drain(unittest.TestCase):
+    def setUp(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory(dir="/root")))
+        self.pickup=root/"pickup"
+        self.expiry=root/"expiry"
+        self.pickup.mkdir(0o700)
+        self.expiry.mkdir(0o700)
+        self.enterContext(patch.object(proof,"PICKUP",self.pickup))
+        self.enterContext(patch.object(proof.expiry,"STATE",self.expiry))
+        for name in ("PERMIT","PENDING"):
+            self.enterContext(patch.object(proof.e,name,root/name))
+        self.enter=runpy.run_path("writerstage-pickup")["enter_once"]
+        self.enter.__globals__.update(PICKUP=self.pickup,EXPIRY=self.expiry)
+        self.args=("f"*64,"e"*64,True)
+        self.write(self.pickup/"publish",proof.service._line(dict(reservation=self.args[0],entry=self.args[1])))
+
+    def write(self,path,data):
+        path.write_bytes(data)
+        path.chmod(0o600)
+
+    def test_timeout(self):
+        with self.assertRaises(FileNotFoundError):proof.drained(*self.args)
+        self.write(self.expiry/"denied",b"held\n")
+        self.assertTrue(proof.drained(*self.args))
+        with self.assertRaises(RuntimeError): self.enter()
+        with self.assertRaises(RuntimeError): proof.drained("d"*64,*self.args[1:])
+        self.assertTrue(proof.drained(*self.args))
+
+    def test_success_or_exception(self):
+        os.close(self.enter())
+        self.write(self.expiry/"denied",b"held\n")
+        claim=dict(reservation=self.args[0],boot=proof.e.boot(),pid=44,ticks=3,package="b"*64,staff="d"*64)
+        raw=proof.service._line(claim)
+        self.write(self.pickup/"claimed",raw)
+        self.write(self.pickup/"closed",proof.service._line(dict(pin=proof.sha256(raw).hexdigest())))
+        with patch.multiple(proof.expiry,PACKAGE=claim["package"],STAFF_SHA256=claim["staff"]):
+            self.assertTrue(proof.drained(*self.args[:2],False))
+            self.write(self.pickup/"linode",b"held\n")
+            with self.assertRaises(RuntimeError):proof.drained(*self.args[:2],False)
+
+    def test_live_or_interrupted(self):
+        fd=self.enter()
+        try:
+            self.write(self.expiry/"denied",b"held\n")
+            with self.assertRaises(BlockingIOError):proof.drained(*self.args)
+        finally:
+            os.close(fd)
+        with self.assertRaises(RuntimeError):proof.drained(*self.args)
+        with self.assertRaises(RuntimeError):self.enter()
+
+unittest.main()

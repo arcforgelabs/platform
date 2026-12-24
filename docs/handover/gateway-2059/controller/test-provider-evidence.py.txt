@@ -1,0 +1,78 @@
+import unittest,os,socket,time,json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import provider_evidence as p
+e=p.e
+x=p.proof.expiry
+
+class Watch(unittest.TestCase):
+    def setUp(self):
+        base=Path(self.enterContext(TemporaryDirectory(dir="/root")))
+        for module,key in ((e,"LOG"),(e,"INSTALL"),(x,"STATE")):
+            folder=base/key
+            folder.mkdir(0o700)
+            self.enterContext(patch.object(module,key,folder))
+        self.enterContext(patch.object(e,"SCOPE","1"*64))
+        self.enterContext(patch.multiple(x,PACKAGE="2"*64,FRAGMENT="3"*64))
+        self.who=dict(inventory="4"*64,pid=os.getpid(),ticks=x._owner(os.getpid()),invocation="5"*32)
+        self.enterContext(patch.object(p.supervisor_wait,"_native",return_value=self.who["invocation"]))
+        self.enterContext(patch.object(p,"WATCH_IMAGE","a"*64))
+        self.r="6"*64
+        e.claim("claimed.json",dict(boot=e.boot(),**self.who))
+        utc,elapsed,mono=x._clock()
+        self.d=dict(boot=e.boot(),controller=os.getpid(),ticks=self.who["ticks"],package=x.PACKAGE,
+                    unit=x.FRAGMENT,attempt="7"*64,utc=utc,elapsed=elapsed,mono=mono,end=int(time.time())+1195)
+        for file,row in ((e.INSTALL/"ready.json",self.who),(x.STATE/"deadline",self.d)):
+            file.write_bytes(e.line(row))
+            file.chmod(0o600)
+        self.ctx=p._context(self.who,self.d,self.r)
+
+    def exchange(self,bad=False):
+        listener=self.enterContext(socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET))
+        addr=b"\0fixture-"+os.urandom(12)
+        listener.bind(addr)
+        listener.listen(1)
+        listener.settimeout(3)
+        child=os.fork()
+        if child==0:
+            try:
+                listener.close()
+                os.setgroups([])
+                os.setgid(722)
+                os.setuid(722)
+                with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as conn:
+                    conn.settimeout(4)
+                    conn.connect(addr)
+                    msg=json.loads(conn.recv(2048))
+                    if bad: msg["nonce"]="e"*64
+                    conn.send(e.line(dict(**msg,result=dict(before=200,after=401,removed=True,inventory_restored=True),
+                                          observations="9"*64)))
+                    conn.recv(1)
+            finally:os._exit(0)
+        fd=os.pidfd_open(child)
+        try:
+            with listener.accept()[0] as conn:
+                conn.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
+                e.claim("observer-bound.json",dict(context=self.ctx,pid=child,ticks=x._owner(child),uid=722,gid=722,
+                                                   image="a"*64,channel=p.channel(conn,p._CRED.pack(child,722,722))))
+                return p.collect_once("linode-plan",self.who,self.r,conn,fd)
+        finally:
+            os.close(fd)
+            os.waitpid(child,0)
+
+    def test_original(self):
+        self.assertTrue(self.exchange())
+        row=e.record(e.LOG,"linode-plan.json")
+        for changed in (dict(row,witness="c"*64),dict(row,result=dict(row["result"],after=200))):
+            with self.assertRaises(RuntimeError):p.verify_original("linode-plan",changed,self.d,self.who,self.r)
+        with self.assertRaises(RuntimeError):p.verify_original("linode-plan",row,self.d,self.who,"d"*64)
+        (e.LOG/"challenge-linode-plan.json").unlink()
+        with self.assertRaises(FileNotFoundError):p.verify_original("linode-plan",row,self.d,self.who,self.r)
+
+    def test_stale(self):
+        with self.assertRaises(RuntimeError):self.exchange(True)
+        self.assertFalse((e.LOG/"linode-plan.json").exists())
+        self.assertTrue((e.LOG/"challenge-linode-plan.json").exists())
+
+unittest.main()

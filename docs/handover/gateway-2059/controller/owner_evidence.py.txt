@@ -1,0 +1,189 @@
+"""Independent role copy. No execution of any staged or retired module."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+INSTALL = Path("/var/lib/platform-writer-2059-installer")
+LOG = Path("/var/lib/writerstage-supervision")
+PAYLOAD = Path("/usr/libexec/writerstage-supervisor")
+NAME = "writerstage-supervisor.service"
+UNIT = Path("/etc/systemd/system")/NAME
+GROUP = Path("/sys/fs/cgroup/system.slice")/NAME
+ENTRY = Path("/usr/local/sbin/writerstage-pickup")
+PRIVATE = Path("/var/lib/platform-writer-2059-release")
+PERMIT = Path("/etc/sudoers.d/writerstage-2059")
+PENDING = PERMIT.with_name(".writerstage-2059.pending")
+CONTROL = Path("/var/lib/writerstage-release")
+SCOPE = None
+
+
+def need(ok):
+    if ok is not True:
+        raise RuntimeError("Unverified supervisor evidence")
+
+
+def pin(value, size=64):
+    need(type(value) is str and len(value)==size and value!="0"*size
+         and re.fullmatch("[a-f0-9]+",value) is not None)
+    return value
+
+
+def line(row):
+    return (json.dumps(row,sort_keys=True,separators=(",",":"),allow_nan=False)+"\n").encode("ascii")
+
+
+def absent(*paths):
+    for path in paths:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise RuntimeError("Unexpected supervisor path")
+
+
+def mount(fd):
+    value, = [v.split()[1] for v in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
+              if v.startswith("mnt_id:")]
+    return int(value)
+
+
+def directory(path):
+    for parent in path.parents:
+        s=parent.lstat()
+        need(stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode & 0o022)
+    flags=os.O_DIRECTORY|os.O_RDONLY|os.O_NOFOLLOW
+    parent=os.open(path.parent,flags)
+    try:
+        fd=os.open(path.name,flags,dir_fd=parent)
+        try:
+            s=os.fstat(fd)
+            need(s.st_uid==s.st_gid==0 and stat.S_IMODE(s.st_mode)==0o700 and mount(fd)==mount(parent)
+                 and not {"system.posix_acl_access","system.posix_acl_default"}.intersection(os.listxattr(fd)))
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+    finally:
+        os.close(parent)
+
+
+def record(folder,name):
+    need(re.fullmatch("[a-z0-9-]+[.]json",name) is not None)
+    fd=directory(folder)
+    try:
+        raw=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+        with os.fdopen(raw,"rb") as f:
+            s=os.fstat(raw)
+            need(s.st_uid==s.st_gid==0 and stat.S_ISREG(s.st_mode) and stat.S_IMODE(s.st_mode)==0o600
+                 and s.st_nlink==1 and mount(raw)==mount(fd) and 0<s.st_size<=262144
+                 and "system.posix_acl_access" not in os.listxattr(raw))
+            data=f.read(262145)
+            after=os.stat(name,dir_fd=fd,follow_symlinks=False)
+            need(len(data)==s.st_size and os.path.samestat(s,after) and s.st_ctime_ns==after.st_ctime_ns)
+            row=json.loads(data)
+            need(type(row) is dict and line(row)==data)
+            return row
+    finally:
+        os.close(fd)
+
+
+def inventory():
+    need(withdrawal_reserved(SCOPE) is True)
+    need(os.getresuid()==os.getresgid()==(0,)*3)
+    need(record(INSTALL,"reservation.json")==dict(scope=pin(SCOPE)))
+    row=record(INSTALL,"inventory.json")
+    need(row["pins"]["scope"]==SCOPE)
+    digest=sha256(line(row)).hexdigest()
+    need(record(INSTALL,"start.json")==dict(inventory=digest))
+    return digest
+
+
+def origin(digest,pid,ticks,invocation):
+    need(type(pid) is int and pid>1 and type(ticks) is int and ticks>0 and inventory()==pin(digest))
+    return dict(inventory=digest,pid=pid,ticks=ticks,invocation=pin(invocation,32))
+
+
+def boot():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def ready(digest,pid,ticks,invocation):
+    who=origin(digest,pid,ticks,invocation)
+    absent(PRIVATE,ENTRY,PERMIT,PENDING,CONTROL,LOG/"claimed.json",LOG/"closed.json")
+    proc=Path("/proc")/str(pid)
+    flags=(proc/"stat").read_text().rsplit(")",1)[1].split()
+    need(int(flags[19])==ticks and flags[0] not in ("Z","X") and int(flags[1])==1
+         and (proc/"cgroup").read_text()==f"0::/system.slice/{NAME}\n")
+    need(record(LOG,"waiting.json")==dict(boot=boot(),**who))
+    return True
+
+
+def denied(digest,invocation):
+    who=record(INSTALL,"ready.json")
+    need(who==origin(digest,who["pid"],who["ticks"],invocation))
+    waiting=dict(boot=boot(),**who)
+    need(record(LOG,"waiting.json")==waiting)
+    absent(PERMIT,PENDING,GROUP)
+    # Live revalidation comes from the independent role, never supervisor booleans.
+    import withdrawal_proof
+    closure=record(LOG,"closed.json")
+    need(closure["origin"]==waiting and withdrawal_proof.verify(closure,who) is True)
+    return True
+
+
+def removed(digest,invocation):
+    need(denied(digest,invocation) is True)
+    absent(UNIT,PAYLOAD,ENTRY,PRIVATE)
+    need(record(INSTALL,"retiring.json")==dict(inventory=digest))
+    return True
+
+
+def claim(name,row):
+    need(re.fullmatch("[a-z0-9-]+[.]json",name) is not None)
+    fd=directory(LOG)
+    try:
+        out=os.open(name,os.O_NOFOLLOW|os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600,dir_fd=fd)
+        data=line(row)
+        with os.fdopen(out,"wb") as stream:
+            need(0<len(data)<=262144 and stream.write(data)==len(data))
+            stream.flush()
+            os.fsync(out)
+        os.fsync(fd)
+        need(record(LOG,name)==row)
+    finally:
+        os.close(fd)
+
+
+def _obligation(scope):
+    need(os.getresuid()==os.getresgid()==(0,)*3 and pin(scope)==pin(SCOPE))
+    need(record(INSTALL,"reservation.json")==dict(scope=scope))
+    fd=directory(INSTALL)
+    try:
+        s=os.fstat(fd)
+        return dict(boot=boot(),scope=scope,installer=[s.st_dev,s.st_ino],
+                    cleanup=["staff","providers","workers","timer","entry","stage","supervisor"])
+    finally:
+        os.close(fd)
+
+
+def reserve_withdrawal_once(scope):
+    row=_obligation(scope)
+    absent(LOG,CONTROL,ENTRY,PRIVATE,PERMIT,PENDING,UNIT,PAYLOAD,GROUP,
+           INSTALL/"start.json",INSTALL/"inventory.json")
+    parent=os.open(LOG.parent,os.O_DIRECTORY|os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        need(LOG.parent==INSTALL.parent)
+        os.mkdir(LOG.name,0o700,dir_fd=parent)
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+    claim("obligation.json",row)
+    return withdrawal_reserved(scope)
+
+
+def withdrawal_reserved(scope):
+    need(record(LOG,"obligation.json")==_obligation(scope))
+    return True

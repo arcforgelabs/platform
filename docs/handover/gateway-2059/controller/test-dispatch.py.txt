@@ -1,0 +1,66 @@
+import os, unittest
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from pathlib import Path
+import supervisor_dispatch as m
+
+class Dispatch(unittest.TestCase):
+    def setUp(self):
+        self.pin="1"*64
+        self.who=dict(inventory="2"*64,pid=os.getpid(),ticks=m.expiry._owner(os.getpid()),invocation="3"*32)
+        self.w=m.Admission(self.who,self.pin,"4"*64,"5"*64)
+        base=Path(self.enterContext(TemporaryDirectory(dir="/root")))
+        for obj, names in [(m.e,["INSTALL","LOG","PRIVATE","CONTROL","ENTRY","PERMIT","PENDING"]),(m.proof,["PICKUP"]),(m.expiry,["STATE"]),(m.service,["_CONTROL"])]:
+            for name in names:self.enterContext(patch.object(obj,name,base/name))
+        m.e.INSTALL.mkdir(0o700)
+        m.e.LOG.mkdir(0o700)
+        self.enterContext(patch.object(m.e,"inventory",return_value=self.who["inventory"]))
+        self.enterContext(patch.object(m.supervisor_wait,"_native",return_value=self.who["invocation"]))
+        p=m.e.INSTALL/"ready.json"
+        p.write_bytes(m.e.line(self.who))
+        p.chmod(0o600)
+        self.origin=dict(boot=m.e.boot(),**self.who)
+        m.e.claim("waiting.json",self.origin)
+
+    def test_before(self):
+        self.assertTrue(self.w.dispatch_clear(self.pin,{}))
+        with self.assertRaises(RuntimeError):self.w.dispatch_clear("6"*64,{})
+        m.e.claim("claimed.json",self.origin)
+        self.assertTrue(self.w.dispatch_clear(self.pin,{}))
+        m.e.PENDING.touch()
+        with self.assertRaises(RuntimeError):self.w.dispatch_clear(self.pin,{})
+
+    def test_closure(self):
+        m.e.claim("claimed.json",self.origin)
+        m.proof.PICKUP.mkdir(0o700)
+        m.expiry.STATE.mkdir(0o700)
+        with self.assertRaises(RuntimeError):self.w.dispatch_clear(self.pin,{})
+        m.e.claim("pickup-directory.json",m.pickup_identity(self.origin,self.w.reservation))
+        m.e.claim("pickup-empty.json",dict(identity=m.pickup_identity(self.origin,self.w.reservation),
+                   ctime=m.proof.PICKUP.lstat().st_ctime_ns))
+        self.assertTrue(m.pristine(self.origin,self.w.reservation))
+        data=m.service._line(dict(reservation=self.w.reservation,entry=self.w.entry))
+        inv={"publish":m.sha256(data).hexdigest()}
+        for p,b in ((m.proof.PICKUP/"publish",data),(m.expiry.STATE/"denied",b"held\n")):
+            p.write_bytes(b)
+            p.chmod(0o600)
+        self.assertTrue(self.w.dispatch_clear(self.pin,inv))
+        with self.assertRaises(FileNotFoundError):self.w.pickup_reconciled(self.pin,inv)
+        pickup=dict(reservation=self.w.reservation,boot=self.origin["boot"],controller=os.getpid(),
+                    ticks=self.who["ticks"],staff="b"*64,package="c"*64)
+        for name,b in (("pickup",m.service._line(pickup)),("stop-confirmed",b"held\n")):
+            path=m.expiry.STATE/name
+            path.write_bytes(b)
+            path.chmod(0o600)
+        self.enterContext(patch.multiple(m.expiry,STAFF_SHA256=pickup["staff"],PACKAGE=pickup["package"]))
+        self.enterContext(patch.object(m.expiry,"_stopped"))
+        self.enterContext(patch.object(m.proof,"_no_workers"))
+        with patch.object(m.proof,"denied",return_value=False):
+            self.assertTrue(self.w.pickup_reconciled(self.pin,inv))
+            (m.proof.PICKUP/"publish").unlink()
+            with self.assertRaises(RuntimeError):self.w.dispatch_clear(self.pin,{})
+            (m.expiry.STATE/"picked").touch()
+            with self.assertRaises(RuntimeError):self.w.pickup_reconciled(self.pin,inv)
+        with self.assertRaises(RuntimeError):self.w.dispatch_clear(self.pin,dict(publish="7"*64))
+
+unittest.main()

@@ -1,0 +1,122 @@
+"""Root pickup entry module. Requires a separately pinned local owner implementation."""
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
+import os
+import stat
+import sys
+import threading
+
+BASE=Path("/var/lib/platform-writer-2059-release")
+# Only sealed controller code and its reviewed imports. Never use the disposable graph.
+MODULES=None
+
+
+def need(value):
+    if not value:
+        raise RuntimeError("Pickup binding unavailable")
+
+
+def load_release():
+    need(type(MODULES) is dict and "pickup_owner" in MODULES and "pickup_delivery" in MODULES)
+    need(set(os.listdir(BASE))=={name+".py" for name in MODULES}|{"pickup_binding.py"})
+    need(stat.S_IMODE(BASE.lstat().st_mode)==0o700 and BASE.lstat().st_uid==0)
+    for name,digest in MODULES.items():
+        need(name.isidentifier() and name not in sys.modules)
+        path=BASE/(name+".py")
+        info=path.lstat()
+        need(info.st_uid==info.st_gid==0 and stat.S_ISREG(info.st_mode)
+             and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o600
+             and sha256(path.read_bytes()).hexdigest()==digest)
+    sys.path.insert(0,str(BASE))
+
+
+def engage(current, terminal, owner, joint, delivery, expiry, gate):
+    reserve=owner.reservation
+    need(current() is True and owner.owns_terminal(reserve,os.getpid()) is True
+         and owner.retirement_armed_for_process() is True)
+    flow=delivery.Delivery(current,terminal,reserve,owner,owner.pickup,expiry)
+    worker=threading.Thread(target=flow.monitor,daemon=False)
+    class ReadOnce:
+        def __init__(self,provider,index):
+            self.provider,self.index=provider,index
+            self.mint=provider.mint
+            self.claimed=False
+        @property
+        def reservation(self):
+            return self.provider.reservation
+        def admitted(self,*args):
+            return current() is True and self.provider.admitted(*args) is True
+        def current(self):
+            flow._check()
+            return self.provider.current() is True
+        def claim_login(self,*args):
+            flow._check()
+            return self.provider.claim_login(*args) is True
+        def pending(self,*args):
+            flow._check()
+            return self.provider.pending(*args) is True
+        def claim_read(self,*args):
+            need(not self.claimed and flow.sequence==self.index+1)
+            self.claimed=True
+            flow._check()
+            need(self.provider.claim_read(*args) is True)
+            flow._check()
+            return True
+
+    class Bound(gate.Pickup):
+        account=owner.account
+        def admitted(self,reservation):
+            return (reservation==reserve and current() is True
+                    and expiry.guarded(reserve) is True and owner.admitted(reserve) is True)
+        def close_admission_once(self,reservation,pid):
+            need(current() is True and super().close_admission_once(reservation,pid) is True)
+            worker.start()
+            return True
+        def pending(self,reservation):
+            return reservation==reserve and self.pickup_current(reserve,os.getpid()) and flow.ready()
+        @contextmanager
+        def reserve_once(self,reservation):
+            need(self.pending(reservation))
+            need(self.logins_retired(reservation) is True and flow.ready())
+            flow.closed.set()
+            worker.join(5)
+            need(not worker.is_alive() and not flow.failed.is_set() and current() is True)
+            with owner.reserve_once(reservation) as site:
+                need(joint.service.INSTALLATION is None and current() is True)
+                joint.service.INSTALLATION=site
+                try:
+                    yield site
+                finally:
+                    joint.service.INSTALLATION=None
+        def bound(self,reservation,site):
+            return (reservation==reserve and self.staff_denied() and current() is True and owner.bound(reservation,site) is True)
+        def peers_once(self,pin,pins):
+            return current() is True and owner.peers_once(pin,pins) is True
+        def accepted(self,pin):
+            return current() is True and owner.accepted(pin) is True
+
+    need(joint.INSTALLATION is joint.parent.INSTALLATION is joint.cloud.INSTALLATION is None)
+    binding=Bound(reserve,owner)
+    try:
+        linode,cloudflare=owner.linode,owner.cloudflare
+        need(linode is not cloudflare and linode.reservation==cloudflare.reservation==reserve)
+        joint.parent.INSTALLATION=ReadOnce(linode,0)
+        joint.cloud.INSTALLATION=ReadOnce(cloudflare,1)
+        joint.INSTALLATION=binding
+        need(joint.approve() is True)
+    finally:
+        joint.INSTALLATION=joint.parent.INSTALLATION=joint.cloud.INSTALLATION=None
+        flow.closed.set()
+        if worker.ident is not None:
+            worker.join(2)
+        need(not worker.is_alive() and not flow.failed.is_set())
+    return True
+
+
+def attend_once(current,session,tty):
+    need(current() is True)
+    load_release()
+    import pickup_owner, stage_joint, pickup_delivery, package_expiry, pickup_gate
+    with pickup_owner.exclusive(current,session) as owner:
+        return engage(current,tty,owner,stage_joint,pickup_delivery,package_expiry,pickup_gate)

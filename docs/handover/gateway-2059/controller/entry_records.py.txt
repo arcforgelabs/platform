@@ -1,0 +1,113 @@
+"""Independent controller storage only. No installation or authority grant.
+
+Register the private inventory immediately after witnessed creation while
+holding both locks. Reconciliation only reads the original receipts.
+"""
+from hashlib import sha256
+import os, stat
+
+import release_records as release
+import stage_service as service
+import stage_unit as unit
+
+need = service._need
+
+
+def digest(value):
+    return sha256(service._line(value)).hexdigest()
+
+
+def identity(ref):
+    need(type(ref) is tuple and len(ref) == 3 and all(type(n) is int and n > 0 for n in ref))
+    return list(ref)
+
+
+class EntryRecords(release.Records):
+    def bind_pair(self, pair, enable, withdrawal):
+        """Observed installation source and pinned restoration identity (baseline shelf)."""
+        need(not hasattr(self, "_pair") and pair.SHELF != pair.BASE and enable != withdrawal)
+        for value in (enable, withdrawal, pair.SHELF, pair.BASE):
+            need(type(value) is str and len(value) == 40 and value != "0"*40
+                 and all(c in "0123456789abcdef" for c in value))
+        for value in [pair.ENTRY_HASH, *pair.FILES.values()]:
+            release._pin(value)
+        self._pair = pair
+        self._release_ids = (enable, withdrawal)
+        self._scope = self._observed_scope()
+        self.pin = digest(dict(expiry=self.pin, scope=self._scope))
+
+    def _observed_scope(self):
+        pair = self._pair
+        return digest(dict(enable=self._release_ids[0], withdrawal=self._release_ids[1], entry=pair.ENTRY_HASH,
+                                  current=str(pair.CURRENT), permit=str(pair.PERMIT), pending=str(pair.PENDING),
+                                  shelf=pair.SHELF, original=pair.BASE, files=pair.FILES,
+                                  path=str(pair.ENTRY), private=str(pair.PRIVATE)))
+
+    def _root(self):
+        need(self._observed_scope() == self._scope)
+        super()._root()
+
+    def _ref(self, path, ref):
+        info = path.lstat()
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+             and info.st_nlink == 1 and identity(ref) == [info.st_dev, info.st_ino, info.st_ctime_ns])
+        return [*ref, release._birth(path, info)]
+
+    def _private(self, refs):
+        p = self._pair
+        need(set(refs) == set(p.FILES))
+        unit._trusted(p.PRIVATE)
+        info = p.PRIVATE.lstat()
+        need(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700)
+        fd = p.directory(p.PRIVATE)
+        try:
+            need(p.inventory(fd) == refs)
+        finally:
+            os.close(fd)
+        return self._line(folder=[info.st_dev, info.st_ino, release._birth(p.PRIVATE, info)],
+                          inventory=digest({n:self._ref(p.PRIVATE/n, ref) for n, ref in refs.items()}))
+
+    def witnessed_stage_once(self, refs):
+        self._base()
+        data = self._private(refs)
+        need(self.evidence.witnessed_private_creation(self.pin, sha256(data).hexdigest()) is True)
+        return self._save("entry-stage", data)
+
+    def private_stage_verified(self, refs):
+        self._base()
+        need(service._record(release.ROOT/"entry-stage") == self._private(refs))
+        return True
+
+    def entry_claim_once(self):
+        self._base()
+        self._pair.absent(self._pair.ENTRY)
+        return self._save("entry-claim", self._line(scope=self._scope))
+
+    def _entry(self, ref):
+        self._base()
+        p = self._pair
+        need(service._record(release.ROOT/"entry-claim") == self._line(scope=self._scope))
+        fd = p.directory(p.ENTRY.parent)
+        try:
+            need(p.identity(fd, p.ENTRY.name, p.ENTRY_HASH, 0o700) == ref)
+        finally:
+            os.close(fd)
+        return self._line(entry=self._ref(p.ENTRY, ref))
+
+    def entry_receipted(self, ref):
+        return self._save("entry-original", self._entry(ref))
+
+    def original_entry(self, ref):
+        need(service._record(release.ROOT/"entry-original") == self._entry(ref))
+        return True
+
+    def retire_entry_once(self, ref):
+        self.original_entry(ref)
+        return self._save("entry-withdraw", self._entry(ref))
+
+    def retire_stage_once(self, refs):
+        self.private_stage_verified(refs)
+        self._pair.absent(self._pair.ENTRY)
+        need(service._record(release.ROOT/"entry-withdraw") ==
+             service._record(release.ROOT/"entry-original"))
+        return self._save("entry-stage-withdraw", self._private(refs))

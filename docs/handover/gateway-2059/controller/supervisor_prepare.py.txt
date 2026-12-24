@@ -1,0 +1,97 @@
+"""Protected post-install path for #2059. No command entry or publication."""
+from hashlib import sha256
+import os
+
+import owner_evidence as e
+from owner_evidence import need
+from supervisor_stage import SupervisorRecords
+import supervisor_wait
+import supervisor_dispatch
+import supervisor_journal
+import install_expiry
+import package_expiry as expiry
+import release_pair
+import stage_service as service
+
+
+class Preparation(SupervisorRecords):
+    """Non-reusable owner of the original installation and inactive files."""
+    def __init__(self,who,boundary,pair,reservation,evidence):
+        journal,files=release_pair.validated()
+        source=supervisor_journal.retained(who,journal,pair.SHELF)
+        need(not boundary.inverse and boundary.p.enable==source and boundary.p.base==pair.BASE)
+        self.live=boundary
+        self.origin=dict(boot=e.boot(),**who)
+        self.files=files
+        super().__init__(files,reservation,evidence)
+        self.bind_pair(pair,source,pair.BASE)
+
+    def _current(self):
+        return self.live._check(self._identity_current)
+
+    def _identity_current(self):
+        need(self.origin==e.record(e.LOG,"claimed.json") and self.origin["pid"]==os.getpid()
+             and self.origin["boot"]==e.boot() and self.origin["invocation"]==supervisor_wait._native())
+        e.absent(e.LOG/"closed.json")
+        return True
+
+    def exclusive_production_pair(self,*args):
+        self._current()
+        return self.live.exclusive_production_pair(*args)
+
+    def withdrawal_reserved(self):
+        self._current()
+        return e.withdrawal_reserved(e.SCOPE)
+
+    def staff_denied(self):
+        self._current()
+        return self.live.staff_denied()
+
+    def no_pending_dispatch(self):
+        self._current()
+        return self.live.no_pending_dispatch()
+
+    def no_provider_access(self):
+        self._current()
+        return self.evidence.no_provider_access(self.origin.copy(),self.reservation) is True
+
+    def owns_expiry(self,files):
+        need(self.files==files and install_expiry._paths(files)==self.paths)
+        self._pair.boundary(self,self._pair.SHELF)
+        return self.withdrawal_reserved() and self.no_provider_access()
+
+    def pickup_deadline_matches(self,row):
+        self._current()
+        return (row["reservation"]==self.reservation and
+                (row["controller"],row["ticks"],row["boot"])==
+                (self.origin["pid"],self.origin["ticks"],self.origin["boot"]) and
+                self.evidence.pickup_deadline_matches(row) is True)
+
+    def only_enablement_link(self,link):
+        self._current()
+        need(link==self.link and self.created_exact(link,link.lstat()) is True)
+        return self.evidence.only_enablement_link(link) is True
+
+
+def prepare_once(who,boundary,pair,reservation,evidence,contents,entry):
+    """Caller provides pre-pinned protected bytes, never caller-chosen paths.
+
+    A lost receipt is a reconciliation state. Neither retry nor publish here.
+    """
+    _,files=release_pair.validated()
+    e.pin(reservation)
+    need(type(entry) is bytes and sha256(entry).hexdigest()==pair.ENTRY_HASH)
+    need(type(contents) is dict and all(type(v) is bytes for v in contents.values()))
+    need({path:sha256(body).hexdigest() for path,body in contents.items()}==install_expiry._paths(files))
+    need(evidence.post_role_handoff(who.copy(),boundary.pin,reservation) is True)
+    supervisor_wait.take_once(who,boundary,pair)
+    owner=Preparation(who,boundary,pair,reservation,evidence)
+    need(install_expiry.stage(owner,files,contents) is True)
+    need(owner.create_private_once() is True)
+    need(pair.stage_entry(owner,entry) is True)
+    need(owner.no_provider_access() is True and owner.withdrawal_reserved() is True)
+    need(supervisor_dispatch.stage_directory(owner) is True)
+    need(install_expiry.start_guard(owner,files,reservation) is True)
+    need(expiry.guarded(reservation) is True and owner.staff_denied() is True)
+    need(owner._current() is True)
+    return owner

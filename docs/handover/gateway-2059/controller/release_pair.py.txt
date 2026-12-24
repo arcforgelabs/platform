@@ -1,0 +1,15 @@
+"""Static role data only. The reviewed build replaces both None values together."""
+from owner_evidence import need, pin
+import re
+
+JOURNAL_NAME = None
+EMERGENCY_FILES = None
+
+
+def validated():
+    import remove_expiry
+    need(type(JOURNAL_NAME) is str and re.fullmatch("direct-2059-install-[a-z0-9-]+", JOURNAL_NAME) is not None)
+    need(type(EMERGENCY_FILES) is dict and set(EMERGENCY_FILES)==remove_expiry._FILES)
+    for digest in EMERGENCY_FILES.values():
+        pin(digest)
+    return JOURNAL_NAME, dict(EMERGENCY_FILES)

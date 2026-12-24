@@ -1,0 +1,137 @@
+"""Private module stage for the independent #2059 supervisor. Never publish Staff here."""
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import stat
+
+from entry_records import EntryRecords, identity, need
+import release_records as records
+import stage_service as service
+import stage_unit as unit
+
+SOURCE = Path("/usr/libexec/writerstage-supervisor")
+_PRIVATE = Path("/var/lib/platform-writer-2059-release")
+
+
+def mount(fd):
+    rows = [line.split()[1] for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
+            if line.startswith("mnt_id:")]
+    need(len(rows) == 1)
+    return int(rows[0])
+
+
+def check_dir(path, fd):
+    unit._trusted(path)
+    st = os.fstat(fd)
+    need(os.path.samestat(path.lstat(), st) and st.st_uid == st.st_gid == 0
+         and stat.S_IMODE(st.st_mode) == 0o700
+         and not {"system.posix_acl_default","system.posix_acl_access"}.intersection(os.listxattr(fd)))
+    return [st.st_dev, st.st_ino, records._birth(path, st)]
+
+
+def check_file(fd, parent):
+    st = os.fstat(fd)
+    need(stat.S_ISREG(st.st_mode) and st.st_uid == st.st_gid == 0
+         and mount(fd) == mount(parent) and stat.S_IMODE(st.st_mode) == 0o600 and st.st_nlink == 1
+         and "system.posix_acl_access" not in os.listxattr(fd))
+    return st.st_dev, st.st_ino, st.st_ctime_ns
+
+
+def read(fd, name, expected):
+    need(re.fullmatch("[a-zA-Z_][a-zA-Z_0-9]*[.]py", name) is not None)
+    records._pin(expected)
+    raw = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    with os.fdopen(raw, "rb") as stream:
+        before = check_file(raw, fd)
+        body = stream.read(4*1024*1024+1)
+        need(0 < len(body) <= 4*1024*1024 and sha256(body).hexdigest() == expected
+             and before == check_file(raw, fd))
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        need(before == (st.st_dev, st.st_ino, st.st_ctime_ns))
+        return body, before
+
+
+def write(fd, name, body):
+    raw = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+    with os.fdopen(raw, "wb") as stream:
+        original = check_file(raw, fd)
+        need(stream.write(body) == len(body))
+        stream.flush()
+        os.fsync(raw)
+        written = check_file(raw, fd)
+        need(original[:2] == written[:2])
+    os.fsync(fd)
+    return written
+
+
+class SupervisorRecords(EntryRecords):
+    """Caller holds both independent locks through creation and attestation."""
+    def _boundary(self):
+        self._base()
+        p = self._pair
+        need(p.PRIVATE == _PRIVATE and "pickup_binding.py" in p.FILES and
+             "pickup_owner.py" in p.FILES and "package_expiry.py" in p.FILES)
+        p.absent(p.ENTRY)
+        for name in ("entry-claim", "decision", "cancel", "entry-stage-withdraw"):
+            unit._absent(records.ROOT/name)
+        p.boundary(self,p.SHELF)
+        need(self.withdrawal_reserved() is True and self.no_provider_access() is True)
+
+    def _item(self, name):
+        return "module-" + sha256(name.encode("ascii")).hexdigest()
+
+    def _folder(self, fd):
+        return self._line(folder=check_dir(_PRIVATE,fd))
+
+    def _item_line(self, name, ref):
+        return self._line(file=name, digest=self._pair.FILES[name],
+                          ref=self._ref(_PRIVATE/name,ref))
+
+    def _observed(self, fd, refs):
+        need(service._record(records.ROOT/"module-folder") == self._folder(fd))
+        need(set(os.listdir(fd)) == set(refs) == set(self._pair.FILES))
+        for name, ref in refs.items():
+            need(service._record(records.ROOT/self._item(name)) == self._item_line(name,ref))
+            need(read(fd,name,self._pair.FILES[name])[1] == ref)
+
+    def create_private_once(self):
+        self._boundary()
+        p = self._pair
+        p.absent(p.PRIVATE)
+        unit._trusted(SOURCE)
+        source = p.directory(SOURCE)
+        try:
+            check_dir(SOURCE,source)
+            modules = {n:read(source,n,d)[0] for n,d in p.FILES.items()}
+        finally:
+            os.close(source)
+        self._boundary()
+        need(self._save("module-claim", self._line(scope=self._scope)) is True)
+        parent = p.directory(p.PRIVATE.parent)
+        try:
+            os.mkdir(p.PRIVATE.name,0o700,dir_fd=parent)
+            os.fsync(parent)
+            fd = os.open(p.PRIVATE.name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=parent)
+            try:
+                need(mount(fd) == mount(parent) and not os.listdir(fd))
+                need(self._save("module-folder",self._folder(fd)) is True)
+                refs = {}
+                for name, body in sorted(modules.items()):
+                    self._root()
+                    refs[name] = write(fd,name,body)
+                    need(self._save(self._item(name),self._item_line(name,refs[name])) is True)
+                self._boundary()
+                self._observed(fd,refs)
+                need(p.inventory(fd) == refs)
+                need(self._save("entry-stage",self._private(refs)) is True)
+                self._observed(fd,refs)
+                self._boundary()
+                return self.private_stage_verified(refs)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent)
+
+    def witnessed_stage_once(self, refs):
+        raise RuntimeError("Post-copy adoption is forbidden")

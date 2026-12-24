@@ -1,0 +1,44 @@
+"""Offline source generator for fixed, argument-free role tasks. No installer execution."""
+from pathlib import Path
+
+INSTALL = ('check_install','reserve','claim_start','check_ready')
+WITHDRAW = ('check_withdraw','retire_entry','retire_stage','retire_supervisor','check_removed')
+HEADER = '''import os, sys, stat
+from pathlib import Path
+try:
+    path = Path(__file__)
+    if (not sys.flags.isolated or not sys.dont_write_bytecode or sys.argv != [str(path)]
+            or not path.is_absolute() or os.getresuid()!= (0,0,0) or os.getresgid()!=(0,0,0)):
+        raise RuntimeError
+    for directory in path.parents:
+        s=directory.lstat()
+        if s.st_uid or not stat.S_ISDIR(s.st_mode) or s.st_mode & 0o022:
+            raise RuntimeError
+    os.umask(0o077)
+    os.chdir("/")
+    sys.path.insert(0,str(path.parent))
+    import installer, owner
+'''
+FOOTER = '''except BaseException:
+    os._exit(1)
+os._exit(0)
+'''
+
+
+def drafts():
+    for name in INSTALL + WITHDRAW:
+        if name in ('retire_entry','retire_stage'):
+            body = ('    import withdrawal_proof\n'
+                    f'    installer.retire_component(owner, withdrawal_proof, "{name[7:]}")\n')
+        else:
+            body = f'    installer.{name}(owner)\n'
+        text = HEADER + body + FOOTER
+        compile(text,name,'exec')
+        yield name+'.py',text
+
+
+if __name__=='__main__':
+    for filename,source in drafts():
+        path=Path(__file__).with_name(filename+'.in')
+        with path.open('x',encoding='ascii',newline='\n') as output:
+            output.write(source)

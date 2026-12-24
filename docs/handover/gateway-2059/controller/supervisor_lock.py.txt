@@ -1,0 +1,277 @@
+"""Offline controller component. No entry point, credentials or service control.
+
+Only enter after the original role exits. Leave before the approved inverse
+role. A same-process inverse verifier may borrow its already-held role FD.
+Any failed entry or observation spends the object. The private evidence
+adapter checks the existing job reservation, uninterrupted manager/host
+ownership and native journal, this pickup against actual reconciliation,
+and effective policy against the reviewed denial. Disk presence alone cannot
+establish these facts. Never grant operators a general sudo listing.
+"""
+from dataclasses import dataclass
+import fcntl
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+
+import stage_service as service
+import stage_unit as unit
+
+_need = service._need
+_LOCK = Path("/run/platform-tofu")
+_ROLE = Path("/var/lib/platform-role")
+_CONFIG = Path("/etc/arcforge/platform")
+_PICKUP = Path("/var/lib/writerstage-pickup")
+_TOOLS = Path("/opt/platform-tools")
+_STAFF = Path("/etc/sudoers.d/writerstage-2059")
+_PENDING = _STAFF.with_name(".writerstage-2059.pending")
+_HOST = b"REVIEW_GATEWAY\n"
+_HELPER = "platform-ordinary-provider"
+
+
+def _digest(data):
+    return sha256(data).hexdigest()
+
+
+@dataclass(frozen=True)
+class Pins:
+    boot: str
+    enable: str
+    withdrawal: str | None  # Exact commit is checked externally before setup and again before reversal.
+    shelf: str
+    base: str
+    entry_hash: str
+    files_hash: str  # digest of stage_service._line(pair.FILES)
+    register_hash: str
+    native_hash: str
+    original_hash: str
+    policy_hash: str
+
+    def validate(self):
+        _need(self.enable != self.withdrawal and self.shelf != self.base
+              and self.native_hash != self.original_hash)
+        for name, value in vars(self).items():
+            if name == "withdrawal" and value is None:
+                continue
+            if name == "boot":
+                _need(value == Path("/proc/sys/kernel/random/boot_id").read_text().strip())
+                continue
+            size = 40 if name in ("enable", "withdrawal", "shelf", "base") else 64
+            _need(type(value) is str and len(value) == size and value != "0"*size
+                  and re.fullmatch("[0-9a-f]+", value))
+
+
+def _read(path, mode=None):
+    unit._trusted(path.parent)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as stream:
+        st = os.fstat(fd)
+        _need(stat.S_ISREG(st.st_mode) and st.st_uid == st.st_gid == 0 and st.st_nlink == 1
+              and not st.st_mode & 0o022 and "system.posix_acl_access" not in os.listxattr(fd)
+              and (mode is None or stat.S_IMODE(st.st_mode) == mode)
+              and 0 < st.st_size <= 16*1024*1024)
+        body = stream.read(st.st_size + 1)
+        _need(len(body) == st.st_size and os.path.samestat(st, path.lstat())
+              and st.st_ctime_ns == os.fstat(fd).st_ctime_ns)
+        return body
+
+
+def _same_link(path, target):
+    unit._trusted(path.parent)
+    st = path.lstat()
+    _need(stat.S_ISLNK(st.st_mode) and st.st_uid == 0 and st.st_nlink == 1
+          and os.readlink(path) == str(target))
+
+
+def _shelf(source, shelf, helper):
+    folder = _TOOLS / "releases" / shelf
+    _same_link(_TOOLS / "current", folder)
+    manifest = json.loads(_read(folder / "installed-tools.json", 0o600))
+    # tasks/shelf.yml rewrites this receipt even when it reuses the old
+    # executable tree. The inverse must report its own newly installed source.
+    _need(manifest["source"] == source)
+    rows = []
+    seen = set()
+    for row in manifest["tools"]:
+        name, branch, mode = row["dest"], row["dir"], row["mode"]
+        _need(re.fullmatch("[A-Za-z0-9_.-]+", name) and name not in (".", "..")
+              and name not in seen and branch in ("sbin", "libexec")
+              and re.fullmatch("0[0-7]{3}", mode))
+        seen.add(name)
+        path = folder / ("sbin" if branch == "sbin" else "libexec/platform-runner") / name
+        digest = _digest(_read(path, int(mode, 8)))
+        rows.append(f"{branch}/{name} {mode} {digest};")
+        if name == _HELPER:
+            _need(branch == "sbin" and digest == helper and name not in manifest["plain"])
+            _same_link(Path("/usr/local/sbin") / name, _TOOLS / "current/sbin" / name)
+    _need(_HELPER in seen and _digest("".join(rows).encode())[:40] == shelf)
+
+
+def _open(name):
+    fd = os.open(_LOCK / name, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        _need(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_nlink == 1
+              and not st.st_mode & 0o077)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+class Boundary:
+    def __init__(self, pins, evidence, *, withdrawal=False, role_fd=None):
+        _need(type(pins) is Pins and type(withdrawal) is bool)
+        _need(role_fd is None or (withdrawal and type(role_fd) is int and role_fd > 2))
+        _need(not withdrawal or pins.withdrawal is not None)
+        self.p, self.e, self.inverse = pins, evidence, withdrawal
+        self.pin = _digest(service._line(vars(pins)))
+        self.borrow = role_fd
+        self.fd = self.pid = None
+        self.failed = False
+
+    def __enter__(self):
+        _need(self.pid is None and os.getresuid() == os.getresgid() == (0,)*3)
+        self.pid = os.getpid()
+        unit._trusted(_LOCK)
+        _need(stat.S_IMODE(_LOCK.stat().st_mode) == 0o700)
+        if self.borrow is None:
+            intent = _open("gateway-role.intent")
+            try:
+                self.fd = _open("gateway-role.lock")
+            finally:
+                os.close(intent)
+        else:
+            self.fd = os.dup(self.borrow)
+        try:
+            self._check(self._baseline)
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *args):
+        self.failed = True
+        fd, self.fd = self.fd, None
+        if fd is not None:
+            os.close(fd)
+
+    def _locked(self):
+        _need(not self.failed and self.fd is not None and os.getpid() == self.pid)
+        unit._trusted(_LOCK)
+        info = os.fstat(self.fd)
+        _need(os.path.samestat(info, (_LOCK/"gateway-role.lock").lstat())
+              and stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+              and not info.st_mode & 0o077 and not os.get_inheritable(self.fd))
+        lines = Path(f"/proc/self/fdinfo/{self.fd}").read_text().splitlines()
+        lock, = [line.split() for line in lines if line.startswith("lock:")]
+        _need(lock[2:6] == ["FLOCK", "ADVISORY", "WRITE", str(self.pid)]
+              and lock[-2:] == ["0", "EOF"])
+        _need(self.pin == _digest(service._line(vars(self.p)))
+              and self.e.deployment_owned(self.pin, self.inverse) is True)
+
+    def _check(self, work, *args):
+        try:
+            self._locked()
+            work(*args)
+            self._locked()
+            return True
+        except BaseException:
+            self.failed = True
+            raise
+
+    def _baseline(self):
+        p = self.p
+        p.validate()
+        source = p.withdrawal if self.inverse else p.enable
+        _need(_read(_CONFIG/"role-target") == _HOST)
+        for path in (_ROLE/"installed", _ROLE/"successful-full-role", _CONFIG/"box-users-sync.ref"):
+            _need(_read(path) == (source+"\n").encode("ascii"))
+        _need(_digest(_read(_CONFIG/"secret-register.toml")) == p.register_hash)
+        _shelf(source, p.base if self.inverse else p.shelf,
+               p.original_hash if self.inverse else p.native_hash)
+
+    def _pair(self, entry_hash, files, shelf, base):
+        p = self.p
+        _need((entry_hash, shelf, base) == (p.entry_hash, p.shelf, p.base)
+              and _digest(service._line(files)) == p.files_hash)
+        self._baseline()
+
+    def exclusive_production_pair(self, entry_hash, files, shelf, base):
+        return self._check(self._pair, entry_hash, files, shelf, base)
+
+    def original_helper_verified(self):
+        return self._check(self._pair_original)
+
+    def _pair_original(self):
+        _need(self.inverse)
+        self._baseline()
+
+    def staff_denied(self):
+        return self._check(self._denied)
+
+    def _denied(self):
+        unit._trusted(_STAFF.parent)
+        for path in (_STAFF, _PENDING):
+            unit._absent(path)
+        result = subprocess.run(("/usr/bin/sudo", "-n", "-l", "-U", "REVIEW_OPERATOR"),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env=service._ENV, cwd="/", timeout=4, check=True)
+        _need(not result.stderr and result.stdout and _digest(result.stdout) == self.p.policy_hash
+              and self.e.effective_staff_denial(self.pin, self.p.policy_hash) is True)
+        for path in (_STAFF, _PENDING):
+            unit._absent(path)
+
+    def no_pending_dispatch(self):
+        return self._check(self._queue)
+
+    def _queue(self):
+        inventory = self._pickup_records()
+        _need(self.e.dispatch_clear(self.pin, inventory.copy()) is True)
+        if inventory:
+            # Local role receipts are exception-path attempts only. Neither
+            # their presence nor absence proves retirement or caller shutdown.
+            # Require independent evidence for both providers including proof
+            # of non-issuance when the corresponding login was never made.
+            _need(self.e.pickup_reconciled(self.pin, inventory.copy()) is True)
+        _need(inventory == self._pickup_records())
+
+    def _pickup_records(self):
+        unit._trusted(_PICKUP.parent)
+        try:
+            info = _PICKUP.lstat()
+        except FileNotFoundError:
+            return {}
+        unit._trusted(_PICKUP)
+        _need(stat.S_IMODE(info.st_mode) == 0o700)
+        names = set(os.listdir(_PICKUP))
+        if not names:
+            return {}
+        _need("publish" in names and names <= {"publish", "entered", "claimed", "closed", "linode", "cloudflare"})
+        entries = {n: service._record(_PICKUP/n) for n in names}
+        publication = json.loads(entries["publish"])
+        reservation = publication["reservation"]
+        _need(type(reservation) is str and re.fullmatch("[a-f0-9]{64}", reservation)
+              and reservation != "0"*64 and entries["publish"] == service._line(
+                  dict(reservation=reservation, entry=self.p.entry_hash)))
+        if names != {"publish"}:
+            _need({"entered","claimed","closed"} <= names and entries["entered"]==b"held\n")
+            identity = json.loads(entries["claimed"])
+            _need(set(identity) == {"reservation","boot","pid","ticks","package","staff"}
+                  and entries["claimed"] == service._line(identity)
+                  and identity["reservation"] == reservation and identity["boot"] == self.p.boot
+                  and type(identity["pid"]) is int and identity["pid"] > 1
+                  and type(identity["ticks"]) is int and identity["ticks"] > 0)
+            for key in ("package","staff"):
+                _need(type(identity[key]) is str and re.fullmatch("[a-f0-9]{64}", identity[key])
+                      and identity[key] != "0"*64)
+            pin = _digest(entries["claimed"])
+            _need(entries["closed"] == service._line(dict(pin=pin)))
+            for role in names & {"linode","cloudflare"}:
+                _need(entries[role] == service._line(dict(pin=pin, command_accepted=True)))
+        return {n: _digest(v) for n, v in entries.items()}
