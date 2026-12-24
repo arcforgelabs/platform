@@ -100,17 +100,18 @@ class RehearsalPolicy(unittest.TestCase):
         hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
         return hardware
 
-    def test_console_plan_admission_pins_order_and_source(self):
-        sha = "5bd54359cc7f91a388ab1ab621cfaca091810731"
-        order = "console-2399-release-5bd54359"
+    def test_console_plan_admission_pins_order_and_exact_source_form(self):
+        sha = SHA
+        order = "console-2688-release"
         with mock.patch.object(owner, "load"), mock.patch.object(
                 owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
-            for command in ("console-plan-2399", "console-plan-2399-status"):
+            for command in ("console-plan-2688", "console-plan-2688-status"):
                 with self.assertRaisesRegex(ValueError, "checking installed owner"):
                     owner.native_admission([command, sha, order], direct_role=True)
                 self.assertTrue(verify.call_args.args[0].endswith("/sbin/platform-role-direct"))
                 verify.reset_mock()
-                for args in ([command, SHA, order], [command, sha, "other"], [command, sha, order, "apply"],
+                for args in ([command, sha[:12], order], [command, sha, "other"], [command, sha, order, "apply"],
+                             ["console-plan-2399", "5bd54359cc7f91a388ab1ab621cfaca091810731", "console-2399-release-5bd54359"],
                              [command + "-apply", sha, order]):
                     with self.assertRaisesRegex(ValueError, "invalid fixed direct role"):
                         owner.native_admission(args, direct_role=True)
@@ -205,7 +206,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_mint_scripts=[], inventory_hostname=host,
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
-                self.assertEqual(route + " ^console-plan-2399(-status)? 5bd54359cc7f91a388ab1ab621cfaca091810731 console-2399-release-5bd54359$" in sudo, offered)
+                self.assertEqual(route + " ^console-plan-2688(-status)? [0-9a-f]{40} console-2688-release$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
