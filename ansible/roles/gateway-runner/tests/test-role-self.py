@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for platform-role-self: python3 ansible/roles/gateway-runner/tests/test-role-self.py"""
 import fcntl
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -869,14 +870,11 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_console_order_plan_is_fixed_and_redacts_the_tail(self):
         direct = rs.load("console_plan_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        sha, journal = direct.CONSOLE_CUT, direct.CONSOLE_ORDER
+        sha, journal = SHA, direct.CONSOLE_ORDER
         for cmd in direct.CONSOLE_PLAN:
             self.assertEqual(direct.parse_request([cmd, sha, journal]), (sha, journal, None))
-            with self.assertRaises(ValueError):
-                direct.parse_request([cmd, "8688a5f91c2d9e4fa717e34a518fe9aee4b437bc", "console-2399-release-8688a5f9"])
-            with self.assertRaises(ValueError):
-                direct.parse_request([cmd, "bbc1fb757f70bb126e8973df32adceff6336f656", "console-2399-release-bbc1fb75"])
-            for args in ([cmd, SHA, journal], [cmd, sha, "another"], [cmd, sha, journal, "apply"]):
+            for args in ([cmd, sha[:12], journal], [cmd, sha, "another"], [cmd, sha, journal, "apply"],
+                         ["console-plan-2399", "5bd54359cc7f91a388ab1ab621cfaca091810731", "console-2399-release-5bd54359"]):
                 with self.assertRaises(ValueError):
                     direct.parse_request(args)
         plan = (b'  # cloudflare_workers_script.console["private"] will be updated in-place\n'
@@ -891,17 +889,28 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        request = mock.Mock(argv=[direct.CONSOLE_PLAN[0], direct.CONSOLE_CUT, direct.CONSOLE_ORDER])
+        request = mock.Mock(argv=[direct.CONSOLE_PLAN[0], SHA, direct.CONSOLE_ORDER], sha=SHA)
         request.admitted_session.return_value = request.session
         journals = request.journal_owner.return_value
-        entries = []
+        # A completed earlier order stays in the journal. An unfinished one blocks.
+        earlier = dict(journal="console-2399-release-5bd54359", job="console-2399-apply")
+        entries = [dict(earlier, event="start")]
         journals.journal_entries.return_value = entries
         def append(account, event, *, durable):
             self.assertEqual(account, "samuel-direct-console-release")
             self.assertTrue(durable)
             entries.append(event)
         journals.journal_append.side_effect = append
-        with tempfile.TemporaryDirectory() as temp, mock.patch.object(direct.subprocess, "run") as run:
+        source = [b"another Worker"]
+        def checkout(sha, dest):
+            self.assertEqual(sha, SHA)
+            path = Path(dest, "tofu/console/bundle/dist-worker/index.js")
+            path.parent.mkdir(parents=True)
+            path.write_bytes(source[0])
+        request.role.installed_source.return_value.checkout.side_effect = checkout
+        direct.CONSOLE_WORKER = hashlib.sha256(b"reviewed Worker").hexdigest()
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(direct.subprocess, "run") as run, \
+                mock.patch.object(direct, "private_journal"):
             direct.CONSOLE_PLAN_ROOT = temp
             direct.SHELVES = Path(temp, "releases")
             request.shelf = direct.SHELVES / "selected"
@@ -917,12 +926,23 @@ class RoleSelfTests(unittest.TestCase):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(name)
             launcher = request.shelf / "sbin/platform-role-direct"
+            with self.assertRaisesRegex(ValueError, "earlier Console order"):
+                direct.console_plan(request, launcher)
+            run.assert_not_called()
+            entries.append(dict(earlier, event="end", exit=0))
+            run.side_effect = [mock.Mock(stdout=b"")]
+            with self.assertRaisesRegex(ValueError, "reviewed Worker"):
+                direct.console_plan(request, launcher)
+            self.assertEqual(len(entries), 2)
+            source[0] = b"reviewed Worker"
+            run.reset_mock(side_effect=True)
             run.side_effect = [mock.Mock(stdout=b""), mock.Mock(returncode=0, stdout=b"private")]
             with mock.patch("builtins.print"):
                 self.assertEqual(direct.console_plan(request, launcher), 1)
                 with self.assertRaisesRegex(ValueError, "already opened"):
                     direct.console_plan(request, launcher)
-            self.assertEqual([e["event"] for e in entries], ["open", "start", "end"])
+            self.assertEqual([e["event"] for e in entries[2:]], ["open", "start", "end"])
+            self.assertEqual({e["source"] for e in entries[2:]}, {SHA})
             self.assertEqual(entries[-1]["exit"], 1)
             self.assertEqual(entries[-1]["provider_exit"], 0)
             self.assertNotIn("private", str(entries))

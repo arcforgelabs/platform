@@ -72,63 +72,60 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
-### One Console plan for order #2399
+### One Console plan for order #2688
 
-After owner review, a full gateway install, native approval and receipt
-verification, use Samuel's existing hardware session on prod-forge-gateway.
-Check the queue record and confirmed Console bundle first. The only plan is
+This cut puts the reviewed invitation repair on the deployed Console. It
+changes the Worker script only. The Worker SHA-256 is
+`5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872`.
+The 234 page files are the ones #2399 deployed. A squash commit cannot name
+itself, so the tools pin those files and `<release-SHA>` below is the main
+commit that a full gateway install activated for this cut.
+
+After owner review, production release confirmation, that install and its
+receipt check, use Samuel's existing hardware session on prod-forge-gateway.
 
 ```
-sudo -n /usr/local/sbin/platform-role-direct console-plan-2399 5bd54359cc7f91a388ab1ab621cfaca091810731 console-2399-release-5bd54359
+sudo -n /usr/local/sbin/platform-role-direct console-plan-2688 <release-SHA> console-2688-release
 ```
 
-Use the same arguments with `console-plan-2399-status` for readback. Verify
-the earlier order was never opened before changing the pin. Require the
-retained 5bd54359 installation receipt. Never move the gateway floor back
-or restore a withdrawn setup permission. This command reads
-only this order in the private samuel-direct-console-release journal. The
-plan opens the order once, records its start, runs the installed read-only
-sandbox on the retained reviewed snapshot and records exit and a filtered
-summary. It never accepts a checkout, path, option or unreviewed revision.
+Use the same arguments with `console-plan-2688-status` for readback. The
+plan refuses a commit without an install receipt or without the reviewed
+Worker. It also refuses while an earlier Console order is unfinished. It
+opens the order once in the private samuel-direct-console-release journal,
+binds it to that commit, runs the installed read-only sandbox and records
+exit and a filtered summary. Expect 0 to add, 1 to change, 0 to destroy, and
+only the Console Worker.
 
 Keep the order open. A missing end, unexpected change or missing counts needs
 reconciliation. No replay. The summary cannot prove the absence of hidden
-changes. Require independent plan review and binding evidence. This entry
-cannot apply, close the order, run migrations or grant additional access.
-For #2326 verify the refreshed listing separately. Only the retired Ultra
-may disappear. Preserve the rehearsal and every other record byte for byte.
-Stop on any other difference or incomplete evidence. Verify Agents and
-rehearsal access after deployment. Never restore the retired listing on
-rollback. Retire the command after the order through reviewed source.
+changes. This entry cannot apply, close the order, run migrations or grant
+additional access.
 
-For #2399 only, after reviewed installation and release clearance, the existing
-ordinary hardware operator runs the following command at an attended terminal.
+Then the same hardware operator runs the following command at an attended
+terminal, with the same commit.
 
 ```
-sudo -n /usr/local/sbin/platform-tofu apply tofu/console 5bd54359cc7f91a388ab1ab621cfaca091810731
+sudo -n /usr/local/sbin/platform-tofu apply tofu/console <release-SHA>
 ```
 
-Do not repeat the earlier read-only plan. Its credential intentionally lacks
-the Stripe and Metronome secrets. The apply owner checks a fresh protected
-saved plan under the stack lock before the normal approval prompt. Require
-independent review of the comparison, exact Worker and source, two updates,
-unchanged bindings, disabled pilots and byte-preserved remaining listing
-records. The digest identifies the plan at the prompt. No plan values go to
-the journal. Decline on drift or incomplete evidence.
+The apply owner checks a fresh protected saved plan under the stack lock
+before the normal approval prompt. It requires the #2399 Worker and pages as
+the live baseline, the reviewed Worker as the only change, unchanged
+bindings and listing records, the existing orders database and disabled
+pilots. Require independent review of that comparison. The digest identifies
+the plan at the prompt. No plan values go to the journal. Decline on drift
+or incomplete evidence.
 
-Samuel approved keeping 0043 for this cut only. The handover migration
-sequence in console-redesign.md section 6 applies before enabling the new
-tables, as specified in tofu/console/README.md. The production entry has no
-pilot injection. Require 42 verified entries through 0043 and reassess any
-change to source, binding targets, writers or pilot state. This operation
-does not migrate, restore, change financial settings or admit a rollback.
+This cut keeps D1 at 42 verified entries through 0043 and runs no migration.
+The approved attempt appends start and end to the same private order. Read
+back through the status command. Stop on a missing end, nonzero exit, failed
+verification or uncertain outcome. Never repeat a started write. There is no
+automatic rollback. Recovery needs a separately reviewed forward cut.
 
-The approved attempt appends start and end to the same private order.
-Read back through the existing status command. Stop on a missing end,
-nonzero exit, failed verification or uncertain outcome. Never repeat a
-started write. Verify Worker traffic, assets, bindings, access and listing
-separately. Recovery needs a separately reviewed forward cut preserving
-the retirement and all revocations.
+Verify Worker traffic, assets, bindings and access separately, then the
+invitation itself. Afterwards restore the development Console build and
+retire this command through reviewed source. Retain the journal. The
+completed #2399 order stays in the same journal, and its commands are retired.
 
 ### Console D1 history through 0050
 

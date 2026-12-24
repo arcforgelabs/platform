@@ -3414,19 +3414,19 @@ except (KeyError, TypeError, ValueError, AttributeError):
 PY
 }
 
-# Only the retained #2399 cut, under the existing role and stack locks.
-console_2399_receipt() {
+# Only the reviewed #2688 cut, under the existing role and stack locks.
+console_2688_receipt() {
   python3 -I - "$TOOLS" "$@" <<'PYTHON'
 import runpy, sys, types
-root, action, digest, status = sys.argv[1:]
+root, action, digest, status, sha = sys.argv[1:]
 owner = runpy.run_path(root + "/sbin/platform-role-direct")
 role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
 journals = owner["JournalOwner"](role, owner["trusted_file"], "samuel-direct-console-release").journal_owner()
-owner["console_2399_receipt"](journals, action, digest, status)
+owner["console_2688_receipt"](journals, action, digest, status, sha)
 PYTHON
 }
 
-console_2399_compare() {
+console_2688_compare() {
   python3 -I -c '
 import runpy, sys
 stage = "loader"
@@ -3435,7 +3435,7 @@ try:
     stage = "input"
     plan = rules["console_listing_json"](sys.stdin.read())
     stage = "structure"
-    rules["console_2399_plan"](plan)
+    rules["console_2688_plan"](plan)
 except Exception as exc:
     # Only constant labels leave the private comparison. Never render a plan,
     # exception, dynamic field name, address or traceback.
@@ -3448,9 +3448,7 @@ except Exception as exc:
                 "listing plan check did not pass": "checks",
                 "unexpected drift or outputs": "drift",
                 "unknown outputs": "outputs",
-                "unexpected listing scope": "retirement",
-                "unexpected listing encoding": "encoding",
-                "listing changes beyond retirement": "records",
+                "unexpected listing scope": "records",
                 "expected Worker update": "worker-action",
                 "Console artifact plan lacks complete Worker values": "worker-values",
                 "Console artifact plan lacks Worker unknown values": "worker-schema",
@@ -3600,19 +3598,20 @@ PY
         printf "%s\n" "$verified" ;;
       *) die "unknown staging plan verdict" ;;
     esac
-  elif [ "$stack" = tofu/console ] && [ "$sha" = 5bd54359cc7f91a388ab1ab621cfaca091810731 ]; then
+  elif [ "$stack" = tofu/console ] &&
+      [ "$(sha256sum <bundle/dist-worker/index.js)" = "5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended Console operator required"
     trusted "$TOOLS/sbin/platform-role-direct"
     trusted "$TOOLS/sbin/platform-reviewed-apply"
     trusted "$TOOLS/sbin/platform-role-self"
     tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Console saved plan unavailable"
-    tofu show -json "$tmp/tfplan" 2>/dev/null | console_2399_compare || die "Console comparison failed"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | console_2688_compare || die "Console comparison failed"
     console_digest="$(sha256sum <"$tmp/tfplan")"
     console_digest="${console_digest%% *}"
-    console_2399_receipt review "$console_digest" 0 || die "Console order is not ready"
-    echo "Console #2399: 0 add, 2 update, 0 destroy. Worker artifact and original Ultra removal only."
-    echo "Bindings unchanged, pilots off, orders target and rehearsal preserved. SHA256 $console_digest"
+    console_2688_receipt review "$console_digest" 0 "$sha" || die "Console order is not ready"
+    echo "Console #2688: 0 add, 1 update, 0 destroy. Invitation repair in the Worker script only."
+    echo "Pages, bindings and listings unchanged, pilots off, orders target preserved. SHA256 $console_digest"
   else
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   fi
@@ -3709,12 +3708,12 @@ for row in json.load(sys.stdin)["resource_changes"]:
   fi
   if [ -n "$console_digest" ]; then
     [ "$(sha256sum <"$tmp/tfplan")" = "$console_digest  -" ] || die "Console plan changed"
-    console_2399_receipt start "$console_digest" 0 || die "Console start refused"
+    console_2688_receipt start "$console_digest" 0 "$sha" || die "Console start refused"
     set +e
     ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
     console_exit=$?
     set -e
-    console_2399_receipt end "$console_digest" "$console_exit" || die "Console end missing; reconcile"
+    console_2688_receipt end "$console_digest" "$console_exit" "$sha" || die "Console end missing; reconcile"
     [ "$console_exit" = 0 ] || die "Console apply failed; reconcile the receipt"
     echo "Console saved plan applied. Verify the live release."
     return

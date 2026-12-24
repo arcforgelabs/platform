@@ -708,7 +708,7 @@ def console_listing_plan(plan, *, selected=False, full_checks=()):
     return kv, residual
 
 
-def console_2399_plan(plan):
+def console_2688_plan(plan):
     """Private comparison only. Never print plan values, addresses or diagnostics."""
     (old, new, before, after, actions), _ = console_listing_plan(plan)
     if (plan.get("resource_drift") and not console_empty_tail_drift(plan)
@@ -717,26 +717,9 @@ def console_2399_plan(plan):
     if any(item.get("before") != item.get("after") or profile_unknown(item.get("after_unknown", False))
            for item in (plan.get("output_changes") or {}).values()):
         raise Refused("unknown outputs")
-    # Require exact compact JSON records including original field order and escapes.
-    original = [r for r in old if r["name"] == "c235hc"]
-    rehearsal = [r for r in old if r["name"] == "b2ka0z"]
-    if (actions != ["update"] or len(original) != 1 or len(rehearsal) != 1
-            or any(r.get("account") != "c235hc" for r in original + rehearsal)):
+    # This cut changes the Worker script only. Every listing record stays.
+    if actions != ["no-op"] or before != after or old != new:
         raise Refused("unexpected listing scope")
-    raw = before["value"]
-    decoder = json.JSONDecoder()
-    pos, keep = 1, []
-    for index, row in enumerate(old):
-        if index:
-            if raw[pos:pos+1] != ",":
-                raise Refused("unexpected listing encoding")
-            pos += 1
-        _, end = decoder.raw_decode(raw, pos)
-        if row["name"] != "c235hc":
-            keep.append(raw[pos:end])
-        pos = end
-    if raw[pos:] != "]" or after["value"] != "[" + ",".join(keep) + "]":
-        raise Refused("listing changes beyond retirement")
     worker = None
     database = None
     for row in plan["resource_changes"]:
@@ -747,24 +730,21 @@ def console_2399_plan(plan):
             if row.get("mode") != "managed" or body["actions"] != ["update"]:
                 raise Refused("expected Worker update")
             console_artifact_fields(body, plan.get("configuration"),
-                                    expected_hash="9c0608e8a693ed58784925da224555d8275f26e75979d9efd1ae9ae6f3d5f85b")
+                                    expected_hash="5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872")
             worker = body["after"]
-            # Cloudflare 5.29.0 getAssetManifestHash over the 234 reviewed dist files.
+            # Cloudflare 5.29.0 getAssetManifestHash over the 234 reviewed dist
+            # files. #2399 deployed the same files, so no served page changes.
             manifest = "04e6b84ba82d4ef3517614205af5d5b64b2ca7190675b15f72f920e5e50f2882"
             prior = body["before"]
             prior_assets = prior.get("assets")
-            # #2405 receipt, 7858e617. Match the protected refreshed baseline.
-            old_worker = "d5f1eaf2ad38840bb4e4d5f81c7a3683c0190f12efb1c5357700b227a3a96765"
-            old_ui = "f6d8e183813f35ff40678e228a8e92458ad8ca677920cd85b6caa50099132d75"
-            if prior.get("content_sha256") != old_worker:
+            # The #2399 Worker. Match the protected refreshed baseline.
+            if prior.get("content_sha256") != "9c0608e8a693ed58784925da224555d8275f26e75979d9efd1ae9ae6f3d5f85b":
                 raise Refused("prior Console Worker identity mismatch")
-            if not isinstance(prior_assets, dict) or prior_assets.get("asset_manifest_sha256") != old_ui:
+            if not isinstance(prior_assets, dict) or prior_assets.get("asset_manifest_sha256") != manifest:
                 raise Refused("prior Console UI identity mismatch")
             if (worker.get("content_file") != "bundle/dist-worker/index.js"
                     or worker.get("assets", {}).get("directory") != "bundle/dist"
                     or worker["assets"].get("asset_manifest_sha256") != manifest
-                    or body["before"].get("assets", {}).get("asset_manifest_sha256") == manifest
-                    or body["before"].get("content_sha256") == worker["content_sha256"]
                     or profile_unknown(body.get("after_unknown", {}).get("assets", {}))
                     or profile_unknown(body.get("after_unknown", {}).get("content_sha256", False))):
                 raise Refused("Console UI or Worker artifact identity mismatch")
@@ -780,7 +760,7 @@ def console_2399_plan(plan):
     if not database or not worker or worker["account_id"] != WARP_ACCOUNT or worker["script_name"] != "arcforge-console":
         raise Refused("missing Worker or orders database")
     bindings = {b["name"]: b for b in worker["bindings"]}
-    # #2399 is the credits-off cut. credits.tf omits all four bindings.
+    # #2688 keeps the credits-off cut. credits.tf omits all four bindings.
     # console_artifact_fields also requires identical before/after bindings.
     forbidden = {"CREDITS_MODE", "CREDIT_PACKS", "METRONOME_CONFIG", "METRONOME_API_KEY",
                  "BILLING_SHADOW", "BILLING_RATED_USAGE", "BILLING_SANDBOX_PORTAL",
