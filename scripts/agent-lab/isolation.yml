@@ -35,6 +35,25 @@
         name: openclaw
         groups: ""
         append: false
+      register: lab_user
+    - name: Match the managed user manager delegation before enabling linger
+      ansible.builtin.file:
+        path: "/etc/systemd/system/user@{{ lab_user.uid }}.service.d"
+        state: directory
+        mode: "0755"
+    - ansible.builtin.copy:
+        dest: "/etc/systemd/system/user@{{ lab_user.uid }}.service.d/zz-openclaw-delegate.conf"
+        mode: "0644"
+        content: |
+          [Service]
+          Delegate={{ openclaw_gateway_user_manager_delegate | join(' ') }}
+      register: delegation
+    - name: Restart only the disposable guest user manager after a delegation change
+      ansible.builtin.systemd_service:
+        name: "user@{{ lab_user.uid }}.service"
+        daemon_reload: true
+        state: restarted
+      when: delegation.changed
     - ansible.builtin.command:
         cmd: loginctl enable-linger openclaw
         creates: /var/lib/systemd/linger/openclaw
