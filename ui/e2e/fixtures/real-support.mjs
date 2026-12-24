@@ -53,6 +53,7 @@ export async function realChatwoot(load, data, profilePhoto) {
   } = await load('chatwoot-api')
   const { processChatwootProvision } = await load('chatwoot-provision')
   const { processChatwootDelivery } = await load('chatwoot-delivery')
+  const { processChatwootStatus } = await load('chatwoot-status')
   const scope = { accountId, inboxIds: new Set([inboxId]) }
   const provision = { inboxId, identityKey }
   const transport = async (url, init) => {
@@ -225,6 +226,19 @@ export async function realChatwoot(load, data, profilePhoto) {
       ? { history, customer: row.opened_name, photo: await profilePhoto(row.account_id, row.opened_by) }
       : null
   }
+  // Production runs this queue on a schedule. A failed sync stays queued for
+  // the next run and must not fail the customer's saved change.
+  async function syncStatus() {
+    try {
+      for (let i = 0; i < 20; i++) {
+        const result = await processChatwootStatus(db, reader, scope, inboxId)
+        if (result === 'idle') break
+        console.log('Local status', result)
+      }
+    } catch (error) {
+      console.warn('Local status deferred', error.name)
+    }
+  }
   let control
   async function context(base,conversation) {
     const binding=await base.binding('cstaf0')
@@ -325,6 +339,7 @@ export async function realChatwoot(load, data, profilePhoto) {
     async listen(draft, base) {
       control=handoff({accountId,inboxId,token,context:c=>context(base,c),generate,reader})
       await startCopilot(control.ask)
+      setInterval(syncStatus, 15000).unref()
       return listen({
         mention:control.mention,
         async observe(conversation,id) {
@@ -414,6 +429,7 @@ export async function realChatwoot(load, data, profilePhoto) {
         },
       }
     },
+    syncStatus,
     async syncTitle() {},
   }
 }
