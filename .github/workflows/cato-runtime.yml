@@ -1,0 +1,64 @@
+name: Cato Arc Forge runtime
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - components/openclaw-windows-desktop/release.json
+      - scripts/workstation/cato-inkling/package.py
+      - .github/workflows/cato-runtime.yml
+  schedule:
+    - cron: "17 3 * * *"
+permissions:
+  contents: read
+jobs:
+  watch:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check stable OpenClaw against the Arc Forge pin
+        run: |
+          set -euo pipefail
+          pin=$(jq -r .upstreamTag components/openclaw-windows-desktop/release.json)
+          latest=$(curl -fsSL https://api.github.com/repos/openclaw/openclaw/releases/latest | jq -er .tag_name)
+          [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$pin" != "$latest" ]]; then
+            echo "::error::Review OpenClaw $latest for Windows and Cato. Current pin is $pin."
+            exit 1
+          fi
+  candidate:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.24.0
+      - name: Stage Linux x64 runtime from the same source as Windows
+        run: |
+          set -euo pipefail
+          pin=components/openclaw-windows-desktop/release.json
+          tag=$(jq -er .upstreamTag "$pin")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          src="$RUNNER_TEMP/openclaw"
+          git init -q "$src"
+          git -C "$src" fetch --depth=1 https://github.com/openclaw/openclaw.git "refs/tags/$tag"
+          test "$(git -C "$src" rev-parse 'FETCH_HEAD^{commit}')" = "$(jq -er .upstreamCommit "$pin")"
+          git -C "$src" checkout -q --detach FETCH_HEAD
+          (
+            cd "$src"
+            corepack enable
+            pnpm install --frozen-lockfile --config.engine-strict=false
+            node apps/linux/scripts/stage-runtime.mjs
+          )
+          python3 scripts/workstation/cato-inkling/package.py "$src" "$RUNNER_TEMP/cato"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cato-linux-x64
+          path: ${{ runner.temp }}/cato/*
+          if-no-files-found: error
