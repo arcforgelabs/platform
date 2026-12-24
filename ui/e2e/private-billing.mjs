@@ -251,6 +251,7 @@ export async function openBilling(config) {
       product: usageProduct,
       capMicros: config.capMicros ?? 225000,
       priorMicros,
+      sharedAlias: account === 'c7k2mq' ? alias : undefined,
       toAudE8: config.toAudE8,
       ...fundingFor(alias, commits),
     })
@@ -352,10 +353,23 @@ export async function openBilling(config) {
       matches[0].id
     )
   }
+  async function recoverDays() {
+    const unsent = db.prepare(`SELECT * FROM credit_usage WHERE account_id=?
+      AND kind='claw_day' AND sent_at IS NULL ORDER BY created_at`).all(alias)
+    for (const row of unsent) {
+      const day = new Date(row.created_at).toISOString().slice(0, 10)
+      requireMatch(row.transaction_id === 'clawday-lab-' + alias + '-' + day)
+      requireMatch(Date.now() - row.created_at < 34 * 86400000)
+      await chargeClawDay(env.CHECKOUT_DB, metronome, {
+        accountId: alias, clawId: 'lab-' + alias, day, cents: row.cents, now: row.created_at,
+      })
+    }
+  }
   async function recover() {
     return reconcileAccounts([
       north,
       ...(studioRow()?.commit_id ? [second()] : []),
+      { reconcile: recoverDays },
     ])
   }
   return {
@@ -418,7 +432,7 @@ export async function openBilling(config) {
     release: north.release,
     flush: north.flush,
     async queue(turn, meter = north) {
-      meter.record(turn)
+      if (!meter.record(turn)) return { queued: false }
       meter.flush().catch(() => console.error('Inference delivery pending'))
       return { queued: true }
     },
@@ -447,7 +461,8 @@ export async function openBilling(config) {
           item.rate.price === 10.91
       )
       const cents = Math.round(item.rate.price * 100)
-      if ((await this.balance()).cents < cents) return { result: 'short' }
+      const { balanceE8 } = await this.balance()
+      if (!north.holdDay({ day, cents, now, balanceE8 })) return { result: 'short' }
       const result = await chargeClawDay(env.CHECKOUT_DB, metronome, {
         accountId: alias,
         clawId: 'lab-' + alias,

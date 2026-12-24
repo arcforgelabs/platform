@@ -10,11 +10,11 @@ async function main() {
   )
   const billing = await openBilling({
     ...keys,
-    toAudE8: (nanos) =>
+    toAudE8: (nanos, at = 0) =>
       Number(
         execFileSync(
           '/usr/bin/python3',
-          ['-I', '/usr/local/lib/arc-billing/inference_fx.py', String(nanos)],
+          ['-I', '/usr/local/lib/arc-billing/inference_fx.py', String(nanos), String(at)],
           { env: {}, timeout: 12000, encoding: 'utf8' }
         )
       ),
@@ -166,11 +166,11 @@ async function main() {
         return reply(200, await billing.reserve(JSON.parse(raw)))
       if (req.url === '/queue')
         return reply(200, await billing.queue(JSON.parse(raw)))
+      if (req.url === '/inference')
+        return reply(200, await billing.inference(JSON.parse(raw)))
       if (busy) return reply(409, {})
       busy = true
       try {
-        if (req.url === '/inference')
-          return reply(200, await billing.inference(JSON.parse(raw)))
         return reply(201, await billing.create(JSON.parse(raw)))
       } finally {
         busy = false

@@ -30,6 +30,7 @@ export function bedrockMeter({
   product,
   capMicros,
   priorMicros = 0,
+  sharedAlias,
 }) {
   check(account && product && metric && units(capMicros) > 0)
   db.exec(`
@@ -42,7 +43,14 @@ export function bedrockMeter({
       tokens INTEGER, rating TEXT, state TEXT NOT NULL CHECK(state IN
       ('reserved','released','queued','accepted','reflected'))
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS inference_evidence(
+      id TEXT PRIMARY KEY REFERENCES inference_calls(id),
+      native TEXT, wire TEXT
+    ) STRICT;
     CREATE INDEX IF NOT EXISTS inference_scope ON inference_calls(account,state);
+    CREATE TABLE IF NOT EXISTS inference_adjustments(
+      account TEXT PRIMARY KEY, bought INTEGER NOT NULL, days INTEGER NOT NULL, draft_days INTEGER NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS inference_checkpoint(
       account TEXT PRIMARY KEY, period TEXT NOT NULL, invoiced INTEGER NOT NULL,
       remaining INTEGER NOT NULL
@@ -83,7 +91,8 @@ export function bedrockMeter({
   let cache, refreshing, draining
   const checkpoint = () =>
     db
-      .prepare('SELECT * FROM inference_checkpoint WHERE account=?')
+      .prepare(`SELECT c.*,a.bought,a.days,a.draft_days FROM inference_checkpoint c
+        LEFT JOIN inference_adjustments a USING(account) WHERE c.account=?`)
       .get(account)
   async function snapshot() {
     const { customer, contract } = binding()
@@ -125,16 +134,50 @@ export function bedrockMeter({
       }
     }
     if (units(billed) !== applied) return null
+    let bought = 0, days = 0, draftDays = 0
+    if (sharedAlias) {
+      const topups = db.prepare(`SELECT commit_id,commit_cents FROM credit_topups
+        WHERE account_id=? AND commit_id IS NOT NULL`).all(sharedAlias)
+      check(topups.length === funds.commits.length)
+      for (const topup of topups) {
+        check(funds.commits.includes(topup.commit_id))
+        bought = units(bought + units(topup.commit_cents) * 1000000)
+      }
+      const sent = db.prepare(`SELECT coalesce(sum(cents),0) cents FROM credit_usage
+        WHERE account_id=? AND kind='claw_day' AND sent_at IS NOT NULL`).get(sharedAlias)
+      let dayUsage = 0
+      for (const line of invoice?.line_items ?? []) {
+        if (line.product_id !== 'e4ffd4d3-956f-4ec7-97ef-bbfefd520d8d') continue
+        if (line.type === 'usage') dayUsage = units(dayUsage + e8(line.total))
+        else {
+          check(line.type === 'applied_commit_or_credit' && funds.commits.includes(line.commit_id))
+          days = units(days + e8(-line.total))
+        }
+      }
+      draftDays = days
+      if (dayUsage !== draftDays) return null
+      const prior = checkpoint()
+      if (prior?.days != null) {
+        const samePeriod = prior.period === (invoice?.id ?? '')
+        if (samePeriod && draftDays < prior.draft_days) return null
+        days = units(prior.days - (samePeriod ? prior.draft_days : 0) + draftDays)
+      }
+      if (days > units(sent.cents * 1000000)) return null
+    }
     return {
+      bought, days, draftDays,
       period: invoice?.id ?? '',
       invoiced: billed,
       remaining: units(funds.balanceE8),
     }
   }
-  const save = (s) =>
+  const save = (s) => {
+    db.prepare('INSERT OR REPLACE INTO inference_adjustments VALUES(?,?,?,?)')
+      .run(account, s.bought, s.days, s.draftDays)
     db
       .prepare('INSERT OR REPLACE INTO inference_checkpoint VALUES(?,?,?,?)')
       .run(account, s.period, s.invoiced, s.remaining)
+  }
   const pending = () =>
     db
       .prepare(
@@ -143,12 +186,53 @@ export function bedrockMeter({
       .all(account)
   async function refresh() {
     await validate(binding())
+    const prior = JSON.stringify(checkpoint())
     const snap = await snapshot()
-    check(snap)
-    if (!pending().length) save(snap)
+    check(snap && prior === JSON.stringify(checkpoint()))
+    if (!db.prepare("SELECT 1 FROM inference_calls WHERE account=? AND state IN ('queued','accepted') LIMIT 1").get(account)) {
+      if (sharedAlias) {
+        // Reject mixed generations of the independent balance and invoice reads.
+        const { posted } = db.prepare(`SELECT coalesce(sum(amount_e8),0) posted
+          FROM inference_calls WHERE account=? AND state='reflected'`).get(account)
+        check(snap.bought - snap.days - units(posted) === snap.remaining)
+      }
+      write(() => save(snap))
+    }
     cache = { remaining: snap.remaining, until: Date.now() + 30000 }
   }
-  async function reserve({ id }) {
+  // The local credit ledger includes sent AND unsent days. Subtract every AI
+  // charge here (including reflected ones), since topups are gross purchases.
+  function localFree(now) {
+    if (!sharedAlias) return Number.MAX_SAFE_INTEGER
+    const { bought, spent, ai } = db.prepare(`
+      SELECT
+      (SELECT coalesce(sum(commit_cents),0) FROM credit_topups
+        WHERE account_id=? AND commit_id IS NOT NULL AND paid_at>?) bought,
+      (SELECT coalesce(sum(cents),0) FROM credit_usage WHERE account_id=?) spent,
+      (SELECT coalesce(sum(amount_e8),0) FROM inference_calls
+        WHERE account=? AND state!='released') ai
+    `).get(sharedAlias, now - 729.5 * 86400000, sharedAlias, account)
+    return units(units(bought) * 1000000) - units(units(spent) * 1000000) - units(ai)
+  }
+  function holdDay({ day, cents, now, balanceE8 }) {
+    return write(() => {
+      check(sharedAlias && units(cents) > 0 && new Date(now).toISOString().slice(0, 10) === day)
+      const id = 'clawday-lab-' + sharedAlias + '-' + day
+      const prior = db.prepare('SELECT * FROM credit_usage WHERE transaction_id=?').get(id)
+      if (prior) {
+        check(prior.account_id === sharedAlias && prior.cents === cents && prior.kind === 'claw_day')
+        return true
+      }
+      const { heldE8, settledNotPostedE8 } = outstanding()
+      const limit = units(cents * 1000000)
+      if (limit > localFree(now) || limit > units(balanceE8) - heldE8 - settledNotPostedE8) return false
+      db.prepare(`INSERT INTO credit_usage(transaction_id,account_id,kind,cents,created_at)
+        VALUES(?,?,'claw_day',?,?)`).run(id, sharedAlias, cents, now)
+      cache = undefined
+      return true
+    })
+  }
+  async function reserve({ id, paired = false }) {
     check(
       typeof id === 'string' && /^(?:scout-|inference-)[a-f0-9-]{36}$/.test(id)
     )
@@ -171,30 +255,65 @@ export function bedrockMeter({
         FROM inference_calls WHERE account=? AND state!='released'`
         )
         .get(account)
+      const before = Date.now()
       const limit = units(toAudE8(maxNanos)),
         micros = Math.ceil(maxNanos / 1000)
-      check(limit > 0)
+      const at = new Date()
+      check(limit > 0 && Math.floor(before / 86400000) === Math.floor(at.getTime() / 86400000))
       if (
-        !cache ||
+        !cache || Date.now() >= cache.until || limit > localFree(Date.now()) ||
         units(held.spend + priorMicros + micros) > capMicros ||
-        units(held.outstanding + limit) > cache.remaining
+        units(held.outstanding + limit) > Math.min(cache.remaining, checkpoint().remaining)
       )
         return { funded: false }
       db.prepare(
         "INSERT INTO inference_calls(id,account,at,micros,amount_e8,state) VALUES(?,?,?,?,?,'reserved')"
-      ).run(id, account, new Date().toISOString(), micros, limit)
+      ).run(id, account, at.toISOString(), micros, limit)
+      if (paired) {
+        db.prepare('INSERT INTO inference_evidence(id) VALUES(?)').run(id)
+        return { funded: true, paired: true }
+      }
       return { funded: true }
     })
   }
   function release({ id }) {
     const result = db
       .prepare(
-        "UPDATE inference_calls SET state='released' WHERE account=? AND id=? AND state='reserved'"
+        "UPDATE inference_calls SET state='released' WHERE account=? AND id=? AND state='reserved' AND NOT EXISTS (SELECT 1 FROM inference_evidence e WHERE e.id=inference_calls.id AND (e.native IS NOT NULL OR e.wire IS NOT NULL))"
       )
       .run(account, id)
     return { released: result.changes === 1 }
   }
   function record(turn) {
+    return write(() => {
+      binding()
+      const row = get(turn.id)
+      check(row && row.state !== 'released')
+      const evidence = db.prepare('SELECT * FROM inference_evidence WHERE id=?').get(turn.id)
+      if (!evidence) {
+        check(!turn.part)
+        settle(turn, row)
+        return true
+      }
+      // Only the second matching half can move a paired reservation to the outbox.
+      const { id, part, inputTokens, outputTokens, costMicros } = turn
+      check(part === 'native' || part === 'wire')
+      check(units(inputTokens) > 0 && units(outputTokens) <= pricing.defaultMaxOutputTokens)
+      check(inputTokens <= pricing.maxInputTokens)
+      if (part === 'native') ratedUsage(inputTokens, outputTokens, costMicros)
+      const data = JSON.stringify([inputTokens, outputTokens, part === 'native' ? costMicros : null])
+      check(!evidence[part] || evidence[part] === data)
+      db.prepare('UPDATE inference_evidence SET ' + part + '=? WHERE id=?').run(data, id)
+      evidence[part] = data
+      if (!evidence.native || !evidence.wire) return false
+      const [i, o, micros] = JSON.parse(evidence.native)
+      const [wi, wo] = JSON.parse(evidence.wire)
+      check(i === wi && o === wo)
+      settle({ id, tokens: i + o, ...ratedUsage(i, o, micros) }, row)
+      return true
+    })
+  }
+  function settle(turn, row) {
     const {
       id,
       tokens,
@@ -211,18 +330,13 @@ export function bedrockMeter({
         tokens === inputTokens + outputTokens
     )
     const rating = JSON.stringify(rated)
-    write(() => {
-      binding()
-      const row = get(id)
-      check(row && row.state !== 'released')
-      if (row.rating)
-        return check(row.rating === rating && row.tokens === tokens)
-      const amount = units(toAudE8(usdNanos))
-      check(amount > 0 && amount <= row.amount_e8 && costMicros <= row.micros)
-      db.prepare(
-        "UPDATE inference_calls SET state='queued',tokens=?,rating=?,amount_e8=?,micros=? WHERE account=? AND id=?"
-      ).run(tokens, rating, amount, costMicros, account, id)
-    })
+    if (row.rating)
+      return check(row.rating === rating && row.tokens === tokens)
+    const amount = units(toAudE8(usdNanos, Date.parse(row.at)))
+    check(amount > 0 && amount <= row.amount_e8 && costMicros <= row.micros)
+    db.prepare(
+      "UPDATE inference_calls SET state='queued',tokens=?,rating=?,amount_e8=?,micros=? WHERE account=? AND id=?"
+    ).run(tokens, rating, amount, costMicros, account, id)
   }
   function event(row) {
     return {
@@ -303,7 +417,9 @@ export function bedrockMeter({
       !now ||
       (prior.period && prior.period !== now.period) ||
       now.invoiced !== prior.invoiced + delta ||
-      now.remaining !== prior.remaining - delta
+      (prior.bought != null && (now.bought < prior.bought || now.days < prior.days)) ||
+      now.remaining !== prior.remaining - delta +
+        (now.bought - (prior.bought ?? now.bought)) - (now.days - (prior.days ?? now.days))
     )
       return 0
     return write(() => {
@@ -350,7 +466,7 @@ export function bedrockMeter({
       settledNotPostedE8: units(r.settledNotPostedE8),
     }
   }
-  return { reserve, release, record, flush, reconcile, receipts, outstanding }
+  return { holdDay, reserve, release, record, flush, reconcile, receipts, outstanding }
 }
 
 // The same provider checks run for every environment. Credentials stay in the transport.

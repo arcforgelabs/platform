@@ -66,8 +66,8 @@ policy with the corresponding tenantId and these fields.
 ```
 
 Set an approved monthly limit. Leave requestCostMicros unset so ClawRouter
-uses catalog pricing. The lab verifies the single request against the isolated
-policy ledger, converts USD nanos using daily_fx and submits the shared AI
+uses catalog pricing. The lab pairs each native receipt with the response
+usage by request ID, converts USD nanos using daily_fx and submits the shared AI
 meter in AUD 1e-8 units. Never treat a cumulative policy ledger as an
 individual request in a shared deployment. Reconcile against final AWS charges
 and verify pricing, IAM, retention and session isolation before production use.

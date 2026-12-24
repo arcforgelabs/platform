@@ -57,7 +57,7 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
     contract = '5defe07b-3266-45e6-8f56-c7a2764bf3aa'
   const shared = 'eb4743f0-04e1-4d47-ad7b-97faa1aa9281'
   let created = false
-  let ingested = 0
+  let ingested = 0, lostDay
   let session,
     edits = 0,
     collide = true,
@@ -65,7 +65,16 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const path = new URL(url).pathname
     const json = (x) => Response.json(x)
-    if (path === '/v1/customers/' + customer + '/invoices') return json({data:[]})
+    if (path === '/v1/customers/' + customer + '/invoices') {
+      const product_id = 'e4ffd4d3-956f-4ec7-97ef-bbfefd520d8d'
+      return json({ data: ingested ? [{
+        id:'draft', customer_id:customer, contract_id:contract, status:'DRAFT',
+        line_items:[
+          {product_id,type:'usage',total:10.91},
+          {product_id,type:'applied_commit_or_credit',total:-10.91,commit_id:'commit'}
+        ],
+      }] : [] })
+    }
     switch (path) {
       case '/v1/account':
         return json({ id: config.stripeAccount })
@@ -165,6 +174,11 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
           return json({})
         }
         assert.equal(event.event_type, 'claw_day')
+        if (!lostDay) {
+          lostDay = event
+          throw Error('lost acknowledgement')
+        }
+        assert.deepEqual(event, lostDay)
         ingested++
         return json({})
       }
@@ -289,7 +303,7 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
                 type: 'PREPAID',
                 id: 'commit',
                 product: { id: 'b846d824-874b-4071-93c5-d276fc168314' },
-                balance: 48.5,
+                balance: ingested ? 39.09 : 50,
               },
             ],
           },
@@ -335,7 +349,16 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
   assert.equal(await service.webhook(hook(), secret), 200)
   assert.equal(service.signed(), 1)
   assert.equal(edits, 1)
-  assert.equal((await service.usage()).result, 'charged')
+  await assert.rejects(service.usage())
+  service.close()
+  service = await openBilling(config)
+  const clock = Date.now
+  try {
+    Date.now = () => clock() + 86400000
+    await service.recover()
+  } finally {
+    Date.now = clock
+  }
   assert.equal((await service.usage()).result, 'already')
   assert.equal(ingested, 1)
   const turn = {
@@ -368,9 +391,9 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
   await service.flush()
   await service.inference(followUp)
   assert.equal(ingested, 3)
-  assert.deepEqual(await service.balance(), { cents: 4850, balanceE8: 4850000000 })
+  assert.deepEqual(await service.balance(), { cents: 3909, balanceE8: 3909000000 })
   assert.deepEqual(await service.statement(), {
-    cents: 4850, balanceE8: 4850000000,
+    cents: 3909, balanceE8: 3909000000,
     invoices: [
       { reference: 'INV-TEST', issuedAt: 1700000000000, amountPaidMinor: 5500 },
     ],

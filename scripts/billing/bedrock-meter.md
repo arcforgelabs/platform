@@ -24,10 +24,37 @@ reconciliation is separate. The existing OpenAI daily reconciler is unchanged.
 ## Local verification
 
 Run `node --test scripts/billing/bedrock-meter.test.mjs` for isolated checks.
-After installing the combined billing bundle and funding North Shore, run
-`sudo bash scripts/support-lab/check-two-accounts --sandbox` from the repo
-root in WSL with the preview idle. It briefly stops the billing listener,
-provisions Studio with one A$1 sandbox credit on first use, posts a new
-synthetic token receipt per account each run, checks cross-account denial,
-replays both receipts and compares both Metronome balances. No inference,
-Stripe payment or production call is needed. The service resumes on exit.
+## Native lab connector
+
+The private lab build applies ../clawrouter/native-meter.patch to v0.6.0.
+The hosted build and release pin stay unchanged. The binding belongs only
+on a private router that replaces inbound request IDs and authenticates
+the payer. The Worker passes selected usage fields to METRONOME_WRITER
+after ledger ingestion, on both queue delivery and direct recovery.
+Budget jobs keep their existing handling. The writer owns the Metronome
+transport. No Worker event carries prompts or provider credentials to it.
+
+Build the billing service and router together before a coordinated lab
+upgrade. The public UI contract stays unchanged. The private reserve call
+requests paired=true and requires the same flag back before dispatch.
+The private queue call accepts native and wire evidence in either order.
+A false queued flag confirms storage of the first half. The second matching
+half moves the hold to the existing outbox atomically. Conflicting evidence
+fails closed. If either half never arrives, investigate the outstanding
+reservation. A crash before durable storage can require manual recovery.
+Do not repeat inference to recover billing. Keep the existing one active
+request per lab gateway. The writer accepts concurrent reservations.
+
+The North Shore lab writer also checks purchased credit less every Claw
+day and every unreleased AI charge under the same SQLite writer lock.
+It inserts a day reservation before calling chargeClawDay. A failed send
+keeps the row for retry with its original ID. Studio has no Claw day path.
+These checks cover the two local spend paths only. Other services must
+participate in the same writer before sharing this credit.
+
+For an isolated build use a fresh ClawRouter v0.6.0 checkout with dependencies installed.
+Run bash scripts/agent-lab/build-native with its absolute path, then run router.mjs --check-bedrock with the absolute built file
+from the Miniflare dependency directory. Append --direct to force queue
+failure and --stream to exercise a complete event stream. Both switches
+use fake upstream replies and an in-memory billing writer. The standalone
+scripts/agent-lab/meter-latency.mjs times disk writes with mocked funding.

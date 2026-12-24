@@ -1,3 +1,4 @@
+import { nativePart, wirePart } from "./native-receipt.mjs";
 import { createRequire } from "node:module";
 import { randomBytes, createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -32,6 +33,8 @@ const key =
 if ((probe || persistent) && !fixture && !/^ABSK[A-Za-z0-9+/=_-]+$/.test(key))
   throw Error("Invalid Bedrock key");
 let attempts = 0;
+// This lab serializes requests. Consume exactly one permit per funded dispatch.
+let permit = false;
 const {
   Miniflare,
   convertV4MiniflareOptions,
@@ -41,8 +44,8 @@ const candidate = bedrock ? "/opt/arc-router-lab/native-au.mjs" : "/opt/arc-rout
 const route = "native/bedrock-au/v1/messages";
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 if (
-  hash(readFileSync(candidate)) !==
-  (bedrock ? "385dc6eaf796076048ffb471f8cf39795dce4d8bd63bf9da8b758c11bff36cd0" : "c72acbf9b59209a7fdcea3348e371daea71dcb936e44a208676b2b097a5ccab6")
+  hash(readFileSync(prodCheck || candidate)) !==
+  (bedrock ? "a9b98f4584b8f6180a02aabcadd243acd494397d5fd77eea44e32a75a278244d" : "c72acbf9b59209a7fdcea3348e371daea71dcb936e44a208676b2b097a5ccab6")
 )
   throw Error("Router digest mismatch");
 const admin = randomBytes(32).toString("hex"),
@@ -52,11 +55,62 @@ const model = "minicpm5-15b-a2.5b:q4_k_m",
 const host = process.env.LAB_ROUTER_HOST ?? "bbc123";
 assert.ok(["bbc123", "bst234"].includes(host));
 const studio = host === "bst234";
+if (studio && probe && !fixture) throw Error("Studio does not support billed probes");
 const tenant = studio ? "c235hc" : "c7k2mq";
 const policy = "box_" + host;
 const label = studio ? "Pip" : "Scout";
 const localModel = persistent ? "claude-haiku-5-5" : studio ? "pip-local" : "scout-local";
 const token = "clawrouter-live-" + policy + "_key-" + secret;
+// The writer persists each half independently. Only wait here for the local ACK.
+const waiting = new Map();
+const offline = check && (await import("./check-meter.mjs")).fixture(tenant);
+const streamTest = check && process.argv.includes("--stream");
+const directTest = check && process.argv[4] === "--direct";
+async function persist(part) {
+  // Only retry the same receipt. A lost acknowledgement never repeats inference.
+  for (let attempt=0; ; attempt++) {
+    try {
+      const reply = await billing("/queue",part);
+      assert.equal(typeof reply.queued,"boolean");
+      return;
+    } catch (err) {
+      if (attempt === 2) throw err;
+      await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
+}
+async function receive(req) {
+  try {
+    assert.equal(req.url, "https://meter.internal/usage");
+    assert.equal(req.method, "POST");
+    const part = nativePart(await req.json(), tenant, policy);
+    if (persistent) await persist(part);
+    if (offline) offline.meter.record(part);
+    waiting.get(part.id)?.(part);
+    return new RuntimeResponse(null,{status:204});
+  } catch {
+    return new RuntimeResponse(null,{status:503});
+  }
+}
+function expectReceipt(id) {
+  return new Promise(resolve => waiting.set(id,resolve));
+}
+async function finish(wire, pending) {
+  let timer;
+  try {
+    if (persistent) await persist(wire);
+    if (offline) offline.meter.record(wire);
+    const native = await Promise.race([pending,new Promise((_,reject) => {
+      timer = setTimeout(() => reject(Error("Missing receipt")),8000);
+    })]);
+    assert.equal(native.inputTokens,wire.inputTokens);
+    assert.equal(native.outputTokens,wire.outputTokens);
+    return ratedUsage(wire.inputTokens,wire.outputTokens,native.costMicros);
+  } finally {
+    clearTimeout(timer);
+    waiting.delete(wire.id);
+  }
+}
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     host: "127.0.0.1",
@@ -65,6 +119,14 @@ const mf = new Miniflare(
         name: "local",
         modulesRoot: "/opt/arc-router-lab",
         modules: [
+          ...(directTest ? [{
+            type:"ESModule",path:"/opt/arc-router-lab/queue-failure.mjs",
+            contents:`import worker from "./native-au.mjs";
+              export * from "./native-au.mjs";
+              export default {...worker,fetch(req,env,ctx) {
+                return worker.fetch(req,{...env,USAGE_QUEUE:{async send(){throw Error("offline")}}},ctx);
+              }};`,
+          }] : []),
           {
             type: "ESModule",
             path: candidate,
@@ -96,11 +158,14 @@ const mf = new Miniflare(
                 OLLAMA_API_KEY: "local-only",
               }),
         },
+        ...(bedrock && {serviceBindings:{METRONOME_WRITER:receive}}),
         queueConsumers: { usage: { maxBatchSize: 1, maxBatchTimeout: 0 } },
         queueProducers: { USAGE_QUEUE: "usage" },
         outboundService: async (req) => {
           const body = await req.json();
           if (bedrock) {
+            if (persistent && !permit) return new RuntimeResponse("denied", {status:403});
+            permit = false;
             attempts++;
             if (
               req.url !== endpoint ||
@@ -114,6 +179,20 @@ const mf = new Miniflare(
             if (check || fixture) {
               assert.equal(body.messages[0].content, check ? "Synthetic test" : synthetic);
               if (check) assert.equal(body.thinking.type, "disabled");
+              if (streamTest) {
+                assert.equal(body.stream,true);
+                const chunks = [
+                  {type:"message_start",message:{id:"msg_lab",type:"message",role:"assistant",model:profile,
+                    content:[],stop_reason:null,usage:{input_tokens:8,output_tokens:0}}},
+                  {type:"content_block_start",index:0,content_block:{type:"text",text:""}},
+                  {type:"content_block_delta",index:0,delta:{type:"text_delta",text:"ok"}},
+                  {type:"content_block_stop",index:0},
+                  {type:"message_delta",delta:{stop_reason:"end_turn",stop_sequence:null},usage:{output_tokens:1}},
+                  {type:"message_stop"}
+                ];
+                return new RuntimeResponse(chunks.map(e=>"event: "+e.type+"\ndata: "+JSON.stringify(e)+"\n\n").join(""),
+                  {headers:{"content-type":"text/event-stream"}});
+              }
               return RuntimeResponse.json({
                 id:"msg_lab", type:"message", role:"assistant", model:profile,
                 content:[{type:"text",text:check ? "ok" : "H9,B3,A2,G5,Z1"}],
@@ -161,12 +240,13 @@ const mf = new Miniflare(
     ],
   }),
 );
-async function send(path, body, key = admin, method = body ? "POST" : "GET") {
+async function send(path, body, key = admin, method = body ? "POST" : "GET", id) {
   const r = await mf.dispatchFetch("https://test.local/v1/" + path, {
     method,
     headers: {
       "content-type": "application/json",
       authorization: "Bearer " + key,
+      ...(id && {"x-request-id":id}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -203,31 +283,6 @@ await send("admin/credentials", {
   name: label,
 });
 
-// This Worker and its policy are private to one serialized gateway.
-let previous = new Map();
-async function receipt(usage) {
-  assert.equal(usage.prompt_tokens + usage.completion_tokens, usage.total_tokens);
-  for (let i = 0; i < 40; i++) {
-    const { daily } = await send("admin/upstream-grants/usage?scope=policies&scopeId=" + policy + "&days=3");
-    const rows = daily.filter(x => x.grantKey && x.costMicros > (previous.get(x.day)?.costMicros ?? 0));
-    if (rows.length) {
-      assert.equal(rows.length, 1);
-      const [total] = rows;
-      const row = { ...total };
-      for (const key of ["costMicros", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"])
-        row[key] -= previous.get(row.day)?.[key] ?? 0;
-      previous = new Map(daily.filter(x => x.grantKey).map(x => [x.day, x]));
-      assert.equal(row.model, name);
-      assert.equal(row.inputTokens, usage.prompt_tokens);
-      assert.equal(row.outputTokens, usage.completion_tokens);
-      assert.equal(row.cacheReadTokens + row.cacheWriteTokens, 0);
-      assert.equal(row.grantKey, "oauth/tenants/" + tenant + "/" + provider);
-      return ratedUsage(usage.prompt_tokens, usage.completion_tokens, row.costMicros);
-    }
-    await new Promise(resolve => setTimeout(resolve, 200));
-  }
-  throw Error("Missing router ledger entry");
-}
 function counts(usage) {
   const {input_tokens,output_tokens}=usage;
   assert.ok(!usage.cache_creation_input_tokens && !usage.cache_read_input_tokens);
@@ -239,9 +294,22 @@ if (check) {
       max_tokens:256,thinking:{type:"disabled"},stream:false};
     await assert.rejects(send(route,{...request,model:provider+"/global.anthropic.claude-haiku-5-5"},token));
     assert.equal(attempts,0);
-    const r=await send(route,request,token);
-    assert.equal((await receipt(counts(r.usage))).usdNanos,1430);
-    assert.equal(r.content[0].text,"ok");
+    const id="scout-"+randomUUID();
+    assert.ok((await offline.meter.reserve({id,paired:true})).paired);
+    const pending=expectReceipt(id);
+    const result=await mf.dispatchFetch("https://test.local/v1/"+route,{
+      method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token,"x-request-id":id},
+      body:JSON.stringify({...request,stream:streamTest}),
+    });
+    assert.equal(result.status,200);
+    const wire=await result.text();
+    assert.equal((await finish(wirePart(id,wire,streamTest),pending)).usdNanos,1430);
+    await offline.meter.flush();
+    assert.equal(offline.events.length,1);
+    assert.equal(offline.events[0].transaction_id,id);
+    assert.equal(offline.events[0].customer_id,tenant);
+    assert.equal(offline.events[0].properties.amount_aud_1e8,"215");
+    assert.match(wire,/"text":"ok"/);
     assert.equal(attempts,1);
     console.log("PASS: tenant grant, AU Messages, disabled thinking and token accounting");
   } finally {await mf.dispose()}
@@ -313,35 +381,34 @@ http
         return res.writeHead(400).end("Unsupported token limit or cache setting");
       const started = Date.now();
       step = "balance";
-      if ((persistent || (probe && !fixture)) && !(await billing("/reserve", { id })).funded)
-        return res.writeHead(402).end();
+      if (persistent || (probe && !fixture)) {
+        const hold=await billing("/reserve", {id, paired:persistent});
+        if (!hold.funded) return res.writeHead(402).end();
+        if (persistent && hold.paired !== true) {
+          await billing("/release",{id});
+          throw Error("Paired billing required");
+        }
+      }
+      const pending=bedrock && expectReceipt(id);
       const admitted = Date.now();
       step = "router";
       if (persistent) {
+        permit = true;
         const response = await mf.dispatchFetch("https://test.local/v1/"+route,{
-          method:"POST", headers:{"content-type":"application/json",authorization:"Bearer "+token},
+          method:"POST", headers:{"content-type":"application/json",authorization:"Bearer "+token,"x-request-id":id},
           body:JSON.stringify({...request,model:name}),
         });
         const wire = await response.text();
         if (!response.ok) throw Error("Router "+response.status+" rejected");
         const completed = Date.now();
-        const usage={};
-        if (request.stream) {
-          for (const line of wire.split(/\r?\n/)) {
-            if (!line.startsWith("data:")) continue;
-            const event=JSON.parse(line.slice(5));
-            if (event.type==="message_start") Object.assign(usage,event.message.usage);
-            if (event.type==="message_delta") Object.assign(usage,event.usage);
-          }
-        } else Object.assign(usage,JSON.parse(wire).usage);
         step="meter";
-        const charge = await receipt(counts(usage));
-        await billing("/queue",{id,tokens:usage.input_tokens+usage.output_tokens,...charge});
+        const charge = await finish(wirePart(id,wire,request.stream),pending);
         console.log(label,"timing ms",id,name,charge.costMicros,"microUSD",JSON.stringify({admission:admitted-started,inference:completed-admitted,ledger:Date.now()-completed}));
         return res.writeHead(200,{"content-type":request.stream?"text/event-stream":"application/json"}).end(wire);
       }
-      const r = probe ? await send(route,{model:name,messages:[{role:"user",content:synthetic}],max_tokens:256,stream:false},token)
-        : await send("chat/completions",{model:name,messages:request.messages,max_tokens:256,stream:false},token);
+      const r = probe ? await send(route,{model:name,messages:[{role:"user",content:synthetic}],max_tokens:256,stream:false},token,"POST",id)
+        : await send("chat/completions",{model:name,messages:request.messages,max_tokens:256,stream:false},token,"POST",id);
+      const probeWire=probe && wirePart(id,JSON.stringify(r),false);
       if(probe){
         r.choices=[{message:{content:r.content[0].text},finish_reason:"stop"}];
         r.usage=counts(r.usage);
@@ -352,9 +419,9 @@ http
       const calls = r.choices[0].message.tool_calls;
       if ((!answer && !calls?.length && r.choices[0].finish_reason !== "length") || !Number.isSafeInteger(tokens) || tokens < 1) throw Error();
       step = "meter";
-      if (probe || persistent) {
-        const charge = await receipt(r.usage);
-        if (!fixture) await billing(persistent ? "/queue" : "/inference", { id, tokens, ...charge });
+      if (probe) {
+        const charge = await finish(probeWire,pending);
+        if (!fixture) await billing("/inference", { id, tokens, ...charge });
         console.log(label, "timing ms", id, name, tokens, JSON.stringify({ admission: admitted-started, inference: completed-admitted, ledger: Date.now()-completed, total: Date.now()-started }));
       }
       console.log(label, "completion via ClawRouter", tokens, "tokens");
@@ -389,14 +456,15 @@ http
         res.write("data: " + JSON.stringify({ ...chunk, ...part }) + "\n\n");
       res.end("data: [DONE]\n\n");
     } catch (error) {
-      if (persistent && step === "router" && attempts === initialAttempts) {
+      if (persistent && step === "router" && attempts === initialAttempts && /^Router 4(00|13) /.test(error.message)) {
         await billing("/release", { id }).catch(() => {});
-        if (/^Router 4(00|13) /.test(error.message))
-          return res.writeHead(400).end("Invalid or oversized text request");
+        return res.writeHead(400).end("Invalid or oversized text request");
       }
       console.error(label, "request failed at", step, /^Router [45]\d\d /.test(error.message) ? error.message.slice(0,10) : "");
       res.writeHead(502).end();
     } finally {
+      permit = false;
+      waiting.delete(id);
       busy = false;
     }
   })

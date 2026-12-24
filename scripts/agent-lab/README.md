@@ -54,8 +54,9 @@ Scout uses North Shore's policy. Pip uses Studio's policy and requires a
 funded Studio sandbox contract. Each process binds its own gateway secret,
 policy, grant and billing route at startup. No agent can select a payer in chat.
 
-For the AU Bedrock route the router verifies its per-model ledger
-against returned input and output tokens. Billing converts the exact USD
+Upgrade the private billing service and router together as described in the
+[native connector guide](../billing/bedrock-meter.md#native-lab-connector).
+The writer matches each native usage receipt to the returned tokens by request ID. Billing converts the exact USD
 token cost using the wallet's daily FX module, rounds once to AUD 1e-8 and
 submits shared_aud_usage. This is a list-price estimate until AWS settles.
 The chart reads
