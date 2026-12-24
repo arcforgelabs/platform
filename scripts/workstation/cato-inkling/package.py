@@ -8,6 +8,19 @@ import sys
 import tarfile
 import tempfile
 
+CODEX_VENDOR = "package/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl"
+CODEX = f"{CODEX_VENDOR}/bin/codex"
+EXECUTABLES = {
+    "bin/bun",
+    "package/node_modules/@openai/codex/bin/codex.js",
+    CODEX,
+    f"{CODEX_VENDOR}/bin/codex-code-mode-host",
+    f"{CODEX_VENDOR}/codex-path/rg",
+    f"{CODEX_VENDOR}/codex-resources/bwrap",
+    f"{CODEX_VENDOR}/codex-resources/voice/bin/codex-voice-host",
+}
+
+
 def package(source, output):
     pin = json.loads((Path(__file__).resolve().parents[3] / "components/openclaw-windows-desktop/release.json").read_text())
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
@@ -32,11 +45,12 @@ def package(source, output):
             dest = stage / path if name_in == "bin/bun" else stage / "share/arcforge-openclaw" / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data[len(header):])
-            dest.chmod(0o755 if name_in == "bin/bun" else 0o644)
+            dest.chmod(0o755 if name_in in EXECUTABLES else 0o644)
         core = stage / "share/arcforge-openclaw/package/node_modules/openclaw"
         if "v" + json.loads((core / "package.json").read_text())["version"] != pin["upstreamTag"]:
             raise ValueError("Unexpected core version")
         subprocess.run([stage / "bin/bun", core / "openclaw.mjs", "--version"], check=True)
+        subprocess.run([stage / "share/arcforge-openclaw" / CODEX, "--version"], check=True)
         with tarfile.open(stage / name, "w:gz", compresslevel=3) as archive:
             for directory in ("bin", "share"):
                 archive.add(stage / directory, arcname=directory)
