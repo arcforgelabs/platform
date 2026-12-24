@@ -27,6 +27,13 @@ write_files:
       KbdInteractiveAuthentication no
       PermitRootLogin prohibit-password
       AllowUsers root
+  - path: /etc/needrestart/conf.d/50-arcforge.conf
+    permissions: "0644"
+    content: |
+      # Automatic package updates must not restart staff sign-in or its database.
+      # needrestart lists them as deferred. Restart them in a chosen window.
+      $nrconf{override_rc}{qr(^keycloak\.service$)} = 0;
+      $nrconf{override_rc}{qr(^postgresql(\@[^.]+)?\.service$)} = 0;
   - path: /etc/nftables.conf
     permissions: "0644"
     content: |

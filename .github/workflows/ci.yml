@@ -1090,6 +1090,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-support-withdrawal.py
         python3 -I ansible/roles/gateway-runner/tests/test-native-operator-policy.py
         python3 -I ansible/roles/openbao/tests/test-recovery2059-status.py
+        python3 -I ansible/roles/openbao/tests/test-needrestart.py
         python3 -I ansible/roles/gateway-runner/tests/test-approved-source.py
         python3 -I ansible/roles/gateway-runner/tests/test-console-release-source.py
         python3 -I scripts/gateway/test-replacement-build.py

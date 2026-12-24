@@ -133,6 +133,22 @@
     that: openbao_swap_after.stdout | length == 0
     fail_msg: "swap is still active: {{ openbao_swap_after.stdout_lines }}"
 
+- name: Make the needrestart settings folder
+  ansible.builtin.file:
+    path: /etc/needrestart/conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep automatic updates from restarting OpenBao
+  ansible.builtin.copy:
+    src: needrestart-arcforge.conf
+    dest: /etc/needrestart/conf.d/50-arcforge.conf
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Turn on unattended security updates
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/20auto-upgrades

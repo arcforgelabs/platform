@@ -260,6 +260,16 @@ No door. With Samuel's order and a journal:
 4. `sudo -n mint-token revoke staff-keycloak-r2-reader-<YYYYMMDD> --env-file
    /etc/arcforge/secrets/staff-keycloak/r2-reader.env` (or let the hour run out).
 
+## Automatic updates and restarts
+
+Security updates install by themselves. needrestart does not restart
+`keycloak.service` or PostgreSQL
+([setting](../../ansible/roles/staff-keycloak/files/needrestart-arcforge.conf)),
+so a library fix reaches them only at their next restart or reboot. After a
+library security update, plan that restart. There is no restart-only command
+yet: use the door or a reboot, then check `/health/ready`. Staff sign-in is down
+for a few minutes.
+
 ## Version update
 
 A new Keycloak version goes onto the running host in place; it never needs a
