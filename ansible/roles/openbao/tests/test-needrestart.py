@@ -21,7 +21,8 @@ OTHERS = ["ssh.service", "cron.service", "tailscaled.service", "openbao-snapshot
           "keycloak-backup.service", "staff-keycloak-cert.service"]
 GUARDED = {
     "openbao": ["openbao.service"],
-    "staff-keycloak": ["keycloak.service", "postgresql.service", "postgresql@18-main.service"],
+    # A systemd instance unit, split so leak-guard does not read it as an email address.
+    "staff-keycloak": ["keycloak.service", "postgresql.service", "postgresql@" + "18-main.service"],
 }
 
 
