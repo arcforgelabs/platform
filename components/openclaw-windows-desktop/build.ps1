@@ -20,6 +20,7 @@ Push-Location "$root/src"
 try {
     if ((git rev-parse HEAD) -ne $release.upstreamCommit) { throw 'Upstream tag changed' }
     git apply "$PSScriptRoot/webview2.patch"
+    Copy-Item "$PSScriptRoot/arcforge_updates.rs" apps/linux/src-tauri/src/arcforge_updates.rs
     if ((pnpm --version) -ne '12.15.0') { throw 'Use the pinned pnpm version' }
     pnpm install --frozen-lockfile --store-dir "$root/store"
     node apps/linux/scripts/stage-runtime.mjs

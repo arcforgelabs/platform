@@ -18,6 +18,8 @@ Run node --test test/*.test.mjs from extensions/local-browser. Test navigation, 
 
 ## Windows update release
 
+The built-in Tauri plugin in `arcforge_updates.rs` owns the release URL, feed, six-hour timer and installer checks. Both manual and periodic checks use the same OpenClaw updater. The Windows patch registers the plugin, connects the two hard-coded upstream URLs and checks the selected asset before download. Keep the upstream startup guard, signature verification, download and restart lifecycle intact when updating the pin. No Gateway plugin or credentials are required.
+
 Use the public half of the Arc Forge Tauri key in `windows.pub`. Keep the private key in OpenBao. A missing public key blocks release builds. Never substitute the upstream key. Build with signing credentials absent. Confirm the installer digest in `build.json` before the signing step.
 
 Sign the exact x64 setup executable with the approved Arc Forge signer. Put the Tauri signature next to the installer with an extra `.sig` suffix. Run `node feed.mjs BUILD_DIRECTORY` to verify the installer digest, key ID and signature and write a new `latest-windows.json`. Use a fresh directory for each release. Never reuse an existing version.

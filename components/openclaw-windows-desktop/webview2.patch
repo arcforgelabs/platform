@@ -375,7 +375,7 @@ index 259701f78..fbdb9f933 100644
      if let Ok(cli) = OpenClawCli::discover() {
          if !release_build || cli.matches_version(&version) {
 diff --git a/apps/linux/src-tauri/src/main.rs b/apps/linux/src-tauri/src/main.rs
-index 474bbaed2..8cb82e0db 100644
+index 474bbaed2..5416f1342 100644
 --- a/apps/linux/src-tauri/src/main.rs
 +++ b/apps/linux/src-tauri/src/main.rs
 @@ -1,3 +1,7 @@
@@ -419,7 +419,15 @@ index 474bbaed2..8cb82e0db 100644
      let context = tauri::generate_context!();
      if let Err(error) = test_profile::initialize(&context.config().identifier) {
          eprintln!("AOT test app isolation failed: {error}");
-@@ -3501,7 +3524,7 @@ fn main() {
+@@ -3487,6 +3510,7 @@ fn main() {
+                 .build(),
+         )
+         .plugin(tauri_plugin_updater::Builder::new().build())
++        .plugin(updater::arcforge_updates::init())
+         .plugin(tauri_plugin_process::init())
+         .plugin(tauri_plugin_dialog::init())
+         .plugin(
+@@ -3501,7 +3525,7 @@ fn main() {
              .to_string_lossy()
              .into_owned();
          let profiles = Arc::new(gateway_profiles::GatewayProfiles::new(&namespace));
@@ -428,7 +436,7 @@ index 474bbaed2..8cb82e0db 100644
          if let Ok(root) = gateway_windows::profile_browser_root(app.handle()) {
              let profiles = Arc::clone(&profiles);
              // WebKitGTK keeps a data directory in use until exit, so storage of
-@@ -3623,8 +3646,12 @@ fn main() {
+@@ -3623,8 +3647,12 @@ fn main() {
              handle_deep_links(app.handle(), urls);
          }
          #[cfg(any(target_os = "linux", all(debug_assertions, target_os = "windows")))]
@@ -443,13 +451,9 @@ index 474bbaed2..8cb82e0db 100644
          }
  
          app.manage(discovery::GatewayDiscovery::default());
-@@ -3648,8 +3675,36 @@ fn main() {
-         #[cfg(target_os = "linux")]
+@@ -3649,7 +3677,32 @@ fn main() {
          desktop_bridge::start(app.handle().clone());
          state.start_tunnel_monitor(app.handle().clone());
-+        // A saved Gateway can open without loading the local page that starts checks.
-+        #[cfg(target_os = "windows")]
-+        updater::schedule_auto_check(app.handle().clone());
          // Single-instance admission is complete; Chrome setup never follows a remote dashboard.
 +        #[cfg(not(target_os = "windows"))]
          state.inner.chrome_setup.start(app.handle().clone());
@@ -480,7 +484,7 @@ index 474bbaed2..8cb82e0db 100644
          Ok(())
      });
      let builder = builder.invoke_handler(tauri::generate_handler![
-@@ -3713,13 +3768,20 @@ fn main() {
+@@ -3713,13 +3766,20 @@ fn main() {
              {
                  window_chrome::publish(window);
              }
@@ -2825,73 +2829,33 @@ index 9bdb02d07..ec8e34e78 100644
 +    rx.recv().unwrap().unwrap().unwrap();
 +}
 diff --git a/apps/linux/src-tauri/src/updater.rs b/apps/linux/src-tauri/src/updater.rs
-index 63271f73a..a45ac449f 100644
+index 63271f73a..19898856e 100644
 --- a/apps/linux/src-tauri/src/updater.rs
 +++ b/apps/linux/src-tauri/src/updater.rs
-@@ -16,8 +16,9 @@ pub(crate) const PROGRESS_EVENT: &str = "updater://progress";
+@@ -7,6 +7,8 @@ use tauri::{AppHandle, Emitter, Manager, Webview};
+ use tauri_plugin_opener::OpenerExt;
+ use tauri_plugin_updater::Update;
+ 
++#[path = "arcforge_updates.rs"]
++pub(crate) mod arcforge_updates;
+ mod builder;
+ 
+ pub(crate) const NOT_AVAILABLE_EVENT: &str = "updater://not-available";
+@@ -16,7 +18,7 @@ pub(crate) const PROGRESS_EVENT: &str = "updater://progress";
  pub(crate) const READY_EVENT: &str = "updater://ready";
  pub(crate) const ERROR_EVENT: &str = "updater://error";
  
 -const RELEASE_URL: &str = "https://github.com/openclaw/openclaw/releases/latest";
-+const RELEASE_URL: &str = "https://github.com/arcforgelabs/openclaw/releases";
++use arcforge_updates::RELEASE_URL;
  const AUTO_CHECK_DELAY: Duration = Duration::from_secs(3);
-+const AUTO_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
  
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
- enum InstallKind {
-@@ -242,7 +243,13 @@ pub fn schedule_auto_check(app: AppHandle) {
-         std::thread::sleep(AUTO_CHECK_DELAY);
-         // Auto-check is silent: a launch that finds no update (or hits a
-         // transient network error) must not nag with a banner every time.
--        tauri::async_runtime::block_on(run_check(app, false));
-+        loop {
-+            // A downloaded update waits for the user; do not fetch it again.
-+            if current_action(&app) != UpdateAction::RestartToUpdate {
-+                tauri::async_runtime::block_on(run_check(app.clone(), false));
-+            }
-+            std::thread::sleep(AUTO_CHECK_INTERVAL);
-+        }
-     });
- }
- 
-@@ -328,6 +335,31 @@ fn activate(app: &AppHandle, relaunch: bool) {
-     }
- }
- 
-+#[cfg(any(target_os = "windows", test))]
-+fn arcforge_asset(version: &str, url: &str) -> bool {
-+    let Some((date, revision)) = version.split_once("-arcforge.") else {
-+        return false;
-+    };
-+    let positive = |s: &str| {
-+        !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u64>().is_ok()
-+    };
-+    date.split('.').count() == 3
-+        && date.split('.').all(positive)
-+        && positive(revision)
-+        && url == format!("{RELEASE_URL}/download/desktop-v{version}/arc-forge-openclaw-windows_{version}_x64-setup.exe")
-+}
-+
-+#[test]
-+fn arcforge_requires_matching_release_asset() {
-+    let v = "2026.12.20-arcforge.2";
-+    let url = format!("{RELEASE_URL}/download/desktop-v{v}/arc-forge-openclaw-windows_{v}_x64-setup.exe");
-+    assert!(arcforge_asset(v, &url));
-+    assert!(!arcforge_asset(v, &url.replace("x64", "arm64")));
-+    assert!(!arcforge_asset(v, &url.replace("arcforgelabs", "other")));
-+    assert!(!arcforge_asset("2026.12.20-arcforge.3", &url));
-+    assert!(!arcforge_asset("2026.12.20", &url));
-+}
-+
- // A manual (tray/command) check surfaces the "up to date" and check-error
- // notices; the launch auto-check runs silent. Manual intent is recorded on the
- // shared state before racing for the single-flight guard, so a manual click
-@@ -379,6 +411,16 @@ async fn run_check(app: AppHandle, manual: bool) {
+@@ -379,6 +381,16 @@ async fn run_check(app: AppHandle, manual: bool) {
              return;
          }
      };
 +    #[cfg(target_os = "windows")]
-+    if !arcforge_asset(&update.version, update.download_url.as_str()) {
++    if !arcforge_updates::arcforge_asset(&update.version, update.download_url.as_str()) {
 +        deliver_error(
 +            &app,
 +            manual_requested(),
@@ -2903,7 +2867,7 @@ index 63271f73a..a45ac449f 100644
      let info = UpdateInfo {
          version: update.version.clone(),
          notes: update.body.clone(),
-@@ -624,7 +666,7 @@ mod tests {
+@@ -624,7 +636,7 @@ mod tests {
  
      #[test]
      fn release_page_open_reports_only_rejection_with_safe_copy() {
@@ -2912,7 +2876,7 @@ index 63271f73a..a45ac449f 100644
          let notices = std::cell::RefCell::new(Vec::new());
          let notify = |title: &str, body: &str| {
              notices
-@@ -681,7 +723,7 @@ mod tests {
+@@ -681,7 +693,7 @@ mod tests {
              serde_json::json!({
                  "version": "2099.1.1",
                  "notes": null,
@@ -2922,7 +2886,7 @@ index 63271f73a..a45ac449f 100644
          );
          println!("X5_RELEASE_PAYLOAD={payload}");
 diff --git a/apps/linux/src-tauri/src/updater/builder.rs b/apps/linux/src-tauri/src/updater/builder.rs
-index 6828dbeb6..8abd607d0 100644
+index 6828dbeb6..a79738352 100644
 --- a/apps/linux/src-tauri/src/updater/builder.rs
 +++ b/apps/linux/src-tauri/src/updater/builder.rs
 @@ -7,7 +7,7 @@ const DESKTOP_TEST_UPDATE_ENDPOINT: &str =
@@ -2930,7 +2894,7 @@ index 6828dbeb6..8abd607d0 100644
  #[cfg(target_os = "windows")]
  const WINDOWS_UPDATE_ENDPOINT: &str =
 -    "https://github.com/openclaw/openclaw/releases/download/windows-stable/latest-windows.json";
-+    "https://github.com/arcforgelabs/openclaw/releases/download/windows-stable/latest-windows.json";
++    super::arcforge_updates::ENDPOINT;
  
  fn calendar_release_key(version: &str) -> Option<(u64, u64, u64, u8, u64)> {
      // Keep recognition and safe integer bounds aligned with scripts/lib/release-version.mjs.
