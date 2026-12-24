@@ -1,1 +1,0 @@
-import{t as e}from"./pilot-D40IOXgZ.js";var t=e;export{t as component};
