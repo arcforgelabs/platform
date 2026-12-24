@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Add the provider to the source tree before the ordinary provider compiler.
+set -euo pipefail
+root=$(realpath "$(dirname "$0")")
+src=${1:?ClawRouter source required}
+test ! -e "$src/providers/bedrock-au.provider.yaml"
+git -C "$src" apply --check "$root/bedrock-au.patch"
+git -C "$src" apply "$root/bedrock-au.patch"
+cp "$root/bedrock-au.provider.yaml" "$src/providers/"

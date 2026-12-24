@@ -1,5 +1,78 @@
 # Agents preview gateways
 
+## Managed local computers
+
+This workstation uses three persistent Ubuntu 24.04 KVM guests. The combined preview starts them via `bash scripts/agent-lab/lab` when the root-only /var/lib/arc-agent-vms/sealed marker exists. Scout and Pip have separate ClawRouter credentials. Luna and Nova share a third computer. Connect via the normal console launch links. Only the guest has Docker access. The host forwards each fixed gateway over a private SSH control socket and the matching router via a reverse loopback tunnel.
+
+For a new installation, first prepare the synthetic gateways and both router bindings below. With /dev/kvm, qemu-system-x86, qemu-utils, libslirp0, cloud-image-utils, ansible-core and Podman installed, run `sudo bash scripts/agent-lab/prepare-computers` once from the repo root during a quiet period. It imports local identities into private overlays. Keep the base and its backing image immutable. No checkout, host Docker socket or AWS credentials are mounted in a guest. Use `bash scripts/agent-lab/computers stop bef456` and `bash scripts/agent-lab/computers start bef456` to cycle one computer. Never start the old synthetic unit alongside the VM.
+
+The base applies the managed shell image, browser image, filtered bridge and Chrome tasks and renders the production recommended setup. The desktop role runs on each guest to generate independent VNC passwords. The gateway consumes the rendered sandbox, tool, browser, desktop and memory settings. Local identity, SSH transport, systemd launch, signed inventory broker, model URL and tenant keys remain lab bindings. Cloud access, offsite backups and production monitoring are excluded. Rebuild a new base to adopt provisioning changes. Package upgrades on the host do not modify a sealed guest.
+
+Managed Scout and Pip use native Anthropic Messages through ClawRouter. Bedrock requests allow 1,536 output tokens with prompt caching off. A truncated tool call still counts towards usage and cannot run. Use public test files only.
+
+## Scout and Pip inference in the combined console
+
+Install the [sandbox billing service](../support-lab/billing.md), fund the test
+account and prepare the combined preview dependencies once. For offline use only, keep Ollama running
+on loopback port 11434 with `minicpm5-15b-a2.5b:q4_k_m`.
+For the offline bundle, from the verified ClawRouter 0.6.0 replay kit's baseline-test directory run
+`npm ci --ignore-scripts` and, on Node 24,
+`node prepare.cjs 4d9f783f5370c52837085613b0de618f95f5d284 6b29d171c44194c653d1cf31a898fdcf70d9a14e280f773a921048554de83b27`.
+Run `node staging.cjs`, then in WSL install the verified bundle with
+`sudo install -D -m 644 candidate.mjs /opt/arc-router-lab/candidate.mjs`.
+The router checks its SHA-256 at startup.
+
+For the Australian provider, use a fresh disposable ClawRouter v0.6.0 checkout on Linux with Node 24. Run these commands inside that checkout with PLATFORM pointing to this repo. Keep dependencies under deps because esbuild embeds relative paths in the bundle.
+
+```bash
+mkdir deps
+npm install --prefix deps --ignore-scripts @cfworker/json-schema@4.1.4 yaml@2.9.1 stream-chain@4.4.1 stream-json@3.8.0 esbuild@0.28.2
+ln -s deps/node_modules node_modules
+bash "$PLATFORM/scripts/agent-lab/build-native" "$PWD" &&
+  sudo install -D -m 644 worker/generated/au.mjs /opt/arc-router-lab/native-au.mjs
+```
+
+The build checks the source revision, compiles the provider catalog, tests the model and rates and verifies the final digest. Hosted builds use the same provider installer with their own release pins. The lab buffers streamed replies until usage is recorded. When switching between offline and Bedrock modes, stop and start the managed computers to refresh their protocol settings.
+
+Run `sudo bash ui/preview` from the repository. With both kits installed,
+Scout uses ClawRouter on 127.0.0.1:32919 and Pip uses 127.0.0.1:32920. Local Ollama has no provider charge.
+To enable persistent Australian Haiku for both synthetic accounts, pipe
+a dedicated seven-day Bedrock key from a secret source into
+`sudo bash scripts/agent-lab/bind-bedrock` at the repository root.
+It encrypts the key with the systemd host key and restarts both routers.
+The default launcher selects Bedrock whenever that binding exists.
+Renew it the same way on expiry. An invalid key fails closed.
+Messages, chat history and system instructions go to AWS. Use synthetic data only.
+
+The shared [Bedrock meter](../billing/bedrock-meter.mjs) reserves per account
+using a balance cached for up to 30 seconds and a default USD 0.225 ceiling per payer.
+A completed turn queues the rated amount before returning. The writer
+reuses its transaction ID after a restart and retains the debit until the
+matched customer, event, draft invoice, applied credit and remaining funds
+agree. A conflicting observation keeps the debit pending for investigation.
+Scout uses North Shore's policy. Pip uses Studio's policy and requires a
+funded Studio sandbox contract. Each process binds its own gateway secret,
+policy, grant and billing route at startup. No agent can select a payer in chat.
+
+For the AU Bedrock route the router verifies its per-model ledger
+against returned input and output tokens. Billing converts the exact USD
+token cost using the wallet's daily FX module, rounds once to AUD 1e-8 and
+submits shared_aud_usage. This is a list-price estimate until AWS settles.
+The chart reads
+the local submission receipts and the balance comes from Metronome.
+Provider settlement can lag ingestion. Replaying the same receipt ID does
+not debit twice. See [Bedrock AU](../clawrouter/bedrock-au.md)
+for the separate one-request Scout test.
+
+For the browser smoke test run `node /path/to/ui/e2e/automation-smoke.mjs
+'["Reports","Latest inventory","Download CSV"]' '["H9","B3","A2","G5","Z1"]'`
+in an empty directory with Chrome installed. Replace both JSON arrays with
+model responses to verify a fresh run. The runner only follows visible
+local links, verifies the downloaded bytes and checks every sorted SKU
+before writing inventory-sorted.csv. It never calls a paid model.
+
+## Gateway setup
+
 For the [combined console](../../ui/README.md#combined-local-console), run
 `sudo bash ui/preview` after installing both kits.
 Use port 32886 for all console pages. Agent checks default to this port. Set `FULL_LAB=0` only for the standalone Agents preview.
@@ -7,7 +80,7 @@ The profile client runs through a private Unix socket restricted to the local
 lab user. Only synthetic accounts belong here. Stop the combined setup with
 `sudo bash scripts/support-lab/lab stop` and `sudo bash scripts/agent-lab/lab stop`.
 
-Use only with the synthetic Agents preview on a trusted single-user workstation. Build the connector first with `npm ci` and `npm run build` from `extensions/connector` on Windows. The launcher installs the build with the lab entry selecting `withInventory`. Run from a root shell in Ubuntu WSL2 with systemd. The launcher uses the pinned Node 26.13.1 and OpenClaw 2026.12.4 dependency caches described in [Support Lab](../support-lab/README.md). Set LAB_USER to the non-root Linux cache owner if different from arcforge-local-pilot. The launcher copies dependencies once into /opt/arc-agent-lab. No existing OpenClaw profile or credentials are reused.
+Use only with the synthetic Agents preview on a trusted single-user workstation. Build the connector first with `npm ci` and `npm run build` from `extensions/connector` on Windows. The launcher installs the build with the lab entry selecting `withInventory`. Run from a root shell in Ubuntu WSL2 with systemd. The router uses the [Support Lab](../support-lab/README.md) Node 26.13.1 cache. `prepare-runtime` requires Podman, jq and network access on first build. It stages Node 24.24.0 and the locked OpenClaw 2026.12.17 release independently, checking the gateway role version. Restart the three units after changing the dependency lock or sandbox image. Set LAB_USER to the non-root Linux cache owner if different from arcforge-local-pilot. The launcher copies dependencies once into /opt/arc-agent-lab. No existing OpenClaw profile or credentials are reused.
 
 ```sh
 bash scripts/agent-lab/lab
@@ -23,7 +96,9 @@ node e2e/fixtures/preview.cjs --agent-lab --persist
 
 For the optional standalone server only, set `FULL_LAB=0`. Open [Agents](http://127.0.0.1:32888/agents) in the synthetic owner view. Primary choices are stored by viewer and organisation in the preview database. Run `node e2e/fixtures/agent-lab-check.mjs --run` from ui to temporarily rename the seeded Nova, verify the OpenClaw chat and restore the name. Use an idle lab with the original seed names. Nova and Luna share a gateway and have distinct upstream agent IDs.
 
-The dedicated transient units arc-agent-lab-bbc123 and arc-agent-lab-bef456 run under separate dynamic users. They bind loopback ports 18951 (Scout, main) and 18952 (Luna, main and Nova, bnv789). Their generated token profiles live in private systemd state directories. External network access is denied by the units. No model credentials or channels are configured and agent tools are denied. This tests profile changes, listing, browser pairing and opening the right chat. Sending model messages requires a separate setup.
+The dedicated transient units arc-agent-lab-bbc123, arc-agent-lab-bef456 and arc-agent-lab-bst234 run under separate dynamic users. They bind loopback ports 18951 (Scout, main), 18952 (Luna, main and Nova, bnv789) and 18953 (Pip, main). Their generated token profiles live in private systemd state directories. External network access is denied by the units. Scout and Pip receive distinct local router credentials. Each unit uses a read-only root built from the managed sandbox Dockerfile. Startup checks for the connector, Knowledge, Lossless, Parallel and Skill Workshop. The avatar fixture seeds new profiles only.
+
+The lightweight pre-migration units deny tools. Keep that restriction in place until the isolated guests are provisioned.
 
 ## Signed profile changes
 
@@ -37,8 +112,8 @@ The Avatar picker uses the OpenClaw 2026.12.4 image limits for both Lobster Dex 
 
 Run `node e2e/fixtures/agent-avatar-check.mjs --run` from ui with the seeded Nova and Luna. This changes Nova to Gold, tests an uploaded PNG, then selects Watermelon. Each step opens the real gateway and compares the displayed image with the saved data.
 
-The client accepts one JSON request on stdin. An empty object reads all three names and supported avatars via agents.list for the directory. A single agent can be read with `{"agent":"bbc123"}`. Direct config.patch renames are disabled.
+The client accepts one JSON request on stdin. An empty object reads all four names and supported avatars via agents.list for the directory. A single agent can be read with `{"agent":"bbc123"}`. Direct config.patch renames are disabled.
 
 The preview's protected launch route may add `"launch":true` to a single-agent read. The result contains only the local OpenClaw chat URL with a one-time browser bootstrap fragment. Never log, store, or share that URL. The gateway authenticates the browser and removes the fragment. Only use trusted local browsers since the dashboard grants gateway control, including access to siblings on the same gateway.
 
-Run `bash scripts/agent-lab/lab stop` to stop both units. Local state persists across starts. The launcher leaves unrelated gateways alone.
+Run `bash scripts/agent-lab/lab stop` to stop all three units. Local state persists across starts. The launcher leaves unrelated gateways alone.

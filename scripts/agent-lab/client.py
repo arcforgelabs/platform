@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 AGENTS = {
+    "bst234": ("bst234", 18953, "main"),
     "bbc123": ("bbc123", 18951, "main"),
     "bef456": ("bef456", 18952, "main"),
     "bnv789": ("bef456", 18952, "bnv789"),
@@ -18,19 +19,32 @@ RUNTIME = "/opt/arc-agent-lab"
 
 def call(host, port, method, params, lease=None):
     unit = "arc-agent-lab-" + host
-    subprocess.run(["systemctl", "is-active", "--quiet", unit], check=True, timeout=2)
+    socket = Path("/run/arc-agent-vms") / host
+    vm = socket.is_socket()
+    subprocess.run(["systemctl", "is-active", "--quiet", unit + ("-tunnel" if vm else "")], check=True, timeout=2)
     home = "/var/lib/" + unit
     props = ["DynamicUser=yes", "User=" + unit, "StateDirectory=" + unit, "StateDirectoryMode=0700",
              "WorkingDirectory=" + home, "PrivateTmp=yes", "ProtectHome=yes", "IPAddressDeny=any",
              "IPAddressAllow=localhost", "NoNewPrivileges=yes", "UMask=0077"]
     cmd = ["systemd-run", "--quiet", "--pipe", "--wait", "--collect",
            *["--property=" + p for p in props], "/usr/bin/env", "-i", "HOME=" + home,
-           "OPENCLAW_NO_RESPAWN=1", "PATH=" + RUNTIME + ":/usr/bin:/bin", RUNTIME + "/node",
-           RUNTIME + "/node_modules/openclaw/openclaw.mjs"]
+           "OPENCLAW_NO_RESPAWN=1", "PATH=" + RUNTIME + ":/usr/bin:/bin", RUNTIME + "/current/node",
+           RUNTIME + "/current/npm/node_modules/openclaw/openclaw.mjs"]
+    if vm:
+        import shlex
+        # Fixed SSH master only. Never fall back to another identity or network connection.
+        cmd = ["ssh", "-S", str(socket), "-o", "ProxyCommand=false", "lab@127.0.0.1",
+               "cd / && sudo -u openclaw -H env HOME=" + home +
+               " OPENCLAW_NO_RESPAWN=1 sh -c " + shlex.quote('cd "$HOME" && exec "$@"') + " sh",
+               *cmd[-2:]]
+    def invoke(command, **options):
+        if vm:
+            command = command[:6] + [command[6] + " " + shlex.join(command[7:])]
+        return subprocess.run(command, **options)
     if lease:
         source = Path(__file__).with_name("rpc.mjs").read_text()
-        cmd = cmd[:-2] + ["/usr/bin/flock", "inventory.lock", RUNTIME + "/node", "--input-type=module", "-e", source]
-        result = subprocess.run(cmd, input=json.dumps(lease).encode(), capture_output=True, timeout=16, check=True)
+        cmd = cmd[:-2] + ["/usr/bin/flock", "inventory.lock", RUNTIME + "/current/node", "--input-type=module", "-e", source]
+        result = invoke(cmd, input=json.dumps(lease).encode(), capture_output=True, timeout=16, check=True)
         return json.loads(result.stdout)
     if method == "dashboard":
         cmd += ["dashboard", "--json", "--no-open"]
@@ -38,7 +52,7 @@ def call(host, port, method, params, lease=None):
         cmd += ["gateway", "call", method,
            "--port", str(port), "--expect-url", f"ws://127.0.0.1:{port}",
            "--json", "--timeout", "4000", "--params", json.dumps(params)]
-    result = subprocess.run(cmd, capture_output=True, timeout=7, check=True)
+    result = invoke(cmd, capture_output=True, timeout=7, check=True)
     return json.loads(result.stdout)
 
 
@@ -55,7 +69,7 @@ def read(agent, config=None):
 
 def request(data):
     if data == {}:
-        with ThreadPoolExecutor(2) as pool:
+        with ThreadPoolExecutor(3) as pool:
             configs = {host: pool.submit(call, host, port, "agents.list", {})
                        for host, port, upstream in AGENTS.values() if upstream == "main"}
         return {agent: read(agent, configs[host].result()) for agent, (host, _, _) in AGENTS.items()}

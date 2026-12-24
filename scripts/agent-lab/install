@@ -13,11 +13,16 @@ for source in "$src"/src/*.ts; do
     exit 1
   fi
 done
-digest=$(sha256sum "${files[@]}" ./install | sha256sum | cut -c1-24)
+typebox="$src/node_modules/typebox"
+[[ $(jq -r .version "$typebox/package.json") == $(jq -r '.packages["node_modules/typebox"].version' "$src/package-lock.json") ]]
+digest=$(sha256sum "$src/package-lock.json" "${files[@]}" ./install | sha256sum | cut -c1-24)
 dest=$runtime/connector-$digest
 if [[ ! -d $dest ]]; then
   temp=$(mktemp -d "$runtime/connector.XXXXXXXX")
-  install -dm755 "$temp/lib"
+  install -dm755 "$temp/lib" "$temp/node_modules"
+  cp -R "$typebox" "$temp/node_modules/"
+  chown -hR root:root "$temp/node_modules"
+  chmod -R go-w "$temp/node_modules"
   install -m644 "$src"/lib/*.js "$temp/lib/"
   for asset in "$src"/dist/control-ui/*/index.js; do
     install -Dm644 "$asset" "$temp/${asset#"$src/"}"

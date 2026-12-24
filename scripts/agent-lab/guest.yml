@@ -1,0 +1,41 @@
+---
+- hosts: all
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../../ansible/roles/openclaw-gateway/defaults/main.yml
+  vars:
+    openclaw_gateway_env: {HOME: /home/openclaw}
+    openclaw_gateway_identity:
+      support_email: staff@example.test
+      staff: {emails: []}
+    openclaw_gateway_hostname: lab.example.test
+    openclaw_gateway_widget_hostname: widget.example.test
+    openclaw_gateway_r2_account_id: unused
+    openclaw_gateway_bucket: unused
+    openclaw_gateway_backup_prefix: unused
+    openclaw_gateway_agent_id: main
+    openclaw_gateway_profile: customer
+    openclaw_gateway_has_clawrouter_key: false
+    openclaw_gateway_box_stats: false
+    openclaw_gateway_config_want: "{{ lookup('template', '../../ansible/roles/openclaw-gateway/templates/recommended-setup.json.j2') | from_json }}"
+  tasks:
+    - name: Require an isolated lab guest
+      ansible.builtin.stat:
+        path: /etc/arc-agent-vm
+      register: lab
+    - ansible.builtin.assert:
+        that:
+          - lab.stat.exists
+          - openclaw_gateway_config_want.agents.defaults.sandbox.mode == 'all'
+    - name: Save the managed tool and sandbox profile
+      ansible.builtin.copy:
+        dest: /etc/arc-managed.json
+        mode: '0644'
+        content: "{{ openclaw_gateway_config_want | to_nice_json }}"
+    - ansible.builtin.include_role:
+        name: openclaw-gateway
+        tasks_from: "{{ item }}"
+      loop: [sandbox-image, sandbox-browser, sandbox-web, chrome]
+      vars:
+        shell_image: "{{ openclaw_gateway_sandbox_image }}"

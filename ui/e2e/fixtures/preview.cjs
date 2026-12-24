@@ -3,6 +3,7 @@ const fs = require('fs'),
   http = require('http')
 const base = p.resolve(__dirname, '../..')
 const full = process.argv.includes('--full-lab')
+const sandbox = full && process.env.LOCAL_BILLING_SANDBOX === '1'
 const agents = full || process.argv.includes('--agent-lab')
 const root = full && process.env.FULL_STATIC || p.resolve(base, 'dist-local')
 const real = full || process.argv.includes('--real-lab')
@@ -20,10 +21,11 @@ async function start() {
   const { openConsole } = await import('./console.mjs')
   const balances = billing ? await (await import('./billing-lab.mjs')).billingLab() : null
   const hub=agents||billing||lab||process.argv.includes('--bare')||process.argv.includes('--check')?null:require('./clawhub.cjs').clawHubPreview()
+  const credits = sandbox ? (await import('./sandbox-credits.mjs')).sandboxCredits() : undefined
   const app = await openConsole(
     process.argv.includes('--persist')
       ? p.join(base, '.preview-pg-' + port)
-      : undefined,hub,lab,real, billing ? () => balances.get('reflected') : undefined,agents
+      : undefined,hub,lab,real, billing ? () => balances.get('reflected') : undefined,agents,credits
   )
   const snapshot = p.join(__dirname, 'catalog.json')
   if (full || (!agents && !lab && !hub && !process.argv.includes('--bare'))) {
@@ -61,11 +63,15 @@ async function start() {
         !['127.0.0.1:' + port, 'localhost:' + port].includes(
           req.headers.host
         ) ||
-        !['GET', 'PUT'].includes(req.method) && !(lab && req.method==='POST' && /^\/api\/staff\/tickets\/s[a-z0-9]{9}\/draft-note$/.test(req.url)) && !(req.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(req.url))
+        !['GET', 'PUT'].includes(req.method) &&
+        !(sandbox && req.method==='POST' && req.url==='/api/accounts/c7k2mq/topups') && !(lab && req.method==='POST' && /^\/api\/staff\/tickets\/s[a-z0-9]{9}\/draft-note$/.test(req.url)) && !(req.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(req.url))
       )
         return res.writeHead(403).end('Method not allowed')
       const u = new URL(req.url, 'http://127.0.0.1:' + port),
         s = u.pathname
+      // Both Checkout exits return here. Never infer payment from the URL.
+      if (sandbox && req.method === 'GET' && s === '/' && /^[a-f0-9-]{36}$/.test(u.searchParams.get('topup')))
+        return res.writeHead(303, {location: '/billing?account=c7k2mq&checkout=return', 'cache-control': 'no-store'}).end()
       if (billing && req.method !== 'GET') return res.writeHead(403).end()
       if(s.startsWith('/api/preview/open/') && (!agents || req.method!=='GET' ||
         req.headers['sec-fetch-site']!=='same-origin' || req.headers['sec-fetch-mode']!=='navigate' ||

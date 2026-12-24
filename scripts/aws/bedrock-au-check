@@ -10,6 +10,7 @@
 set -euo pipefail
 
 MODEL="${MODEL:-au.anthropic.claude-sonnet-5-5}"
+[[ $# == 0 || ( $# == 1 && ${1:-} == --preflight ) ]] || exit 2
 die() { printf 'bedrock-au-check: FAIL %s\n' "$*" >&2; exit 1; }
 eval "$(aws configure export-credentials --format env)"
 
@@ -34,6 +35,7 @@ dest="$(aws bedrock get-inference-profile --region ap-southeast-2 --inference-pr
   die "$MODEL can route to: $dest"
 echo "bedrock-au-check: $MODEL routes to $dest only"
 
+[[ ${1:-} != --preflight ]] || exit 0
 out="$(aws bedrock-runtime converse --region ap-southeast-2 --model-id "$MODEL" \
   --messages '[{"role":"user","content":[{"text":"Reply with the word ok."}]}]' \
   --inference-config maxTokens=8 --output json)" || die "the test call failed"

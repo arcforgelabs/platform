@@ -68,6 +68,19 @@ identity selector. No command deploys.
 
 ### Billing sandbox
 
+On this Windows lab, `bash ui/preview` starts the installed private billing
+service with the full console. Use North Shore as owner at
+[Billing](http://127.0.0.1:32886/billing?account=c7k2mq). Check the sandbox
+notice before using a Stripe test card. The fixed A$50 pack adds applicable
+tax at Checkout. The local statement uses the actual paid test invoice and
+Metronome balance. Use `wsl bash ui/preview --charge-claw-day` for a real
+sandbox deduction with a synthetic event. Chart data remains synthetic.
+
+The [installation and test guide](../scripts/support-lab/billing.md) covers
+the private service. Machines without it keep the offline fixtures.
+
+#### Read-only provider check
+
 Run `node --test e2e/billing-sandbox.test.mjs` from ui for the offline guards.
 For a separate private runner with frozen dependencies and verified sandbox
 bindings, run `node e2e/billing-sandbox.mjs --read-only`. Inject only the

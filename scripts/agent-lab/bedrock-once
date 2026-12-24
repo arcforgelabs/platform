@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Run from the platform root in the combined lab. Never accept a key in argv.
+set -euo pipefail
+umask 077
+[[ $EUID == 0 && $# == 1 ]] || exit 2
+systemctl is-active --quiet platform-lab-router
+systemctl is-active --quiet arc-agent-lab-bbc123
+exec 8>/run/arc-router-lab/probe.lock
+flock -n 8 || exit 1
+keydir=$(mktemp -d /run/arc-router-lab/probe.XXXXXXXX)
+stopped=false
+cleanup(){
+  rm -f "$keydir/bedrock"
+  rmdir "$keydir"
+  if $stopped; then
+    systemctl stop platform-lab-probe || true
+    bash scripts/agent-lab/start-router
+    curl -fsS http://127.0.0.1:32919/health
+  fi
+}
+trap cleanup EXIT
+args=(--bedrock-probe)
+options=()
+case "$1" in
+  --fixture)
+    args+=(--fixture)
+    options+=(-p IPAddressDeny=any -p IPAddressAllow=localhost)
+    ;;
+  --live)
+    [[ ! -t 0 && -p /dev/stdin ]] || exit 2
+    if [[ -n ${CLOUDSHELL_CHECK:-} ]]; then
+      # Operator-supplied readback from the same signed-in AWS console.
+      jq -e '(.checkedAt <= now and .checkedAt >= (now - 600)) and
+        .regionModes == {"ap-southeast-2":"none","ap-southeast-4":"none"} and
+        .profile == "au.anthropic.claude-haiku-5-5" and .status == "ACTIVE" and
+        (.models | sort) == ["arn:aws:bedrock:ap-southeast-2::foundation-model/anthropic.claude-haiku-5-5",
+                            "arn:aws:bedrock:ap-southeast-4::foundation-model/anthropic.claude-haiku-5-5"]' "$CLOUDSHELL_CHECK" >/dev/null
+    else
+      MODEL=au.anthropic.claude-haiku-5-5 bash scripts/aws/bedrock-au-check --preflight </dev/null
+    fi
+    head -c 8193 > "$keydir/bedrock"
+    [[ -s "$keydir/bedrock" && $(stat -c %s "$keydir/bedrock") -le 8192 ]]
+    options+=(-p "LoadCredential=bedrock:$keydir/bedrock")
+    ;;
+  *) exit 2 ;;
+esac
+systemctl stop platform-lab-router
+stopped=true
+systemd-run --quiet --collect --unit=platform-lab-probe --uid=arcforge-local-pilot \
+  -p RuntimeMaxSec=150 -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectSystem=strict \
+  "${options[@]}" --working-directory=/home/arcforge-local-pilot/.cache/arc-console/x64/full-app \
+  /opt/arc-agent-lab/node "$PWD/scripts/agent-lab/router.mjs" "${args[@]}"
+for i in {1..50}; do
+  curl -fs http://127.0.0.1:32919/health >/dev/null && break
+  sleep .25
+done
+curl -fs http://127.0.0.1:32919/health >/dev/null
+invocation=$(systemctl show platform-lab-probe --property InvocationID --value)
+[[ -n "$invocation" ]]
+rm -f "$keydir/bedrock"
+unit=arc-agent-lab-bbc123
+dir=/var/lib/$unit
+systemd-run --wait --pipe --quiet --collect -p DynamicUser=yes -p User=$unit -p StateDirectory=$unit -p StateDirectoryMode=0700 -p WorkingDirectory=$dir -p UMask=0077 -p PrivateTmp=yes -p ProtectHome=yes -p IPAddressDeny=any -p IPAddressAllow=localhost -E HOME=$dir /opt/arc-agent-lab/current/node /opt/arc-agent-lab/current/npm/node_modules/openclaw/openclaw.mjs agent --agent main --session-id lab-$(cat /proc/sys/kernel/random/uuid) --thinking off --timeout 90 --message "Synthetic inventory. Sort G5=2, B3=12, A2=2, H9=100, Z1=0 by quantity descending then SKU ascending. Reply only with comma-separated SKUs." --json | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+r=d.get("result",d)
+if [p.get("text","").replace(" ","").strip() for p in r.get("payloads",[])] != ["H9,B3,A2,G5,Z1"]:
+    sys.exit("Unexpected Scout result")
+print("Scout sorted all five SKUs")
+'
+journalctl _SYSTEMD_INVOCATION_ID="$invocation" --no-pager | grep -E 'Scout completion via ClawRouter|Bedrock AU HTTP'

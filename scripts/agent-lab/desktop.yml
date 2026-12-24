@@ -1,0 +1,13 @@
+---
+- hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - ansible.builtin.stat:
+        path: /etc/arc-agent-vm
+      register: lab
+    - ansible.builtin.assert:
+        that: lab.stat.exists
+    - ansible.builtin.include_role:
+        name: openclaw-gateway
+        tasks_from: desktop

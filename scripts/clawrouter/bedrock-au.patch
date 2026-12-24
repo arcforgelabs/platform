@@ -1,0 +1,10 @@
+diff --git a/worker/anthropic-pricing.ts b/worker/anthropic-pricing.ts
+index fcb3c72..f83ed19 100644
+--- a/worker/anthropic-pricing.ts
++++ b/worker/anthropic-pricing.ts
+@@ -6,4 +6,4 @@ const fastModels = new Set(["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8
+ const geoModels = new Set([...fastModels, "claude-sonnet-5", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-4-6"]);
+-const knownModels = new Set([...geoModels, "claude-haiku-4-5"]);
++const knownModels = new Set([...geoModels, "claude-haiku-4-5", "au.anthropic.claude-haiku-5-5"]);
+
+ export interface AnthropicModifiers { speed?: string | null; inferenceGeo?: string | null; serviceTier?: string | null }

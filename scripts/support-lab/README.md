@@ -193,3 +193,31 @@ roles. Return to /review-mode?team and reload the ticket for customer tests.
 This switches the synthetic preview cookie across tabs on the same host.
 The staff-only endpoint is GET /api/staff/tickets/{ticket}/support-details.
 See extensions/chatwoot/README.md for data limits and refresh intervals.
+
+### Human takeover in the local Ollama kit (#2684)
+
+Run from the repository root with the Support Lab gateway and preview active.
+The following test creates a new synthetic ticket, assigns Avery and then
+Morgan, checks mention authority and separate Copilots, and unassigns it to
+resume private drafting. It uses the two seeded staff identities. It sends
+synthetic staff messages only inside the local API inbox.
+
+```sh
+sudo bash scripts/support-lab/lab takeover
+```
+
+For manual use assign the conversation to Avery Lab or Morgan Lab in
+Chatwoot. As the assigned staff member, write a private note starting
+with `@Support Lab` followed by your question. This note is team-visible.
+For a personal Copilot use the local command below with the conversation
+number from Chatwoot. Type the question at the prompt.
+
+```sh
+sudo bash scripts/support-lab/lab copilot Avery 67
+sudo bash scripts/support-lab/lab copilot Morgan 67
+```
+
+Unassign the conversation in Chatwoot for handback. The next customer
+message resumes automatic private drafts in the original session.
+These commands are synthetic staff test controls. Local gateway operators
+have administrator visibility across transcripts. See extensions/chatwoot/README.md.

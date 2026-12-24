@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run as an unprivileged user in a disposable checkout with dependencies installed.
+set -euo pipefail
+root=$(realpath "$(dirname "$0")/../clawrouter")
+cd "${1:?fresh ClawRouter checkout required}"
+test "$(git rev-parse HEAD)" = f39c7dc32f0aebfbf9925bcf6d322b76b2a556b9
+git diff --quiet HEAD --
+git apply "$root/staging/haiku-v060.patch"
+node "$root/staging/disable-direct-vertex.mjs"
+bash "$root/install-bedrock-au" "$PWD"
+snapshot=worker/generated/provider-snapshot.json
+node scripts/compile-providers.mjs providers/*.provider.yaml --output "$snapshot"
+AU_SNAPSHOT=$PWD/$snapshot node --test "$root/bedrock-au.test.mjs"
+"${2:-node_modules/.bin/esbuild}" worker/index.ts --bundle --platform=browser --format=esm --external:cloudflare:workers --outfile=worker/generated/au.mjs
+echo '385dc6eaf796076048ffb471f8cf39795dce4d8bd63bf9da8b758c11bff36cd0  worker/generated/au.mjs' | sha256sum -c -

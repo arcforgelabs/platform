@@ -136,7 +136,8 @@ function configured(env: CreditsEnv) {
     !data ||
     !env.STRIPE_WEBHOOK_SECRET ||
     !env.METRONOME_API_KEY ||
-    !env.CHECKOUT_ORIGIN?.startsWith('https://') ||
+    (!env.CHECKOUT_ORIGIN?.startsWith('https://') &&
+      !(live === false && env.CHECKOUT_ORIGIN === 'http://127.0.0.1:32886')) ||
     !mc ||
     !UUID.test(mc.rate_card_id) ||
     !UUID.test(mc.credit_product_id) ||
@@ -239,6 +240,23 @@ function active(record: unknown, now: number) {
   return start <= now && (end == null || now < Date.parse(text(end) ?? ''))
 }
 
+// Metronome may serialize an empty default schedule on prepaid grants.
+// Reject invoice items and unknown schedule fields even on the shared meter.
+function noInvoiceSchedule(schedule: unknown) {
+  if (schedule == null) return true
+  const items = at(schedule, 'schedule_items')
+  return (
+    typeof schedule === 'object' &&
+    !Array.isArray(schedule) &&
+    Object.keys(schedule).every((key) =>
+      ['credit_type', 'schedule_items', 'do_not_invoice'].includes(key)
+    ) &&
+    at(schedule, 'do_not_invoice') === false &&
+    Array.isArray(items) &&
+    items.length === 0
+  )
+}
+
 function checkContract(
   record: unknown,
   customer: string,
@@ -256,7 +274,7 @@ function checkContract(
     commits.some(
       (c) =>
         at(c, 'type') !== 'PREPAID' ||
-        at(c, 'invoice_schedule') != null ||
+        !noInvoiceSchedule(at(c, 'invoice_schedule')) ||
         at(c, 'invoice_contract') != null
     ) ||
     credits.some((c) => at(c, 'invoice_schedule') != null)
@@ -304,7 +322,7 @@ function checkContract(
       at(schedule, 'minimum_config') != null ||
       id === customer ||
       !['MONTHLY', 'monthly'].includes(text(at(schedule, 'frequency')) ?? '') ||
-      !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?Z$/.test(anchor) ||
+      !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(anchor) ||
       !Number.isFinite(Date.parse(anchor))
     )
       unavailable()

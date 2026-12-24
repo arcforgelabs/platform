@@ -54,6 +54,10 @@ test('preview profile changes use account grants, wanted and confirmed gateway r
     launch,
     pin,
   }) => {
+    if (launch && agent === 'bst234')
+      return {
+        url: 'http://127.0.0.1:18953/chat?session=agent:main:main#bootstrapToken=fixture&gatewayUrl=ws://127.0.0.1:18953',
+      }
     if (launch)
       return {
         url: 'http://127.0.0.1:18952/chat?session=agent:bnv789:main#bootstrapToken=fixture&gatewayUrl=ws://127.0.0.1:18952',
@@ -145,6 +149,9 @@ test('preview profile changes use account grants, wanted and confirmed gateway r
     system: pools.system,
     client,
   })
+  const pip = { account: 'c235hc', id: 'bst234', host: 'bst234' }
+  assert.equal((await lab.launch('bst234', [pip])).status, 303)
+  assert.equal((await lab.launch('bst234', [{ ...pip, account: 'c7k2mq' }])).status, 404)
   assert.equal((await lab.launch('bnv789', rows)).status, 303)
   assert.equal((await lab.launch('bnv789', [])).status, 404)
   assert.equal((await lab.launch('bbc123', rows)).status, 503)

@@ -23,6 +23,6 @@ export function supportDetails(row, history) {
     conversation: row.conversation,
     people: [...people.values(), { kind: 'agent', name: 'Support Lab' }],
     privateOnly: true,
-    turns: row.turns,
+    turns: history.messages.filter(m => m.role === "user" && m.__openclaw?.senderId === "chatwoot:customer:" + row.thread).length,
   }
 }

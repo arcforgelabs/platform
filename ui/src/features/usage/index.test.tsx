@@ -21,6 +21,67 @@ describe('Usage page', () => {
 describe('Usage page before usage is connected', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('shows sandbox credits and paid invoices without a sample card', async () => {
+    const accountId = 'c7k2mq'
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/billing/statement'))
+        return Response.json({
+          state: 'observed',
+          accountId,
+          sandbox: true,
+          profile: null,
+          currency: 'AUD',
+          prepaidAudMinor: 5000,
+          latestInvoicesPaidMinor: 5500,
+          latestInvoicesCreditAppliedMinor: 0,
+          periods: [],
+          nextCursor: null,
+          invoices: [
+            {
+              id: 'TEST-1',
+              reference: 'TEST-1',
+              status: 'paid',
+              issuedAt: Date.now(),
+              currency: 'AUD',
+              totalMinor: 5500,
+              paidMinor: 5500,
+              hosted: false,
+            },
+          ],
+        })
+      if (url.endsWith('/topups'))
+        return Response.json({
+          packs: [
+            { sku: 'credits-face-50', label: 'Credits', price_cents: 5000 },
+          ],
+        })
+      return Response.json({}, { status: 404 })
+    })
+    const s = await renderRoute('/billing', {
+      claws: [],
+      me: {
+        email: 'owner@example.test',
+        accounts: [
+          { id: accountId, role: 'owner', name: 'Acme' },
+          { id: 'c9zzzz', role: 'owner', name: 'Beta' },
+        ],
+      },
+    })
+    await expect
+      .element(s.getByText(/Stripe and Metronome sandbox/))
+      .toBeVisible()
+    await expect.element(s.getByText('A$50.00')).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Add credits' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('heading', { name: 'Payment details' }))
+      .not.toBeInTheDocument()
+    const invoice = s.getByRole('row').filter({ hasText: 'TEST-1' })
+    await expect.element(invoice).toHaveTextContent('Credits')
+    await expect.element(invoice).toHaveTextContent('A$55.00')
+  })
+
   it('never reports zero when spend is unavailable', async () => {
     vi.stubGlobal(
       'fetch',
@@ -61,6 +122,57 @@ describe('Usage page before usage is connected', () => {
       )
       .toBe(true)
   })
+  it('updates an open owner page and its statement after usage changes', async () => {
+    const accountId = 'c7k2mq'
+    let reads = 0
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('/billing/usage?')) {
+        reads++
+        return Response.json({
+          version: 1,
+          accountId,
+          currency: 'AUD',
+          timeZone: 'UTC',
+          through: Date.now(),
+          nextCursor: null,
+          days: [
+            {
+              date: new Date().toISOString().slice(0, 10),
+              computersMinor: null,
+              backupsMinor: null,
+              tokensMinor: reads === 1 ? 10 : 15,
+              tokenUnits: reads * 100,
+              pending: reads === 1,
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/billing/statement'))
+        return Response.json({
+          state: 'observed',
+          profile: null,
+          accountId,
+          currency: 'AUD',
+          prepaidAudMinor: reads < 2 ? 990 : 985,
+          latestInvoicesPaidMinor: 0,
+          latestInvoicesCreditAppliedMinor: 0,
+          periods: [],
+          invoices: [],
+          nextCursor: null,
+        })
+      return Response.json({}, { status: 404 })
+    })
+    const s = await renderRoute('/usage', {
+      claws: [],
+      me: {
+        email: 'owner@example.test',
+        accounts: [{ id: accountId, role: 'owner', name: 'Acme' }],
+      },
+    })
+    await expect.element(s.getByText('A$9.90')).toBeVisible()
+    await expect.element(s.getByText('A$9.85'), { timeout: 9000 }).toBeVisible()
+    await expect.element(s.getByRole('cell', { name: '$0.15' })).toBeVisible()
+  }, 15000)
   it('reads recorded days for the selected period and account', async () => {
     const paths: string[] = []
     vi.stubGlobal('fetch', async (url: string) => {

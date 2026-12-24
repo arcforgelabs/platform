@@ -152,3 +152,22 @@ test('only the bound customer receives a local PNG, never a remote image URL', (
   assert.deepEqual(result.people.map(p=>p.photo), ['data:image/png;base64,' + png, undefined, undefined])
   assert.equal(supportDetails({...binding,png:'https://example.invalid/avatar'},history).people[0].photo,undefined)
 })
+
+test('listening preserves the customer identity without treating them as staff', () => {
+  const observed = {...input, role:'customer', observed:true, name:'Jordan Lee', text:'@Support Lab hello'}
+  const message = staffMessage(observed,binding)
+  assert.equal(message.__openclaw.senderId, 'chatwoot:customer:' + binding.thread)
+  assert.equal(message.__openclaw.senderName, 'Customer · Jordan Lee')
+  assert.throws(()=>staffMessage({...observed,private:true},binding))
+})
+
+test('explicit leading tag requires a private message from the current assignee', async () => {
+  const {ownerRequest} = await import('./handoff.mjs')
+  const note={staffId:2,assignee:2,private:true,direction:'outgoing',senderType:'user',text:'@Support Lab help'}
+  const resolve=({wasMentioned})=>({effectiveWasMentioned:wasMentioned,shouldSkip:!wasMentioned})
+  assert.equal(ownerRequest(note,resolve),'help')
+  for (const change of [{staffId:3},{assignee:null},{private:false},{senderType:'contact'},
+    {direction:'incoming'},{text:'quoted @Support Lab help'},{text:'@Support Laboratory'},{text:'@Support Lab'}])
+    assert.equal(ownerRequest({...note,...change},resolve),null)
+  assert.equal(ownerRequest(note,()=>({shouldSkip:true})),null)
+})

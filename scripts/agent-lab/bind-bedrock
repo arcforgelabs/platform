@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Feed a dedicated Bedrock key through stdin only.
+set -euo pipefail
+[[ $EUID == 0 && -p /dev/stdin ]]
+umask 077
+dir=/etc/credstore.encrypted
+mkdir -p "$dir"
+tmp=$(mktemp -d "$dir/arc-scout.XXXXXXXX")
+trap 'rm -f "$tmp/key"; rmdir "$tmp"' EXIT
+python3 -c 'import re,sys
+s=sys.stdin.buffer.read(8193).strip()
+if not re.fullmatch(rb"ABSK[A-Za-z0-9+/=_-]{20,8188}",s): sys.exit(1)
+sys.stdout.buffer.write(s)' | systemd-creds encrypt --with-key=host --name=bedrock - "$tmp/key"
+systemd-creds decrypt --name=bedrock "$tmp/key" - >/dev/null
+mv -T "$tmp/key" "$dir/arc-scout-bedrock"
+systemctl stop platform-lab-router-studio || true
+systemctl stop platform-lab-router
+bash scripts/agent-lab/start-router

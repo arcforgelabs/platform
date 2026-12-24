@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { localChatwoot } from './chatwoot.mjs'
 
-export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false,billingSnapshot,agents=false) {
+export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false,billingSnapshot,agents=false,sandboxCredits) {
   if (billingSnapshot && (dataDir || real || supportLabEnabled || hub || agents))
     throw Error('Billing Lab requires an isolated in-memory console')
   const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -20,6 +20,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
   const { pgData } = await load('db')
   const {readCustomize}=await load('customize/inventory')
   const { sessionActivity } = await load('account/session-activity')
+  const topups = sandboxCredits && (await load('routes/credits')).creditsRoute(() => sandboxCredits)
   const routes = []
   for (const name of [
     'systems',
@@ -73,11 +74,22 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       readFileSync(new URL('./console-seed.sql', import.meta.url), 'utf8')
     )
   await pg.exec('CREATE TABLE IF NOT EXISTS fixture.home_agent(key text primary key, agent text not null)')
+  const studioBilling = await sandboxCredits?.hasStudio?.()
+  if (studioBilling) await pg.exec(`
+    INSERT INTO console.credit_accounts(account_id,metronome_customer_id,metronome_contract_id)
+      VALUES ('c235hc','studio-customer','studio-contract') ON CONFLICT(account_id) DO NOTHING;
+  `)
   const preferences={
     get:async key=>(await one('select agent from fixture.home_agent where key=$1',key))?.agent??null,
     put:async (key,name)=>pg.query('insert into fixture.home_agent values ($1,$2) on conflict(key) do update set agent=excluded.agent',[key,name])
   }
   await pg.exec('CREATE TABLE IF NOT EXISTS fixture.agent_template(agent text primary key references fixture.agent, request_id uuid unique not null, avatar text, release jsonb not null)')
+  if (agents) await pg.exec(`
+    INSERT INTO fixture.agent(account,id,label,palette)
+    VALUES ('c235hc','bst234','Pip','watermelon') ON CONFLICT DO NOTHING;
+    INSERT INTO fixture.customize(agent,plugins,skills)
+    VALUES ('bst234','{}','{}') ON CONFLICT DO NOTHING;
+  `)
   // Legacy agents own a gateway unless they share another agent's host.
   await pg.exec(`
     ALTER TABLE fixture.agent ADD COLUMN IF NOT EXISTS host_id text REFERENCES fixture.agent(id);
@@ -136,7 +148,8 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     const noteRoute = lab && /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/draft-note$/.exec(url.pathname)
     if (noteRoute && mode !== 'staff') return missing()
     if (
-      init && !renameRoute && !(primaryRoute && init.method==='PUT') && !(noteRoute && init.method==='POST') && !(init.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(url.pathname)) &&
+      init && !(topups && init.method==='POST' && url.pathname==='/api/accounts/c7k2mq/topups') &&
+      !renameRoute && !(primaryRoute && init.method==='PUT') && !(noteRoute && init.method==='POST') && !(init.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(url.pathname)) &&
       (init.method !== 'PUT' ||
         !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
           url.pathname
@@ -165,6 +178,10 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       viewer.only_org,
       viewer.unassigned
     )
+    if (studioBilling) {
+      const studio = accounts.find(a=>a.id==='c235hc')
+      if (studio) studio.shadow='test:c235hc:cus_studio'
+    }
     const team = async (id) =>
       rows(
         "select uid,email,concat_ws(' ',first,last) name,role from fixture.person join fixture.membership using(uid) where account=$1 and ($2=false or uid=$3)",
@@ -183,9 +200,9 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       uid
     )
     // The local dashboard provides gateway-wide operator access.
-    const labOwner = agentLab && accounts.some(a => a.id === 'c7k2mq' && a.role === 'owner')
+    const labOwner = id => agentLab && accounts.some(a => a.id === id && a.role === 'owner')
     if (agentLab && path.startsWith('/api/preview/open/'))
-      return labOwner ? agentLab.launch(path.slice('/api/preview/open/'.length), all) : missing()
+      return agentLab ? agentLab.launch(path.slice('/api/preview/open/'.length), all.filter(a=>labOwner(a.account))) : missing()
     if(primaryRoute)return replacePrimary(new Request(url,init),preferences,uid,primaryRoute[1],all.map(a=>({name:a.id,account:a.account})))
     const agentTarget = a => ({
       agentId: a.id, upstreamAgentId: a.host===a.id?'main':a.id,
@@ -250,6 +267,13 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     if (match && !account) return missing()
     const resource = match?.[2],
       id = account?.id
+    const sandboxAccount = sandboxCredits && (id === 'c7k2mq' || (studioBilling && id === 'c235hc'))
+    if (studioBilling && id==='c235hc' && resource==='billing/statement') {
+      if (account.role!=='owner' || (init?.method ?? 'GET')!=='GET') return missing()
+      return json(await sandboxCredits.statement(id))
+    }
+    if (sandboxAccount && (resource.startsWith('billing/statement/') ||
+      ['billing/portal','billing/preview-card','billing/reconciliation'].includes(resource))) return missing()
     if (resource === 'billing/preview-card' && init?.method === 'POST') {
       if (account.role !== 'owner' || !account.shadow || init.body !== '{}') return missing()
       const changed = await one(
@@ -309,7 +333,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       identity,
       claws,
       data,
-      sharedUsage: ({account,customer,contract,start,end}) => rows(
+      sharedUsage: sandboxAccount ? sandboxCredits.sharedUsage : ({account,customer,contract,start,end}) => rows(
         `select contract,event,pending,meter,quantity::float8 as quantity
         from fixture.usage_event join fixture.meter using(account,day,meter)
         where account=$1 and contract=$2 and event->>'customer_id'=$3 and day between $4 and $5
@@ -323,6 +347,10 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
         BILLING_SANDBOX_PORTAL: 'bpc_preview',
         BILLING_RATED_USAGE: 'enabled',
       },
+    }
+    if (resource === 'topups') {
+      if (!topups || id !== 'c7k2mq') return missing()
+      return topups(new Request(url, init), ctx)
     }
     if(renameRoute)return agentLab.rename(new Request(url,init),ctx,all)
     const detailsRoute = /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/support-details$/.exec(path)
@@ -353,6 +381,14 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     if (account || path.startsWith('/api/claws/') || path === '/api/backups') {
       for (const route of routes) {
         const res = await route(new Request(url, init), ctx)
+        // Keep shadowRoute's account, permission and review gates. Replace
+        // the entire observed demo statement, including its sample profile.
+        if (sandboxAccount && resource === 'billing/statement' && res?.ok) {
+          const authorized = await res.json()
+          if (authorized.state !== 'observed' || authorized.accountId !== id)
+            return json({state:'review'})
+          return json(await sandboxCredits.statement(id))
+        }
         if (creatingTicket && res?.ok) {
           const {ticket} = await res.clone().json()
           await desk.deliver(ticket.id, ticketAgent)
@@ -414,7 +450,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
           ],
         })))
       const live=agentLab ? await agentLab.list(visible) : visible
-      return json({claws:labOwner ? live.map(c=>c.url.startsWith('http://127.0.0.1:') ? {...c,url:url.origin+'/api/preview/open/'+c.name} : c) : live.map((c,i)=>({...c,url:visible[i].url}))})
+      return json({claws:live.map((c,i)=>labOwner(c.account) && c.url.startsWith('http://127.0.0.1:') ? {...c,url:url.origin+'/api/preview/open/'+c.name} : {...c,url:visible[i].url})})
     }
 
     if (path.startsWith('/api/preview/clawhub-template')) {
@@ -608,6 +644,15 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
               unit: 'hour',
             })
           : missing()
+      if (sandboxAccount) {
+        const funding = await sandboxCredits.funding(id)
+        const now = Date.now()
+        return json({
+          accountId: id, currency: 'AUD', revision: 'sandbox-' + funding.availableE8,
+          asOf: now, expiresAt: now + 30000, state: 'verified',
+          checkout: 'sandbox', ...funding,
+        })
+      }
       if (!row?.wallet) return missing()
       const prepaidE8 = (await creditLeftCents(await data.forAccount(id),id,asOf)) * 1_000_000
       const w = {...row.wallet,prepaidE8}

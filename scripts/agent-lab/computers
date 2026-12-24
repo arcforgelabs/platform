@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+src=$PWD
+cd /var/lib/arc-agent-vms
+[[ $1 =~ ^(start|boot|provision|stop)$ ]]
+check_guest() {
+  local plugins
+  plugins=$("${remote[@]}" -n 'set -eo pipefail; for unit in arcforge-desktop arcforge-desktop-session arc-gateway; do systemctl is-active --quiet "$unit" || exit 1; done; sudo journalctl _SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value arc-gateway) -o cat | grep "http server listening" | tail -1') || return 1
+  for required in arcforgelabs-connector knowledge lossless-claw browser parallel skill-workshop; do
+    [[ $plugins == *"$required"* ]] || return 1
+  done
+  echo "$host: $plugins"
+}
+for host in "${@:2}"; do
+  case "$host" in
+    bbc123) n=1; router=32919; key=key ;;
+    bef456) n=2; router=; key= ;;
+    bst234) n=3; router=32920; key=studio-key ;;
+    *) exit 2;;
+  esac
+  port=$((18950+n))
+  sshport=$((22510+n))
+  unit=arc-agent-lab-$host
+  sock=/run/arc-agent-vms/$host
+  install -d -m700 /run/arc-agent-vms
+  remote=(ssh -o BatchMode=yes -o ConnectTimeout=3 -o UserKnownHostsFile=$PWD/known -o StrictHostKeyChecking=accept-new -i "$PWD/key" -p "$sshport" lab@127.0.0.1)
+  if [[ $1 == stop ]]; then
+    if ! systemctl is-active --quiet "$unit-vm"; then continue; fi
+    systemctl stop "$unit-tunnel" || :
+    "${remote[@]}" -n 'sudo poweroff' || :
+    for i in {1..60}; do
+      if ! systemctl is-active --quiet "$unit-vm"; then break; fi
+      sleep 1
+    done
+    if systemctl is-active --quiet "$unit-vm"; then exit 1; fi
+    continue
+  fi
+  if [[ ! -e $host.img ]]; then
+    [[ $1 == provision && -f sealed ]]
+    qemu-img create -f qcow2 -F qcow2 -b base.img "$host.img" 32G
+    cloud-localds "$host.iso" init-no-packages <(printf 'instance-id: %s\nlocal-hostname: %s\n' "$host" "$host")
+  fi
+  if ! systemctl is-active --quiet "$unit-vm"; then
+    systemd-run --quiet --collect --unit="$unit-vm" --working-directory="$PWD" \
+      -p PrivateTmp=yes -p ProtectHome=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ReadWritePaths="$PWD" \
+      qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 4608 -display none -serial file:"$host.log" \
+      -drive file="$host.img",if=virtio -drive file="$host.iso",readonly=on,format=raw,if=virtio \
+      -nic "user,hostfwd=tcp:127.0.0.1:$sshport-:22"
+  fi
+  for i in {1..50}; do
+    if "${remote[@]}" -n true 2>/dev/null; then break; fi
+    sleep 1
+  done
+  if [[ $1 == boot ]]; then continue; fi
+  if [[ $1 == provision ]]; then
+    "${remote[@]}" -n 'sudo cloud-init status --wait; test -e /etc/arc-agent-vm'
+    ANSIBLE_ROLES_PATH="$src/../../ansible/roles" ansible-playbook -i '127.0.0.1,' -u lab --private-key "$PWD/key" \
+      -e "ansible_port=$sshport ansible_ssh_common_args=-oUserKnownHostsFile=$PWD/known" "$src/desktop.yml" > "$host.ansible"
+  fi
+  if [[ $1 == provision || $1 == start ]]; then
+    if systemctl is-active --quiet "$unit-tunnel"; then
+      check_guest
+      curl -fsS "http://127.0.0.1:$port/healthz"
+      continue
+    fi
+    if [[ $1 == provision ]]; then
+      plugin=$(bash "$src/install")
+      tar -C / -cf - "${plugin#/}" | "${remote[@]}" 'sudo tar -C / -xf -'
+      if [[ -d /var/lib/$unit ]] && "${remote[@]}" -n "sudo test ! -e /var/lib/$unit"; then
+        tar -C "/var/lib/$unit" --exclude=./.openclaw/tmp -cf - . | "${remote[@]}" "sudo mkdir -m700 /var/lib/$unit && sudo tar -C /var/lib/$unit -xf -"
+      fi
+      "${remote[@]}" "sudo bash -s -- $unit $port $plugin" < "$src/guest-start"
+    fi
+    forwards=()
+    if [[ -n $router ]]; then
+      "${remote[@]}" 'sudo install -m600 /dev/stdin /run/router-key' < "/run/arc-router-lab/$key"
+      if [[ -s /etc/credstore.encrypted/arc-scout-bedrock ]]; then
+        "${remote[@]}" -n 'sudo touch /run/arc-native-au'
+      else
+        "${remote[@]}" -n 'sudo rm -f /run/arc-native-au'
+      fi
+      forwards+=(-R "127.0.0.1:$router:127.0.0.1:$router")
+    else
+      "${remote[@]}" -n 'sudo install -m600 /dev/null /run/router-key'
+    fi
+    "${remote[@]}" -n 'sudo systemctl restart arc-gateway'
+    for i in {1..120}; do
+      if check_guest >/dev/null 2>&1; then break; fi
+      sleep 1
+    done
+    check_guest
+    if systemctl is-active --quiet "$unit"; then systemctl stop "$unit"; fi
+    systemd-run --quiet --collect --unit="$unit-tunnel" -p Restart=on-failure \
+      "${remote[@]:0:${#remote[@]}-1}" -M -S "$sock" -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 \
+      -L "127.0.0.1:$port:127.0.0.1:$port" "${forwards[@]}" lab@127.0.0.1
+    curl --retry 8 --retry-connrefused --retry-delay 1 -fs http://127.0.0.1:$port/healthz
+  fi
+done

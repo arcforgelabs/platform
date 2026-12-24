@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import { withInventory } from "./lib/index.js";
 
-// Only the two synthetic systemd units load this entry. The broker serialises
+// Only the three synthetic systemd units load this entry. The broker serialises
 // each call and supplies authority separately from the gateway RPC.
 const home = process.env.HOME;
 const host = basename(home).replace(/^arc-agent-lab-/, "");
@@ -14,7 +14,7 @@ export default withInventory({
   verifiedRequests: true,
   verifiedAtomicRoot: true,
   async resolve(client) {
-    if (!["bbc123", "bef456"].includes(host) || client.browserOrigin || client.invalidated) return null;
+    if (!["bbc123", "bef456", "bst234"].includes(host) || client.browserOrigin || client.invalidated) return null;
     const raw = read("inventory.request");
     const { binding, device, expiresAt, approved, enrollmentRevision } = JSON.parse(raw);
     const signingKey = createPrivateKey(read("inventory.pem"));
@@ -26,7 +26,7 @@ export default withInventory({
       client.connect.device?.id !== device ||
       client.connect.client.id !== "cli" ||
       client.connect.role !== "operator" ||
-      binding.accountId !== "c7k2mq" ||
+      binding.accountId !== (host === "bst234" ? "c235hc" : "c7k2mq") ||
       binding.gatewayId !== host ||
       binding.computerId !== host ||
       binding.generation !== 1

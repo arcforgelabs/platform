@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Stage dependencies without granting the gateway access to the host container engine.
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")"
+[[ $EUID == 0 ]]
+role=../../ansible/roles/openclaw-gateway
+version=$(awk '/^openclaw_gateway_version: /{print $2}' "$role/defaults/main.yml")
+tag=$(awk '/^openclaw_gateway_sandbox_image: /{print $2}' "$role/defaults/main.yml")
+[[ $version =~ ^[0-9.]+$ && $(jq -r .dependencies.openclaw runtime/package.json) == "$version" ]]
+[[ $tag =~ ^arc-sandbox:[a-z0-9-]+$ ]]
+user=${LAB_USER:-arcforge-local-pilot}
+[[ $(id -u "$user") != 0 ]]
+home=$(getent passwd "$user"|cut -d: -f6)
+bin=$home/.cache/arc-console/x64/node-26.13.1/bin
+root=/opt/arc-agent-lab
+install -d -m 755 "$root"
+if [[ ! -x $root/node ]]; then install -m 755 "$bin/node" "$root/node"; fi
+digest=$(sha256sum ./prepare-runtime runtime/package*.json "$role/files/sandbox.Dockerfile" | sha256sum |cut -c1-24)
+dest=$root/runtime-$digest
+if [[ ! -d $dest ]]; then
+  tmp=$(mktemp -d "$root/stage.XXXXXXXX")
+  chmod 711 "$tmp"
+  archive=node-v24.24.0-linux-x64.tar.xz
+  curl -fsSL "https://nodejs.org/dist/v24.24.0/$archive" -o "$tmp/$archive"
+  echo "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  $tmp/$archive" | sha256sum -c -
+  tar -xf "$tmp/$archive" -C "$tmp" --strip-components=2 node-v24.24.0-linux-x64/bin/node
+  chown root:root "$tmp/node"
+  install -d -m 700 -o "$user" "$tmp/npm"
+  install -m 644 runtime/package*.json "$tmp/npm/"
+  (cd "$tmp/npm"; runuser -u "$user" -- env PATH="$bin:/usr/bin:/bin" npm ci --ignore-scripts --no-audit --no-fund)
+  (cd "$tmp/npm/node_modules/openclaw"; runuser -u "$user" -- "$tmp/node" scripts/postinstall-bundled-plugins.mjs)
+  chown -hR root:root "$tmp/npm"
+  chmod -R go+rX,go-w "$tmp/npm"
+  install -d -m 755 "$tmp/build" "$tmp/system"
+  sed 's|^FROM debian:|FROM docker.io/library/debian:|' "$role/files/sandbox.Dockerfile" > "$tmp/build/Dockerfile"
+  podman build --network=host -t "localhost/$tag" "$tmp/build"
+  container=$(podman create --network=none "localhost/$tag")
+  trap 'podman rm "$container" >/dev/null' EXIT
+  podman export "$container" | tar -x -C "$tmp/system"
+  chmod 755 "$tmp"
+  mv -T "$tmp" "$dest"
+fi
+ln -s "$dest" "$root/.runtime-$$"
+mv -Tf "$root/.runtime-$$" "$root/current"

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unit=$1 port=$2 plugin=$3
+home=/var/lib/$unit
+test -f /etc/arc-agent-vm
+install -d -m700 -o openclaw -g openclaw "$home"
+chown -R openclaw:openclaw "$home"
+install -d -m755 /etc/arc-agent
+touch /run/router-key
+chmod 600 /run/router-key
+cat > /etc/arc-agent/configure <<'CONFIG'
+#!/bin/bash
+home=$1 plugin=$2
+set -euo pipefail
+umask 077
+cd $home
+native=false
+[[ ! -f /run/arc-native-au ]] || native=true
+jq --argjson native "$native" --slurpfile rec /etc/arc-managed.json --arg plugin "$plugin" --rawfile auth "$CREDENTIALS_DIRECTORY/router-key" '
+  .tools = $rec[0].tools | .browser = $rec[0].browser | .memory = $rec[0].memory |
+  .agents.defaults.sandbox = $rec[0].agents.defaults.sandbox |
+  .desktop = $rec[0].desktop | .env.vars.DISPLAY = $rec[0].env.vars.DISPLAY |
+  .plugins.load.paths[0] = $plugin |
+  if .models.providers.labrouter then
+    .models.providers.labrouter.apiKey = ($auth|rtrimstr("\n")) |
+    if $native then
+    .models.providers.labrouter.baseUrl |= rtrimstr("/v1") |
+    .models.providers.labrouter.api = "anthropic-messages" |
+    .models.providers.labrouter.models[0] += {id:"claude-haiku-5-5", reasoning:true, maxTokens:1536} |
+    .agents.defaults.model.primary = "labrouter/claude-haiku-5-5" |
+    .agents.defaults.models["labrouter/claude-haiku-5-5"].params.cacheRetention = "none"
+    else
+      (if .gateway.port == 18953 then "pip-local" else "scout-local" end) as $model |
+      .models.providers.labrouter.baseUrl |= (rtrimstr("/v1") + "/v1") |
+      .models.providers.labrouter.api = "openai-completions" |
+      .models.providers.labrouter.models[0] += {id:$model, reasoning:false, maxTokens:256} |
+      .agents.defaults.model.primary = ("labrouter/" + $model) |
+      del(.agents.defaults.models["labrouter/claude-haiku-5-5"])
+    end
+  else . end
+' .openclaw/openclaw.json > .openclaw/managed.new
+mv .openclaw/managed.new .openclaw/openclaw.json
+CONFIG
+chmod 755 /etc/arc-agent/configure
+cat >/etc/systemd/system/arc-gateway.service <<EOF
+[Unit]
+After=docker.service
+Requires=docker.service
+[Service]
+User=openclaw
+WorkingDirectory=$home
+Environment=HOME=$home
+UMask=0077
+Delegate=yes
+DelegateSubgroup=gateway
+LoadCredential=router-key:/run/router-key
+ExecStartPre=/etc/arc-agent/configure $home $plugin
+ExecStart=/usr/local/bin/node /opt/arc-agent-lab/current/npm/node_modules/openclaw/openclaw.mjs gateway run --bind loopback --port $port
+EOF
+systemctl daemon-reload

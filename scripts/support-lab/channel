@@ -7,7 +7,7 @@ unit=arc-support-lab-ui
 systemctl is-active --quiet "$unit"
 opts=(--quiet --pipe --wait --collect -p DynamicUser=yes -p User="$unit" -p StateDirectory="$unit"
   -p StateDirectoryMode=0700 -p WorkingDirectory="/var/lib/$unit" -p UMask=0077)
-tar -C extensions/chatwoot --mode=600 --transform=s,^browser/,, -cf - index.mjs staff.mjs details.mjs browser/details.js browser/details.css package.json openclaw.plugin.json |
+tar -C extensions/chatwoot --mode=600 --transform=s,^browser/,, -cf - index.mjs handoff.mjs staff.mjs details.mjs browser/details.js browser/details.css package.json openclaw.plugin.json |
   systemd-run "${opts[@]}" /bin/bash -ec 'mkdir -p .openclaw/extensions/arcforgelabs-chatwoot/dist/browser; cd .openclaw/extensions/arcforgelabs-chatwoot; tar xf - --no-same-owner; mv details.js details.css dist/browser/'
 systemd-run "${opts[@]}" /usr/bin/python3 -I - <<'PY'
 from pathlib import Path

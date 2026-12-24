@@ -4,12 +4,14 @@ import { createConnection } from 'node:net'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import seeds from './agent-avatars.json' with { type: 'json' }
 import colors from '../../vendor/openclaw-lobsterdex/shell-colors.json' with { type: 'json' }
 import { signedLab } from './agent-lab-signed.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const account = 'c7k2mq'
+const ownerOf = id => id === 'bst234' ? 'c235hc' : 'c7k2mq'
 const hosts = new Map([
+  ['bst234', 'bst234'],
   ['bbc123', 'bbc123'],
   ['bef456', 'bef456'],
   ['bnv789', 'bef456'],
@@ -67,7 +69,7 @@ function gateway(input) {
 function verified(id, row) {
   if (!row || !row.revision || typeof row.name !== 'string' || !row.name.trim())
     return false
-  const port = hosts.get(id) === 'bbc123' ? 18951 : 18952
+  const port = id === 'bst234' ? 18953 : hosts.get(id) === 'bbc123' ? 18951 : 18952
   return (
     row.url ===
     'http://127.0.0.1:' + port + '/chat/' + (id === 'bnv789' ? id : 'main')
@@ -84,12 +86,10 @@ export async function createAgentLab({
   await pg.exec(
     'CREATE SCHEMA IF NOT EXISTS fixture; CREATE TABLE IF NOT EXISTS fixture.agent_avatar(agent text primary key, digest text not null, palette text)'
   )
-  const connect = await signedLab({ load, system, client, accountId: account })
   const { handleAppearance } = await load('routes/appearance')
   const { authorizeBox, HttpError } = await load('authz')
   const { readWanted, keepReport } = await load('connector/store')
   const { parseReport } = await load('connector/contract')
-  const db = await data.forAccount(account)
   // The real connector has one agent.name per box. Use a separate
   // synthetic slot for the linked agent while enforcing its host's grants.
   for (const id of hosts.keys()) {
@@ -98,7 +98,7 @@ export async function createAgentLab({
       ['agent-lab-' + id, id, Date.now()]
     )
   }
-  function report(id, row, wanted) {
+  function report(db, id, row, wanted) {
     const now = Date.now()
     const result =
       wanted?.fields['agent.name'] === row.name ? 'applied' : 'kept'
@@ -122,14 +122,14 @@ export async function createAgentLab({
         !hosts.has(id) ||
         !all.some(
           (a) =>
-            a.id === id && a.account === account && a.host === hosts.get(id)
+            a.id === id && a.account === ownerOf(id) && a.host === hosts.get(id)
         )
       )
         return new Response(null, { status: 404 })
       try {
         const target = new URL((await client({ agent: id, launch: true })).url)
         const params = new URLSearchParams(target.hash.slice(1))
-        const port = hosts.get(id) === 'bbc123' ? 18951 : 18952
+        const port = id === 'bst234' ? 18953 : hosts.get(id) === 'bbc123' ? 18951 : 18952
         const upstream = id === 'bnv789' ? id : 'main'
         if (
           !params.get('bootstrapToken') ||
@@ -159,7 +159,7 @@ export async function createAgentLab({
       const avatars = (await pg.query('SELECT * FROM fixture.agent_avatar'))
         .rows
       return claws.map((c) => {
-        if (c.account !== account || !hosts.has(c.name)) return c
+        if (c.account !== ownerOf(c.name) || !hosts.has(c.name)) return c
         const row = rows?.[c.name]
         const avatar = row?.avatar
         const saved =
@@ -169,6 +169,7 @@ export async function createAgentLab({
               a.agent === c.name &&
               a.digest === createHash('sha256').update(avatar).digest('hex')
           )
+        const illustration = saved ? saved.palette : Object.keys(seeds).find(key => seeds[key] === avatar)
         return verified(c.name, row)
           ? {
               ...c,
@@ -176,11 +177,11 @@ export async function createAgentLab({
               appearance: {
                 ...c.appearance,
                 syncAvatar: true,
-                ...(saved?.palette
+                ...(illustration
                   ? {
-                      palette: saved.palette,
+                      palette: illustration,
                       avatar: undefined,
-                      illustration: saved.palette,
+                      illustration,
                     }
                   : avatar
                     ? { avatar }
@@ -198,6 +199,7 @@ export async function createAgentLab({
       const id = /^\/api\/claws\/([a-z0-9]{6})\/(?:label|avatar)$/.exec(
         ctx.url.pathname
       )?.[1]
+      const account = ownerOf(id)
       const agent = all.find(
         (a) =>
           a.id === id &&
@@ -214,6 +216,8 @@ export async function createAgentLab({
         )
       busy = true
       try {
+        const db = await data.forAccount(account)
+        const connect = await signedLab({ load, system, client, accountId: account })
         const authorize = () =>
           authorizeBox(
             ctx.dir,
@@ -279,7 +283,7 @@ export async function createAgentLab({
           return Response.json({ avatar, palette })
         }
         const before = session.before
-        await report(id, before, await readWanted(db, id))
+        await report(db, id, before, await readWanted(db, id))
         const record = {
           name: id,
           account,
@@ -300,7 +304,7 @@ export async function createAgentLab({
         if (!saved.pending || wanted?.fields['agent.name'] !== saved.label)
           throw Error()
         const after = await session.updateProfile(saved.label)
-        await report(id, after, wanted)
+        await report(db, id, after, wanted)
         return Response.json({ label: after.name, pending: false })
       } catch (e) {
         if (process.env.AGENT_LAB_DEBUG) console.error(e)

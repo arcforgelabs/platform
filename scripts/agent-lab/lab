@@ -3,7 +3,10 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 [[ $EUID == 0 ]]
-for host in bbc123 bef456; do
+if [[ -f /var/lib/arc-agent-vms/sealed ]]; then
+  exec bash computers "${1:-start}" bbc123 bef456 bst234
+fi
+for host in bbc123 bef456 bst234; do
   unit=arc-agent-lab-$host
   if [[ ${1:-} == stop ]]; then
     systemctl stop "$unit" || true
@@ -11,36 +14,48 @@ for host in bbc123 bef456; do
   fi
   port=18951
   [[ $host != bef456 ]] || port=18952
+  [[ $host != bst234 ]] || port=18953
   if ! systemctl is-active --quiet "$unit"; then
     if systemctl cat "$unit" &>/dev/null; then echo "Existing unit: $unit" >&2; exit 1; fi
-    user=${LAB_USER:-arcforge-local-pilot}
-    [[ $(id -u "$user") != 0 ]]
-    home=$(getent passwd "$user" | cut -d: -f6)
+    runtime=/opt/arc-agent-lab
+    if [[ ! -d $runtime/current ]]; then bash prepare-runtime; fi
     dir=/var/lib/$unit
     opts=(-p DynamicUser=yes -p User="$unit" -p StateDirectory="$unit" -p StateDirectoryMode=0700
       -p WorkingDirectory="$dir" -p UMask=0077 -p PrivateTmp=yes -p PrivateDevices=yes
       -p ProtectHome=yes -p IPAddressDeny=any -p IPAddressAllow=localhost -p NoNewPrivileges=yes)
-    runtime=/opt/arc-agent-lab
-    if [[ ! -d $runtime ]]; then
-      tmp=$(mktemp -d /opt/arc-agent-lab.XXXXXXXX)
-      chown "$user" "$tmp"
-      runuser -u "$user" -- cp -a "$home/.cache/arc-console/x64/node-26.13.1/bin/node" "$home/.cache/arc-support-deps/node_modules" "$tmp/"
-      chown -hR root:root "$tmp"
-      chmod -R go+rX,go-w "$tmp"
-      mv -T "$tmp" "$runtime"
-    fi
     plugin=$(bash install)
-    systemd-run --quiet --wait --pipe --collect "${opts[@]}" /usr/bin/python3 -I - "$port" "$plugin" < profile.py
+    if [[ $port == 18951 && -s /run/arc-router-lab/key ]]; then
+      opts+=(-p LoadCredential=router-key:/run/arc-router-lab/key)
+    elif [[ $port == 18953 && -s /run/arc-router-lab/studio-key ]]; then
+      opts+=(-p LoadCredential=router-key:/run/arc-router-lab/studio-key)
+    fi
+    systemd-run --quiet --wait --pipe --collect "${opts[@]}" /usr/bin/python3 -I - "$port" "$plugin" "$(cat ../../ui/e2e/fixtures/agent-avatars.json)" < profile.py
+    opts+=(-p RootDirectory="$runtime/current/system" -p ProtectSystem=strict
+      -p BindReadOnlyPaths="$runtime/current/node:/usr/local/bin/node $runtime/current/npm:/opt/arc-agent-lab/current/npm $plugin"
+      -p ProtectProc=invisible -p ProtectKernelTunables=yes -p Delegate=yes -p DelegateSubgroup=gateway
+      -p "ReadWritePaths=/sys/fs/cgroup/system.slice/$unit.service")
     systemd-run --quiet --collect --unit="$unit" "${opts[@]}" -E HOME="$dir" \
-      "$runtime/node" "$runtime/node_modules/openclaw/openclaw.mjs" gateway run --port "$port" --bind loopback
+      "/usr/local/bin/node" "$runtime/current/npm/node_modules/openclaw/openclaw.mjs" gateway run --port "$port" --bind loopback
   fi
 done
 if [[ ${1:-} != stop ]];then
-  for port in 18951 18952; do
+  for port in 18951 18952 18953; do
     for i in {1..90}; do
       if curl -fsS -o /dev/null http://127.0.0.1:$port/healthz 2>/dev/null; then break; fi
       sleep 1
     done
     curl -fsS -o /dev/null http://127.0.0.1:$port/healthz
+  done
+  # /healthz stays green when a plugin import fails. Check this boot only.
+  for host in bbc123 bef456 bst234; do
+    id=$(systemctl show -p InvocationID --value "arc-agent-lab-$host")
+    loaded=$(journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$id" |
+      sed -n 's/.*http server listening (.*plugins: \([^;]*\);.*/\1/p' | tail -1)
+    for plugin in arcforgelabs-connector knowledge lossless-claw parallel skill-workshop; do
+      if [[ ,${loaded// /}, != *",$plugin,"* ]]; then
+        echo "$host did not report $plugin loaded. Check gateway startup." >&2
+        exit 1
+      fi
+    done
   done
 fi
