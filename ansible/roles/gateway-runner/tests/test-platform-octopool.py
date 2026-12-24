@@ -32,7 +32,7 @@ class Job(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             config = Path(work) / "config.json"
             config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
-            seen = []
+            seen, job = [], []
             rs = types.SimpleNamespace(CONFIG=str(config), LIBEXEC="/installed", PATH="/fixed/bin", ROLE_LOCK="gateway-role")
             # Hardware is a separate boundary from this dispatch fixture.
             rs.require_owner_go = lambda tool, args: None
@@ -49,7 +49,7 @@ class Job(unittest.TestCase):
             def run(cmd, **kwargs):
                 if cmd[0] == "/usr/bin/systemctl":
                     return types.SimpleNamespace(stdout="", returncode=0)
-                self.assertEqual(cmd, ["/usr/bin/python3", "-I", "scripts/octopool/migrate.py"])
+                self.assertEqual(cmd, ["/usr/bin/python3", "-I", "scripts/octopool/migrate.py", *job])
                 self.assertIn("arcforgelabs-platform-" + "b" * 40, Path(kwargs["cwd"], "SOURCE").read_text())
                 self.assertNotIn("private-token", str(kwargs))
                 self.assertEqual(kwargs["pass_fds"], [9, 9])
@@ -57,6 +57,8 @@ class Job(unittest.TestCase):
             with patch.object(m.os, "geteuid", return_value=0), patch.object(m.importlib.machinery, "SourceFileLoader", return_value=fake_loader), patch.object(m.importlib.util, "spec_from_loader", return_value=fake_spec), patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(m.main(["migrate", "main"]), 0)
                 self.assertIn(("octopool", False), seen)
+                job.append("dashboard-admin")
+                self.assertEqual(m.main(["dashboard-admin", "main"]), 0)
                 self.assertIn(("gateway-role", True), seen)
                 with patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(stdout="active unit")), self.assertRaises(ValueError):
                     m.main(["migrate", "main"])
