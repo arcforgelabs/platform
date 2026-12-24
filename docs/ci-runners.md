@@ -3,7 +3,7 @@
 One repository variable, `PLATFORM_CI_RUNNER`, picks a paid or other runner for
 [ci.yml](../.github/workflows/ci.yml). The lanes and their checks are the same on
 every runner. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes
-to our own box.
+to our own box. `security-fast` then runs on GitHub.
 
 Boat is kept for jobs that need big images or a long setup, not to save minutes
 on ordinary lanes. A Boat value moves only the sign-in lane (browser, Keycloak
@@ -38,7 +38,8 @@ does not.
 
 Boat's image lacks `yq` and `shellcheck`, so the two lanes install the versions of
 GitHub's image first. A Boat pass of either lane counts for unchanged inputs on
-any later runner, so a pass on Ubuntu 24.04 can stand in for GitHub's newer image.
+any later runner, so a sign-in pass on Ubuntu 24.04 can stand in for GitHub's
+newer image.
 
 ## Change or fall back
 
