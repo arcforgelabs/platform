@@ -1,5 +1,7 @@
 # Agents preview gateways
 
+For local prepaid inference, start with the [ClawRouter handoff](clawrouter/START-HERE.md).
+
 ## Managed local computers
 
 This workstation uses three persistent Ubuntu 24.04 KVM guests. The combined preview starts them via `bash scripts/agent-lab/lab` when the root-only /var/lib/arc-agent-vms/sealed marker exists. Scout and Pip have separate ClawRouter credentials. Luna and Nova share a third computer. Connect via the normal console launch links. Only the guest has Docker access. The host forwards each fixed gateway over a private SSH control socket and the matching router via a reverse loopback tunnel.
