@@ -349,19 +349,25 @@ describe('Agents page', () => {
 
       await s.getByRole('button', { name: /Filter & sort/ }).hover()
       await expect.element(label).toHaveStyle({ opacity: '0' })
-      await s.getByRole('heading', { name: agent.label }).hover()
-      await expect.element(label).toHaveStyle({ opacity: '0' })
       const icon = open.element().querySelector('svg')!
       const mark = icon.getBoundingClientRect()
       const card = open.element().closest('[data-slot="card"]')!
-      card.dispatchEvent(
-        new PointerEvent('pointermove', {
-          bubbles: true,
-          pointerType: 'mouse',
-          clientX: mark.left + mark.width / 2 + 96,
-          clientY: mark.top - 24,
-        })
-      )
+      const box = card.getBoundingClientRect()
+      const far = { x: box.width / 2, y: 12 }
+      expect(
+        Math.hypot(
+          box.left + far.x - mark.left - mark.width / 2,
+          box.top + far.y - mark.top - mark.height / 2
+        )
+      ).toBeGreaterThan(136)
+      const name = s.getByRole('heading', { name: agent.label })
+      // The name is near the icon. Open there first, so moving away must close
+      // it. A hidden label alone could pass before the hover takes effect.
+      await name.hover()
+      await expect.element(label).toHaveStyle({ opacity: '1' })
+      await browserPage.elementLocator(card).hover({ position: far })
+      await expect.element(label).toHaveStyle({ opacity: '0' })
+      await name.hover()
       await expect.element(label).toHaveStyle({ opacity: '1' })
       const artwork = card.querySelector('.agent-artwork')!
       const controls = card.querySelectorAll(
