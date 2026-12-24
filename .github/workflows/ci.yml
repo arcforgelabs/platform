@@ -2061,7 +2061,7 @@ jobs:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-workstation-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-workstation'] }}
   lane-pass-markers:
-    # On a Blacksmith runner, actions/cache writes to Blacksmith's own cache,
+    # On a Blacksmith or Boat runner, actions/cache writes to the provider's cache,
     # which preflight cannot see (it asks GitHub's caches API). This small
     # GitHub job saves the markers of the lanes that passed there, so
     # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on. It
@@ -2069,7 +2069,7 @@ jobs:
     # on every runner: those lanes run in parts, and only the one result of all
     # its parts says the lane passed.
     needs: [preflight, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-ui.result == 'success' || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.preflight.outputs.boat != '' || needs.checks-ui.result == 'success' || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -2080,7 +2080,7 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
-    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success'
+    - if: (needs.preflight.outputs.blacksmith == 'true' || needs.preflight.outputs.boat != '') && needs.checks-extensions.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass

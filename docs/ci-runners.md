@@ -30,10 +30,13 @@ does not.
 
 ## What Boat does not run
 
-The `snapshots` and `guards` role parts, the native builds and the gate jobs
-stay on GitHub. Boat's image lacks `yq` and `shellcheck`, so the affected lanes
+The `snapshots` and `guards` role parts, the workstation and Bitwarden lanes, the
+native and c0test builds, `preflight`, the report jobs and the gate stay on GitHub. Boat's image lacks `yq` and `shellcheck`, so the affected lanes
 install the versions of GitHub's image first. On 24 December 2026 one run of
 every lane on `boat-small` cost about USD 0.27.
+
+A lane that passes on Boat counts for unchanged inputs on any later runner, so a
+pass on Ubuntu 24.04 can stand in for GitHub's newer image.
 
 ## Change or fall back
 
