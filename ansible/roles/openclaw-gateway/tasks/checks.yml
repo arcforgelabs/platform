@@ -257,6 +257,7 @@
     argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ openclaw_gateway_sandbox_image_set.stdout | trim }}"]
   become: true
   become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env if openclaw_gateway_isolated | default(false) | bool else {} }}"
   changed_when: false
   check_mode: false
   tags: [checks]
@@ -287,7 +288,7 @@
   ansible.builtin.set_fact:
     openclaw_gateway_sandbox_differs: >-
       {{ not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session'
-              and box.backend == 'docker' and box.workspaceAccess == 'rw'
+              and box.backend == 'docker' and box.workspaceAccess == ('none' if openclaw_gateway_isolated | default(false) | bool else 'rw')
               and not explain.elevated.enabled and 'exec' in box.tools.allow
               and ['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0
               and 'gateway' not in box.tools.allow
@@ -393,6 +394,23 @@
   register: openclaw_gateway_sandbox_sessions
   changed_when: false
   check_mode: false
+  tags: [checks]
+
+- name: Verify the effective policy on isolated installations
+  ansible.builtin.assert:
+    that:
+      - policy.sandbox.sessionIsSandboxed
+      - policy.sandbox.mode == 'all'
+      - policy.sandbox.scope == 'session'
+      - policy.sandbox.workspaceAccess == 'none'
+      - not policy.elevated.enabled
+      - "['gateway', 'computer', 'nodes', 'local_browser'] | intersect(policy.sandbox.tools.allow) | length == 0"
+  vars:
+    policy: "{{ item.stdout | from_json }}"
+  loop: "{{ [openclaw_gateway_sandbox] + openclaw_gateway_sandbox_sessions.results }}"
+  loop_control:
+    label: "{{ item.item | default('main') }}"
+  when: openclaw_gateway_isolated | bool
   tags: [checks]
 
 - name: New chats and scheduled jobs are sandboxed too

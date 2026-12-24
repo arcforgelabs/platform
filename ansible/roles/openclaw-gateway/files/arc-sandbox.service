@@ -1,0 +1,18 @@
+[Unit]
+Description=Arc Forge rootless sandbox engine
+ConditionUser=openclaw
+[Service]
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=90
+Environment=DOCKERD=/usr/local/bin/arc-filtered-engine
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=builtin
+ExecStartPre=/usr/bin/test -f /proc/sys/net/bridge/bridge-nf-call-iptables
+ExecStart=/usr/local/bin/arc-dockerd-rootless --host=unix://%t/docker.sock
+Delegate=yes
+KillMode=mixed
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=default.target

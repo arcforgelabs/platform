@@ -159,7 +159,8 @@ openclaw_gateway_google_ipv4: "{{ (openclaw_gateway_customer | default({})).goog
 # (env.vars.DISPLAY) and seeds a headed browser. Google Chrome comes from
 # tasks/chrome.yml. Nothing listens on the network: the panel streams through
 # the Gateway, behind the tunnel and Cloudflare Access.
-openclaw_gateway_desktop: "{{ (openclaw_gateway_customer | default({})).desktop | default(true) | bool }}"
+openclaw_gateway_isolated: false
+openclaw_gateway_desktop: "{{ not (openclaw_gateway_isolated | bool) and (openclaw_gateway_customer | default({})).desktop | default(true) | bool }}"
 openclaw_gateway_desktop_display: 1
 openclaw_gateway_desktop_port: 5900
 openclaw_gateway_desktop_geometry: 1600x900
@@ -225,7 +226,7 @@ openclaw_gateway_chrome_path: /usr/bin/google-chrome-stable
 # what lets Knowledge learn from the admin's chats and the HubSpot follow-up.
 # No line: every chat stays sandboxed (option B, platform#569).
 openclaw_gateway_limited_access: >-
-  {{ (openclaw_gateway_customer | default({})).access | default('') == 'limited'
+  {{ not (openclaw_gateway_isolated | bool) and (openclaw_gateway_customer | default({})).access | default('') == 'limited'
      and (openclaw_gateway_customer | default({})).login | default('') == 'arcforge'
      and openclaw_gateway_profile | default('customer') == 'customer' }}
 openclaw_gateway_hubspot: "{{ (openclaw_gateway_customer | default({})).hubspot | default(false) | bool }}"

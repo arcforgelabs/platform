@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+# Run as the service user. Never apply ACLs recursively or to a linked path.
+import os
+import pathlib
+import pwd
+import subprocess
+
+user = pwd.getpwuid(os.getuid())
+if user.pw_name != "openclaw" or user.pw_uid == 0:
+    raise SystemExit("unexpected workspace owner")
+ranges = [line.split(":") for line in pathlib.Path("/etc/subuid").read_text().splitlines()
+          if line.split(":")[0] in (user.pw_name, str(user.pw_uid))]
+if len(ranges) != 1 or int(ranges[0][2]) < 65536:
+    raise SystemExit("expected one subordinate user range")
+# Pin the sandbox UID to 1000. Rootless maps 1 to start.
+mapped = int(ranges[0][1]) + 999
+path = pathlib.Path(user.pw_dir) / ".openclaw" / "sandboxes"
+if path.resolve() != path:
+    raise SystemExit("expected a private workspace directory")
+path.parent.mkdir(mode=0o700, exist_ok=True)
+path.mkdir(mode=0o700, exist_ok=True)
+if path.stat().st_uid != user.pw_uid:
+    raise SystemExit("unexpected workspace owner")
+wanted = {f"user:{mapped}:rwx", f"default:user:{mapped}:rwx",
+          f"default:user:{user.pw_uid}:rwx"}
+current = subprocess.check_output(["getfacl", "-cpn", str(path)], text=True)
+if not wanted.issubset(current.splitlines()):
+    subprocess.run(["setfacl", "-m", ",".join(sorted(wanted)), str(path)], check=True)
+    print("workspace access initialized")
