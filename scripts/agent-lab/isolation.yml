@@ -6,7 +6,6 @@
   vars_files:
     - ../../ansible/roles/openclaw-gateway/defaults/main.yml
   vars:
-    openclaw_gateway_isolation_rollout: true
     openclaw_gateway_identity: {login: arcforge, support_email: staff@example.test, staff: {emails: []}}
     openclaw_gateway_box_users: {users: [operator@example.test], administrators: []}
     openclaw_gateway_customer: {login: arcforge, access: limited}
