@@ -1,0 +1,56 @@
+schema: clawrouter.service-provider.v1
+id: bedrock-au
+displayName: Amazon Bedrock Australia
+status: experimental
+class: anthropic_compatible
+service:
+  platform: bedrock-au
+  kind: model_provider
+  upstreamService: bedrock-au
+  configKeys: []
+auth:
+  schemes:
+    - type: bearer
+      header: Authorization
+      format: "Bearer ${secret}"
+      secretKind: api_key
+baseUrls:
+  default: https://bedrock-runtime.ap-southeast-2.amazonaws.com/anthropic
+routing:
+  nativePrefixes: [clawrouter-bedrock-au, bedrock-au]
+  modelPrefixes: [bedrock-au/]
+adapter:
+  request: anthropic
+  response: anthropic
+  stream: anthropic_sse
+  error: anthropic_error
+  injectHeaders:
+    anthropic-version: "2023-06-01"
+capabilities:
+  - id: llm.messages
+    endpoint: messages
+    methods: [POST]
+endpoints:
+  messages:
+    path: /v1/messages
+    requestFormat: anthropic.messages
+    responseFormat: anthropic.messages
+    streaming: sse
+    timeoutMs: 600000
+models:
+  entries:
+    - id: bedrock-au/au.anthropic.claude-haiku-5-5
+      displayName: Claude Haiku 5.5 AU
+      upstream: au.anthropic.claude-haiku-5-5
+      capabilities: [llm.messages]
+      pricingRef: bedrock-au-haiku-55-2026-12-22
+      pricing:
+        effectiveAt: "2026-12-22"
+        source: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/ap-southeast-2/index.json
+        inputMicrosPerMillion: 110000
+        outputMicrosPerMillion: 550000
+        maxInputTokens: 65536
+        defaultMaxOutputTokens: 1536
+billing:
+  meter: clawrouter.tokens
+  dimensions: [provider, model, key, service, subject]

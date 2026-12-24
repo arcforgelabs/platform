@@ -880,6 +880,18 @@ describe('shared prepaid contracts', () => {
         {
           data: [
             { ...terms, commits: [{ type: 'PREPAID', invoice_schedule: {} }] },
+            {
+              ...terms,
+              commits: [
+                {
+                  type: 'PREPAID',
+                  invoice_schedule: {
+                    do_not_invoice: false,
+                    schedule_items: [{ amount: 1 }],
+                  },
+                },
+              ],
+            },
           ],
         },
         { data: [{ ...terms, usage_filter: [{ group_key: 'service' }] }] },
