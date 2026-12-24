@@ -35,8 +35,12 @@ class Model(BaseHTTPRequestHandler):
 
         n = len(replies)
         delta, end = {'role': 'assistant', 'content': 'finished'}, 'stop'
-        if n < len(TASKS):
-            name, args = TASKS[n]
+        # OpenClaw recommends one retry for a cold browser transport timeout.
+        # Never retry a policy rejection or any shell command.
+        cold = len(replies) >= 2 and 'timed out after 3000ms' in str(replies[1])
+        index = n - 1 if cold else n
+        if index < len(TASKS):
+            name, args = TASKS[index]
             delta = {'role': 'assistant', 'tool_calls': [
                 {'index': 0, 'id': f'call_{n}', 'type': 'function',
                  'function': {'name': name, 'arguments': json.dumps(args)}}]}
@@ -87,6 +91,10 @@ def main():
                 assert json.load(response)['choices'][0]['message']['content'].strip() == 'finished'
         finally:
             model.shutdown()
+        if len(model.replies) == 5:
+            assert 'timed out after 3000ms' in str(model.replies[1])
+            print('Cold browser transport retried once')
+            del model.replies[1]
         shell, browser, denied, final = model.replies
         assert 'STILL_SANDBOXED' in str(final) and '1000' in str(final)
 

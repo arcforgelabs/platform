@@ -126,6 +126,8 @@
           [Unit]
           Description=Local isolation lab gateway
           [Service]
+          Delegate=yes
+          DelegateSubgroup=gateway
           WorkingDirectory=%h
           ExecStart=/opt/arc-agent-lab/current/npm/node_modules/.bin/openclaw gateway run --bind loopback --port 18789
           Restart=no
