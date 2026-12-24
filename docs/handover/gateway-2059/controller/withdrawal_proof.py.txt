@@ -1,0 +1,258 @@
+"""Role-only shutdown readback. Independent copy outside disposable locations."""
+from hashlib import sha256
+import json
+import fcntl
+import os
+from pathlib import Path
+
+import owner_evidence as e
+import package_expiry as expiry
+import remove_expiry as inverse
+import stage_service as service
+import stage_unit as unit
+from owner_evidence import need, pin
+
+IDS=dict(zip(unit.ROLES,range(721,726),strict=True))
+PICKUP=Path("/var/lib/writerstage-pickup")
+PROOFS=("linode-plan","linode-apply","state","file","staff")
+
+
+def _row(folder,name):
+    unit._trusted(folder)
+    raw=service._record(folder/name)
+    row=json.loads(raw)
+    need(type(row) is dict and raw==service._line(row))
+    return row
+
+
+def _gone():
+    e.absent(e.PERMIT,e.PENDING,unit.BASE,unit.GROUP,
+             unit.FRAGMENT.with_name(".writerstage.service-mask"),
+             unit.FRAGMENT.with_name(".writerstage-pending"),inverse._PATH,
+             Path("/usr/lib/writerstage"),Path("/run/writerstage-broker"),
+             expiry.UNITS/inverse._TIMER,expiry.UNITS/inverse._SERVICE,
+             expiry.UNITS/"timers.target.wants"/inverse._TIMER)
+    for name in (inverse._TIMER,inverse._SERVICE):
+        row=inverse._state(name)
+        need(row["LoadState"]=="not-found" and row["ActiveState"]=="inactive"
+             and not row.get("Job") and not row.get("FragmentPath"))
+    unit._retired(IDS,IDS)
+    unit._quiet(IDS,IDS)
+
+
+def _receipt(name,attempt,origin):
+    receipt=e.record(e.LOG,name+".json")
+    need(receipt["attempt"]==attempt and receipt["origin"]==origin and receipt["name"]==name)
+    return receipt,sha256(e.line(receipt)).hexdigest()
+
+
+def _matched(name,row):
+    if name in ("linode-plan","linode-apply"):
+        expected=dict(before=200,after=401,removed=True,inventory_restored=True)
+    elif name=="state":
+        expected=dict(account_denied=True,lock_denied=True,removed=True,inventory_restored=True)
+    elif name=="file":
+        expected=dict(parent_denied=True,writer_denied=True,reader_denied=True,
+                      removed=True,inventory_restored=True,object_absent=True)
+    else:
+        need(name=="staff")
+        expected=dict(linode_retired=True,cloudflare_retired=True,wrappers_retired=True,caller_closed=True)
+    need(e.line(row["result"])==e.line(expected))
+    pin(row["witness"])
+
+
+def drained(reservation, entry_hash, unused):
+    """Serialize against the fixed entry before any provider or Staff read."""
+    need(type(unused) is bool)
+    fd=e.directory(PICKUP)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        need(os.path.samestat(os.fstat(fd),PICKUP.lstat()))
+        need(service._record(expiry.STATE/"denied")==b"held\n")
+        e.absent(e.PERMIT,e.PENDING)
+        names=set(os.listdir(fd))
+        if unused:
+            need(names in (set(),{"publish"}))
+        else:
+            # linode/cloudflare files record failed handoffs only. Hold those for reconciliation.
+            need(names=={"publish","entered","claimed","closed"})
+            claim=_row(PICKUP,"claimed")
+            need(set(claim)=={"reservation","boot","pid","ticks","package","staff"})
+            need(claim["reservation"]==pin(reservation) and claim["boot"]==e.boot()
+                 and claim["package"]==pin(expiry.PACKAGE) and claim["staff"]==pin(expiry.STAFF_SHA256)
+                 and type(claim["pid"]) is int and claim["pid"]>1
+                 and type(claim["ticks"]) is int and claim["ticks"]>0)
+            need(_row(PICKUP,"closed")==dict(pin=sha256(service._line(claim)).hexdigest()))
+            need(service._record(PICKUP/"entered")==b"held\n")
+        if names:
+            need(_row(PICKUP,"publish")==dict(reservation=pin(reservation),entry=pin(entry_hash)))
+        return True
+    finally:
+        os.close(fd)
+
+
+def verify(closure,who):
+    """No success from mask or absence alone. Missing/ambiguous child evidence holds."""
+    expiry._pins()
+    origin=dict(boot=e.boot(),**who)
+    if closure["phase"]=="waiting-aborted":
+        return _waiting(closure,origin)
+    need(closure["origin"]==origin==e.record(e.LOG,"claimed.json"))
+    _retained(who)
+    unit._trusted(expiry.STATE)
+    for item in ("stop-confirmed","expiry-removed"):
+        need(service._record(expiry.STATE/item)==b"held\n")
+    expiry._stopped()
+    _gone()
+    pickup=_row(expiry.STATE,"pickup")
+    need((pickup["boot"],pickup["controller"],pickup["ticks"],pickup["package"],pickup["staff"])==
+         (origin["boot"],who["pid"],who["ticks"],expiry.PACKAGE,expiry.STAFF_SHA256))
+    reservation=pin(pickup["reservation"])
+    from supervisor_dispatch import pickup_identity,pristine
+    need(e.record(e.LOG,"pickup-directory.json")==pickup_identity(origin,reservation))
+    import entry_pair as pair
+    need(drained(reservation,pair.ENTRY_HASH,closure["phase"]=="unused") is True)
+    if closure["phase"]=="unused":
+        if not os.listdir(PICKUP):
+            need(pristine(origin,reservation) is True)
+        _no_workers()
+        e.absent(expiry.STATE/"picked",expiry.STATE/"deadline",expiry.STATE/"deadline.pending",
+                 expiry.STATE/"seen",service._CONTROL,
+                 PICKUP/"claimed",PICKUP/"closed",PICKUP/"entered")
+        need("entry" in _row(e.CONTROL,"entry-original"))
+        need(closure==dict(origin=origin,phase="unused",reservation=reservation))
+        return True
+    attempt,history=provider_history(who,origin,reservation)
+    need(closure==dict(origin=origin,phase="completed",reservation=reservation,
+                       attempt=attempt,history=history))
+    _gone()
+    return True
+
+
+def denied(inventory_sha256,invocation_id):
+    return e.denied(inventory_sha256,invocation_id)
+
+
+def removed(inventory_sha256,invocation_id):
+    return e.removed(inventory_sha256,invocation_id)
+
+
+def never_staged():
+    who=e.record(e.INSTALL,"ready.json")
+    closure=e.record(e.LOG,"closed.json")
+    need(closure.get("phase") in ("waiting-aborted","unused","completed"))
+    need(denied(who["inventory"],who["invocation"]) is True)
+    return closure["phase"]=="waiting-aborted"
+
+
+def _retained(who):
+    import entry_pair as pair
+    import supervisor_journal as journal
+    from release_pair import validated
+    JOURNAL_NAME,_ = validated()
+    return journal.retained(who,JOURNAL_NAME,pair.SHELF)
+
+
+def _no_workers():
+    e.absent(unit.HOLD,Path("/var/lib/writerstage-install"),Path("/var/lib/platform-writer-stage"),
+             e.LOG/"observer-bound.json",
+             *(e.LOG/(prefix+name+".json") for name in PROOFS for prefix in ("","challenge-","observer-")))
+
+
+def _waiting(closure,origin):
+    need(closure==dict(phase="waiting-aborted",origin=origin))
+    e.absent(e.LOG/"claimed.json",e.CONTROL,e.ENTRY,e.PRIVATE,e.PERMIT,e.PENDING,PICKUP,
+             unit.FRAGMENT,unit.HOLD,service._CONTROL,expiry.STATE)
+    fd=e.directory(e.LOG)
+    try:
+        names=set(os.listdir(fd))
+        expected={"obligation.json","waiting.json","closed.json"}
+        if "activation.json" in names:
+            _retained(e.record(e.INSTALL,"ready.json"))
+            expected.add("activation.json")
+        need(names==expected)
+        _no_workers()
+    finally:
+        os.close(fd)
+    _gone()
+    return True
+
+
+def entry_owner():
+    """Use the separately protected role graph. Never import a disposable module."""
+    import entry_pair as pair
+    import role_checks as role
+    import installer
+    from supervisor_stage import SupervisorRecords
+    from release_pair import validated
+    _,EMERGENCY_FILES = validated()
+
+    class Inverse(SupervisorRecords):
+        def _check_inverse(self):
+            need(role.installer_exclusive(e.SCOPE) is True)
+            digest,row=installer.proof()
+            who=e.record(e.INSTALL,"ready.json")
+            need(row["pins"]["scope"]==e.SCOPE and denied(digest,who["invocation"]) is True
+                 and not never_staged())
+            return True
+
+        def exclusive_production_pair(self,entry_hash,files,shelf,base):
+            need((entry_hash,files,shelf,base)==(pair.ENTRY_HASH,pair.FILES,pair.SHELF,pair.BASE))
+            self._base()
+            return self._check_inverse()
+
+        def staff_denied(self):
+            self._check_inverse()
+            role.need(role.run("/usr/sbin/visudo","-c","-q").returncode==0)
+            policy=role.run("/usr/bin/sudo","-n","-l","-U","REVIEW_OPERATOR")
+            need(policy.returncode==0 and not policy.stderr and b"/usr/local/sbin/platform-role-direct" in policy.stdout
+                 and b"writerstage-pickup" not in policy.stdout)
+            result=role.run("/usr/bin/sudo","-n","-l","-U","REVIEW_OPERATOR","--",str(e.ENTRY))
+            need(result.returncode==1 and not result.stdout and not result.stderr)
+            e.absent(e.PERMIT,e.PENDING)
+            return True
+
+        def original_helper_verified(self):
+            self._check_inverse()
+            return role.original_helper_verified() is True
+
+        def entry_denied(self):
+            self._check_inverse()
+            return role.entry_denied() is True
+
+        cleanup_proven = provider_denials = callers_drained = expiry_denied = no_pending_dispatch = _check_inverse
+
+    reservation=pin(e.record(e.LOG,"closed.json")["reservation"])
+    owner=Inverse(EMERGENCY_FILES,reservation,None)
+    owner.bind_pair(pair,_retained(e.record(e.INSTALL,"ready.json")),pair.BASE)
+    need(owner._check_inverse() is True)
+    owner._base()
+    return owner
+
+
+def provider_history(who,origin,reservation):
+    """Use before timer retirement and again after the supervisor exits."""
+    need(origin==dict(boot=e.boot(),**who)==e.record(e.LOG,"claimed.json"))
+    need(service._record(expiry.STATE/"stop-confirmed")==b"held\n")
+    expiry._stopped()
+    deadline=_row(expiry.STATE,"deadline")
+    expiry._shape(deadline)
+    attempt=pin(deadline["attempt"])
+    need(deadline["controller"]==who["pid"] and deadline["ticks"]==who["ticks"]
+         and _row(expiry.STATE,"picked")==dict(reservation=reservation))
+    need(service._record(service._CONTROL/"withdraw")==b"held\n")
+    retired=_row(service._CONTROL,"retired")
+    need(retired==_row(service._CONTROL,"inverse") and retired["unit"]==expiry.FRAGMENT)
+    observed=_row(service._CONTROL,"observed")
+    need(observed==dict(pin=attempt,hold=pin(retired["hold"])))
+    need(unit.removed(IDS,IDS,observed["hold"]) is True)
+    history={}
+    witnesses=set()
+    for name in PROOFS:
+        row,history[name]=_receipt(name,attempt,origin)
+        _matched(name,row)
+        from provider_evidence import verify_original
+        need(verify_original(name,row,deadline,who,reservation) is True)
+        witnesses.add(pin(e.record(e.LOG,"observer-"+name+".json")["source"]["observations"]))
+    need(len(witnesses)==len(PROOFS))
+    return attempt,history

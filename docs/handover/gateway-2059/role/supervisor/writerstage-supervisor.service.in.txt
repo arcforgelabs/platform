@@ -1,0 +1,25 @@
+[Unit]
+Description=Supervise the single approved writer recovery setup
+AllowIsolate=no
+RefuseManualStop=yes
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/writerstage-supervisor/launch
+Restart=no
+TimeoutStartSec=60s
+TimeoutStopSec=15s
+KillMode=control-group
+SendSIGKILL=yes
+User=root
+Group=root
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateMounts=no
+RestrictAddressFamilies=AF_UNIX
+StandardInput=null
+StandardOutput=null
+StandardError=null

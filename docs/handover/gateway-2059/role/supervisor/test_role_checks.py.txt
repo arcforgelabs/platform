@@ -1,0 +1,97 @@
+"""Use disposable lock files and simulated policy output. No live systemd or sudo."""
+import os
+import sys
+import fcntl
+import types
+from pathlib import Path
+import tempfile
+from unittest import TestCase,main,skipUnless
+from unittest.mock import Mock,patch
+
+
+def load(name):
+    m=types.ModuleType(name)
+    src=Path(__file__).with_name(name+'.py.in')
+    exec(compile(src.read_bytes(),str(src),'exec'),m.__dict__)
+    return m
+
+
+@skipUnless(os.getuid()==0,'fixture ownership')
+class Cases(TestCase):
+    def setUp(self):
+        d=self.d=Path(self.enterContext(tempfile.TemporaryDirectory(dir='/root')))
+        c=self.c=load('installer')
+        self.enterContext(patch.dict(sys.modules,{'installer':c}))
+        r=self.r=load('role_checks')
+        r.LOCK=d/'gateway-role.lock'
+        c.UNIT=d/c.NAME
+        c.ENTRY,c.PENDING,c.STAFF=[d/item for item in ('writerstage-pickup','pending','staff')]
+        r.run=Mock(return_value=types.SimpleNamespace(returncode=0,stdout=(str(d)+'\n').encode(),stderr=b''))
+
+    def check_lock(self,flag):
+        fd=os.open(self.r.LOCK,os.O_WRONLY|os.O_CREAT,0o600)
+        try:
+            fcntl.flock(fd,flag)
+            pid=os.fork()
+            if pid==0:
+                os.close(fd)
+                try: ok=self.r.exclusive_lock()
+                except Exception: os._exit(1)
+                os._exit(0 if ok else 2)
+            return os.waitstatus_to_exitcode(os.waitpid(pid,0)[1])
+        finally: os.close(fd)
+
+    def test_headroom(self):
+        path=self.r.JOURNAL=self.d/'journal.jsonl'
+        with self.assertRaises(FileNotFoundError): self.r.journal_headroom()
+        path.touch(mode=0o600)
+        cutoff=16*1024*1024-64*1024
+        for size in (0,cutoff,cutoff+1):
+            os.truncate(path,size)
+            with self.assertRaises(RuntimeError): self.r.journal_headroom()
+        os.truncate(path,cutoff-1)
+        self.assertTrue(self.r.journal_headroom())
+        path.chmod(0o644)
+        with self.assertRaises(RuntimeError): self.r.journal_headroom()
+
+    def test_journal_alias(self):
+        path=self.r.JOURNAL=self.d/'journal.jsonl'
+        other=self.d/'other'
+        other.touch(mode=0o600)
+        os.truncate(other,100)
+        path.symlink_to(other)
+        with self.assertRaises(RuntimeError): self.r.journal_headroom()
+        path.unlink()
+        os.link(other,path)
+        with self.assertRaises(RuntimeError): self.r.journal_headroom()
+
+    def test_exclusive(self):
+        self.assertEqual(self.check_lock(fcntl.LOCK_EX),0)
+
+    def test_shared(self):
+        self.assertEqual(self.check_lock(fcntl.LOCK_SH),1)
+
+    def test_alias(self):
+        self.assertTrue(self.r.no_aliases_or_links(self.c.NAME))
+        (self.d/'other.service').symlink_to(self.c.UNIT)
+        with self.assertRaises(RuntimeError):self.r.no_aliases_or_links(self.c.NAME)
+
+    def test_boot_link(self):
+        folder=self.d/'multi-user.target.wants'
+        folder.mkdir()
+        (folder/self.c.NAME).symlink_to(self.c.UNIT)
+        with self.assertRaises(RuntimeError):self.r.no_aliases_or_links(self.c.NAME)
+
+    def test_effective_policy(self):
+        def response(code=0,out=b'',err=b''):
+            return types.SimpleNamespace(returncode=code,stdout=out,stderr=err)
+        for denial in (response(),response(1,err=b'error'),response(1)):
+            self.r.run.side_effect=[response(),response(out=b'/usr/local/sbin/platform-role-direct'),denial]
+            if denial.returncode==1 and not denial.stderr:
+                self.assertTrue(self.r.entry_denied())
+            else:
+                with self.assertRaises(RuntimeError):self.r.entry_denied()
+
+
+if __name__=='__main__':
+    main()

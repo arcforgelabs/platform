@@ -1,0 +1,43 @@
+"""Fake terminal and opaque fixture strings. No login."""
+from unittest import TestCase,main
+from unittest.mock import Mock,patch
+import pickup_delivery as d
+
+
+class Test(TestCase):
+    def setUp(self):
+        self.output=Mock()
+        self.owner=Mock()
+        self.owner.same_owner.return_value=True
+        self.owner.expected.return_value=True
+        self.guard=Mock()
+        self.guard.guarded.return_value=True
+        self.live=Mock(return_value=True)
+        self.flow=d.Delivery(self.live,self.output,"fixture",self.owner,Mock(),self.guard)
+        self.enterContext(patch.object(d.os,"tcgetpgrp",return_value=d.os.getpgrp()))
+
+    def row(self,n):
+        return dict(pid=d.os.getpid(),request_path=d.VENDORS[n][0],verification_uri_complete=str(n))
+
+    def test_ok(self):
+        self.flow._deliver(self.row(0))
+        self.flow._deliver(self.row(0))
+        self.flow._deliver(self.row(1))
+        self.assertEqual(self.output.flush.call_count,2)
+        self.assertTrue(self.flow.ready())
+
+    def test_wrong(self):
+        with self.assertRaises(RuntimeError):
+            self.flow._deliver(self.row(1))
+        self.output.write.assert_not_called()
+
+    def test_expired(self):
+        self.flow._deliver(self.row(0))
+        self.guard.guarded.return_value=False
+        with self.assertRaises(RuntimeError):
+            self.flow._deliver(self.row(1))
+        self.assertEqual(self.output.flush.call_count,1)
+
+
+if __name__=="__main__":
+    main()

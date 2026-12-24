@@ -1,0 +1,44 @@
+--- a/ansible/roles/gateway-runner/tests/test-native-operator-policy.py
++++ b/ansible/roles/gateway-runner/tests/test-native-operator-policy.py
+@@ -320,3 +320,3 @@
+     def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False, org_actions=False,
+-                  replacement_context=None, root_check=None, sure_args=None, sure_user="REVIEW_OPERATOR", fleet_user=None):
++                  replacement_context=None, root_check=None, sure_args=None, sure_user="REVIEW_OPERATOR", fleet_user=None, pickup_user=None):
+         replacement = replacement_context is not None
+@@ -328,2 +328,4 @@
+             argv = ["apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
++        if pickup_user:
++            account,argv=pickup_user,[]
+         context=replacement_context or types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10),
+@@ -349,3 +351,31 @@
+                                           sure_setup=sure_args is not None and argv[0] != "runner-first-approval",
+-                                          first_approval=argv[0] == "runner-first-approval")
++                                          first_approval=argv[:1] == ["runner-first-approval"], writer_pickup=pickup_user is not None)
++
++    def test_temporary_pickup(self):
++        path = "/usr/local/sbin/writerstage-pickup"
++        for account, args, alias in (("REVIEW_OPERATOR", [], False), ("fixture", [], False),
++                                     ("REVIEW_OPERATOR", ["extra"], False), ("REVIEW_OPERATOR", [], True)):
++            rows, floor = self.model(split=True)
++            for pid in (10,11):
++                rows[pid]["argv"] = ["sudo","-n",path,*args]
++            for pid in (13,14):
++                rows[pid]["argv"][0]=rows[pid]["argv"][0].replace("fixture",account)
++            policy = self.base / "policy"
++            policy.write_text(policy.read_text().replace('"account": "fixture"', f'"account": "{account}"'))
++            if account == "REVIEW_OPERATOR":
++                (self.base/"ordinary-REVIEW_OPERATOR.authorized_keys").write_bytes(
++                    (self.base/"ordinary-fixture.authorized_keys").read_bytes())
++            original = os.lstat
++            def inspect(item,*a,**kw):
++                if item == path:
++                    return types.SimpleNamespace(st_gid=0,st_nlink=1,st_mode=0o100700)
++                return original(item,*a,**kw)
++            with mock.patch.object(os, "lstat", side_effect=inspect), mock.patch.object(
++                    os, "listxattr",return_value=[]), mock.patch.object(
++                    sys, "argv", ["/alias" if alias else path]), mock.patch.dict(os.environ,SUDO_USER="REVIEW_OPERATOR"):
++                if args or alias or account!="REVIEW_OPERATOR":
++                    with self.assertRaises(ValueError):
++                        self.admission(rows,floor,pickup_user=account)
++                else:
++                    self.assertIn("boot",self.admission(rows,floor,pickup_user=account))

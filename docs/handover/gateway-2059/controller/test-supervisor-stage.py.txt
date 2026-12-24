@@ -1,0 +1,83 @@
+"""Only private disposable file fixtures. External checks are simulated."""
+from hashlib import sha256
+from pathlib import Path
+from unittest.mock import Mock,patch
+from types import ModuleType
+import os, sys, tempfile, unittest
+
+import supervisor_stage as s
+import entry_records as r
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        raw=Path(sys.argv[1]).read_bytes()
+        assert sha256(raw).hexdigest().startswith('bf0abbca')
+        p=self.p=ModuleType('entry_pair')
+        exec(compile(raw,'entry_pair','exec'),p.__dict__)
+        d=Path(self.enterContext(tempfile.TemporaryDirectory(dir='/root')))
+        p.ENTRY,p.PRIVATE,p.CURRENT,p.PERMIT,p.PENDING=[d/x for x in ("entry","private","current","permit","pending")]
+        self.enterContext(patch.object(s, "_PRIVATE",p.PRIVATE))
+        self.enterContext(patch.object(s, "SOURCE",d/"source"))
+        self.enterContext(patch.object(r.release,"ROOT",d/"records"))
+        s.SOURCE.mkdir(0o700)
+        s.records.ROOT.mkdir(0o700)
+        p.FILES={}
+        for n in ("pickup_binding.py","pickup_owner.py","package_expiry.py"):
+            f=s.SOURCE/n
+            f.write_bytes(n.encode())
+            f.chmod(0o600)
+            p.FILES[n]=sha256(f.read_bytes()).hexdigest()
+        p.SHELF="a"*40
+        p.BASE="b"*40
+        p.ENTRY_HASH=sha256(b"fixture").hexdigest()
+        p.CURRENT.symlink_to("/opt/platform-tools/releases/"+p.SHELF)
+        a=self.owner=object.__new__(s.SupervisorRecords)
+        a.pin="f"*64
+        a.boot=r.release.expiry._boot()
+        a.bind_pair(p,"1"*40,"2"*40)
+        a._save("reserved",a._line())
+        for k in ("exclusive_production_pair","staff_denied","no_pending_dispatch","withdrawal_reserved",
+                  "no_provider_access","cleanup_proven","provider_denials","callers_drained","expiry_denied",
+                  "entry_denied","original_helper_verified"):
+            setattr(a,k,Mock(return_value=True))
+
+    def test_full(self):
+        p,a=self.p,self.owner
+        self.assertIs(a.create_private_once(),True)
+        with self.assertRaises(RuntimeError): a.create_private_once()
+        self.assertTrue(p.stage_entry(a,b"fixture"))
+        self.assertTrue(p.retire_entry(a))
+        p.CURRENT.unlink()
+        p.CURRENT.symlink_to("/opt/platform-tools/releases/"+p.BASE)
+        self.assertTrue(p.retire_stage(a))
+        self.assertFalse(p.PRIVATE.exists())
+
+    def test_preexisting(self):
+        self.p.PRIVATE.mkdir(0o700)
+        with self.assertRaises(RuntimeError): self.owner.create_private_once()
+
+    def test_untrusted_source(self):
+        (s.SOURCE/"pickup_owner.py").write_bytes(b'changed')
+        with self.assertRaises(RuntimeError): self.owner.create_private_once()
+        self.assertFalse(self.p.PRIVATE.exists())
+
+    def test_break(self):
+        original=s.write
+        def stop(fd,name,body):
+            original(fd,name,body)
+            raise InterruptedError
+        with patch.object(s,'write',stop), self.assertRaises(InterruptedError):
+            self.owner.create_private_once()
+        with self.assertRaises(RuntimeError): self.owner.create_private_once()
+        self.assertFalse((s.records.ROOT/"entry-stage").exists())
+        self.assertFalse(self.p.ENTRY.exists())
+
+    def test_withdrawal_not_armed(self):
+        self.owner.withdrawal_reserved.return_value=False
+        with self.assertRaises(RuntimeError): self.owner.create_private_once()
+        self.assertFalse(self.p.PRIVATE.exists())
+
+
+if __name__=="__main__":
+    unittest.main(argv=[sys.argv[0]])

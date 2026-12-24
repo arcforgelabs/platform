@@ -1,0 +1,71 @@
+"""One attended terminal. No credential reader, retry, device URL in logs or caller links."""
+from hashlib import sha256
+import os
+import threading
+import time
+
+VENDORS = (("kv-admin/data/linode/parent","Linode"), ("kv-admin/data/cloudflare/master","Cloudflare"))
+
+
+def need(ok):
+    if not ok:
+        raise RuntimeError("Private pickup refused")
+
+
+class Delivery:
+    def __init__(self, current, terminal, reservation, observer, pickup, guard):
+        self.current = current
+        self.terminal = terminal
+        self.reservation, self.observer = reservation, observer
+        self.pickup, self.guard = pickup, guard
+        self.pid = os.getpid()
+        self.closed = threading.Event()
+        self.failed = threading.Event()
+        self.sequence = 0
+        self.first = None
+
+    def _check(self):
+        need(self.pid == os.getpid() and not self.closed.is_set() and not self.failed.is_set()
+             and self.guard.guarded(self.reservation) is True and self.current() is True
+             and self.observer.same_owner(self.pid,self.reservation) is True
+             and os.tcgetpgrp(self.terminal.fileno())==os.getpgrp())
+        need(not self.failed.is_set() and not self.closed.is_set())
+
+    def _deliver(self, row):
+        self._check()
+        path,label=VENDORS[self.sequence]
+        need(row["pid"]==self.pid)
+        fingerprint=sha256(row["verification_uri_complete"].encode()).digest()
+        if self.sequence==1 and row["request_path"]==VENDORS[0][0] and fingerprint==self.first:
+            return
+        need(row["request_path"]==path and fingerprint!=self.first)
+        need(self.observer.expected(self.pid,self.sequence,path) is True)
+        self._check()
+        if self.sequence==0:
+            self.first=fingerprint
+        print("Setup #2059. Approve one "+label+" read only.",
+              row["verification_uri_complete"],sep="\n",file=self.terminal,flush=True)
+        self.sequence+=1
+
+    def monitor(self):
+        deadline=time.monotonic()+300
+        try:
+            while not self.closed.wait(0.25):
+                need(self.current() is True and self.observer.same_owner(self.pid,self.reservation) is True)
+                need(self.guard.guarded(self.reservation) is True and time.monotonic() < deadline)
+                if self.sequence==len(VENDORS):
+                    continue
+                try:
+                    row=self.pickup.read_link(str(self.pid))
+                except ValueError as error:
+                    if str(error)!="job pickup is missing or ambiguous":
+                        raise
+                    continue
+                self._deliver(row)
+        except BaseException:
+            self.failed.set()
+            self.observer.stop_pickup_once(self.pid,self.reservation)
+
+    def ready(self):
+        self._check()
+        return self.sequence==2

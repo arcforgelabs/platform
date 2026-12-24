@@ -1,0 +1,134 @@
+"""Local admission only. Never infer provider cleanup or fleet-wide idleness."""
+from hashlib import sha256
+import os
+import owner_evidence as e
+from owner_evidence import need, pin
+import package_expiry as expiry
+import stage_service as service
+import withdrawal_proof as proof
+import supervisor_wait
+import release_records
+
+
+def pickup_identity(origin,reservation):
+    fd=e.directory(proof.PICKUP)
+    try:
+        st=os.fstat(fd)
+        return dict(origin=origin,reservation=pin(reservation),directory=[st.st_dev,st.st_ino,
+                    release_records._birth(proof.PICKUP,st)])
+    finally:
+        os.close(fd)
+
+
+def stage_directory(owner):
+    need(owner._current() is True and owner.staff_denied() is True and owner.no_pending_dispatch() is True)
+    parent=proof.PICKUP.parent
+    proof.unit._trusted(parent)
+    fd=os.open(parent,os.O_DIRECTORY|os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        os.mkdir(proof.PICKUP.name,0o700,dir_fd=fd)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    row=pickup_identity(owner.origin,owner.reservation)
+    need(not os.listdir(proof.PICKUP))
+    e.claim("pickup-directory.json",row)
+    e.claim("pickup-empty.json",dict(identity=row,ctime=proof.PICKUP.lstat().st_ctime_ns))
+    need(owner._current() is True and row==pickup_identity(owner.origin,owner.reservation))
+    return True
+
+
+
+def pristine(origin,reservation):
+    need(not os.listdir(proof.PICKUP))
+    expected=dict(identity=pickup_identity(origin,reservation),ctime=proof.PICKUP.lstat().st_ctime_ns)
+    need(e.record(e.LOG,"pickup-empty.json")==expected and not os.listdir(proof.PICKUP))
+    return True
+
+
+class Admission:
+    """Protected evidence component for Boundary, not an external dispatch API."""
+    def __init__(self, who, boundary_sha, entry_sha, reservation):
+        self.who=dict(who)
+        self.boundary=pin(boundary_sha)
+        self.entry=pin(entry_sha)
+        self.reservation=pin(reservation)
+        self.terminal=False
+
+    def _origin(self):
+        row=e.record(e.INSTALL,"ready.json")
+        need(row==self.who==e.origin(row["inventory"],row["pid"],row["ticks"],row["invocation"]))
+        original=dict(boot=e.boot(),**row)
+        need(original==e.record(e.LOG,"waiting.json"))
+        return original
+
+    def _before(self,origin):
+        # The role staged a waiting service only. The grant publisher cannot
+        # run before the independent guard has durably claimed its pickup.
+        need(not self.terminal and origin["pid"]==os.getpid()
+             and origin["invocation"]==supervisor_wait._native()
+             and origin["ticks"]==expiry._owner(os.getpid()))
+        try:
+            row=e.record(e.LOG,"pickup-directory.json")
+        except FileNotFoundError:
+            e.absent(proof.PICKUP)
+        else:
+            need(row==pickup_identity(origin,self.reservation) and pristine(origin,self.reservation) is True)
+        e.absent(e.LOG/"closed.json",e.PERMIT,e.PENDING,
+                 expiry.STATE/"pickup",expiry.STATE/"watching",expiry.STATE/"denied",
+                 expiry.STATE/"deadline",expiry.STATE/"picked",service._CONTROL)
+        try:
+            claim=e.record(e.LOG,"claimed.json")
+        except FileNotFoundError:
+            e.absent(e.PRIVATE,e.CONTROL,e.ENTRY,expiry.STATE)
+        else:
+            need(claim==origin)
+        return True
+
+    def dispatch_clear(self,boundary,inventory):
+        need(boundary==self.boundary and type(inventory) is dict)
+        origin=self._origin()
+        if not inventory:
+            try:
+                marker=service._record(expiry.STATE/"denied")
+            except FileNotFoundError:
+                return self._before(origin)
+            need(marker==b"held\n" and origin==e.record(e.LOG,"claimed.json"))
+            self.terminal=True
+            need(e.record(e.LOG,"pickup-directory.json")==pickup_identity(origin,self.reservation)
+                 and proof.drained(self.reservation,self.entry,True) is True
+                 and pristine(origin,self.reservation) is True)
+            self._unused(origin)
+            return True
+        self.terminal=True
+        need(e.record(e.LOG,"pickup-directory.json")==pickup_identity(origin,self.reservation))
+        unused=set(inventory)=={"publish"}
+        need(inventory.get("publish")==sha256(service._line(dict(
+            reservation=self.reservation,entry=self.entry))).hexdigest())
+        need(origin==e.record(e.LOG,"claimed.json"))
+        return proof.drained(self.reservation,self.entry,unused) is True
+
+    def pickup_reconciled(self,boundary,inventory):
+        # The timer needs provider retirement before it can be removed.
+        # Recheck that evidence without depending on the later closed.json.
+        need(self.terminal and inventory and self.dispatch_clear(boundary,inventory) is True)
+        origin=self._origin()
+        self._stopped(origin)
+        if set(inventory)=={"publish"}:
+            self._unused(origin)
+        else:
+            proof.provider_history(self.who,origin,self.reservation)
+        return self.dispatch_clear(boundary,inventory) is True
+
+    def _stopped(self,origin):
+        row=proof._row(expiry.STATE,"pickup")
+        need((row["reservation"],row["boot"],row["controller"],row["ticks"],row["staff"],row["package"])==
+             (self.reservation,origin["boot"],origin["pid"],origin["ticks"],pin(expiry.STAFF_SHA256),pin(expiry.PACKAGE)))
+        need(service._record(expiry.STATE/"stop-confirmed")==b"held\n")
+        expiry._stopped()
+
+    def _unused(self,origin):
+        self._stopped(origin)
+        proof._no_workers()
+        e.absent(expiry.STATE/"picked",expiry.STATE/"deadline",expiry.STATE/"deadline.pending",
+                 expiry.STATE/"seen",service._CONTROL)

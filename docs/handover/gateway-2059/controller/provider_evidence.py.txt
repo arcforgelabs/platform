@@ -1,0 +1,176 @@
+"""#2059 sealed root receiver. No command, network listener or credential access.
+
+Use only a preconnected watch channel provisioned by the protected launcher.
+Witness collection belongs to the independent watcher. Never let a caller
+choose an observed PID, key, outcome, time or journal path.
+"""
+import array
+from hashlib import sha256
+import json,os,select,socket,struct,time
+from pathlib import Path
+import owner_evidence as e
+from owner_evidence import pin,need
+import withdrawal_proof as proof
+import supervisor_wait
+
+_CRED=struct.Struct("3i")
+_LIMIT=2048
+WATCH_IMAGE=None  # Independently sealed into both protected role copies.
+
+
+def digest(row):
+    return sha256(e.line(row)).hexdigest()
+
+
+def _context(who,deadline,reservation):
+    proof.expiry._shape(deadline)
+    origin=dict(boot=e.boot(),**who)
+    need(origin==e.record(e.LOG,"claimed.json") and who==e.record(e.INSTALL,"ready.json"))
+    need((deadline["controller"],deadline["ticks"])==(who["pid"],who["ticks"]))
+    return dict(scope=pin(e.SCOPE),origin=origin,attempt=pin(deadline["attempt"]),
+                reservation=pin(reservation),deadline=digest(deadline))
+
+
+def _window(deadline,times):
+    need(type(times) is list and len(times)==3 and all(type(t) is int for t in times))
+    delta=[t-deadline[k] for t,k in zip(times,("utc","elapsed","mono"),strict=True)]
+    need(min(delta)>=0 and max(delta)-min(delta)<10**9
+         and max(delta)<deadline["end"]*10**9-deadline["utc"])
+
+
+def _watch(info,ctx):
+    need(set(info)=={"context","pid","ticks","uid","gid","image","channel"}
+         and info["context"]==ctx and type(info["pid"]) is int and info["pid"]>1
+         and type(info["ticks"]) is int and info["ticks"]>0
+         and info["uid"]==info["gid"]==proof.IDS["watch"])
+    need(pin(info["image"])==pin(WATCH_IMAGE))
+    pin(info["channel"])
+
+
+def _statement(name,source,ctx,nonce):
+    need(name in proof.PROOFS and set(source)=={"context","name","nonce","result","observations"})
+    need(source["context"]==ctx and source["name"]==name and source["nonce"]==pin(nonce))
+    pin(source["observations"])
+    proof._matched(name,dict(result=source["result"],witness=digest(source)))
+
+
+def verify_original(name,row,deadline,who,reservation):
+    """Read original kernel-authenticated observation, separate from the result."""
+    need(name in proof.PROOFS)
+    ctx=_context(who,deadline,reservation)
+    original=e.record(e.LOG,"observer-"+name+".json")
+    info=e.record(e.LOG,"observer-bound.json")
+    _watch(info,ctx)
+    need(set(original)=={"observer","source","received","challenge"}
+         and original["observer"]==digest(info))
+    _window(deadline,original["received"])
+    source=original["source"]
+    _statement(name,source,ctx,original["challenge"])
+    need(e.record(e.LOG,"challenge-"+name+".json")==dict(context=ctx,name=name,nonce=original["challenge"]))
+    expected=dict(attempt=ctx["attempt"],origin=ctx["origin"],name=name,
+                  witness=digest(original),result=source["result"])
+    need(e.line(row)==e.line(expected))
+    return True
+
+
+def channel(conn,ident):
+    need(conn.family==socket.AF_UNIX and conn.getsockopt(socket.SOL_SOCKET,socket.SO_TYPE)==socket.SOCK_SEQPACKET
+         and conn.getsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED)==1
+         and conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,_CRED.size)==ident)
+    # Linux SO_COOKIE is stable through descriptor duplication.
+    cookie=int.from_bytes(conn.getsockopt(socket.SOL_SOCKET,57,8),os.sys.byteorder)
+    need(cookie>0)
+    return digest(dict(cookie=cookie,peer=list(_CRED.unpack(ident))))
+
+
+def _receive(conn,ident):
+    data,aux,flags,_=conn.recvmsg(_LIMIT,socket.CMSG_SPACE(_CRED.size),socket.MSG_CMSG_CLOEXEC)
+    for level,kind,b in aux:
+        if (level,kind)==(socket.SOL_SOCKET,socket.SCM_RIGHTS):
+            for fd in array.array("i",b):
+                os.close(fd)
+    need(data!=b"" and not flags & ~socket.MSG_CMSG_CLOEXEC and
+         aux==[(socket.SOL_SOCKET,socket.SCM_CREDENTIALS,ident)])
+    msg=json.loads(data)
+    need(e.line(msg)==data)
+    return msg
+
+
+def collect_once(name,who,reservation,conn,pidfd):
+    """Only receiver in original supervisor. Abandoned challenge prevents retry."""
+    need(name in proof.PROOFS and os.getpid()==who["pid"] and os.getresuid()==(0,)*3)
+    deadline=proof._row(proof.expiry.STATE,"deadline")
+    ctx=_context(who,deadline,reservation)
+    info=e.record(e.LOG,"observer-bound.json")
+    _watch(info,ctx)
+    ident=_CRED.pack(info["pid"],info["uid"],info["gid"])
+    def live():
+        need(supervisor_wait._native()==who["invocation"]
+             and proof.expiry._owner(os.getpid())==who["ticks"]
+             and channel(conn,ident)==info["channel"])
+        need(os.readlink(f"/proc/self/fd/{pidfd}")=="anon_inode:[pidfd]"
+             and not select.select([pidfd],[],[],0)[0]
+             and f"Pid:\t{info['pid']}" in Path(f"/proc/self/fdinfo/{pidfd}").read_text().splitlines()
+             and proof.expiry._owner(info["pid"])==info["ticks"])
+        now=list(proof.expiry._clock())
+        _window(deadline,now)
+        return now
+    started=live()
+    def remaining():
+        utc,elapsed,mono=live()
+        left=min(4*10**9-(mono-started[2]), deadline["end"]*10**9-utc,
+                 deadline["end"]*10**9-deadline["utc"]-(elapsed-deadline["elapsed"]))
+        need(left>0)
+        conn.settimeout(left/10**9)
+    nonce=os.urandom(32).hex()
+    challenge=dict(context=ctx,name=name,nonce=nonce)
+    e.claim("challenge-"+name+".json",challenge)
+    need(conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,_CRED.size)==ident)
+    remaining()
+    need(conn.send(e.line(challenge))==len(e.line(challenge)))
+    remaining()
+    source=_receive(conn,ident)
+    _statement(name,source,ctx,nonce)
+    now=live()
+    need(0<=now[2]-started[2]<5*10**9)
+    original=dict(source=source,observer=digest(info),challenge=nonce,received=now)
+    e.claim("observer-"+name+".json",original)
+    row=dict(attempt=ctx["attempt"],origin=ctx["origin"],name=name,
+             result=source["result"],witness=digest(original))
+    e.claim(name+".json",row)
+    return verify_original(name,row,deadline,who,reservation)
+
+def bind_once(who,reservation,conn):
+    """Root end of a dedicated connected observer channel. Return owned pidfd."""
+    import contextlib
+    from types import SimpleNamespace
+    service=proof.service
+    unit=proof.unit
+    need(os.getresuid()==(0,)*3 and who["pid"]==os.getpid() and
+         supervisor_wait._native()==who["invocation"] and proof.expiry._owner(os.getpid())==who["ticks"])
+    deadline=proof._row(proof.expiry.STATE,"deadline")
+    ctx=_context(who,deadline,reservation)
+    _window(deadline,list(proof.expiry._clock()))
+    start=proof._row(service._CONTROL,"start")
+    need(start["pin"]==ctx["attempt"] and type(start["issued"]) is int)
+    site=SimpleNamespace(window=SimpleNamespace(end=deadline["end"]),
+                         worker_uids=proof.IDS,worker_gids=proof.IDS)
+    armed,hold=service._proof(site,ctx["attempt"],start["issued"])
+    need(proof._row(service._CONTROL,"observed")==dict(hold=hold,pin=ctx["attempt"]))
+    with contextlib.ExitStack() as stack:
+        peers=service._identities(stack,armed,site)
+        pid=armed["watch"]
+        uid=proof.IDS["watch"]
+        image=unit.BASE/"watch"
+        unit._trusted(unit.BASE)
+        unit._pinned(image,pin(WATCH_IMAGE))
+        proc=Path("/proc")/str(pid)
+        need((proc/"cmdline").read_bytes()==b"/usr/bin/python3\0-I\0-B\0"+os.fsencode(image)+b"\0")
+        info=dict(context=ctx,pid=pid,ticks=proof.expiry._owner(pid),uid=uid,gid=uid,
+                  image=WATCH_IMAGE,channel=channel(conn,_CRED.pack(pid,uid,uid)))
+        _watch(info,ctx)
+        service._alive(peers)
+        _window(deadline,list(proof.expiry._clock()))
+        e.claim("observer-bound.json",info)
+        service._alive(peers)
+        return os.dup(peers[3+unit.ROLES.index("watch")])

@@ -1,0 +1,52 @@
+---
+# Two includes on the inverse release. Before the shelf switch and after it.
+- name: Withdraw only the receipted recovery installation
+  when:
+    - inventory_hostname == 'REVIEW_GATEWAY'
+    - platform_writer_2059_withdraw | default(false) is sameas true
+  vars:
+    writer_inverse: "{{ role_path }}/files/writer-2059-inverse"
+  block:
+    - name: Hold the inverse pending executable evidence bindings
+      ansible.builtin.assert:
+        that:
+          - "false"
+          - platform_writer_2059_install | default(false) is sameas false
+          - platform_direct_role_enabled is sameas true
+          - writer_inverse_phase in ['before_shelf', 'after_shelf']
+    - name: Check both original receipts, independent denial and shutdown
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -B, "{{ writer_inverse }}/check_withdraw.py"]
+      check_mode: false
+      changed_when: false
+      no_log: true
+      when: writer_inverse_phase == 'before_shelf'
+    - name: Report the exact pending withdrawal
+      ansible.builtin.debug:
+        msg: Retire the pickup entry, restore the original helper and retire the verified supervisor files.
+      changed_when: true
+      when: ansible_check_mode and writer_inverse_phase == 'before_shelf'
+    - name: Retire the pickup entry before changing the shelf
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -B, "{{ writer_inverse }}/retire_entry.py"]
+      no_log: true
+      when: not ansible_check_mode and writer_inverse_phase == 'before_shelf'
+    - name: Remove the private stage and the exact stopped supervisor after restoring the shelf
+      when: not ansible_check_mode and writer_inverse_phase == 'after_shelf'
+      block:
+        - name: Recheck denial and retire the witnessed private directory
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, -I, -B, "{{ writer_inverse }}/retire_stage.py"]
+          no_log: true
+        - name: Retire the receipted unit and independent payload under exclusion
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, -I, -B, "{{ writer_inverse }}/retire_supervisor.py"]
+          no_log: true
+        - name: Reload systemd after retiring the temporary unit
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+        - name: Confirm manager absence, no pending invocation and continued denial
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, -I, -B, "{{ writer_inverse }}/check_removed.py"]
+          no_log: true
+          changed_when: false

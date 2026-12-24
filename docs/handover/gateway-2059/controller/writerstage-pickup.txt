@@ -1,0 +1,137 @@
+#!/usr/bin/python3 -I
+"""Fixed one-use attended entry. Build pins offline before installation."""
+import sys
+sys.dont_write_bytecode = True
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import ipaddress
+import os
+from pathlib import Path
+import re
+import stat
+
+ENTRY = "/usr/local/sbin/writerstage-pickup"
+PRIVATE = Path("/var/lib/platform-writer-2059-release")
+SHELVES = Path("/opt/platform-tools/releases")
+SHELF = NODE = NATIVE = DIRECT = CONTEXT = BINDING = None
+
+
+def need(ok):
+    if not ok:
+        raise RuntimeError("Pickup unavailable")
+
+
+def checked(path, mode=None):
+    for parent in path.parents:
+        item = parent.lstat()
+        need(item.st_uid == 0 and stat.S_ISDIR(item.st_mode) and not item.st_mode & 0o022)
+    item = path.lstat()
+    need(item.st_uid == item.st_gid == 0 and stat.S_ISREG(item.st_mode)
+         and item.st_nlink == 1 and not item.st_mode & 0o022
+         and "system.posix_acl_access" not in os.listxattr(path))
+    if mode is not None:
+        need(stat.S_IMODE(item.st_mode)==mode)
+    return path
+
+
+def load(name, path, pin, mode=None):
+    need(re.fullmatch("[0-9a-f]{64}",pin) and pin != "0"*64)
+    body = checked(path, mode).read_bytes()
+    need(hashlib.sha256(body).hexdigest()==pin)
+    loader=importlib.machinery.SourceFileLoader(name,str(path))
+    obj=importlib.util.module_from_spec(importlib.util.spec_from_loader(name,loader))
+    exec(compile(body,str(path),"exec"),obj.__dict__)
+    return obj
+
+
+def active():
+    checked(Path(ENTRY),0o700)
+    current = SHELVES.parent / "current"
+    need(current.lstat().st_uid == 0 and current.is_symlink()
+         and os.readlink(current)==str(SHELVES/SHELF))
+    context=checked(SHELVES/SHELF/"libexec/platform-runner/platform-job-context",0o700)
+    need(hashlib.sha256(context.read_bytes()).hexdigest()==CONTEXT)
+
+
+def session(native,direct,terminal):
+    active()
+    need(checked(Path(direct.SWITCH)).read_bytes()==b"REVIEW_GATEWAY\n")
+    need(os.tcgetpgrp(terminal)==os.getpgrp() and os.isatty(terminal))
+    row = native.native_admission([],writer_pickup=True)
+    remote = ipaddress.ip_address(row["remote"][0])
+    if remote.version == 6 and remote.ipv4_mapped:
+        remote=remote.ipv4_mapped
+    need(str(remote)=="REVIEW_HOST_ADDRESS" and row["local"][1]==2222)
+    need(direct.require_tailnet(native,row)==NODE and os.tcgetpgrp(terminal)==os.getpgrp())
+    return row
+
+
+PICKUP = Path("/var/lib/writerstage-pickup")
+EXPIRY = Path("/var/lib/writerstage-expiry")
+
+
+def enter_once():
+    # Keep this descriptor open until process exit. A late sudo child cannot
+    # start after shutdown even if sudo cached its earlier policy decision.
+    for folder in (PICKUP,EXPIRY):
+        for parent in (folder,*folder.parents):
+            st=parent.lstat()
+            need(st.st_uid==0 and stat.S_ISDIR(st.st_mode) and not st.st_mode & 0o022)
+        need(stable(folder))
+    fd=os.open(PICKUP,os.O_DIRECTORY|os.O_NOFOLLOW|os.O_RDONLY|os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        need(os.path.samestat(os.fstat(fd),PICKUP.lstat()) and set(os.listdir(fd))=={"publish"})
+        for name in ("denied","stop-claimed","stop-confirmed"):
+            try:
+                (EXPIRY/name).lstat()
+            except FileNotFoundError:
+                continue
+            raise RuntimeError("Pickup closed")
+        out=os.open("entered",os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_WRONLY,0o600,dir_fd=fd)
+        with os.fdopen(out,"wb") as stream:
+            need(stream.write(b"held\n")==5)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.fsync(fd)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def stable(folder):
+    st=folder.lstat()
+    return (st.st_gid==0 and stat.S_IMODE(st.st_mode)==0o700
+            and not {"system.posix_acl_default","system.posix_acl_access"}.intersection(os.listxattr(folder)))
+
+
+def main():
+    need(sys.flags.isolated and sys.argv==[ENTRY] and os.getresuid()==os.getresgid()==(0,)*3)
+    need(os.environ.get("SUDO_USER")=="REVIEW_OPERATOR" and re.fullmatch("[a-f0-9]{40}",SHELF)
+         and type(NODE) is str and NODE)
+    os.setgroups([])
+    os.umask(0o077)
+    os.chdir("/")
+    root=SHELVES/SHELF/"sbin"
+    active()
+    lease=enter_once()
+    need(lease>2)
+    native=load("pickup_native",root/"platform-ordinary-provider",NATIVE)
+    direct=load("pickup_direct",root/"platform-role-direct",DIRECT)
+    with open("/dev/tty","w",encoding="utf-8",buffering=1) as tty:
+        original=session(native,direct,tty.fileno())
+        def current():
+            return session(native,direct,tty.fileno())==original
+        binding=load("pickup_binding",PRIVATE/"pickup_binding.py",BINDING,0o600)
+        need(current() is True and binding.attend_once(current,original,tty) is True)
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except BaseException:
+        os._exit(1)
+    os._exit(0)

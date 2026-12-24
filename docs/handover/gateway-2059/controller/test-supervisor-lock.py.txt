@@ -1,0 +1,75 @@
+"""Local synthetic receipt fixtures. Never invokes manager, sudo or real lock files."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import supervisor_lock as s
+
+
+@unittest.skipUnless(os.getuid() == 0, "local root file ownership fixture")
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory(dir="/root")))
+        self.enterContext(patch.object(s, "_PICKUP", self.root))
+        self.b = object.__new__(s.Boundary)
+        self.b.p = SimpleNamespace(boot="test",entry_hash="e"*64)
+        self.b.pin = "a"*64
+        self.b.e = Mock()
+        self.b.e.dispatch_clear.return_value = True
+        self.b.e.pickup_reconciled.return_value = True
+        self.identity = dict(reservation="f"*64,boot="test",pid=101,ticks=22,
+                             package="c"*64,staff="b"*64)
+        self.pin = s._digest(s.service._line(self.identity))
+
+    def save(self, name, contents):
+        path = self.root/name
+        path.write_bytes(s.service._line(contents))
+        path.chmod(0o600)
+
+    def test_success_and_abort(self):
+        self.b._queue()
+        self.save("publish", dict(reservation="f"*64,entry="e"*64))
+        self.b.e.pickup_reconciled.return_value = False
+        with self.assertRaises(RuntimeError):
+            self.b._queue()
+        self.b.e.pickup_reconciled.return_value = True
+        self.b._queue()
+        (self.root/"entered").write_bytes(b"held\n")
+        (self.root/"entered").chmod(0o600)
+        with self.assertRaises(RuntimeError):
+            self.b._queue()
+        self.save("claimed", self.identity)
+        with self.assertRaises(RuntimeError):
+            self.b._queue()
+        self.save("closed", dict(pin=self.pin))
+        self.b._queue()
+        self.save("linode", dict(pin=self.pin, command_accepted=True))
+        self.b._queue()
+        self.save("cloudflare", dict(pin=self.pin, command_accepted=True))
+        self.b._queue()
+        self.b.e.pickup_reconciled.return_value = False
+        with self.assertRaises(RuntimeError):
+            self.b._queue()
+        self.b.e.pickup_reconciled.return_value = True
+        self.save("cloudflare", dict(pin=self.pin, command_accepted=False))
+        with self.assertRaises(RuntimeError):
+            self.b._queue()
+
+    def test_reused_shelf(self):
+        digest = s._digest(b"tool")
+        shelf = s._digest(f"sbin/{s._HELPER} 0755 {digest};".encode())[:40]
+        manifest = dict(source="a"*40, tools=[dict(dir="sbin",dest=s._HELPER,mode="0755")],plain=[])
+        def read(path, mode):
+            return s.service._line(manifest) if path.name == "installed-tools.json" else b"tool"
+        with patch.object(s, "_same_link"), patch.object(s,"_read",read):
+            with self.assertRaises(RuntimeError):
+                s._shelf("b"*40,shelf,digest)
+            manifest["source"] = "b"*40
+            s._shelf("b"*40,shelf,digest)
+
+
+if __name__ == "__main__":
+    unittest.main()

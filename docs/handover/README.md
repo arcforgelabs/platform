@@ -1,5 +1,7 @@
 # Platform handover for agents
 
+See [Gateway 3 and recovery writer handoff](gateway-2059/README.md) for the operator role, disabled drafts and offline checks.
+
 Status: **draft** (4 Nov 2026). Read this before you take platform work. It is for every agent: Claude, Codex, Cursor, Grok, or an OpenClaw agent such as Arc. Nothing here needs one tool.
 
 This page tells you how the work moves. It does not hold state. State is in GitHub issues; the dated snapshot is [state.md](state.md).

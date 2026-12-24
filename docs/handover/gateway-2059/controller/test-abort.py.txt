@@ -1,0 +1,44 @@
+"""Static withdrawal branches against the actual supervisor receipt reader."""
+import tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+import owner_evidence as e
+import withdrawal_proof as proof
+
+
+class Abort(unittest.TestCase):
+    def setUp(self):
+        d=Path(self.enterContext(tempfile.TemporaryDirectory(dir="/root")))
+        self.enterContext(patch.object(e,"LOG",d))
+        self.enterContext(patch.object(e,"absent"))
+        self.enterContext(patch.object(proof,"_gone"))
+        self.enterContext(patch.object(proof,"_no_workers"))
+        self.enterContext(patch.object(e,"record",return_value={}))
+        for name in ("waiting","closed","obligation"):
+            (d/(name+".json")).touch()
+        self.row=dict(phase="waiting-aborted",origin={})
+
+    def test_requires_retained(self):
+        with patch.object(proof,"_retained",side_effect=RuntimeError) as check:
+            self.assertTrue(proof._waiting(self.row,{}))
+            check.assert_not_called()
+            (e.LOG/"activation.json").touch()
+            with self.assertRaises(RuntimeError):proof._waiting(self.row,{})
+            check.assert_called_once()
+        with patch.object(proof,"_retained",return_value="a"*40):
+            self.assertTrue(proof._waiting(self.row,{}))
+            (e.LOG/"claimed.json").touch()
+            with self.assertRaises(RuntimeError):proof._waiting(self.row,{})
+
+    def test_phase(self):
+        who=dict(inventory="c"*64,invocation="a"*32)
+        with patch.object(e,"record",side_effect=[who,dict(phase="bad")]):
+            with self.assertRaises(RuntimeError):proof.never_staged()
+        for phase in ("unused","completed","waiting-aborted"):
+            with patch.object(e,"record",side_effect=[who,dict(phase=phase)]),patch.object(proof,"denied",return_value=False):
+                with self.assertRaises(RuntimeError):proof.never_staged()
+            with patch.object(e,"record",side_effect=[who,dict(phase=phase)]),patch.object(proof,"denied",return_value=True):
+                self.assertIs(proof.never_staged(),phase=="waiting-aborted")
+
+
+unittest.main()

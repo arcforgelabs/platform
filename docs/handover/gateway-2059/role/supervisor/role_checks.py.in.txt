@@ -1,0 +1,139 @@
+"""Role-only predicates. Imported from a pinned installer release, never from the supervisor."""
+import os
+from pathlib import Path
+import stat
+import subprocess
+import installer as check
+
+need=check.need
+LOCK=Path('/run/platform-tofu/gateway-role.lock')
+BASE='UNBOUND'
+NATIVE='UNBOUND'
+REGISTER='UNBOUND'
+CURRENT=Path('/opt/platform-tools/current')
+PUBLIC=Path('/usr/local/sbin/platform-ordinary-provider')
+CONFIG=Path('/etc/arcforge/platform')
+JOURNAL=Path('/var/lib/platform-operator-journal/REVIEW_OPERATOR-direct/journal.jsonl')
+
+
+def journal_headroom():
+    # Match supervisor_journal.space_reserved. Inspect metadata only, never rotate.
+    for parent in JOURNAL.parents:
+        s=parent.lstat()
+        need(stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode & 0o022)
+    with check.folder(JOURNAL.parent,True) as directory:
+        fd=os.open(JOURNAL.name,os.O_PATH|os.O_NOFOLLOW,dir_fd=directory)
+        try:
+            s=os.fstat(fd)
+            need(stat.S_ISREG(s.st_mode) and s.st_uid==s.st_gid==0 and s.st_nlink==1
+                 and stat.S_IMODE(s.st_mode)==0o600 and check.mount(fd)==check.mount(directory))
+            need(0 < s.st_size < 16*1024*1024 - 64*1024)
+            final=JOURNAL.lstat()
+            need(check.identity(s)==check.identity(final) and s.st_size==final.st_size)
+        finally:
+            os.close(fd)
+    return True
+
+
+def run(*cmd):
+    return subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,env={'LC_ALL':'C','PATH':'/usr/sbin:/usr/bin:/sbin:/bin'},
+        cwd='/',timeout=8,close_fds=True)
+
+
+def lineage():
+    pid=os.getppid()
+    seen=set()
+    while pid>1:
+        need(pid not in seen and len(seen)<64)
+        seen.add(pid)
+        path=Path('/proc')/str(pid)
+        fields=(path/'stat').read_text().rsplit(')',1)[1].split()
+        need(fields[0] not in ('Z','X'))
+        yield pid,fields[19],path
+        pid=int(fields[1])
+
+
+def exclusive_lock():
+    s=LOCK.lstat()
+    need(stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and not s.st_mode&0o077)
+    with check.folder(LOCK.parent,True):
+        pass
+    identity=(os.major(s.st_dev),os.minor(s.st_dev),s.st_ino)
+    holders=[]
+    for row in Path('/proc/locks').read_text().splitlines():
+        parts=row.split()
+        if parts[1:4]!=['FLOCK','ADVISORY','WRITE']:
+            continue
+        a,b,c=parts[5].split(':')
+        if (int(a,16),int(b,16),int(c))==identity:
+            need(parts[6:]==['0','EOF'])
+            holders.append(int(parts[4]))
+    holder,=holders
+    for pid,ticks,path in lineage():
+        if pid==holder:
+            ids,=[r.split()[1:] for r in (path/'status').read_text().splitlines() if r.startswith('Uid:')]
+            need(ids==['0']*4)
+            need(any(os.path.samestat(s,fd.stat()) for fd in (path/'fd').iterdir()))
+            need((path/'stat').read_text().rsplit(')',1)[1].split()[19]==ticks)
+            return True
+    raise RuntimeError('Exclusive role owner unavailable')
+
+
+def installer_exclusive(scope):
+    need(type(check.PINS) is dict and scope==check.PINS['scope'])
+    need(os.uname().nodename.split('.')[0]=='REVIEW_GATEWAY')
+    need((CONFIG/'direct-role-enabled').read_bytes()==b'REVIEW_GATEWAY\n')
+    return exclusive_lock()
+
+
+def no_aliases_or_links(name):
+    need(name==check.NAME)
+    result=run('/usr/bin/systemd-analyze','--system','unit-paths')
+    need(result.returncode==0 and not result.stderr)
+    roots=[Path(r) for r in result.stdout.decode('utf-8').splitlines()]
+    need(check.UNIT.parent in roots and all(r.is_absolute() for r in roots))
+    for root in roots:
+        try:
+            root.stat()
+        except FileNotFoundError:
+            check.absent(root)
+            continue
+        dirs=[root]
+        for item in root.iterdir():
+            if item.name.endswith(('.wants','.requires','.upholds')):
+                dirs.append(item)
+        for directory in dirs:
+            for item in directory.iterdir():
+                s=item.lstat()
+                if item==check.UNIT:
+                    need(stat.S_ISREG(s.st_mode) and s.st_nlink==1)
+                    continue
+                need(item.name not in (name,name+'.d'))
+                if stat.S_ISLNK(s.st_mode):
+                    need(Path(os.readlink(item)).name!=name and item.resolve().name!=name)
+    return True
+
+
+def original_helper_verified():
+    shelf=CURRENT.parent/'releases'/BASE
+    need(CURRENT.lstat().st_uid==0 and os.readlink(CURRENT)==str(shelf))
+    need(PUBLIC.resolve(strict=True)==shelf/'sbin'/PUBLIC.name)
+    with check.folder(shelf/'sbin') as fd:
+        check.inspect(fd,PUBLIC.name,0o755,NATIVE)
+    with check.folder(CONFIG) as fd:
+        check.inspect(fd,'secret-register.toml',0o644,REGISTER)
+    return True
+
+
+def entry_denied():
+    for path in (check.ENTRY,check.PENDING,check.STAFF):
+        check.absent(path)
+    result=run('/usr/sbin/visudo','-c','-q')
+    need(result.returncode==0 and not result.stderr)
+    policy=run('/usr/bin/sudo','-n','-l','-U','REVIEW_OPERATOR')
+    need(policy.returncode==0 and not policy.stderr and b'/usr/local/sbin/platform-role-direct' in policy.stdout)
+    need(b'writerstage-pickup' not in policy.stdout)
+    result=run('/usr/bin/sudo','-n','-l','-U','REVIEW_OPERATOR','--',str(check.ENTRY))
+    need(result.returncode==1 and not result.stdout and not result.stderr)
+    return True

@@ -1,0 +1,92 @@
+"""Local disposable directories only. No service, network, sudo or gateway actions."""
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+import types
+import unittest
+from unittest.mock import Mock
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+@unittest.skipUnless(os.getuid() == 0, 'fixture ownership')
+class Pair(unittest.TestCase):
+    def setUp(self):
+        m = self.m = types.ModuleType('test_pair')
+        file = Path(__file__).with_name('entry_pair.py.in')
+        exec(compile(file.read_bytes(),str(file),'exec'),m.__dict__)
+        d = Path(self.enterContext(tempfile.TemporaryDirectory(dir='/root')))
+        m.ENTRY,m.PRIVATE,m.CURRENT,m.PERMIT,m.PENDING = [
+            d / x for x in ('entry','private','current','permit','pending')]
+        m.PRIVATE.mkdir(mode=0o700)
+        f = m.PRIVATE / 'pickup_binding.py'
+        f.write_bytes(b'fixture')
+        f.chmod(0o600)
+        m.FILES = {f.name:digest(f.read_bytes())}
+        m.SHELF = 'a'*40
+        m.CURRENT.symlink_to('/opt/platform-tools/releases/'+m.SHELF)
+        m.ENTRY_HASH = digest(b'placeholder')
+        self.owner = Mock()
+        for key in ('exclusive_production_pair','staff_denied','no_pending_dispatch',
+                    'withdrawal_reserved','private_stage_verified','entry_claim_once',
+                    'entry_receipted','cleanup_proven','provider_denials','callers_drained',
+                    'expiry_denied','original_entry','retire_entry_once','entry_denied',
+                    'original_helper_verified','retire_stage_once'):
+            getattr(self.owner,key).return_value = True
+        self.assertTrue(m.stage_entry(self.owner,b'placeholder'))
+
+    def restore(self):
+        m = self.m
+        self.assertTrue(m.retire_entry(self.owner))
+        self.assertFalse(m.ENTRY.exists())
+        m.CURRENT.unlink()
+        m.CURRENT.symlink_to('/opt/platform-tools/releases/'+m.BASE)
+
+    def test_normal(self):
+        self.restore()
+        self.assertTrue(self.m.retire_stage(self.owner))
+        self.assertFalse(self.m.PRIVATE.exists())
+
+    def test_denials(self):
+        for k in ('cleanup_proven','staff_denied','provider_denials','callers_drained',
+                  'expiry_denied','original_entry','no_pending_dispatch'):
+            with self.subTest(check=k):
+                getattr(self.owner,k).return_value=False
+                with self.assertRaises(RuntimeError): self.m.retire_entry(self.owner)
+                self.assertTrue(self.m.ENTRY.exists())
+                getattr(self.owner,k).return_value=True
+
+    def test_mode(self):
+        self.m.ENTRY.chmod(0o755)
+        with self.assertRaises(RuntimeError): self.m.retire_entry(self.owner)
+
+    def test_digest(self):
+        self.m.ENTRY.write_bytes(b'other')
+        with self.assertRaises(RuntimeError): self.m.retire_entry(self.owner)
+
+    def test_link(self):
+        os.link(self.m.ENTRY,self.m.ENTRY.with_name('unexpected'))
+        with self.assertRaises(RuntimeError): self.m.retire_entry(self.owner)
+
+    def test_pending(self):
+        self.m.PENDING.touch()
+        with self.assertRaises(RuntimeError): self.m.retire_entry(self.owner)
+
+    def test_extra(self):
+        self.restore()
+        (self.m.PRIVATE/'.other').touch()
+        with self.assertRaises(RuntimeError): self.m.retire_stage(self.owner)
+        self.assertTrue((self.m.PRIVATE/'pickup_binding.py').exists())
+
+    def test_active(self):
+        with self.assertRaises(RuntimeError): self.m.retire_stage(self.owner)
+
+    def test_republish(self):
+        with self.assertRaises(RuntimeError): self.m.stage_entry(self.owner,b'placeholder')
+
+
+if __name__=='__main__':
+    unittest.main()

@@ -1,0 +1,47 @@
+--- a/ansible/roles/gateway-runner/files/platform-ordinary-provider
++++ b/ansible/roles/gateway-runner/files/platform-ordinary-provider
+@@ -156,3 +156,8 @@
+
+-def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False, keycloak=False, sure_setup=False, first_approval=False):
++def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False, keycloak=False, sure_setup=False, first_approval=False, writer_pickup=False):
++    if writer_pickup:
++        if writer_pickup is not True or argv != [] or any((
++                fergus, replacement, org_actions, direct_role, keycloak, sure_setup, first_approval)):
++            raise ValueError("invalid writer pickup")
++        public_tool = "writerstage-pickup"
+     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+@@ -208,3 +213,5 @@
+         raise ValueError("invalid fixed replacement setup argv")
+-    if sure_setup or first_approval:
++    if writer_pickup:
++        owner = str(root_file("/usr/local/sbin/writerstage-pickup"))
++    elif sure_setup or first_approval:
+         owner = str(root_file(root + "/sbin/" + public_tool))
+@@ -222,2 +229,7 @@
+                                 root + "/sbin/platform-org-actions-pin" if org_actions else __file__)
++    if writer_pickup:
++        info = os.lstat(owner)
++        if (sys.argv != [owner] or owner != "/usr/local/sbin/writerstage-pickup" or info.st_gid != 0 or info.st_nlink != 1
++                or stat.S_IMODE(info.st_mode) != 0o700 or "system.posix_acl_access" in os.listxattr(owner)):
++            raise ValueError("writer pickup entry changed")
+     own = context.process(os.getpid())
+@@ -229,3 +241,3 @@
+         raise ValueError("not the actual installed native owner argv")
+-    public = "platform-fergus-release-token" if fergus else "vultr-place-keys" if argv[0] == "vultr-place-keys" else "platform-tofu"
++    public = "platform-fergus-release-token" if fergus else "vultr-place-keys" if argv and argv[0] == "vultr-place-keys" else "platform-tofu"
+     if org_actions:
+@@ -238,3 +250,3 @@
+         public = "platform-keycloak"
+-    if sure_setup or first_approval:
++    if sure_setup or first_approval or writer_pickup:
+         public = public_tool
+@@ -266,3 +278,3 @@
+     account = pwd.getpwnam(entry["account"])
+-    if account.pw_uid != uid or ((replacement or direct_role or keycloak or sure_setup or first_approval) and account.pw_name != "REVIEW_OPERATOR"):
++    if account.pw_uid != uid or ((replacement or direct_role or keycloak or sure_setup or first_approval or writer_pickup) and account.pw_name != "REVIEW_OPERATOR"):
+         raise ValueError("native policy UID no longer names its ordinary account")
+@@ -354,3 +366,3 @@
+         return account.pw_name
+-    if replacement or direct_role or keycloak or sure_setup or first_approval:
++    if replacement or direct_role or keycloak or sure_setup or first_approval or writer_pickup:
+         return dict(boot=boot.replace("-", ""), local=local, remote=remote,

@@ -1,0 +1,77 @@
+"""Offline ownership tests only. No system access."""
+from pathlib import Path
+import os, sys, types, tempfile
+from unittest.mock import Mock
+from hashlib import sha256
+import entry_records as r
+src=Path(sys.argv[1]).read_bytes()
+assert sha256(src).hexdigest().startswith('bf0abbca')
+m=types.ModuleType("pair")
+exec(compile(src,"entry_pair","exec"),m.__dict__)
+with tempfile.TemporaryDirectory(dir="/root") as folder:
+    d=Path(folder)
+    m.ENTRY,m.PRIVATE,m.CURRENT,m.PERMIT,m.PENDING=[d/x for x in ("entry","private","current","permit","pending")]
+    r.release.ROOT=d/"records"
+    r.release.ROOT.mkdir(0o700)
+    m.PRIVATE.mkdir(0o700)
+    f=m.PRIVATE/"pickup_binding.py"
+    f.write_bytes(b"test")
+    f.chmod(0o600)
+    m.FILES={f.name:sha256(f.read_bytes()).hexdigest()}
+    m.SHELF="a"*40
+    m.BASE="b"*40
+    m.ENTRY_HASH=sha256(b"test").hexdigest()
+    m.CURRENT.symlink_to("/opt/platform-tools/releases/"+m.SHELF)
+    rec=object.__new__(r.EntryRecords)
+    rec.pin="f"*64
+    rec.boot=r.release.expiry._boot()
+    rec.bind_pair(m,"1"*40,"2"*40)
+    rec._save("reserved",rec._line())
+    rec.evidence=Mock()
+    rec.evidence.witnessed_private_creation.return_value=True
+    for key in ("exclusive_production_pair","staff_denied","no_pending_dispatch","withdrawal_reserved",
+                "cleanup_proven","provider_denials","callers_drained","expiry_denied","entry_denied","original_helper_verified"):
+        setattr(rec,key,Mock(return_value=True))
+    def refs():
+        fd=m.directory(m.PRIVATE)
+        try: return m.inventory(fd)
+        finally:os.close(fd)
+    def reject(fn):
+        try:fn()
+        except (RuntimeError,OSError):return
+        raise AssertionError("unsafe success")
+    reject(lambda:m.stage_entry(rec,b"test"))
+    assert rec.witnessed_stage_once(refs())
+    for key in ("PERMIT","PENDING","CURRENT","ENTRY","PRIVATE","SHELF","BASE","ENTRY_HASH","FILES"):
+        original=getattr(m,key)
+        setattr(m,key,d/"changed" if isinstance(original,Path) else {} if key=="FILES" else "a"*64)
+        reject(rec.entry_claim_once)
+        setattr(m,key,original)
+    if sys.argv[2]=="partial":
+        assert rec.entry_claim_once()
+        reject(lambda:rec.retire_stage_once(refs()))
+        assert f.exists()
+        print("PASS partial claim held")
+        sys.exit()
+    assert m.stage_entry(rec,b"test")
+    reject(rec.entry_claim_once)
+    if sys.argv[2]=="entry":
+        m.ENTRY.unlink()
+        m.ENTRY.write_bytes(b"test")
+        m.ENTRY.chmod(0o700)
+        reject(lambda:m.retire_entry(rec))
+        assert m.ENTRY.exists()
+    else:
+        assert m.retire_entry(rec)
+        m.CURRENT.unlink()
+        m.CURRENT.symlink_to("/opt/platform-tools/releases/"+m.BASE)
+        if sys.argv[2]=="private":
+            f.unlink()
+            f.write_bytes(b"test")
+            f.chmod(0o600)
+            reject(lambda:m.retire_stage(rec))
+            assert f.exists()
+        else:
+            assert m.retire_stage(rec)
+            assert not m.PRIVATE.exists()
+print("PASS",sys.argv[2])

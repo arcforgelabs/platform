@@ -1,0 +1,19 @@
+import os, sys, stat
+from pathlib import Path
+try:
+    path = Path(__file__)
+    if (not sys.flags.isolated or not sys.dont_write_bytecode or sys.argv != [str(path)]
+            or not path.is_absolute() or os.getresuid()!= (0,0,0) or os.getresgid()!=(0,0,0)):
+        raise RuntimeError
+    for directory in path.parents:
+        s=directory.lstat()
+        if s.st_uid or not stat.S_ISDIR(s.st_mode) or s.st_mode & 0o022:
+            raise RuntimeError
+    os.umask(0o077)
+    os.chdir("/")
+    sys.path.insert(0,str(path.parent))
+    import installer, owner
+    installer.check_ready(owner)
+except BaseException:
+    os._exit(1)
+os._exit(0)

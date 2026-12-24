@@ -1,0 +1,113 @@
+"""First phase of the installer-owned #2059 supervisor. Never authorize on READY."""
+import os
+from pathlib import Path
+import socket
+import stat
+import sys
+import time
+
+import owner_evidence as proof
+from owner_evidence import need
+
+NOTIFY=Path("/run/systemd/notify")
+LAUNCH=proof.PAYLOAD/"launch"
+
+
+def _namespaces():
+    # Both admission and removal call stage_unit._host. Refuse incompatible
+    # sandbox settings while still waiting, before any temporary grant.
+    for namespace in ("mnt","pid","cgroup"):
+        need(os.path.samefile("/proc/self/ns/"+namespace,"/proc/1/ns/"+namespace))
+    need(not os.path.samefile("/proc/self/ns/net","/proc/1/ns/net"))
+    return True
+
+
+def _native():
+    need(sys.argv==[str(LAUNCH)] and sys.flags.isolated==1 and sys.dont_write_bytecode
+         and os.getresuid()==os.getresgid()==(0,)*3 and os.getppid()==1 and os.getpid()>1
+         and sys.executable=="/usr/bin/python3"
+         and Path("/proc/self/cgroup").read_text()==f"0::/system.slice/{proof.NAME}\n")
+    need(_namespaces() is True)
+    need(os.environ.get("NOTIFY_SOCKET")==str(NOTIFY))
+    for path in NOTIFY.parents:
+        s=path.lstat()
+        need(stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode & 0o022)
+    s=NOTIFY.lstat()
+    need(s.st_uid==0 and stat.S_ISSOCK(s.st_mode))
+    return proof.pin(os.environ.get("INVOCATION_ID"),32)
+
+
+def _inherited():
+    # Unit uses StandardInput/Output/Error=null and no socket activation.
+    need(not any(k in os.environ for k in ("LISTEN_PID","LISTEN_FDS","LISTEN_FDNAMES")))
+    null=os.stat("/dev/null")
+    for fd in range(3):
+        need(os.path.samestat(null,os.fstat(fd)))
+    for name in os.listdir("/proc/self/fd"):
+        if int(name)>2:
+            try:
+                os.fstat(int(name))
+            except OSError as exc:
+                import errno
+                need(exc.errno==errno.EBADF)  # proc enumeration descriptor closed
+            else:
+                need(False)
+    return True
+
+
+def wait_once():
+    """The installer must observe this process idle and return its role lock."""
+    inv=_native()
+    need(_inherited() is True)
+    os.setgroups([])
+    os.umask(0o077)
+    digest=proof.inventory()
+    ticks=int(Path("/proc/self/stat").read_text().rsplit(")",1)[1].split()[19])
+    who=proof.origin(digest,os.getpid(),ticks,inv)
+    proof.absent(proof.INSTALL/"ready.json",proof.ENTRY,proof.PERMIT,proof.PENDING,
+                 proof.PRIVATE,proof.CONTROL,proof.LOG/"closed.json",proof.LOG/"claimed.json")
+    proof.claim("waiting.json",dict(boot=proof.boot(),**who))
+    need(proof.ready(digest,os.getpid(),ticks,inv) is True and _native()==inv)
+    with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as sock:
+        sock.settimeout(2)
+        sock.connect(str(NOTIFY))
+        need(sock.send(b"READY=1")==7)
+    until=time.monotonic()+60
+    while True:
+        need(time.monotonic()<until and _native()==inv)
+        try:
+            proof.record(proof.INSTALL,"ready.json")
+        except FileNotFoundError:
+            time.sleep(.2)
+            continue
+        break
+    need(proof.record(proof.INSTALL,"ready.json")==who
+         and proof.ready(digest,os.getpid(),ticks,inv) is True)
+    return who
+
+
+def take_once(who,boundary,pair):
+    """Call under the fresh role and intent locks, after the install handback."""
+    need(_native()==who["invocation"] and who["pid"]==os.getpid()
+         and proof.record(proof.INSTALL,"ready.json")==who
+         and proof.ready(who["inventory"],os.getpid(),who["ticks"],who["invocation"]) is True)
+    pair.boundary(boundary,pair.SHELF)
+    need(proof.withdrawal_reserved(proof.SCOPE) is True)
+    import supervisor_journal as journal
+    from release_pair import validated
+    JOURNAL_NAME,_ = validated()
+    need(not boundary.inverse and boundary.p.shelf==pair.SHELF and boundary.p.base==pair.BASE)
+    source=journal.capture(who,boundary.p.enable,JOURNAL_NAME,pair.SHELF)
+    need(source==boundary.p.enable)
+    pair.boundary(boundary,pair.SHELF)
+    proof.claim("claimed.json",dict(boot=proof.boot(),**who))
+    pair.boundary(boundary,pair.SHELF)
+
+
+def close_wait_once(who):
+    """Original process only. Never infer a safe abort from a missing heartbeat."""
+    need(_native()==who["invocation"] and who["pid"]==os.getpid()
+         and proof.record(proof.INSTALL,"ready.json")==who
+         and proof.ready(who["inventory"],os.getpid(),who["ticks"],who["invocation"]) is True)
+    proof.absent(proof.CONTROL,proof.LOG/"claimed.json",proof.PRIVATE,proof.ENTRY,proof.PERMIT,proof.PENDING)
+    proof.claim("closed.json",dict(phase="waiting-aborted",origin=dict(boot=proof.boot(),**who)))

@@ -1,0 +1,65 @@
+"""Disposable installer/owner check, no live service invocation."""
+import json, os, socket, tempfile, unittest
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import patch
+from hashlib import sha256
+import sys
+import owner_evidence as e
+import supervisor_wait as w
+
+class Waiting(unittest.TestCase):
+    def setUp(self):
+        m=self.m=ModuleType("installer")
+        exec(compile(Path(sys.argv[1]).read_bytes(),"installer","exec"),m.__dict__)
+        d=Path(self.enterContext(tempfile.TemporaryDirectory(dir="/root")))
+        for name in ("INSTALL","LOG","PAYLOAD","UNIT","GROUP","ENTRY","PRIVATE","PERMIT","PENDING","CONTROL"):
+            self.enterContext(patch.object(e,name,d/name))
+        m.ROOT=e.INSTALL
+        m.ROOT.mkdir(0o700)
+        self.scope="a"*64
+        self.enterContext(patch.object(e,"SCOPE",self.scope))
+        m.claim("reservation.json",dict(scope=self.scope))
+        self.assertTrue(e.reserve_withdrawal_once(self.scope))
+        m.PINS=dict(scope=self.scope,files={"launch":"e"*64},unit="d"*64)
+        m.claim("inventory.json",dict(pins=m.PINS))
+        self.pin=sha256(e.line(dict(pins=m.PINS))).hexdigest()
+        m.claim("start.json",dict(inventory=self.pin))
+
+    def test_bind(self):
+        self.assertEqual(self.m.proof()[0],e.inventory())
+        self.assertTrue(e.withdrawal_reserved(self.scope))
+        with self.assertRaises(RuntimeError):e.reserve_withdrawal_once(self.scope)
+        with self.assertRaises(RuntimeError):e.withdrawal_reserved("c"*64)
+        (e.INSTALL/"start.json").write_bytes(e.line(dict(inventory="b"*64)))
+        with self.assertRaises(RuntimeError):e.inventory()
+
+    def test_notify(self):
+        name=str(e.LOG/"notify")
+        with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as server:
+            server.bind(name)
+            server.settimeout(2)
+            def validate(*args):
+                if not (e.INSTALL/"ready.json").exists():
+                    who=e.record(e.LOG,"waiting.json")
+                    who.pop("boot")
+                    self.m.claim("ready.json",who)
+                return True
+            with patch.object(w,"_inherited",return_value=True),patch.object(w,"NOTIFY",name),patch.object(w,"_native",return_value="1"*32),patch.object(e,"ready",validate):
+                who=w.wait_once()
+                self.assertEqual(server.recv(32),b"READY=1")
+                self.assertEqual(who["inventory"],self.pin)
+                with self.assertRaises(RuntimeError):w.wait_once()
+        for path in (e.CONTROL,e.PRIVATE,e.ENTRY,e.PERMIT,e.PENDING):
+            self.assertFalse(path.exists())
+
+    def test_tamper(self):
+        path=e.LOG/"obligation.json"
+        path.chmod(0o640)
+        with self.assertRaises(RuntimeError):e.inventory()
+
+    def test_live_refused(self):
+        with self.assertRaises(RuntimeError):w.wait_once()
+
+
+if __name__=="__main__":unittest.main(argv=[sys.argv[0]])
