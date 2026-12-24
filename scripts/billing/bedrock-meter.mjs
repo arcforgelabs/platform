@@ -184,6 +184,19 @@ export function bedrockMeter({
         "SELECT * FROM inference_calls WHERE account=? AND state IN ('queued','accepted') ORDER BY at"
       )
       .all(account)
+  // The original unscoped router_usage table belongs only to Scout.
+  // Keep historical debits out of the inference outbox and never resend them.
+  function legacyE8() {
+    if (!sharedAlias || account !== 'c7k2mq') return 0
+    const { total, invalid } = db.prepare(`
+      SELECT coalesce(sum(r.amount_e8),0) total,
+        count(*) FILTER (WHERE r.sent IS NOT 1 OR typeof(r.amount_e8) != 'integer'
+          OR r.amount_e8 <= 0 OR i.id IS NOT NULL) invalid
+      FROM router_usage r LEFT JOIN inference_calls i ON i.id=r.id
+    `).get()
+    check(invalid === 0)
+    return units(total)
+  }
   async function refresh() {
     await validate(binding())
     const prior = JSON.stringify(checkpoint())
@@ -194,7 +207,7 @@ export function bedrockMeter({
         // Reject mixed generations of the independent balance and invoice reads.
         const { posted } = db.prepare(`SELECT coalesce(sum(amount_e8),0) posted
           FROM inference_calls WHERE account=? AND state='reflected'`).get(account)
-        check(snap.bought - snap.days - units(posted) === snap.remaining)
+        check(snap.bought - snap.days - legacyE8() - units(posted) === snap.remaining)
       }
       write(() => save(snap))
     }
@@ -212,7 +225,7 @@ export function bedrockMeter({
       (SELECT coalesce(sum(amount_e8),0) FROM inference_calls
         WHERE account=? AND state!='released') ai
     `).get(sharedAlias, now - 729.5 * 86400000, sharedAlias, account)
-    return units(units(bought) * 1000000) - units(units(spent) * 1000000) - units(ai)
+    return units(units(bought) * 1000000) - units(units(spent) * 1000000) - units(ai) - legacyE8()
   }
   function holdDay({ day, cents, now, balanceE8 }) {
     return write(() => {

@@ -288,3 +288,29 @@ test('an unconfirmed day retry cannot block another payer', async t => {
   await assert.rejects(reconcileAccounts([day,meter]))
   assert.equal(meter.receipts()[0].state,'reflected')
 })
+
+test('pre-migration Scout charges count once for AI and day admission, never for Studio', async t => {
+  const {account, db, turn} = harness(t)
+  const now = Date.now()
+  db.exec(`CREATE TABLE credit_topups(account_id,commit_cents,commit_id,paid_at);
+    CREATE TABLE credit_usage(transaction_id PRIMARY KEY,account_id,kind,cents,created_at,sent_at);
+    CREATE TABLE router_usage(id TEXT PRIMARY KEY,sent INTEGER,amount_e8 INTEGER);
+    INSERT INTO router_usage VALUES('legacy',1,1000000);`)
+  db.prepare("INSERT INTO credit_topups VALUES('north',3,'commit-c7k2mq',?)").run(now)
+  const north = account('c7k2mq')
+  north.state.remaining = 2000000
+  const open = () => north.open({sharedAlias:'north'})
+  const m = open()
+  const request = turn()
+  assert.equal((await m.reserve(request)).funded,true)
+  assert.equal(m.release(request).released,true)
+  const day = {day:new Date(now).toISOString().slice(0,10),now,cents:3,balanceE8:3000000}
+  assert.equal(m.holdDay(day),false)
+  assert.equal((await open().reserve(turn())).funded,true)
+  db.prepare('UPDATE router_usage SET id=?').run(request.id)
+  await assert.rejects(open().reserve(turn()))
+  db.exec("UPDATE router_usage SET id='legacy'")
+  db.exec('UPDATE router_usage SET sent=0')
+  await assert.rejects(open().reserve(turn()))
+  assert.equal((await account('c235hc').open().reserve(turn())).funded,true)
+})
