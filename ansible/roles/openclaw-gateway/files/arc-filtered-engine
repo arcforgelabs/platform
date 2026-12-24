@@ -6,6 +6,11 @@ test "$_DOCKERD_ROOTLESS_CHILD" = 1
 # Docker names the browser bridge br-<id>. Prevent new connections to
 # the host or private peers. Allow replies to the browser control channel.
 /usr/sbin/nft -f - <<'POLICY'
+insert rule inet arc_sandbox input iifname "arc-sbx-web" tcp sport 5901 ct state established accept
+add rule inet arc_sandbox input iifname "arc-sbx-offline" tcp sport 5901 ct state established accept
+add rule inet arc_sandbox input iifname "arc-sbx-offline" drop
+add rule inet arc_sandbox forward iifname "arc-sbx-offline" drop
+add rule inet arc_sandbox forward oifname "arc-sbx-offline" drop
 add rule inet arc_sandbox input iifname "br-*" ct state established,related accept
 add rule inet arc_sandbox input iifname "br-*" drop
 add rule inet arc_sandbox forward iifname "br-*" jump web

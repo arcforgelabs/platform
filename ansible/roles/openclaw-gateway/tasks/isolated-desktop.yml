@@ -1,0 +1,145 @@
+---
+# Stock TigerVNC attach mode. Never give the desktop the Gateway home or engine socket.
+- name: Check the native desktop attachment
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_config_want.desktop.host.port == openclaw_gateway_desktop_port
+      - openclaw_gateway_config_want.desktop.host.passwordFile == openclaw_gateway_desktop_dir ~ '/password'
+      - not openclaw_gateway_config_want.desktop.host.managed | default(false) | bool
+      - openclaw_gateway_config_want.agents.defaults.sandbox.docker.network in ['none', 'arc-sandbox-web']
+  when: openclaw_gateway_config_want.desktop.host.enabled | bool
+
+- name: Provision the isolated desktop through the private engine
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  vars:
+    desktop_enabled: "{{ openclaw_gateway_config_want.desktop.host.enabled | bool }}"
+    desktop_image: arc-tigervnc:bookworm-v1
+    desktop_network: "{{ 'openclaw-desktop-offline' if openclaw_gateway_config_want.agents.defaults.sandbox.docker.network == 'none' else 'arc-sandbox-web' }}"
+    desktop_port: "{{ openclaw_gateway_desktop_port }}"
+    desktop_dir: "{{ openclaw_gateway_desktop_dir }}"
+  block:
+    - name: Read the existing desktop
+      ansible.builtin.command: docker container ls -aq --filter name=^/openclaw-desktop$
+      register: current_desktop
+      changed_when: false
+      check_mode: false
+
+    - name: Stop sharing when the owner disables desktop access
+      ansible.builtin.command: docker rm -f openclaw-desktop
+      when: not desktop_enabled and current_desktop.stdout != ''
+      changed_when: true
+
+    - name: Start a native desktop for enabled boxes
+      when: desktop_enabled and not ansible_check_mode
+      block:
+        - name: Keep an offline desktop reachable only through the published port
+          when: desktop_network == 'openclaw-desktop-offline'
+          block:
+            - ansible.builtin.command: docker network ls -q --filter name=^openclaw-desktop-offline$
+              changed_when: false
+              register: offline_bridge
+            - ansible.builtin.command: docker network create -o com.docker.network.bridge.name=arc-sbx-offline -o com.docker.network.bridge.enable_icc=false openclaw-desktop-offline
+              changed_when: true
+              when: offline_bridge.stdout == ''
+            - ansible.builtin.command: docker network inspect openclaw-desktop-offline
+              changed_when: false
+              register: private_net
+            - ansible.builtin.assert:
+                that:
+                  - net.Driver == 'bridge' and not net.EnableIPv6
+                  - net.Options['com.docker.network.bridge.name'] == 'arc-sbx-offline'
+                  - net.Options['com.docker.network.bridge.enable_icc'] == 'false'
+              vars:
+                net: "{{ private_net.stdout | from_json | first }}"
+
+        - name: Ensure the desktop base exists even with a custom shell image
+          ansible.builtin.include_tasks:
+            file: sandbox-image.yml
+            apply:
+              tags: [config]
+          vars:
+            shell_image: "{{ openclaw_gateway_sandbox_image }}"
+
+        - name: Build the stock desktop image
+          ansible.builtin.command:
+            argv: [docker, build, --build-arg, "BASE={{ openclaw_gateway_sandbox_image }}", -t, "{{ desktop_image }}", "-"]
+            stdin: "{{ lookup('file', 'tigervnc.Dockerfile') }}"
+          register: build_desktop
+          changed_when: "'Successfully built' in build_desktop.stdout and current_desktop.stdout == ''"
+
+        - name: Keep VNC credentials outside the container home
+          ansible.builtin.file:
+            path: "{{ desktop_dir }}"
+            state: directory
+            mode: "0700"
+
+        - name: Generate the two native TigerVNC password formats
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            openssl rand -base64 6 > password.new
+            docker run --rm -i --network none --cap-drop ALL "{{ desktop_image }}" tigervncpasswd -f <password.new >passwd
+            test "$(wc -c < passwd)" = 8
+            chmod 0444 passwd
+            mv password.new password
+          args:
+            chdir: "{{ desktop_dir }}"
+            creates: "{{ desktop_dir }}/password"
+          no_log: true
+
+        - name: Read the expected image
+          ansible.builtin.command:
+            argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ desktop_image }}"]
+          changed_when: false
+          register: desktop_id
+
+        - name: Read the current image and network
+          ansible.builtin.command:
+            argv: [docker, inspect, --format, "{{ '{{.Image}} {{.HostConfig.NetworkMode}}' }}", openclaw-desktop]
+          register: desktop_state
+          changed_when: false
+          when: current_desktop.stdout != ''
+
+        - name: Replace a stale desktop without deleting the home volume
+          ansible.builtin.command: docker rm -f openclaw-desktop
+          when: current_desktop.stdout != '' and desktop_state.stdout != desktop_id.stdout ~ ' ' ~ desktop_network
+          changed_when: true
+          register: stale
+
+        - name: Publish only the authenticated loopback desktop
+          ansible.builtin.command:
+            argv: "{{ desktop_args + (['--dns=127.0.0.1'] if desktop_network == 'openclaw-desktop-offline' else []) + [desktop_image] }}"
+          vars:
+            desktop_args:
+              - docker
+              - run
+              - -d
+              - --name=openclaw-desktop
+              - --restart=unless-stopped
+              - --network={{ desktop_network }}
+              - --user=1000:1000
+              - --cap-drop=ALL
+              - --security-opt=no-new-privileges
+              - --read-only
+              - --tmpfs=/tmp
+              - --tmpfs=/run/user/1000:uid=1000,gid=1000,mode=0700
+              - --env=XDG_RUNTIME_DIR=/run/user/1000
+              - --mount=type=volume,src=openclaw-desktop-home,dst=/home/sandbox
+              - --mount=type=bind,src={{ desktop_dir }}/passwd,dst=/run/vnc-passwd,readonly
+              - --publish=127.0.0.1:{{ desktop_port }}:5901
+          changed_when: true
+          when: current_desktop.stdout == '' or stale.changed
+
+        - name: Resume a previously stopped desktop
+          ansible.builtin.command: docker start openclaw-desktop
+          when: current_desktop.stdout != '' and not stale.changed
+          changed_when: false
+
+        - name: Verify the native RFB greeting
+          ansible.builtin.wait_for:
+            host: 127.0.0.1
+            port: "{{ desktop_port }}"
+            search_regex: '^RFB 003'
+            timeout: 30

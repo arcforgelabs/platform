@@ -77,7 +77,7 @@
           - openclaw_gateway_config_want.agents.defaults.sandbox.mode == 'all'
           - openclaw_gateway_config_want.gateway.roles.default == 'member'
           - openclaw_gateway_config_want.gateway.roles.definitions.administrator.sandbox == 'required'
-          - not openclaw_gateway_config_want.desktop.host.enabled
+          - openclaw_gateway_config_want.desktop.host.enabled
           - "'local_browser' not in openclaw_gateway_config_want.tools.sandbox.tools.alsoAllow"
     - ansible.builtin.getent:
         database: passwd
@@ -121,20 +121,23 @@
         state: directory
         owner: openclaw
         mode: "0700"
-    - name: Stage the desktop build context for this full-shell fixture only
-      ansible.builtin.copy:
-        src: workdesk/
-        dest: /home/openclaw/desk-build/
-        owner: openclaw
-        mode: "0644"
-      register: context
-    - name: Build the desktop in the same rootless engine
-      ansible.builtin.command: docker build -t arc-workdesk:lab-v3 .
-      args:
-        chdir: /home/openclaw/desk-build
+    - name: Use the stock TigerVNC server with OpenClaw attachment
+      ansible.builtin.include_role:
+        name: openclaw-gateway
+        tasks_from: isolated-desktop
+    - name: Generate a local password for the existing role reconciler
+      ansible.builtin.command: openssl rand -hex 32
+      register: lab_password
+      changed_when: false
+      no_log: true
       become_user: openclaw
-      environment: "{{ openclaw_gateway_env | combine({'DOCKER_BUILDKIT': '0'}) }}"
-      changed_when: context.changed
+    - name: Store the synthetic credential for this run
+      ansible.builtin.copy:
+        dest: /home/openclaw/.arcforge/secrets.json
+        mode: "0600"
+        content: "{{ {'gateway': {'password': lab_password.stdout}} | to_json }}"
+      become_user: openclaw
+      no_log: true
     - name: Use the managed policy with no remote providers or production credentials
       ansible.builtin.copy:
         dest: /home/openclaw/.openclaw/openclaw.json
@@ -143,33 +146,18 @@
         content: >-
           {{ {'gateway': {'mode': 'local', 'bind': 'loopback', 'roles': cfg.gateway.roles, 'trustedProxies': ['127.0.0.1'],
               'http': {'endpoints': {'chatCompletions': {'enabled': true}}},
-              'auth': {'mode': 'trusted-proxy', 'trustedProxy': {'userHeader': 'x-lab-identity',
-                        'allowLoopback': true, 'allowUsers': ['operator@example.test']}}},
+              'controlUi': {'allowedOrigins': ['http://127.0.0.1:18789']},
+              'auth': {'mode': 'trusted-proxy', 'password': lab_password.stdout, 'identityScopes': {'owner@example.test': ['operator.admin']}, 'trustedProxy': {'userHeader': 'x-lab-identity',
+                        'deviceAutoApprove': {'enabled': true, 'scopes': ['operator.read', 'operator.write']},
+                        'allowLoopback': true, 'allowUsers': ['operator@example.test', 'owner@example.test']}}},
               'models': {'providers': {'labtest': {'baseUrl': 'http://127.0.0.1:18236/v1',
                 'api': 'openai-completions', 'apiKey': 'synthetic',
                 'models': [{'id': 'fixture', 'name': 'Fixture', 'contextWindow': 128000, 'maxTokens': 2000}]}}},
               'desktop': cfg.desktop, 'tools': cfg.tools | dict2items | rejectattr('key', 'in', ['web', 'media']) | items2dict,
-              'agents': {'defaults': {'sandbox': cfg.agents.defaults.sandbox | combine({'docker': {'image': 'arc-workdesk:lab-v3'}}, recursive=true), 'model': {'primary': 'labtest/fixture'}}}} | to_nice_json }}
+              'agents': {'defaults': {'sandbox': cfg.agents.defaults.sandbox, 'model': {'primary': 'labtest/fixture'}}}} | to_nice_json }}
+      no_log: true
       vars:
         cfg: "{{ openclaw_gateway_config_want | box_isolation }}"
-    - name: Create an installer without gateway or Docker access
-      ansible.builtin.user:
-        name: arc-repair
-        system: true
-        create_home: false
-        shell: /usr/sbin/nologin
-    - ansible.builtin.file:
-        path: /opt/arc-lab-runtime
-        state: directory
-        owner: arc-repair
-        mode: "0755"
-    - ansible.builtin.copy:
-        src: lab-package
-        dest: /usr/local/bin/arc-lab-package
-        mode: "0755"
-    - ansible.builtin.command: runuser -u arc-repair -- /usr/local/bin/arc-lab-package seed
-      args:
-        creates: /opt/arc-lab-runtime/current
     - name: Launch the local Gateway using the platform service overrides
       ansible.builtin.copy:
         dest: /etc/systemd/user/openclaw-gateway.service
@@ -181,7 +169,7 @@
           Delegate=yes
           DelegateSubgroup=gateway
           WorkingDirectory=%h
-          ExecStart=/opt/arc-lab-runtime/current/node_modules/.bin/openclaw gateway run --bind loopback --port 18789
+          ExecStart=/opt/arc-agent-lab/current/npm/node_modules/.bin/openclaw gateway run --bind loopback --port 18789
           Restart=no
     - name: Release the lab state before refreshing the disposable shell
       ansible.builtin.systemd_service:
@@ -193,7 +181,7 @@
       environment: "{{ openclaw_gateway_env }}"
     - name: Refresh the synthetic shell after image changes and verify previous session recovery
       block:
-        - ansible.builtin.command: /opt/arc-lab-runtime/current/node_modules/.bin/openclaw sandbox recreate --agent main --force
+        - ansible.builtin.command: /opt/arc-agent-lab/current/npm/node_modules/.bin/openclaw sandbox recreate --agent main --force
           become_user: openclaw
           environment: "{{ openclaw_gateway_env }}"
         - ansible.builtin.script: backup-test
@@ -226,16 +214,40 @@
       changed_when: false
     - ansible.builtin.debug:
         var: proof.stdout_lines
-    - name: Type through VNC and compare the shell and desktop
-      ansible.builtin.script: desktop-test.py
+    - name: Exercise the stock Systems desktop as a member and an owner
       become_user: openclaw
       environment: "{{ openclaw_gateway_env }}"
-      register: terminal
-      changed_when: false
-    - ansible.builtin.debug:
-        var: terminal.stdout_lines
-    - name: Exercise the independent repair grant
-      ansible.builtin.script: repair-test approve-once
-      register: repaired
-    - ansible.builtin.debug:
-        var: repaired.stdout_lines
+      block:
+        - name: Register the synthetic browser profiles on first login
+          ansible.builtin.command:
+            cmd: node - register
+            chdir: /opt/arc-agent-lab/current/npm/node_modules/openclaw
+            stdin: "{{ lookup('file', 'systems-test.cjs') }}"
+          changed_when: false
+        - name: Stage the synthetic roster
+          ansible.builtin.copy:
+            dest: /home/openclaw/.arcforge/test-roles.json
+            mode: "0600"
+            content: |
+              {"administrators":["owner@example.test"],"users":["operator@example.test"],"support_email":"staff@example.test"}
+        - name: Apply the same native profile roles used on customer boxes
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "-"
+              - --cli-json
+              - '["/opt/arc-agent-lab/current/npm/node_modules/.bin/openclaw"]'
+              - --box-roster
+              - /home/openclaw/.arcforge/test-roles.json
+            stdin: "{{ lookup('file', '../../ansible/roles/openclaw-gateway/files/provision-staff-roles.py') }}"
+          register: lab_roles
+          changed_when: "'PASS' in lab_roles.stdout"
+        - name: Verify the native owner and member experience
+          ansible.builtin.command:
+            cmd: node - verify
+            chdir: /opt/arc-agent-lab/current/npm/node_modules/openclaw
+            stdin: "{{ lookup('file', 'systems-test.cjs') }}"
+          register: desktop_test
+          changed_when: false
+        - ansible.builtin.debug:
+            var: desktop_test.stdout_lines

@@ -358,6 +358,10 @@
     - browser.enabled | default(false) | bool
     - browser.image | default('') == openclaw_gateway_sandbox_browser_image
 
+- name: Attach the native desktop on isolated installations
+  ansible.builtin.import_tasks: isolated-desktop.yml
+  when: openclaw_gateway_isolated | default(false) | bool
+
 - name: Stop the Gateway for the one config write
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['gateway', 'stop', '--force'] }}"

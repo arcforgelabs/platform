@@ -276,7 +276,7 @@
 # The recommended sandbox (option B): even the main chat runs its
 # shell in a Docker sandbox, one per session, with the agent folder mounted,
 # no elevated escape, and the also-allow list's Gateway-side tools, but not
-# the gateway tool, which changes and restarts the Gateway itself. On a
+# the gateway tool on legacy installs. Isolated installs use OpenClaw owner checks. On a
 # customer box these are safe defaults the owner may change (box settings,
 # defaults/main.yml), so a difference is a note; internal boxes refuse it.
 - name: Compare the main chat's sandbox with the recommended setup
@@ -291,7 +291,7 @@
               and box.backend == 'docker' and box.workspaceAccess == ('none' if openclaw_gateway_isolated | default(false) | bool else 'rw')
               and not explain.elevated.enabled and 'exec' in box.tools.allow
               and ['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0
-              and 'gateway' not in box.tools.allow
+              and (openclaw_gateway_isolated | default(false) | bool or 'gateway' not in box.tools.allow)
               and ('browser' not in box.tools.allow or
                    (browser.enabled | default(false) | bool and not (browser.allowHostControl | default(false) | bool)))) }}
     openclaw_gateway_sandbox_summary: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, elevated {{ explain.elevated.enabled }}, allow {{ box.tools.allow }}, deny {{ box.tools.deny }}"
@@ -401,12 +401,16 @@
     that:
       - policy.sandbox.sessionIsSandboxed
       - policy.sandbox.mode == 'all'
-      - policy.sandbox.scope == 'session'
+      - saved.agents.defaults.sandbox.scope == 'session'
+      - saved.gateway.roles.definitions.values() | rejectattr('sandbox', 'equalto', 'required') | list | length == 0
+      # Profile-created required sandboxes report agent scope after sign-in.
+      - policy.sandbox.scope == 'session' or (item.item is not defined and policy.sandbox.scope == 'agent')
       - policy.sandbox.workspaceAccess == 'none'
       - not policy.elevated.enabled
-      - "['gateway', 'computer', 'nodes', 'local_browser'] | intersect(policy.sandbox.tools.allow) | length == 0"
+      - "['local_browser'] | intersect(policy.sandbox.tools.allow) | length == 0"
   vars:
     policy: "{{ item.stdout | from_json }}"
+    saved: "{{ openclaw_gateway_memory_scope_raw.content | b64decode | from_json }}"
   loop: "{{ [openclaw_gateway_sandbox] + openclaw_gateway_sandbox_sessions.results }}"
   loop_control:
     label: "{{ item.item | default('main') }}"
@@ -445,7 +449,7 @@
     - openclaw_gateway_profile == 'customer'
     - not (openclaw_gateway_limited_access | bool)
     - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
-    - not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session' and 'gateway' not in box.tools.allow)
+    - not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session' and (openclaw_gateway_isolated | default(false) | bool or 'gateway' not in box.tools.allow))
   tags: [checks]
 
 # A real chat turn through the signed-in model.

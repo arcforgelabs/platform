@@ -121,7 +121,7 @@ def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=Non
 def box_isolation(config):
     """Enforce the managed ceiling without granting extra application tools."""
     result = copy.deepcopy(config)
-    denied = ['gateway', 'computer', 'nodes', 'local_browser']
+    denied = ['local_browser']
     agents = result.setdefault('agents', {})
     defaults = agents.setdefault('defaults', {})
     entries = agents.get('entries', {})
@@ -147,7 +147,10 @@ def box_isolation(config):
         tools['deny'] = list(dict.fromkeys(tools.get('deny', []) + denied))
     for role in result['gateway']['roles']['definitions'].values():
         role['sandbox'] = 'required'
-    result.setdefault('desktop', {})['host'] = {'enabled': False}
+    # Attach only. Managed mode would run the desktop as the Gateway user.
+    host = result.setdefault('desktop', {}).setdefault('host', {})
+    if host.get('enabled') and (host.get('managed') or not host.get('port') or not host.get('passwordFile')):
+        raise ValueError('expected a loopback TigerVNC attachment')
     for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY'):
         result.get('env', {}).get('vars', {}).pop(name, None)
     return result
