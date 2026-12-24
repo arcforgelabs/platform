@@ -3,7 +3,8 @@
 One repository variable, `PLATFORM_CI_RUNNER`, picks where the heavy lanes of
 [ci.yml](../.github/workflows/ci.yml) run. The lanes and their checks are the
 same on every runner. `preflight`, `platform/ci-gate` and the report jobs stay
-on GitHub.
+on GitHub. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes to
+our own box. `security-fast` then runs on GitHub.
 
 | Value | Heavy lanes run on | Cost |
 | --- | --- | --- |
@@ -35,8 +36,9 @@ native and c0test builds, `preflight`, the report jobs and the gate stay on GitH
 install the versions of GitHub's image first. On 24 December 2026 one run of
 every lane on `boat-small` cost about USD 0.27.
 
-A lane that passes on Boat counts for unchanged inputs on any later runner, so a
-pass on Ubuntu 24.04 can stand in for GitHub's newer image.
+A Boat pass of the UI, extensions, sign-in, customer setup or monitoring lane
+counts for unchanged inputs on any later runner, so a pass on Ubuntu 24.04 can
+stand in for GitHub's newer image. A role part counts only on the same runner.
 
 ## Change or fall back
 
