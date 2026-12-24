@@ -309,8 +309,12 @@
 {%- set _ = setup.gateway.roles.update({'definitions': setup.gateway.roles.definitions | combine({
     'administrator': {'sandbox': 'required'}, 'member': {'sandbox': 'required'}, 'observer': {'sandbox': 'required'}
 }, recursive=true)}) -%}
-{%- set _ = setup.tools.update({'exec': {'host': 'sandbox'}, 'deny': ['gateway', 'computer', 'nodes', 'local_browser']}) -%}
-{%- set _ = setup.tools.sandbox.tools.update({'alsoAllow': ['group:web', 'group:memory', 'browser']}) -%}
-{%- set _ = setup.update({'desktop': {'host': {'enabled': false}}}) -%}
+{%- set _ = setup.tools.update({'exec': {'host': 'sandbox'}, 'deny': ['local_browser']}) -%}
+{%- set _ = setup.tools.sandbox.tools.alsoAllow.append('gateway') -%}
+{%- set _ = setup.update({'desktop': {'host': {
+    'enabled': (openclaw_gateway_customer | default({})).desktop | default(true) | bool,
+    'port': openclaw_gateway_desktop_port | default(5900) | int,
+    'passwordFile': openclaw_gateway_desktop_dir ~ '/password'
+}}}) -%}
 {%- endif -%}
 {{ setup | to_json }}

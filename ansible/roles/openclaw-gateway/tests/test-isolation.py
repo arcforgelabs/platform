@@ -14,7 +14,7 @@ class Isolation(unittest.TestCase):
             'agents': {'entries': {'repair': {'tools': {'exec': {'host': 'gateway'}},
                                               'sandbox': {'mode': 'off'}}}},
             'tools': {'deny': ['message'], 'elevated': {'enabled': True}},
-            'desktop': {'host': {'enabled': True}},
+            'desktop': {'host': {'enabled': False}},
             'env': {'vars': {'DISPLAY': ':1', 'LANG': 'C'}},
         }
 
@@ -34,11 +34,23 @@ class Isolation(unittest.TestCase):
     def test_agent_override(self):
         agent = box_isolation(self.cfg)['agents']['entries']['repair']
         self.assertEqual(agent['tools']['exec']['host'], 'sandbox')
-        self.assertIn('computer', agent['tools']['deny'])
+        self.assertIn('local_browser', agent['tools']['deny'])
         self.assertEqual(agent['sandbox']['mode'], 'all')
         self.assertEqual(agent['sandbox']['workspaceAccess'], 'none')
         self.assertEqual(agent['sandbox']['docker']['binds'], [])
         self.assertFalse(agent['sandbox']['browser']['allowHostControl'])
+
+    def test_native_desktop_and_owner_policy(self):
+        host = {'enabled': True, 'port': 5900, 'passwordFile': '/example/password'}
+        self.cfg['desktop']['host'] = host
+        self.cfg['tools']['deny'] = ['gateway', 'computer']
+        want = box_isolation(self.cfg)
+        self.assertEqual(want['desktop']['host'], host)
+        self.assertIn('gateway', want['tools']['deny'])
+        self.assertIn('computer', want['tools']['deny'])
+        host['managed'] = True
+        with self.assertRaises(ValueError):
+            box_isolation(self.cfg)
 
     def test_unapproved_network(self):
         for key in ['docker', 'browser']:

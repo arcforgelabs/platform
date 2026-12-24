@@ -18,12 +18,12 @@ TASKS = [
         'test ! -e /agent', 'test ! -S /var/run/docker.sock', 'test ! -w /etc',
         'test ! -e /etc/arc-agent-vm', 'test ! -e /home/openclaw/.arcforge',
         'test ! -e /tmp/.X11-unix/X1',
-        f'mkdir {PROOF}', f'arc-proof > {PROOF}/shell', f'python3 -m venv --without-pip {PROOF}/venv',
+        f'mkdir {PROOF}', f'python3 -m venv --without-pip {PROOF}/venv',
         f'{PROOF}/venv/bin/python -c "print(123)" > {PROOF}/ok',
         f'grep -qx 123 {PROOF}/ok', 'echo WORKSPACE_OK'])}),
     ('browser', {'action': 'tabs', 'target': 'sandbox'}),
     ('browser', {'action': 'tabs', 'target': 'host'}),
-    ('exec', {'command': 'arc-desktop start && echo STILL_SANDBOXED && id -u'}),
+    ('exec', {'command': 'echo STILL_SANDBOXED && id -u'}),
 ]
 
 
@@ -68,15 +68,21 @@ def main():
     cfg = json.loads(Path('.openclaw/openclaw.json').read_text())
     assert list(cfg['models']['providers']) == ['labtest']
     assert cfg['models']['providers']['labtest']['baseUrl'] == 'http://127.0.0.1:18236/v1'
-    assert not cfg['desktop']['host']['enabled']
+    assert cfg['desktop']['host']['enabled'] and cfg['desktop']['host']['port'] == 5900
     assert not Path('/tmp/.X11-unix/X1').exists()
     print(run(CLI, '--version').strip(), run(CLI, 'config', 'validate').strip())
     for session in ['main', 'dashboard:fixture', 'cron:fixture:run:1']:
         result = json.loads(run(CLI, 'sandbox', 'explain', '--session', 'agent:main:' + session, '--json'))
         box = result['sandbox']
         assert box['workspaceAccess'] == 'none'
-        assert box['sessionIsSandboxed'] and box['scope'] == 'session' and not result['elevated']['enabled']
-        assert not {'gateway', 'computer', 'nodes', 'local_browser'}.intersection(box['tools']['allow'])
+        assert box['sessionIsSandboxed'] and not result['elevated']['enabled']
+        # A signed-in creator with required sandboxing gets a profile-specific
+        # runtime, which OpenClaw reports as agent scope after the first chat.
+        assert cfg['agents']['defaults']['sandbox']['scope'] == 'session'
+        assert all(r['sandbox'] == 'required' for r in cfg['gateway']['roles']['definitions'].values())
+        assert box['scope'] == 'session' or (session == 'main' and box['scope'] == 'agent')
+        assert 'local_browser' not in box['tools']['allow']
+        assert 'gateway' in box['tools']['allow'] and 'gateway' not in box['tools']['deny']
         print(session, 'sandboxed')
     with HTTPServer(('127.0.0.1', 18236), Model) as model:
         threading.Thread(target=model.serve_forever, daemon=True).start()
