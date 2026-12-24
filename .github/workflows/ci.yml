@@ -133,9 +133,11 @@ jobs:
         elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then blacksmith=true
         elif [ "$first" = true ] && { [ "$RUNNER" = boat-small ] || [ "$RUNNER" = boat ]; }; then boat=$RUNNER
         fi
-        echo "box=$box" >> "$GITHUB_OUTPUT"
-        echo "blacksmith=$blacksmith" >> "$GITHUB_OUTPUT"
-        echo "boat=$boat" >> "$GITHUB_OUTPUT"
+        {
+          echo "box=$box"
+          echo "blacksmith=$blacksmith"
+          echo "boat=$boat"
+        } >> "$GITHUB_OUTPUT"
         echo "heavy lanes on the own box: $box; on Blacksmith: $blacksmith; on Boat: ${boat:-false}"
     - name: Select lanes from changed paths
       id: scope
