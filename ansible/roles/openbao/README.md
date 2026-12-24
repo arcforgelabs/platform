@@ -16,7 +16,7 @@ Configures the five production Raft voters (three until voters 4 and 5 are built
 | Network | Listens on 8200. The Linode Cloud Firewall (attached at create time) drops all inbound traffic; the `openbao_guard` nftables table drops 8200 and 8201 on every interface except `lo` and `tailscale0`, and `openbao.service` requires it. The same table drops SSH (22) off the tailnet. sshd is key-only with the gateway's deploy key; Tailscale SSH stays off (security#11), and the role fails if it is on |
 | Snapshots | `openbao-snapshot.timer`, hourly: signs in with the host's own client certificate (cert role `openbao-snapshot`, policy `raft-snapshot`), saves a Raft snapshot and uploads it to R2 `arcforge-openbao-snapshots/<host>/YYYY/MM/DD/` |
 | Audit | File audit device declared in the config. `openbao-audit-ship.timer`, hourly: rotates the file (SIGHUP), gzips it and uploads it to the locked bucket `arcforge-platform-deploy-log/openbao-audit/<host>/` |
-| Updates | Unattended security updates. OpenBao and Tailscale are held |
+| Updates | Unattended security updates. OpenBao and Tailscale are held. needrestart does not restart `openbao.service` ([setting](files/needrestart-arcforge.conf)), so a library fix reaches OpenBao only at its next restart or reboot. There is no restart-only command yet. Plan that restart; the unseal box then needs `scripts/openbao/unseal-ceremony.sh` |
 
 ## SOPS inputs
 
