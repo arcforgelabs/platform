@@ -35,7 +35,7 @@ job and source in Deploy `2026-12-05-c0test-final-retirement`.
 | Linode 110786270 | Already absent. Do not recreate or issue a delete. Only its verified refresh removal may appear. |
 | Backup bucket | Keep `c0test-gw-backups` with the same ID; move only its state address. No object or bucket operation. |
 | Customer outputs | Remove only the c0test entries from `gateways` and `host_secrets`. Keep the shared build token unchanged. |
-| Golden Test organization and memberships | **Blocked.** Keycloak 26.8.1 can delete managed users with the organization. Before any separate writer, verify realm, organization ID, every member ID, managed status, identity-provider links and shared memberships. Keep Samuel, `internal_account_owner`, `application_staff` and the Arc Forge organization. A two-delete plan is not this proof. |
+| Golden Test organization and memberships | **Held for Samuel's final yes and a gateway slot.** Follow [the two-step account removal](#golden-test-account-removal). Keep Samuel, `internal_account_owner`, `application_staff` and the Arc Forge organization. |
 | Router tenants, policies, grants and issued client keys | **Blocked.** Snapshot job `20261207T034743Z-b2c303c4` counted 9 policies, 4 tenants and 11 grants. It did not prove ownership of issued keys. Require exact IDs, issuer and references from other tenants; keep all unknown or shared keys. |
 | Bucket credentials | **Keep.** No exclusive ownership or absence of other users is proved. Do not revoke a key because the bucket is empty. |
 
@@ -59,6 +59,30 @@ job and source in Deploy `2026-12-05-c0test-final-retirement`.
    regenerated plan, manual delete, state forget or old reset command.
 4. Record the result and remaining blocked rows. If apply stops, treat effects
    as unknown until reconciled. Do not replay it.
+
+#### Golden Test account removal
+
+Keycloak 26.8.1 [removes every member first](https://github.com/keycloak/keycloak/blob/26.8.1/model/jpa/src/main/java/org/keycloak/organization/jpa/JpaOrganizationProvider.java)
+when it deletes an organization. A managed member loses their whole login.
+An unmanaged member loses only this membership. So empty the organization
+first, prove it is empty, then delete it.
+
+Run each command as the hardware operator on `prod-forge-gateway`, from the
+installed main commit, under Deploy 1515. Do not run a full realm apply.
+
+1. Record Samuel's person ID, and the Owner role on `c235hc`, from the
+   Staff page. Both must read the same at the end.
+2. `sudo -n platform-tofu destroy-target tofu/keycloak 'keycloak_organization_memberships.golden_test[0]' SHA`.
+   Provider 5.10.0 [skips managed members here](https://github.com/keycloak/terraform-provider-keycloak/blob/v5.10.0/provider/resource_keycloak_organization_memberships.go),
+   so this step cannot delete a login.
+3. **Stop** unless the Staff page shows no people and no open invitations
+   on `c0test`. A person who is still there may be managed. Do not go on.
+4. `sudo -n platform-tofu destroy-target tofu/keycloak 'keycloak_organization.golden_test[0]' SHA`.
+   Each command refuses a plan that is not exactly that one delete.
+5. Check Samuel's sign-in, the Owner role on `c235hc`, and the Staff page.
+
+`cggeyr` (Runner Takeover Pilot) is not retired. The runner pilot (#2059)
+is fixed to that account. Keep it until the pilot owner releases it.
 
 The file name is the client ID: `c` and five Crockford base 32 characters
 (0-9 and a-z without i, l, o and u), random, for example `c7k2mq`. It says

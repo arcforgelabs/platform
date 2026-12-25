@@ -3746,10 +3746,11 @@ destroy_target() {
   name="$(stack_name "$stack")"
   # Module calls may come first, each with an optional ["key"]
   # (module.gateway["c0test"].module.host.linode_instance.gateway, #996).
-  [[ "$address" =~ ^(module\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?\.)*[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
-    die "the address must look like [module.name[\"key\"].]type.name[\"key\"], not '$address'"
+  # The resource itself may have a count index instead (type.name[0], #1515).
+  [[ "$address" =~ ^(module\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?\.)*[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\[(\"[A-Za-z0-9._-]+\"|0|[1-9][0-9]*)\])?$ ]] ||
+    die "the address must look like [module.name[\"key\"].]type.name[\"key\"] or type.name[0], not '$address'"
   # A whole module is many resources, not one target.
-  [[ ! "$address" =~ (^|\.)module\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
+  [[ ! "$address" =~ (^|\.)module\.[a-z][a-z0-9_]*(\[(\"[A-Za-z0-9._-]+\"|[0-9]+)\])?$ ]] ||
     die "the address must look like [module.name[\"key\"].]type.name[\"key\"], not '$address'"
   main_commit "$sha"
   root_only
