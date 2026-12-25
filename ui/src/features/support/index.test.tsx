@@ -270,7 +270,7 @@ describe('Support page', () => {
     const toggle = s.getByRole('button', { name: 'Filter requests' })
     await expect.element(s.getByRole('searchbox')).not.toBeInTheDocument()
     await userEvent.click(toggle)
-    await userEvent.click(s.getByRole('button', { name: 'Resolved' }))
+    await userEvent.click(s.getByRole('button', { name: 'Closed' }))
     await expect.element(s.getByText('Invoice question')).toBeVisible()
 
     await s.getByRole('searchbox').fill('sms')
