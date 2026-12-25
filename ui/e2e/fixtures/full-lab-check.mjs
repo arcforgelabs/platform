@@ -14,6 +14,12 @@ async function read(path) {
 assert.equal((await read('/api/preview/support-lab')).desk, 'chatwoot-ce')
 await read('/api/accounts/c7k2mq/tickets')
 assert.ok((await read('/api/preview/clawhub-templates')).templates.length)
+// A rejected kind proves live tool search is wired without needing the internet.
+const tools = await fetch(base + '/api/preview/clawhub-tools?kind=check', {
+  redirect: 'error',
+  signal: AbortSignal.timeout(35000),
+})
+assert.equal(tools.status, 400, 'ClawHub tool search')
 const { claws } = await read('/api/me/claws')
 for (const id of ['bbc123', 'bef456', 'bnv789', 'bst234']) {
   const agent = claws.find((row) => row.name === id)

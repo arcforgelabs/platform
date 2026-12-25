@@ -20,7 +20,9 @@ if ((!lab || real) && !billing) fs.accessSync(p.join(root, 'index.html'))
 async function start() {
   const { openConsole } = await import('./console.mjs')
   const balances = billing ? await (await import('./billing-lab.mjs')).billingLab() : null
-  const hub=agents||billing||lab||process.argv.includes('--bare')||process.argv.includes('--check')?null:require('./clawhub.cjs').clawHubPreview()
+  // The full lab searches public tools live. Its templates stay on the frozen
+  // catalogue so agent creation is repeatable. Other labs never contact ClawHub.
+  const hub=(!full && (agents||billing||lab))||process.argv.includes('--bare')||process.argv.includes('--check')?null:require('./clawhub.cjs').clawHubPreview({templates:!full})
   const credits = sandbox ? (await import('./sandbox-credits.mjs')).sandboxCredits() : undefined
   const app = await openConsole(
     process.argv.includes('--persist')
