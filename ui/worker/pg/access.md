@@ -74,6 +74,8 @@ Only usage aggregation columns have account-scoped read privileges. Event keys a
 | 0051 | 27       | Support         | Customer conversation read positions           |
 | 0052 | 28       | Support         | Message images                                 |
 | 0053 | 29       | Support         | Private draft attempts and note receipts       |
+| 0054 | 30       | Support         | Who closed a request                           |
+| 0055 | 31       | Support         | Details of files on replies                    |
 
 Supply table definitions and denial cases to Access before integration.
 Access reconciles new main migrations and changes this list if order changes.

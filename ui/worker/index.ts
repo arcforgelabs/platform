@@ -124,6 +124,14 @@ import {
   withDesk,
   type SupportDeskEnv,
 } from './support-desk'
+import {
+  FILE_FORM_MAX,
+  FILE_UPLOAD,
+  FILE_UPLOAD_HEADER,
+  pruneFiles,
+  supportFilesConfig,
+  type SupportFilesEnv,
+} from './support-files'
 
 // The cutover's write freeze (db.ts): try again in a few minutes.
 const frozen = (env: { CONSOLE_WRITE_FREEZE?: string }) =>
@@ -160,7 +168,8 @@ export interface Env
     RunnerEnv,
     SelfHostedEnv,
     SignInEnv,
-    SupportDeskEnv {
+    SupportDeskEnv,
+    SupportFilesEnv {
   SUPPORT_DRAFT_PORTAL?: string
   SUPPORT_DRAFT_LOCALE?: string
   ASSETS: Fetcher
@@ -243,6 +252,22 @@ function writeRefused(request: Request, env: Env): Response | null {
     if (type !== 'application/octet-stream')
       return json({ error: 'unsupported media type' }, 415)
     if (!Number.isFinite(length) || length > IMPORT_PART_BYTES)
+      return json({ error: 'too large' }, 413)
+    return null
+  }
+  // One support file (support-files.ts). The header makes a cross-site form
+  // send a preflight, as the JSON type does for other writes.
+  if (
+    env.SUPPORT_FILES === 'true' &&
+    request.method === 'POST' &&
+    FILE_UPLOAD.test(path)
+  ) {
+    if (
+      !type.startsWith('multipart/form-data;') ||
+      request.headers.get(FILE_UPLOAD_HEADER) !== '1'
+    )
+      return json({ error: 'unsupported media type' }, 415)
+    if (!(length > 0 && length <= FILE_FORM_MAX))
       return json({ error: 'too large' }, 413)
     return null
   }
@@ -483,6 +508,7 @@ async function routeApi(
     provisionInChatwoot: Boolean(chatwootProvisionConfig(env)),
     syncStatusInChatwoot: chatwootStatusConfigured(env),
     chatwootClaims: () => chatwootClaimsConfig(env),
+    supportFiles: supportFilesConfig(env),
     archiveBoxes: archiveBoxes(
       signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : undefined
     ),
@@ -851,6 +877,10 @@ export default {
     const data = consoleData(env)
     if (!data || frozen(env)) return
     if (event.cron === CHATWOOT_INBOUND_CRON) {
+      if (supportFilesConfig(env))
+        await pruneFiles(data.system()).catch((error) =>
+          reportWorkerError(error, '/cron/support-files', env)
+        )
       await flushChatwootInbound(env, data.system())
       return
     }

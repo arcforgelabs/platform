@@ -43,6 +43,8 @@ export type TicketMessage = {
   kind: AuthorKind
   originBox?: string
   hasImage?: boolean
+  // Added by withFiles (support-files.ts).
+  file?: { id: string; name: string; type: string; size: number }
   sessionLink?: string
   body: string
   at: string
@@ -172,7 +174,7 @@ export async function acceptsSessionOrigin(db: ConsoleDb): Promise<boolean> {
   }
 }
 
-function insertMessage(
+export function insertMessage(
   db: ConsoleDb,
   ticketId: string,
   input: {
@@ -648,6 +650,20 @@ export async function customerReply(
     : null
 }
 
+export async function assertRoom(db: ConsoleDb, ticketId: string) {
+  const count = await db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
+    )
+    .bind(ticketId)
+    .first<{ n: number }>()
+  if ((count?.n ?? 0) >= MESSAGES_MAX)
+    throw new HttpError(
+      400,
+      'This ticket is full. Open a new ticket and name this one.'
+    )
+}
+
 // Adds a reply and sets the ticket's new state in one batch.
 export async function reply(
   db: ConsoleDb,
@@ -665,17 +681,7 @@ export async function reply(
   },
   now = Date.now()
 ): Promise<void> {
-  const count = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
-    )
-    .bind(ticket.id)
-    .first<{ n: number }>()
-  if ((count?.n ?? 0) >= MESSAGES_MAX)
-    throw new HttpError(
-      400,
-      'This ticket is full. Open a new ticket and name this one.'
-    )
+  await assertRoom(db, ticket.id)
   const state = await ticketStateWrite(
     db,
     ticket.id,
@@ -744,7 +750,7 @@ export async function setState(
   ).run()
 }
 
-async function ticketStateWrite(
+export async function ticketStateWrite(
   db: ConsoleDb,
   id: string,
   state: TicketState,

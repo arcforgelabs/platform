@@ -721,4 +721,31 @@ ALTER TABLE support_tickets ADD COLUMN closed_by_kind TEXT;
 ALTER TABLE support_tickets ADD COLUMN closed_at BIGINT;
 `,
   },
+  {
+    version: 31,
+    d1: ['0055'],
+    sql: `
+CREATE TABLE support_files (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES support_tickets (id) ON DELETE CASCADE,
+  message_id BIGINT UNIQUE REFERENCES support_messages (id) ON DELETE CASCADE,
+  author_uid TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  request_digest TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('application/pdf', 'text/plain')),
+  size BIGINT NOT NULL,
+  sha256 TEXT NOT NULL,
+  scan_engine TEXT NOT NULL,
+  source_id TEXT NOT NULL UNIQUE,
+  attempted_at BIGINT,
+  created_at BIGINT NOT NULL,
+  UNIQUE (ticket_id, author_uid, request_id)
+);
+ALTER TABLE support_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_files FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_files TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_files TO console_system;
+`,
+  },
 ]

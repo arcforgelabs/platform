@@ -5,6 +5,8 @@
 //   POST /api/accounts/:id/tickets  {title?, body, box?}
 //   GET  /api/accounts/:id/tickets/:t               -> {ticket, messages}
 //   POST /api/accounts/:id/tickets/:t/messages  {body}
+//   POST /api/accounts/:id/tickets/:t/files  multipart body, requestId, file
+//   GET  /api/accounts/:id/tickets/:t/files/:f      -> the file, to save
 //   PUT  /api/accounts/:id/tickets/:t  {state: 'open' | 'closed'}
 //   PUT  /api/accounts/:id/tickets/:t  {box: <box ID> | null}  Owner, Admin
 // A User sees and answers only the tickets they opened. A ticket for, or
@@ -14,6 +16,7 @@
 // Staff, Admin or Support (staff.ts: staff.tickets):
 //   GET  /api/staff/tickets?state=open|waiting|closed  -> {tickets}
 //   GET  /api/staff/tickets/:t                      -> {ticket, messages}
+//   GET  /api/staff/tickets/:t/files/:f             -> the file, to save
 //   POST /api/staff/tickets/:t/messages  {body, state?}
 //   PUT  /api/staff/tickets/:t  {state} or {box: <box ID> | null}
 // Each staff change is also written to the customer's audit list.
@@ -35,6 +38,15 @@ import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
 import { invitation } from '../reef-chat'
 import { authorizeStaff } from '../staff'
+import {
+  acceptsFiles,
+  checkFile,
+  FILE_MAX,
+  readFile,
+  sendFile,
+  takesFiles,
+  withFiles,
+} from '../support-files'
 import { decodeImage, readImage } from '../support-image'
 import { setReceipt, withReceipts } from '../support-read'
 import {
@@ -69,6 +81,8 @@ const ACCOUNT = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 )
 const STAFF = new RegExp(`^/api/staff/tickets${TAIL}`)
+const FILES =
+  /^(.*)\/files(?:\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?$/
 const CLAIM = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/tickets\/claim$/
 const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const PICK_BOX = "Pick one of the account's agents, or none."
@@ -117,6 +131,8 @@ export const handleTickets: Route = async (request, ctx) => {
       throw error
     }
   }
+  const files = FILES.exec(path)
+  if (files) return fileRoute(request, ctx, files[1], files[2])
   const staff = STAFF.exec(path)
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3])
   const receipt = path.endsWith('/read')
@@ -124,6 +140,113 @@ export const handleTickets: Route = async (request, ctx) => {
   if (receipt && (!m?.[2] || m[3])) return null
   if (!m) return null
   return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4], receipt)
+}
+
+// Files share the ticket's own access checks, so that each upload and each
+// download runs them again.
+async function fileRoute(
+  request: Request,
+  ctx: RouteContext,
+  path: string,
+  id: string | undefined
+) {
+  const staff = STAFF.exec(path)
+  const m = ACCOUNT.exec(path)
+  const file = { id }
+  if (staff?.[1] && !staff[2])
+    return staffRoute(request, ctx, staff[1], false, undefined, file)
+  if (m?.[2] && !m[3])
+    return customerRoute(
+      request,
+      ctx,
+      m[1],
+      m[2],
+      false,
+      undefined,
+      false,
+      file
+    )
+  return null
+}
+
+const filesOn = (ctx: RouteContext) => {
+  const files = ctx.supportFiles
+  const desk = ctx.syncStatusInChatwoot ? ctx.chatwootClaims?.() : undefined
+  return files && desk && ctx.data
+    ? { files, desk, db: ctx.data.system() }
+    : undefined
+}
+
+// Adds the files to a page of messages, and tells the customer's page whether
+// this ticket takes a new one.
+async function threadFiles(
+  ctx: RouteContext,
+  ticket: Ticket,
+  page: Awaited<ReturnType<typeof ticketMessagePage>>,
+  mayUpload = false
+) {
+  const on = filesOn(ctx)
+  if (!on || !(await acceptsFiles(on.db))) return page
+  return {
+    ...page,
+    messages: await withFiles(on.db, ticket.id, page.messages),
+    ...(mayUpload && (await takesFiles(on.db, on.desk, ticket))
+      ? { fileMax: FILE_MAX }
+      : {}),
+  }
+}
+
+async function downloadFile(
+  request: Request,
+  ctx: RouteContext,
+  ticket: Ticket,
+  id: string
+) {
+  if (request.method !== 'GET')
+    return json({ error: 'method not allowed' }, 405)
+  const on = filesOn(ctx)
+  if (!on) throw new HttpError(404, 'not found')
+  return readFile(on.db, on.desk, on.files, ticket, id)
+}
+
+async function uploadFile(
+  request: Request,
+  ctx: RouteContext,
+  ticket: Ticket,
+  uid: string
+) {
+  if (request.method !== 'POST')
+    return json({ error: 'method not allowed' }, 405)
+  const on = filesOn(ctx)
+  if (!on || !(await takesFiles(on.db, on.desk, ticket)))
+    throw new HttpError(404, 'not found')
+  let form: FormData
+  try {
+    form = await request.formData()
+  } catch {
+    throw new HttpError(400, 'Invalid attachment.')
+  }
+  const requestId = form.get('requestId')
+  const file = form.get('file')
+  if (
+    [...form.keys()].sort().join() !== 'body,file,requestId' ||
+    typeof requestId !== 'string' ||
+    !/^[a-zA-Z0-9_-]{16,80}$/.test(requestId) ||
+    !file ||
+    typeof file === 'string'
+  )
+    throw new HttpError(400, 'Invalid attachment.')
+  const messageId = await sendFile(on.db, on.desk, on.files, ticket, {
+    by: uid,
+    name: ctx.identity.name || 'Customer',
+    body: text(form.get('body'), BODY_MAX, 'a reply'),
+    file: await checkFile(file),
+    requestId,
+    syncStatusInChatwoot: ctx.syncStatusInChatwoot,
+  })
+  return messageId === null
+    ? json({ error: 'conflict' }, 409)
+    : json({ ok: true, messageId }, 201)
 }
 
 async function recoveryRoute(request: Request, ctx: RouteContext) {
@@ -279,7 +402,8 @@ async function customerRoute(
   ticketId: string | undefined,
   messages: boolean,
   sessionMessageId?: string,
-  receipt = false
+  receipt = false,
+  file?: { id?: string }
 ): Promise<Response> {
   if (!ctx.dir || !ctx.data) return json({ error: 'not connected' }, 404)
   const role = await authorize(
@@ -448,6 +572,10 @@ async function customerRoute(
 
   const ticket = await getTicket(db, ticketId)
   if (!ticket || !(await mayRead(ticket))) throw new HttpError(404, 'not found')
+  if (file)
+    return file.id
+      ? downloadFile(request, ctx, ticket, file.id)
+      : uploadFile(request, ctx, ticket, uid)
   if (receipt) {
     if (request.method !== 'PUT')
       return json({ error: 'method not allowed' }, 405)
@@ -521,18 +649,25 @@ async function customerRoute(
     })
     return json({ ok: true }, 201)
   }
-  if (request.method === 'GET')
+  if (request.method === 'GET') {
+    const replyKeys = await acceptsReplyKeys(db)
     return json({
       ticket: (await attach([ticket]))[0],
-      ...((await acceptsReplyKeys(db)) ? { replyKeys: true } : {}),
-      ...(await ticketMessagePage(
-        db,
-        ticket.id,
-        maySeeBox,
-        (message) => `${ctx.url.pathname}/messages/${message}/session`,
-        ctx.url.searchParams.get('before')
+      ...(replyKeys ? { replyKeys: true } : {}),
+      ...(await threadFiles(
+        ctx,
+        ticket,
+        await ticketMessagePage(
+          db,
+          ticket.id,
+          maySeeBox,
+          (message) => `${ctx.url.pathname}/messages/${message}/session`,
+          ctx.url.searchParams.get('before')
+        ),
+        replyKeys
       )),
     })
+  }
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
   const v = await readBody(
@@ -602,7 +737,8 @@ async function staffRoute(
   ctx: RouteContext,
   ticketId: string | undefined,
   messages: boolean,
-  sessionMessageId?: string
+  sessionMessageId?: string,
+  file?: { id?: string }
 ): Promise<Response> {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
   if (!ctx.data) return json({ error: 'not connected' }, 404)
@@ -617,6 +753,10 @@ async function staffRoute(
   }
   const ticket = await getTicket(db, ticketId)
   if (!ticket) throw new HttpError(404, 'not found')
+  if (file) {
+    if (!file.id) throw new HttpError(404, 'not found')
+    return downloadFile(request, ctx, ticket, file.id)
+  }
   const maySeeBox = () => true
   if (sessionMessageId && ctx.url.pathname.endsWith('/image'))
     return readImage(db, ticket.id, sessionMessageId, request)
@@ -654,12 +794,16 @@ async function staffRoute(
   if (request.method === 'GET')
     return json({
       ticket,
-      ...(await ticketMessagePage(
-        db,
-        ticket.id,
-        maySeeBox,
-        (message) => `${ctx.url.pathname}/messages/${message}/session`,
-        ctx.url.searchParams.get('before')
+      ...(await threadFiles(
+        ctx,
+        ticket,
+        await ticketMessagePage(
+          db,
+          ticket.id,
+          maySeeBox,
+          (message) => `${ctx.url.pathname}/messages/${message}/session`,
+          ctx.url.searchParams.get('before')
+        )
       )),
     })
   if (request.method !== 'PUT')
