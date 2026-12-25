@@ -3751,7 +3751,7 @@ destroy_target() {
     die "the address must look like [module.name[\"key\"].]type.name[\"key\"] or type.name[0], not '$address'"
   # A whole module is many resources, not one target.
   [[ ! "$address" =~ (^|\.)module\.[a-z][a-z0-9_]*(\[(\"[A-Za-z0-9._-]+\"|[0-9]+)\])?$ ]] ||
-    die "the address must look like [module.name[\"key\"].]type.name[\"key\"], not '$address'"
+    die "the address must look like [module.name[\"key\"].]type.name[\"key\"] or type.name[0], not '$address'"
   main_commit "$sha"
   root_only
   lock "$name"

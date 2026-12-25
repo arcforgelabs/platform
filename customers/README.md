@@ -70,19 +70,31 @@ first, prove it is empty, then delete it.
 Run each command as the hardware operator on `prod-forge-gateway`, from the
 installed main commit, under Deploy 1515. Do not run a full realm apply.
 
-1. Record Samuel's person ID, and the Owner role on `c235hc`, from the
-   Staff page. Both must read the same at the end.
+1. In the signed-in Console browser, open `/api/staff/accounts/c235hc` and
+   `/api/staff/accounts/c0test`. The Staff page does not show person IDs.
+   Record Samuel's `uid` and `role` on `c235hc` privately. Every `c0test`
+   member must be a person you expect. In the private Keycloak admin console,
+   check that realm `arcforge` has one organization with alias `c0test`.
+   Record its ID, and check that it has no linked identity provider.
 2. `sudo -n platform-tofu destroy-target tofu/keycloak 'keycloak_organization_memberships.golden_test[0]' SHA`.
    Provider 5.10.0 [skips managed members here](https://github.com/keycloak/terraform-provider-keycloak/blob/v5.10.0/provider/resource_keycloak_organization_memberships.go),
    so this step cannot delete a login.
-3. **Stop** unless the Staff page shows no people and no open invitations
-   on `c0test`. A person who is still there may be managed. Do not go on.
-4. `sudo -n platform-tofu destroy-target tofu/keycloak 'keycloak_organization.golden_test[0]' SHA`.
-   Each command refuses a plan that is not exactly that one delete.
-5. Check Samuel's sign-in, the Owner role on `c235hc`, and the Staff page.
+3. Open both addresses again. **Stop** unless `c0test` has empty `members`
+   and `invitations`, and `c235hc` still lists Samuel with the same `uid`.
+   Keycloak returns an empty list when the Console may not view people, so
+   the second check proves the first. A person still there may be managed.
+4. Straight after step 3, run
+   `sudo -n platform-tofu destroy-target tofu/keycloak 'keycloak_organization.golden_test[0]' SHA`.
+   Before you type yes, check that the plan shows alias `c0test` and the
+   organization ID from step 1. Each command refuses a plan that is not
+   exactly that one delete.
+5. Check Samuel's sign-in, and the same `uid` and Owner role on `c235hc`.
+   Check that the Staff page no longer finds `c0test`.
 
 `cggeyr` (Runner Takeover Pilot) is not retired. The runner pilot (#2059)
 is fixed to that account. Keep it until the pilot owner releases it.
+
+### Client IDs
 
 The file name is the client ID: `c` and five Crockford base 32 characters
 (0-9 and a-z without i, l, o and u), random, for example `c7k2mq`. It says
