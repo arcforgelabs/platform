@@ -25,14 +25,14 @@ function encode(string) {
       throw new TypeError("non-ASCII string encountered in encode()");
     return encoder.encode(string);
   }
-  const bytes = new Uint8Array(string.length);
+  const bytes2 = new Uint8Array(string.length);
   for (let i = 0; i < string.length; i++) {
     const code = string.charCodeAt(i);
     if (code > 127)
       throw new TypeError("non-ASCII string encountered in encode()");
-    bytes[i] = code;
+    bytes2[i] = code;
   }
-  return bytes;
+  return bytes2;
 }
 __name(encode, "encode");
 function decodeBase64(encoded, url = false) {
@@ -43,10 +43,10 @@ function decodeBase64(encoded, url = false) {
       throw new TypeError("Invalid base64url");
     encoded = encoded.replace(/-/g, "+").replace(/_/g, "/");
   }
-  const binary = atob(encoded), bytes = new Uint8Array(binary.length);
+  const binary = atob(encoded), bytes2 = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++)
-    bytes[i] = binary.charCodeAt(i);
-  return bytes;
+    bytes2[i] = binary.charCodeAt(i);
+  return bytes2;
 }
 __name(decodeBase64, "decodeBase64");
 
@@ -266,51 +266,51 @@ function validateB64(protectedHeader, extensions) {
 __name(validateB64, "validateB64");
 
 // node_modules/.pnpm/jose@6.2.13/node_modules/jose/dist/webapi/lib/key.js
-var tag = /* @__PURE__ */ __name((key) => key[Symbol.toStringTag], "tag");
-var jwkMatchesOp = /* @__PURE__ */ __name((entry, key, usage) => {
+var tag = /* @__PURE__ */ __name((key2) => key2[Symbol.toStringTag], "tag");
+var jwkMatchesOp = /* @__PURE__ */ __name((entry, key2, usage2) => {
   const { alg } = entry;
-  if (key.use !== void 0) {
-    const expected = usage === "sign" || usage === "verify" ? "sig" : "enc";
-    if (key.use !== expected)
+  if (key2.use !== void 0) {
+    const expected = usage2 === "sign" || usage2 === "verify" ? "sig" : "enc";
+    if (key2.use !== expected)
       throw new TypeError(`Invalid key for this operation, its "use" must be "${expected}" when present`);
   }
-  if (key.alg !== void 0 && key.alg !== alg)
+  if (key2.alg !== void 0 && key2.alg !== alg)
     throw new TypeError(`Invalid key for this operation, its "alg" must be "${alg}" when present`);
-  if (Array.isArray(key.key_ops)) {
-    const expectedKeyOp = usage === "encrypt" || usage === "decrypt" ? entry.ops?.[usage === "encrypt" ? 0 : 1] : usage;
-    if (expectedKeyOp && !key.key_ops.includes(expectedKeyOp))
+  if (Array.isArray(key2.key_ops)) {
+    const expectedKeyOp = usage2 === "encrypt" || usage2 === "decrypt" ? entry.ops?.[usage2 === "encrypt" ? 0 : 1] : usage2;
+    if (expectedKeyOp && !key2.key_ops.includes(expectedKeyOp))
       throw new TypeError(`Invalid key for this operation, its "key_ops" must include "${expectedKeyOp}" when present`);
   }
 }, "jwkMatchesOp");
-async function prepareKey(entry, key, usage) {
-  const { alg, secret } = entry, requiresPrivateKey = usage === "decrypt" || usage === "sign";
-  if (secret && key instanceof Uint8Array)
-    return key;
+async function prepareKey(entry, key2, usage2) {
+  const { alg, secret } = entry, requiresPrivateKey = usage2 === "decrypt" || usage2 === "sign";
+  if (secret && key2 instanceof Uint8Array)
+    return key2;
   let normalized, keyObject;
-  if (isObject(key)) {
-    if (normalized = normalizeJwk(key), typeof normalized.kty != "string")
-      throw invalidKeyType(alg, key, secret);
+  if (isObject(key2)) {
+    if (normalized = normalizeJwk(key2), typeof normalized.kty != "string")
+      throw invalidKeyType(alg, key2, secret);
     if (!(secret ? normalized.kty === "oct" && typeof normalized.k == "string" : normalized.kty !== "oct" && (requiresPrivateKey ? normalized.kty === "AKP" && typeof normalized.priv == "string" || typeof normalized.d == "string" : normalized.d === void 0 && normalized.priv === void 0)))
       throw new TypeError(secret ? 'JSON Web Key for symmetric algorithms must have JWK "kty" (Key Type) equal to "oct" and the JWK "k" (Key Value) present' : `JSON Web Key for this operation must be a ${requiresPrivateKey ? "private" : "public"} JWK`);
-    if (jwkMatchesOp(entry, normalized, usage), normalized.kty === "oct")
+    if (jwkMatchesOp(entry, normalized, usage2), normalized.kty === "oct")
       return decode(normalized.k);
-    if (!Object.isFrozen(key)) {
-      const { key_ops } = key;
-      Array.isArray(key_ops) && Object.freeze(key_ops), Object.freeze(key);
+    if (!Object.isFrozen(key2)) {
+      const { key_ops } = key2;
+      Array.isArray(key_ops) && Object.freeze(key_ops), Object.freeze(key2);
     }
   } else {
-    if (!isKeyLike(key))
-      throw invalidKeyType(alg, key, secret);
+    if (!isKeyLike(key2))
+      throw invalidKeyType(alg, key2, secret);
     const expectedType = secret ? "secret" : requiresPrivateKey ? "private" : "public";
-    if (key.type !== expectedType && (secret || ["secret", "public", "private"].includes(key.type)))
-      throw new TypeError(`${tag(key)} instances must be of type "${expectedType}" for the ${alg} algorithm`);
-    if (isCryptoKey(key))
-      return key;
-    if (keyObject = key, keyObject.type === "secret")
+    if (key2.type !== expectedType && (secret || ["secret", "public", "private"].includes(key2.type)))
+      throw new TypeError(`${tag(key2)} instances must be of type "${expectedType}" for the ${alg} algorithm`);
+    if (isCryptoKey(key2))
+      return key2;
+    if (keyObject = key2, keyObject.type === "secret")
       return keyObject.export();
   }
   cache ||= /* @__PURE__ */ new WeakMap();
-  const cacheKey = key;
+  const cacheKey = key2;
   let cached = cache.get(cacheKey);
   if (cached?.[alg])
     return cached[alg];
@@ -328,17 +328,17 @@ var nist = {
   secp384r1: "P-384",
   secp521r1: "P-521"
 };
-var isCryptoKey = /* @__PURE__ */ __name((key) => {
-  if (key?.[Symbol.toStringTag] === "CryptoKey")
+var isCryptoKey = /* @__PURE__ */ __name((key2) => {
+  if (key2?.[Symbol.toStringTag] === "CryptoKey")
     return true;
   try {
-    return key instanceof CryptoKey;
+    return key2 instanceof CryptoKey;
   } catch {
     return false;
   }
 }, "isCryptoKey");
-var isKeyObject = /* @__PURE__ */ __name((key) => key?.[Symbol.toStringTag] === "KeyObject", "isKeyObject");
-var isKeyLike = /* @__PURE__ */ __name((key) => isCryptoKey(key) || isKeyObject(key), "isKeyLike");
+var isKeyObject = /* @__PURE__ */ __name((key2) => key2?.[Symbol.toStringTag] === "KeyObject", "isKeyObject");
+var isKeyLike = /* @__PURE__ */ __name((key2) => isCryptoKey(key2) || isKeyObject(key2), "isKeyLike");
 function message(msg, actual, ...types2) {
   if (types2.length > 2) {
     const last = types2.pop();
@@ -353,19 +353,19 @@ function invalidKeyType(alg, actual, secret) {
 }
 __name(invalidKeyType, "invalidKeyType");
 var unusable = /* @__PURE__ */ __name((name, prop = "algorithm.name") => new TypeError(`CryptoKey does not support this operation, its ${prop} must be ${name}`), "unusable");
-function checkUsage(key, usage) {
-  if (usage && !key.usages.includes(usage))
-    throw new TypeError(`CryptoKey does not support this operation, its usages must include ${usage}.`);
+function checkUsage(key2, usage2) {
+  if (usage2 && !key2.usages.includes(usage2))
+    throw new TypeError(`CryptoKey does not support this operation, its usages must include ${usage2}.`);
 }
 __name(checkUsage, "checkUsage");
-function checkModulusLength(alg, key) {
-  const { modulusLength } = key.algorithm;
+function checkModulusLength(alg, key2) {
+  const { modulusLength } = key2.algorithm;
   if (typeof modulusLength != "number" || modulusLength < 2048)
     throw new TypeError(`${alg} requires key modulusLength to be 2048 bits or larger`);
 }
 __name(checkModulusLength, "checkModulusLength");
-function checkCryptoKey(key, expected, usage) {
-  const algorithm = key.algorithm;
+function checkCryptoKey(key2, expected, usage2) {
+  const algorithm = key2.algorithm;
   if (algorithm.name !== expected.name)
     throw unusable(expected.name);
   if (expected.hash && algorithm.hash?.name !== expected.hash)
@@ -374,7 +374,7 @@ function checkCryptoKey(key, expected, usage) {
     throw unusable(expected.namedCurve, "algorithm.namedCurve");
   if (expected.length !== void 0 && algorithm.length !== expected.length)
     throw unusable(expected.length, "algorithm.length");
-  checkUsage(key, usage);
+  checkUsage(key2, usage2);
 }
 __name(checkCryptoKey, "checkCryptoKey");
 function snapshotJwk(jwk) {
@@ -401,8 +401,8 @@ async function jwkToKey(entry, jwk, extractable) {
   return keyData.kty !== "AKP" && delete keyData.alg, delete keyData.use, crypto.subtle.importKey("jwk", keyData, algorithm, keyData.ext ?? !isPrivate, jwk.key_ops ?? entry.usages[isPrivate ? 1 : 0]);
 }
 __name(jwkToKey, "jwkToKey");
-async function rawKey(key, expected, usage, extractable = false) {
-  return key instanceof Uint8Array && (key = await crypto.subtle.importKey("raw", key, expected, extractable, [usage])), checkCryptoKey(key, expected, usage), key;
+async function rawKey(key2, expected, usage2, extractable = false) {
+  return key2 instanceof Uint8Array && (key2 = await crypto.subtle.importKey("raw", key2, expected, extractable, [usage2])), checkCryptoKey(key2, expected, usage2), key2;
 }
 __name(rawKey, "rawKey");
 
@@ -510,7 +510,7 @@ function encodeCompactUnencodedPayload(payload) {
   }
 }
 __name(encodeCompactUnencodedPayload, "encodeCompactUnencodedPayload");
-async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedProtected) {
+async function verifySignature(jws, shared, key2, encodeUnencodedPayload, parsedProtected) {
   const { protected: encodedProtectedHeader, header, payload: inputPayload } = jws, protectedHeader = parsedProtected ?? parseProtectedHeader(encodedProtectedHeader);
   if (!isDisjoint(protectedHeader, header))
     throw new JWSInvalid("JWS Protected and JWS Unprotected Header Parameter names must be disjoint");
@@ -526,8 +526,8 @@ async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedP
     throw new JWSInvalid("JWS Payload must be a string or an Uint8Array instance");
   const signingPayload = b642 || typeof inputPayload != "string" ? inputPayload : encodeUnencodedPayload(inputPayload);
   let resolvedKey = false;
-  typeof key == "function" && (key = await key(protectedHeader, jws), resolvedKey = true);
-  const entry = jwsAlgorithm(alg), signingInput = concat(encodedProtectedHeader !== void 0 ? encode(encodedProtectedHeader) : new Uint8Array(), encode("."), typeof signingPayload == "string" ? shared[2] ??= encodeAsciiMember(signingPayload, "payload", JWSInvalid) : signingPayload), signature = decodeBase64url(jws.signature, "signature", JWSInvalid), verificationKey = await prepareKey(entry, key, "verify"), cryptoKey = await rawKey(verificationKey, entry.subtle, "verify");
+  typeof key2 == "function" && (key2 = await key2(protectedHeader, jws), resolvedKey = true);
+  const entry = jwsAlgorithm(alg), signingInput = concat(encodedProtectedHeader !== void 0 ? encode(encodedProtectedHeader) : new Uint8Array(), encode("."), typeof signingPayload == "string" ? shared[2] ??= encodeAsciiMember(signingPayload, "payload", JWSInvalid) : signingPayload), signature = decodeBase64url(jws.signature, "signature", JWSInvalid), verificationKey = await prepareKey(entry, key2, "verify"), cryptoKey = await rawKey(verificationKey, entry.subtle, "verify");
   entry.minRsaBits && checkModulusLength(entry.alg, cryptoKey);
   let verified = false;
   try {
@@ -541,13 +541,13 @@ async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedP
   return encodedProtectedHeader !== void 0 && (result.protectedHeader = protectedHeader), header !== void 0 && (result.unprotectedHeader = header), resolvedKey ? [{ ...result, key: verificationKey }, b642] : [result, b642];
 }
 __name(verifySignature, "verifySignature");
-async function verifyCompact(jws, shared, key) {
+async function verifyCompact(jws, shared, key2) {
   if (jws instanceof Uint8Array && (jws = decoder.decode(jws)), typeof jws != "string")
     throw new JWSInvalid("Compact JWS must be a string or Uint8Array");
   const { 0: protectedHeader, 1: payload, 2: signature, length } = jws.split(".");
   if (length !== 3)
     throw new JWSInvalid("Invalid Compact JWS");
-  return verifySignature({ payload, protected: protectedHeader, signature }, shared, key, encodeCompactUnencodedPayload);
+  return verifySignature({ payload, protected: protectedHeader, signature }, shared, key2, encodeCompactUnencodedPayload);
 }
 __name(verifyCompact, "verifyCompact");
 
@@ -645,8 +645,8 @@ function validateClaimsSet(protectedHeader, claimsSetBytes, options = {}) {
 __name(validateClaimsSet, "validateClaimsSet");
 
 // node_modules/.pnpm/jose@6.2.13/node_modules/jose/dist/webapi/jwt/verify.js
-async function jwtVerify(jwt, key, options) {
-  const [verified, b642] = await verifyCompact(jwt, prepareVerify(options), key);
+async function jwtVerify(jwt, key2, options) {
+  const [verified, b642] = await verifyCompact(jwt, prepareVerify(options), key2);
   if (!b642)
     throw new JWTInvalid("JWTs MUST NOT use unencoded payload");
   const payload = validateClaimsSet(verified.protectedHeader, verified.payload, options);
@@ -663,10 +663,10 @@ __name(isUsableJWK, "isUsableJWK");
 async function importWithAlgCache(cache2, jwk, entry) {
   const cached = cache2.get(jwk) || cache2.set(jwk, {}).get(jwk), { alg } = entry;
   if (cached[alg] === void 0) {
-    const pending2 = jwkToKey(entry, jwk, true).then((key) => {
-      if (key.type !== "public")
+    const pending2 = jwkToKey(entry, jwk, true).then((key2) => {
+      if (key2.type !== "public")
         throw new JWKSInvalid("JSON Web Key Set members must be public keys");
-      return cached[alg] = key, key;
+      return cached[alg] = key2, key2;
     }).catch((error) => {
       throw cached[alg] === pending2 && delete cached[alg], error;
     });
@@ -1310,13 +1310,13 @@ function agentNames(rows2) {
   return new Map(
     rows2.map((row) => {
       const read2 = /* @__PURE__ */ __name((text6) => text6 ? JSON.parse(text6)["agent.name"] : void 0, "read");
-      const active2 = read2(row.reported);
+      const active3 = read2(row.reported);
       const wanted = read2(row.wanted);
-      const state = !wanted || active2 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active2 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
+      const state = !wanted || active3 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active3 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
       return [
         row.box_id,
         {
-          label: active2 || row.label || void 0,
+          label: active3 || row.label || void 0,
           ...wanted && state ? { nameUpdate: { target: wanted, state } } : {}
         }
       ];
@@ -1342,10 +1342,10 @@ async function withAppearances(db, claws, records, connectorEnabled = false) {
     const used = /* @__PURE__ */ new Map();
     const tally = /* @__PURE__ */ __name((acct, kind, value) => {
       if (!value) return;
-      const key = `${acct}/${kind}`;
-      const m = used.get(key) ?? /* @__PURE__ */ new Map();
+      const key2 = `${acct}/${kind}`;
+      const m = used.get(key2) ?? /* @__PURE__ */ new Map();
       m.set(value, (m.get(value) ?? 0) + 1);
-      used.set(key, m);
+      used.set(key2, m);
     }, "tally");
     const rows2 = await inChunks(
       accounts,
@@ -1745,21 +1745,21 @@ __name(deskSignInLink, "deskSignInLink");
 async function supportChat(env, uid2) {
   const url = deskOrigin(env);
   const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
-  const key = env.CHATWOOT_IDENTITY_KEY ?? "";
-  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key || !uid2) return null;
+  const key2 = env.CHATWOOT_IDENTITY_KEY ?? "";
+  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key2 || !uid2) return null;
   return {
     url,
     websiteToken: token,
     identifier: uid2,
-    identifierHash: await hmac2(key, uid2)
+    identifierHash: await hmac2(key2, uid2)
   };
 }
 __name(supportChat, "supportChat");
-async function hmac2(key, text6) {
+async function hmac2(key2, text6) {
   const enc3 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
-    enc3.encode(key),
+    enc3.encode(key2),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
@@ -1778,6 +1778,119 @@ function framedByDesk(csp, origin) {
 }
 __name(framedByDesk, "framedByDesk");
 
+// worker/support-guides.ts
+var slug = /^[a-zA-Z0-9_-]{1,120}$/;
+var words = /* @__PURE__ */ __name((s) => new Set(
+  s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(
+    (w) => ![
+      "how",
+      "the",
+      "can",
+      "you",
+      "and",
+      "for",
+      "what",
+      "which",
+      "should",
+      "use",
+      "with",
+      "from",
+      "please",
+      "this",
+      "your"
+    ].includes(w)
+  )
+), "words");
+async function findGuide(request, origin, account2, portal, locale, question) {
+  const query2 = words(question);
+  if (!query2.size) return null;
+  const guides = await publishedGuides(request, origin, account2, portal, locale);
+  if (!guides) return null;
+  let best = null, score = 0;
+  for (const guide of guides) {
+    const tokens = words(guide.title);
+    const hits = [...query2].filter((w) => tokens.has(w)).length;
+    if (!hits || hits < Math.min(query2.size, 2)) continue;
+    if (hits === score) best = null;
+    if (hits > score) {
+      score = hits;
+      best = guide;
+    }
+  }
+  return best;
+}
+__name(findGuide, "findGuide");
+async function publishedGuides(request, origin, account2, portal, locale) {
+  if (!slug.test(portal) || !/^[a-z]{2,3}(?:-[a-zA-Z]{2,4})?$/.test(locale))
+    return null;
+  const guides = [];
+  const seen = /* @__PURE__ */ new Set();
+  let count;
+  for (let page = 1; page <= 6; page++) {
+    const result = await request(
+      "/api/v1/accounts/" + account2 + "/portals/" + portal + "/articles?status=published&locale=" + locale + "&page=" + page
+    );
+    const meta = result.meta;
+    if (!meta || !Number.isSafeInteger(meta.published_count) || meta.published_count < 1 || String(meta.current_page) !== String(page) || !Array.isArray(result.payload) || !result.payload.length)
+      return null;
+    count ??= meta.published_count;
+    if (count !== meta.published_count) return null;
+    for (const row of result.payload) {
+      if (!row || row.account_id !== account2 || row.locale !== locale || row.status !== "published" || !Number.isSafeInteger(row.id) || row.id < 1 || seen.has(row.id) || !Number.isSafeInteger(row.updated_at) || row.updated_at < 1 || typeof row.slug !== "string" || !slug.test(row.slug) || typeof row.title !== "string" || typeof row.content !== "string")
+        return null;
+      seen.add(row.id);
+      const title = row.title.trim(), text6 = row.content.trim();
+      if (!title || title.length > 200 || !text6 || text6.length > 8e3) continue;
+      guides.push({
+        id: row.id,
+        revision: row.updated_at,
+        title,
+        text: text6,
+        url: origin + "/hc/" + portal + "/articles/" + row.slug
+      });
+    }
+    if (seen.size >= count) return seen.size === count ? guides : null;
+  }
+  return null;
+}
+__name(publishedGuides, "publishedGuides");
+
+// worker/support-image.ts
+function decodeImage(data) {
+  const invalid2 = /* @__PURE__ */ __name(() => new HttpError(400, "Choose a PNG, JPEG or WebP image up to 1.4 MB."), "invalid");
+  if (typeof data !== "string" || data.length > 1866691) throw invalid2();
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(data);
+  if (!match) throw invalid2();
+  let raw;
+  try {
+    raw = atob(match[2]);
+  } catch {
+    throw invalid2();
+  }
+  const type = match[1];
+  if (raw.length > 14e5 || raw.length < 16 || !(type === "png" ? raw.startsWith("\x89PNG\r\n\n") : type === "jpeg" ? raw.startsWith("\xFF\xD8\xFF") : raw.startsWith("RIFF") && raw.slice(8, 12) === "WEBP"))
+    throw invalid2();
+  return new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], {
+    type: "image/" + type
+  });
+}
+__name(decodeImage, "decodeImage");
+async function readImage(db, ticket, id3, request) {
+  if (request.method !== "GET") return new Response(null, { status: 405 });
+  const row = await db.prepare(
+    "SELECT image_data FROM support_messages WHERE ticket_id = ? AND id = ?"
+  ).bind(ticket, Number(id3)).first();
+  if (!row?.image_data) throw new HttpError(404, "not found");
+  return new Response(decodeImage(row.image_data), {
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox"
+    }
+  });
+}
+__name(readImage, "readImage");
+
 // worker/reef-chat.ts
 var invitation = /^(.{1,80}) asks to check channel connections on cw42km for 15 minutes to find missed replies\. No messages or SSH access\. Chat #([1-9][0-9]{0,14})$/;
 
@@ -1790,8 +1903,8 @@ var OPEN_MAX = 50;
 var MESSAGES_MAX = 200;
 var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 function newTicketId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(9));
-  return "s" + [...bytes].map((b2) => ALPHABET[b2 % 32]).join("");
+  const bytes2 = crypto.getRandomValues(new Uint8Array(9));
+  return "s" + [...bytes2].map((b2) => ALPHABET[b2 % 32]).join("");
 }
 __name(newTicketId, "newTicketId");
 var INSERT_COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
@@ -1851,7 +1964,16 @@ __name(acceptsSessionOrigin, "acceptsSessionOrigin");
 function insertMessage(db, ticketId, input2, now) {
   const { by, name, kind, body: body8, originSession } = input2;
   if (kind === "customer" && input2.requestId) {
-    return db.prepare(insertKeyedMessage).bind(ticketId, by, name, kind, body8, now, input2.requestId);
+    return db.prepare(insertKeyedMessage).bind(
+      ticketId,
+      by,
+      name,
+      kind,
+      body8,
+      now,
+      input2.requestId,
+      input2.image ?? null
+    );
   }
   if (kind === "agent" && originSession) {
     return db.prepare(
@@ -1873,18 +1995,18 @@ function insertMessage(db, ticketId, input2, now) {
   ).bind(ticketId, by, name, kind, body8, now);
 }
 __name(insertMessage, "insertMessage");
-async function creationReceipt(db, account2, uid2, key, body8, box5, suppliedTitle) {
-  const bytes = await crypto.subtle.digest(
+async function creationReceipt(db, account2, uid2, key2, body8, box5, suppliedTitle) {
+  const bytes2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(
-      JSON.stringify([account2, uid2, key, body8, box5, suppliedTitle])
+      JSON.stringify([account2, uid2, key2, body8, box5, suppliedTitle])
     )
   );
-  const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes2)));
   return {
-    receipt: { key, digest: digest2 },
+    receipt: { key: key2, digest: digest2 },
     async lookup() {
-      const row = await db.prepare(findReceipt).bind(account2, uid2, key).first();
+      const row = await db.prepare(findReceipt).bind(account2, uid2, key2).first();
       if (!row) return null;
       if (row.creation_digest !== digest2) return "conflict";
       const ticket = await getTicket(db, row.id);
@@ -1965,10 +2087,25 @@ async function listTickets(db, filter, limit = 200) {
     const time3 = Date.parse(filter.after.updated);
     args.push(time3, time3, filter.after.id);
   }
+  const page = `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`;
+  const preview = filter.account && filter.includeLatest;
+  const columns = preview ? ", m.id AS latest_id, m.author_kind AS latest_kind, substr(m.body,1,160) AS latest_body" : "";
+  const join = preview ? `LEFT JOIN support_messages m ON m.ticket_id = t.id AND m.id = (
+      SELECT z.id FROM support_messages z WHERE z.ticket_id = t.id ORDER BY z.at DESC, z.id DESC LIMIT 1
+    )` : "";
   const rows2 = await db.prepare(
-    `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
+    `SELECT t.*${columns} FROM (${page}) t ${join} ORDER BY t.updated_at DESC, t.id`
   ).bind(...args, limit).all();
-  return rows2.results.map(toTicket);
+  return rows2.results.map((row) => {
+    const ticket = toTicket(row);
+    if (row.latest_id != null)
+      ticket.latest = {
+        id: row.latest_id,
+        kind: row.latest_kind,
+        body: row.latest_body
+      };
+    return ticket;
+  });
 }
 __name(listTickets, "listTickets");
 async function getTicket(db, id3) {
@@ -1989,7 +2126,7 @@ async function ticketMessagePage(db, id3, maySeeOrigin, sessionLink, before) {
     throw new HttpError(400, "This message page is unavailable.");
   const includeSession = !!sessionLink && await acceptsSessionOrigin(db);
   const rows2 = await db.prepare(
-    `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
+    `SELECT id, author_uid, author_name, author_kind, body, at, CASE WHEN image_data IS NULL THEN 0 ELSE 1 END AS has_image${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
        FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
        ORDER BY at DESC, id DESC LIMIT ?`
   ).bind(id3, at2, messageId, MESSAGES_MAX + 1).all();
@@ -2002,6 +2139,7 @@ async function ticketMessagePage(db, id3, maySeeOrigin, sessionLink, before) {
         author: m.author_name,
         kind: m.author_kind,
         body: m.body,
+        ...m.has_image ? { hasImage: true } : {},
         at: new Date(m.at).toISOString()
       };
       if (m.author_kind === "staff" && /^chatwoot:[1-9]\d*:[1-9]\d*$/.test(m.author_uid) && invitation.test(m.body))
@@ -2084,7 +2222,7 @@ async function customerReply(db, ticket, input2) {
   }
   if (!row || !Number.isSafeInteger(row.id))
     throw new Error("Unconfirmed support reply");
-  return row.body === input2.body ? row.id : null;
+  return row.body === input2.body && row.image_data === (input2.image ?? null) ? row.id : null;
 }
 __name(customerReply, "customerReply");
 async function reply(db, ticket, input2, now = Date.now()) {
@@ -2144,14 +2282,21 @@ function ticketStateWrite(db, id3, state, now, syncStatusInChatwoot = false) {
   ).bind(state, now, id3);
 }
 __name(ticketStateWrite, "ticketStateWrite");
+async function renameTicket(db, ticket, title) {
+  const write2 = db.prepare(
+    "UPDATE support_tickets SET title = ? WHERE id = ? AND account_id = ? AND title = ?"
+  ).bind(title, ticket.id, ticket.account, ticket.title);
+  return (await write2.run()).meta.changes === 1;
+}
+__name(renameTicket, "renameTicket");
 async function setBox(db, id3, box5, now = Date.now()) {
   await db.prepare(
     "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
   ).bind(box5, now, id3).run();
 }
 __name(setBox, "setBox");
-var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id) VALUES (?,?,?,?,?,?,?)";
-var readKeyedMessage = "SELECT id,body FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'";
+var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id,image_data) VALUES (?,?,?,?,?,?,?,?)";
+var readKeyedMessage = "SELECT id,body,image_data FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'";
 
 // worker/chatwoot-api.ts
 function emailAddresses(value) {
@@ -2282,7 +2427,8 @@ function textMessage(row, privateNote = false) {
     direction,
     text: text6,
     createdAt: created_at,
-    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name } : {},
+    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name, staffId: row.sender.id } : {},
+    ...Array.isArray(row.attachments) && row.attachments.some((a) => a?.file_type === "image") ? { hasImage: true } : {},
     ...platformSource ? { sourceId } : {}
   };
 }
@@ -2341,15 +2487,15 @@ function createChatwootReader(config, fetchImpl = fetch) {
     return `${accountPath}/conversations/${ref2.conversationId}`;
   }
   __name(conversationPath, "conversationPath");
-  async function request(path2, body8) {
+  async function request(path2, body8, ignoreBody = false) {
     const response = await fetchImpl(new URL(path2, base), {
       method: body8 === void 0 ? "GET" : "POST",
       headers: {
         Accept: "application/json",
         Authorization: `Bearer ${config.token}`,
-        ...body8 === void 0 ? {} : { "Content-Type": "application/json" }
+        ...body8 === void 0 || body8 instanceof FormData ? {} : { "Content-Type": "application/json" }
       },
-      body: body8 === void 0 ? void 0 : JSON.stringify(body8),
+      body: body8 instanceof FormData ? body8 : body8 === void 0 ? void 0 : JSON.stringify(body8),
       // Workers supports manual redirects. A 3xx fails the status check below.
       redirect: "manual",
       signal: AbortSignal.timeout(15e3)
@@ -2358,7 +2504,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       throw new ChatwootRateLimit(retryAt(response.headers.get("retry-after")));
     if (!response.ok)
       throw new ChatwootApiError(response.status, "Chatwoot request failed");
-    return object(await response.json());
+    return ignoreBody ? {} : object(await response.json());
   }
   __name(request, "request");
   async function requirePlatformInbox(inboxId) {
@@ -2369,6 +2515,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       throw new ChatwootDestinationChanged(
         "Platform inbox must require identity verification"
       );
+    return inbox2.inbox_identifier;
   }
   __name(requirePlatformInbox, "requirePlatformInbox");
   async function findContact(identifier) {
@@ -2415,6 +2562,43 @@ function createChatwootReader(config, fetchImpl = fetch) {
   }
   __name(verifyProvisionedConversation, "verifyProvisionedConversation");
   const reader = {
+    publishedGuide(portal, locale, question) {
+      return findGuide(
+        request,
+        base.origin,
+        config.accountId,
+        portal,
+        locale,
+        question
+      );
+    },
+    async checkDraft(link, remote, question) {
+      if (!link.expectedIdentifier || !question.trim())
+        throw new ChatwootApiError(409, "Unverified draft");
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      const path2 = conversationPath(link) + "/messages";
+      const page = await request(path2);
+      const rows2 = Array.isArray(page.payload) ? page.payload.map(object) : [];
+      const latest4 = rows2.find((row) => row.id === remote);
+      if (current5.state !== "open" || !latest4 || rows2.some((row) => !positiveId(row.id) || row.id > remote) || latest4.inbox_id !== link.inboxId || latest4.conversation_id !== link.conversationId || latest4.account_id !== void 0 && latest4.account_id !== link.accountId || textMessage(latest4)?.direction !== "incoming" || latest4.content !== question)
+        throw new ChatwootApiError(409, "Draft no longer current");
+    },
+    async privateDraft(link, remote, question, text6, reserve) {
+      await reader.checkDraft(link, remote, question);
+      if (!text6.trim() || !await reserve())
+        throw new ChatwootApiError(409, "Draft already claimed");
+      const path2 = conversationPath(link) + "/messages";
+      const result = await request(path2, {
+        message_type: "outgoing",
+        content_type: "text",
+        private: true,
+        content: text6
+      });
+      if (!positiveId(result.id) || result.private !== true || result.message_type !== 1 || result.status === "failed" || result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId)
+        throw new ChatwootApiError(502, "Check private note receipt");
+      return result.id;
+    },
     destinationProof,
     verifyLinkedContact,
     async conversation(ref2) {
@@ -2441,10 +2625,15 @@ function createChatwootReader(config, fetchImpl = fetch) {
       }
       const emailSubject = meta.channel === "Channel::Email" ? object(payload.additional_attributes ?? {}).mail_subject : void 0;
       const subject = typeof emailSubject === "string" ? emailSubject.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX).trim() : "";
+      const customTitle = object(
+        payload.custom_attributes ?? {}
+      ).arcforge_ticket_title;
       return {
+        ...typeof customTitle === "string" ? { platformTitle: customTitle } : {},
         inboxId: payload.inbox_id,
         state,
         updatedAt: payload.updated_at,
+        ...timestamp(payload.contact_last_seen_at) ? { contactLastSeen: payload.contact_last_seen_at } : {},
         lastMessageAt: timestamp(payload.last_message_at) ? payload.last_message_at : null,
         contactId: sender.id,
         channel,
@@ -2554,7 +2743,11 @@ function createChatwootReader(config, fetchImpl = fetch) {
         source_id: input2.reference,
         additional_attributes: {
           arcforge_ticket_ref: input2.reference,
-          arcforge_ticket_title: title
+          arcforge_ticket_title: title,
+          ...input2.agent && {
+            arcforge_agent_id: input2.agent.id,
+            arcforge_agent_name: input2.agent.name
+          }
         },
         status: DESK_STATE[state]
       });
@@ -2585,6 +2778,39 @@ function createChatwootReader(config, fetchImpl = fetch) {
       if (total === 1)
         return verifyProvisionedConversation(object(result.payload[0]), input2);
     },
+    // The account endpoint updates an agent's last-seen. Customer receipts
+    // use the API inbox's contact endpoint and its own signed identity.
+    async markContactSeen(link, identityKey, messageId) {
+      const identifier = link.expectedIdentifier;
+      if (!identifier || !PLATFORM_CONTACT.test(identifier))
+        throw new ChatwootDestinationChanged();
+      const inbox2 = await requirePlatformInbox(link.inboxId);
+      const row = await request(conversationPath(link));
+      const meta = object(row.meta), sender = object(meta.sender);
+      const last = object(row.last_non_activity_message ?? {});
+      const source = object(
+        object(last.conversation ?? {}).contact_inbox ?? {}
+      ).source_id;
+      if (row.id !== link.conversationId || row.account_id !== link.accountId || row.inbox_id !== link.inboxId || sender.id !== link.contactId || sender.identifier !== identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || typeof inbox2 !== "string" || !/^[a-zA-Z0-9_-]+$/.test(inbox2) || typeof source !== "string" || !/^[a-zA-Z0-9_:-]+$/.test(source))
+        throw new ChatwootDestinationChanged();
+      if (last.id !== messageId)
+        throw new ChatwootApiError(409, "Conversation changed");
+      const path2 = "/public/api/v1/inboxes/" + inbox2 + "/contacts/" + encodeURIComponent(source) + "/conversations/" + link.conversationId + "/update_last_seen";
+      const response = await fetchImpl(new URL(path2, base), {
+        method: "POST",
+        redirect: "manual",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          identifier_hash: await hmac2(identityKey, identifier)
+        }),
+        signal: AbortSignal.timeout(1e4)
+      });
+      if (!response.ok)
+        throw new ChatwootApiError(
+          response.status,
+          "Unable to mark conversation read"
+        );
+    },
     async provisionedReference(ref2) {
       const row = await request(conversationPath(ref2));
       const reference2 = object(
@@ -2609,6 +2835,24 @@ function createChatwootReader(config, fetchImpl = fetch) {
           "Chatwoot conversation reference changed"
         );
       return { ...verified, reference: reference2, identifier: contact.identifier };
+    },
+    // Only for a verified Platform API inbox with server-side merge support.
+    // Creation attributes remain the original receipt. Never copy other fields back.
+    async syncPlatformTitle(link, title, beforeSend) {
+      if (!link.expectedIdentifier || !title.trim() || title.length > TITLE_MAX)
+        throw new ChatwootApiError(400, "Invalid Platform metadata");
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      if (current5.platformTitle === title || !await beforeSend()) return;
+      await request(
+        conversationPath(link) + "/custom_attributes",
+        { merge: true, custom_attributes: { arcforge_ticket_title: title } },
+        true
+      );
+      const confirmed = await reader.conversation(link);
+      await verifyLinkedContact(link, confirmed);
+      if (confirmed.platformTitle !== title)
+        throw new ChatwootApiError(502, "Chatwoot title not confirmed");
     },
     async setPlatformStatus(link, state, beforeSend) {
       const current5 = await reader.conversation(link);
@@ -2637,15 +2881,28 @@ function createChatwootReader(config, fetchImpl = fetch) {
         );
       if (beforeSend && !await beforeSend())
         throw new ChatwootApiError(409, "Platform message is already claimed");
-      const result = await request(`${conversationPath(link)}/messages`, {
+      const fields2 = {
         content: message2.text,
         content_type: "text",
         message_type: message2.direction,
         private: privateNote,
         source_id: message2.sourceId
-      });
+      };
+      let payload = fields2;
+      if (message2.image) {
+        const form = new FormData();
+        for (const [key2, value] of Object.entries(fields2))
+          form.set(key2, String(value));
+        const file = decodeImage(message2.image);
+        form.append("attachments[]", file, "image." + file.type.slice(6));
+        payload = form;
+      }
+      const result = await request(
+        conversationPath(link) + "/messages",
+        payload
+      );
       const posted = textMessage(result, privateNote);
-      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || posted?.direction !== message2.direction)
+      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || message2.image && !posted?.hasImage || posted?.direction !== message2.direction)
         throw new ChatwootApiError(502, "unexpected Chatwoot message receipt");
       return posted.id;
     }
@@ -2658,7 +2915,7 @@ function findPlatformMessage(snapshot2, message2) {
   );
   if (matchingSource.length === 0) return void 0;
   const [existing] = matchingSource;
-  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || existing.text !== message2.text)
+  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || message2.image && !existing.hasImage || existing.text !== message2.text)
     throw new ChatwootApiError(409, "ambiguous Chatwoot message receipt");
   return existing.id;
 }
@@ -2803,14 +3060,14 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
     signature.match(/../g),
     (pair) => Number.parseInt(pair, 16)
   );
-  const key = await crypto.subtle.importKey(
+  const key2 = await crypto.subtle.importKey(
     "raw",
     encoder2.encode(config.secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["verify", "sign"]
   );
-  if (!await crypto.subtle.verify("HMAC", key, supplied, signed))
+  if (!await crypto.subtle.verify("HMAC", key2, supplied, signed))
     throw new ChatwootWebhookError(401, "invalid webhook signature");
   let reference2;
   try {
@@ -2833,7 +3090,7 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
   const receiptBytes = new Uint8Array(receiptPrefix.length + body8.length);
   receiptBytes.set(receiptPrefix);
   receiptBytes.set(body8, receiptPrefix.length);
-  const mac = await crypto.subtle.sign("HMAC", key, receiptBytes);
+  const mac = await crypto.subtle.sign("HMAC", key2, receiptBytes);
   const deliveryReceipt = Array.from(
     new Uint8Array(mac),
     (byte) => byte.toString(16).padStart(2, "0")
@@ -2873,7 +3130,7 @@ async function queueWebhook(db, ref2, now) {
   `);
   await db.batch([
     ...keys.map(
-      (key) => receipt2.bind(key, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
+      (key2) => receipt2.bind(key2, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
     ),
     db.prepare(
       `
@@ -3253,8 +3510,8 @@ function chatwootClaimsConfig(env) {
   };
 }
 __name(chatwootClaimsConfig, "chatwootClaimsConfig");
-function hex(bytes) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+function hex(bytes2) {
+  return Array.from(bytes2, (byte) => byte.toString(16).padStart(2, "0")).join(
     ""
   );
 }
@@ -3635,13 +3892,13 @@ function envelope(d) {
 }
 __name(envelope, "envelope");
 async function keyFor(d) {
-  const key = JSON.stringify([d.accountId, d.eventId, d.recipientId, d.channel]);
-  const bytes = await crypto.subtle.digest(
+  const key2 = JSON.stringify([d.accountId, d.eventId, d.recipientId, d.channel]);
+  const bytes2 = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(key)
+    new TextEncoder().encode(key2)
   );
   return Array.from(
-    new Uint8Array(bytes),
+    new Uint8Array(bytes2),
     (b2) => b2.toString(16).padStart(2, "0")
   ).join("");
 }
@@ -3692,17 +3949,17 @@ function notifications(services) {
   return {
     async enqueue(d) {
       if (!services.enabled || !await resolve(services, d)) return null;
-      const key = await keyFor(d);
+      const key2 = await keyFor(d);
       await services.store.update(
-        key,
+        key2,
         (existing) => existing ?? { delivery: envelope(d), state: "queued", attempts: 0 }
       );
-      return key;
+      return key2;
     },
-    async dispatch(key) {
+    async dispatch(key2) {
       if (!services.enabled) return;
       const claim3 = crypto.randomUUID();
-      const entry = await services.store.update(key, (existing) => {
+      const entry = await services.store.update(key2, (existing) => {
         return existing?.state === "queued" ? {
           ...existing,
           claim: claim3,
@@ -3715,12 +3972,12 @@ function notifications(services) {
       let state = "suppressed";
       let attempted = false;
       try {
-        const recipient = await keyFor(d) === key ? await resolve(services, d) : null;
+        const recipient = await keyFor(d) === key2 ? await resolve(services, d) : null;
         if (recipient) {
           attempted = true;
           const result = await services.send(
-            recipient.email ? { key, category: d.category, email: recipient.email } : {
-              key,
+            recipient.email ? { key: key2, category: d.category, email: recipient.email } : {
+              key: key2,
               category: d.category,
               accountId: d.accountId,
               recipientId: d.recipientId,
@@ -3737,7 +3994,7 @@ function notifications(services) {
         state = attempted ? "uncertain" : entry.attempts < 3 ? "queued" : "dead";
       }
       await services.store.update(
-        key,
+        key2,
         (current5) => current5?.state === "sending" && current5.claim === claim3 ? { ...current5, state } : current5
       );
       return state;
@@ -3749,9 +4006,9 @@ __name(notifications, "notifications");
 // worker/account/notice-store.ts
 function noticeStore(db, account2) {
   return {
-    async update(key, change3) {
+    async update(key2, change3) {
       for (let attempt = 0; attempt < 5; attempt++) {
-        const row = await db.prepare(selectDelivery).bind(account2, key).first();
+        const row = await db.prepare(selectDelivery).bind(account2, key2).first();
         const current5 = row ? JSON.parse(row.entry_json) : null;
         if (current5 && current5.delivery.accountId !== account2)
           throw new Error("Invalid account");
@@ -3766,7 +4023,7 @@ function noticeStore(db, account2) {
           JSON.stringify(next),
           Date.now(),
           account2,
-          key
+          key2
         ];
         const result = row ? await db.prepare(replaceDelivery).bind(...params, row.revision).run() : await db.prepare(insertDelivery).bind(...params, next.delivery.category).run();
         if (result.meta.changes === 1) return next;
@@ -3899,7 +4156,7 @@ async function processChatwootDelivery(db, reader, scope4, platformInboxId, now 
     `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
            l.destination_proof, t.account_id AS platform_account, t.opened_by,
-           m.author_kind, m.body, c.channel
+           m.author_kind, m.body, m.image_data, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
       JOIN support_tickets t ON t.id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
@@ -3960,7 +4217,8 @@ async function processChatwootDelivery(db, reader, scope4, platformInboxId, now 
   };
   const message2 = {
     sourceId: delivery.source_id,
-    ...platformMessage(pending2)
+    ...platformMessage(pending2),
+    ...pending2.image_data ? { image: pending2.image_data } : {}
   };
   let remoteId;
   let attempted = false;
@@ -4072,6 +4330,96 @@ async function delayCheck(db, messageId, now) {
 }
 __name(delayCheck, "delayCheck");
 
+// worker/support-read.ts
+function beforeMigration(error) {
+  return error instanceof Error && /no such table: support_read_positions|relation "support_read_positions" does not exist/i.test(
+    error.message
+  );
+}
+__name(beforeMigration, "beforeMigration");
+async function withReceipts(db, viewer4, tickets) {
+  if (!tickets.length) return tickets;
+  try {
+    const { results } = await db.prepare(
+      `SELECT r.ticket_id,r.message_id,r.unread FROM support_read_positions r
+ JOIN support_tickets t ON t.id=r.ticket_id WHERE t.account_id=? AND r.viewer=?`
+    ).bind(tickets[0].account, viewer4).all();
+    const positions = new Map(
+      results.map((r) => [
+        r.ticket_id,
+        { messageId: r.message_id, unread: r.unread === 1 }
+      ])
+    );
+    for (const t of tickets) t.receipt = positions.get(t.id) ?? null;
+  } catch (error) {
+    if (!beforeMigration(error)) throw error;
+  }
+  return tickets;
+}
+__name(withReceipts, "withReceipts");
+async function importContactSeen(db, ticket, viewer4, seen) {
+  try {
+    await db.prepare(
+      `INSERT INTO support_read_positions(ticket_id,viewer,message_id,unread)
+ SELECT m.ticket_id,?,m.id,0 FROM support_messages m
+ WHERE m.ticket_id=? AND m.author_kind='staff' AND m.at<=?
+ AND (m.chatwoot_message_id IS NOT NULL OR EXISTS (SELECT 1 FROM support_chatwoot_delivery d WHERE d.message_id=m.id AND d.remote_message_id IS NOT NULL))
+ AND m.id=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)
+ ON CONFLICT(ticket_id,viewer) DO UPDATE SET message_id=excluded.message_id,unread=0
+ WHERE support_read_positions.message_id<>excluded.message_id`
+    ).bind(viewer4, ticket, Math.floor(seen) * 1e3, ticket).run();
+  } catch (error) {
+    if (!beforeMigration(error)) throw error;
+  }
+}
+__name(importContactSeen, "importContactSeen");
+async function setReceipt(db, ctx, t, messageId, unread) {
+  const viewer4 = ctx.identity.uid;
+  if (!viewer4) return json({ error: "Not found" }, 404);
+  const row = await db.prepare(
+    `SELECT m.id,m.author_kind,COALESCE(m.chatwoot_message_id,d.remote_message_id) AS chatwoot_message_id,l.account_id,l.inbox_id,l.conversation_id,l.contact_id,l.destination_blocked
+ FROM support_messages m LEFT JOIN support_chatwoot_delivery d ON d.message_id=m.id LEFT JOIN support_chatwoot_links l ON l.ticket_id=m.ticket_id
+ WHERE m.ticket_id=? ORDER BY m.at DESC,m.id DESC LIMIT 1`
+  ).bind(t.id).first();
+  if (!row || row.id !== messageId)
+    return json({ error: "Conversation changed. Refresh and try again." }, 409);
+  if (!unread && viewer4 === t.openedBy && row.author_kind === "staff" && row.chatwoot_message_id && row.account_id && !t.channel) {
+    const desk = ctx.chatwootClaims?.();
+    if (!desk?.provision || row.destination_blocked || desk.accountId !== row.account_id || desk.provision.inboxId !== row.inbox_id)
+      return json({ error: "Unable to update read status." }, 503);
+    try {
+      await desk.reader.markContactSeen(
+        {
+          accountId: row.account_id,
+          inboxId: row.inbox_id,
+          conversationId: row.conversation_id,
+          contactId: row.contact_id,
+          expectedIdentifier: await platformContactIdentifier(
+            t.account,
+            viewer4
+          )
+        },
+        desk.provision.identityKey,
+        row.chatwoot_message_id
+      );
+    } catch (e) {
+      return json(
+        { error: "Unable to update read status." },
+        e instanceof ChatwootApiError && e.status === 409 ? 409 : 502
+      );
+    }
+  }
+  const saved = await db.prepare(
+    `INSERT INTO support_read_positions(ticket_id,viewer,message_id,unread)
+ SELECT ?,?,?,? WHERE ?=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)
+ ON CONFLICT(ticket_id,viewer) DO UPDATE SET message_id=excluded.message_id,unread=excluded.unread`
+  ).bind(t.id, viewer4, messageId, unread ? 1 : 0, messageId, t.id).run();
+  if (saved.meta.changes !== 1)
+    return json({ error: "Conversation changed. Refresh and try again." }, 409);
+  return json({ messageId, unread });
+}
+__name(setReceipt, "setReceipt");
+
 // worker/chatwoot-sync.ts
 var CHATWOOT_INBOUND_CRON = "* * * * *";
 function referenceValues3(ref2) {
@@ -4082,7 +4430,7 @@ async function findLink(db, ref2) {
   return db.prepare(
     `
     SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
-           t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
+           t.title, t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
       FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
   `
@@ -4253,7 +4601,7 @@ async function applySnapshot(db, claim3, link, snapshot2, now) {
   ]);
 }
 __name(applySnapshot, "applySnapshot");
-async function processChatwootInbound(db, reader, platformInboxId) {
+async function processChatwootInbound(db, reader, platformInboxId, syncTitles = false) {
   const claim3 = await claimChatwootConversation(db);
   if (!claim3) return "idle";
   try {
@@ -4270,7 +4618,7 @@ async function processChatwootInbound(db, reader, platformInboxId) {
       await completeChatwootConversation(db, claim3);
       return "held";
     }
-    const snapshot2 = await readLinkedChatwootConversation(reader, {
+    const destination = {
       ...claim3,
       contactId: link.contact_id,
       destinationProof: link.destination_proof,
@@ -4278,8 +4626,44 @@ async function processChatwootInbound(db, reader, platformInboxId) {
         link.platform_account,
         link.opened_by
       )
-    });
+    };
+    const snapshot2 = await readLinkedChatwootConversation(reader, destination);
     await applySnapshot(db, claim3, link, snapshot2, Date.now());
+    if (claim3.inboxId === platformInboxId && snapshot2.channel === "Channel::Api" && snapshot2.contactLastSeen)
+      await importContactSeen(
+        db,
+        link.ticket_id,
+        link.opened_by,
+        snapshot2.contactLastSeen
+      );
+    if (syncTitles && claim3.inboxId === platformInboxId && destination.expectedIdentifier && snapshot2.channel === "Channel::Api" && snapshot2.platformTitle !== link.title) {
+      await reader.syncPlatformTitle(
+        destination,
+        link.title,
+        async () => Boolean(
+          await db.prepare(
+            `
+        SELECT 1 FROM support_chatwoot_inbound q
+        JOIN support_chatwoot_links l ON l.account_id=q.account_id AND l.inbox_id=q.inbox_id AND l.conversation_id=q.conversation_id
+        JOIN support_tickets t ON t.id=l.ticket_id
+        WHERE q.account_id=? AND q.inbox_id=? AND q.conversation_id=? AND q.revision=? AND q.lease_token=? AND q.lease_until>?
+        AND l.destination_blocked=0 AND l.contact_id=? AND l.destination_proof IS NULL
+        AND t.id=? AND t.account_id=? AND t.opened_by=? AND t.title=?
+      `
+          ).bind(
+            ...referenceValues3(claim3),
+            claim3.revision,
+            claim3.leaseToken,
+            Date.now(),
+            link.contact_id,
+            link.ticket_id,
+            link.platform_account,
+            link.opened_by,
+            link.title
+          ).first()
+        )
+      );
+    }
     await completeChatwootConversation(db, claim3);
     return "processed";
   } catch (error) {
@@ -4321,6 +4705,7 @@ async function flushBridge(env, db) {
   });
   const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
   const provision = chatwootProvisionConfig(env);
+  const syncTitles = env.CHATWOOT_BRIDGE_TITLE_MERGE === "true";
   const syncToDesk = chatwootStatusConfigured(env);
   const outcomes = await Promise.allSettled([
     pruneChatwootWebhookReceipts(db),
@@ -4328,10 +4713,11 @@ async function flushBridge(env, db) {
       const result = await processChatwootInbound(
         db,
         reader,
-        provision?.inboxId
+        provision?.inboxId,
+        syncTitles
       );
       if (result === "idle" && syncToDesk && await enqueueChatwootRecheck(db, scope4))
-        await processChatwootInbound(db, reader, provision?.inboxId);
+        await processChatwootInbound(db, reader, provision?.inboxId, syncTitles);
     })(),
     syncToDesk ? processChatwootDelivery(db, reader, scope4, platformInbox) : void 0,
     provision ? processChatwootProvision(db, reader, provision) : void 0,
@@ -4371,30 +4757,30 @@ function valueToString(value) {
 __name(valueToString, "valueToString");
 function stringifyRequestData(data) {
   const pairs = [];
-  function encode2(key, value) {
+  function encode2(key2, value) {
     if (value === void 0) {
       return;
     }
     if (value === null || typeof value !== "object" || value instanceof Date) {
-      pairs.push(encodeQueryValue(key) + "=" + encodeQueryValue(valueToString(value)));
+      pairs.push(encodeQueryValue(key2) + "=" + encodeQueryValue(valueToString(value)));
       return;
     }
     if (Array.isArray(value)) {
       for (let i = 0; i < value.length; i++) {
         if (value[i] !== void 0) {
-          encode2(key + "[" + i + "]", value[i]);
+          encode2(key2 + "[" + i + "]", value[i]);
         }
       }
       return;
     }
     for (const k of Object.keys(value)) {
-      encode2(key + "[" + k + "]", value[k]);
+      encode2(key2 + "[" + k + "]", value[k]);
     }
   }
   __name(encode2, "encode");
   if (typeof data === "object" && data !== null) {
-    for (const key of Object.keys(data)) {
-      encode2(key, data[key]);
+    for (const key2 of Object.keys(data)) {
+      encode2(key2, data[key2]);
     }
   }
   return pairs.join("&");
@@ -4480,9 +4866,9 @@ function removeNullish(obj) {
   if (typeof obj !== "object") {
     throw new Error("Argument must be an object");
   }
-  return Object.keys(obj).reduce((result, key) => {
-    if (obj[key] != null) {
-      result[key] = obj[key];
+  return Object.keys(obj).reduce((result, key2) => {
+    if (obj[key2] != null) {
+      result[key2] = obj[key2];
     }
     return result;
   }, {});
@@ -4518,8 +4904,8 @@ __name(isObject2, "isObject");
 function flattenAndStringify(data) {
   const result = {};
   const step = /* @__PURE__ */ __name((obj, prevKey) => {
-    Object.entries(obj).forEach(([key, value]) => {
-      const newKey = prevKey ? `${prevKey}[${key}]` : key;
+    Object.entries(obj).forEach(([key2, value]) => {
+      const newKey = prevKey ? `${prevKey}[${key2}]` : key2;
       if (isObject2(value)) {
         if (!(value instanceof Uint8Array) && !Object.prototype.hasOwnProperty.call(value, "data")) {
           return step(value, newKey);
@@ -4580,9 +4966,9 @@ function createApiKeyAuthenticator(apiKey) {
   return authenticator;
 }
 __name(createApiKeyAuthenticator, "createApiKeyAuthenticator");
-function dateTimeReplacer(key, value) {
-  if (this[key] instanceof Date) {
-    return Math.floor(this[key].getTime() / 1e3).toString();
+function dateTimeReplacer(key2, value) {
+  if (this[key2] instanceof Date) {
+    return Math.floor(this[key2].getTime() / 1e3).toString();
   }
   return value;
 }
@@ -4612,8 +4998,8 @@ function parseHttpHeaderAsString(header) {
 }
 __name(parseHttpHeaderAsString, "parseHttpHeaderAsString");
 function parseHeadersForFetch(headers2) {
-  return Object.entries(headers2).map(([key, value]) => {
-    return [key, parseHttpHeaderAsString(value)];
+  return Object.entries(headers2).map(([key2, value]) => {
+    return [key2, parseHttpHeaderAsString(value)];
   });
 }
 __name(parseHeadersForFetch, "parseHeadersForFetch");
@@ -4956,11 +5342,11 @@ var SubtleCryptoProvider = class extends CryptoProvider {
   /** @override */
   async computeHMACSignatureAsync(payload, secret) {
     const encoder3 = new TextEncoder();
-    const key = await this.subtleCrypto.importKey("raw", encoder3.encode(secret), {
+    const key2 = await this.subtleCrypto.importKey("raw", encoder3.encode(secret), {
       name: "HMAC",
       hash: { name: "SHA-256" }
     }, false, ["sign"]);
-    const signatureBuffer = await this.subtleCrypto.sign("hmac", key, encoder3.encode(payload));
+    const signatureBuffer = await this.subtleCrypto.sign("hmac", key2, encoder3.encode(payload));
     const signatureBytes = new Uint8Array(signatureBuffer);
     const signatureHexCodes = new Array(signatureBytes.length);
     for (let i = 0; i < signatureBytes.length; i++) {
@@ -6430,14 +6816,14 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
    * still be buffered/parsed and handled by _jsonResponseHandler -- see
    * makeRequest)
    */
-  _streamingResponseHandler(requestEvent, usage, callback) {
+  _streamingResponseHandler(requestEvent, usage2, callback) {
     return (res) => {
       const headers2 = res.getHeaders();
       this._emitStripeNotice(headers2);
       const streamCompleteCallback = /* @__PURE__ */ __name(() => {
         const responseEvent = this._makeResponseEvent(requestEvent, res.getStatusCode(), headers2);
         this._stripe._emitter.emit("response", responseEvent);
-        this._recordRequestMetrics(this._getRequestId(headers2), responseEvent.elapsed, usage);
+        this._recordRequestMetrics(this._getRequestId(headers2), responseEvent.elapsed, usage2);
       }, "streamCompleteCallback");
       const stream = res.toStream(streamCompleteCallback);
       this._addHeadersDirectlyToObject(stream, headers2);
@@ -6449,7 +6835,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
    * parses the JSON and returns it (i.e. passes it to the callback) if there
    * is no "error" field. Otherwise constructs/passes an appropriate Error.
    */
-  _jsonResponseHandler(requestEvent, apiMode, usage, timeout, requestRetries, callback) {
+  _jsonResponseHandler(requestEvent, apiMode, usage2, timeout, requestRetries, callback) {
     return (res) => {
       const headers2 = res.getHeaders();
       this._emitStripeNotice(headers2);
@@ -6496,7 +6882,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
         });
       }).then((jsonResponse) => {
         this._stripe._emitter.emit("response", responseEvent);
-        this._recordRequestMetrics(requestId, responseEvent.elapsed, usage);
+        this._recordRequestMetrics(requestId, responseEvent.elapsed, usage2);
         const rawResponse = res.getRawResponse();
         if (rawResponse !== null && typeof rawResponse === "object" && !("statusCode" in rawResponse)) {
           Object.defineProperty(rawResponse, "statusCode", {
@@ -6638,7 +7024,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
       });
     }
   }
-  _recordRequestMetrics(requestId, requestDurationMs, usage) {
+  _recordRequestMetrics(requestId, requestDurationMs, usage2) {
     if (this._stripe.getTelemetryEnabled() && requestId) {
       if (this._stripe._prevRequestMetrics.length > this._maxBufferedRequestMetric) {
         this._stripe._platformFunctions.emitWarning("Request metrics buffer is full, dropping telemetry message.");
@@ -6647,14 +7033,14 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
           request_id: requestId,
           request_duration_ms: requestDurationMs
         };
-        if (usage && usage.length > 0) {
-          m.usage = usage;
+        if (usage2 && usage2.length > 0) {
+          m.usage = usage2;
         }
         this._stripe._prevRequestMetrics.push(m);
       }
     }
   }
-  _rawRequest(method, path2, params, options, usage) {
+  _rawRequest(method, path2, params, options, usage2) {
     return new Promise((resolve2, reject3) => {
       try {
         const requestMethod = method.toUpperCase();
@@ -6672,7 +7058,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
           headers: processed.headers,
           settings: processed.settings,
           streaming: processed.streaming
-        }, usage || ["raw_request"], (err, response) => {
+        }, usage2 || ["raw_request"], (err, response) => {
           if (err) {
             reject3(err);
           } else {
@@ -6690,7 +7076,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
   /**
    * This is the main HTTP method that all resources eventually call
    */
-  _request(method, host, path2, data, authenticator, options, usage = [], callback, requestDataProcessor = null) {
+  _request(method, host, path2, data, authenticator, options, usage2 = [], callback, requestDataProcessor = null) {
     let requestData;
     authenticator = authenticator ?? this._stripe._authenticator;
     validatePath(path2);
@@ -6732,9 +7118,9 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
             res.dispose?.();
             return retryRequest(makeRequest, apiVersion, headers2, requestRetries);
           } else if (options.streaming && res.getStatusCode() < 400) {
-            return this._streamingResponseHandler(requestEvent, usage, callback)(res);
+            return this._streamingResponseHandler(requestEvent, usage2, callback)(res);
           } else {
-            return this._jsonResponseHandler(requestEvent, apiMode, usage, timeout, requestRetries, callback)(res);
+            return this._jsonResponseHandler(requestEvent, apiMode, usage2, timeout, requestRetries, callback)(res);
           }
         }).catch((error) => {
           if (error instanceof HttpClientRuntimeError) {
@@ -6809,9 +7195,9 @@ var coerceV2RequestObject = /* @__PURE__ */ __name((data, schema) => {
   }
   const obj = data;
   const result = {};
-  for (const key of Object.keys(obj)) {
-    const fieldSchema = schema.fields[key];
-    result[key] = fieldSchema ? coerceV2RequestData(obj[key], fieldSchema) : obj[key];
+  for (const key2 of Object.keys(obj)) {
+    const fieldSchema = schema.fields[key2];
+    result[key2] = fieldSchema ? coerceV2RequestData(obj[key2], fieldSchema) : obj[key2];
   }
   return result;
 }, "coerceV2RequestObject");
@@ -6856,9 +7242,9 @@ var coerceV2ResponseObject = /* @__PURE__ */ __name((data, schema) => {
     return data;
   }
   const obj = data;
-  for (const key of Object.keys(schema.fields)) {
-    if (key in obj) {
-      obj[key] = coerceV2ResponseData(obj[key], schema.fields[key]);
+  for (const key2 of Object.keys(schema.fields)) {
+    if (key2 in obj) {
+      obj[key2] = coerceV2ResponseData(obj[key2], schema.fields[key2]);
     }
   }
   return obj;
@@ -7253,7 +7639,7 @@ var StripeResource = class {
     const host = apiBase ? this._stripe.resolveBaseAddress(apiBase) : null;
     const streaming = processed.streaming || !!spec?.streaming;
     const headers2 = Object.assign(processed.headers, spec?.headers);
-    const usage = spec?.usage || [];
+    const usage2 = spec?.usage || [];
     try {
       if (spec?.validator) {
         spec.validator(data, { headers: headers2 });
@@ -7295,7 +7681,7 @@ var StripeResource = class {
         headers: headers2,
         settings: processed.settings,
         streaming
-      }, usage, requestCallback, this.requestDataProcessor?.bind(this));
+      }, usage2, requestCallback, this.requestDataProcessor?.bind(this));
     });
     if (spec?.methodType) {
       Object.assign(innerPromise, makeAutoPaginationMethods(this, params ? { ...params } : {}, options, requestMethod, path2, spec, innerPromise));
@@ -23694,7 +24080,7 @@ var Stripe = class _Stripe {
       ..._Stripe.aiAgent ? { ai_agent: _Stripe.aiAgent } : {}
     };
   }
-  constructor(key, config = {}, constructorOptions) {
+  constructor(key2, config = {}, constructorOptions) {
     this._authenticator = null;
     const props = this._getPropsFromConfig(config);
     this._platformFunctions = _Stripe._platformFunctions;
@@ -23730,7 +24116,7 @@ var Stripe = class _Stripe {
     if (props.appInfo) {
       this._setAppInfo(props.appInfo);
     }
-    this._setAuthenticator(key, props.authenticator || null);
+    this._setAuthenticator(key2, props.authenticator || null);
     this.errors = Error_exports;
     this.Decimal = Decimal;
     this.webhooks = _Stripe.webhooks;
@@ -23832,17 +24218,17 @@ var Stripe = class _Stripe {
   /**
    * @private
    */
-  _setAuthenticator(key, authenticator) {
-    if (!key && !authenticator) {
+  _setAuthenticator(key2, authenticator) {
+    if (!key2 && !authenticator) {
       authenticator = this._platformFunctions.createDefaultAuthenticator();
     }
-    if (key && authenticator) {
+    if (key2 && authenticator) {
       throw new Error("Can't specify both apiKey and authenticator");
     }
-    if (!key && !authenticator) {
+    if (!key2 && !authenticator) {
       throw new Error("Neither apiKey nor config.authenticator provided");
     }
-    this._authenticator = key ? createApiKeyAuthenticator(key) : authenticator;
+    this._authenticator = key2 ? createApiKeyAuthenticator(key2) : authenticator;
   }
   /**
    * @private
@@ -24038,8 +24424,8 @@ var Stripe = class _Stripe {
    * @private
    * This may be removed in the future.
    */
-  _setApiField(key, value) {
-    this._api[key] = value;
+  _setApiField(key2, value) {
+    this._api[key2] = value;
   }
   /**
    * @private
@@ -24048,8 +24434,8 @@ var Stripe = class _Stripe {
    *
    * It may be deprecated and removed in the future.
    */
-  getApiField(key) {
-    return this._api[key];
+  getApiField(key2) {
+    return this._api[key2];
   }
   _buildEventNotification(parsed) {
     if (parsed.object === "event") {
@@ -24184,13 +24570,16 @@ var stripe_esm_worker_default = Stripe;
 
 // worker/claws.ts
 var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-function parseClaws(raw) {
+function parseClaws(raw, strictAccount) {
   if (!raw) return [];
   const value = JSON.parse(raw);
   if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
-  return value.filter(
-    (c) => typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname)
-  );
+  return value.filter((c) => {
+    const valid = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
+    if (!valid && strictAccount && c?.account === strictAccount)
+      throw new Error("invalid account inventory");
+    return valid;
+  });
 }
 __name(parseClaws, "parseClaws");
 function clawsFor(email, records, on = []) {
@@ -24440,12 +24829,12 @@ var crypto2 = {
       }, "digest")
     }), "update")
   }), "createHash"),
-  createHmac: /* @__PURE__ */ __name((type, key) => ({
+  createHmac: /* @__PURE__ */ __name((type, key2) => ({
     update: /* @__PURE__ */ __name((x) => ({
       digest: /* @__PURE__ */ __name(async () => Buffer2.from(
         await Crypto.subtle.sign(
           "HMAC",
-          await Crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+          await Crypto.subtle.importKey("raw", key2, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
           textEncoder.encode(x)
         )
       ), "digest")
@@ -26081,8 +26470,8 @@ function md5(x) {
   return crypto2.createHash("md5").update(x).digest("hex");
 }
 __name(md5, "md5");
-function hmac3(key, x) {
-  return crypto2.createHmac("sha256", key).update(x).digest();
+function hmac3(key2, x) {
+  return crypto2.createHmac("sha256", key2).update(x).digest();
 }
 __name(hmac3, "hmac");
 function sha256(x) {
@@ -26290,13 +26679,13 @@ function parse(x, state, parsers2, handle, transform) {
       let i = 1;
       const relation = state[x2.readUInt32BE(i)];
       i += 4;
-      const key = x2[i] === 75;
+      const key2 = x2[i] === 75;
       handle(
-        key || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
+        key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
         {
           command: "delete",
           relation,
-          key
+          key: key2
         }
       );
     }, "D"),
@@ -26304,14 +26693,14 @@ function parse(x, state, parsers2, handle, transform) {
       let i = 1;
       const relation = state[x2.readUInt32BE(i)];
       i += 4;
-      const key = x2[i] === 75;
-      const xs = key || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
+      const key2 = x2[i] === 75;
+      const xs = key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
       xs && (i = xs.i);
       const { row } = tuples(x2, relation.columns, i + 3, transform);
       handle(row, {
         command: "update",
         relation,
-        key,
+        key: key2,
         old: xs && xs.row
       });
     }, "U"),
@@ -26340,8 +26729,8 @@ function parseEvent(x) {
   const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
   if (!xs)
     throw new Error("Malformed subscribe pattern: " + x);
-  const [, command, path2, key] = xs;
-  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key ? "=" + key : "");
+  const [, command, path2, key2] = xs;
+  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key2 ? "=" + key2 : "");
 }
 __name(parseEvent, "parseEvent");
 
@@ -26981,10 +27370,10 @@ __name(pgBackupData, "pgBackupData");
 
 // worker/credits.ts
 function creditsMode(env) {
-  const key = env.STRIPE_SECRET_KEY || "";
-  if (env.CREDITS_MODE === "sandbox" && /^(?:sk|rk)_test_.+/.test(key))
+  const key2 = env.STRIPE_SECRET_KEY || "";
+  if (env.CREDITS_MODE === "sandbox" && /^(?:sk|rk)_test_.+/.test(key2))
     return false;
-  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key) && (stripeTax(env) || gstRates(env)))
+  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key2) && (stripeTax(env) || gstRates(env)))
     return true;
   return null;
 }
@@ -26995,6 +27384,7 @@ var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var reject = /* @__PURE__ */ __name((status2, message2) => {
   throw new Rejection(status2, message2);
 }, "reject");
+var faceValueSku = "credits-face-50";
 function packs(env) {
   let rows2;
   try {
@@ -27019,7 +27409,7 @@ function configured(env) {
   }
   const live = creditsMode(env);
   const data = consoleData(env);
-  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") && !(live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.usage_product_id !== void 0 && (!UUID.test(mc.usage_product_id) || mc.usage_product_id === mc.credit_product_id || mc.ai_product_id != null) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
     reject(503, "Credits are not configured");
   return {
     live,
@@ -27034,12 +27424,13 @@ function configured(env) {
   };
 }
 __name(configured, "configured");
-function metronomeClient(key) {
+function metronomeClient(key2) {
   return async (method, path2, body8) => {
     const res = await fetch(METRONOME + path2, {
       method,
+      redirect: "manual",
       headers: {
-        authorization: "Bearer " + key,
+        authorization: "Bearer " + key2,
         "content-type": "application/json"
       },
       body: body8 === void 0 ? void 0 : JSON.stringify(body8),
@@ -27067,61 +27458,210 @@ var hour = /* @__PURE__ */ __name((ms) => {
   d.setUTCMinutes(0, 0, 0);
   return d;
 }, "hour");
+function unavailable2() {
+  return reject(503, "Credits provider unavailable");
+}
+__name(unavailable2, "unavailable");
+function single(reply2, requireCursor = false) {
+  const data = at(reply2.data, "data");
+  if (reply2.status !== 200 || !Array.isArray(data) || data.length > 1 || requireCursor && at(reply2.data, "next_page") !== null || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null || data.length && !text2(at(data[0], "id")))
+    unavailable2();
+  return data[0];
+}
+__name(single, "single");
+function active(record3, now) {
+  const start2 = Date.parse(text2(at(record3, "starting_at")) ?? "");
+  const end = at(record3, "ending_before");
+  return start2 <= now && (end == null || now < Date.parse(text2(end) ?? ""));
+}
+__name(active, "active");
+function noInvoiceSchedule(schedule) {
+  if (schedule == null) return true;
+  const items = at(schedule, "schedule_items");
+  return typeof schedule === "object" && !Array.isArray(schedule) && Object.keys(schedule).every(
+    (key2) => ["credit_type", "schedule_items", "do_not_invoice"].includes(key2)
+  ) && at(schedule, "do_not_invoice") === false && Array.isArray(items) && items.length === 0;
+}
+__name(noInvoiceSchedule, "noInvoiceSchedule");
+function checkContract(record3, customer, mc, now) {
+  const id3 = text2(at(record3, "id"));
+  const commits = at(record3, "commits");
+  const credits = at(record3, "credits") ?? [];
+  if (!Array.isArray(commits) || !Array.isArray(credits) || !Array.isArray(at(record3, "transitions")) || !Array.isArray(at(record3, "scheduled_charges")) || commits.some(
+    (c) => at(c, "type") !== "PREPAID" || !noInvoiceSchedule(at(c, "invoice_schedule")) || at(c, "invoice_contract") != null
+  ) || credits.some((c) => at(c, "invoice_schedule") != null))
+    unavailable2();
+  if (!id3 || at(record3, "customer_id") !== customer || at(record3, "rate_card_id") !== mc.rate_card_id || !active(record3, now) || [
+    "archived_at",
+    "minimum_config",
+    "hierarchy_configuration",
+    "billing_provider_configuration",
+    "customer_billing_provider_configuration",
+    "prepaid_balance_threshold_configuration",
+    "spend_threshold_configuration"
+  ].some((k) => at(record3, k) != null) || [
+    "usage_filter",
+    "credit_type_conversion_schedules",
+    "discounts",
+    "billing_provider_configuration_schedule",
+    "scheduled_charges",
+    "subscriptions",
+    "recurring_commits",
+    "recurring_credits",
+    "transitions",
+    "professional_services"
+  ].some(
+    (k) => at(record3, k) != null && (!Array.isArray(at(record3, k)) || rows(at(record3, k)).length)
+  ) || Object.values(at(record3, "has_more") ?? {}).some((v) => v !== false))
+    unavailable2();
+  if (mc.usage_product_id) {
+    const schedule = at(record3, "usage_statement_schedule");
+    const anchor = text2(at(schedule, "billing_anchor_date")) ?? "";
+    if (!UUID.test(id3) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id3 === customer || !["MONTHLY", "monthly"].includes(text2(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
+      unavailable2();
+  }
+  return id3;
+}
+__name(checkContract, "checkContract");
+async function checkEntitlement(metronome, customer, contract, mc, now) {
+  const reply2 = await metronome(
+    "POST",
+    "/v1/contracts/getContractRateSchedule",
+    {
+      customer_id: customer,
+      contract_id: contract,
+      at: new Date(now).toISOString(),
+      selectors: [{ product_id: mc.usage_product_id }]
+    }
+  );
+  const data = at(reply2.data, "data");
+  if (reply2.status !== 200 || !Array.isArray(data) || data.length !== 1 || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null)
+    unavailable2();
+  const row = data[0];
+  const rate = at(row, "override_rate") ?? at(row, "list_rate");
+  const noGroups = /* @__PURE__ */ __name((value) => value == null || typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0, "noGroups");
+  if (at(row, "product_id") !== mc.usage_product_id || at(row, "rate_card_id") !== mc.rate_card_id || at(row, "entitled") !== true || !active(row, now) || !noGroups(at(row, "pricing_group_values")) || !noGroups(at(rate, "pricing_group_values")) || at(row, "billing_frequency") !== void 0 && at(row, "billing_frequency") !== "MONTHLY" || at(row, "minimum_config") != null || at(rate, "rate_type") !== "FLAT" || at(rate, "price") !== 1 || at(rate, "minimum_config") != null || at(rate, "tiers") != null && (!Array.isArray(at(rate, "tiers")) || rows(at(rate, "tiers")).length) || at(rate, "credit_type", "id") !== mc.credit_type_id || !["AUD", "AUD (dollars)"].includes(
+    text2(at(rate, "credit_type", "name")) ?? ""
+  ))
+    unavailable2();
+}
+__name(checkEntitlement, "checkEntitlement");
 async function ensureContract(db, metronome, mc, accountId, now) {
-  const row = await db.prepare("SELECT * FROM credit_accounts WHERE account_id = ?").bind(accountId).first();
-  if (row?.metronome_contract_id)
+  return resolveContract(db, metronome, mc, accountId, now, null);
+}
+__name(ensureContract, "ensureContract");
+async function resolveContract(db, metronome, mc, accountId, now, pin) {
+  const link = /* @__PURE__ */ __name(() => db.prepare("SELECT * FROM credit_accounts WHERE account_id = ?").bind(accountId).first(), "link");
+  const row = await link();
+  if (row?.metronome_contract_id && !mc.usage_product_id)
     return {
       customer: row.metronome_customer_id,
       contract: row.metronome_contract_id
     };
-  let customer = row?.metronome_customer_id;
-  if (!customer) {
-    const found = await metronome(
+  const found = single(
+    await metronome(
       "GET",
       "/v1/customers?ingest_alias=" + encodeURIComponent(accountId)
-    );
-    if (found.status !== 200) reject(503, "Credits provider unavailable");
-    customer = text2(at(found.data, "data", 0, "id"));
-    if (!customer) {
-      const made2 = await metronome("POST", "/v1/customers", {
-        name: accountId,
-        ingest_aliases: [accountId]
-      });
-      customer = made2.status === 200 ? text2(at(made2.data, "data", "id")) : void 0;
-      if (!customer) reject(503, "Credits provider unavailable");
-    }
-    await db.prepare(
-      "INSERT INTO credit_accounts(account_id, metronome_customer_id) VALUES (?, ?) ON CONFLICT(account_id) DO NOTHING"
-    ).bind(accountId, customer).run();
-  }
-  let contract;
-  const made = await metronome("POST", "/v1/contracts/create", {
-    customer_id: customer,
-    rate_card_id: mc.rate_card_id,
-    starting_at: hour(now).toISOString(),
-    uniqueness_key: "credits-" + accountId
-  });
-  if (made.status === 200) contract = text2(at(made.data, "data", "id"));
-  else if (made.status === 409) {
-    const list3 = await metronome("POST", "/v2/contracts/list", {
-      customer_id: customer
+    ),
+    true
+  );
+  let customer = text2(at(found, "id"));
+  if (customer) {
+    const aliases = at(found, "ingest_aliases");
+    if (!Array.isArray(aliases) || aliases.length !== 1 || aliases[0] !== accountId || at(found, "archived_at") != null || row && row.metronome_customer_id !== customer)
+      unavailable2();
+  } else {
+    if (row || pin) unavailable2();
+    const made = await metronome("POST", "/v1/customers", {
+      name: accountId,
+      ingest_aliases: [accountId]
     });
-    contract = text2(
-      at(
-        rows(at(list3.data, "data")).find(
-          (c) => at(c, "rate_card_id") === mc.rate_card_id
-        ),
-        "id"
-      )
-    );
+    customer = text2(at(made.data, "data", "id"));
+    if (made.status !== 200 || !customer) unavailable2();
   }
-  if (!contract) reject(503, "Credits provider unavailable");
-  await db.prepare(
-    "UPDATE credit_accounts SET metronome_contract_id = ? WHERE account_id = ?"
-  ).bind(contract, accountId).run();
+  if (mc.usage_product_id && !UUID.test(customer) || pin && customer !== pin.customer)
+    unavailable2();
+  if (mc.usage_product_id && await db.prepare(
+    "SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(account_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1"
+  ).bind(accountId, accountId, customer).first())
+    unavailable2();
+  const list3 = /* @__PURE__ */ __name(async () => single(
+    await metronome("POST", "/v2/contracts/list", {
+      customer_id: customer,
+      include_archived: false
+    })
+  ), "list");
+  let record3 = await list3();
+  let contract;
+  if (!record3) {
+    if (pin || row?.metronome_contract_id) unavailable2();
+    const starting_at = hour(now).toISOString();
+    const made = await metronome("POST", "/v1/contracts/create", {
+      customer_id: customer,
+      rate_card_id: mc.rate_card_id,
+      starting_at,
+      uniqueness_key: "credits-" + accountId,
+      ...mc.usage_product_id && {
+        usage_statement_schedule: {
+          frequency: "MONTHLY",
+          day: "FIRST_OF_MONTH"
+        },
+        overrides: [
+          { product_id: mc.usage_product_id, starting_at, entitled: true }
+        ]
+      }
+    });
+    if (made.status === 200) {
+      contract = text2(at(made.data, "data", "id"));
+      if (!contract) unavailable2();
+    } else if (made.status !== 409) unavailable2();
+    if (mc.usage_product_id || !contract) record3 = await list3();
+  }
+  if (record3 || mc.usage_product_id || !contract) {
+    const checked3 = checkContract(record3, customer, mc, now);
+    if (contract && checked3 !== contract) unavailable2();
+    contract = checked3;
+  }
+  if (!contract || pin && pin.contract !== contract || row?.metronome_contract_id && row.metronome_contract_id !== contract)
+    unavailable2();
+  if (mc.usage_product_id)
+    await checkEntitlement(metronome, customer, contract, mc, now);
+  if (pin && (rows(at(record3, "commits")).length || rows(at(record3, "credits")).length))
+    unavailable2();
+  if (!row?.metronome_contract_id) {
+    const statement2 = mc.usage_product_id ? db.prepare(
+      `INSERT INTO credit_accounts(account_id, metronome_customer_id, metronome_contract_id)
+       SELECT ?, ?, ? WHERE NOT EXISTS (
+         SELECT 1 FROM credit_accounts WHERE account_id <> ? AND
+         (lower(trim(account_id)) = ? OR lower(trim(metronome_customer_id)) = ? OR lower(trim(metronome_contract_id)) = ?))
+       ON CONFLICT(account_id) DO UPDATE SET metronome_contract_id = excluded.metronome_contract_id
+       WHERE credit_accounts.metronome_customer_id = excluded.metronome_customer_id AND credit_accounts.metronome_contract_id IS NULL`
+    ).bind(
+      accountId,
+      customer,
+      contract,
+      accountId,
+      accountId,
+      customer,
+      contract
+    ) : db.prepare(
+      `INSERT INTO credit_accounts(account_id, metronome_customer_id, metronome_contract_id)
+       VALUES (?, ?, ?)
+       ON CONFLICT(account_id) DO UPDATE SET metronome_contract_id = excluded.metronome_contract_id
+       WHERE credit_accounts.metronome_customer_id = excluded.metronome_customer_id AND credit_accounts.metronome_contract_id IS NULL`
+    ).bind(accountId, customer, contract);
+    await statement2.run();
+  }
+  const saved = await link();
+  if (saved?.metronome_customer_id !== customer || saved.metronome_contract_id !== contract)
+    unavailable2();
+  if (mc.usage_product_id && await db.prepare(
+    "SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(metronome_contract_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1"
+  ).bind(accountId, contract, customer).first())
+    unavailable2();
   return { customer, contract };
 }
-__name(ensureContract, "ensureContract");
+__name(resolveContract, "resolveContract");
 async function meterOrder(env, orderId, month, now = Date.now()) {
   let c;
   try {
@@ -27192,8 +27732,11 @@ async function createTopUp(env, input2) {
   if (!pack) reject(400, "Select an available credit pack");
   if (live && stripeTax(env) && !await australiaRegistered(stripe))
     reject(503, "Credits are not configured");
+  const face = pack.sku === faceValueSku;
+  if (face && (live !== false || !stripeTax(env) || pack.price_cents !== 5e3 || pack.commit_cents !== 5e3))
+    reject(503, "Credit price unavailable");
   const price = await stripe.prices.retrieve(pack.price_id);
-  if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
+  if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents || face && (price.id !== pack.price_id || price.tax_behavior !== "exclusive"))
     reject(503, "Credit price unavailable");
   const id3 = crypto.randomUUID();
   await db.prepare(
@@ -27208,7 +27751,7 @@ async function createTopUp(env, input2) {
     pack.commit_cents,
     Date.now()
   ).run();
-  const tax = checkoutTax(env, "inclusive");
+  const tax = checkoutTax(env, face ? "exclusive" : "inclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
@@ -27245,8 +27788,12 @@ async function creditEvent(env, event2) {
     "INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
   ).bind(event2.id, topupId, event2.type, Date.now()).run();
   if (row.commit_id) return;
-  const live = await stripe.checkout.sessions.retrieve(row.session_id);
-  if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || live.amount_total !== row.price_cents)
+  const face = row.sku === faceValueSku;
+  const live = await stripe.checkout.sessions.retrieve(
+    row.session_id,
+    face ? { expand: ["line_items"] } : {}
+  );
+  if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || !face && live.amount_total !== row.price_cents)
     reject(502, "Provider top-up mismatch");
   if (live.payment_status !== "paid") {
     if (event2.type === "checkout.session.async_payment_failed")
@@ -27256,7 +27803,13 @@ async function creditEvent(env, event2) {
     return;
   }
   const paidAt = row.paid_at ?? Date.now();
-  const commit = stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
+  if (face) {
+    const line = live.line_items?.data[0];
+    const tax = live.total_details?.amount_tax;
+    if (mode !== false || !stripeTax(env) || row.commit_cents !== 5e3 || row.price_cents !== 5e3 || live.id !== row.session_id || live.client_reference_id !== row.id || live.metadata?.account_id !== row.account_id || live.status !== "complete" || live.automatic_tax?.enabled !== true || live.automatic_tax.status !== "complete" || live.line_items?.has_more !== false || live.line_items.data.length !== 1 || line?.price?.id !== row.price_id || line.price.tax_behavior !== "exclusive" || line.quantity !== 1 || line.amount_subtotal !== row.price_cents || live.amount_subtotal !== row.price_cents || live.total_details?.amount_discount !== 0 || live.total_details.amount_shipping !== 0 || tax == null || !Number.isSafeInteger(tax) || tax < 0 || live.amount_total !== row.price_cents + tax || line.amount_total !== live.amount_total)
+      reject(502, "Provider top-up mismatch");
+  }
+  const commit = face ? row.commit_cents : stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
   if (!Number.isInteger(commit) || commit <= 0 || commit > row.price_cents)
     reject(502, "Provider top-up mismatch");
   await db.prepare(
@@ -27649,9 +28202,9 @@ function planAllowance(env, sku) {
   }
 }
 __name(planAllowance, "planAllowance");
-function keyMode(key) {
-  if (/^(?:sk|rk)_test_.+/.test(key || "")) return false;
-  if (/^rk_live_.+/.test(key || "")) return true;
+function keyMode(key2) {
+  if (/^(?:sk|rk)_test_.+/.test(key2 || "")) return false;
+  if (/^rk_live_.+/.test(key2 || "")) return true;
   return null;
 }
 __name(keyMode, "keyMode");
@@ -27716,10 +28269,10 @@ async function australiaRegistered(stripe) {
 }
 __name(australiaRegistered, "australiaRegistered");
 async function admit(env, db, live, product, accountId) {
-  const grant2 = accountId ? await db.prepare(
+  const grant3 = accountId ? await db.prepare(
     "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
   ).bind(accountId, product.sku).first() : null;
-  const known = grant2 ? coupons(env)[grant2.promotion] : void 0;
+  const known = grant3 ? coupons(env)[grant3.promotion] : void 0;
   const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
   if (live && product.price_state !== "locked" && !coupon)
     reject2(403, "This product is not on sale yet");
@@ -27737,10 +28290,10 @@ async function requireGst(env, stripe, live, coupon) {
   reject2(503, "Checkout is not configured");
 }
 __name(requireGst, "requireGst");
-function configured2(env) {
+function configured2(env, webhookOnly = false) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
   const data = consoleData(env);
-  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://") && !(webhookOnly && live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886"))
     reject2(503, "Checkout is not configured");
   return {
     live,
@@ -27768,14 +28321,14 @@ async function bounded(request, max) {
     }
     chunks.push(value);
   }
-  const bytes = new Uint8Array(size2);
+  const bytes2 = new Uint8Array(size2);
   let offset = 0;
   for (const chunk of chunks) {
-    bytes.set(chunk, offset);
+    bytes2.set(chunk, offset);
     offset += chunk.byteLength;
   }
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-    bytes
+    bytes2
   );
 }
 __name(bounded, "bounded");
@@ -27974,8 +28527,92 @@ async function openAccount(db, orderId, accounts) {
   ]);
 }
 __name(openAccount, "openAccount");
+var TEST_OFFER = "personal-sandbox";
+function grant(env) {
+  if (!env.SANDBOX_ORDER) return;
+  let g;
+  try {
+    g = JSON.parse(env.SANDBOX_ORDER);
+    if (!g || typeof g !== "object") return;
+  } catch {
+    return;
+  }
+  if (!/^c[0-9a-hjkmnp-tv-z]{5}$/.test(g.account) || !/^[a-f0-9]{64}$/.test(g.buyer) || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+    g.order
+  ) || !/^price_[a-zA-Z0-9]+$/.test(g.price) || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(env.SANDBOX_CHECKOUT_KEY ?? "") || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(env.SANDBOX_WEBHOOK_SECRET ?? "") || env.SANDBOX_WEBHOOK_SECRET === env.STRIPE_WEBHOOK_SECRET || keyMode(env.STRIPE_SECRET_KEY) !== true)
+    return;
+  return g;
+}
+__name(grant, "grant");
+function isolated(env, g) {
+  return {
+    ...env,
+    STRIPE_SECRET_KEY: env.SANDBOX_CHECKOUT_KEY,
+    STRIPE_WEBHOOK_SECRET: env.SANDBOX_WEBHOOK_SECRET,
+    STRIPE_PUBLISHABLE_KEY: void 0,
+    CHECKOUT_CATALOGUE: JSON.stringify([
+      {
+        sku: "personal",
+        label: "Sandbox",
+        price_id: g.price,
+        price_aud_month: 865
+      }
+    ]),
+    CHECKOUT_COUPONS: void 0,
+    STRIPE_TAX: void 0,
+    GST_TAX_RATES: void 0,
+    PORTAL_CONFIGURATION: void 0
+  };
+}
+__name(isolated, "isolated");
+async function permittedTest(env, account2, email) {
+  const g = grant(env);
+  return g && account2 === g.account && email && await hash(email.trim().toLowerCase()) === g.buyer ? g : void 0;
+}
+__name(permittedTest, "permittedTest");
+async function orderEnv(env, account2, email, id3) {
+  if (grant(env)?.order !== id3) return env;
+  const g = await permittedTest(env, account2, email);
+  if (!g) return reject2(403, "Test purchase unavailable");
+  return isolated(env, g);
+}
+__name(orderEnv, "orderEnv");
+async function testInvoice(env, g, event2) {
+  if (event2.type !== "invoice.paid") return json2({ received: true });
+  const invoice = event2.data.object;
+  const details = invoice.parent?.subscription_details;
+  if (details?.metadata?.order_id !== g.order || invoice.billing_reason !== "subscription_create")
+    return json2({ received: true });
+  const sub = typeof details.subscription === "string" ? details.subscription : details.subscription?.id;
+  const { db, stripe } = configured2(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(g.order, g.account).first();
+  if (!sub || !order?.session_id || order.request_livemode !== 0 || order.sku !== "personal" || order.price_id !== g.price || !order.created_by || invoice.status !== "paid" || invoice.livemode !== false)
+    return reject2(400, "Invalid test invoice");
+  const session = await stripe.checkout.sessions.retrieve(order.session_id);
+  if (session.livemode !== false || session.metadata?.order_id !== g.order || session.subscription !== sub || session.status !== "complete" || session.payment_status !== "paid" || session.mode !== "subscription")
+    return reject2(400, "Invalid test session");
+  const subscription = await stripe.subscriptions.retrieve(sub);
+  if (subscription.livemode !== false || subscription.metadata.order_id !== g.order || subscription.latest_invoice !== invoice.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== g.price || subscription.items.data[0].quantity !== 1)
+    return reject2(400, "Invalid test subscription");
+  await db.batch([
+    db.prepare(
+      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id, g.order, sub, Date.now()),
+    db.prepare(
+      "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
+    ).bind(Date.now(), g.order)
+  ]);
+  return json2({ received: true });
+}
+__name(testInvoice, "testInvoice");
 async function webhook(request, env, accounts) {
-  const { db, stripe, live } = configured2(env);
+  const test = new URL(request.url).searchParams.get("sandbox") === "1";
+  const g = grant(env);
+  if (test) {
+    if (!g) return reject2(404, "Unavailable");
+    env = isolated(env, g);
+  }
+  const { db, stripe, live } = configured2(env, true);
   if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
   const payload = await bounded(request, 262144);
   let event2;
@@ -27992,6 +28629,7 @@ async function webhook(request, env, accounts) {
   }
   if (event2.livemode !== live || "livemode" in event2.data.object && event2.data.object.livemode !== live)
     reject2(400, "Events from the other Stripe mode are not accepted");
+  if (test) return testInvoice(env, g, event2);
   let orderId;
   let subscriptionId;
   switch (event2.type) {
@@ -28025,7 +28663,11 @@ async function webhook(request, env, accounts) {
       return json2({ received: true });
   }
   if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
-  const order = await db.prepare("SELECT id, sku FROM checkout_orders WHERE id = ?").bind(orderId).first();
+  const order = await db.prepare(
+    "SELECT id, sku, request_livemode FROM checkout_orders WHERE id = ?"
+  ).bind(orderId).first();
+  if (order?.request_livemode != null && order.request_livemode !== Number(live))
+    return reject2(400, "Wrong order mode");
   if (!order) reject2(400, "Unknown order");
   const writes = [
     db.prepare(
@@ -28165,10 +28807,10 @@ async function readSubscription(env, id3) {
 __name(readSubscription, "readSubscription");
 function publishableKey(env) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
-  const key = env.STRIPE_PUBLISHABLE_KEY || "";
-  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key))
+  const key2 = env.STRIPE_PUBLISHABLE_KEY || "";
+  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key2))
     reject2(503, "Embedded checkout is not configured");
-  return key;
+  return key2;
 }
 __name(publishableKey, "publishableKey");
 async function buyerLimit(env, uid2) {
@@ -28177,9 +28819,13 @@ async function buyerLimit(env, uid2) {
     reject2(429, "Too many requests. Try again later.");
 }
 __name(buyerLimit, "buyerLimit");
-async function createAccountOrder(env, input2) {
+async function createAccountOrder(env, input2, email = "") {
+  const test = input2.sku === TEST_OFFER;
+  const g = test ? await permittedTest(env, input2.accountId, email) : void 0;
+  if (test && !g) return reject2(403, "Test purchase unavailable");
+  if (g) env = isolated(env, g);
   const { db, stripe, live } = configured2(env);
-  publishableKey(env);
+  if (!test) publishableKey(env);
   await buyerLimit(env, input2.uid);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
     input2.requestId || ""
@@ -28194,18 +28840,20 @@ async function createAccountOrder(env, input2) {
   ).bind(input2.uid, input2.requestId).first(), "find");
   const existing = await find();
   if (existing) {
-    if (!matches2(existing))
+    if (g && existing.id !== g.order || !matches2(existing))
       reject2(409, "Purchase request already used for another selection");
     return { order_id: existing.id };
   }
-  const product = catalogue(env).find((p) => p.sku === input2.sku);
+  const product = catalogue(env).find(
+    (p) => p.sku === (test ? "personal" : input2.sku)
+  );
   if (!product) reject2(400, "Select an available product");
   const coupon = await admit(env, db, live, product, input2.accountId);
   await requireGst(env, stripe, live, coupon);
   const price = await stripe.prices.retrieve(product.price_id);
   if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
     reject2(503, "Subscription price unavailable");
-  const id3 = crypto.randomUUID();
+  const id3 = g?.order ?? crypto.randomUUID();
   const tax = checkoutTax(env, "exclusive");
   const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id3 + (input2.accountId ? "?account=" + input2.accountId : "");
   const params = {
@@ -28223,14 +28871,14 @@ async function createAccountOrder(env, input2) {
     cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
   };
   await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
   ).bind(
     id3,
     await hash(crypto.randomUUID()),
     product.sku,
     product.price_id,
     Date.now(),
-    env.CHECKOUT_ORIGIN,
+    test ? "sandbox-order" : env.CHECKOUT_ORIGIN,
     input2.accountId,
     input2.uid,
     input2.agentName,
@@ -28242,7 +28890,7 @@ async function createAccountOrder(env, input2) {
     Number(live)
   ).run();
   const saved = await find();
-  if (!matches2(saved))
+  if (!saved || g && saved.id !== g.order || !matches2(saved))
     reject2(409, "Purchase request already used for another selection");
   return { order_id: saved.id };
 }
@@ -28465,12 +29113,12 @@ function sessionOrigin(value) {
   if (value === void 0) return void 0;
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new HttpError(400, "invalid session origin");
-  const { key, id: id3, revision } = value;
-  if (Object.keys(value).length !== 3 || typeof key !== "string" || !key.trim() || key.length > 512 || Array.from(key).some(
+  const { key: key2, id: id3, revision } = value;
+  if (Object.keys(value).length !== 3 || typeof key2 !== "string" || !key2.trim() || key2.length > 512 || Array.from(key2).some(
     (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127
   ) || typeof id3 !== "string" || !TRANSCRIPT_ID.test(id3) || typeof revision !== "string" || !TRANSCRIPT_ID.test(revision))
     throw new HttpError(400, "invalid session origin");
-  return { key, id: id3, revision };
+  return { key: key2, id: id3, revision };
 }
 __name(sessionOrigin, "sessionOrigin");
 async function availableOrigin(db, value) {
@@ -28929,12 +29577,15 @@ async function handleConnector(request, env, deps = {}) {
   const row = await data.system().prepare("SELECT box_id FROM box_connectors WHERE client_id = ?").bind(clientId).first();
   if (!row) return json({ error: "forbidden" }, 403);
   const box5 = row.box_id;
-  const account2 = parseClaws(await env.CLAWS.get("claws")).find(
+  const matches2 = parseClaws(await env.CLAWS.get("claws")).filter(
     (r) => r.name === box5
-  )?.account;
+  );
+  const account2 = matches2.length === 1 ? matches2[0].account : void 0;
   if (!account2) return json({ error: "forbidden" }, 403);
-  const db = await data.forAccount(account2);
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/connector/support/"))
+    return support(request, env, account2, box5, url.pathname);
+  const db = await data.forAccount(account2);
   if (url.pathname.startsWith("/api/connector/tickets"))
     return handleConnectorTickets(
       request,
@@ -28991,6 +29642,44 @@ async function handleConnector(request, env, deps = {}) {
   return json({ error: "not found" }, 404);
 }
 __name(handleConnector, "handleConnector");
+async function support(req, env, account2, box5, path2) {
+  const runtime = env.SUPPORT_RUNTIME;
+  const id3 = env.SUPPORT_DRAFT_AGENT_ID;
+  const claim3 = path2 === "/api/connector/support/claim";
+  if (!runtime?.claim || !runtime.complete || !id3 || !env.SUPPORT_DRAFT_BOX || !claim3 && path2 !== "/api/connector/support/complete")
+    return json({ error: "not found" }, 404);
+  if (account2 !== env.STAFF_ACCOUNT_ID || box5 !== env.SUPPORT_DRAFT_BOX)
+    return json({ error: "forbidden" }, 403);
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  if (req.headers.get("content-type")?.split(";")[0] !== "application/json")
+    return json({ error: "unsupported media type" }, 415);
+  const size2 = Number(req.headers.get("content-length"));
+  if (!Number.isSafeInteger(size2) || size2 <= 0 || size2 > 32768)
+    return json({ error: "invalid size" }, 413);
+  const body8 = await req.json().catch(() => null);
+  const invalid2 = /* @__PURE__ */ __name(() => json({ error: "invalid job" }, 400), "invalid");
+  if (!body8 || body8.agent !== box5) return invalid2();
+  const empty = /* @__PURE__ */ __name(() => new Response(null, { status: 204 }), "empty");
+  if (claim3) {
+    if (body8.agentId !== id3 || Object.keys(body8).length !== 2) return invalid2();
+    const item = await runtime.claim(account2, box5, id3);
+    if (!item) return empty();
+    const { agent: agent2, job: job2, revision: revision2, question, guide } = item;
+    if (agent2 !== box5) return json({ error: "stale job" }, 409);
+    return json({ agent: agent2, job: job2, revision: revision2, question, guide });
+  }
+  const { job, revision, draft } = body8;
+  const valid = /* @__PURE__ */ __name((s, max) => typeof s === "string" && !!s.trim() && s.length <= max, "valid");
+  if (Object.keys(body8).length !== 4 || !valid(job, 256) || !valid(revision, 256) || !valid(draft, 4e3))
+    return invalid2();
+  return await runtime.complete(account2, box5, {
+    job,
+    revision,
+    agent: box5,
+    draft
+  }) ? empty() : json({ error: "stale job" }, 409);
+}
+__name(support, "support");
 
 // worker/account/preferences.ts
 var categories = [
@@ -29069,9 +29758,9 @@ __name(latest, "latest");
 var path = /^\/api\/accounts\/([a-z0-9]{6})\/session-activity$/;
 var day = 864e5;
 var pageSize = 50;
-function cursor(key, row) {
+function cursor(key2, row) {
   const data = new TextEncoder().encode(
-    JSON.stringify([key, row.lastActivity, row.sessionId])
+    JSON.stringify([key2, row.lastActivity, row.sessionId])
   );
   return btoa(String.fromCharCode(...data)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
@@ -29139,12 +29828,12 @@ function sessionActivity(source) {
       "SHA-256",
       new TextEncoder().encode(filters)
     );
-    const key = btoa(String.fromCharCode(...new Uint8Array(hash2)));
+    const key2 = btoa(String.fromCharCode(...new Uint8Array(hash2)));
     let start2 = 0;
     if (after) {
       for (const row of sessions) {
         start2++;
-        if (cursor(key, row) === after) break;
+        if (cursor(key2, row) === after) break;
       }
       if (start2 >= sessions.length) return json({ error: "conflict" }, 409);
     }
@@ -29156,7 +29845,7 @@ function sessionActivity(source) {
       if (row.status === "running" && row.memberId) present.add(row.memberId);
     }
     const rows2 = sessions.slice(start2, start2 + pageSize);
-    const nextCursor = start2 + pageSize < sessions.length ? cursor(key, rows2[rows2.length - 1]) : null;
+    const nextCursor = start2 + pageSize < sessions.length ? cursor(key2, rows2[rows2.length - 1]) : null;
     return json({
       sessions: rows2,
       total: sessions.length,
@@ -29186,10 +29875,10 @@ function validAgent(agent2) {
   return validHost(agent2) && id2(agent2.agentId) && id2(agent2.upstreamAgentId);
 }
 __name(validAgent, "validAgent");
-function uniqueBy(rows2, key) {
+function uniqueBy(rows2, key2) {
   const index = /* @__PURE__ */ new Map();
   for (const row of rows2) {
-    const value = key(row);
+    const value = key2(row);
     index.set(value, index.has(value) ? null : row);
   }
   return index;
@@ -29226,16 +29915,16 @@ function visibleHosts(read2) {
   );
   const current5 = read2.inventory.filter((row) => {
     if (row.version !== 1 || row.accountId !== read2.accountId) return false;
-    const grant2 = grants.get(row.computer.computerId);
-    return grant2 && sameHost2(grant2, row.computer);
+    const grant3 = grants.get(row.computer.computerId);
+    return grant3 && sameHost2(grant3, row.computer);
   });
   for (const row of uniqueBy(current5, (r) => r.computer.computerId).values()) {
     if (!row || !id2(row.inventoryRevision)) continue;
-    const grant2 = grants.get(row.computer.computerId);
-    if (!grant2 || !validHost(grant2) || !id2(grant2.grantRevision) || !Number.isSafeInteger(grant2.expiresAt) || read2.now >= grant2.expiresAt || !Array.isArray(grant2.capabilities) || !grant2.capabilities.includes("discover"))
+    const grant3 = grants.get(row.computer.computerId);
+    if (!grant3 || !validHost(grant3) || !id2(grant3.grantRevision) || !Number.isSafeInteger(grant3.expiresAt) || read2.now >= grant3.expiresAt || !Array.isArray(grant3.capabilities) || !grant3.capabilities.includes("discover"))
       continue;
-    hosts.set(grant2.computerId, {
-      grant: grant2,
+    hosts.set(grant3.computerId, {
+      grant: grant3,
       agents: resolvedAgents(row),
       nodes: Array.from(
         uniqueBy(row.pairedNodeIds ?? [], (n) => n).values()
@@ -29406,8 +30095,8 @@ function accessShadow(source) {
       ))
         hidden();
       const grants = await visible2(identity3, accountId);
-      const grant2 = grants.find((g) => g.computerId === computerId);
-      if (!grant2 || grant2.gatewayId !== gatewayId || grant2.generation !== generation || !grant2.capabilities.includes(capability) || expectedRevision !== void 0 && expectedRevision !== grant2.grantRevision)
+      const grant3 = grants.find((g) => g.computerId === computerId);
+      if (!grant3 || grant3.gatewayId !== gatewayId || grant3.generation !== generation || !grant3.capabilities.includes(capability) || expectedRevision !== void 0 && expectedRevision !== grant3.grantRevision)
         hidden();
       const rows2 = (await inventory(accountId, computerId)).filter(
         (row) => row.accountId === accountId && row.computer.computerId === computerId
@@ -29428,7 +30117,7 @@ function accessShadow(source) {
       const fresh = (await visible2(identity3, accountId)).find(
         (g) => g.computerId === computerId
       );
-      if (!fresh || !unchanged(fresh, grant2, capability)) hidden();
+      if (!fresh || !unchanged(fresh, grant3, capability)) hidden();
       return {
         access: fresh,
         target: { scope: "agent", ...agent2 },
@@ -29454,9 +30143,9 @@ function accessShadow(source) {
       const current5 = new Map(
         (await visible2(identity3, accountId)).map((a) => [a.computerId, a])
       );
-      for (const grant2 of grants) {
-        const fresh = current5.get(grant2.computerId);
-        if (!fresh || !unchanged(fresh, grant2, "discover")) hidden();
+      for (const grant3 of grants) {
+        const fresh = current5.get(grant3.computerId);
+        if (!fresh || !unchanged(fresh, grant3, "discover")) hidden();
       }
       return labels;
     }
@@ -29485,7 +30174,7 @@ function sameAgent(a, b2) {
   return sameHost3(a, b2) && a.agentId === b2.agentId && a.upstreamAgentId === b2.upstreamAgentId;
 }
 __name(sameAgent, "sameAgent");
-function snapshot(ctx, target, report2, project) {
+function snapshot(ctx, target, report2, project2) {
   if (!report2 || report2.version !== 1 || report2.accountId !== ctx.accountId || !sameHost3(report2.target, target) || report2.target.scope !== target.scope || target.scope === "agent" && (report2.target.scope !== "agent" || !sameAgent(report2.target, target)) || !report2.revision || !Number.isSafeInteger(report2.observedAt) || report2.observedAt > ctx.now || report2.observedAt < 0)
     return null;
   return {
@@ -29493,7 +30182,7 @@ function snapshot(ctx, target, report2, project) {
     revision: report2.revision,
     observedAt: report2.observedAt,
     stale: ctx.now - report2.observedAt >= 18e4,
-    data: project(report2.data)
+    data: project2(report2.data)
   };
 }
 __name(snapshot, "snapshot");
@@ -29598,7 +30287,7 @@ async function loadCustomizeContext(resolve2, selected, reader) {
   const current5 = await resolve2();
   if (current5.actorId !== initial.actorId || current5.accountId !== initial.accountId || current5.access?.grantRevision !== initial.access?.grantRevision)
     return { ok: false, code: "not_found" };
-  const context = {
+  const context2 = {
     ...current5,
     reports: {
       plugins: plugins.status === "fulfilled" ? plugins.value : void 0,
@@ -29606,28 +30295,28 @@ async function loadCustomizeContext(resolve2, selected, reader) {
       profile: profile2.status === "fulfilled" ? profile2.value : void 0
     }
   };
-  const checked2 = readCustomize(context, view4.target);
-  return checked2.ok ? { ok: true, context, view: checked2 } : checked2;
+  const checked3 = readCustomize(context2, view4.target);
+  return checked3.ok ? { ok: true, context: context2, view: checked3 } : checked3;
 }
 __name(loadCustomizeContext, "loadCustomizeContext");
 
 // worker/local-gateway-proof.ts
 function decodeProof(value, size2) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
-  const bytes = Uint8Array.from(
+  const bytes2 = Uint8Array.from(
     atob(value.replaceAll("-", "+").replaceAll("_", "/")),
     (char) => char.charCodeAt(0)
   );
-  if (bytes.length !== size2 || btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
+  if (bytes2.length !== size2 || btoa(String.fromCharCode(...bytes2)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
     throw new Error("invalid encoding");
-  return bytes;
+  return bytes2;
 }
 __name(decodeProof, "decodeProof");
-async function verifyLocalProof(key, signature, fields2) {
+async function verifyLocalProof(key2, signature, fields2) {
   try {
     const publicKey = await crypto.subtle.importKey(
       "raw",
-      decodeProof(key, 32),
+      decodeProof(key2, 32),
       "Ed25519",
       false,
       ["verify"]
@@ -29719,17 +30408,17 @@ function connectorReader(transport) {
     async plugins(request) {
       const report2 = await transport.listPlugins?.(request);
       if (!report2) return;
-      const { reply: reply2, ...context } = report2;
+      const { reply: reply2, ...context2 } = report2;
       const data = gatewayPlugins(reply2);
-      return data ? { ...context, data } : void 0;
+      return data ? { ...context2, data } : void 0;
     },
     async skills(request) {
       const agentId = request.target.upstreamAgentId;
       const report2 = await transport.skillStatus?.(request, { agentId });
       if (!report2) return;
-      const { reply: reply2, ...context } = report2;
+      const { reply: reply2, ...context2 } = report2;
       const data = agentSkills(agentId, reply2);
-      return data ? { ...context, data } : void 0;
+      return data ? { ...context2, data } : void 0;
     },
     profile: transport.profile
   };
@@ -29743,11 +30432,11 @@ function validList(value) {
   return Array.isArray(value) && value.length <= 100 && new Set(value).size === value.length && value.every((item) => typeof item === "string" && ref.test(item));
 }
 __name(validList, "validList");
-function importTemplate(type, bytes) {
-  if (type !== "application/json" || bytes.byteLength > 16384) return null;
+function importTemplate(type, bytes2) {
+  if (type !== "application/json" || bytes2.byteLength > 16384) return null;
   try {
     const obj = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes)
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes2)
     );
     if (!obj || obj.version !== 1 || Object.keys(obj).some(
       (k) => !["version", "name", ...fields, "plugins"].includes(k)
@@ -29787,7 +30476,7 @@ function exportTemplate(profile2, publicIds) {
   return Object.keys(out).length ? JSON.stringify({ version: 1, ...out }) : null;
 }
 __name(exportTemplate, "exportTemplate");
-async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes) {
+async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes2) {
   const view4 = readCustomize(ctx, target);
   if (!view4.ok) return view4;
   if (!view4.profile || view4.profile.stale)
@@ -29799,7 +30488,7 @@ async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes) 
       code: "conflict",
       currentRevision: view4.profile.revision
     };
-  const manifest = importTemplate(mediaType, bytes);
+  const manifest = importTemplate(mediaType, bytes2);
   if (!manifest) return { ok: false, code: "invalid" };
   const { name, defaults, overrides } = view4.profile.data;
   const changes = [];
@@ -29864,9 +30553,9 @@ function identity2({ accountId, target: t }) {
   ];
 }
 __name(identity2, "identity");
-async function verify(source, query2) {
-  const key = await source.key(query2);
-  if (!key) return;
+async function verifyInventory(source, query2) {
+  const key2 = await source.key(query2);
+  if (!key2) return;
   const challenge = crypto.randomUUID();
   const fields2 = [
     "customize.read.v1",
@@ -29879,7 +30568,7 @@ async function verify(source, query2) {
   const { observedAt, revision, body: body8, signature } = reply2;
   if (typeof signature !== "string" || signature.length !== 86 || typeof revision !== "string" || !revision.trim() || revision.length > 256 || !Number.isSafeInteger(observedAt) || observedAt < 0 || typeof body8 !== "string" || body8.length > 262144 || new TextEncoder().encode(body8).length > 262144)
     return;
-  if (await source.key(query2) !== key || !await verifyLocalProof(key, signature, [
+  if (await source.key(query2) !== key2 || !await verifyLocalProof(key2, signature, [
     ...fields2,
     observedAt,
     revision,
@@ -29895,11 +30584,16 @@ async function verify(source, query2) {
     return;
   }
 }
-__name(verify, "verify");
+__name(verifyInventory, "verifyInventory");
 function profile(input2) {
-  if (!input2 || typeof input2 !== "object" || !("name" in input2) || typeof input2.name !== "string" || !FIELDS["agent.name"].check(input2.name, "console"))
+  if (!input2 || typeof input2 !== "object" || !("name" in input2) || input2.name !== null && (typeof input2.name !== "string" || !FIELDS["agent.name"].check(input2.name, "console")))
     return;
-  const result = { name: input2.name };
+  const result = { name: input2.name ?? "" };
+  if ("picture" in input2) {
+    if (typeof input2.picture !== "string" || !/^[a-f0-9]{64}$/.test(input2.picture))
+      return;
+    result.picture = input2.picture;
+  }
   for (const field of ["defaults", "overrides"]) {
     if (!Object.hasOwn(input2, field)) continue;
     const values2 = input2[field];
@@ -29924,21 +30618,21 @@ __name(profile, "profile");
 function signedReader(source) {
   return connectorReader({
     async listPlugins(request) {
-      const snapshot2 = await verify(source, {
+      const snapshot2 = await verifyInventory(source, {
         ...request,
         kind: "plugins.list"
       });
       return snapshot2 && { ...request, ...snapshot2 };
     },
     async skillStatus(request) {
-      const snapshot2 = await verify(source, {
+      const snapshot2 = await verifyInventory(source, {
         ...request,
         kind: "skills.status"
       });
       return snapshot2 && { ...request, ...snapshot2 };
     },
     async profile(request) {
-      const snapshot2 = await verify(source, {
+      const snapshot2 = await verifyInventory(source, {
         ...request,
         kind: "profile.read"
       });
@@ -29997,7 +30691,7 @@ async function saveVersion(db, ctx, target, base, documentId, previous2, source)
 }
 __name(saveVersion, "saveVersion");
 function versionScope(ctx, t, kind, documentId) {
-  const key = [
+  const key2 = [
     ctx.accountId,
     ctx.actorId,
     t.computerId,
@@ -30008,7 +30702,7 @@ function versionScope(ctx, t, kind, documentId) {
     kind,
     documentId
   ];
-  return key;
+  return key2;
 }
 __name(versionScope, "versionScope");
 async function restoreDraft(db, ctx, target, kind, documentId, version) {
@@ -30086,17 +30780,17 @@ __name(scope, "scope");
 async function readImport(request) {
   const body8 = request.body?.getReader();
   if (!body8) return null;
-  const bytes = new Uint8Array(16384);
+  const bytes2 = new Uint8Array(16384);
   let length = 0;
   try {
     while (true) {
       const { done: done2, value } = await body8.read();
-      if (done2) return bytes.subarray(0, length);
-      if (value.length > bytes.length - length) {
+      if (done2) return bytes2.subarray(0, length);
+      if (value.length > bytes2.length - length) {
         await body8.cancel();
         return null;
       }
-      bytes.set(value, length);
+      bytes2.set(value, length);
       length += value.length;
     }
   } finally {
@@ -30127,7 +30821,7 @@ function customizeRoute(services) {
     if (request.method !== (action3 === "preview" || saving ? "POST" : "GET"))
       return json({ code: "denied" }, 405);
     const q = url.searchParams;
-    const get = /* @__PURE__ */ __name((key) => q.getAll(key).length === 1 ? q.get(key) : "", "get");
+    const get = /* @__PURE__ */ __name((key2) => q.getAll(key2).length === 1 ? q.get(key2) : "", "get");
     const selected = {
       scope: "agent",
       computerId: get("computerId"),
@@ -30144,12 +30838,12 @@ function customizeRoute(services) {
     ].every((id3) => id3.length > 0 && id3.length <= 256 && id3.trim() === id3))
       return json({ code: "invalid" }, 400);
     try {
-      let bytes = null;
+      let bytes2 = null;
       if (action3 === "preview" || saving) {
         if (request.headers.get("content-type") !== "application/json" || !get("expectedRevision"))
           return json({ code: "invalid" }, 400);
-        bytes = await readImport(request);
-        if (!bytes) return json({ code: "invalid" }, 400);
+        bytes2 = await readImport(request);
+        if (!bytes2) return json({ code: "invalid" }, 400);
       }
       const loaded = await loadCustomizeContext(
         () => scope(services, identity3, accountId, selected),
@@ -30157,13 +30851,13 @@ function customizeRoute(services) {
         signedReader(services.source)
       );
       if (!loaded.ok) return respond(loaded);
-      const { view: view4, context } = loaded;
+      const { view: view4, context: context2 } = loaded;
       if (action3 === "versions") {
-        if (!services.versions || !context.access)
+        if (!services.versions || !context2.access)
           return json({ code: "unavailable" }, 503);
         if (!view4.canDraftName || !view4.profile)
           return json({ code: "denied" }, 403);
-        if (get("grantRevision") !== context.access.grantRevision || get("expectedRevision") !== view4.profile.revision)
+        if (get("grantRevision") !== context2.access.grantRevision || get("expectedRevision") !== view4.profile.revision)
           return json(
             { code: "conflict", currentRevision: view4.profile.revision },
             409
@@ -30173,37 +30867,37 @@ function customizeRoute(services) {
         const version = get("version");
         if (kind !== "template" && kind !== "workshop" || !/^\d{1,10}$/.test(version) || !id3)
           return json({ code: "invalid" }, 400);
-        const store = services.versions(context.access, view4.target);
+        const store = services.versions(context2.access, view4.target);
         if (!store) return json({ code: "unavailable" }, 503);
         if (!saving)
           return respond(
             await restoreDraft(
               store,
-              context,
+              context2,
               view4.target,
               kind,
               id3,
               Number(version)
             )
           );
-        if (!bytes) return json({ code: "invalid" }, 400);
+        if (!bytes2) return json({ code: "invalid" }, 400);
         if (kind === "template")
           return respond(
             await saveVersion(
               store,
-              context,
+              context2,
               view4.target,
               view4.profile.revision,
               id3,
               Number(version),
-              { kind, mediaType: "application/json", bytes }
+              { kind, mediaType: "application/json", bytes: bytes2 }
             )
           );
         let notes;
         try {
           notes = JSON.parse(
             new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-              bytes
+              bytes2
             )
           );
         } catch {
@@ -30213,7 +30907,7 @@ function customizeRoute(services) {
         return respond(
           await saveVersion(
             store,
-            context,
+            context2,
             view4.target,
             view4.profile.revision,
             id3,
@@ -30236,24 +30930,24 @@ function customizeRoute(services) {
           }
         });
       }
-      if (action3 === "preview" && bytes) {
-        if (get("grantRevision") !== context.access?.grantRevision)
+      if (action3 === "preview" && bytes2) {
+        if (get("grantRevision") !== context2.access?.grantRevision)
           return json({ code: "conflict" }, 409);
         const plan = await previewTemplate(
-          context,
+          context2,
           selected,
           get("expectedRevision"),
           "application/json",
-          bytes
+          bytes2
         );
         return respond(plan);
       }
       return json({
         ...view4,
-        actorId: context.actorId,
-        accountId: context.accountId,
-        grantRevision: context.access?.grantRevision,
-        expiresAt: context.access?.expiresAt
+        actorId: context2.actorId,
+        accountId: context2.accountId,
+        grantRevision: context2.access?.grantRevision,
+        expiresAt: context2.access?.expiresAt
       });
     } catch {
       return json({ code: "unavailable" }, 503);
@@ -30261,6 +30955,70 @@ function customizeRoute(services) {
   };
 }
 __name(customizeRoute, "customizeRoute");
+
+// worker/gateways/resource-history.ts
+function bytes(n) {
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+__name(bytes, "bytes");
+function usage(capacity, free) {
+  const total = bytes(capacity);
+  const available = bytes(free);
+  return {
+    capacity: total || null,
+    used: total && available !== null && available <= total ? total - available : null
+  };
+}
+__name(usage, "usage");
+function project(sample) {
+  const { observedAt } = sample;
+  if (!("stats" in sample)) {
+    const cpu = sample.cpuPercent;
+    return {
+      observedAt,
+      cpuPercent: cpu !== null && Number.isFinite(cpu) && cpu >= 0 && cpu <= 100 ? cpu : null,
+      memoryBytes: bytes(sample.memoryBytes),
+      storageBytes: bytes(sample.storageBytes)
+    };
+  }
+  const stats = sample.stats ?? {};
+  const memory = usage(stats.memoryTotalBytes, stats.memoryFreeBytes);
+  const disk = usage(stats.diskTotalBytes, stats.diskAvailableBytes);
+  const load2 = stats.loadAverage;
+  const cpuCount = bytes(stats.cpuCount);
+  return {
+    observedAt,
+    cpuPercent: null,
+    cpuCount: cpuCount && cpuCount <= 4096 ? cpuCount : null,
+    loadAverage: Array.isArray(load2) && load2.length === 3 && load2.every((v) => Number.isFinite(v) && v >= 0) ? [...load2] : null,
+    memoryBytes: memory.used,
+    memoryTotalBytes: memory.capacity,
+    storageBytes: disk.used,
+    storageTotalBytes: disk.capacity
+  };
+}
+__name(project, "project");
+function resourceHistory(samples2, now, node) {
+  const gap = node ? 12e4 : 3e4;
+  const rows2 = samples2.filter(
+    (s) => Number.isSafeInteger(s.observedAt) && s.observedAt >= 0 && s.observedAt <= now
+  ).sort((a, b2) => b2.observedAt - a.observedAt);
+  const history2 = [];
+  let last = now;
+  for (let i = 0; i < rows2.length; i++) {
+    const row = rows2[i];
+    if (last - row.observedAt > gap || history2.length === 120) break;
+    const point = project(row);
+    while (rows2[i + 1]?.observedAt === row.observedAt) {
+      if (JSON.stringify(project(rows2[++i])) !== JSON.stringify(point))
+        return history2.length ? history2.reverse() : null;
+    }
+    history2.push(point);
+    last = row.observedAt;
+  }
+  return history2.length ? history2.reverse() : null;
+}
+__name(resourceHistory, "resourceHistory");
 
 // worker/gateways/systems.ts
 function matches(a, b2) {
@@ -30271,12 +31029,12 @@ function measured(n) {
   return n !== null && Number.isFinite(n) && n >= 0 ? n : null;
 }
 __name(measured, "measured");
-function systems(read2, samples, backups, permits2, search = "") {
+function systems(read2, samples2, backups, permits2, search = "") {
   const result = [];
-  for (const { grant: grant2, agents, nodes } of visibleHosts(
+  for (const { grant: grant3, agents, nodes } of visibleHosts(
     reconciled(read2)
   ).values()) {
-    const { computerId, gatewayId, generation } = grant2;
+    const { computerId, gatewayId, generation } = grant3;
     if (!permits2({ computerId, gatewayId, generation, nodeId: null }, "discover"))
       continue;
     for (const nodeId of [null, ...nodes]) {
@@ -30284,11 +31042,11 @@ function systems(read2, samples, backups, permits2, search = "") {
       if (!permits2(target, "discover")) continue;
       const name = nodeId ?? computerId;
       if (!name.toLowerCase().includes(search.toLowerCase())) continue;
-      const can = /* @__PURE__ */ __name((action3) => grant2.capabilities.includes(action3) && permits2(target, action3), "can");
-      const evidence = can("telemetry") ? samples.filter(
-        (s) => s.accountId === read2.accountId && matches(s, target) && s.nodeId === nodeId && Number.isSafeInteger(s.observedAt) && s.observedAt <= read2.now && read2.now - s.observedAt < 18e4
+      const can = /* @__PURE__ */ __name((action3) => grant3.capabilities.includes(action3) && permits2(target, action3), "can");
+      const evidence = can("telemetry") ? samples2.filter(
+        (s) => s.accountId === read2.accountId && matches(s, target) && s.nodeId === nodeId
       ) : [];
-      const sample = evidence.length === 1 ? evidence[0] : null;
+      const history2 = resourceHistory(evidence, read2.now, nodeId !== null);
       const jobs = nodeId === null && permits2(target, "backups.read") ? backups.filter(
         (b2) => b2.accountId === read2.accountId && matches(b2, target) && b2.verified
       ) : [];
@@ -30297,12 +31055,8 @@ function systems(read2, samples, backups, permits2, search = "") {
       result.push({
         target,
         agents: nodeId === null ? agents : [],
-        metrics: sample ? {
-          cpuPercent: sample.cpuPercent !== null && sample.cpuPercent <= 100 ? measured(sample.cpuPercent) : null,
-          memoryBytes: measured(sample.memoryBytes),
-          storageBytes: measured(sample.storageBytes),
-          observedAt: sample.observedAt
-        } : null,
+        metrics: history2?.at(-1) ?? null,
+        history: history2,
         backup: backup ? {
           retentionDays: measured(backup.retentionDays),
           lastSuccess: measured(backup.lastSuccess)
@@ -30362,18 +31116,18 @@ function gatewayConsole({ enabled, access, load: load2 }) {
     const actorId = identity3.uid;
     const grants = await access.visible(identity3, accountId);
     const gathered = await Promise.all(
-      grants.map(async (grant2) => {
-        const { computerId, gatewayId, generation } = grant2;
+      grants.map(async (grant3) => {
+        const { computerId, gatewayId, generation } = grant3;
         const target = { accountId, actorId, computerId, gatewayId, generation };
-        if (grants.filter((g) => g.computerId === computerId).length !== 1 || !permits(grant2, target, "discover") || selector && (selector.computerId !== computerId || selector.gatewayId !== gatewayId))
+        if (grants.filter((g) => g.computerId === computerId).length !== 1 || !permits(grant3, target, "discover") || selector && (selector.computerId !== computerId || selector.gatewayId !== gatewayId))
           return null;
-        const evidence = await load2(grant2);
+        const evidence = await load2(grant3);
         if (!evidence) return null;
         const { inventory, runtime } = evidence;
         const same = /* @__PURE__ */ __name((h) => h.computerId === computerId && h.gatewayId === gatewayId && h.generation === generation, "same");
         if (inventory.accountId !== accountId || !same(inventory.computer) || runtime && (runtime.accountId !== accountId || !same(runtime)))
           return null;
-        return { grant: grant2, evidence };
+        return { grant: grant3, evidence };
       })
     );
     const refreshed = await access.visible(identity3, accountId);
@@ -30385,15 +31139,15 @@ function gatewayConsole({ enabled, access, load: load2 }) {
       const current5 = matches2[0];
       if (current5.grantRevision !== prior.grantRevision || current5.organisationRole !== prior.organisationRole || !permits(current5, prior, "discover") || !permits(prior, current5, "discover"))
         return [];
-      const grant2 = {
+      const grant3 = {
         ...current5,
         expiresAt: Math.min(current5.expiresAt, prior.expiresAt),
         capabilities: current5.capabilities.filter(
           (c) => prior.capabilities.includes(c)
         )
       };
-      const canOpen = !!evidence.origin && permits(grant2, prior, "agent.open");
-      return [{ grant: grant2, evidence, canOpen }];
+      const canOpen = !!evidence.origin && permits(grant3, prior, "agent.open");
+      return [{ grant: grant3, evidence, canOpen }];
     });
     const read3 = {
       enabled,
@@ -30413,10 +31167,10 @@ function gatewayConsole({ enabled, access, load: load2 }) {
     async list(identity3, accountId, search = "") {
       const { read: scope4, valid } = await read2(identity3, accountId);
       const machines = valid.flatMap(
-        ({ grant: grant2, evidence }) => systems(
+        ({ grant: grant3, evidence }) => systems(
           {
             ...scope4,
-            grants: [grant2],
+            grants: [grant3],
             inventory: [evidence.inventory],
             runtime: evidence.runtime ? [evidence.runtime] : []
           },
@@ -30940,14 +31694,14 @@ var KeycloakDirectory = class _KeycloakDirectory {
       const pending2 = await recover(org);
       if (pending2) return pending2;
     }
-    const bytes = new Uint8Array(
+    const bytes2 = new Uint8Array(
       await crypto.subtle.digest(
         "SHA-256",
         new TextEncoder().encode(JSON.stringify([uid2, clean, order]))
       )
     );
     for (let tries = 0; tries < 5; tries++) {
-      const id3 = newAccountId((n) => bytes.slice(tries * n, (tries + 1) * n));
+      const id3 = newAccountId((n) => bytes2.slice(tries * n, (tries + 1) * n));
       const res = await this.call("POST", "", {
         name: `${clean} (${id3})`,
         alias: id3,
@@ -31183,15 +31937,15 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const raw = group?.attributes?.support_grant?.[0];
     if (!raw) return null;
     try {
-      const grant2 = JSON.parse(raw);
-      if (!grant2 || typeof grant2 !== "object" || Array.isArray(grant2) || Object.keys(grant2).sort().join(",") !== "at,granted_by,reason,until" || typeof grant2.at !== "string" || !Number.isFinite(Date.parse(grant2.at)) || typeof grant2.granted_by !== "string" || !USER_ID.test(grant2.granted_by) || typeof grant2.reason !== "string" || grant2.until !== null && (typeof grant2.until !== "string" || !Number.isFinite(Date.parse(grant2.until))))
+      const grant3 = JSON.parse(raw);
+      if (!grant3 || typeof grant3 !== "object" || Array.isArray(grant3) || Object.keys(grant3).sort().join(",") !== "at,granted_by,reason,until" || typeof grant3.at !== "string" || !Number.isFinite(Date.parse(grant3.at)) || typeof grant3.granted_by !== "string" || !USER_ID.test(grant3.granted_by) || typeof grant3.reason !== "string" || grant3.until !== null && (typeof grant3.until !== "string" || !Number.isFinite(Date.parse(grant3.until))))
         throw new Error("invalid support grant");
-      return grant2;
+      return grant3;
     } catch {
       throw new KeycloakError(502, "invalid support grant");
     }
   }
-  async setSupportGrant(accountId, boxId, grant2) {
+  async setSupportGrant(accountId, boxId, grant3) {
     if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const group = await this.group(org, `boxes/${boxId}`, true) ?? await this.ensureGroup(org, `boxes/${boxId}`);
@@ -31201,7 +31955,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
         description: group.description,
         attributes: {
           ...group.attributes,
-          support_grant: [JSON.stringify(grant2)]
+          support_grant: [JSON.stringify(grant3)]
         }
       }),
       "set support grant"
@@ -31613,30 +32367,30 @@ AND NOT EXISTS (
     AND parent.resource='gateway' AND parent.source='probe' AND parent.state='offline'
     AND (s.resource<>'gateway' OR s.source<>'probe')
 ) ORDER BY s.opened_ms DESC,s.occurrence`;
-async function active(db, grant2, now, includeDismissed) {
-  if (!(grant2.expiresAt > now) || !grant2.recipient) return [];
+async function active2(db, grant3, now, includeDismissed) {
+  if (!(grant3.expiresAt > now) || !grant3.recipient) return [];
   const rows2 = await db.prepare(feed).bind(
-    grant2.recipient,
-    ...scope2(grant2.accountId, grant2),
+    grant3.recipient,
+    ...scope2(grant3.accountId, grant3),
     includeDismissed ? 1 : 0
   ).all();
   const visible2 = new Set(
-    grant2.agents.map((a) => JSON.stringify([a.agentId, a.upstreamAgentId]))
+    grant3.agents.map((a) => JSON.stringify([a.agentId, a.upstreamAgentId]))
   );
   return rows2.results.filter(
     (r) => r.resource === "gateway" || visible2.has(r.resource)
   );
 }
-__name(active, "active");
-async function inbox(db, grant2, now) {
-  return (await active(db, grant2, now, false)).map((r) => ({
+__name(active2, "active");
+async function inbox(db, grant3, now) {
+  return (await active2(db, grant3, now, false)).map((r) => ({
     occurrence: r.occurrence,
     title: titles[r.state],
     at: r.opened_ms,
     read: r.read_ms !== null,
-    computerId: grant2.computerId,
-    gatewayId: grant2.gatewayId,
-    generation: grant2.generation,
+    computerId: grant3.computerId,
+    gatewayId: grant3.gatewayId,
+    generation: grant3.generation,
     agentId: r.resource === "gateway" ? null : JSON.parse(r.resource)[0]
   }));
 }
@@ -31644,19 +32398,19 @@ __name(inbox, "inbox");
 var mark = `INSERT INTO signal_receipts(account_id,box_id,occurrence,recipient,read_ms,dismissed_ms)
 SELECT account_id,box_id,occurrence,?,?,? FROM signal_streams WHERE ${whereHost} AND occurrence=? AND resource=?
 ON CONFLICT(account_id,box_id,occurrence,recipient) DO UPDATE SET dismissed_ms=COALESCE(signal_receipts.dismissed_ms,excluded.dismissed_ms)`;
-async function receipt(db, grant2, occurrence, action3, now) {
-  if (!(grant2.expiresAt > now) || !grant2.recipient) return false;
+async function receipt(db, grant3, occurrence, action3, now) {
+  if (!(grant3.expiresAt > now) || !grant3.recipient) return false;
   const lookup = `SELECT resource FROM signal_streams WHERE ${whereHost} AND occurrence=?`;
-  const row = await db.prepare(lookup).bind(...scope2(grant2.accountId, grant2), occurrence).first();
-  if (!row || row.resource !== "gateway" && !grant2.agents.some(
+  const row = await db.prepare(lookup).bind(...scope2(grant3.accountId, grant3), occurrence).first();
+  if (!row || row.resource !== "gateway" && !grant3.agents.some(
     (a) => JSON.stringify([a.agentId, a.upstreamAgentId]) === row.resource
   ))
     return false;
   return (await db.prepare(mark).bind(
-    grant2.recipient,
+    grant3.recipient,
     now,
     action3 === "dismiss" ? now : null,
-    ...scope2(grant2.accountId, grant2),
+    ...scope2(grant3.accountId, grant3),
     occurrence,
     row.resource
   ).run()).meta.changes === 1;
@@ -31686,13 +32440,13 @@ async function handleInbox(request, ctx) {
     if (!user || user.accountId !== account2) return hidden4();
     const now = Date.now();
     const items = [];
-    for (const grant2 of user.grants) {
-      if (grant2.accountId !== account2 || grant2.recipient !== user.recipient || grant2.expiresAt <= now)
+    for (const grant3 of user.grants) {
+      if (grant3.accountId !== account2 || grant3.recipient !== user.recipient || grant3.expiresAt <= now)
         continue;
       if (action3 === "read" || action3 === "dismiss") {
-        if (await receipt(ctx.db, grant2, occurrence, action3, Date.now()))
+        if (await receipt(ctx.db, grant3, occurrence, action3, Date.now()))
           return reply2({ ok: true });
-      } else items.push(...await inbox(ctx.db, grant2, now));
+      } else items.push(...await inbox(ctx.db, grant3, now));
     }
     if (write2) return hidden4();
     if (user.grants.some((g) => g.expiresAt <= Date.now()))
@@ -31797,8 +32551,8 @@ async function consoleRoute(request, ctx, pilot) {
           (g) => g.accountId !== accountId || g.actorId !== actorId || g.grantRevision !== grantRevision || !Number.isSafeInteger(g.expiresAt)
         ))
           return [];
-        for (const grant2 of grants)
-          expiresAt = Math.min(expiresAt, grant2.expiresAt);
+        for (const grant3 of grants)
+          expiresAt = Math.min(expiresAt, grant3.expiresAt);
         if (expiresAt <= Date.now() || body8 && body8.grantRevision !== grantRevision)
           return [];
         return grants;
@@ -31837,6 +32591,39 @@ async function consoleRoute(request, ctx, pilot) {
   });
 }
 __name(consoleRoute, "consoleRoute");
+
+// worker/home-agent.ts
+var key = /* @__PURE__ */ __name((uid2, account2) => "home-agent:" + JSON.stringify([uid2, account2]), "key");
+async function withPrimary(store, uid2, claws) {
+  if (!uid2) return claws;
+  const accounts = new Set(claws.flatMap((c) => c.account ? [c.account] : []));
+  const choices = new Map(
+    await Promise.all(
+      [...accounts].map(
+        async (account2) => [account2, await store.get(key(uid2, account2))]
+      )
+    )
+  );
+  return claws.map(
+    (c) => c.account && choices.get(c.account) === c.name && (!c.archive || c.archive === "available") ? { ...c, primary: true } : c
+  );
+}
+__name(withPrimary, "withPrimary");
+async function replacePrimary(req, store, uid2, account2, visible2) {
+  if (req.method !== "PUT") return json({ error: "method not allowed" }, 405);
+  if (!uid2) return json({ error: "forbidden" }, 403);
+  const body8 = await req.json().catch(() => null);
+  const agent2 = body8?.agent;
+  if (typeof agent2 !== "string" || !agent2 || !body8 || Object.keys(body8).length !== 1)
+    return json({ error: "Choose an agent." }, 400);
+  if (!visible2.some(
+    (c) => c.account === account2 && c.name === agent2 && (!c.archive || c.archive === "available")
+  ))
+    return json({ error: "Agent unavailable." }, 404);
+  await store.put(key(uid2, account2), agent2);
+  return json({ agent: agent2 });
+}
+__name(replacePrimary, "replacePrimary");
 
 // worker/pg/schema.ts
 var schema_default = (
@@ -32908,6 +33695,36 @@ CREATE POLICY member_visibility ON support_tickets AS RESTRICTIVE FOR SELECT TO 
     ((box_id IS NULL OR box_id = ANY (app_boxes()))
       AND (origin_box IS NULL OR origin_box = ANY (app_boxes()))));
 `
+  },
+  {
+    version: 27,
+    d1: ["0051"],
+    sql: `
+CREATE TABLE support_read_positions (
+  ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+  viewer TEXT NOT NULL,
+  message_id BIGINT NOT NULL,
+  unread BIGINT NOT NULL CHECK (unread IN (0,1)),
+  PRIMARY KEY (ticket_id, viewer)
+);
+ALTER TABLE support_read_positions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_read_positions FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_read_positions TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_read_positions TO console_system;
+`
+  },
+  {
+    version: 28,
+    d1: ["0052"],
+    sql: "ALTER TABLE support_messages ADD COLUMN image_data TEXT;"
+  },
+  {
+    version: 29,
+    d1: ["0053"],
+    sql: `
+ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_attempted_at BIGINT;
+ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_note_id BIGINT;
+`
   }
 ];
 
@@ -32980,11 +33797,11 @@ END $$;
 // worker/pg/setup.ts
 var LOGINS = ["app_a", "app_b", "system_a", "system_b"];
 var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
-var b64 = /* @__PURE__ */ __name((bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))), "b64");
-async function hmac4(key, text6) {
+var b64 = /* @__PURE__ */ __name((bytes2) => btoa(String.fromCharCode(...new Uint8Array(bytes2))), "b64");
+async function hmac4(key2, text6) {
   const k = await crypto.subtle.importKey(
     "raw",
-    key,
+    key2,
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
@@ -32994,7 +33811,7 @@ async function hmac4(key, text6) {
 __name(hmac4, "hmac");
 async function scram(password, iterations = 4096) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey(
+  const key2 = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(password),
     "PBKDF2",
@@ -33003,7 +33820,7 @@ async function scram(password, iterations = 4096) {
   );
   const salted = await crypto.subtle.deriveBits(
     { name: "PBKDF2", hash: "SHA-256", salt, iterations },
-    key,
+    key2,
     256
   );
   const stored = await crypto.subtle.digest(
@@ -33409,7 +34226,7 @@ async function streamBytes(data, stream) {
   return new Uint8Array(await out);
 }
 __name(streamBytes, "streamBytes");
-async function seal(dumped, key, objectKey2) {
+async function seal(dumped, key2, objectKey2) {
   const plain = await streamBytes(
     new TextEncoder().encode(JSON.stringify(dumped)),
     new CompressionStream("gzip")
@@ -33422,7 +34239,7 @@ async function seal(dumped, key, objectKey2) {
         iv,
         additionalData: new TextEncoder().encode(objectKey2)
       },
-      await aesKey(key),
+      await aesKey(key2),
       plain
     )
   );
@@ -33433,8 +34250,8 @@ async function seal(dumped, key, objectKey2) {
   return out;
 }
 __name(seal, "seal");
-async function open(bytes, key, objectKey2) {
-  if (bytes.length < MAGIC.length + IV + 16 || !MAGIC.every((b2, i) => bytes[i] === b2))
+async function open(bytes2, key2, objectKey2) {
+  if (bytes2.length < MAGIC.length + IV + 16 || !MAGIC.every((b2, i) => bytes2[i] === b2))
     throw new BackupRefused("not a console backup");
   let plain;
   try {
@@ -33442,11 +34259,11 @@ async function open(bytes, key, objectKey2) {
       await crypto.subtle.decrypt(
         {
           name: "AES-GCM",
-          iv: bytes.slice(MAGIC.length, MAGIC.length + IV),
+          iv: bytes2.slice(MAGIC.length, MAGIC.length + IV),
           additionalData: new TextEncoder().encode(objectKey2)
         },
-        await aesKey(key),
-        bytes.slice(MAGIC.length + IV)
+        await aesKey(key2),
+        bytes2.slice(MAGIC.length + IV)
       )
     );
   } catch (e) {
@@ -33465,7 +34282,7 @@ async function open(bytes, key, objectKey2) {
   return dumped;
 }
 __name(open, "open");
-async function verify2(dumped) {
+async function verify(dumped) {
   const out = [];
   for (const t of dumped.tables)
     out.push({
@@ -33475,7 +34292,7 @@ async function verify2(dumped) {
     });
   return out;
 }
-__name(verify2, "verify");
+__name(verify, "verify");
 function objectKey(at2) {
   const iso = new Date(at2).toISOString();
   const [d, t] = iso.split("T");
@@ -33505,7 +34322,7 @@ async function nightly(b2, now = Date.now()) {
     b2.key,
     name
   );
-  const report2 = await verify2(back2);
+  const report2 = await verify(back2);
   const match = report2.length === dumped.tables.length && report2.every(
     (r, i) => r.match && r.table === dumped.tables[i].name && back2.tables[i].checksum === dumped.tables[i].checksum
   );
@@ -33541,7 +34358,7 @@ async function listBackups(bucket, limit = 7) {
   }));
 }
 __name(listBackups, "listBackups");
-async function fetchBackup(bucket, key, name) {
+async function fetchBackup(bucket, key2, name) {
   const object3 = name ?? (await listBackups(bucket, 1))[0]?.object;
   if (!object3) throw new BackupRefused("there is no console backup yet");
   if (!OBJECT.test(object3)) throw new BackupRefused("not a backup name");
@@ -33549,7 +34366,7 @@ async function fetchBackup(bucket, key, name) {
   if (!stored) throw new BackupRefused("there is no backup with that name");
   return {
     object: object3,
-    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key, object3)
+    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key2, object3)
   };
 }
 __name(fetchBackup, "fetchBackup");
@@ -33749,12 +34566,32 @@ function accountName2(raw) {
   return NAME3.test(name) ? name : null;
 }
 __name(accountName2, "accountName");
-function ordersFrom(env) {
+function ordersFrom(env, email = "") {
   return {
-    products: /* @__PURE__ */ __name((accountId) => accountProducts(env, accountId), "products"),
-    resume: /* @__PURE__ */ __name((uid2, orderId, accountId) => resumeAccountOrder(env, uid2, orderId, accountId), "resume"),
-    create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2), "create"),
-    status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status"),
+    products: /* @__PURE__ */ __name(async (accountId) => {
+      const offers = await accountProducts(env, accountId);
+      if (await permittedTest(env, accountId ?? null, email))
+        offers.push({
+          sku: TEST_OFFER,
+          label: "Personal sandbox test",
+          summary: "Real VPS with hosting costs. Stripe payment is simulated.",
+          price_aud_month: 865,
+          on_sale: true
+        });
+      return offers;
+    }, "products"),
+    resume: /* @__PURE__ */ __name(async (uid2, orderId, accountId) => resumeAccountOrder(
+      await orderEnv(env, accountId ?? null, email, orderId),
+      uid2,
+      orderId,
+      accountId
+    ), "resume"),
+    create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2, email), "create"),
+    status: /* @__PURE__ */ __name(async (accountId, orderId) => accountOrderStatus(
+      await orderEnv(env, accountId, email, orderId),
+      accountId,
+      orderId
+    ), "status"),
     firstStatus: /* @__PURE__ */ __name((uid2, orderId) => firstBoxStatus(env, uid2, orderId), "firstStatus")
   };
 }
@@ -33988,7 +34825,10 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   return json(made, 201);
 }
 __name(orderRoute, "orderRoute");
-var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
+var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}, c.identity.email))(
+  request,
+  ctx
+), "handleAccounts");
 
 // worker/routes/account-name.ts
 var PATH2 = /^\/api\/(staff\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/;
@@ -34331,9 +35171,9 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/sealed-cookie.ts
 var enc = new TextEncoder();
 var dec = new TextDecoder();
-function b64url(bytes) {
+function b64url(bytes2) {
   let s = "";
-  for (const b2 of bytes) s += String.fromCharCode(b2);
+  for (const b2 of bytes2) s += String.fromCharCode(b2);
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 __name(b64url, "b64url");
@@ -34364,12 +35204,12 @@ async function cookieKey(source, purpose = "me-account-cookie-v1") {
   );
 }
 __name(cookieKey, "cookieKey");
-async function seal2(key, value) {
+async function seal2(key2, value) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(
     await crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
-      key,
+      key2,
       enc.encode(JSON.stringify(value))
     )
   );
@@ -34379,13 +35219,13 @@ async function seal2(key, value) {
   return b64url(out);
 }
 __name(seal2, "seal");
-async function open2(key, sealed, now) {
+async function open2(key2, sealed, now) {
   if (!sealed) return null;
   try {
     const raw = fromB64url(sealed);
     const pt = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: raw.slice(0, 12) },
-      key,
+      key2,
       raw.slice(12)
     );
     const v = JSON.parse(dec.decode(pt));
@@ -34578,14 +35418,14 @@ async function handleSignIn(request, env, deps = {}, access) {
   if (await limited2(request, env)) return noStore(429, { "retry-after": "60" });
   const now = deps.now ?? Date.now();
   const flowKey = await keyOf(env, "flow");
-  const key = await keyOf(env, "held");
+  const key2 = await keyOf(env, "held");
   const origin = env.CONSOLE_ORIGIN || url.origin;
   const redirectUri = `${origin}${CALLBACK}`;
   if (url.pathname === SIGN_IN) {
     const box5 = url.searchParams.get("archive");
     const archive = archiveAccess && box5 && BOX2.test(box5) && access ? { ...access, box: box5 } : void 0;
     if (archiveAccess && !archive) return noStore(404);
-    if (!archiveAccess && cookieOf(request, SIGNIN_TRIED_COOKIE) && !await open2(key, cookieOf(request, SIGNIN_COOKIE), now))
+    if (!archiveAccess && cookieOf(request, SIGNIN_TRIED_COOKIE) && !await open2(key2, cookieOf(request, SIGNIN_COOKIE), now))
       return failed([setCookie(SIGNIN_TRIED_COOKIE, "", 0)]);
     const flow2 = {
       state: random(24),
@@ -34647,7 +35487,7 @@ async function handleSignIn(request, env, deps = {}, access) {
     const authTime = claims.authTime ?? 0;
     if (claims.uid !== flow.archive.uid || authTime > now / 1e3 + 30)
       return failed([clearFlow]);
-    const grant2 = {
+    const grant3 = {
       ...flow.archive,
       exp: (authTime + ARCHIVE_FRESH_SECONDS) * 1e3
     };
@@ -34660,7 +35500,7 @@ async function handleSignIn(request, env, deps = {}, access) {
       "set-cookie",
       setCookie(
         ARCHIVE_COOKIE,
-        await seal2(await keyOf(env, "archive"), grant2),
+        await seal2(await keyOf(env, "archive"), grant3),
         ARCHIVE_FRESH_SECONDS
       )
     );
@@ -34674,7 +35514,7 @@ async function handleSignIn(request, env, deps = {}, access) {
     checked: now,
     exp: now + SESSION_SECONDS * 1e3
   };
-  const sealed = await seal2(key, held2);
+  const sealed = await seal2(key2, held2);
   if (sealed.length > MAX_COOKIE) return failed([clearFlow]);
   const headers2 = new Headers({
     location: flow.to,
@@ -34707,14 +35547,14 @@ __name(identityOf, "identityOf");
 var clearSignIn = /* @__PURE__ */ __name(() => setCookie(SIGNIN_COOKIE, "", 0), "clearSignIn");
 async function hasSession(request, env, now = Date.now()) {
   if (!signInOn(env)) return true;
-  const key = await keyOf(env, "held");
-  return !!await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
+  const key2 = await keyOf(env, "held");
+  return !!await open2(key2, cookieOf(request, SIGNIN_COOKIE), now);
 }
 __name(hasSession, "hasSession");
 async function sessionOf(request, env, deps = {}) {
   const now = deps.now ?? Date.now();
-  const key = await keyOf(env, "held");
-  const held2 = await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
+  const key2 = await keyOf(env, "held");
+  const held2 = await open2(key2, cookieOf(request, SIGNIN_COOKIE), now);
   if (!held2 || typeof held2.rt !== "string" || !UID2.test(held2.uid))
     return { identity: null };
   if (now - held2.checked < CHECK_MS) return { identity: identityOf(held2) };
@@ -34733,7 +35573,7 @@ async function sessionOf(request, env, deps = {}) {
       identity: identityOf(held2),
       cookie: setCookie(
         SIGNIN_COOKIE,
-        await seal2(key, wait),
+        await seal2(key2, wait),
         Math.max(1, Math.floor((held2.exp - now) / 1e3))
       )
     };
@@ -34754,7 +35594,7 @@ async function sessionOf(request, env, deps = {}) {
     identity: identityOf(next),
     cookie: setCookie(
       SIGNIN_COOKIE,
-      await seal2(key, next),
+      await seal2(key2, next),
       Math.max(1, Math.floor((next.exp - now) / 1e3))
     )
   };
@@ -35040,10 +35880,10 @@ __name(ask, "ask");
 var importObject = /* @__PURE__ */ __name((box5, id3) => `imports/${box5}/${id3}.tar.gz`, "importObject");
 function startImport(ctx, db, record3, value) {
   only(value, ["bytes"]);
-  const { bytes } = value;
-  if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1)
+  const { bytes: bytes2 } = value;
+  if (typeof bytes2 !== "number" || !Number.isInteger(bytes2) || bytes2 < 1)
     throw new BadRequest('send {"bytes": the archive size}');
-  if (bytes > IMPORT_MAX_BYTES)
+  if (bytes2 > IMPORT_MAX_BYTES)
     return Promise.resolve(
       json({ error: "The archive is larger than 5 GB." }, 413)
     );
@@ -35078,10 +35918,10 @@ async function putImportPart(ctx, db, record3, id3, n, request) {
     throw new BadRequest("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
     throw new BadRequest("a part is 1 byte to 32 MiB");
-  const key = await uploading(db, record3.name, id3);
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== length) throw new BadRequest("send the whole part");
-  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
+  const key2 = await uploading(db, record3.name, id3);
+  const bytes2 = await request.arrayBuffer();
+  if (bytes2.byteLength !== length) throw new BadRequest("send the whole part");
+  const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putImportPart, "putImportPart");
@@ -35100,10 +35940,10 @@ async function finishImport(ctx, db, record3, id3, value) {
       throw new BadRequest("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key = await uploading(db, record3.name, id3);
-  const done2 = await exports.resumeMultipartUpload(key, upload).complete(list3);
+  const key2 = await uploading(db, record3.name, id3);
+  const done2 = await exports.resumeMultipartUpload(key2, upload).complete(list3);
   if (done2.size > IMPORT_MAX_BYTES) {
-    await exports.delete(key);
+    await exports.delete(key2);
     await db.prepare(
       `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
     ).bind(Date.now(), id3).run();
@@ -35360,7 +36200,7 @@ __name(singlePrice, "singlePrice");
 async function reconcile(db, pilot, reader, subscriptions) {
   const { accountId, customer, live } = pilot;
   const { results } = await db.prepare(
-    "SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? ORDER BY id LIMIT 21"
+    "SELECT id, price_id, session_id, paid_at, request_livemode FROM checkout_orders WHERE account_id = ? AND NOT (origin = 'sandbox-order' AND COALESCE(request_livemode, 1) = 0) ORDER BY id LIMIT 21"
   ).bind(accountId).all();
   const hold = /* @__PURE__ */ __name((reason2) => ({ state: "review", reason: reason2 }), "hold");
   if (!results.length) return hold("no_orders");
@@ -35439,7 +36279,13 @@ function profileReader(stripe, env) {
       if (method && typeof method !== "string" && method.type === "card" && method.card) {
         if (idOf(method.customer) !== customer.id || method.livemode !== pilot.live || !/^\d{4}$/.test(method.card.last4))
           throw new Error("conflict");
-        card = { brand: method.card.brand, last4: method.card.last4 };
+        card = {
+          brand: method.card.brand,
+          last4: method.card.last4,
+          expMonth: method.card.exp_month,
+          expYear: method.card.exp_year,
+          createdAt: method.created * 1e3
+        };
       }
       return {
         card,
@@ -35624,7 +36470,7 @@ function billingRoute(portal) {
       return json({ error: "Only a box is accepted" }, 400);
     const db = await ctx.data.forAccount(accountId);
     const orders = (await db.prepare(
-      "SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL ORDER BY paid_at"
+      "SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL AND COALESCE(request_livemode, 1) <> 0 ORDER BY paid_at"
     ).bind(accountId).all()).results;
     if (!orders.length) return json({ error: "No paid box yet" }, 404);
     const order = wanted !== void 0 ? orders.find((o) => o.id === wanted) : orders.length === 1 ? orders[0] : void 0;
@@ -35687,12 +36533,12 @@ function shadowRoute(reader = legacyReader) {
     if (!env || !pilot) throw new HttpError(404, "not found");
     if (request.method !== (portal ? "POST" : "GET"))
       return json({ error: "method not allowed" }, 405);
-    const unavailable2 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
+    const unavailable4 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
     try {
       const source = reader(env, pilot.live);
-      if (!ctx.data || !source) return unavailable2();
+      if (!ctx.data || !source) return unavailable4();
       if (portal) {
-        if (pilot.live || !("openMethod" in source)) return unavailable2();
+        if (pilot.live || !("openMethod" in source)) return unavailable4();
         const text6 = await request.text();
         const body8 = text6.trim() ? JSON.parse(text6) : {};
         if (ctx.url.search || !body8 || typeof body8 !== "object" || Array.isArray(body8) || Object.keys(body8).length)
@@ -35702,7 +36548,7 @@ function shadowRoute(reader = legacyReader) {
           pilot,
           source
         );
-        if (inventory.state !== "observed") return unavailable2();
+        if (inventory.state !== "observed") return unavailable4();
         await authorize(
           ctx.dir,
           ctx.identity,
@@ -35714,7 +36560,7 @@ function shadowRoute(reader = legacyReader) {
         return json({ url });
       }
       if (match[2] !== "reconciliation") {
-        if (!("invoices" in source)) return unavailable2();
+        if (!("invoices" in source)) return unavailable4();
         return await statement(
           await ctx.data.forAccount(pilot.accountId),
           pilot,
@@ -35731,7 +36577,7 @@ function shadowRoute(reader = legacyReader) {
         )
       );
     } catch {
-      return unavailable2();
+      return unavailable4();
     }
   };
 }
@@ -35778,7 +36624,7 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   const input2 = await request.json().catch(() => null);
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some(
-    (key) => !["id", "account", "recipient", "agent_name"].includes(key)
+    (key2) => !["id", "account", "recipient", "agent_name"].includes(key2)
   ))
     throw new HttpError(
       400,
@@ -36786,11 +37632,11 @@ async function readReport(request) {
   return null;
 }
 __name(readReport, "readReport");
-async function reportSelfHosted(request, env, data, verify3 = verifyService) {
+async function reportSelfHosted(request, env, data, verify2 = verifyService) {
   const pilot = selfHostedPilot(env);
   if (!pilot || !data || request.method !== "POST") return denied();
   try {
-    await verify3(request, {
+    await verify2(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
       audience: pilot.reportAudience,
       clientId: pilot.reportClientId
@@ -36907,13 +37753,13 @@ function leasedSocket(upstream2, waitUntil, leaseMs = SOCKET_LEASE_MS) {
   return client;
 }
 __name(leasedSocket, "leasedSocket");
-async function openSelfHostedBrowser(request, env, data, dir, ctx, verify3 = verifyAccess) {
+async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = verifyAccess) {
   const began = Date.now();
   const pilot = selfHostedPilot(env);
   const url = new URL(request.url);
   if (!pilot || !data || !dir || url.hostname !== pilot.hostname || url.protocol !== "https:")
     return denied();
-  const access = await verify3(request, {
+  const access = await verify2(request, {
     teamDomain: env.ACCESS_TEAM_DOMAIN,
     audience: pilot.audience
   }).catch((error) => {
@@ -37069,15 +37915,15 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   if (request.method === "PUT" && id3) {
     await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
-    let key;
+    let key2;
     let name;
     try {
       const proof = await request.json();
       if (proof.version !== 1 || typeof proof.key !== "string" || typeof proof.signature !== "string" || typeof proof.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,63}$/.test(proof.name))
         return json({ error: "Invalid pairing response." }, 400);
-      key = proof.key;
+      key2 = proof.key;
       name = proof.name;
-      if (!await verifyLocalProof(key, proof.signature, [
+      if (!await verifyLocalProof(key2, proof.signature, [
         "arcforge-local-v1",
         account2,
         id3,
@@ -37094,7 +37940,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
        SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
        WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?
        ON CONFLICT DO NOTHING`
-    ).bind(name, key, now, id3, account2, identity3.uid, now).run();
+    ).bind(name, key2, now, id3, account2, identity3.uid, now).run();
     if (!result.meta.changes)
       return json(
         {
@@ -37148,7 +37994,7 @@ function issuerUrl(issuer, path2) {
   return `${issuer.replace(/\/+$/, "")}${path2}`;
 }
 __name(issuerUrl, "issuerUrl");
-async function start(ctx, key, now, opts) {
+async function start(ctx, key2, now, opts) {
   const { issuer } = ctx.meAccount;
   const flow = {
     uid: ctx.identity.uid,
@@ -37185,7 +38031,7 @@ async function start(ctx, key, now, opts) {
     status: 302,
     headers: {
       location: `${issuerUrl(issuer, "/protocol/openid-connect/auth")}?${q}`,
-      "set-cookie": setCookie(FLOW_COOKIE, await seal2(key, flow), FLOW_SECONDS2),
+      "set-cookie": setCookie(FLOW_COOKIE, await seal2(key2, flow), FLOW_SECONDS2),
       "cache-control": "no-store"
     }
   });
@@ -37209,9 +38055,9 @@ function back(done2, cookies, page = PAGE) {
   return new Response(null, { status: 302, headers: headers2 });
 }
 __name(back, "back");
-async function done(request, ctx, key, now) {
+async function done(request, ctx, key2, now) {
   const p = ctx.url.searchParams;
-  const flow = await open2(key, cookieOf(request, FLOW_COOKIE), now);
+  const flow = await open2(key2, cookieOf(request, FLOW_COOKIE), now);
   const clearFlow = setCookie(FLOW_COOKIE, "", 0);
   const status2 = p.get("kc_action_status");
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
@@ -37220,7 +38066,7 @@ async function done(request, ctx, key, now) {
   if (flow.end) return endKeycloak(ctx, flow, p.get("code"), clearFlow);
   const page = flow.page ?? PAGE;
   if (p.get("error") === "login_required" && flow.silent)
-    return flow.action ? start(ctx, key, now, {
+    return flow.action ? start(ctx, key2, now, {
       silent: false,
       action: flow.action,
       page: flow.page
@@ -37263,7 +38109,7 @@ async function done(request, ctx, key, now) {
   const held2 = { token, sub, exp: now + seconds * 1e3 };
   return back(
     shown,
-    [clearFlow, setCookie(TOKEN_COOKIE, await seal2(key, held2), seconds)],
+    [clearFlow, setCookie(TOKEN_COOKIE, await seal2(key2, held2), seconds)],
     page
   );
 }
@@ -37317,8 +38163,8 @@ var NeedSignIn = class extends Error {
     __name(this, "NeedSignIn");
   }
 };
-async function held(request, ctx, key, now) {
-  const h = await open2(key, cookieOf(request, TOKEN_COOKIE), now);
+async function held(request, ctx, key2, now) {
+  const h = await open2(key2, cookieOf(request, TOKEN_COOKIE), now);
   if (!h || h.sub !== ctx.identity.uid) throw new NeedSignIn();
   return h.token;
 }
@@ -37396,16 +38242,16 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       headers: { location: SIGNED_OUT_PATH, "cache-control": "no-store" }
     });
   if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
-  const key = await cookieKey(ctx.meAccount.keySource);
+  const key2 = await cookieKey(ctx.meAccount.keySource);
   const now = Date.now();
   const path2 = url.pathname.slice(BASE2.length);
   if (request.method === "GET" && path2 === "/done")
-    return done(request, ctx, key, now);
+    return done(request, ctx, key2, now);
   if (request.method === "GET" && path2 === "/end")
-    return start(ctx, key, now, { silent: true, end: true });
+    return start(ctx, key2, now, { silent: true, end: true });
   const page = url.searchParams.get("from") === "general" ? GENERAL : void 0;
   if (request.method === "GET" && path2 === "/connect")
-    return start(ctx, key, now, {
+    return start(ctx, key2, now, {
       silent: url.searchParams.get("ask") !== "1",
       page
     });
@@ -37424,7 +38270,7 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     if (!action3) throw new HttpError(400, "unknown action");
     if (remove || link) {
       try {
-        const token = await held(request, ctx, key, now);
+        const token = await held(request, ctx, key2, now);
         const { methods, linked } = await overview(ctx, token);
         if (remove && (!methods.some(
           (m) => m.id === remove && [
@@ -37449,14 +38295,14 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
         throw e;
       }
     }
-    return start(ctx, key, now, {
+    return start(ctx, key2, now, {
       silent: true,
       action: action3,
       page: add === "name" ? GENERAL : page
     });
   }
   try {
-    const token = await held(request, ctx, key, now);
+    const token = await held(request, ctx, key2, now);
     if (request.method === "GET" && path2 === "")
       return json(await overview(ctx, token));
     if (request.method === "POST" && path2 === "/sign-out") {
@@ -37546,18 +38392,18 @@ function diagnostics(db, auth, clock = Date.now) {
       }
       return id3;
     },
-    async end(scope4, grant2) {
+    async end(scope4, grant3) {
       requireScope(scope4);
       await auth.customer(scope4).then(checked);
       const tombstone = crypto.randomUUID();
       await changed(
         db.prepare(
           "UPDATE rpc_grants SET id=?, ended_ms=? WHERE account_id=? AND box_id=? AND action=? AND id=? AND ended_ms IS NULL"
-        ).bind(tombstone, clock(), scope4.account, box3, action2, checked(grant2))
+        ).bind(tombstone, clock(), scope4.account, box3, action2, checked(grant3))
       );
       return tombstone;
     },
-    async issue(scope4, grant2, until) {
+    async issue(scope4, grant3, until) {
       requireScope(scope4);
       const staff = checked(await auth.support(scope4));
       const now = clock();
@@ -37576,7 +38422,7 @@ function diagnostics(db, auth, clock = Date.now) {
           scope4.account,
           box3,
           action2,
-          checked(grant2),
+          checked(grant3),
           now,
           until
         )
@@ -37586,7 +38432,7 @@ function diagnostics(db, auth, clock = Date.now) {
         account: scope4.account,
         box: box3,
         action: action2,
-        grant_id: grant2,
+        grant_id: grant3,
         staff_subject: staff,
         issued_ms: now,
         expires_ms: expires
@@ -37623,7 +38469,7 @@ async function current3(db, directory2, job, clock = Date.now) {
   if (owner2 !== job.account || await directory2.supportMember(checked(job.staff_subject)) !== true)
     throw new Error("access ended");
   const now = clock();
-  const grant2 = await db.prepare(
+  const grant3 = await db.prepare(
     "SELECT g.account_id, g.box_id, g.id, g.action, g.starts_ms, g.ends_ms, j.staff_subject FROM rpc_grants g JOIN rpc_jobs j ON j.grant_id=g.id AND j.account_id=g.account_id AND j.box_id=g.box_id AND j.action=g.action WHERE j.id=? AND j.account_id=? AND j.box_id=? AND j.action=? AND j.grant_id=? AND j.staff_subject=? AND j.issued_ms=? AND j.expires_ms=? AND j.claimed_ms IS NOT NULL AND j.expires_ms>? AND g.ended_ms IS NULL AND g.starts_ms<=? AND g.ends_ms>?"
   ).bind(
     checked(job.id),
@@ -37638,18 +38484,18 @@ async function current3(db, directory2, job, clock = Date.now) {
     now,
     now
   ).first();
-  if (!grant2 || job.action !== action2) throw new Error("access ended");
+  if (!grant3 || job.action !== action2) throw new Error("access ended");
   return {
     owner_account: owner2,
     box: box3,
-    grant_account: grant2.account_id,
-    grant_box: grant2.box_id,
-    grant_id: grant2.id,
-    action: grant2.action,
-    starts_ms: grant2.starts_ms,
-    ends_ms: grant2.ends_ms,
+    grant_account: grant3.account_id,
+    grant_box: grant3.box_id,
+    grant_id: grant3.id,
+    action: grant3.action,
+    starts_ms: grant3.starts_ms,
+    ends_ms: grant3.ends_ms,
     customer_authorized: true,
-    verified_staff_subject: grant2.staff_subject,
+    verified_staff_subject: grant3.staff_subject,
     current_support_member: true
   };
 }
@@ -37680,23 +38526,109 @@ async function record2(db, job, outcome, now = Date.now()) {
 }
 __name(record2, "record");
 
+// worker/account/local-title.ts
+var examples = {
+  "Agent update": ["update agent", "upgrade agent", "update failed", "update"],
+  "Agent offline": [
+    "agent offline",
+    "offline",
+    "agent down",
+    "disconnected agent"
+  ],
+  "Agent replies": [
+    "agent stopped responding",
+    "no replies",
+    "agent not answering",
+    "missing messages",
+    "agent not working",
+    "agent slow"
+  ],
+  "Agent setup": ["create agent", "set up agent", "install agent"],
+  "Connecting a laptop": ["connect laptop", "pair laptop", "laptop"],
+  "Device pairing": [
+    "pair device",
+    "connect computer",
+    "pair code",
+    "connect phone",
+    "device disconnected"
+  ],
+  "Connection issue": [
+    "connection failed",
+    "connection timeout",
+    "cannot connect"
+  ],
+  "Backup recovery": ["restore backup", "recover backup", "lost backup"],
+  Backups: ["backup failed", "backup missing", "backup"],
+  "Invoice question": ["invoice", "missing invoice", "copy invoice"],
+  "Duplicate charge": ["charged twice", "double charged", "duplicate charge"],
+  "Payment issue": ["payment failed", "payment", "card declined", "charged"],
+  "Credit balance": ["credits", "credit balance", "add credits"],
+  "Sign-in issue": [
+    "login",
+    "sign in",
+    "log in",
+    "password reset",
+    "verification code"
+  ],
+  "Account access": [
+    "account access",
+    "locked out",
+    "invite member",
+    "permissions"
+  ],
+  "Plugin setup": ["plugin", "install plugin"],
+  "Skill setup": ["skill", "install skill"]
+};
+var samples = Object.entries(examples).flatMap(
+  ([title, phrases]) => phrases.map((phrase) => ({ title, words: phrase.split(" ") }))
+);
+var vocabulary = new Set(samples.flatMap((sample) => sample.words));
+function localTitle(body8) {
+  const words2 = new Set(
+    body8.slice(0, 240).toLowerCase().split(/\s+/).map(
+      (w) => w.replace(/[.,!?]$/, "").replace(
+        /^(connecting|pairing|updating|upgrading|backups|invoices|agents|plugins|skills)$/,
+        (v) => ({
+          connecting: "connect",
+          pairing: "pair",
+          updating: "update",
+          upgrading: "upgrade"
+        })[v] ?? v.slice(0, -1)
+      )
+    ).filter((word) => vocabulary.has(word))
+  );
+  let best = 0;
+  let title = "Support request";
+  for (const sample of samples) {
+    const shared = sample.words.filter((word) => words2.has(word)).length;
+    if (shared < Math.min(2, sample.words.length)) continue;
+    const score = shared / Math.sqrt(sample.words.length * words2.size);
+    if (score > best) {
+      best = score;
+      title = sample.title;
+    }
+  }
+  return title;
+}
+__name(localTitle, "localTitle");
+
 // worker/account/support-title.ts
-var vocabulary = new Set(
+var vocabulary2 = new Set(
   "agent backup billing cannot charged code connect connection disconnected down error failed fails frozen invoice login lost messages missing offline open payment replies reply responding sign slow stopped timeout unable update working".split(
     " "
   )
 );
 async function supportTitle(body8, model) {
   const fallback = "Support request";
-  if (!model) return fallback;
-  const words = body8.slice(0, 240).toLowerCase().split(/\s+/).map((w) => w.replace(/[.,!?]$/, "")).filter((w) => vocabulary.has(w)).slice(0, 12);
-  if (words.length < 2) return fallback;
+  if (!model) return localTitle(body8);
+  const words2 = body8.slice(0, 240).toLowerCase().split(/\s+/).map((w) => w.replace(/[.,!?]$/, "")).filter((w) => vocabulary2.has(w)).slice(0, 12);
+  if (words2.length < 2) return fallback;
   const controller = new AbortController();
   let timer2;
   try {
     const result = await Promise.race([
       model({
-        symptoms: words.join(" "),
+        symptoms: words2.join(" "),
         tools: [],
         signal: controller.signal
       }),
@@ -37709,7 +38641,7 @@ async function supportTitle(body8, model) {
     ]);
     if (!result || result.length > 80 || !/^[A-Za-z]+(?: [A-Za-z]+){1,11}$/.test(result))
       return fallback;
-    return result.toLowerCase().split(" ").every((word) => words.includes(word)) ? result : fallback;
+    return result.toLowerCase().split(" ").every((word) => words2.includes(word)) ? result : fallback;
   } catch {
     return fallback;
   } finally {
@@ -37738,7 +38670,7 @@ __name(provisionStatus, "provisionStatus");
 async function listChatwootRecovery(db, desk, now = Date.now()) {
   const inboxes = [...desk.inboxIds];
   const due = now - CHATWOOT_REVIEW_DELAY;
-  const [messages2, provisioned, held2] = await Promise.all([
+  const [messages2, provisioned2, held2] = await Promise.all([
     db.prepare(
       `
       SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.account_id AS account, t.title,
@@ -37790,7 +38722,7 @@ async function listChatwootRecovery(db, desk, now = Date.now()) {
       `
     ).bind(desk.accountId, ...inboxes).all()
   ]);
-  const provisions = provisioned?.results ?? [];
+  const provisions = provisioned2?.results ?? [];
   const uncertainSends = [
     ...messages2.results,
     ...provisions.filter((send2) => send2.kind === "conversation")
@@ -37826,9 +38758,193 @@ async function retryChatwootSend(db, desk, kind, id3, attemptedAt, now = Date.no
 }
 __name(retryChatwootSend, "retryChatwootSend");
 
+// worker/routes/support-draft.ts
+function unavailable3() {
+  throw new HttpError(409, "Continue with human support.");
+}
+__name(unavailable3, "unavailable");
+async function provisioned(ctx, agent2) {
+  const matches2 = parseClaws(await ctx.claws.get("claws")).filter(
+    (r) => r.name === agent2
+  );
+  if (typeof agent2 !== "string" || ctx.supportDraftBox && agent2 !== ctx.supportDraftBox || matches2.length !== 1 || matches2[0].account !== ctx.staffAccount)
+    unavailable3();
+  return agent2;
+}
+__name(provisioned, "provisioned");
+async function context(ctx, id3) {
+  if (!ctx.data || !ctx.dir) unavailable3();
+  const t = await getTicket(ctx.data.system(), id3);
+  if (!t || t.state !== "open" || t.source !== "console" || t.channel || t.originBox || !await ctx.dir.roleOf(t.account, t.openedBy) || t.box && (ctx.usesVersionedGrants?.(t.account) || ctx.grantPolicy || await blockedFrom(ctx.dir, t.account, t.box, t.openedBy)))
+    unavailable3();
+  if (t.box) {
+    const boxes = parseClaws(await ctx.claws.get("claws")).filter(
+      (r) => r.name === t.box
+    );
+    if (boxes.length !== 1 || boxes[0].account !== t.account) unavailable3();
+  }
+  const db = await ctx.data.forAccount(t.account);
+  const m = await db.prepare(
+    "SELECT id,author_uid,author_kind,body FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1"
+  ).bind(id3).first();
+  if (!m || m.author_kind !== "customer" || m.author_uid !== t.openedBy || !m.body.trim() || m.body.length > BODY_MAX)
+    unavailable3();
+  return {
+    scope: await platformContactIdentifier(
+      t.account,
+      JSON.stringify([t.openedBy, t.box])
+    ),
+    ticket: id3,
+    message: m.id,
+    question: m.body
+  };
+}
+__name(context, "context");
+var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
+  const admin = ctx.url.pathname === "/api/staff/high/support-agent";
+  const match = /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/draft(-note)?$/.exec(
+    ctx.url.pathname
+  );
+  const { staffAccount: account2, supportRuntime: runtime } = ctx;
+  if (!admin && !match) return null;
+  if (!runtime || !account2 || !ctx.data) throw new HttpError(404, "not found");
+  await authorizeStaff(
+    ctx.dir,
+    account2,
+    ctx.identity,
+    admin ? "staff.support.manage" : "staff.tickets"
+  );
+  if (admin) {
+    if (req.method === "DELETE") {
+      await runtime.disconnect(account2);
+      await audit(ctx, account2, "support.agent.disconnect", account2);
+      return json({ connected: false });
+    }
+    if (req.method !== "PUT") throw new HttpError(405, "method not allowed");
+    const body8 = await readBody(req, ["agent"], "Select a staff agent.");
+    const agent2 = await provisioned(ctx, body8.agent);
+    const b3 = await runtime.bindAgent(account2, agent2);
+    if (b3.staffAccount !== account2 || b3.agent !== agent2 || b3.mode !== "isolated-drafts" || !b3.revision)
+      unavailable3();
+    await audit(ctx, account2, "support.agent.connect", agent2);
+    return json({ connected: true, agent: agent2 });
+  }
+  if (!match || req.method !== "POST")
+    throw new HttpError(405, "method not allowed");
+  if (req.body) await readBody(req, [], "No draft parameters allowed.");
+  const b2 = await runtime.binding(account2);
+  if (!b2 || b2.staffAccount !== account2 || b2.mode !== "isolated-drafts" || !b2.revision)
+    unavailable3();
+  await provisioned(ctx, b2.agent);
+  const input2 = await context(ctx, match[1]);
+  const recheck = /* @__PURE__ */ __name(async () => {
+    await authorizeStaff(ctx.dir, account2, ctx.identity, "staff.tickets");
+    await provisioned(ctx, b2.agent);
+    const current5 = await runtime.binding(account2);
+    if (!current5 || current5.revision !== b2.revision || current5.agent !== b2.agent || current5.staffAccount !== account2 || current5.mode !== b2.mode || JSON.stringify(await context(ctx, input2.ticket)) !== JSON.stringify(input2))
+      unavailable3();
+  }, "recheck");
+  if (match[2]) {
+    const portal = ctx.draftPortal;
+    const desk = ctx.chatwootClaims?.();
+    if (!portal || !desk?.provision || !runtime.guidedDraft) unavailable3();
+    const db = ctx.data.system();
+    const lookup = /* @__PURE__ */ __name(() => db.prepare(
+      `SELECT l.conversation_id,l.contact_id,d.remote_message_id,t.account_id,t.opened_by
+      FROM support_chatwoot_links l JOIN support_tickets t ON t.id=l.ticket_id
+      JOIN support_messages m ON m.ticket_id=t.id JOIN support_chatwoot_delivery d ON d.message_id=m.id
+      WHERE t.id=? AND m.id=? AND l.account_id=? AND l.inbox_id=? AND l.destination_blocked=0
+      AND m.image_data IS NULL AND d.remote_message_id IS NOT NULL AND d.draft_attempted_at IS NULL`
+    ).bind(input2.ticket, input2.message, desk.accountId, desk.platformInboxId).first(), "lookup");
+    const row = await lookup();
+    if (!row) unavailable3();
+    const link = {
+      accountId: desk.accountId,
+      inboxId: desk.platformInboxId,
+      conversationId: row.conversation_id,
+      contactId: row.contact_id,
+      expectedIdentifier: await platformContactIdentifier(
+        row.account_id,
+        row.opened_by
+      )
+    };
+    const guide = /* @__PURE__ */ __name(() => desk.reader.publishedGuide(portal.slug, portal.locale, input2.question), "guide");
+    try {
+      await desk.reader.checkDraft(link, row.remote_message_id, input2.question);
+      const article = await guide();
+      if (!article) unavailable3();
+      await recheck();
+      const draft2 = await runtime.guidedDraft(b2, {
+        question: input2.question,
+        guide: article.text,
+        // Bind continuity to the verified opener, account, box, ticket and desk destination.
+        // Neither a caller-provided session key nor the conversation number alone is sufficient.
+        conversationScope: await platformContactIdentifier(
+          input2.scope,
+          JSON.stringify([
+            input2.ticket,
+            link.accountId,
+            link.inboxId,
+            link.conversationId,
+            link.contactId
+          ])
+        ),
+        conversation: row.conversation_id,
+        message: row.remote_message_id
+      });
+      if (typeof draft2 !== "string" || !draft2.trim() || draft2.length > BODY_MAX || JSON.stringify(await guide()) !== JSON.stringify(article))
+        unavailable3();
+      const id3 = await desk.reader.privateDraft(
+        link,
+        row.remote_message_id,
+        input2.question,
+        "Draft for staff review\n\n" + draft2.trim() + "\n\nHelp Center: " + article.url,
+        async () => {
+          await recheck();
+          if (JSON.stringify(await lookup()) !== JSON.stringify(row))
+            return false;
+          const claim3 = await db.prepare(
+            `UPDATE support_chatwoot_delivery SET draft_attempted_at=?
+            WHERE message_id=? AND remote_message_id=? AND draft_attempted_at IS NULL
+            AND EXISTS(SELECT 1 FROM support_chatwoot_links WHERE ticket_id=? AND account_id=? AND inbox_id=? AND conversation_id=? AND contact_id=? AND destination_blocked=0)
+            AND ?=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)`
+          ).bind(
+            Date.now(),
+            input2.message,
+            row.remote_message_id,
+            input2.ticket,
+            link.accountId,
+            link.inboxId,
+            link.conversationId,
+            link.contactId,
+            input2.message,
+            input2.ticket
+          ).run();
+          return claim3.meta.changes === 1;
+        }
+      );
+      await db.prepare(
+        "UPDATE support_chatwoot_delivery SET draft_note_id=? WHERE message_id=?"
+      ).bind(id3, input2.message).run();
+      return json({ privateNote: id3, message: input2.message });
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      return json(
+        { error: "Check the Chatwoot conversation before continuing." },
+        502
+      );
+    }
+  }
+  const draft = await runtime.draft(b2, input2);
+  if (typeof draft !== "string" || !draft.trim() || draft.length > BODY_MAX)
+    unavailable3();
+  await recheck();
+  return json({ draft, message: input2.message });
+}, "supportDraft");
+
 // worker/routes/tickets.ts
 var T = "s[0-9a-hjkmnp-tv-z]{9}";
-var TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/session)?)?)?$`;
+var TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/(?:session|image))?)?)?$`;
 var ACCOUNT6 = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 );
@@ -37849,6 +38965,8 @@ async function accountBox(ctx, account2, value) {
 __name(accountBox, "accountBox");
 var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   const path2 = ctx.url.pathname;
+  const draft = await supportDraft(request, ctx);
+  if (draft) return draft;
   const claim3 = CLAIM.exec(path2);
   if (path2 === "/api/staff/tickets/chatwoot-recovery") {
     try {
@@ -37872,9 +38990,11 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   const staff = STAFF.exec(path2);
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3]);
-  const m = ACCOUNT6.exec(path2);
+  const receipt2 = path2.endsWith("/read");
+  const m = ACCOUNT6.exec(receipt2 ? path2.slice(0, -5) : path2);
+  if (receipt2 && (!m?.[2] || m[3])) return null;
   if (!m) return null;
-  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4]);
+  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4], receipt2);
 }, "handleTickets");
 async function recoveryRoute(request, ctx) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
@@ -37992,7 +39112,7 @@ async function openTicketSession(request, ctx, db, ticket, messageId, maySeeBox)
   });
 }
 __name(openTicketSession, "openTicketSession");
-async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId) {
+async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId, receipt2 = false) {
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const role = await authorize(
     ctx.dir,
@@ -38002,6 +39122,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   );
   const uid2 = ctx.identity.uid;
   const db = await ctx.data.forAccount(account2);
+  const attach = /* @__PURE__ */ __name((tickets) => withReceipts(ctx.data.system(), uid2, tickets), "attach");
   const blocked = /* @__PURE__ */ new Map();
   let groupPaths;
   const hidden4 = /* @__PURE__ */ __name(async (box5) => {
@@ -38039,7 +39160,12 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       for (; ; ) {
         const rows2 = await listTickets(
           db,
-          { account: account2, by: role === "member" ? uid2 : void 0, after },
+          {
+            account: account2,
+            by: role === "member" ? uid2 : void 0,
+            after,
+            includeLatest: true
+          },
           100
         );
         for (const t of rows2) {
@@ -38047,7 +39173,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
           if (tickets.length === 200) {
             const last = tickets[199];
             return json({
-              tickets,
+              tickets: await attach(tickets),
               role,
               creationKeys,
               nextCursor: btoa(last.id + "|" + last.updated)
@@ -38056,7 +39182,12 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
           tickets.push(t);
         }
         if (rows2.length < 100)
-          return json({ tickets, role, creationKeys, nextCursor: null });
+          return json({
+            tickets: await attach(tickets),
+            role,
+            creationKeys,
+            nextCursor: null
+          });
         after = rows2[rows2.length - 1];
       }
     }
@@ -38121,7 +39252,21 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
+  if (receipt2) {
+    if (request.method !== "PUT")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await readBody(
+      request,
+      ["messageId", "unread"],
+      "Send a read position."
+    );
+    if (typeof v2.messageId !== "number" || !Number.isSafeInteger(v2.messageId) || v2.messageId <= 0 || typeof v2.unread !== "boolean")
+      throw new HttpError(400, "Invalid read position.");
+    return setReceipt(ctx.data.system(), ctx, ticket, v2.messageId, v2.unread);
+  }
   const maySeeBox = /* @__PURE__ */ __name(async (box5) => !await hidden4(box5), "maySeeBox");
+  if (sessionMessageId && ctx.url.pathname.endsWith("/image"))
+    return readImage(db, ticket.id, sessionMessageId, request);
   if (sessionMessageId)
     return openTicketSession(
       request,
@@ -38136,9 +39281,14 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(
       request,
-      ["body", "requestId"],
+      ["body", "requestId", "image"],
       "send {body, requestId?}"
     );
+    if ("image" in v2) {
+      if (!("requestId" in v2) || typeof v2.image !== "string")
+        throw new HttpError(400, "Invalid attachment.");
+      decodeImage(v2.image);
+    }
     if ("requestId" in v2) {
       if (typeof v2.requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(v2.requestId))
         throw new HttpError(400, "Invalid request ID.");
@@ -38148,6 +39298,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
         by: uid2,
         name: ctx.identity.name || "Customer",
         body: text(v2.body, BODY_MAX, "a reply"),
+        ...typeof v2.image === "string" ? { image: v2.image } : {},
         requestId: v2.requestId,
         syncStatusInChatwoot: ctx.syncStatusInChatwoot
       });
@@ -38166,7 +39317,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   if (request.method === "GET")
     return json({
-      ticket,
+      ticket: (await attach([ticket]))[0],
       ...await acceptsReplyKeys(db) ? { replyKeys: true } : {},
       ...await ticketMessagePage(
         db,
@@ -38180,9 +39331,23 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     return json({ error: "method not allowed" }, 405);
   const v = await readBody(
     request,
-    ["state", "box", "expectedUpdated"],
-    "send {state} or {box}"
+    ["state", "box", "expectedUpdated", "title", "expectedTitle"],
+    "Send a status, computer or request title."
   );
+  if ("title" in v || "expectedTitle" in v) {
+    if (Object.keys(v).length !== 2 || typeof v.expectedTitle !== "string" || !("title" in v))
+      throw new HttpError(400, "Send the current and new titles.");
+    const title = text(v.title, TITLE_MAX, "a title");
+    if (v.expectedTitle !== ticket.title || !await renameTicket(db, ticket, title))
+      return json({ error: "The title changed. Refresh and try again." }, 409);
+    await audit(ctx, account2, "support.rename", ticket.id);
+    if (ctx.syncStatusInChatwoot) {
+      await ctx.data.system().prepare(
+        "UPDATE support_chatwoot_links SET reconcile_after = 0 WHERE ticket_id = ? AND destination_blocked = 0 AND destination_proof IS NULL"
+      ).bind(ticket.id).run().catch(() => void 0);
+    }
+    return json({ ok: true });
+  }
   if ("box" in v) {
     if (role === "member" || "state" in v || "expectedUpdated" in v)
       throw new HttpError(403, "forbidden");
@@ -38217,6 +39382,8 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
   const ticket = await getTicket(db, ticketId);
   if (!ticket) throw new HttpError(404, "not found");
   const maySeeBox = /* @__PURE__ */ __name(() => true, "maySeeBox");
+  if (sessionMessageId && ctx.url.pathname.endsWith("/image"))
+    return readImage(db, ticket.id, sessionMessageId, request);
   if (sessionMessageId)
     return openTicketSession(
       request,
@@ -38361,12 +39528,12 @@ function exact(value, keys) {
   return !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).sort().join("|") === keys.sort().join("|") && keys.every((k) => Object.hasOwn(value, k));
 }
 __name(exact, "exact");
-async function grant(db) {
+async function grant2(db) {
   return db.prepare(
     "SELECT id,ends_ms,ended_ms FROM rpc_grants WHERE account_id=? AND box_id=? AND action=?"
   ).bind(box4, box4, "support.channels.status").first();
 }
-__name(grant, "grant");
+__name(grant2, "grant");
 var handleReef = /* @__PURE__ */ __name(async (request, ctx) => {
   if (ctx.url.pathname !== "/api/claws/cw42km/diagnostics") return null;
   return reefRequest(request, ctx);
@@ -38384,7 +39551,7 @@ async function reefRequest(request, ctx, staffDb) {
   } else
     await authorizeBox(ctx.dir, ctx.identity, box4, box4, "boxes.support.manage");
   const db = staffDb ? staffDb() : await ctx.data.forAccount(scope3.account);
-  const row = await grant(db);
+  const row = await grant2(db);
   const until = row && row.ended_ms === null && row.ends_ms > Date.now() ? row.ends_ms : null;
   if (request.method === "GET") {
     const job = staff && until && row ? await db.prepare(
@@ -38697,7 +39864,7 @@ async function current4(db, box5, account2) {
   const order = await db.prepare(
     `SELECT o.id, o.sku FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
         WHERE r.box_id = ?1 AND r.state = 'built' AND o.account_id = ?2
-          AND o.paid_at IS NOT NULL`
+          AND o.paid_at IS NOT NULL AND COALESCE(o.request_livemode, 1) <> 0`
   ).bind(box5, account2).first();
   if (!order) return null;
   const grown = await db.prepare(
@@ -38828,6 +39995,95 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   );
 }, "handleResizes");
 
+// worker/billing/contract-usage.ts
+var serviceFor = {
+  vultr_hour: "compute",
+  r2_gb_month: "storage",
+  r2_class_a: "storage",
+  r2_class_b: "storage",
+  tokens: "ai",
+  access_seat: "access"
+};
+function checked2(n) {
+  if (!Number.isSafeInteger(n)) throw Error("Invalid usage amount");
+  return n;
+}
+__name(checked2, "checked");
+async function contractUsage(db, account2, now, range2, read2) {
+  const payer = await db.prepare(
+    "SELECT metronome_customer_id, metronome_contract_id FROM credit_accounts WHERE account_id = ?"
+  ).bind(account2).first();
+  if (!payer?.metronome_contract_id || !payer.metronome_customer_id)
+    throw Error("No contract");
+  const { metronome_customer_id: customer, metronome_contract_id: contract } = payer;
+  const iso = /* @__PURE__ */ __name((ms) => new Date(ms).toISOString().slice(0, 10), "iso");
+  const end = iso(now), start2 = range2 === "all" ? "0001-01-01" : iso(now - (Number(range2) - 1) * 864e5);
+  const receipts = await read2({ account: account2, customer, contract, start: start2, end });
+  const grouped = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  for (const row of receipts) {
+    const { event: event2, meter, quantity, pending: pending2 } = row;
+    const { service, amount_aud_1e8: value } = event2.properties;
+    const date = iso(Date.parse(event2.timestamp));
+    if (row.contract !== contract || event2.customer_id !== customer || event2.event_type !== "shared_aud_usage" || typeof event2.transaction_id !== "string" || !event2.transaction_id || !event2.timestamp.endsWith("Z") || seen.has(event2.transaction_id) || date < start2 || date > end || !Object.values(serviceFor).includes(service) || typeof value !== "string" || !/^\d{1,16}$/.test(value) || typeof pending2 !== "boolean" || (meter === void 0 ? quantity !== void 0 : !Object.hasOwn(serviceFor, meter) || serviceFor[meter] !== service || !Number.isFinite(quantity) || quantity < 0 || meter !== "r2_gb_month" && !Number.isSafeInteger(quantity)))
+      throw Error("Invalid usage receipt");
+    seen.add(event2.transaction_id);
+    const day2 = grouped.get(date) ?? {
+      measured: /* @__PURE__ */ new Map(),
+      sums: {},
+      incomplete: /* @__PURE__ */ new Set(),
+      pending: false
+    };
+    grouped.set(date, day2);
+    day2.sums[service] = checked2((day2.sums[service] ?? 0) + Number(value));
+    day2.pending ||= pending2;
+    if (meter === void 0) {
+      day2.incomplete.add(service);
+      continue;
+    }
+    const entry = day2.measured.get(meter) ?? { amount: 0, quantity: 0 };
+    entry.amount = checked2(entry.amount + Number(value));
+    entry.quantity += quantity;
+    if (meter !== "r2_gb_month") checked2(entry.quantity);
+    day2.measured.set(meter, entry);
+  }
+  const dates = [...grouped.keys()].sort().slice(-365);
+  const days = dates.map((date) => {
+    const day2 = grouped.get(date);
+    const meters = [];
+    const { sums, pending: pending2, measured: measured2, incomplete } = day2;
+    for (const [meter, line] of measured2) {
+      if (meter !== "tokens" && !incomplete.has(serviceFor[meter]))
+        meters.push({
+          meter,
+          quantity: line.quantity,
+          cost: line.amount / 1e6
+        });
+    }
+    const minor = /* @__PURE__ */ __name((key2) => sums[key2] === void 0 ? null : sums[key2] / 1e6, "minor");
+    return {
+      date,
+      computersMinor: minor("compute"),
+      tokensMinor: minor("ai"),
+      backupsMinor: minor("storage"),
+      accessMinor: minor("access"),
+      tokenUnits: incomplete.has("ai") ? null : measured2.get("tokens")?.quantity ?? null,
+      meters,
+      pending: pending2
+    };
+  });
+  return {
+    version: 1,
+    accountId: account2,
+    currency: "AUD",
+    timeZone: "UTC",
+    through: now,
+    nextCursor: grouped.size > 365 ? dates[0] : null,
+    days
+  };
+}
+__name(contractUsage, "contractUsage");
+
 // worker/billing/usage.ts
 var aggregate = `SELECT service_day,
 SUM(CASE WHEN service='tokens' THEN amount_minor END) AS tokens,
@@ -38915,8 +40171,8 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!m) return null;
   if (!ctx.dir) throw new HttpError(404, "not found");
   await authorize(ctx.dir, ctx.identity, m[1], "billing.manage");
-  const usage = m[2] === "billing/usage";
-  if (usage && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
+  const usage2 = m[2] === "billing/usage";
+  if (usage2 && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
     throw new HttpError(404, "not found");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
@@ -38933,8 +40189,17 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
     now = cursor2 - 1;
   }
   const account2 = await ctx.data.forAccount(m[1]);
+  if (usage2 && ctx.sharedUsage) {
+    try {
+      return json(
+        await contractUsage(account2, m[1], now, range2, ctx.sharedUsage)
+      );
+    } catch {
+      return json({ error: "Usage unavailable" }, 503);
+    }
+  }
   const page = await computerDays(account2, m[1], range2, now);
-  if (!usage) return json(page);
+  if (!usage2) return json(page);
   const rated = ctx.checkout?.BILLING_RATED_USAGE === "enabled" && pilotFor(m[1], ctx.checkout.BILLING_SHADOW)?.live === false;
   return json(
     await usagePage(m[1], now, range2, page, rated ? account2 : void 0)
@@ -39047,14 +40312,14 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = Object.entries(PATHS).map(([name2, re]) => [name2, path2.match(re)]).find(([, m2]) => m2);
   if (!match) return null;
   const [name, m] = match;
-  const key = `${request.method} ${name}`;
+  const key2 = `${request.method} ${name}`;
   const staff = /* @__PURE__ */ __name((action3) => authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, action3), "staff");
   const customer = /* @__PURE__ */ __name((id3) => {
     if (id3 === ctx.staffAccount)
       throw new ConflictError("Change the Arc Forge team on its own page");
     return id3;
   }, "customer");
-  switch (key) {
+  switch (key2) {
     case "POST invites": {
       await staff("staff.invite");
       const id3 = customer(m[1]);
@@ -39084,11 +40349,11 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
     case "GET support": {
       await staff("staff.read");
       const all = ctx.staffAccount;
-      const [members, support] = await Promise.all([
+      const [members, support2] = await Promise.all([
         ctx.dir.members(all),
         ctx.dir.groupMemberIds(all, SUPPORT_GROUP)
       ]);
-      const on = new Set(support);
+      const on = new Set(support2);
       return json({
         staff: members.map((p) => ({
           uid: p.uid,
@@ -39167,7 +40432,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
   );
   const db = await ctx.data.forAccount(record3.account);
   if (request.method === "GET") {
-    const grant3 = await ctx.dir.supportGrant(record3.account, record3.name);
+    const grant4 = await ctx.dir.supportGrant(record3.account, record3.name);
     const events = await db.prepare(
       "SELECT actor_uid, action, at FROM account_audit WHERE account_id = ? AND target = ? AND action IN ('support.grant', 'support.end') ORDER BY at DESC, id DESC LIMIT 10"
     ).bind(record3.account, record3.name).all();
@@ -39175,7 +40440,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
       "SELECT id, state, requested_at, updated_at FROM backup_requests WHERE account_id = ? AND box_id = ? AND kind = 'support' ORDER BY requested_at DESC, id DESC LIMIT 1"
     ).bind(record3.account, record3.name).first();
     return json({
-      grant: grant3,
+      grant: grant4,
       job,
       events: events.results,
       host_status: "unverified"
@@ -39203,13 +40468,13 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     until = new Date(v.until).toISOString();
     reason2 = v.reason.trim();
   }
-  const grant2 = {
+  const grant3 = {
     until,
     reason: reason2,
     granted_by: ctx.identity.uid,
     at: new Date(now).toISOString()
   };
-  await ctx.dir.setSupportGrant(record3.account, record3.name, grant2);
+  await ctx.dir.setSupportGrant(record3.account, record3.name, grant3);
   const id3 = crypto.randomUUID();
   await db.batch([
     db.prepare(
@@ -39226,7 +40491,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     )
   ]);
   return json(
-    { grant: grant2, request: id3, state: "queued", host_status: "unverified" },
+    { grant: grant3, request: id3, state: "queued", host_status: "unverified" },
     202
   );
 }, "handleSupport");
@@ -39377,7 +40642,7 @@ function decodeGrant(value, scope4, now = Date.now()) {
   if (!stored.includes(level3))
     throw new GrantError("invalid stored grant");
   const lvl = level3;
-  const grant2 = {
+  const grant3 = {
     lane: LEVELS3[lvl].lane,
     level: lvl,
     scope: scope4,
@@ -39389,7 +40654,7 @@ function decodeGrant(value, scope4, now = Date.now()) {
     reason: reason2,
     approval: { kind: "customer", uid: uid2 }
   };
-  return checkGrant(grant2, now);
+  return checkGrant(grant3, now);
 }
 __name(decodeGrant, "decodeGrant");
 
@@ -39611,6 +40876,61 @@ var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   return scoped(request, ctx, { kind: "account", account: account2 }, ACCOUNT_LEVELS);
 }, "handleSupportAccess");
 
+// worker/routes/systems.ts
+async function handleSystems(request, ctx, pilot) {
+  const match = /^\/api\/accounts\/([^/]+)\/systems$/.exec(ctx.url.pathname);
+  if (!match) return null;
+  const accountId = match[1];
+  const { dir, identity: identity3 } = ctx;
+  if (!ACCOUNT_ID.test(accountId) || !dir || !identity3.uid || ctx.grantPolicy || pilot?.enabled(accountId))
+    return json({ error: "not found" }, 404);
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const unavailable4 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
+  try {
+    const role = await authorize(dir, identity3, accountId, "boxes.read");
+    const raw = await ctx.claws.get("claws");
+    if (!raw) return unavailable4();
+    const records = parseClaws(raw, accountId);
+    const mine = records.filter((r) => r.account === accountId);
+    const ids2 = /* @__PURE__ */ new Set();
+    const duplicates = /* @__PURE__ */ new Set();
+    for (const { name } of records) {
+      if (ids2.has(name)) duplicates.add(name);
+      ids2.add(name);
+    }
+    const computers = [];
+    for (const { name: computerId, label } of mine) {
+      if (!/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(computerId) || duplicates.has(computerId))
+        return unavailable4();
+      if (role !== "owner" && await blockedFrom(dir, accountId, computerId, identity3.uid))
+        continue;
+      if (role === "member" && !(await dir.boxUsers(accountId, computerId)).some(
+        (u) => u.uid === identity3.uid
+      ))
+        continue;
+      computers.push({
+        computerId,
+        label: typeof label === "string" && label.trim() ? label : computerId,
+        backupClawId: ctx.data && allowed(role, "boxes.backups.manage") ? computerId : null,
+        capabilities: { resourceHistory: false, desktop: false },
+        history: null,
+        desktop: null
+      });
+    }
+    if (await authorize(dir, identity3, accountId, "boxes.read") !== role)
+      return unavailable4();
+    return json({
+      accountId,
+      computers: computers.sort((a, b2) => a.label.localeCompare(b2.label))
+    });
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    return unavailable4();
+  }
+}
+__name(handleSystems, "handleSystems");
+
 // worker/routes/team.ts
 var UID7 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS2 = {
@@ -39749,8 +41069,8 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ACCOUNT_ID.test(id3) || !ctx.dir) return json({ error: "not found" }, 404);
   const dir = ctx.dir;
   const me = ctx.identity;
-  const key = `${request.method} ${name}`;
-  switch (key) {
+  const key2 = `${request.method} ${name}`;
+  switch (key2) {
     case "GET team":
       return team(ctx, id3);
     case "GET access":
@@ -40196,7 +41516,7 @@ __name(handleRunner, "handleRunner");
 async function openOrders(db) {
   const rows2 = await db.prepare(
     `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
-              o.sku, o.agent_name, o.paid_at,
+              o.sku, o.agent_name, o.paid_at, o.request_livemode,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
@@ -40215,6 +41535,7 @@ async function openOrders(db) {
     sku: r.sku,
     agent_name: r.agent_name,
     paid_at: r.paid_at,
+    ...r.request_livemode === 0 ? { sandbox: true } : {},
     subscription_id: r.subscription_id ?? null,
     runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
     progress: r.progress ?? null
@@ -40292,7 +41613,7 @@ __name(reportArchive, "reportArchive");
 async function openRemovals(db) {
   const rows2 = await db.prepare(
     `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
-              d.requested_by, d.requested_at, o.sku,
+              d.requested_by, d.requested_at, o.sku, o.request_livemode,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id
@@ -40306,6 +41627,7 @@ async function openRemovals(db) {
     box_id: r.box_id,
     order_id: r.order_id,
     sku: r.sku,
+    ...r.request_livemode === 0 ? { sandbox: true } : {},
     subscription_id: r.subscription_id ?? null,
     requested_by: r.requested_by,
     requested_at: r.requested_at,
@@ -40608,8 +41930,8 @@ async function exportAsk(db, id3) {
 __name(exportAsk, "exportAsk");
 async function startUpload(db, exports, id3) {
   if (!exports) return json({ error: "not found" }, 404);
-  const key = await exportAsk(db, id3);
-  const upload = await exports.createMultipartUpload(key, {
+  const key2 = await exportAsk(db, id3);
+  const upload = await exports.createMultipartUpload(key2, {
     httpMetadata: { contentType: "application/gzip" }
   });
   return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
@@ -40624,10 +41946,10 @@ async function putPart(db, exports, id3, n, request) {
     throw new BadRequest5("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
     throw new BadRequest5("a part is 1 byte to 32 MiB");
-  const key = await exportAsk(db, id3);
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== length) throw new BadRequest5("send the whole part");
-  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
+  const key2 = await exportAsk(db, id3);
+  const bytes2 = await request.arrayBuffer();
+  if (bytes2.byteLength !== length) throw new BadRequest5("send the whole part");
+  const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putPart, "putPart");
@@ -40645,9 +41967,9 @@ async function finishUpload(db, exports, id3, value) {
       throw new BadRequest5("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key = await exportAsk(db, id3);
-  await exports.resumeMultipartUpload(key, upload).complete(list3);
-  return json({ object: key });
+  const key2 = await exportAsk(db, id3);
+  await exports.resumeMultipartUpload(key2, upload).complete(list3);
+  return json({ object: key2 });
 }
 __name(finishUpload, "finishUpload");
 var PG_ROUTES = {
@@ -40725,9 +42047,9 @@ function whoOf(identity3) {
   return identity3.uid || identity3.email;
 }
 __name(whoOf, "whoOf");
-async function checkSession(request, identity3, key, now, use) {
+async function checkSession(request, identity3, key2, now, use) {
   const who = whoOf(identity3);
-  const held2 = await open2(key, cookieOf(request, SESSION_COOKIE), now);
+  const held2 = await open2(key2, cookieOf(request, SESSION_COOKIE), now);
   const signedIn = (identity3.issuedAt ?? now / 1e3) * 1e3;
   const last = Math.max(
     held2 && held2.who === who && typeof held2.used === "number" ? held2.used : 0,
@@ -40742,7 +42064,7 @@ async function checkSession(request, identity3, key, now, use) {
   return {
     idle: false,
     leftMs,
-    cookie: setCookie(SESSION_COOKIE, await seal2(key, clock), COOKIE_SECONDS)
+    cookie: setCookie(SESSION_COOKIE, await seal2(key2, clock), COOKIE_SECONDS)
   };
 }
 __name(checkSession, "checkSession");
@@ -40865,7 +42187,10 @@ function writeRefused(request, env) {
   }
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
     return json({ error: "unsupported media type" }, 415);
-  const max = IMPORT_DONE_PATH.test(path2) ? MAX_IMPORT_DONE_BODY : MAX_BODY3;
+  const imageReply = request.method === "POST" && /^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/messages$/.test(
+    path2
+  );
+  const max = imageReply ? 2e6 : IMPORT_DONE_PATH.test(path2) ? MAX_IMPORT_DONE_BODY : MAX_BODY3;
   if (!Number.isFinite(length) || length > max)
     return json({ error: "too large" }, 413);
   return null;
@@ -41010,6 +42335,10 @@ async function routeApi(request, env, url, identity3, deps) {
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
     checkout: env,
+    usesVersionedGrants: /* @__PURE__ */ __name((account2) => !!deps.pilot?.enabled(account2), "usesVersionedGrants"),
+    supportRuntime: env.SUPPORT_RUNTIME,
+    supportDraftBox: env.SUPPORT_DRAFT_BOX,
+    draftPortal: env.SUPPORT_DRAFT_PORTAL && env.SUPPORT_DRAFT_LOCALE ? { slug: env.SUPPORT_DRAFT_PORTAL, locale: env.SUPPORT_DRAFT_LOCALE } : void 0,
     staffAccount: env.STAFF_ACCOUNT_ID || void 0,
     reefDiagnostics: env.REEF_DIAGNOSTICS === "cw42km",
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === "on",
@@ -41029,6 +42358,16 @@ async function routeApi(request, env, url, identity3, deps) {
     )?.[1];
     if (account2 && account2 !== ctx.staffAccount && deps.pilot?.enabled(account2))
       ctx.grantPolicy = deps.pilot.grantPolicy;
+    if (account2 && url.pathname === "/api/accounts/" + account2 + "/primary-agent")
+      return await replacePrimary(
+        request,
+        ctx.claws,
+        identity3.uid,
+        account2,
+        (await visibleAgents2(ctx)).claws
+      );
+    const systems2 = await handleSystems(request, ctx, deps.pilot);
+    if (systems2) return systems2;
     const response = await consoleRoute(request, ctx, deps.pilot);
     if (response) return response;
     for (const route3 of routes) {
@@ -41059,6 +42398,23 @@ async function looks(...args) {
   }
 }
 __name(looks, "looks");
+async function visibleAgents2(ctx) {
+  const { dir, identity: identity3 } = ctx;
+  const records = parseClaws(await ctx.claws.get("claws"));
+  const on = dir && identity3.uid ? await boxesOn(dir, identity3.uid, records) : [];
+  const claws = clawsFor(identity3.email, records, on);
+  if (ctx.data && claws.some((claw) => claw.account)) {
+    const archived = await openArchives(ctx.data.system());
+    for (const claw of claws) {
+      if (!claw.account) continue;
+      const row = archived.get(claw.name);
+      if (row || ctx.archiveBoxes?.has(claw.name))
+        claw.archive = row ? archiveStatus(row) : "available";
+    }
+  }
+  return { claws, records };
+}
+__name(visibleAgents2, "visibleAgents");
 async function builtIn(url, env, ctx, pilot) {
   const { identity: identity3, dir } = ctx;
   switch (url.pathname) {
@@ -41109,18 +42465,8 @@ async function builtIn(url, env, ctx, pilot) {
       });
     }
     case "/api/me/claws": {
-      const records = parseClaws(await env.CLAWS.get("claws"));
-      const on = dir && identity3.uid ? await boxesOn(dir, identity3.uid, records) : [];
-      const claws = clawsFor(identity3.email, records, on);
-      if (ctx.data && claws.some((claw) => claw.account)) {
-        const archived = await openArchives(ctx.data.system());
-        for (const claw of claws) {
-          if (!claw.account) continue;
-          const row = archived.get(claw.name);
-          if (row || ctx.archiveBoxes?.has(claw.name))
-            claw.archive = row ? archiveStatus(row) : "available";
-        }
-      }
+      const { claws: visible2, records } = await visibleAgents2(ctx);
+      const claws = await withPrimary(ctx.claws, identity3.uid, visible2);
       const live = await boxStatuses(
         env,
         claws.map((c) => c.name)

@@ -1,0 +1,1 @@
+import{l as e}from"./api-B3yBNyF6.js";function t(t){let r=e();return n(r.error?void 0:r.data,t)}function n(e,t){if(t&&e?.uid&&e.accounts?.some(e=>e.id===t))return e.accountFeatures?.[t]}export{t as n,n as t};
