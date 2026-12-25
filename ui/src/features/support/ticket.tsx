@@ -43,7 +43,7 @@ import { useReadState } from './read-state'
 const customerLabel: Record<TicketState, string> = {
   open: 'Open',
   waiting: 'Open',
-  closed: 'Resolved',
+  closed: 'Closed',
 }
 const staffLabel: Record<TicketState, string> = {
   open: 'Needs us',

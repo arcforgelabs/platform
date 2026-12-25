@@ -86,7 +86,7 @@ export function Requests({
   const selected = me.data?.accounts?.find((entry) => entry.id === account)
   const [search, setSearch] = useState('')
 
-  const [filter, setFilter] = useState<'All' | 'Open' | 'Resolved'>('Open')
+  const [filter, setFilter] = useState<'All' | 'Open' | 'Closed'>('Open')
   const [expanded, setExpanded] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const filtered = !!search.trim() || filter !== 'Open'
@@ -156,7 +156,7 @@ export function Requests({
               />
             </div>
             <div className='flex gap-1 rounded-lg bg-background p-1'>
-              {(['All', 'Open', 'Resolved'] as const).map((value) => (
+              {(['All', 'Open', 'Closed'] as const).map((value) => (
                 <button
                   type='button'
                   className='flex-1 rounded-md py-1 text-xs aria-pressed:bg-muted aria-pressed:shadow-sm'
@@ -180,7 +180,7 @@ export function Requests({
               (t) =>
                 (filter === 'All' ||
                   (!filtered && pinned.includes(t.id)) ||
-                  (t.state === 'closed') === (filter === 'Resolved')) &&
+                  (t.state === 'closed') === (filter === 'Closed')) &&
                 matches(
                   search,
                   t.title,
