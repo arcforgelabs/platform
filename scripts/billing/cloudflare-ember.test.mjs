@@ -180,6 +180,20 @@ test('the supplier comparison finds each kind of gap', async (t) => {
   assert.throws(() => compareSupplier([], read(log(extra), log(extra))))
 })
 
+test('a call that still holds money never agrees, whatever the supplier shows', async (t) => {
+  const m = open(database(t))
+  const id = newId(),
+    log = randomUUID()
+  await m.reserve({ id, paired: true, model: ember.model })
+  m.record(wire(id, log, 1000, 100))
+  const calls = m.supplierCalls(ember.model, '2000', '3000')
+  const failed = { supplierId: log, model: ember.model, success: false, inputTokens: 0, outputTokens: 0, usdNanos: 0 }
+  for (const records of [[], [failed]]) {
+    const report = compareSupplier(calls, records)
+    assert.deepEqual([report.unsettled, report.missing, report.agrees], [[id], [], false])
+  }
+})
+
 test('request headers keep prompts out of logs and refuse personal caller IDs', () => {
   const requestId = newId()
   const headers = ember.requestHeaders({ gateway: 'platform-lab', callerId: policy, requestId })

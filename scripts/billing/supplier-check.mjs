@@ -6,7 +6,7 @@ export function compareSupplier(calls, records) {
     matched: 0, // same request, same tokens, same cost
     different: [], // same request, different tokens
     priced: [], // same tokens, but the supplier's cost is not ours
-    unsettled: [], // the supplier replied, but we have not charged for it
+    unsettled: [], // we have a supplier ID and still hold money, whatever the supplier shows
     unknown: [], // the supplier has a request that we do not
     missing: [], // we charged for a request that the supplier does not show
     unlinked: [], // we charged or still hold money without a supplier ID
@@ -34,7 +34,7 @@ export function compareSupplier(calls, records) {
     if (!call) {
       if (record.success || used) report.unknown.push(record.supplierId)
     } else if (!call.rating) {
-      if (record.success || used) report.unsettled.push(call.id)
+      report.unsettled.push(call.id)
     } else if (
       call.rating.inputTokens === record.inputTokens &&
       call.rating.outputTokens === record.outputTokens
@@ -45,7 +45,7 @@ export function compareSupplier(calls, records) {
       else report.matched++
     } else report.different.push(call.id)
   }
-  for (const call of byId.values()) if (call.rating) report.missing.push(call.id)
+  for (const call of byId.values()) report[call.rating ? 'missing' : 'unsettled'].push(call.id)
   report.agrees = ['different', 'priced', 'unsettled', 'unknown', 'missing', 'unlinked'].every(
     (k) => report[k].length === 0
   )
