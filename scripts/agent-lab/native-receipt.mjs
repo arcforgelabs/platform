@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import {model, provider, ratedUsage} from "../clawrouter/bedrock-au.mjs";
+import * as bedrock from "../clawrouter/bedrock-au.mjs";
 
-export function nativePart(event, tenant, policy) {
+// The Worker event has one shape for every provider. The route supplies its identity and rates.
+export function nativePart(event, tenant, policy, {model, provider, ratedUsage} = bedrock) {
   assert.equal(event.tenant_id, tenant);
   assert.equal(event.policy_id, policy);
   assert.equal(event.credential_id, policy + "_key");
@@ -9,11 +10,11 @@ export function nativePart(event, tenant, policy) {
   assert.equal(event.provider, provider);
   assert.equal(event.model, model);
   assert.match(event.request_id, /^(scout|inference)-[a-f0-9-]{36}$/);
-  assert.equal(event.cached_input_tokens ?? 0, 0);
   assert.equal(event.cache_write_input_tokens ?? 0, 0);
-  const {inputTokens,outputTokens,costMicros} =
-    ratedUsage(event.input_tokens,event.output_tokens,event.actual_cost_micros);
-  return {id:event.request_id,part:"native",inputTokens,outputTokens,costMicros};
+  const {inputTokens,outputTokens,costMicros,cachedInputTokens} =
+    ratedUsage(event.input_tokens,event.output_tokens,event.actual_cost_micros,event.cached_input_tokens ?? 0);
+  return {id:event.request_id,part:"native",model,inputTokens,outputTokens,costMicros,
+    ...(cachedInputTokens && {cachedInputTokens})};
 }
 
 function uncached(usage) {
@@ -57,4 +58,33 @@ export function wirePart(id, wire, stream) {
   assert.ok(Number.isSafeInteger(inputTokens) && inputTokens > 0);
   assert.ok(Number.isSafeInteger(outputTokens) && outputTokens >= 0);
   return {id,part:"wire",inputTokens,outputTokens};
+}
+
+// OpenAI-style Responses replies. supplierId is the supplier's own request ID header.
+export function responsesWirePart(id, wire, stream, supplierId) {
+  let reply;
+  if (stream) {
+    for (const line of wire.split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") { assert.ok(reply); continue; }
+      const event = JSON.parse(data);
+      assert.ok(!reply && event.type !== "error" && event.type !== "response.failed");
+      if (event.type === "response.completed" || event.type === "response.incomplete")
+        reply = event.response;
+    }
+  } else reply = JSON.parse(wire);
+  // A reply that stops at the output limit is incomplete, but it is still billed.
+  assert.ok(reply?.object === "response" && ["completed","incomplete"].includes(reply.status));
+  // Hosted tools have their own prices, which the token rates do not cover.
+  assert.ok(reply.output.every(({type}) => ["message","reasoning","function_call"].includes(type)));
+  const {input_tokens:inputTokens, output_tokens:outputTokens, total_tokens, input_tokens_details} = reply.usage;
+  const cachedInputTokens = input_tokens_details?.cached_tokens ?? 0;
+  assert.ok(Number.isSafeInteger(inputTokens) && inputTokens > 0);
+  assert.ok(Number.isSafeInteger(outputTokens) && outputTokens >= 0);
+  assert.ok(Number.isSafeInteger(cachedInputTokens) && cachedInputTokens >= 0 && cachedInputTokens <= inputTokens);
+  assert.equal(inputTokens + outputTokens, total_tokens);
+  assert.match(supplierId, /^[\w.:-]{8,128}$/);
+  return {id,part:"wire",inputTokens,outputTokens,supplierId,
+    ...(cachedInputTokens && {cachedInputTokens})};
 }

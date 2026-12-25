@@ -14,7 +14,7 @@ test('only verified per-grant fields cross the writer boundary', () => {
     content: 'ignored', authorization: 'ignored'
   }
   assert.deepEqual(nativePart(event,tenant,policy),
-    {id,part:'native',inputTokens:8,outputTokens:1,costMicros:2})
+    {id,part:'native',model,inputTokens:8,outputTokens:1,costMicros:2})
   for (const key of ['tenant_id','policy_id','credential_id','request_id','grant_key','provider','model','actual_cost_micros','cached_input_tokens']) {
     assert.throws(() => nativePart({...event,[key]:'spoof'},tenant,policy))
   }

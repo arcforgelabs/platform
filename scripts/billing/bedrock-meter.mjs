@@ -1,6 +1,7 @@
-// Single-writer Bedrock billing. Create one handle per authenticated payer.
+// Single-writer prepaid inference billing. Create one handle per authenticated payer.
+// One handle serves every provider, so all of a payer's calls share one cap and balance.
 // The caller binds the account from its verified policy, never from a chat payload.
-import { pricing, ratedUsage } from '../clawrouter/bedrock-au.mjs'
+import * as bedrock from '../clawrouter/bedrock-au.mjs'
 
 function check(ok) {
   if (!ok) throw Error('Unverified inference billing evidence')
@@ -13,7 +14,7 @@ const e8 = (n) => {
   check(Number.isFinite(n))
   return units(Math.round(n * 1e8))
 }
-const maxNanos =
+const maxNanos = ({ pricing }) =>
   (pricing.maxInputTokens * pricing.inputMicrosPerMillion +
     pricing.defaultMaxOutputTokens * pricing.outputMicrosPerMillion) /
   1000
@@ -31,7 +32,14 @@ export function bedrockMeter({
   capMicros,
   priorMicros = 0,
   sharedAlias,
+  // Each route supplies { model, pricing, ratedUsage }. The first is the default.
+  routes = [bedrock],
 }) {
+  const routeFor = (model = routes[0].model) => {
+    const route = routes.find((r) => r.model === model)
+    check(route)
+    return route
+  }
   check(account && product && metric && units(capMicros) > 0)
   db.exec(`
     CREATE TABLE IF NOT EXISTS inference_payers(
@@ -56,6 +64,17 @@ export function bedrockMeter({
       remaining INTEGER NOT NULL
     ) STRICT;
   `)
+  // Rows written before these columns existed are Bedrock calls with no supplier ID.
+  const columns = db
+    .prepare('PRAGMA table_info(inference_calls)')
+    .all()
+    .map((c) => c.name)
+  for (const name of ['model', 'supplier_id'])
+    if (!columns.includes(name))
+      db.exec(`ALTER TABLE inference_calls ADD COLUMN ${name} TEXT`)
+  // One supplier record can settle only one call.
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS inference_supplier
+    ON inference_calls(model,supplier_id) WHERE supplier_id IS NOT NULL`)
   const get = (id) =>
     db
       .prepare('SELECT * FROM inference_calls WHERE account=? AND id=?')
@@ -245,7 +264,8 @@ export function bedrockMeter({
       return true
     })
   }
-  async function reserve({ id, paired = false }) {
+  async function reserve({ id, paired = false, model }) {
+    const route = routeFor(model)
     check(
       typeof id === 'string' && /^(?:scout-|inference-)[a-f0-9-]{36}$/.test(id)
     )
@@ -269,8 +289,8 @@ export function bedrockMeter({
         )
         .get(account)
       const before = Date.now()
-      const limit = units(toAudE8(maxNanos)),
-        micros = Math.ceil(maxNanos / 1000)
+      const limit = units(toAudE8(maxNanos(route))),
+        micros = Math.ceil(maxNanos(route) / 1000)
       const at = new Date()
       check(limit > 0 && Math.floor(before / 86400000) === Math.floor(at.getTime() / 86400000))
       if (
@@ -280,8 +300,8 @@ export function bedrockMeter({
       )
         return { funded: false }
       db.prepare(
-        "INSERT INTO inference_calls(id,account,at,micros,amount_e8,state) VALUES(?,?,?,?,?,'reserved')"
-      ).run(id, account, at.toISOString(), micros, limit)
+        "INSERT INTO inference_calls(id,account,at,micros,amount_e8,state,model) VALUES(?,?,?,?,?,'reserved',?)"
+      ).run(id, account, at.toISOString(), micros, limit, route.model)
       if (paired) {
         db.prepare('INSERT INTO inference_evidence(id) VALUES(?)').run(id)
         return { funded: true, paired: true }
@@ -310,19 +330,37 @@ export function bedrockMeter({
       }
       // Only the second matching half can move a paired reservation to the outbox.
       const { id, part, inputTokens, outputTokens, costMicros } = turn
+      const cached = units(turn.cachedInputTokens ?? 0)
+      const { model, pricing, ratedUsage } = routeFor(row.model ?? undefined)
+      check(turn.model === undefined || turn.model === model)
       check(part === 'native' || part === 'wire')
       check(units(inputTokens) > 0 && units(outputTokens) <= pricing.defaultMaxOutputTokens)
       check(inputTokens <= pricing.maxInputTokens)
-      if (part === 'native') ratedUsage(inputTokens, outputTokens, costMicros)
-      const data = JSON.stringify([inputTokens, outputTokens, part === 'native' ? costMicros : null])
+      check(cached <= inputTokens)
+      if (part === 'native') ratedUsage(inputTokens, outputTokens, costMicros, cached)
+      if (turn.supplierId !== undefined) {
+        check(part === 'wire' && /^[\w.:-]{8,128}$/.test(turn.supplierId))
+        check(!row.supplier_id || row.supplier_id === turn.supplierId)
+        db.prepare('UPDATE inference_calls SET supplier_id=? WHERE account=? AND id=?').run(
+          turn.supplierId,
+          account,
+          id
+        )
+      }
+      const data = JSON.stringify([
+        inputTokens,
+        outputTokens,
+        part === 'native' ? costMicros : null,
+        ...(cached ? [cached] : []),
+      ])
       check(!evidence[part] || evidence[part] === data)
       db.prepare('UPDATE inference_evidence SET ' + part + '=? WHERE id=?').run(data, id)
       evidence[part] = data
       if (!evidence.native || !evidence.wire) return false
-      const [i, o, micros] = JSON.parse(evidence.native)
-      const [wi, wo] = JSON.parse(evidence.wire)
-      check(i === wi && o === wo)
-      settle({ id, tokens: i + o, ...ratedUsage(i, o, micros) }, row)
+      const [i, o, micros, c = 0] = JSON.parse(evidence.native)
+      const [wi, wo, , wc = 0] = JSON.parse(evidence.wire)
+      check(i === wi && o === wo && c === wc)
+      settle({ id, tokens: i + o, ...ratedUsage(i, o, micros, c) }, row)
       return true
     })
   }
@@ -335,8 +373,16 @@ export function bedrockMeter({
       costMicros,
       usdNanos,
       model,
+      cachedInputTokens,
     } = turn
-    const rated = ratedUsage(inputTokens, outputTokens, costMicros)
+    // The model was fixed when the money was held. A receipt cannot change it.
+    const { ratedUsage } = routeFor(row.model ?? undefined)
+    const rated = ratedUsage(
+      inputTokens,
+      outputTokens,
+      costMicros,
+      cachedInputTokens
+    )
     check(
       model === rated.model &&
         rated.usdNanos === usdNanos &&
@@ -479,7 +525,21 @@ export function bedrockMeter({
       settledNotPostedE8: units(r.settledNotPostedE8),
     }
   }
-  return { holdDay, reserve, release, record, flush, reconcile, receipts, outstanding }
+  // Input for supplier-check.mjs, in a half-open UTC time range. Held calls are included.
+  const supplierCalls = (model, from, to) =>
+    db
+      .prepare(
+        `SELECT id,supplier_id,rating FROM inference_calls WHERE account=? AND state<>'released'
+        AND coalesce(model,?)=? AND at>=? AND at<? ORDER BY at`
+      )
+      .all(account, routes[0].model, routeFor(model).model, from, to)
+      .map((r) => ({
+        id: r.id,
+        model: routeFor(model).model,
+        supplierId: r.supplier_id,
+        rating: r.rating ? JSON.parse(r.rating) : null,
+      }))
+  return { holdDay, reserve, release, record, flush, reconcile, receipts, outstanding, supplierCalls }
 }
 
 // The same provider checks run for every environment. Credentials stay in the transport.

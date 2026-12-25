@@ -1,5 +1,7 @@
 // Build-time provider for both the pinned replay and release candidates.
 // Reuse ClawRouter's bearer grants, policy checks, reservations and usage ledger.
+import { tokenRates } from "./token-rates.mjs";
+
 export const provider = "bedrock-au";
 export const profile = "au.anthropic.claude-haiku-5-5";
 export const model = provider + "/" + profile;
@@ -17,14 +19,4 @@ export const pricing = {
   defaultMaxOutputTokens: 1536, inputTokenOverhead: 1024, longContext: null,
 };
 
-export function ratedUsage(inputTokens, outputTokens, costMicros) {
-  if (![inputTokens, outputTokens, costMicros].every(Number.isSafeInteger) ||
-      inputTokens < 1 || inputTokens > pricing.maxInputTokens ||
-      outputTokens < 0 || outputTokens > pricing.defaultMaxOutputTokens)
-    throw Error("Invalid Bedrock usage");
-  const usdNanos = (inputTokens * pricing.inputMicrosPerMillion +
-    outputTokens * pricing.outputMicrosPerMillion) / 1000;
-  if (Math.ceil(usdNanos / 1000) !== costMicros)
-    throw Error("ClawRouter price mismatch");
-  return { model, inputTokens, outputTokens, costMicros, usdNanos };
-}
+export const ratedUsage = tokenRates({ model, pricing });
