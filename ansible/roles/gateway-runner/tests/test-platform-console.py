@@ -85,7 +85,15 @@ class History(unittest.TestCase):
                 connection.assert_called_once_with("api.cloudflare.com", timeout=30)
                 method, path, body, _ = client.request.call_args.args
                 self.assertEqual((method, path), ("POST", "/client/v4/accounts/acct/d1/database/db/query"))
-                self.assertEqual(json.loads(body), {"sql": "SELECT name FROM d1_migrations ORDER BY id LIMIT 50"})
+                self.assertEqual(json.loads(body), {"sql": "SELECT name FROM d1_migrations ORDER BY id LIMIT 201"})
+                rows = lambda n: json.dumps({"success": True, "result": [
+                    {"success": True, "results": [{"name": f"{i:04}.sql"} for i in range(n)]}]}).encode()
+                for count in (51, 200):
+                    response.read.return_value = rows(count)
+                    self.assertEqual(len(m.read_d1_history("acct", "db")), count)
+                response.read.return_value = rows(201)
+                with self.assertRaisesRegex(m.Refused, "longer than"):
+                    m.read_d1_history("acct", "db")
                 client.reset_mock()
                 response.status = 307
                 with self.assertRaises(m.Refused):
