@@ -1,1 +1,0 @@
-import{r as e}from"./general-CfNhrTIm.js";var t=e;export{t as component};

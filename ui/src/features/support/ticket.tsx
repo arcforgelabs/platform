@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   Archive,
   ArrowDown,
@@ -157,6 +163,8 @@ export function TicketBody({
   const thread = useTicket(ref, staff)
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
   const following = useRef(true)
+  // Set by End Conversation and Reopen, used by the change that follows.
+  const moveFocusRef = useRef(false)
   const [showLatest, setShowLatest] = useState(false)
   function jumpToLatest() {
     following.current = true
@@ -245,7 +253,13 @@ export function TicketBody({
           aria-label='End Conversation'
           title='End Conversation'
           disabled={decision.isPending}
-          onClick={() => decision.mutate({ state: 'closed' })}
+          onClick={() => {
+            moveFocusRef.current = true
+            decision.mutate(
+              { state: 'closed' },
+              { onError: () => (moveFocusRef.current = false) }
+            )
+          }}
         >
           <LogOut size={22} />
         </button>
@@ -501,6 +515,7 @@ export function TicketBody({
                     )}
                   <ReplyForm
                     onSent={jumpToLatest}
+                    moveFocusRef={moveFocusRef}
                     key={live.id}
                     allowImage={!staff && !!thread.data?.replyKeys}
                     ticket={live}
@@ -519,6 +534,7 @@ export function TicketBody({
 
 function ReplyForm({
   onSent,
+  moveFocusRef,
   allowImage,
   ticket,
   staff,
@@ -527,6 +543,7 @@ function ReplyForm({
   ticket: Ticket
   staff: boolean
   onSent: () => void
+  moveFocusRef: RefObject<boolean>
   allowImage: boolean
   act: ReturnType<typeof useTicketAction>
 }) {
@@ -568,15 +585,16 @@ function ReplyForm({
   const reopen = useRef<HTMLButtonElement>(null)
   const replyBox = useRef<HTMLTextAreaElement>(null)
   const shown = useRef(closed)
-  // Ending or reopening removes the button that was pressed. Move focus only
-  // for this person's own action, so a remote close cannot catch their typing.
-  const own = act.variables?.state === ticket.state
+  // Ending or reopening removes the button that was pressed. Move focus once,
+  // for that press only, so a remote close cannot turn typing into a reopen.
   useEffect(() => {
     if (shown.current === closed || act.isPending) return
     shown.current = closed
-    if (own && !staff && document.activeElement === document.body)
+    const move = moveFocusRef.current
+    moveFocusRef.current = false
+    if (move && !staff && document.activeElement === document.body)
       (closed ? reopen : replyBox).current?.focus()
-  }, [closed, act.isPending, own, staff])
+  }, [closed, act.isPending, moveFocusRef, staff])
   // OpenClaw replaces the composer of an archived chat. An unsent draft stays
   // in this component and returns after a reopen.
   if (closed && !staff)
@@ -586,7 +604,12 @@ function ReplyForm({
         className='flex flex-wrap items-center gap-3 rounded-2xl border bg-card px-4 py-3 text-sm'
         onSubmit={(e) => {
           e.preventDefault()
-          if (!act.isPending) run({ state: 'open' })
+          if (act.isPending) return
+          moveFocusRef.current = true
+          act.mutate(
+            { state: 'open' },
+            { onError: () => (moveFocusRef.current = false) }
+          )
         }}
       >
         <Archive
@@ -663,6 +686,7 @@ function ReplyForm({
       </Label>
       <Textarea
         ref={replyBox}
+        onFocus={() => (moveFocusRef.current = false)}
         id='ticket-reply'
         rows={staff ? 4 : 2}
         placeholder={staff ? undefined : 'Reply to Arc Forge…'}
