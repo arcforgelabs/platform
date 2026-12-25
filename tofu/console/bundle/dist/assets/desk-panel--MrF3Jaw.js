@@ -1,0 +1,1 @@
+import{n as e}from"./support-desk-BZOBS-Iu.js";var t=e;export{t as component};

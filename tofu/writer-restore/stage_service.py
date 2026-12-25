@@ -96,8 +96,7 @@ def _alive(fds):
 
 
 def _identities(stack, row, local):
-    from stage_launch import accounts
-    ids = accounts()
+    ids = unit.accounts()
     _need(set(ids) == set(unit.ROLES) and {k:v[0] for k,v in ids.items()} == local.worker_uids
           and {k:v[1] for k,v in ids.items()} == local.worker_gids)
     fds = []
