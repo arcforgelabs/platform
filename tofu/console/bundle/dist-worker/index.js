@@ -2220,9 +2220,15 @@ __name(acceptsClosedBy, "acceptsClosedBy");
 var closedByProbe = "SELECT closed_by_uid, closed_by_name, closed_by_kind, closed_at FROM support_tickets LIMIT 0";
 async function closedByWrite(db, state, actor, now) {
   if (!await acceptsClosedBy(db)) return { set: "", args: [] };
+  if (state !== "closed")
+    return {
+      set: ", closed_by_uid = NULL, closed_by_name = NULL, closed_by_kind = NULL, closed_at = NULL",
+      args: []
+    };
+  const keep = /* @__PURE__ */ __name((column, value = "?") => `, ${column} = CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END`, "keep");
   return {
-    set: ", closed_by_uid = ?, closed_by_name = ?, closed_by_kind = ?, closed_at = ?",
-    args: state === "closed" ? [actor.by, actor.name, actor.kind, now] : [null, null, null, null]
+    set: keep("closed_by_uid") + keep("closed_by_name") + keep("closed_by_kind") + keep("closed_at", "CAST(? AS BIGINT)"),
+    args: [actor.by, actor.name, actor.kind, now]
   };
 }
 __name(closedByWrite, "closedByWrite");
@@ -39296,7 +39302,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       if (!ticket3) return null;
       if (ticket3 === "conflict") return json({ error: "Request changed" }, 409);
       if (!await mayRead(ticket3)) throw new HttpError(404, "not found");
-      return json({ ticket: ticket3 });
+      return json({ ticket: (await attach([ticket3]))[0] });
     }, "replay");
     const accepted = await replay();
     if (accepted) return accepted;

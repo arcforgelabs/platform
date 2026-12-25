@@ -418,7 +418,7 @@ async function customerRoute(
       if (!ticket) return null
       if (ticket === 'conflict') return json({ error: 'Request changed' }, 409)
       if (!(await mayRead(ticket))) throw new HttpError(404, 'not found')
-      return json({ ticket })
+      return json({ ticket: (await attach([ticket]))[0] })
     }
     const accepted = await replay()
     if (accepted) return accepted

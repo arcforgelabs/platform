@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Archive,
   ArrowDown,
@@ -101,7 +101,7 @@ function ClosedNotice({ closedBy }: Pick<Ticket, 'closedBy'>) {
   return (
     <div
       role='separator'
-      aria-label={label}
+      aria-label={closedBy ? `${label}, ${since(closedBy.at)}` : label}
       className='flex items-center gap-2.5 py-4 text-xs text-muted-foreground'
     >
       <span className='h-px flex-1 bg-border' />
@@ -565,6 +565,18 @@ function ReplyForm({
     })
   }
   const closed = ticket.state === 'closed'
+  const reopen = useRef<HTMLButtonElement>(null)
+  const replyBox = useRef<HTMLTextAreaElement>(null)
+  const shown = useRef(closed)
+  // Ending or reopening removes the button that was pressed. Move focus only
+  // for this person's own action, so a remote close cannot catch their typing.
+  const own = act.variables?.state === ticket.state
+  useEffect(() => {
+    if (shown.current === closed || act.isPending) return
+    shown.current = closed
+    if (own && !staff && document.activeElement === document.body)
+      (closed ? reopen : replyBox).current?.focus()
+  }, [closed, act.isPending, own, staff])
   // OpenClaw replaces the composer of an archived chat. An unsent draft stays
   // in this component and returns after a reopen.
   if (closed && !staff)
@@ -581,10 +593,16 @@ function ReplyForm({
           aria-hidden='true'
           className='size-[18px] shrink-0 text-muted-foreground'
         />
-        <p role='status' className='min-w-0 flex-1 text-muted-foreground'>
+        <p
+          id='closed-request'
+          role='status'
+          className='min-w-0 flex-1 text-muted-foreground'
+        >
           This request is closed. Reopen it to continue the conversation.
         </p>
         <Button
+          ref={reopen}
+          aria-describedby='closed-request'
           type='submit'
           size='sm'
           variant='secondary'
@@ -644,6 +662,7 @@ function ReplyForm({
         Reply
       </Label>
       <Textarea
+        ref={replyBox}
         id='ticket-reply'
         rows={staff ? 4 : 2}
         placeholder={staff ? undefined : 'Reply to Arc Forge…'}

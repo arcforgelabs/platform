@@ -379,8 +379,9 @@ describe('Support page', () => {
     const writes: unknown[] = []
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
       if (init?.method === 'PUT') {
-        writes.push(JSON.parse(String(init.body)))
-        request = ticket({ state: 'open' })
+        const input = JSON.parse(String(init.body))
+        writes.push(input)
+        request = ticket({ state: input.state })
         return Response.json({ ok: true })
       }
       return Response.json(
@@ -407,10 +408,14 @@ describe('Support page', () => {
     await expect
       .poll(() => writes)
       .toEqual([{ state: 'open', expectedUpdated: ticket({}).updated }])
-    await expect.element(s.getByLabelText('Reply')).toBeVisible()
+    await expect.element(s.getByLabelText('Reply')).toHaveFocus()
     await expect
       .element(s.getByRole('separator', { name: /Closed by/ }))
       .not.toBeInTheDocument()
+    await s.getByRole('button', { name: 'End Conversation' }).click()
+    await expect
+      .element(s.getByRole('button', { name: 'Reopen', exact: true }))
+      .toHaveFocus()
   })
 
   it('opens a closed request directly even when it is outside the current list', async () => {
