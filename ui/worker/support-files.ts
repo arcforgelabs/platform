@@ -44,14 +44,14 @@ export type SupportFile = {
 
 // The scan result. Only "clean" lets a file through. A scanner that is down,
 // slow or unsure must throw or answer "unscannable", never "clean".
-export type FileScan =
+type FileScan =
   | { verdict: 'clean'; engine: string }
   | { verdict: 'infected'; engine: string }
   | { verdict: 'unscannable'; engine: string }
 
 // The scanner gets the bytes, type and hash. It never gets the file name, the
 // customer, the account or the request.
-export type FileScanner = (
+type FileScanner = (
   file: Pick<SupportFile, 'bytes' | 'type' | 'sha256'>
 ) => Promise<FileScan>
 
