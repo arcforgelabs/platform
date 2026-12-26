@@ -258,6 +258,28 @@ IRM groups may still need acknowledgement and closure.
 The `old-gateway-keys` retirement review remains open in #231 with no reminder
 date. The `linode-stack-tokens` reminder tracks the verified expiry of the old tokens.
 
+## OpenBao family
+
+Each live OpenBao host pushes its own `up{job="openbao"}` series through
+Alloy, so a box that is off loses the series instead of reporting `up = 0`.
+A rule over that series alone then has no row for the missing host and
+stays Normal. "OpenBao host silent" (`security.tf`) keeps an expected row
+for each of the six live hosts, taken from `var.alloy_hosts`, and pages
+when a host has sent no `up` sample for 5 minutes, naming the host. The
+restore-drill host is not in `var.alloy_hosts`, so it never pages here.
+A host that still reports with `up = 0` is "OpenBao down" (critical,
+3 minutes), not this rule. "Host silent" (high, 15 minutes) is the
+generic backstop email for any host that goes quiet; the 5-minute
+critical page here fires first for an OpenBao host, as "Gateway silent"
+does for the gateway.
+
+| Rule (folder `arcforge-security`) | Severity | Fires when |
+|---|---|---|
+| OpenBao host silent | critical | A live OpenBao host has sent no `up{job="openbao"}` sample for 5 minutes |
+| OpenBao down | critical | A host reports `up = 0` for 3 minutes |
+| OpenBao sealed | critical | A host reports `vault_core_unsealed = 0` for 2 minutes |
+| OpenBao no active node | critical | No production voter reports `vault_core_active = 1` for 2 minutes |
+
 ## IRM gate
 
 | Variable | Default | Use |

@@ -139,6 +139,16 @@ locals {
     })), "+", "%20")}"
   }
 
+  # The six live OpenBao hosts, from the Alloy push-token list. The
+  # restore-drill host is not in var.alloy_hosts, so it never pages here.
+  openbao_hosts = sort([for h in var.alloy_hosts : h if startswith(h, "prod-forge-openbao")])
+  # Expected vector: one row per OpenBao host, value 1. "or on (host)"
+  # keeps this row for a host whose up series has vanished, while a
+  # measured 0 or 1 from the staleness check wins where the host reports.
+  # Host names have no regex characters, so the alternation is exact.
+  openbao_host_re  = join("|", local.openbao_hosts)
+  openbao_expected = join(" or ", [for h in local.openbao_hosts : "label_replace(vector(1), \"host\", ${jsonencode(h)}, \"\", \"^$\")"])
+
   # name => [datasource, query, severity, for, no-data state, summary, fires when value is "gt" 0 or "lt" 1]
   security_rules = {
     "Wazuh critical event" = [
@@ -215,6 +225,19 @@ locals {
     ]
     # OpenBao health (refinement 3). Metric names follow OpenBao 2.x
     # Prometheus output (vault_ prefix); check each against the live box.
+    # A box that is off pushes nothing, so up{job="openbao"} disappears
+    # instead of going to 0 and "OpenBao down" has no row for it (24 Dec
+    # 2026: the unseal box was off about 30 minutes and only "OpenBao
+    # sealed" fired, on its return). Keep an expected row for each host, so
+    # a missing series still pages and names the host. Five minutes, like
+    # "Gateway silent", lets an ordinary reboot finish.
+    "OpenBao host silent" = [
+      local.prom,
+      "((time() - max by (host) (last_over_time(timestamp(up{job=\"openbao\",collector=\"alloy\",host=~\"(${local.openbao_host_re})\"})[1d:1m])) > bool 300) or on (host) (${local.openbao_expected}))",
+      "critical", "0s", "OK",
+      "{{ $labels.host }}: no OpenBao metrics for 5 minutes: host off or Alloy down",
+      "gt",
+    ]
     "OpenBao down" = [
       local.prom,
       "max by (host) (up{job=\"openbao\",collector=\"alloy\"})",
