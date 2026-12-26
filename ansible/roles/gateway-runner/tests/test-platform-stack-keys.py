@@ -231,6 +231,20 @@ credentials {mode} {stack} {self.root}/out
         out = self.root / "out"
         return done.returncode, out.read_text() if out.exists() else None, done.stderr
 
+    def test_staff_preview_requires_its_own_openbao_plan_keys(self):
+        env = dict(PLATFORM_TOFU_JOB="order-runner", PLATFORM_TOFU_PROFILE="staff-db-preview")
+        self.function = "mode=tofu\n" + self.function
+        (self.root / "secrets/plan/customers.env").write_text("TF_VAR_from=file\n")
+        for code in (3, 1):
+            self.helper(code)
+            self.assertEqual(self.credentials("customers", **env)[:2], (1, None))
+        self.helper(0, "TF_VAR_from=openbao\n")
+        self.assertEqual(self.credentials("customers", "apply", **env)[0], 1)
+        self.assertEqual(self.credentials("logging", **env)[0], 1)
+        self.assertEqual(self.credentials("customers", **env)[:2], (0, "TF_VAR_from=openbao\n"))
+        self.assertTrue(all(line.startswith("plan staff-cloud-preview ")
+                            for line in (self.root / "called").read_text().splitlines()))
+
     def test_no_map_means_no_helper_call(self):
         self.helper(1)
         self.assertEqual(self.credentials()[:2], (0, "TF_VAR_from=file\n"))

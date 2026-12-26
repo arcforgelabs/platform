@@ -143,6 +143,40 @@ describe('Staff standard box requests', () => {
       ).toBe(0)
   })
 
+  it('limits the runner to one known request and account without binding it', async () => {
+    const { submit } = draft()
+    const id = crypto.randomUUID()
+    expect((await submit({ ...input, id }))?.status).toBe(201)
+    const read = (account: string, request = id, denied = false) =>
+      handleRunner(
+        new Request(
+          'https://console.example/api/runner/staff-box-builds/' + request,
+          {
+            headers: { 'X-Staff-Build-Account': account },
+          }
+        ),
+        {
+          CHECKOUT_DB: store.d1,
+          ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
+          RUNNER_ACCESS_AUD: 'runner-aud',
+          RUNNER_CLIENT_ID: 'runner.access',
+        },
+        {
+          verify: async () => {
+            if (denied) throw new AccessError('bad identity')
+          },
+        }
+      )
+    expect((await read(input.account, id, true)).status).toBe(403)
+    expect((await read('c99999')).status).toBe(404)
+    expect((await read('')).status).toBe(404)
+    expect((await read(input.account, crypto.randomUUID())).status).toBe(404)
+    expect((await read(input.account, id + '?list=true')).status).toBe(404)
+    const response = await read(input.account)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toEqual({ ...input, id, box_id: null })
+  })
+
   it('binds just one slot through the runner API and never rolls ready back', async () => {
     const { submit, list } = draft()
     const id = crypto.randomUUID()

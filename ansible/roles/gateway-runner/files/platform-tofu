@@ -196,7 +196,13 @@ credentials() { # <plan|apply> <stack name> <out file> [backend-only]
   # from there, to the same root-only file in /run. After the switch a
   # refused read stops the run; the old key file is never a fallback. A job
   # with a key file of its own (above) keeps that file: it is not the stack's.
-  if ! $own && { [ -e "$CONFIG/stack-key-sources.json" ] || [ -L "$CONFIG/stack-key-sources.json" ]; }; then
+  if [ "${PLATFORM_TOFU_PROFILE:-}" = staff-db-preview ]; then
+    [ "${PLATFORM_TOFU_JOB:-}" = order-runner ] && [ "$mode" = tofu ] &&
+      [ "$1" = plan ] && [ "$2" = customers ] || die "invalid Staff preview key request"
+    "$LIBEXEC/platform-stack-keys" plan staff-cloud-preview "$ALLOWED" >"$3.source" ||
+      die "Staff preview requires OpenBao plan keys"
+    file="$3.source"
+  elif ! $own && { [ -e "$CONFIG/stack-key-sources.json" ] || [ -L "$CONFIG/stack-key-sources.json" ]; }; then
     "$LIBEXEC/platform-stack-keys" "$1" "$2" "$ALLOWED" >"$3.source" || rc=$?
     case "$rc" in
       0) file="$3.source" ;;
@@ -3814,7 +3820,11 @@ raw() {
   shift
   root_only
   lock "$name"
-  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "${PLATFORM_WIDGETS_PLAN:-}" = 1 ]; then
+  if [ "${PLATFORM_TOFU_PROFILE:-}" = staff-db-preview ]; then
+    [ "$order_runner_ok" = 1 ] && [ "$name" = customers ] || die "invalid Staff preview"
+    case "$1" in init|plan|show) ;; *) die "Staff preview cannot write" ;; esac
+    load_env plan "$name"
+  elif [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "${PLATFORM_WIDGETS_PLAN:-}" = 1 ]; then
     [ "$stack" = tofu/gateway-widgets ] && [ "$1" != apply ] || die "widget read-only job refused"
     load_env plan "$name"
   else
