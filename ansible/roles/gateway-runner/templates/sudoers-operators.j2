@@ -34,6 +34,12 @@ samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-replacement-setup ^(approve
 # Private actual-plan view: attended human only, never certificate/job output.
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu ^c0test-reset-view [0-9a-f]{40} [0-9a-f]{64}$
 {% if inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | default(false) is sameas true %}
+{% if platform_stack_keys_preview_only | default(false) is sameas true and platform_stack_keys_agent_enabled | default(false) is sameas true %}
+# One attended initial placement. No file argument or replacement option.
+Cmnd_Alias STAFF_PREVIEW_PLACE = /usr/local/sbin/platform-console ^staff-preview-token [0-9a-f]{40}$
+Defaults!STAFF_PREVIEW_PLACE !use_pty, !log_input, !log_output
+samuel ALL=(root) NOPASSWD: STAFF_PREVIEW_PLACE
+{% endif %}
 # ClawRouter upgrade inventory only. The root-only file stays on the gateway.
 samuel ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^snapshot$
 {% endif %}

@@ -53,8 +53,13 @@ mode requires the active installed source. It selects only the sensitive
 `staff_preview_api_token` pair, checks that neither field matches the order
 token, then sends the pair over private stdin for one Staff-approved initial
 placement. It cannot replace an existing pair. Reconcile an uncertain write
-before retrying. No workstation or operator command is granted here.
-An approved attended route and journal are still needed for live placement.
+before retrying. Only the enrolled hardware operator `samuel` on the original production
+gateway gets this exact command, with direct jobs, Agent and preview-only
+mode all enabled. It requires a private terminal, an exact installed SHA
+and the existing Staff approval for the OpenBao write. No file, alternate
+target, replacement option or generic placement command is permitted.
+Record the exact reviewed source and placement result in the deployment
+journal. A missing approval or uncertain result is a stop, never a retry.
 
 ### Preview enrollment is off
 

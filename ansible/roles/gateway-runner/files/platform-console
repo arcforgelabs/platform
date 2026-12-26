@@ -951,6 +951,9 @@ def main(argv, *, direct=None):
         raise SystemExit(__doc__)
     if argv[0] in ("d1-history", "release-status", "staff-preview-token") and argv[1] == "main":
         raise Refused("Console read requires an exact main commit")
+    if argv[0] == "staff-preview-token" and (os.environ.get("SUDO_USER") != "samuel"
+            or not sys.stdin.isatty() or not sys.stderr.isatty() or direct is not None):
+        raise Refused("Staff preview placement requires Samuel's private terminal")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
