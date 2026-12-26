@@ -851,7 +851,11 @@ def direct_openbao(argv, stdin):
     if len(data) > MAX_INPUT:
         die("stdin is too long")
     if target == STAFF_RUNNER:
-        put_stack(target, staff_pair(data), replace)
+        # Only the installed parent sends this pair through a clean child
+        # environment. Generic operator sudo may never supply or rotate it.
+        if "SUDO_USER" in os.environ or replace:
+            die("Staff preview requires initial Console-owned placement")
+        put_stack(target, staff_pair(data), False)
         print("place-key: placed Staff runner pair in OpenBao")
         return
     value = data.strip("\n")

@@ -33,6 +33,24 @@ def environment():
 
 
 class RehearsalPolicy(unittest.TestCase):
+    def test_real_mint_list_excludes_preview_placement(self):
+        import yaml
+        scripts = yaml.safe_load((ROLE / "defaults/main.yml").read_text())["platform_mint_scripts"]
+        self.assertIn("platform-console", [row["dest"] for row in scripts])
+        template = environment().get_template("sudoers-operators.j2")
+        for name in ("samuel", "other"):
+            rendered = template.render(ansible_managed="fixture",
+                platform_operators=[dict(self.hardware_operator(), name=name)],
+                platform_mint_scripts=scripts, inventory_hostname="prod-forge-gateway",
+                platform_direct_role_enabled=True)
+            lines = [line for line in rendered.splitlines() if "/sbin/platform-console " in line]
+            self.assertEqual(len(lines), 1)
+            pattern = lines[0].split("/sbin/platform-console ", 1)[1]
+            self.assertTrue(pattern.startswith("^(") and pattern.endswith("$"))
+            self.assertIsNone(re.fullmatch(pattern, "staff-preview-token " + SHA))
+            self.assertIsNotNone(re.fullmatch(pattern, "runner-token " + SHA))
+            self.assertNotIn("STAFF_PREVIEW_PLACE", rendered)
+
     def test_exact_router_snapshot_only(self):
         template = environment().get_template("sudoers-operators.j2")
         for host, enabled, name, keys, offered in [
