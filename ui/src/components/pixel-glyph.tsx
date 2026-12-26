@@ -1,7 +1,7 @@
 import { cn } from '@/lib/utils'
 
 // A pixel-art icon drawn from a bitmap, as the Blacksmith home draws each
-// product: its own glyph, a pixel copy of its rail icon (Samuel, 24 Nov
+// product: its own glyph, a pixel copy of its rail icon (24 Nov
 // 2026: not the same picture for each row). '#' is a full pixel, '+' a dim
 // one. On hover of the nearest .group the dim pixels step to full, one row
 // after another.

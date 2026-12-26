@@ -407,9 +407,9 @@ export async function handleRunner(
 // Paid orders that name an account, a buyer and an agent name, and that the
 // runner has not built. A staff adoption of a new account has no buyer until
 // its Owner first visits: it is listed with buyer_uid null, so the box builds
-// at once (Samuel, 24 Nov 2026: no invite accept before the box). The runner
+// at once (24 Nov 2026: no invite accept before the box). The runner
 // then asks Keycloak whether staff made the account for a named Owner email. A halted order stays, with its state: the runner
-// resumes it once Samuel removes the halt latch. The oldest first, halted
+// resumes it once the operator removes the halt latch. The oldest first, halted
 // orders last, so they never hide a new paid order behind the page size.
 // subscription_id lets the runner ask Stripe again; paid is only a hint.
 async function openOrders(db: ConsoleDb) {

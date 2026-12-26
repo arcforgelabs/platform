@@ -64,7 +64,7 @@ export function Page({
         {/* A content page: title and content in one centred column, as the
             Blacksmith console's Usage & Billing. A page that is not
             connected yet: the title stays at the top left and the art sits
-            in the middle (Samuel, 24 Nov 2026). */}
+            in the middle (24 Nov 2026). */}
         <div
           className={cn(
             !fluid && 'mx-auto w-full max-w-5xl',

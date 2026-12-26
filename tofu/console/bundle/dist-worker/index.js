@@ -27879,7 +27879,7 @@ async function createTopUp(env, input2) {
       payment_intent_data: {
         metadata: { topup_id: id3, account_id: input2.accountId }
       },
-      // A tax invoice for the GST collected now (cash basis, Samuel).
+      // A tax invoice for the GST collected now (cash basis).
       invoice_creation: { enabled: true },
       // Adaptive pricing showed US dollars in the sandbox proof.
       adaptive_pricing: { enabled: false },
@@ -28541,7 +28541,7 @@ async function createSession(order, env, returnPath = "/buy/status") {
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
-      // The cost lever (Samuel, 12 and 13 November 2026): a waived price or
+      // The cost lever (12 and 13 November 2026): a waived price or
       // a deal is a Stripe coupon that the account's grant names. We put it
       // on the session; no person types a code. The order, subscription and
       // account are the same as any other. A fully waived order asks for
@@ -32048,7 +32048,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       "resend invite"
     );
   }
-  // Waits on Samuel's choice of how a member leaves (platform#821): the
+  // Waits on the owner’s choice of how a member leaves (platform#821): the
   // console-accounts key cannot remove a membership in Keycloak 26.8.1.
   async removeMember() {
     throw new KeycloakError(501, "remove member is not built yet");
@@ -32120,7 +32120,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     );
   }
   // The people who can open a box. Every member opens every box of their
-  // account by default (Samuel, 24 Nov 2026): Owners and Admins administer
+  // account by default (24 Nov 2026): Owners and Admins administer
   // it, Users operate it. The box groups /operate and /administer add to
   // that, and the box's no-access list (/blocked) takes a person off.
   // platform-customer-gateway reads the same lists in the same way.
@@ -36169,7 +36169,7 @@ async function list(ctx, data) {
     out.push({
       claw: r.name,
       label: r.label || r.name,
-      // Every plan has backups, on by default (Samuel, 11 November 2026).
+      // Every plan has backups, on by default (11 November 2026).
       state: seen?.state ?? "on",
       every: "6 h",
       keeps: "7 daily, 4 weekly, 12 monthly",

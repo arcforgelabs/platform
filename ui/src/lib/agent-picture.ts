@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 // The picture on each agent card, chosen in Settings, Appearance, and kept on
-// this device as the theme is (Samuel, 24 Nov 2026). Pixel, the mascot with
+// this device as the theme is (24 Nov 2026). Pixel, the mascot with
 // hover rain, is the default. ASCII blobs can drift.
 export const AGENT_PICTURES = [
   'ascii',

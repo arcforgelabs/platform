@@ -49,7 +49,7 @@ export type Product = {
 }
 
 // No account: a first box, whose account is made when it is paid. An
-// account is never made on its own (Samuel, 11 Nov 2026).
+// account is never made on its own (11 Nov 2026).
 const ordersPath = (account?: string) =>
   account
     ? `/api/accounts/${encodeURIComponent(account)}/orders`

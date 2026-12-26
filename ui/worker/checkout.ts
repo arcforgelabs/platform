@@ -64,7 +64,7 @@ type Product = {
   // The plan card's sub line (catalogue/plan-copy.json).
   summary?: string | null
 }
-// What the plan list shows before payment (Samuel, 16 Nov 2026: show the
+// What the plan list shows before payment (16 Nov 2026: show the
 // offer and the spend fairly). gst_percent is 10 only when the GST rates are
 // placed, as Checkout then adds them; cancel_anytime only when the customer
 // portal (cancel at the end of the paid month) is configured.
@@ -77,7 +77,7 @@ export type Offer = {
   gst_australia_only?: boolean
   summary?: string
   // The plan holds a monthly AI allowance with a hard stop. Its amount is
-  // our cost, so the offer never names it (Samuel, 16 Nov 2026: the
+  // our cost, so the offer never names it (16 Nov 2026: the
   // customer sees AI use as a percentage of the allowance).
   ai_allowance?: boolean
   cancel_anytime?: boolean
@@ -204,7 +204,7 @@ export function gstRates(env: CheckoutEnv): GstRates | null {
     reject(503, 'Checkout is not configured')
   return r as GstRates
 }
-// Stripe Tax decides GST (Samuel, 16 Nov 2026: charge GST only to buyers in
+// Stripe Tax decides GST (16 Nov 2026: charge GST only to buyers in
 // Australia). It reads the billing address that Checkout asks for: GST 10%
 // for an address in Australia, where we are registered, and none for an
 // address abroad (an export). A subscription keeps automatic tax on each
@@ -246,7 +246,7 @@ export async function australiaRegistered(stripe: Stripe): Promise<boolean> {
 }
 // What the order may be sold as: the coupon of the account's grant for this
 // product, or none. In live mode a draft price sells only with a grant
-// (Samuel, 12 and 13 Nov 2026: draft prices are never sold; go-live drips
+// (12 and 13 Nov 2026: draft prices are never sold; go-live drips
 // in). The discount is ours to apply: no person types a code.
 async function admit(
   env: CheckoutEnv,
@@ -463,7 +463,7 @@ async function createSession(
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
-      // The cost lever (Samuel, 12 and 13 November 2026): a waived price or
+      // The cost lever (12 and 13 November 2026): a waived price or
       // a deal is a Stripe coupon that the account's grant names. We put it
       // on the session; no person types a code. The order, subscription and
       // account are the same as any other. A fully waived order asks for
@@ -886,7 +886,7 @@ async function webhook(
         .bind(Date.now(), orderId!)
     )
   const done = await db.batch(writes)
-  // Tell Samuel once per order, when this event is the one that marked it
+  // Notify the operator once per order, when this event is the one that marked it
   // paid (errors.ts reportPurchase). A Stripe retry finds paid_at set and
   // sends nothing.
   if (marksPaid >= 0 && done[marksPaid]?.meta?.changes === 1)
@@ -1152,7 +1152,7 @@ export async function createAccountOrder(
   const tax = checkoutTax(env, 'exclusive')
   // Every provider-create parameter is fixed BEFORE any subscription effect.
   // Retries do not read a changed catalogue, grant, origin or tax configuration.
-  // Version 3 (Samuel, 17 Nov 2026): Stripe's own full payment page, not
+  // Version 3 (17 Nov 2026): Stripe's own full payment page, not
   // the embedded form of version 2. The buyer comes back to the order page
   // when done, or to the plan page on cancel. Version 2 orders keep their
   // embedded session.

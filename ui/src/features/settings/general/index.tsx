@@ -14,7 +14,7 @@ import { OrgName } from './org-name'
 const route = getRouteApi('/_authenticated/settings/general')
 
 // The settings that are about the person, not about signing in, at the top
-// of Settings (Samuel, 25 Nov 2026).
+// of Settings (25 Nov 2026).
 export function SettingsGeneral() {
   const { done } = route.useSearch()
   const navigate = route.useNavigate()

@@ -1,7 +1,7 @@
 // Account model, Part 1 (self sign-up): buy a box, or make an empty
 // account. New people still start with a first box: that is the onboarding
 // path, not a rule. A person who is signed in may make an empty account and
-// is then guided to its first agent, with a Skip (Samuel, 24 Nov 2026).
+// is then guided to its first agent, with a Skip (24 Nov 2026).
 //   POST /api/accounts {name} -> 201 {id, name, pending}: an empty account;
 //        the creator becomes its Owner after the email link (keycloak.ts)
 //   GET  /api/orders -> {products: [{sku, label}]} (signed in)

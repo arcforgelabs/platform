@@ -114,7 +114,7 @@ test('a new account, its Owner, an Admin and a box user', async ({
     // The Arc Forge invite email: the account name, and a link for a day.
     const mail = await lastMail(`${teammate.username}@example.test`)
     // Keycloak keeps organisation names unique with an " (<account ID>)"
-    // tail. The customer never sees it (Samuel, 16 Nov 2026). The subject
+    // tail. The customer never sees it (16 Nov 2026). The subject
     // comes from Keycloak's own name, so it names no account.
     expect(made.name).toBe('Acme')
     expect(mail.Subject).toBe('You are invited to an account on Arc Forge')
@@ -152,7 +152,7 @@ test('a new account, its Owner, an Admin and a box user', async ({
         .map((u) => [u.uid, u.level])
         .sort()
     // Every member opens every agent: the Owner administers, a User operates
-    // (Samuel, 24 Nov 2026).
+    // (24 Nov 2026).
     const byDefault = [
       [ownerId, 'administer'],
       [teammateId, 'operate'],

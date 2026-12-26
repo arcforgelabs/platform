@@ -24,7 +24,7 @@ import { GatewayContext } from '@/features/gateways/context'
 import { accountFeatures } from '../settings/components/account-features'
 import { HomeLobster } from './home-lobster'
 
-// Home, measured from the Blacksmith home (Samuel, 24 Nov 2026): an 845 px
+// Home, measured from the Blacksmith home (24 Nov 2026): an 845 px
 // column in the middle of the window; the greeting; two 300 px cards side
 // by side with a 14 px gap; then 131 px wide rows. Every card and row has
 // 20 px padding, its own pixel glyph, and a hover state.
@@ -33,7 +33,7 @@ export function Home() {
   const picker = useContext(GatewayContext)
   const { data: me } = useMe()
   // The first name from Settings, General, else the whole name, exactly as
-  // the person wrote it (Samuel, 25 Nov 2026).
+  // the person wrote it (25 Nov 2026).
   const first = me?.firstName || me?.name || ''
   return (
     <>
@@ -450,7 +450,7 @@ const BEAT = [
   3, 4, 2, 1,
 ]
 
-// Grey and still at rest. On hover it comes alive (Samuel, 25 Nov 2026): the
+// Grey and still at rest. On hover it comes alive (25 Nov 2026): the
 // days rise in the accent and a pulse runs across them, left to right,
 // again and again, like a heartbeat monitor. With no usage yet, the trace
 // is a heartbeat shape.

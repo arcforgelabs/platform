@@ -28,7 +28,7 @@ export function ContentSection({
 }
 
 // A box of settings on a slightly lighter surface, as the Blacksmith
-// settings pages (Samuel, 24 Nov 2026): each box stands out from the page,
+// settings pages (24 Nov 2026): each box stands out from the page,
 // and a line parts the rows inside it.
 export function SettingsCard({ children }: { children: React.ReactNode }) {
   return (

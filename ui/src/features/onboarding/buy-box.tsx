@@ -25,7 +25,7 @@ function aud(v: number) {
   )
 }
 
-// The total with GST, in small print under the price (Samuel, 16 Nov 2026:
+// The total with GST, in small print under the price (16 Nov 2026:
 // put the offer and the spend in front of the buyer, fairly; 17 Nov 2026:
 // fewer words, so the buyer can scan the plan).
 function gstLine(p: Product) {
@@ -54,7 +54,7 @@ export function BuyBox({ account }: { account?: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  // Only plans whose buy button works are listed (Samuel, 16 Nov 2026:
+  // Only plans whose buy button works are listed (16 Nov 2026:
   // the console matches the pricing page; other plans are "Notify me" there).
   const list = (products.data ?? []).filter((p) => p.on_sale !== false)
   // A fresh checkout preselects the sole plan. The buyer explicitly chooses
@@ -177,7 +177,7 @@ export function BuyBox({ account }: { account?: string }) {
                 </div>
                 {!account && (
                   <div className='flex flex-col gap-2'>
-                    {/* The business or team, not the person (Samuel, 25 Nov
+                    {/* The business or team, not the person (25 Nov
                     2026): it is the organisation's name everywhere. */}
                     <Label htmlFor='account-name'>Organisation name</Label>
                     <Input

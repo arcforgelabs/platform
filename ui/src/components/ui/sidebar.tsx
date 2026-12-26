@@ -27,7 +27,7 @@ const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 const SIDEBAR_WIDTH = '14rem'
 const SIDEBAR_WIDTH_MOBILE = 'min(90vw, 336px)'
 // The rail: icons sit 16 px from the window edge and 16 px from the page
-// panel, so they look centred (Samuel, 24 Nov 2026).
+// panel, so they look centred (24 Nov 2026).
 const SIDEBAR_WIDTH_ICON = '3rem'
 const SIDEBAR_KEYBOARD_SHORTCUT = 'b'
 

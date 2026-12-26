@@ -3,7 +3,7 @@ import { SPRITES } from './pixel-sprites'
 
 // A pixel-art item picked from a name, as the Blacksmith console's pixel
 // tiles: a rocket, key, robot, cat and more on a faint 12 by 12 grid, so each
-// agent gets a recognisable, stable mark (Samuel, 24 Nov 2026). Pure: the
+// agent gets a recognisable, stable mark (24 Nov 2026). Pure: the
 // same name always draws the same item.
 function hash(text: string) {
   let h = 2166136261

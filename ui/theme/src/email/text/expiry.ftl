@@ -1,4 +1,4 @@
-<#-- Link life in hours, never days (Samuel, 24 Nov 2026: "24 hours", not
+<#-- Link life in hours, never days (24 Nov 2026: "24 hours", not
      "1 day"). Keycloak gives linkExpiration in minutes. -->
 <#function arcExpiry m>
   <#if m % 60 == 0>

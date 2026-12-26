@@ -93,7 +93,7 @@ function useDeleteBox(claw: Claw) {
   })
 }
 
-// Delete box (Samuel, 5 Nov 2026: a retype confirm like a GitHub repository
+// Delete box (5 Nov 2026: a retype confirm like a GitHub repository
 // delete, and the delete stops the box's bill). Only the account Owner sees
 // it. The red button works only when the typed text is the box ID.
 export function DeleteBox({

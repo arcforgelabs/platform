@@ -19,7 +19,7 @@
 // and `nodes approve`, `devices reject`, `devices remove`). One job at a
 // time on a box, as for backups and updates.
 //
-// Who (Samuel, 24 November 2026): a person on the box's user list, and the
+// Who (24 November 2026): a person on the box's user list, and the
 // account's Owners and Admins, see the list and may ask for a fresh read.
 // Only an Owner or an Admin may approve, refuse or remove. When an Owner or
 // an Admin connects their own computer, it "should just work": they click
@@ -170,7 +170,7 @@ async function lastDecision(db: ConsoleDb, boxId: string) {
 }
 
 // The computers an Owner or Admin refused on this box. A refused computer
-// stays refused (Samuel, 24 November 2026): its new requests are hidden
+// stays refused (24 November 2026): its new requests are hidden
 // here, and the device jobs refuse them on the box (runner.ts).
 export async function refusals(db: ConsoleDb, boxId: string) {
   const rows = await db

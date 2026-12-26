@@ -1,4 +1,4 @@
-// A new console build while the page is open (Samuel, 25 Nov 2026): the
+// A new console build while the page is open (25 Nov 2026): the
 // page says so and offers a refresh, so nobody keeps working on an old one.
 //
 // The usual way for a Vite app: every build names its entry script by a hash

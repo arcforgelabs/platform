@@ -48,7 +48,7 @@ describe('Security page', () => {
   })
 
   it('does not go to the sign-in pages again after a trip that came back with no token', async () => {
-    // The trip just went and came back with no Keycloak session (Samuel,
+    // The trip just went and came back with no Keycloak session (
     // 24 Nov 2026: the page reloaded without end, then Settings opened the
     // sign-in page). The page asks with a button instead.
     sessionStorage.setItem('me-account-connect', String(Date.now()))

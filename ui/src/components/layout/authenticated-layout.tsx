@@ -33,8 +33,8 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
     <SearchProvider>
       <LayoutProvider>
         {/* Desktop: the main sidebar starts as the icon rail, as the
-            Blacksmith console (Samuel, 24 Nov 2026). The Arc Forge mark
-            opens it (Samuel, 25 Nov 2026) and the choice is kept. The phone
+            Blacksmith console (24 Nov 2026). The Arc Forge mark
+            opens it (25 Nov 2026) and the choice is kept. The phone
             drawer opens on its own state. */}
         <SidebarProvider defaultOpen={getCookie('sidebar_state') === 'true'}>
           <PilotShell>
@@ -56,7 +56,7 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
                   'peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]',
 
                   // Desktop: the rounded panel keeps its shape at the window
-                  // height, and long pages scroll inside it (Samuel, 24 Nov
+                  // height, and long pages scroll inside it (24 Nov
                   // 2026). The scroll bar sits inside the panel.
                   'md:peer-data-[variant=inset]:h-[calc(100svh-(var(--spacing)*4))] md:peer-data-[variant=inset]:overflow-y-auto'
                 )}

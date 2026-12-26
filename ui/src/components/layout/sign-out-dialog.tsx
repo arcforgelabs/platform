@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dialog'
 
 // Log out asks here, on the console, in the centre with the page dimmed
-// behind it (Samuel, 25 Nov 2026). Cancel, the X, Escape or a click outside
+// behind it (25 Nov 2026). Cancel, the X, Escape or a click outside
 // close it, for a click by mistake. Log out then ends every sign-in from the
 // Worker (worker/sign-out.ts): no Keycloak or Cloudflare page asks again.
 export function SignOutDialog({

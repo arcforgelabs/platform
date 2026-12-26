@@ -1,4 +1,4 @@
-// The box connector contract, version 1 (Samuel, 24 November 2026: one
+// The box connector contract, version 1 (24 November 2026: one
 // standard way for the console to put settings, names, users, telemetry and
 // the agent picture on a box, fast). The console writes a wanted state per
 // box; the connector on the box applies it through stock OpenClaw and

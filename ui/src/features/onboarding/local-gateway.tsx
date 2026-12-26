@@ -221,7 +221,7 @@ function Step({
 }
 
 // The Agents page opens this from the Create agent menu, so the page shows
-// no panel per account (Samuel, 24 Nov 2026: noisy parts go behind buttons).
+// no panel per account (24 Nov 2026: noisy parts go behind buttons).
 export function PairGatewayDialog({
   selected,
   open,

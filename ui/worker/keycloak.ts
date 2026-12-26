@@ -9,7 +9,7 @@
 // it cannot add or remove a member directly: Keycloak does that when an
 // invite is accepted.
 //
-// The account sign-in rule (Samuel, 13 Nov 2026): the Owner picks one rule
+// The account sign-in rule (13 Nov 2026): the Owner picks one rule
 // for the account, kept as the Organization attribute signin_rule. Keycloak
 // enforces a rule only by a realm role on the person (tofu/keycloak
 // signin-rules.tf; a role on an Organization group does not count). So the
@@ -1024,7 +1024,7 @@ export class KeycloakDirectory implements AccountsDirectory {
     )
   }
 
-  // Waits on Samuel's choice of how a member leaves (platform#821): the
+  // Waits on the owner’s choice of how a member leaves (platform#821): the
   // console-accounts key cannot remove a membership in Keycloak 26.8.1.
   async removeMember(): Promise<void> {
     throw new KeycloakError(501, 'remove member is not built yet')
@@ -1132,7 +1132,7 @@ export class KeycloakDirectory implements AccountsDirectory {
   }
 
   // The people who can open a box. Every member opens every box of their
-  // account by default (Samuel, 24 Nov 2026): Owners and Admins administer
+  // account by default (24 Nov 2026): Owners and Admins administer
   // it, Users operate it. The box groups /operate and /administer add to
   // that, and the box's no-access list (/blocked) takes a person off.
   // platform-customer-gateway reads the same lists in the same way.

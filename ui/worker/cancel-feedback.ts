@@ -1,4 +1,4 @@
-// Why a customer left (Samuel, 16 Nov 2026). Stripe keeps a reason and a
+// Why a customer left (16 Nov 2026). Stripe keeps a reason and a
 // comment on each subscription (cancellation_details). The Stripe customer
 // portal asks the customer when they cancel (tofu/stripe portal:
 // cancellation_reason, the same eight reasons). This module saves the

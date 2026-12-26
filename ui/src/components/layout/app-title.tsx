@@ -11,7 +11,7 @@ import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
 // The sidebar head. Desktop: the Arc Forge mark opens and closes the
-// sidebar (Samuel, 25 Nov 2026; Home is its own button). The rail shows the
+// sidebar (25 Nov 2026; Home is its own button). The rail shows the
 // AF of the word mark; as the sidebar opens, the rest of the word mark comes
 // out after it, so the AF never moves. The phone drawer shows the full word
 // mark and a close cross.

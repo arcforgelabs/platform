@@ -237,7 +237,7 @@ describe('durable integrated checkout', () => {
       new Set(['checkout-v3-' + id])
     )
     expect(new Set(requests.map((r) => r.body)).size).toBe(1)
-    // Stripe's own payment page (Samuel, 17 Nov 2026): back to the order
+    // Stripe's own payment page (17 Nov 2026): back to the order
     // page when paid, to the plan page on cancel.
     const params = new URLSearchParams(requests[0].body)
     expect(params.get('ui_mode')).toBe('hosted_page')

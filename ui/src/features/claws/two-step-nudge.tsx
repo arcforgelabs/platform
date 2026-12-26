@@ -3,9 +3,9 @@ import { ShieldCheck } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 
-// The console suggests two-step sign-in. It is the person's choice (Samuel,
+// The console suggests two-step sign-in. It is the person's choice (
 // 11 Nov 2026): Skip hides it on this device. It asks again when the person
-// becomes an Admin or an Owner of an account (Samuel, 13 Nov 2026), and
+// becomes an Admin or an Owner of an account (13 Nov 2026), and
 // never when this sign-in already used a second step.
 function keyFor(lead: 'owner' | 'admin' | null) {
   return lead ? `two-step-nudge:${lead}` : 'two-step-nudge'

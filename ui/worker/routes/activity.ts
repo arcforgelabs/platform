@@ -1,4 +1,4 @@
-// The account's Activity list (Citadel step 4: Samuel picked "customers see
+// The account's Activity list (Citadel step 4: the owner picked "customers see
 // staff actions"). GET /api/accounts/:id/activity -> {activity: [...]}
 // The last 50 audit rows, newest first, for the account's Owners and Admins.
 // A change made by Arc Forge staff shows as "Arc Forge support" with the

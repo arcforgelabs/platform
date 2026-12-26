@@ -60,7 +60,7 @@ export type Claw = {
   status?: string
   version?: string
   // The latest status checks of the box, oldest first, at most CHECKS_MAX
-  // (Samuel, 24 Nov 2026: the card's status line is a timeline of checks).
+  // (24 Nov 2026: the card's status line is a timeline of checks).
   checks?: Check[]
 }
 
@@ -97,7 +97,7 @@ export async function apiErrorOf(res: Response): Promise<ApiError> {
 export const demo = import.meta.env.VITE_DEMO === '1'
 
 // Everyone who uses the console has an organisation: the demo shows its
-// default one (Samuel, 24 Nov 2026).
+// default one (24 Nov 2026).
 const demoMe: Me = {
   email: 'jordan@acme.example',
   name: 'jordan',

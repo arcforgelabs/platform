@@ -1,4 +1,4 @@
-// The person's own account, in the console (Samuel, 16 Nov 2026: account
+// The person's own account, in the console (16 Nov 2026: account
 // details in the console, Keycloak in the background only, no stock Keycloak
 // page). The Worker acts as the person, never as an admin: it signs them in
 // to the public client "console-account" (tofu/keycloak me-account.tf) with
@@ -38,7 +38,7 @@ export const DONE_PATH = '/api/me/account/done'
 export const PAGE = '/settings/security'
 // Where the sign-out trip goes on (sign-out.ts).
 const SIGNED_OUT_PATH = '/auth/signed-out'
-// Your name is under General (Samuel, 25 Nov 2026); a name change goes back
+// Your name is under General (25 Nov 2026); a name change goes back
 // there.
 const GENERAL = '/settings/general'
 const TOKEN_COOKIE = '__Host-af-account'
@@ -182,7 +182,7 @@ async function done(
   // No Keycloak session for a silent start. A change the person picked asks
   // on the sign-in page. Only opening the page does not: the console session
   // (Access, 8 hours) outlives the Keycloak one (1 hour idle), so Settings
-  // would land on the sign-in page (Samuel, 24 Nov 2026). The page asks
+  // would land on the sign-in page (24 Nov 2026). The page asks
   // instead, with a button.
   if (p.get('error') === 'login_required' && flow.silent)
     return flow.action

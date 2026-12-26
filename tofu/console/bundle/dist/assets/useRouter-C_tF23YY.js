@@ -1,0 +1,1 @@
+import{a as ee,n as te}from"./jsx-runtime-B_0MciE7.js";var _=ee(te(),1),$=_.createContext(null);function ne(ee){return _.useContext($)}export{$ as n,ne as t};

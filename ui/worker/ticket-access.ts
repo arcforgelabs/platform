@@ -1,4 +1,4 @@
-// An agent's access to support tickets (Samuel, 24 Nov 2026). Each level
+// An agent's access to support tickets (24 Nov 2026). Each level
 // is none, read or write; write also reads, and lets the agent reply and
 // close or open the ticket again. The levels, smallest first:
 //   own      tickets this box's agent opened

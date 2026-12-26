@@ -15,7 +15,7 @@ type Props = PageProps<Extract<KcContext, { pageId: 'register.ftl' }>, I18n> & {
 }
 
 // Self sign-up (tofu/keycloak self_registration_enabled). One form, one
-// button. Only the required user-profile fields show: the email (Samuel,
+// button. Only the required user-profile fields show: the email (
 // 17 Nov 2026). Optional ones, such as the name, wait for the console
 // account page. With the email check on, Keycloak asks for the
 // password after this page, then sends the link. No reCAPTCHA: the edge

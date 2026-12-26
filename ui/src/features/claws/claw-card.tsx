@@ -258,7 +258,7 @@ export function ClawCard({
         setHover(false)
       }}
       // On the Card, so the mascot follows the pointer anywhere on the card
-      // (Samuel, 24 Nov 2026).
+      // (24 Nov 2026).
       onPointerMove={(e) => {
         const link = openLink.current
         if (link && e.pointerType === 'mouse') {
@@ -629,7 +629,7 @@ function ClawActions({
             }}
           >
             {/* View backups and Update OpenClaw are off the menu for now
-                (Samuel, 24 Nov 2026); their routes stay. */}
+                (24 Nov 2026); their routes stay. */}
             {me?.uid && claw.account && active && (
               <>
                 <DropdownMenuItem

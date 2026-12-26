@@ -614,7 +614,7 @@ describe.sequential(
       expect(first).toBeTypeOf('number')
       expect((await invoice('evt_paid_2')).status).toBe(200)
       expect((await paidAt())!.paid_at).toBe(first)
-      // Samuel hears of the purchase once (Grafana "New purchase"), with
+      // The operator hears of the purchase once (Grafana "New purchase"), with
       // the plan and the mode only: no person, account or amount.
       expect(notices()).toEqual([
         {
@@ -850,7 +850,7 @@ describe.sequential(
   }
 )
 
-// Grants (Samuel, 13 Nov 2026): the console database says what an account
+// Grants (13 Nov 2026): the console database says what an account
 // may buy at a discount, and the checkout applies the coupon itself.
 describe('account order with a grant', () => {
   function setup(

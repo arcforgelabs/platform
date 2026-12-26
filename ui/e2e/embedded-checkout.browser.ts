@@ -338,7 +338,7 @@ for (const width of [390, 1280]) {
         const order = new URL(page.url()).pathname.split('/').at(-1)!
         const purchaseUrl = page.url()
         await page.getByRole('button', { name: 'Resume this order' }).click()
-        // Stripe's own payment page (Samuel, 17 Nov 2026), not a frame.
+        // Stripe's own payment page (17 Nov 2026), not a frame.
         await expect(page).toHaveURL('https://checkout.stripe.com/c/' + order)
         await expect(
           page.getByRole('heading', { name: /Synthetic Stripe payment/ })

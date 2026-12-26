@@ -1,4 +1,4 @@
-// An agent's look (Samuel, 24 Nov 2026): an Owner or Admin may pick the
+// An agent's look (24 Nov 2026): an Owner or Admin may pick the
 // agent's pixel mascot from the card's menu. Everyone on the box then sees it.
 //
 //   PUT /api/claws/:box/mascot  {mascot}   one of the 20 mascot names
@@ -55,7 +55,7 @@ export const handleAppearance: Route = async (request, ctx) => {
   if (m[2] === 'label') {
     const given = one.label
     // Shown as written: only spaces at the ends go, and no control or
-    // invisible format characters (Samuel, 25 Nov 2026: names keep their case and symbols).
+    // invisible format characters (25 Nov 2026: names keep their case and symbols).
     const label = typeof given === 'string' ? given.trim() : given
     if (
       !('label' in one) ||

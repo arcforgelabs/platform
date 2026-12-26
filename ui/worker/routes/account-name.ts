@@ -1,4 +1,4 @@
-// The organisation's name (Samuel, 25 Nov 2026: an organisation shows the
+// The organisation's name (25 Nov 2026: an organisation shows the
 // business name, never a person's name).
 //   PUT /api/accounts/:id/name        {name}  an Owner or Admin
 //   PUT /api/staff/accounts/:id/name     {name}  staff Admin

@@ -29,7 +29,7 @@ import { computerSetupPrompt } from './computer-setup-prompt'
 // Connect a computer to an agent box: the stock OpenClaw app in node mode,
 // stock device pairing on the box (worker/routes/devices.ts). An Owner or
 // Admin connects their own computer with no approval step; anyone else on
-// the box waits for an Owner or Admin (Samuel, 24 November 2026).
+// the box waits for an Owner or Admin (24 November 2026).
 
 type Box = { id: string; label: string; account: string; role: Role }
 type Role = AccountSummary['role']

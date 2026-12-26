@@ -44,7 +44,7 @@ export function Purchase({
         if (disposed) return
         setState(session.state)
         if (session.state === 'hosted') {
-          // Stripe's own payment page (Samuel, 17 Nov 2026). Stripe sends
+          // Stripe's own payment page (17 Nov 2026). Stripe sends
           // the buyer back to this order page when the payment is done.
           setHosted(session.url)
           window.location.assign(session.url)
