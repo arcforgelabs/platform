@@ -423,6 +423,10 @@ class RoleSettings(unittest.TestCase):
                     text = path.read_text()
                 except UnicodeDecodeError:
                     continue
+                # The exact OpenBao placement argv names a KV object, not
+                # a provider file. Still scan every file reference in this tool.
+                if path == ROLE / "files/platform-console":
+                    text = text.replace('[PLACE_KEY, "--openbao", "plan/staff-runner.env", "RUNNER_SERVICE"]', '')
                 named.update(re.findall(r"\b(?:plan|apply)/([a-z0-9][a-z0-9-]*)\.env\b", text))
                 # The same file, with the mode from a loop: root / mode / "<stack>.env".
                 named.update(re.findall(r'\b(?:mode|kind) / "([a-z0-9][a-z0-9-]*)\.env"', text))

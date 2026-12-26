@@ -74,6 +74,8 @@ export interface RunnerEnv extends CheckoutEnv, BoxStatusEnv {
   // service token's client ID. With either unset the API answers 404.
   RUNNER_ACCESS_AUD?: string
   RUNNER_CLIENT_ID?: string
+  STAFF_PREVIEW_ACCESS_AUD?: string
+  STAFF_PREVIEW_CLIENT_ID?: string
   // tofu/console exports.tf: plain export archives, kept one day.
   BOX_EXPORTS?: R2Bucket
 }
@@ -84,6 +86,7 @@ const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID})?$`
 )
+const STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID}$`)
 const STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID}$`)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
 const HEALTH = new RegExp(`^/api/runner/orders/${UUID}/health$`)
@@ -215,28 +218,43 @@ export async function handleRunner(
   const db = consoleData(env)?.system()
   if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !db)
     return json({ error: 'not found' }, 404)
+  const url = new URL(request.url)
+  const path = url.pathname
+  const preview = STAFF_PREVIEW.exec(path)
+  const audience = preview
+    ? env.STAFF_PREVIEW_ACCESS_AUD
+    : env.RUNNER_ACCESS_AUD
+  const clientId = preview ? env.STAFF_PREVIEW_CLIENT_ID : env.RUNNER_CLIENT_ID
+  // Reject a missing or reused identity. Never retry with the other login.
+  if (
+    !audience ||
+    !clientId ||
+    (preview &&
+      (audience === env.RUNNER_ACCESS_AUD || clientId === env.RUNNER_CLIENT_ID))
+  )
+    return json({ error: 'not found' }, 404)
   try {
     await (deps.verify ?? verifyService)(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
-      audience: env.RUNNER_ACCESS_AUD,
-      clientId: env.RUNNER_CLIENT_ID,
+      audience,
+      clientId,
     })
   } catch (e) {
     if (e instanceof AccessError) return json({ error: 'forbidden' }, 403)
     throw e
   }
-  const url = new URL(request.url)
-  const path = url.pathname
+  if (preview) {
+    if (request.method !== 'GET')
+      return json({ error: 'method not allowed' }, 405)
+    const account = request.headers.get('X-Staff-Build-Account')
+    if (!account || url.search) return json({ error: 'not found' }, 404)
+    return await readStaffBoxBuild(db, preview[1], account)
+  }
   try {
     if (path === '/api/runner/reef-diagnostics' && deps.reef)
       return await deps.reef(db)
     const staffBox = STAFF_BOX.exec(path)
     if (staffBox) {
-      if (request.method === 'GET') {
-        const account = request.headers.get('X-Staff-Build-Account')
-        if (!account || url.search) return json({ error: 'not found' }, 404)
-        return await readStaffBoxBuild(db, staffBox[1], account)
-      }
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
       return await reportStaffBoxBuild(db, staffBox[1], await body(request))

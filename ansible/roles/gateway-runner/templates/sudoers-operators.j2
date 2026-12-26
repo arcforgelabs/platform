@@ -72,7 +72,11 @@ samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^recover [0-9a-
 {% endif -%}
 {% endif -%}
 {{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-fergus-release-token ^(place|reconcile) [0-9a-f]{40}$
-{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts if s.dest not in ["platform-ordinary-provider", "platform-keycloak-rehearsal"] %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts if s.dest not in ["platform-ordinary-provider", "platform-keycloak-rehearsal", "platform-console"] %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
+{% if "platform-console" in platform_mint_scripts | map(attribute='dest') | list %}
+# Preserve existing Console modes without granting future modes automatically.
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(release-status|d1-history|migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key|pg-watch|local-pilot-handoff) .+$
+{% endif %}
 
 {% if op.name == 'samuel' and inventory_hostname | default('') == 'prod-forge-gateway' and platform_keycloak_rehearsal_enabled is sameas true %}
 Defaults!/usr/local/sbin/platform-keycloak-rehearsal !use_pty, !log_input, !log_output

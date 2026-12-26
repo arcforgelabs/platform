@@ -150,7 +150,7 @@ describe('Staff standard box requests', () => {
     const read = (account: string, request = id, denied = false) =>
       handleRunner(
         new Request(
-          'https://console.example/api/runner/staff-box-builds/' + request,
+          'https://console.example/api/runner/staff-preview/' + request,
           {
             headers: { 'X-Staff-Build-Account': account },
           }
@@ -160,6 +160,8 @@ describe('Staff standard box requests', () => {
           ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
           RUNNER_ACCESS_AUD: 'runner-aud',
           RUNNER_CLIENT_ID: 'runner.access',
+          STAFF_PREVIEW_ACCESS_AUD: 'preview-aud',
+          STAFF_PREVIEW_CLIENT_ID: 'preview.access',
         },
         {
           verify: async () => {

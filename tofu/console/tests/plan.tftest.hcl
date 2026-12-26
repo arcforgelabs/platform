@@ -295,6 +295,32 @@ run "runner_api_behind_its_own_service_token" {
     condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "RUNNER_CLIENT_ID"]) == "secret_text" && contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "RUNNER_ACCESS_AUD")
     error_message = "The Worker gets the runner app's audience and the token's client ID, the ID as a secret."
   }
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.staff_preview) == 0 && length(cloudflare_zero_trust_access_service_token.staff_preview) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STAFF_PREVIEW_CLIENT_ID")
+    error_message = "Preview stays disabled by default."
+  }
+}
+
+run "staff_preview_is_a_separate_service" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    order_runner_api   = true
+    staff_preview_api  = true
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.staff_preview[0].domain == "platform.arcforge.au/api/runner/staff-preview" && length(cloudflare_zero_trust_access_application.staff_preview[0].policies) == 1
+    error_message = "Only the dedicated preview service may access its exact subtree."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.staff_preview[0].decision == "non_identity" && length(cloudflare_zero_trust_access_policy.staff_preview[0].include) == 1 && length(cloudflare_zero_trust_access_policy.order_runner[0].include) == 1
+    error_message = "The preview service cannot join the order runner policy."
+  }
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "STAFF_PREVIEW_CLIENT_ID"]) == "secret_text" && contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STAFF_PREVIEW_ACCESS_AUD")
+    error_message = "The Worker needs a separate audience and preview client ID."
+  }
 }
 
 run "no_order_database_when_off" {

@@ -553,6 +553,34 @@ class RunnerToken(unittest.TestCase):
         self.assertNotIn("5ec", out.getvalue())
         self.assertEqual(calls, [([m.PLACE_KEY, "order-runner/runner-api-token.json", "--replace"], self.TOKEN)])
 
+    def test_separate_preview_placement(self):
+        preview = {"client_id": "preview.access", "client_secret": "private-fixture"}
+        writer = {"sensitive": True, "value": self.TOKEN}
+        def place(entry, status=0):
+            outputs = {"order_runner_api_token": writer, "staff_preview_api_token": entry}
+            with patch.object(m, "provider_run", return_value=types.SimpleNamespace(
+                    returncode=0, stdout=json.dumps(outputs).encode())), patch.object(
+                    m.subprocess, "run", return_value=types.SimpleNamespace(returncode=status)) as run:
+                try:
+                    return m.staff_preview_token("/trusted", {})
+                finally:
+                    if entry == {"sensitive": True, "value": preview}:
+                        run.assert_called_once_with([m.PLACE_KEY, "--openbao", "plan/staff-runner.env",
+                                                     "RUNNER_SERVICE"], input=json.dumps(preview).encode(), env={})
+                    else:
+                        run.assert_not_called()
+        for entry in (None, writer, {"sensitive": False, "value": preview},
+                      {"sensitive": True, "value": dict(preview, client_id=self.TOKEN["client_id"])},
+                      {"sensitive": True, "value": dict(preview, client_secret=self.TOKEN["client_secret"])}):
+            with self.assertRaises(m.Refused):
+                place(entry)
+        good = {"sensitive": True, "value": preview}
+        self.assertEqual(place(good), 0)
+        with self.assertRaisesRegex(m.Refused, "before any retry"):
+            place(good, 1)
+        with self.assertRaises(m.Refused):
+            m.main(["staff-preview-token", "main"])
+
     def test_refuses_a_stack_with_no_runner_token_before_any_write(self):
         for value in (None, {}, {"client_id": "x"}, {**TOKEN_EXTRA, "more": "x"}, "text"):
             def run(cmd, value=value, **kw):

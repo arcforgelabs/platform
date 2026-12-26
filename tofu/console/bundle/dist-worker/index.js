@@ -41880,6 +41880,7 @@ var BOX_ID5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID4})?$`
 );
+var STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID4}$`);
 var STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID4}$`);
 var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
 var HEALTH = new RegExp(`^/api/runner/orders/${UUID4}/health$`);
@@ -41981,28 +41982,35 @@ async function handleRunner(request, env, deps = {}) {
   const db = consoleData(env)?.system();
   if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !db)
     return json({ error: "not found" }, 404);
+  const url = new URL(request.url);
+  const path2 = url.pathname;
+  const preview = STAFF_PREVIEW.exec(path2);
+  const audience = preview ? env.STAFF_PREVIEW_ACCESS_AUD : env.RUNNER_ACCESS_AUD;
+  const clientId = preview ? env.STAFF_PREVIEW_CLIENT_ID : env.RUNNER_CLIENT_ID;
+  if (!audience || !clientId || preview && (audience === env.RUNNER_ACCESS_AUD || clientId === env.RUNNER_CLIENT_ID))
+    return json({ error: "not found" }, 404);
   try {
     await (deps.verify ?? verifyService)(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
-      audience: env.RUNNER_ACCESS_AUD,
-      clientId: env.RUNNER_CLIENT_ID
+      audience,
+      clientId
     });
   } catch (e) {
     if (e instanceof AccessError) return json({ error: "forbidden" }, 403);
     throw e;
   }
-  const url = new URL(request.url);
-  const path2 = url.pathname;
+  if (preview) {
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const account2 = request.headers.get("X-Staff-Build-Account");
+    if (!account2 || url.search) return json({ error: "not found" }, 404);
+    return await readStaffBoxBuild(db, preview[1], account2);
+  }
   try {
     if (path2 === "/api/runner/reef-diagnostics" && deps.reef)
       return await deps.reef(db);
     const staffBox = STAFF_BOX.exec(path2);
     if (staffBox) {
-      if (request.method === "GET") {
-        const account2 = request.headers.get("X-Staff-Build-Account");
-        if (!account2 || url.search) return json({ error: "not found" }, 404);
-        return await readStaffBoxBuild(db, staffBox[1], account2);
-      }
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await reportStaffBoxBuild(db, staffBox[1], await body7(request));

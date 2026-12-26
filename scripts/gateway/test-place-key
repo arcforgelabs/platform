@@ -300,7 +300,12 @@ class PlaceKeyTests(unittest.TestCase):
                 self.assertEqual(self.run_main(args, invalid)[0], 1)
             self.assertEqual(self.run_main(args+["--preflight"], "")[0], 0)
             put.assert_not_called()
-            code,out,err = self.run_main(args, json.dumps(pair))
+            with unittest.mock.patch.dict(pk.os.environ, {"SUDO_USER": "samuel"}):
+                self.assertEqual(self.run_main(args, json.dumps(pair))[0], 1)
+            self.assertEqual(self.run_main(args + ["--replace"], json.dumps(pair))[0], 1)
+            put.assert_not_called()
+            with unittest.mock.patch.dict(pk.os.environ, {}, clear=True):
+                code,out,err = self.run_main(args, json.dumps(pair))
             self.assertEqual(code, 0)
             self.assertNotIn(pair["client_secret"], out+err)
             put.assert_called_once_with(args[1], {"RUNNER_CLIENT_ID":pair["client_id"],

@@ -57,7 +57,59 @@ resource "cloudflare_zero_trust_access_application" "order_runner" {
   ]
 }
 
+# Separate service and audience. Only the preview Worker handler accepts it.
+variable "staff_preview_api" {
+  type        = bool
+  description = "Create the dedicated GET-only Staff request lookup service."
+  default     = false
+}
+
 locals {
+  staff_preview = var.order_runner_api && var.staff_preview_api ? 1 : 0
+}
+
+resource "cloudflare_zero_trust_access_service_token" "staff_preview" {
+  count = local.staff_preview
+
+  account_id = var.account_id
+  name       = "Staff preview to the Platform console lookup"
+  duration   = "8760h"
+}
+
+resource "cloudflare_zero_trust_access_policy" "staff_preview" {
+  count = local.staff_preview
+
+  account_id = var.account_id
+  name       = "Staff preview lookup service only"
+  decision   = "non_identity"
+  include    = [{ service_token = { token_id = cloudflare_zero_trust_access_service_token.staff_preview[0].id } }]
+}
+
+resource "cloudflare_zero_trust_access_application" "staff_preview" {
+  count = local.staff_preview
+
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "Platform Staff preview lookup"
+  domain     = "${var.hostname}/api/runner/staff-preview"
+  destinations = [{
+    type = "public"
+    uri  = "${var.hostname}/api/runner/staff-preview"
+  }]
+
+  app_launcher_visible = false
+  session_duration     = "1h"
+
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.staff_preview[0].id, precedence = 1 },
+  ]
+}
+
+locals {
+  preview_bindings = local.staff_preview == 1 ? [
+    { type = "plain_text", name = "STAFF_PREVIEW_ACCESS_AUD", text = cloudflare_zero_trust_access_application.staff_preview[0].aud },
+    { type = "secret_text", name = "STAFF_PREVIEW_CLIENT_ID", text = cloudflare_zero_trust_access_service_token.staff_preview[0].client_id },
+  ] : []
   runner_bindings = var.order_runner_api ? [
     { type = "plain_text", name = "RUNNER_ACCESS_AUD", text = cloudflare_zero_trust_access_application.order_runner[0].aud },
     { type = "secret_text", name = "RUNNER_CLIENT_ID", text = cloudflare_zero_trust_access_service_token.order_runner[0].client_id },
@@ -74,5 +126,15 @@ output "order_runner_api_token" {
   value = var.order_runner_api ? {
     client_id     = cloudflare_zero_trust_access_service_token.order_runner[0].client_id
     client_secret = cloudflare_zero_trust_access_service_token.order_runner[0].client_secret
+  } : null
+}
+
+# Transfer only this pair to the Staff plan profile using the approved private placement job.
+output "staff_preview_api_token" {
+  description = "Dedicated read-only Staff preview service pair."
+  sensitive   = true
+  value = local.staff_preview == 1 ? {
+    client_id     = cloudflare_zero_trust_access_service_token.staff_preview[0].client_id
+    client_secret = cloudflare_zero_trust_access_service_token.staff_preview[0].client_secret
   } : null
 }
