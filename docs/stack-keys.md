@@ -22,6 +22,34 @@ enrolment and key placement process below before switching either mapping.
 | `staff-runner` | Only `RUNNER_CLIENT_ID` and `RUNNER_CLIENT_SECRET` for the Console runner service |
 | `staff-cloud-preview` | Customer plan inputs for the selected box, including backend access and read-only provider credentials |
 
+Both profiles are plan-only. The cloud profile requires exactly
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CLOUDFLARE_API_TOKEN`,
+`TF_VAR_gateway_ssh_public_key`, `TF_VAR_linode_token`,
+`TF_VAR_tailscale_oauth_client` and `TF_VAR_vultr_api_key`. The reader enforces this narrower profile.
+The underlying Agent policy still permits plan and apply reads across stacks.
+
+Use the existing Staff-approved OpenBao placement route for initial enrollment.
+`place-key --openbao plan/staff-runner.env RUNNER_SERVICE` accepts the dedicated
+Console service JSON on private stdin with exactly `client_id` and
+`client_secret`. One versioned write places both fields together.
+`place-key --openbao plan/staff-cloud-preview.env TF_VAR_gateway_ssh_public_key`
+reads only the installed customers-deploy public key. Neither command
+authorizes a new operator route. Use the existing read-only mint and placement
+owners for the provider inputs, including the paired R2 credentials. Check
+the per-workspace state lockfile permissions and the separate SOPS identity.
+Do not use generic migration or mint overrides (`--set`) for these profiles.
+The reader checks the stored public key against the installed public file
+on every cloud read. Verify the private key pairing separately. Omit state
+passphrases, `PLAN_REFRESH`, other providers and customer overrides.
+
+An admitted root installation check may run the installed
+`platform-stack-keys --check-staff-preview`. It reads both plan objects
+through the same Agent as the runner, prints no values, and stops at the
+first unreadable profile. It grants no new gateway command. Success checks
+object shape and readability only. Verify actual service authentication,
+read-only provider privileges, key identity, state access and the exact plan
+separately before any use. Never switch the shared customers stack for this.
+
 Missing mappings, an unavailable Agent or a refused read stop the preview.
 There is no local provider file fallback. The regular customer stack and
 paid orders retain their current credential sources. State decryption

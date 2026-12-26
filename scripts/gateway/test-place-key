@@ -271,6 +271,44 @@ class PlaceKeyTests(unittest.TestCase):
         with open(path) as f:
             return f.read()
 
+    def test_staff_no_migration_or_mixed_fields(self):
+        with unittest.mock.patch.object(pk, "check_folder") as folder:
+            for mode in ("plan", "apply"):
+                for stack in ("staff-runner", "staff-cloud-preview"):
+                    target = f"{mode}/{stack}.env"
+                    for flags in ([], ["--preflight"]):
+                        self.assertEqual(self.run_main(["--migrate-openbao", target]+flags, "")[0], 1)
+            folder.assert_not_called()
+        with unittest.mock.patch.object(pk, "mint_module") as mint:
+            mint.return_value.read_openbao_stack.return_value = ({"GITHUB_TOKEN":"sample"}, 1)
+            args = ["--openbao", "plan/staff-cloud-preview.env", "TF_VAR_linode_token"]
+            self.assertEqual(self.run_main(args, "abcdefgh")[0], 1)
+            mint.return_value.master_from_openbao.assert_not_called()
+            mint.return_value.cas_write.assert_not_called()
+
+    def test_staff_identity_placement(self):
+        args = ["--openbao", "plan/staff-runner.env", "RUNNER_SERVICE"]
+        pub = ["--openbao", "plan/staff-cloud-preview.env", "TF_VAR_gateway_ssh_public_key"]
+        pair = {"client_id":"sample-id", "client_secret":"fixture-value-123456789"}
+        with unittest.mock.patch.object(pk, "put_stack") as put:
+            for wrong in (args[1:], pub[1:], [args[0], "apply/staff-runner.env", args[2]],
+                          [args[0], "plan/other.env", args[2]], [pub[0], "apply/staff-cloud-preview.env", pub[2]],
+                          [args[0], args[1], "RUNNER_CLIENT_SECRET"], [pub[0], pub[1], "GITHUB_TOKEN"]):
+                self.assertEqual(self.run_main(wrong, json.dumps(pair))[0], 1)
+            for invalid in ("{}", "null", json.dumps(dict(pair, extra=1)), json.dumps(dict(pair, client_id="x")),
+                            json.dumps(pair).replace("{", '{"client_id":"sample-id",', 1)):
+                self.assertEqual(self.run_main(args, invalid)[0], 1)
+            self.assertEqual(self.run_main(args+["--preflight"], "")[0], 0)
+            put.assert_not_called()
+            code,out,err = self.run_main(args, json.dumps(pair))
+            self.assertEqual(code, 0)
+            self.assertNotIn(pair["client_secret"], out+err)
+            put.assert_called_once_with(args[1], {"RUNNER_CLIENT_ID":pair["client_id"],
+                                        "RUNNER_CLIENT_SECRET":pair["client_secret"]}, False)
+            with unittest.mock.patch.object(pk, "deploy_public", return_value="installed"):
+                self.assertEqual(self.run_main(pub, "untrusted")[0], 0)
+                put.assert_called_with(pub[1], {pub[2]:"installed"}, False)
+
     def test_openbao_no_env_file_merge_migration_and_denied_inputs(self):
         from unittest.mock import patch
         from types import SimpleNamespace
