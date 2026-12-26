@@ -49,6 +49,32 @@ short refusal after a debit is expected. The grant must have no other sender.
 The invoice fields follow the public reference. Verify them once against a real
 production reply before relying on this result.
 
+## Single-grant background cycle
+
+`openai_cycle.OpenAICycle(runtime, authority, pin, metric).tick()` joins the
+manual grant, the existing ClawRouter allowance protocol and the daily sender.
+Run one serial writer on the same persistent SQLite database as enrollment.
+Do not run a second sender or share this grant with the lab. The cycle is
+library code. No gateway service or Worker deployment is installed here.
+
+The protected host owns the pin, metric, clock, exclusive sender proof, current
+and historical inventory, SKU limits, signing and transport credentials.
+An approved current_plan returns (job, revision, terms), or None to stop
+renewal. The ceiling and request limits must be independently verified inside
+allowance_verified. Do not derive those approvals from caller metadata.
+
+Call tick before allowance expiry and after UTC day close. It imports expired
+slots and late replies, checks the dedicated key's closed day against OpenAI,
+and requires a fresh grant before a new delivery. Reconciliation waits for
+invoice, balance and event agreement. A new signed pool reserves its whole
+maximum. Each request consumes one slot locally. A second tick cannot extend
+an active pool. A used slot with unknown usage remains held across expiry.
+
+Monitor only admission and settlement counts. Investigate held, expired and
+unconfirmed results. If authority disappears, stop new installs. Existing
+capacity may survive until its signed expiry when closure cannot be verified.
+Do not release the backing hold or infer non-use from that expiry.
+
 ## Evidence and recovery
 
 Only counters leave the job. Use the protected database to trace the
