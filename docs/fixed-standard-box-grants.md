@@ -30,6 +30,15 @@ The Console cannot select the slot or authorize spending. Keep the
 **Ready** only after verification and the durable ledger completion.
 Apply the Console schema and deploy the Worker before enabling a Staff grant.
 
+Legacy grants use Linode `g6-standard-2` with no inventory build line.
+A single-slot Staff grant can also use Vultr `vx1-g-2c-8g-120s`.
+For Vultr, place `build: "team-cloud"` immediately after the inventory
+`grant` line. Omit the inventory `plan` line. The reviewed grant pins the
+Sydney default (2 vCPU, 8 GB RAM, 120 GB NVMe). Include the firewall
+group and the separate 40 GB high-performance worktree volume in the
+plan review. Provider backups stay disabled. A different default, size
+or region requires a new review. This does not change runner canary support.
+
 Review these together before activation:
 
 - The open tracker issue has the `deploy` label and a separate body line
@@ -38,7 +47,7 @@ Review these together before activation:
   and a matching `config/fixed-grants/<UUID>.json`. The file fields are
   `id`, `account`, `recipient` (Keycloak owner UUID), `active` (boolean),
   `starts` and `expires` (Unix seconds, exclusive expiry), `slots` (fixed box
-  IDs to agent names), `plan` (g6-standard-2), `deploy` (issue number), and
+  IDs to agent names), `plan` (one of the IDs above), `deploy` (issue number), and
   `monthly_usd_cents` (total monthly ceiling).
 - Each entry in `quotes` is keyed by slot and contains the independently
   priced total `monthly_usd_cents` and `changes_sha256`. Hash the UTF-8

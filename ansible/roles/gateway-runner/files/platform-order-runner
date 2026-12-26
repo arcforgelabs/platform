@@ -558,8 +558,9 @@ def parse_full(text: str, account: str) -> tuple[dict, dict]:
         if box.startswith("c") and box != account:
             raise Refused("the customer file is not in the runner's form")
         source = m_order.group(1)
-        if source == "grant" and (not box.startswith("b") or m_build):
-            raise Refused("grants require fixed standard client boxes")
+        if source == "grant" and (not box.startswith("b") or m_plan
+                                  or (m_build and m_build.group(1) != "team-cloud")):
+            raise Refused("grants require fixed client boxes without plan overrides")
         boxes[box] = {"agent_name": name, source: order}
         if m_build:
             boxes[box]["build"] = m_build.group(1)
@@ -807,6 +808,49 @@ def staff_claim_guard(state, grant_id, signed, *, now=time.time):
         yield
 
 
+STAFF_CLOUD_PLAN = "vx1-g-2c-8g-120s"
+
+
+def grant_entry(grant_id, box, grant):
+    entry = {"agent_name": grant["slots"][box], "grant": grant_id}
+    if grant.get("plan") == "g6-standard-2":
+        return entry
+    # The inventory omits the default plan. Fail closed if that default moves.
+    if (grant.get("staff_request") is True
+            and grant.get("plan") == STAFF_CLOUD_PLAN == default_plan("team-cloud")):
+        return dict(entry, build="team-cloud")
+    raise Refused("invalid grant scope")
+
+
+def check_grant_plan(plan, box, build, sku):
+    check_customers_plan(plan, box, build)
+    if build == STANDARD:
+        hosts = [c for c in changes(plan) if c["type"] == "linode_instance"]
+        if (len(hosts) != 1 or hosts[0]["address"] != f'module.gateway["{box}"].module.host.linode_instance.gateway'
+                or hosts[0]["change"]["after"].get("type") != sku):
+            raise Refused("provider plan mismatch")
+        return hosts[0]["address"]
+
+    prefix = f'module.team_cloud["{box}"].'
+    expected = {
+        "vultr_instance": ("gateway", dict(plan=sku, region="syd", backups="disabled")),
+        "vultr_firewall_group": ("gateway", {}),
+        "vultr_block_storage": ("worktrees", dict(region="syd", size_gb=40, block_type="high_perf")),
+    }
+    for resource in changes(plan):
+        kind = resource["type"]
+        if not kind.startswith("vultr_"):
+            continue
+        name, fields = expected.pop(kind, (None, {}))
+        after = resource["change"].get("after") or {}
+        if (not name or resource["address"] != f"{prefix}{kind}.{name}"
+                or any(after.get(key) != value for key, value in fields.items())):
+            raise Refused("provider plan mismatch")
+    if expected:
+        raise Refused("provider plan mismatch")
+    return prefix + "vultr_instance.gateway"
+
+
 def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply,
                     setup=(), admit=None, source_sha=None, effect_guard=contextlib.nullcontext):
     """Offline adapter: reviewed() reads approved source, prepare() returns an
@@ -829,10 +873,12 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
         raise Refused("a Staff request requires one reviewed slot and a Console binding")
     if not (ACCOUNT_ID.fullmatch(account) and UUID.fullmatch(recipient)
             and BOX_ID.fullmatch(box) and box.startswith("b") and box in slots
-            and AGENT_NAME.fullmatch(slots[box]) and g["plan"] == "g6-standard-2"
+            and AGENT_NAME.fullmatch(slots[box])
             and type(g["deploy"]) is int and g["deploy"] > 0
             and type(g["monthly_usd_cents"]) is int and g["monthly_usd_cents"] > 0):
         raise Refused("invalid grant scope")
+
+    entry = grant_entry(grant_id, box, g)
 
     def current():
         if (reviewed(grant_id) != g or owner(account) != recipient
@@ -843,7 +889,6 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
     existing, used = inventory(account)
     boxes = parse(existing, account)
     removed = parse_removed(existing, account)
-    entry = {"agent_name": slots[box], "grant": grant_id}
     if box in boxes and boxes[box] != entry or box not in boxes and box in used:
         raise Refused("slot already belongs to another source")
     boxes[box] = entry
@@ -877,11 +922,7 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
             return rendered
         if not prior:
             plan, cents, handle = prepare(account, box, rendered)
-            check_customers_plan(plan, box, STANDARD)
-            hosts = [c for c in changes(plan) if c["type"] == "linode_instance"]
-            if (len(hosts) != 1 or hosts[0]["address"] != f'module.gateway["{box}"].module.host.linode_instance.gateway'
-                    or hosts[0]["change"]["after"].get("type") != g["plan"]):
-                raise Refused("provider plan mismatch")
+            host_address = check_grant_plan(plan, box, entry.get("build", STANDARD), g["plan"])
             current()
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM staff_grant_effects WHERE grant_id=?", (grant_id,)).fetchone():
@@ -906,7 +947,6 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
                     changes_sha256 = hashlib.sha256(json.dumps(
                         plan["resource_changes"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                     state_scope = box_state(box)
-                    host_address = hosts[0]["address"]
                     identity = [grant_id, account, box, source_sha, changes_sha256, state_scope, host_address]
                     effect_id = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
                     db.execute("INSERT INTO staff_grant_effects VALUES(?,?,?,?,?,?,?)",
@@ -4365,7 +4405,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
         folder = Path(dest) / CUSTOMERS
         existing = (folder / (account + ".yaml")).read_text()
         check_pair(dest, existing)
-        if parse(existing, account).get(box) != {"grant": gid, "agent_name": grant["slots"][box]}:
+        if parse(existing, account).get(box) != grant_entry(gid, box, grant):
             raise Refused("slot absent from reviewed inventory")
         for other in folder.glob("*.yaml"):
             if other.stem != account and (other.stem == box or
@@ -4407,8 +4447,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
                 if json.dumps(latest, sort_keys=True) != installed_binding:
                     raise Refused("grant changed at console plan data commit")
                 path = Path(tree) / CUSTOMERS / (grant["account"] + ".yaml")
-                if parse(path.read_text(), grant["account"]).get(box) != {
-                        "grant": gid, "agent_name": grant["slots"][box]}:
+                if parse(path.read_text(), grant["account"]).get(box) != grant_entry(gid, box, grant):
                     raise Refused("slot changed at console plan data commit")
 
                 def still():
