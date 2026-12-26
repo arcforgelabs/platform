@@ -16,9 +16,9 @@ import { platformContactIdentifier } from '../chatwoot-api'
 import { CHATWOOT_REVIEW_DELAY } from '../chatwoot-inbound'
 import { flushChatwootInbound } from '../chatwoot-sync'
 import { d1Data } from '../db'
-import { handleApi, type Env } from '../index'
+import worker, { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
-import { FILE_MAX, pruneFiles } from '../support-files'
+import { FILE_MAX, FILE_POLICY, pruneFiles } from '../support-files'
 
 const OWNER = '11111111-1111-4111-8111-111111111111'
 const USER = '33333333-3333-4333-8333-333333333333'
@@ -29,6 +29,16 @@ const ORIGIN = 'https://platform.example'
 const ACC = 'cqrs00'
 const base = `/api/accounts/${ACC}/tickets`
 const PDF = '%PDF-1.7\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n'
+
+// Only the outer handler uses these two. Other tests pass their own.
+vi.mock(import('../access'), async (load) => ({
+  ...(await load()),
+  verifyAccess: async () => ({ email: '', name: 'pat', uid: STAFF, orgs: [] }),
+}))
+vi.mock(import('../keycloak'), async (load) => ({
+  ...(await load()),
+  directoryFrom: () => dir,
+}))
 
 let mf: Miniflare
 let db: D1Database
@@ -544,6 +554,113 @@ describe('support files', () => {
     expect(desk.posts).toBe(1)
     expect(scanner).toHaveBeenCalledTimes(1)
     expect(await withFile(id)).toHaveLength(1)
+  })
+
+  // One staff reply or close at a later time, through the staff routes.
+  const staff = async (
+    id: string,
+    method: string,
+    path: string,
+    body: object
+  ) =>
+    expect(
+      (
+        await ask(
+          STAFF,
+          new Request(`${ORIGIN}/api/staff/tickets/${id}${path}`, {
+            method,
+            body: JSON.stringify(body),
+            headers: { origin: ORIGIN, 'content-type': 'application/json' },
+          })
+        )
+      ).status
+    ).toBeLessThan(300)
+  const saved = (id: string) =>
+    db
+      .prepare(
+        'SELECT state, closed_by_uid AS closer FROM support_tickets WHERE id = ?'
+      )
+      .bind(id)
+      .first()
+  const bodies = async (id: string) =>
+    (await thread(id)).messages.map((m) => m.body)
+
+  it('puts a file found on retry before a later staff reply, and keeps their status', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const id = await ticket()
+    vi.setSystemTime(Date.now() + 1000)
+    desk.mode = 'lost'
+    expect((await upload(id)).status).toBe(503)
+    vi.setSystemTime(Date.now() + 60_000)
+    await staff(id, 'POST', '/messages', { body: 'Answer', state: 'waiting' })
+    vi.setSystemTime(Date.now() + 60_000)
+    desk.mode = 'ok'
+    expect((await upload(id)).status).toBe(201)
+    expect(await bodies(id)).toEqual(['Hello', 'See the file', 'Answer'])
+    expect(await saved(id)).toMatchObject({ state: 'waiting' })
+  })
+
+  it('does not reopen a request that was closed after the first send', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const id = await ticket()
+    desk.mode = 'lost'
+    expect((await upload(id)).status).toBe(503)
+    vi.setSystemTime(Date.now() + 60_000)
+    await staff(id, 'PUT', '', { state: 'closed' })
+    desk.mode = 'ok'
+    expect((await upload(id)).status).toBe(201)
+    expect(await saved(id)).toEqual({ state: 'closed', closer: STAFF })
+    // A new reply does reopen it.
+    vi.setSystemTime(Date.now() + 60_000)
+    expect((await upload(id, { requestId: KEY + 'n' })).status).toBe(201)
+    expect(await saved(id)).toEqual({ state: 'open', closer: null })
+  })
+
+  it('dates a file from its send, after a staff reply made during the scan', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const id = await ticket()
+    scanner.mockImplementationOnce(async (url, init) => {
+      vi.setSystemTime(Date.now() + 20_000)
+      await staff(id, 'POST', '/messages', { body: 'Answer', state: 'waiting' })
+      vi.setSystemTime(Date.now() + 20_000)
+      return clean(url, init)
+    })
+    expect((await upload(id)).status).toBe(201)
+    expect(await bodies(id)).toEqual(['Hello', 'Answer', 'See the file'])
+    expect(await saved(id)).toMatchObject({ state: 'open' })
+  })
+
+  it('counts a line break in the reply as one character', async () => {
+    const id = await ticket()
+    const body = 'a\n'.repeat(1999) + 'ab'
+    expect(body).toHaveLength(4000)
+    expect((await upload(id, { body })).status).toBe(201)
+    expect((await bodies(id)).at(-1)).toBe(body)
+  })
+
+  it('keeps the sandbox policy of a file through the outer handler', async () => {
+    const id = await ticket()
+    await upload(id)
+    const [{ file }] = await withFile(id)
+    const at = (path: string) =>
+      worker.fetch(
+        new Request(`${ORIGIN}/api/staff/tickets/${id}${path}`),
+        env()
+      )
+    const response = await at(`/files/${file!.id}`)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe(PDF)
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      'content-security-policy': FILE_POLICY,
+      'content-disposition': expect.stringMatching(/^attachment;/),
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+    })
+    const page = await at('')
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-security-policy')).toContain(
+      "script-src 'self'"
+    )
   })
 
   it('sends again only when the first send is old and absent', async () => {

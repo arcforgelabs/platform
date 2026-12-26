@@ -29,9 +29,12 @@ import {
 export const FILE_MAX = 10_000_000
 // The reply text, the file name and the form's own boundaries.
 export const FILE_FORM_MAX = FILE_MAX + 32_000
+// index.ts keeps this policy and does not put the console's own over it.
+export const FILE_POLICY = "default-src 'none'; sandbox"
 export const FILE_UPLOAD_HEADER = 'x-arcforge-upload'
 export const FILE_UPLOAD =
   /^\/api\/accounts\/c[0-9a-hjkmnp-tv-z]{5}\/tickets\/s[0-9a-hjkmnp-tv-z]{9}\/files$/
+export const FILE_DOWNLOAD = /^\/api\/.+\/tickets\/[^/]+\/files\/[^/]+$/
 const ABANDONED = 24 * 60 * 60_000
 const NAME_MAX = 100
 
@@ -280,8 +283,7 @@ export async function sendFile(
     file: SupportFile
     requestId: string
     syncStatusInChatwoot?: boolean
-  },
-  now = Date.now()
+  }
 ): Promise<number | null> {
   const { by, body, file, requestId } = input
   const link = await platformLink(db, desk, ticket)
@@ -348,7 +350,7 @@ export async function sendFile(
         file.sha256,
         scan.engine,
         `arcforge-message:${crypto.randomUUID()}`,
-        now
+        Date.now()
       )
       .run()
     row = await find()
@@ -367,7 +369,8 @@ export async function sendFile(
       data: new Blob([file.bytes], { type: file.type }),
     },
   }
-  let attempted = false
+  // The scan can take a minute, so read the clock when the send starts.
+  let claimed = 0
   let remote: number | undefined
   try {
     if (intent.attempted_at !== null) {
@@ -375,7 +378,7 @@ export async function sendFile(
       if (remote === undefined) {
         // The first send may still be on its way. Send again only when it is
         // old and the conversation does not have it.
-        if (intent.attempted_at > now - CHATWOOT_REVIEW_DELAY)
+        if (intent.attempted_at > Date.now() - CHATWOOT_REVIEW_DELAY)
           throw unconfirmed()
         await db
           .prepare(
@@ -389,6 +392,7 @@ export async function sendFile(
       link,
       message,
       async () => {
+        const at = Date.now()
         const claim = await db
           .prepare(
             `UPDATE support_files SET attempted_at = ?
@@ -396,10 +400,11 @@ export async function sendFile(
                 AND EXISTS (SELECT 1 FROM support_chatwoot_links
                   WHERE ticket_id = ? AND destination_blocked = 0)`
           )
-          .bind(now, intent.id, ticket.id)
+          .bind(at, intent.id, ticket.id)
           .run()
-        attempted = claim.meta.changes === 1
-        return attempted
+        if (claim.meta.changes !== 1) return false
+        claimed = at
+        return true
       }
     )
   } catch (error) {
@@ -410,7 +415,7 @@ export async function sendFile(
     }
     // Chatwoot refused it, so it was not stored and may be sent again.
     if (
-      attempted &&
+      claimed &&
       error instanceof ChatwootApiError &&
       error.status >= 400 &&
       error.status < 500 &&
@@ -420,15 +425,26 @@ export async function sendFile(
         .prepare(
           'UPDATE support_files SET attempted_at = NULL WHERE id = ? AND attempted_at = ? AND message_id IS NULL'
         )
-        .bind(intent.id, now)
+        .bind(intent.id, claimed)
         .run()
       throw new HttpError(503, 'Support did not accept the file. Try again.')
     }
     throw unconfirmed()
   }
 
+  // A retry can find a send from minutes ago. The reply keeps the time it was
+  // sent, and does not undo a staff reply or a close that came after it.
+  const now = Date.now()
+  const sentAt = claimed || (intent.attempted_at ?? now)
   try {
     await db.batch([
+      // Wait for a desk import that holds this ticket, so that the next
+      // statement sees the messages it added.
+      db
+        .prepare(
+          'UPDATE support_tickets SET updated_at = updated_at WHERE id = ?'
+        )
+        .bind(ticket.id),
       // The desk's own notice can arrive first and import this reply as text.
       db
         .prepare(
@@ -439,7 +455,7 @@ export async function sendFile(
         db,
         ticket.id,
         { by, name: input.name, kind: 'customer', body, requestId },
-        now
+        sentAt
       ),
       await ticketStateWrite(
         db,
@@ -447,7 +463,14 @@ export async function sendFile(
         'open',
         { by, name: input.name, kind: 'customer' },
         now,
-        input.syncStatusInChatwoot
+        input.syncStatusInChatwoot,
+        {
+          sql: ` AND (closed_at IS NULL OR closed_at <= ?) AND NOT EXISTS (
+            SELECT 1 FROM support_messages later
+             WHERE later.ticket_id = support_tickets.id
+               AND later.author_kind = 'staff' AND later.at > ?)`,
+          args: [sentAt, sentAt],
+        }
       ),
       // Marks the reply as delivered, so that the text-only sender skips it.
       // The draft helper cannot read files, so it skips it too.
@@ -458,7 +481,7 @@ export async function sendFile(
            SELECT id, ?, ?, ?, ? FROM support_messages
             WHERE ticket_id = ? AND author_uid = ? AND request_id = ?`
         )
-        .bind(intent.source_id, now, remote, now, ticket.id, by, requestId),
+        .bind(intent.source_id, sentAt, remote, now, ticket.id, by, requestId),
       db
         .prepare(
           `UPDATE support_files SET message_id = (
@@ -534,7 +557,7 @@ export async function readFile(
       'Content-Disposition': `attachment; filename="${plain}"; filename*=UTF-8''${encoded}`,
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Content-Security-Policy': FILE_POLICY,
       'Cross-Origin-Resource-Policy': 'same-origin',
       'Referrer-Policy': 'no-referrer',
     },

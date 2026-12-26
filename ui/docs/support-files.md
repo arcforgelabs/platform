@@ -23,7 +23,9 @@ repo sets them.
 
 If an answer is lost, the browser keeps the file. A retry uses the same request
 ID, and the Worker first looks in Chatwoot for the earlier send. If the file is
-absent, the Worker sends it again only after 15 minutes.
+absent, the Worker sends it again only after 15 minutes. A reply found on a
+retry keeps the time of its first send. It does not reopen a request that staff
+answered or closed after that time.
 
 The 10 MB limit covers most scanned documents. It is below Chatwoot's 40 MB
 default. It also leaves room in the Worker's 128 MB of memory, which holds the
@@ -50,7 +52,9 @@ sandbox policy.
 | Details of an unconfirmed upload | `support_files` | One day |
 
 An unconfirmed upload can still be in Chatwoot if its answer was lost and the
-customer did not retry. Staff can see it there.
+customer did not retry. Staff can see it there. After one day the Worker no
+longer knows about that send, so a retry from a page left open sends a second
+copy. The daily removal also runs when the feature is off.
 
 ## Scanner interface
 
@@ -92,6 +96,8 @@ with care.
 
 - Build the scanner. Prove it with a clean file, the EICAR test file, a locked
   PDF, a 10 MB file and a stopped scanner.
+- Send several 10 MB files at the same time to a test Worker. One upload holds
+  more than one copy in memory, and uploads can share the 128 MB.
 - Prove an upload and a download against the real desk. The bridge defaults to
   Chatwoot Cloud. If the desk sends downloads to another host, set
   `SUPPORT_FILE_STORAGE_ORIGIN` to that exact origin.

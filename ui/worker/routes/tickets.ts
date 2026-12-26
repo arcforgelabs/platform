@@ -227,19 +227,22 @@ async function uploadFile(
     throw new HttpError(400, 'Invalid attachment.')
   }
   const requestId = form.get('requestId')
+  const body = form.get('body')
   const file = form.get('file')
   if (
     [...form.keys()].sort().join() !== 'body,file,requestId' ||
     typeof requestId !== 'string' ||
     !/^[a-zA-Z0-9_-]{16,80}$/.test(requestId) ||
     !file ||
-    typeof file === 'string'
+    typeof file === 'string' ||
+    typeof body !== 'string'
   )
     throw new HttpError(400, 'Invalid attachment.')
   const messageId = await sendFile(on.db, on.desk, on.files, ticket, {
     by: uid,
     name: ctx.identity.name || 'Customer',
-    body: text(form.get('body'), BODY_MAX, 'a reply'),
+    // A form sends each line break as two characters.
+    body: text(body.replace(/\r\n/g, '\n'), BODY_MAX, 'a reply'),
     file: await checkFile(file),
     requestId,
     syncStatusInChatwoot: ctx.syncStatusInChatwoot,

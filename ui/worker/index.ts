@@ -125,7 +125,9 @@ import {
   type SupportDeskEnv,
 } from './support-desk'
 import {
+  FILE_DOWNLOAD,
   FILE_FORM_MAX,
+  FILE_POLICY,
   FILE_UPLOAD,
   FILE_UPLOAD_HEADER,
   pruneFiles,
@@ -844,6 +846,11 @@ export default {
       csp = framedByDesk(csp, desk)
       out.headers.delete('x-frame-options')
     }
+    if (
+      FILE_DOWNLOAD.test(url.pathname) &&
+      res.headers.get('content-security-policy') === FILE_POLICY
+    )
+      csp = FILE_POLICY
     out.headers.set('content-security-policy', csp)
     if (buy) {
       out.headers.set('cache-control', 'no-store')
@@ -877,10 +884,10 @@ export default {
     const data = consoleData(env)
     if (!data || frozen(env)) return
     if (event.cron === CHATWOOT_INBOUND_CRON) {
-      if (supportFilesConfig(env))
-        await pruneFiles(data.system()).catch((error) =>
-          reportWorkerError(error, '/cron/support-files', env)
-        )
+      // Also when files are off, so that switching off keeps no details.
+      await pruneFiles(data.system()).catch((error) =>
+        reportWorkerError(error, '/cron/support-files', env)
+      )
       await flushChatwootInbound(env, data.system())
       return
     }

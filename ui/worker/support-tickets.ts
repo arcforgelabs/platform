@@ -765,7 +765,9 @@ export async function ticketStateWrite(
   state: TicketState,
   actor: TicketActor,
   now: number,
-  syncStatusInChatwoot = false
+  syncStatusInChatwoot = false,
+  // An extra condition on the ticket row.
+  only: { sql: string; args: number[] } = { sql: '', args: [] }
 ) {
   const closed = await closedByWrite(db, state, actor, now)
   return syncStatusInChatwoot
@@ -774,15 +776,23 @@ export async function ticketStateWrite(
           `
         UPDATE support_tickets SET state = ?, updated_at = ?${closed.set},
           chatwoot_status_revision = ?, chatwoot_status_check_at = ?
-        WHERE id = ?
+        WHERE id = ?${only.sql}
       `
         )
-        .bind(state, now, ...closed.args, crypto.randomUUID(), now, id)
+        .bind(
+          state,
+          now,
+          ...closed.args,
+          crypto.randomUUID(),
+          now,
+          id,
+          ...only.args
+        )
     : db
         .prepare(
-          `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?`
+          `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?${only.sql}`
         )
-        .bind(state, now, ...closed.args, id)
+        .bind(state, now, ...closed.args, id, ...only.args)
 }
 
 // A rename does not change message order or read state.
