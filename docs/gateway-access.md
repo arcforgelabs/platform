@@ -72,11 +72,13 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
-### One Console plan for order #2688
+### One Console plan for order #2588
 
-This cut puts the reviewed invitation repair on the deployed Console. It
+This cut adds the sandbox checkout code and keeps the #2688 invitation repair.
+It refuses all three sandbox settings, even if already present. Opening a test
+order needs a separately reviewed change. This release
 changes the Worker script only. The Worker SHA-256 is
-`5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872`.
+`a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d`.
 The 234 page files are the ones #2399 deployed. A squash commit cannot name
 itself, so the tools pin those files and `<release-SHA>` below is the main
 commit that a full gateway install activated for this cut.
@@ -85,10 +87,10 @@ After owner review, production release confirmation, that install and its
 receipt check, use Samuel's existing hardware session on prod-forge-gateway.
 
 ```
-sudo -n /usr/local/sbin/platform-role-direct console-plan-2688 <release-SHA> console-2688-release
+sudo -n /usr/local/sbin/platform-role-direct console-plan-2588 <release-SHA> console-2588-release
 ```
 
-Use the same arguments with `console-plan-2688-status` for readback. The
+Use the same arguments with `console-plan-2588-status` for readback. The
 plan refuses a commit without an install receipt or without the reviewed
 Worker. It also refuses while an earlier Console order is unfinished. It
 opens the order once in the private samuel-direct-console-release journal,
@@ -109,7 +111,7 @@ sudo -n /usr/local/sbin/platform-tofu apply tofu/console <release-SHA>
 ```
 
 The apply owner checks a fresh protected saved plan under the stack lock
-before the normal approval prompt. It requires the #2399 Worker and pages as
+before the normal approval prompt. It requires the #2688 Worker and pages as
 the live baseline, the reviewed Worker as the only change, unchanged
 bindings and listing records, the existing orders database and disabled
 pilots. Require independent review of that comparison. The digest identifies

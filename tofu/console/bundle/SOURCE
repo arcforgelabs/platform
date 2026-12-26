@@ -1,4 +1,4 @@
-# A build of ui/ at the same commit (dist/ and dist-worker/index.js with its
-# map). CI rebuilds ui/ and compares every file with
-# scripts/console/check-bundle.sh. To update after a ui/ change, run
-# scripts/console/check-bundle.sh --write and commit the result.
+# Sandbox checkout code only (#2588). Production ui/ at 5bd54359cc7f91a388ab1ab621cfaca091810731
+# plus the ui/ changes from ee08e802573a024dddf60c22f8ffed6828a85b71
+# and the live invitation repair dcfb9a6cd9179000959a16e587155334900bbbd2.
+# Restore the development bundle and build check together after release.
