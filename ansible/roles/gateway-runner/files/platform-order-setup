@@ -8,6 +8,7 @@
     platform-order-setup openai-report <full main SHA>
     platform-order-setup metronome-catalogue <full main SHA>
     platform-order-setup metronome-credit <full main SHA>  # private Scope JSON on stdin
+    platform-order-setup prepaid-inventory <full main SHA>  # same scope after clawrouter snapshot
     <key> | platform-order-setup place-key|replace-key <slot>
             platform-order-setup remove-key vultr-owner
 
@@ -133,6 +134,7 @@ caller stack, file, path, credential, shell or option is admitted, and "main"
 is not a commit: the caller names the reviewed SHA. A journal remains
 an operational prerequisite.
 """
+import contextlib
 import datetime
 from decimal import Decimal
 import hashlib
@@ -180,7 +182,7 @@ VULTR_IDENTITIES = {
 }
 MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "runner-canary-state-bucket", "clawrouter-staging-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check",
-         "cloudflare-usage", "openai-report", "metronome-catalogue", "metronome-credit")
+         "cloudflare-usage", "openai-report", "metronome-catalogue", "metronome-credit", "prepaid-inventory")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
 # bootstrap-apply-revoke: the apply key file of tofu/bootstrap and its token name (tofu/bootstrap README).
@@ -1648,7 +1650,7 @@ class CreditHeld(Refused):
         self.stage = stage
 
 
-def metronome_credit(approved, sha):
+def metronome_credit(approved, sha, *, inventory=False):
     """Private operator readback only. Never forward a provider error or identifier."""
     if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0 or sys.stdin.isatty():
         raise Refused("credit verification requires private direct operator input")
@@ -1712,8 +1714,70 @@ def metronome_credit(approved, sha):
             raise Refused("unfunded or stale")
     except Exception:
         raise CreditHeld(stage) from None
+    if inventory:
+        result = prepaid_inventory(scope.account)
+        if not now <= time.time_ns() // 1_000_000 < until:
+            raise Refused("credit stale")
+        print("PREPAID_INVENTORY " + result)
+        return
     print(f"Metronome read only: verified AUD original_e8={credit.original_e8} "
           f"remaining_e8={credit.remaining_e8} observed_ms={now} valid_until_ms={until}")
+
+
+def prepaid_inventory(account, directory=Path("/var/lib/platform-clawrouter/snapshots")):
+    """Diagnostic only. A usable tenant grant can still hold a shared key."""
+    with contextlib.ExitStack() as stack:
+        fd = None
+        for path in (directory.parent, directory.name):
+            fd = os.open(path,
+                         os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                         dir_fd=fd)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if info.st_uid != REPORT_OWNER or info.st_mode & 0o077:
+                raise Refused("unsafe snapshot directory")
+        name = max(n for n in os.listdir(fd) if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z\.json", n))
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != REPORT_OWNER
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                raise Refused("unsafe snapshot")
+            raw = stream.read(4194305)
+    if len(raw) > 4194304:
+        raise Refused("oversized snapshot")
+    record = json.loads(raw.decode("utf8"), object_pairs_hook=unique_metronome_fields)
+    taken = datetime.datetime.strptime(record["taken"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    if (record["router"] != "https://clawrouter.arcforge.au" or taken.strftime("%Y%m%dT%H%M%SZ.json") != name
+            or not 0 <= time.time() - taken.timestamp() < 300):
+        raise Refused("wrong or stale snapshot")
+    def index(rows, field):
+        if type(rows) is not list or any(type(row.get(field)) is not str or not row[field] for row in rows):
+            raise Refused("invalid snapshot rows")
+        by_id = {row[field]: row for row in rows}
+        if len(by_id) != len(rows):
+            raise Refused("ambiguous snapshot rows")
+        return by_id
+
+    policies = index(record["policies"], "policyId")
+    grants = index(record["grants"], "key")
+    matches = [row for row in policies.values() if row["tenantId"] == account]
+    if not matches:
+        return "NO_POLICY"
+    if len(matches) != 1:
+        return "MULTIPLE_POLICIES"
+    policy = matches[0]
+    if not re.fullmatch("box_[bc][0-9a-hjkmnp-tv-z]{5}", policy["policyId"]):
+        return "NON_BOX"
+    if policy["enabled"] is not True:
+        return "DISABLED"
+    if type(policy["providers"]) is not list or "openai" not in policy["providers"]:
+        return "OPENAI_NOT_EXPLICIT"
+    grant = grants.get(f"oauth/tenants/{account}/openai")
+    if grant is None:
+        return "NO_TENANT_GRANT"
+    if grant["provider"] != "openai" or grant["usable"] is not True:
+        return "UNUSABLE_GRANT"
+    return "KEY_OWNER_UNVERIFIED"
 
 
 def openai_report():
@@ -1788,7 +1852,7 @@ def main(argv):
         raise Refused("Cloudflare usage requires direct operator sudo")
     if mode == "openai-report" and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("OpenAI reporting requires direct operator sudo")
-    if mode in ("metronome-catalogue", "metronome-credit") and os.environ.get("SUDO_USER") != "samuel":
+    if mode in ("metronome-catalogue", "metronome-credit", "prepaid-inventory") and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("Metronome catalogue requires direct operator sudo")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -1815,8 +1879,11 @@ def main(argv):
         repo = json.load(stream)["repo"]
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if mode in ("openai-report", "metronome-catalogue", "metronome-credit"):
+    if mode in ("openai-report", "metronome-catalogue", "metronome-credit", "prepaid-inventory"):
         sha = reporting_source(RS, tt.github, repo, token, commit)
+        if mode == "prepaid-inventory":
+            metronome_credit(RS.installed_source(), sha, inventory=True)
+            return 0
         if mode == "metronome-credit":
             metronome_credit(RS.installed_source(), sha)
             return 0
@@ -1858,6 +1925,12 @@ _JOB = None
 
 
 def guarded(argv):
+    if len(argv) == 2 and argv[0] == "prepaid-inventory" and SHA.fullmatch(argv[1]):
+        try:
+            return main(argv)
+        except (Exception, SystemExit):
+            print("PREPAID_INVENTORY HELD")
+            return 1
     if len(argv) == 2 and argv[0] == "metronome-credit" and SHA.fullmatch(argv[1]):
         stage = "SOURCE"
         try:

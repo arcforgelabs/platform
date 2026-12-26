@@ -1066,12 +1066,15 @@ def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = No
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Refused("meter is busy") from None
-        return meter_locked(router, ingest, state_dir, now)
+        # Take the inventory lock last. A tenant cannot change billing owners
+        # between classification and acknowledgement of a legacy send.
+        with grant_inventory() as accounts:
+            return meter_locked(router, ingest, state_dir, now, accounts)
     finally:
         os.close(fd)
 
 
-def meter_locked(router: Router, ingest, state_dir: str, now: float | None) -> int:
+def meter_locked(router: Router, ingest, state_dir: str, now: float | None, accounts) -> int:
     pending = os.path.join(state_dir, "meter-pending.json")
     # Do not parse, clear, replace or replay an uncertain record automatically.
     # Even an empty file can follow a crash before its write completed.
@@ -1093,11 +1096,24 @@ def meter_locked(router: Router, ingest, state_dir: str, now: float | None) -> i
                       "Set platform_clawrouter_meter_start (fresh or baseline) for one role run")
     else:
         sent = {}
-    count = 0
+    # Validate the complete routing decision before fetching any usage.
+    # The old total mixes providers. Dedicated tenants must be drained and
+    # isolated before cutover. Never baseline or advance their old counters.
+    seen, legacy = set(), []
     for policy in router.policies():
         policy_id = policy["policyId"]
         if not policy_id.startswith(POLICY_PREFIX):
             continue
+        if accounts is not None:
+            if policy_id in seen or not BOX_ID.fullmatch(policy_id[len(POLICY_PREFIX):]):
+                raise Refused("ambiguous meter policy")
+            seen.add(policy_id)
+            if not legacy_account(accounts, policy.get("tenantId")):
+                continue
+        legacy.append(policy)
+    count = 0
+    for policy in legacy:
+        policy_id = policy["policyId"]
         reply = router.get(f"/v1/admin/upstream-grants/usage?scope=policies&scopeId={policy_id}&days={DAYS}")
         totals = daily_cost(reply)
         if start == "baseline":

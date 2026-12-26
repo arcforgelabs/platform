@@ -70,13 +70,13 @@ class MetronomeCredit(unittest.TestCase):
             dict(data=[unit], next_page=None), self.aliases, dict(data=customer),
             dict(data=[self.contract]), dict(data=[self.rate]), dict(data=[self.credit], next_page=None)]
 
-    def invoke(self, raw=None, *, now=3600000):
+    def invoke(self, raw=None, *, now=3600000, inventory=False):
         stdin = types.SimpleNamespace(isatty=lambda: False, buffer=io.BytesIO(
             json.dumps(self.pin).encode() if raw is None else raw))
         with patch.object(m.sys, "stdin", stdin), patch.dict(os.environ, SUDO_USER="samuel"), \
                 patch.object(m.os, "geteuid", return_value=0), patch.object(m, "REPORT_OWNER", os.getuid()), \
                 patch.object(m, "SECRETS", self.root), patch.object(m, "prepaid_catalogue") as catalogue, \
-                patch.object(m.time, "time_ns", side_effect=[3600000000000, now * 1000000]), \
+                patch.object(m.time, "time_ns", side_effect=[3600000000000, now * 1000000, now * 1000000]), \
                 patch.object(m.http.client, "HTTPSConnection") as conn, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.out = out
@@ -85,8 +85,52 @@ class MetronomeCredit(unittest.TestCase):
             response.status = 200
             response.headers.get_content_type.return_value = "application/json"
             response.read.side_effect = [json.dumps(page).encode() for page in self.pages]
-            m.metronome_credit(self.source, SHA)
+            m.metronome_credit(self.source, SHA, inventory=inventory)
             catalogue.assert_called_once()
+
+    def test_funded_scope_only_and_no_identifiers(self):
+        with patch.object(m, "prepaid_inventory", return_value="NO_POLICY") as check:
+            with self.assertRaises(m.CreditHeld):
+                self.invoke(now=3660000, inventory=True)
+            check.assert_not_called()
+            self.invoke(inventory=True)
+            check.assert_called_once_with(self.pin["account"])
+            self.assertEqual(self.out.getvalue(), "PREPAID_INVENTORY NO_POLICY\n")
+        with patch.dict(os.environ, SUDO_USER="arc-operator"), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.guarded(["prepaid-inventory", SHA]), 1)
+            self.assertEqual(out.getvalue(), "PREPAID_INVENTORY HELD\n")
+
+    def test_snapshot_diagnostic_never_authorizes_key(self):
+        d = self.root / "snapshots"
+        d.mkdir(mode=0o700)
+        f = d / "19700101T010000Z.json"
+        f.touch(mode=0o600)
+        a = self.pin["account"]
+        policy = dict(policyId="box_b4x9tz", tenantId=a, enabled=True, providers=["openai"])
+        grant = dict(key=f"oauth/tenants/{a}/openai", provider="openai", usable=True)
+        record = dict(router="https://clawrouter.arcforge.au", taken="1970-01-01T01:00:00Z",
+                      policies=[policy], grants=[grant])
+
+        def read(now=3600):
+            f.write_text(json.dumps(record))
+            with patch.object(m, "REPORT_OWNER", os.getuid()), patch.object(m.time, "time", return_value=now):
+                return m.prepaid_inventory(a, d)
+
+        self.assertEqual(read(), "KEY_OWNER_UNVERIFIED")
+        for fields, expected in [({"policies": []}, "NO_POLICY"), ({"grants": []}, "NO_TENANT_GRANT"),
+                                 ({"policies": [policy, dict(policy, policyId="box_b4x9ty")]}, "MULTIPLE_POLICIES")]:
+            with patch.dict(record, fields):
+                self.assertEqual(read(), expected)
+        for fields in ({"policies": [policy, policy]}, {"grants": [grant, grant]},
+                       {"router": "wrong"}, {"taken": "1970-01-01T00:59:59Z"}):
+            with patch.dict(record, fields), self.assertRaises(m.Refused):
+                read()
+        for now in (3599, 3900):
+            with self.assertRaises(m.Refused):
+                read(now)
+        f.chmod(0o644)
+        with self.assertRaises(m.Refused):
+            read()
 
     def test_stage_only(self):
         args = ["metronome-credit", SHA]

@@ -895,6 +895,10 @@ control = "Samuel's hardware-key device approval for this sitting; the approval 
 lane = "yubikey"
 why = "#2380 direct operator checks one production prepaid product and metric only, no customers or writes"
 
+[job."order-setup.prepaid-inventory"]
+lane = "yubikey"
+why = "#2380 Samuel checks one funded account against a recent private ClawRouter snapshot. No spend authority."
+
 [job."order-setup.metronome-credit"]
 lane = "yubikey"
 why = "#2380 Samuel reads one pinned production customer's free AUD credit, no mutation or event access"
