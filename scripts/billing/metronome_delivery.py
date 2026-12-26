@@ -108,7 +108,11 @@ class Delivery:
             require(_instant(record["timestamp"]) == _instant(event["timestamp"]) <= _instant(record["processed_at"]))
             require(all(record[k] == event[k] for k in ("transaction_id", "customer_id", "event_type", "properties")))
             require(record["matched_customer"]["id"] == event["customer_id"])
-            metric, = record["matched_billable_metrics"]
+            # The public reference says matched_billable_metrics. Sandbox receipts
+            # cleared through billable_metrics. Accept either, never a conflict.
+            found = [record[k] for k in ("matched_billable_metrics", "billable_metrics") if k in record]
+            require(found and all(rows == found[0] for rows in found))
+            metric, = found[0]
             require(metric["id"] == self.metric)
             return True
         except Exception:

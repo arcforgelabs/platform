@@ -88,6 +88,25 @@ class TestDelivery(unittest.TestCase):
         self.delivery.send(self.tx)
         self.check("accepted", 0)
 
+    def test_either_metric_field_name_but_never_a_conflict(self):
+        self.answer([])
+        self.answer(b"")
+        self.delivery.send(self.tx)
+        metrics = self.record.pop("matched_billable_metrics")
+        for fields in ({}, dict(billable_metrics=[]), dict(billable_metrics=[{"id": "other"}]),
+                       dict(billable_metrics=metrics * 2), dict(billable_metrics=None),
+                       dict(billable_metrics=metrics, matched_billable_metrics=[{"id": "other"}]),
+                       dict(billable_metrics=[{"id": "other"}], matched_billable_metrics=metrics)):
+            with self.subTest(fields):
+                self.answer([dict(self.record, **fields)])
+                self.assertRaises(Held, self.delivery.readback, self.tx)
+        for fields in (dict(billable_metrics=metrics), dict(matched_billable_metrics=metrics),
+                       dict(billable_metrics=metrics, matched_billable_metrics=metrics)):
+            with self.subTest(fields):
+                self.answer([dict(self.record, **fields)])
+                self.assertTrue(self.delivery.readback(self.tx))
+        self.check("accepted", 1)
+
     def test_uncertain_history_stops_before_ingest(self):
         self.answer([dict(self.record, customer_id="other")])
         self.assertRaises(Held, self.delivery.send, self.tx)
