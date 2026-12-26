@@ -183,7 +183,8 @@ function entry(row, publisher) {
   }
 }
 
-function clawHubPreview({ cache = new Map() } = {}) {
+// With templates off, template requests fall through to the frozen catalogue.
+function clawHubPreview({ cache = new Map(), templates = true } = {}) {
   // Coalesce reloads across browser sessions. A failed request can be retried immediately.
   function cached(key, load) {
     const existing = cache.get(key)
@@ -332,6 +333,8 @@ function clawHubPreview({ cache = new Map() } = {}) {
 
   const offered = new Map()
   async function handle(req, res, url) {
+    if (!templates && url.pathname.startsWith('/api/preview/clawhub-template'))
+      return false
     const catalog = url.pathname === '/api/preview/clawhub-templates'
     const tools = url.pathname === '/api/preview/clawhub-tools'
     const plugin = url.pathname === '/api/preview/clawhub-plugin'
@@ -420,8 +423,7 @@ function clawHubPreview({ cache = new Map() } = {}) {
 
   return {
     handle,
-    list,
-    detail,
+    ...(templates && { list, detail }),
     offered: (kind, ref) => offered.get(kind + ':' + ref),
   }
 }

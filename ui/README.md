@@ -127,6 +127,13 @@ The frozen ClawHub catalogue in `e2e/fixtures/catalog.json` contains list,
 detail and icon responses from the local preview cache, keyed by request path.
 It does not track live catalogue changes.
 
+The combined console uses this frozen catalogue for templates, so creating an
+agent is repeatable. Its plugin and skill search, plugin details and tool icons
+come live from the public ClawHub API and need internet access. Search text goes
+to ClawHub. Cookies, credentials and account data do not. Without internet, only
+those views show an error. The Support, Agents and Billing labs, `--check` and
+`--bare` do not contact ClawHub.
+
 ## How sign-in works
 
 ```

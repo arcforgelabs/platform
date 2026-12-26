@@ -285,7 +285,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
          typeof template!=='string'||typeof version!=='string'||typeof avatar!=='string'||
          typeof requestId!=='string'||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(requestId))return invalid()
       let release
-      if(hub){
+      if(hub?.list){
         const selected=(await hub.list()).find(t=>t.id===template&&t.version===version)
         if(!selected)return missing()
         release=await hub.detail(selected)
