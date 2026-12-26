@@ -154,7 +154,23 @@ budget() { # <account>: a monthly cost alarm, once
 
 cmd_setup() {
   [[ "${NOTIFY_EMAIL:-}" == *@* ]] || die "set NOTIFY_EMAIL to the address for bounce, complaint and budget alerts"
-  [[ "${SOURCE_IPS:-}" =~ ^[0-9a-fA-F:.,/]+$ ]] || die "set SOURCE_IPS to prod-keycloak's public addresses as CIDR, comma-separated (tofu/keycloak-host outputs)"
+  # Setup replaces the entire inline policy. Check both servers before any writes.
+  python3 -I - "${SOURCE_IPS:-}" <<'PY' || die "set SOURCE_IPS to both Keycloak servers' IPv4 /32 and IPv6 /128 addresses, comma-separated"
+import ipaddress
+import sys
+
+try:
+    entries = sys.argv[1].split(",")
+    networks = {ipaddress.ip_network(entry) for entry in entries}
+except ValueError:
+    sys.exit(1)
+if len(entries) != 4 or len(networks) != 4 or sorted(n.version for n in networks) != [4, 4, 6, 6]:
+    sys.exit(1)
+if any("%" in entry or not entry.endswith(("/32", "/128")) for entry in entries):
+    sys.exit(1)
+if any(n.prefixlen != n.max_prefixlen or getattr(n.network_address, "ipv4_mapped", None) for n in networks):
+    sys.exit(1)
+PY
   [[ "$BUDGET" =~ ^[0-9]+$ ]] || die "BUDGET is a whole number of US dollars"
   [[ "$FROM" == *"@$IDENTITY" ]] || die "the sender must be on the identity $IDENTITY"
   local acct topic ips policy
@@ -196,7 +212,7 @@ cmd_setup() {
     --mail-from-domain "bounce.$IDENTITY" --behavior-on-mx-failure USE_DEFAULT_VALUE
 
   # The Keycloak mail user: send only, only as FROM, only through this
-  # identity and set, only from prod-keycloak. No console password.
+  # identity and set, only from both customer Keycloak hosts. No console password.
   aws iam get-user --user-name "$SMTP_USER" >/dev/null 2>&1 ||
     aws iam create-user --path /keycloak-mail/ --user-name "$SMTP_USER" \
       --tags Key=owner,Value=platform Key=purpose,Value=keycloak-mail >/dev/null
