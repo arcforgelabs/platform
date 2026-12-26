@@ -1,6 +1,12 @@
 # Customize inventory and drafts
 
-These adapters implement the Customize boundary of [console V0 revision 1](https://github.com/arcforgelabs/platform/blob/dd722eae/docs/handover/console-v0/CONTRACTS.md) for #2385 and #2398. No route is registered. Only the server may set `enabled` after checking the account rollout flag.
+These adapters implement the Customize boundary of [console V0 revision 1](https://github.com/arcforgelabs/platform/blob/dd722eae/docs/handover/console-v0/CONTRACTS.md) for #2385 and #2398. Only the server may set `enabled` after checking the account rollout flag.
+
+## What a customer sees today
+
+The account router serves `GET /customize` only when the Worker is given a `ConsolePilot` with `customize`. The deployed entry point in [index.ts](../index.ts) passes none, so the route returns 404 and the page says customization is unavailable. Turning it on needs the release owner to supply the services listed below. No page change is needed.
+
+With those services, [InventoryWorkspace](../../src/features/customize/inventory-workspace.tsx) shows installed plugins and the selected agent's skills, read-only. It names other agents on the same computer only from the list the server already limited to that person. A missing report shows as unavailable, never as empty. The signed reader refuses reports older than 180 seconds and nothing stores the last one, so an offline computer shows as unavailable. The page marks a report out of date when it stays open past that age.
 
 ## Connector support
 

@@ -1,0 +1,1 @@
+import{u as e}from"./page-CArmJVPW.js";var t=e;export{t as component};
