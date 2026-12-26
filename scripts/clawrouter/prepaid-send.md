@@ -21,6 +21,17 @@ overrides, credentials and the state reader cannot come from a request.
 
 ## Wallet signer
 
+Before signing a pilot, set ARC_PREPAID_INSPECT_ACCOUNT to the single
+verified account on a control-only release. The authenticated private
+POST /v1/admin/prepaid/policy accepts the usual account and nonce with an
+empty payload object. Keep its policyId and generation in private custody.
+The policy authority must already be initialized, with exactly one enabled
+service box for the account and explicit OpenAI access. Remove the inspection
+setting after pinning the pilot. Every pilot allowance install rechecks
+the live policy and generation, even with inspection disabled. Closing
+an old allowance remains possible after policy drift. A policy match alone
+does not establish key ownership, funding or authority to dispatch.
+
 The private service receives a server-created ticket containing the existing
 Wallet.claim_ai result as `claim`, plus `priceId`, `maximumE8`, `sha256`,
 `input` (text), `outputLimit` (positive integer) and `signature` (64 raw

@@ -32,10 +32,58 @@ function fixture() {
     })
     const verify = (raw, team, aud) => raw === 'synthetic' && team === env.CLAWROUTER_ACCESS_TEAM_DOMAIN &&
       aud === env.ARC_PREPAID_ACCESS_AUD && { ...token, ...opts.jwt }
-    return prepaidControl(request, env, verify, () => ({ ...admin, ...opts.admin }))
+    return prepaidControl(request, env, verify, () => ({ ...admin, ...opts.admin }), opts.authority)
   }
   return { call, account, nonce, allowanceId, seen, env }
 }
+
+test('only the pinned funded pilot can inspect one policy generation without opening a wallet', async () => {
+  const { account, env, call, nonce } = fixture()
+  delete env.ARC_PREPAID_DISPATCH
+  const policyId = 'box_b00001', generation = 'policy_' + '2'.repeat(32)
+  const policy = { tenantId: account, generation, providers: ['openai'], tokenRole: 'service', enabled: true }
+  const row = { policyId, policy }
+  const state = { initialized: true, policies: [row, { policyId: 'staff', policy: { tenantId: null } }] }
+  let calls = 0
+  const authority = (e, path, body, name, signal) => {
+    calls++
+    assert.equal(e, env)
+    assert.deepEqual([path, body, name, signal.aborted], ['/policies/list', {}, 'policy-bindings', false])
+    return state
+  }
+  const inspect = (payload = {}, extra = {}) => call('policy', payload, { authority, ...extra })
+  for (const pin of [undefined, 'c00002']) {
+    env.ARC_PREPAID_INSPECT_ACCOUNT = pin
+    assert.equal((await inspect()).status, 403)
+  }
+  env.ARC_PREPAID_INSPECT_ACCOUNT = account
+  assert.equal((await inspect({ policyId })).status, 403)
+  assert.equal((await inspect({}, { admin: { role: 'user' } })).status, 403)
+  assert.equal((await inspect({}, { jwt: { exp: 0 } })).status, 403)
+  assert.equal(calls, 0)
+  const res = await inspect()
+  assert.deepEqual(await res.json(), { account, nonce, result: { policyId, generation } })
+  assert.match(res.headers.get('cache-control'), /no-store/)
+  assert.equal(calls, 1)
+  state.initialized = false
+  assert.equal((await inspect()).status, 403)
+  state.initialized = true
+  for (const change of [{ generation: 'legacy' }, { enabled: false }, { tenantId: 'c00002' },
+                        { providers: [] }, { tokenRole: 'user' }]) {
+    state.policies = [{ policyId, policy: { ...policy, ...change } }]
+    assert.equal((await inspect()).status, 403)
+  }
+  for (const second of [row, { policyId: 'box_b00002', policy }]) {
+    state.policies = [row, second]
+    assert.equal((await inspect()).status, 403)
+  }
+  state.policies = [row]
+  env.ARC_PREPAID_MODE = 'allowance'
+  env.ARC_PREPAID_PILOT = JSON.stringify([[account, policyId, 'old', 'dedicated']])
+  assert.equal((await inspect()).status, 403)
+  env.ARC_PREPAID_PILOT = JSON.stringify([[account, policyId, generation, 'dedicated']])
+  assert.equal((await inspect()).status, 200)
+})
 
 test('control requires explicit release and both independent authorizations', async () => {
   const { call, allowanceId, seen, env } = fixture()
@@ -59,12 +107,24 @@ test('pilot control cannot install for a legacy account or a changed policy', as
   env.ARC_PREPAID_PILOT = JSON.stringify([['c00002', 'box_b00002', 'two', 'dedicated'],
     [account, 'box_b00001', 'one', 'legacy']])
   assert.equal((await call('close', { allowanceId })).status, 403)
-  env.ARC_PREPAID_PILOT = JSON.stringify([[account, 'box_b00001', 'one', 'dedicated']])
+  const generation = 'policy_' + '3'.repeat(32)
+  env.ARC_PREPAID_PILOT = JSON.stringify([[account, 'box_b00001', generation, 'dedicated']])
   const allowance = { account, allowanceId, policy: 'box_b00001', generation: 'two' }
   assert.equal((await call('install', { allowance, signature: 'synthetic' })).status, 403)
   assert.deepEqual(seen, [])
-  allowance.generation = 'one'
-  assert.equal((await call('install', { allowance, signature: 'synthetic' })).status, 200)
+  allowance.generation = generation
+  const policy = { generation: 'policy_' + '4'.repeat(32), enabled: true, tenantId: account,
+    tokenRole: 'service', providers: ['openai'] }
+  const authority = () => ({ initialized: true, policies: [{ policyId: allowance.policy, policy }] })
+  const install = () => call('install', { allowance, signature: 'synthetic' }, { authority })
+  assert.equal((await install()).status, 403)
+  assert.deepEqual(seen, [])
+  policy.generation = generation
+  assert.equal((await install()).status, 200)
+  policy.enabled = false
+  assert.equal((await install()).status, 403)
+  assert.equal((await call('close', { allowanceId })).status, 200)
+  assert.equal(seen.length, 2)
 })
 
 test('control echoes account and nonce and exposes only the three fixed RPCs', async () => {
