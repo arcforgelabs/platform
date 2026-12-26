@@ -761,13 +761,19 @@ def console_plan_token():
     return tokens[0]
 
 
+# A cut-off read would make a complete database look incomplete. Ask for one
+# row more than allowed and refuse instead of returning a partial history.
+D1_HISTORY_MAX = 200
+
+
 def read_d1_history(account, database):
     token = console_plan_token()
     # No redirects, proxy settings, caller input, DDL or ledger bootstrap.
     client = http.client.HTTPSConnection("api.cloudflare.com", timeout=30)
     try:
         client.request("POST", f"/client/v4/accounts/{account}/d1/database/{database}/query",
-                       json.dumps({"sql": "SELECT name FROM d1_migrations ORDER BY id LIMIT 50"}),
+                       json.dumps({"sql": "SELECT name FROM d1_migrations ORDER BY id"
+                                          f" LIMIT {D1_HISTORY_MAX + 1}"}),
                        {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         response = client.getresponse()
         if response.status != 200:
@@ -781,6 +787,8 @@ def read_d1_history(account, database):
     rows = body["result"][0]["results"]
     if not isinstance(rows, list) or not rows:
         raise Refused("no D1 history verified")
+    if len(rows) > D1_HISTORY_MAX:
+        raise Refused("D1 history is longer than the reader allows")
     return [row["name"] for row in rows]
 
 

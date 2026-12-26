@@ -582,6 +582,7 @@ const closedByProbe =
   'SELECT closed_by_uid, closed_by_name, closed_by_kind, closed_at FROM support_tickets LIMIT 0'
 
 // Every state write records who closed the ticket, or clears it on a reopen.
+// Closing a closed ticket again keeps the first closer.
 async function closedByWrite(
   db: ConsoleDb,
   state: TicketState,
@@ -589,12 +590,20 @@ async function closedByWrite(
   now: number
 ) {
   if (!(await acceptsClosedBy(db))) return { set: '', args: [] }
+  if (state !== 'closed')
+    return {
+      set: ', closed_by_uid = NULL, closed_by_name = NULL, closed_by_kind = NULL, closed_at = NULL',
+      args: [],
+    }
+  const keep = (column: string, value = '?') =>
+    `, ${column} = CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END`
   return {
-    set: ', closed_by_uid = ?, closed_by_name = ?, closed_by_kind = ?, closed_at = ?',
-    args:
-      state === 'closed'
-        ? [actor.by, actor.name, actor.kind, now]
-        : [null, null, null, null],
+    set:
+      keep('closed_by_uid') +
+      keep('closed_by_name') +
+      keep('closed_by_kind') +
+      keep('closed_at', 'CAST(? AS BIGINT)'),
+    args: [actor.by, actor.name, actor.kind, now],
   }
 }
 

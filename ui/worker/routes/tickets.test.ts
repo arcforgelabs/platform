@@ -453,6 +453,9 @@ describe('support tickets, customer side', () => {
       name: STAFF.slice(0, 4),
       kind: 'staff',
     })
+    // Closing it again keeps the first closer.
+    await call(USER2, 'PUT', path, { state: 'closed' })
+    expect(await closedBy()).toMatchObject({ kind: 'staff' })
     // A reply reopens it, and an old name must not return on a later close.
     await call(USER2, 'POST', path + '/messages', { body: 'Not yet.' })
     expect(await closedBy()).toBeUndefined()
@@ -472,6 +475,25 @@ describe('support tickets, customer side', () => {
     expect((await call(OWNER, 'GET', path)).data.ticket.closedBy.name).toBe(
       'Ops'
     )
+  })
+
+  it('hides a blocked agent that closed a ticket when its creation is retried', async () => {
+    const input = { body: 'Please help', requestId: 'create-request-closed' }
+    const made = await call(USER2, 'POST', base, input)
+    expect(made.status).toBe(201)
+    await db
+      .prepare(
+        "UPDATE support_tickets SET state = 'closed', closed_by_uid = 'agent:bqrs01', closed_by_name = 'Ops', closed_by_kind = 'agent', closed_at = 1 WHERE id = ?"
+      )
+      .bind(made.data.ticket.id)
+      .run()
+    const retry = await call(USER2, 'POST', base, input)
+    expect(retry.data.ticket.id).toBe(made.data.ticket.id)
+    expect(retry.data.ticket.closedBy).toEqual({
+      name: 'OpenClaw',
+      kind: 'agent',
+      at: '1970-01-01T00:00:00.001Z',
+    })
   })
 
   it('hides a ticket about a box the person is blocked from', async () => {

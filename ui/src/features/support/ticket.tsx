@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   Archive,
   ArrowDown,
@@ -102,7 +108,7 @@ function ClosedNotice({ closedBy }: Pick<Ticket, 'closedBy'>) {
   return (
     <div
       role='separator'
-      aria-label={label}
+      aria-label={closedBy ? `${label}, ${since(closedBy.at)}` : label}
       className='flex items-center gap-2.5 py-4 text-xs text-muted-foreground'
     >
       <span className='h-px flex-1 bg-border' />
@@ -158,6 +164,8 @@ export function TicketBody({
   const thread = useTicket(ref, staff)
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
   const following = useRef(true)
+  // Set by End Conversation and Reopen, used by the change that follows.
+  const moveFocusRef = useRef(false)
   const [showLatest, setShowLatest] = useState(false)
   function jumpToLatest() {
     following.current = true
@@ -246,7 +254,13 @@ export function TicketBody({
           aria-label='End Conversation'
           title='End Conversation'
           disabled={decision.isPending}
-          onClick={() => decision.mutate({ state: 'closed' })}
+          onClick={() => {
+            moveFocusRef.current = true
+            decision.mutate(
+              { state: 'closed' },
+              { onError: () => (moveFocusRef.current = false) }
+            )
+          }}
         >
           <LogOut size={22} />
         </button>
@@ -525,6 +539,7 @@ export function TicketBody({
                     )}
                   <ReplyForm
                     onSent={jumpToLatest}
+                    moveFocusRef={moveFocusRef}
                     key={live.id}
                     allowImage={!staff && !!thread.data?.replyKeys}
                     fileMax={staff ? undefined : thread.data?.fileMax}
@@ -549,6 +564,7 @@ const fileSize = (bytes: number) =>
 
 function ReplyForm({
   onSent,
+  moveFocusRef,
   allowImage,
   fileMax,
   ticket,
@@ -558,6 +574,7 @@ function ReplyForm({
   ticket: Ticket
   staff: boolean
   onSent: () => void
+  moveFocusRef: RefObject<boolean>
   allowImage: boolean
   fileMax?: number
   act: ReturnType<typeof useTicketAction>
@@ -617,6 +634,19 @@ function ReplyForm({
     })
   }
   const closed = ticket.state === 'closed'
+  const reopen = useRef<HTMLButtonElement>(null)
+  const replyBox = useRef<HTMLTextAreaElement>(null)
+  const shown = useRef(closed)
+  // Ending or reopening removes the button that was pressed. Move focus once,
+  // for that press only, so a remote close cannot turn typing into a reopen.
+  useEffect(() => {
+    if (shown.current === closed || act.isPending) return
+    shown.current = closed
+    const move = moveFocusRef.current
+    moveFocusRef.current = false
+    if (move && !staff && document.activeElement === document.body)
+      (closed ? reopen : replyBox).current?.focus()
+  }, [closed, act.isPending, moveFocusRef, staff])
   // OpenClaw replaces the composer of an archived chat. An unsent draft stays
   // in this component and returns after a reopen.
   if (closed && !staff)
@@ -626,17 +656,28 @@ function ReplyForm({
         className='flex flex-wrap items-center gap-3 rounded-2xl border bg-card px-4 py-3 text-sm'
         onSubmit={(e) => {
           e.preventDefault()
-          if (!act.isPending) run({ state: 'open' })
+          if (act.isPending) return
+          moveFocusRef.current = true
+          act.mutate(
+            { state: 'open' },
+            { onError: () => (moveFocusRef.current = false) }
+          )
         }}
       >
         <Archive
           aria-hidden='true'
           className='size-[18px] shrink-0 text-muted-foreground'
         />
-        <p role='status' className='min-w-0 flex-1 text-muted-foreground'>
+        <p
+          id='closed-request'
+          role='status'
+          className='min-w-0 flex-1 text-muted-foreground'
+        >
           This request is closed. Reopen it to continue the conversation.
         </p>
         <Button
+          ref={reopen}
+          aria-describedby='closed-request'
           type='submit'
           size='sm'
           variant='secondary'
@@ -729,6 +770,8 @@ function ReplyForm({
         Reply
       </Label>
       <Textarea
+        ref={replyBox}
+        onFocus={() => (moveFocusRef.current = false)}
         id='ticket-reply'
         rows={staff ? 4 : 2}
         placeholder={staff ? undefined : 'Reply to Arc Forge…'}
