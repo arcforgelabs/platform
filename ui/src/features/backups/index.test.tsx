@@ -60,9 +60,7 @@ describe('Agent tools', () => {
     await expect.element(s.getByText('2 h ago')).toBeVisible()
     await expect.element(s.getByText('Older backups (2)')).toBeVisible()
     await expect
-      .element(
-        s.getByText('Saved backups are deleted when the plan ends.').first()
-      )
+      .element(s.getByText(/Older backups are removed automatically/).first())
       .toBeVisible()
     expect(document.body.textContent).not.toMatch(/passphrase|secret/i)
   })
@@ -90,18 +88,36 @@ describe('Agent tools', () => {
     ])
   })
 
-  it('asks before it deletes all backups', async () => {
+  it('copies the selected backup time without offering unsupported deletion', async () => {
     const sent = worker()
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
     const s = await renderRoute('/agents?backup=acme', { backups })
+    await s.getByText('Older backups (2)').click()
+    await s
+      .getByRole('button', { name: /Copy backup time/ })
+      .last()
+      .click()
+    expect(copy).toHaveBeenCalledWith(backups[0].points[2].at)
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-    await s.getByRole('menuitem', { name: 'Delete all backups' }).click()
+    await expect.element(s.getByText('Turn off backups')).toBeVisible()
+    expect(document.body.textContent).not.toMatch(/Delete all backups/)
+    expect(sent).toEqual([])
+  })
+
+  it('shows the exact time when the clipboard is blocked', async () => {
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error())
+    const s = await renderRoute('/agents?backup=acme', { backups })
+    await s
+      .getByRole('button', { name: /Copy backup time/ })
+      .first()
+      .click()
     await expect
-      .element(s.getByText('This cannot be undone. Backups turn off.'))
+      .element(
+        s.getByText(
+          `Copy this backup time for support: ${backups[0].points[0].at}`
+        )
+      )
       .toBeVisible()
-    await s.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect
-      .poll(() => sent)
-      .toEqual([{ url: '/api/backups/acme', method: 'DELETE', body: {} }])
   })
 
   it('offers no restore button: support restores in V0', async () => {

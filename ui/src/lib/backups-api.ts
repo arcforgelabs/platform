@@ -60,32 +60,6 @@ export function useBackUpNow() {
   })
 }
 
-// One backup, or all of them (which also turns backups off).
-export function useDeleteBackups() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: async ({
-      claw,
-      point: id,
-    }: {
-      claw: string
-      point?: string
-    }) => {
-      if (!demo)
-        return sendJson<Asked>(
-          'DELETE',
-          path(claw, id ? `/${encodeURIComponent(id)}` : '')
-        )
-      update(client, claw, (b) =>
-        id
-          ? { ...b, points: b.points.filter((p) => p.id !== id) }
-          : { ...b, state: 'off', points: [], restore: undefined }
-      )
-    },
-    ...live(client),
-  })
-}
-
 // Export: a fresh plain archive of the claw as it is now (stock `openclaw
 // backup create`), on every plan, whether backups are on or off. Box keys
 // stay on the box. When the runner is done, the Backups page shows a

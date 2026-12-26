@@ -1,0 +1,1 @@
+import{u as _}from"./page-BRpa0YSY.js";var $=_;export{$ as component};
