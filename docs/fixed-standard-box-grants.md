@@ -42,6 +42,31 @@ group and the separate 40 GB high-performance worktree volume in the
 plan review. Provider backups stay disabled. A different default, size
 or region requires a new review. This does not change runner canary support.
 
+### Preview a Staff cloud plan
+
+For this route only, set `staff_cloud: true` on the reviewed timer pair.
+The service uses the verified installed gateway snapshot, with the current
+customer inventory. The installed grant must match the grant on main.
+The paid order cut, legacy grants and signed handoffs keep their own routes.
+
+1. Review one Staff grant with `active: false`, `preview_only: true`,
+   `quotes: {}`, a positive monthly ceiling, a short validity window and
+   an open Deploy tracker. Add `console_listed: false` below the
+   slot’s build line to keep it out of Console during review. Install through the attended gateway role.
+2. The timer checks ownership, slot history, the inventory and the actual
+   one-box plan. It posts counts, fixed plan facts and the complete change
+   digest to the private tracker. It removes the preview plan, skips Staff
+   admission, reservation, apply and setup. Completed previews are recorded
+   by grant contents and installed version. The plan can initialize the
+   box state workspace. It cannot purchase a server.
+3. Independently review pricing, all resources and the receipt. For a
+   purchase, review a second change setting `preview_only: false`,
+   `active: true` and the exact quote below. Remove `console_listed: false`. Keep the same request and
+   slot. Install that revision through the attended route. A fresh plan
+   must match the digest before the runner can reserve or apply anything.
+   A changed plan requires a fresh inactive review. Withdraw the pair
+   when complete.
+
 Review these together before activation:
 
 - The open tracker issue has the `deploy` label and a separate body line

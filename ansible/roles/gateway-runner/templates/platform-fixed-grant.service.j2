@@ -5,5 +5,5 @@ ConditionPathExists=/etc/arcforge/platform/order-runner.enabled
 
 [Service]
 Type=oneshot
-ExecStart={{ platform_libexec_dir }}/platform-order-runner grant {{ item.grant_id }} {{ item.box }}
+ExecStart={{ platform_libexec_dir }}/platform-order-runner {{ 'staff-cloud' if item.staff_cloud | default(false) else 'grant' }} {{ item.grant_id }} {{ item.box }}
 TimeoutStartSec=3h

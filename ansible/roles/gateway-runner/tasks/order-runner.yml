@@ -245,6 +245,7 @@
 - name: Validate fixed grant slot identifiers before using them in paths
   ansible.builtin.assert:
     that:
+      - (item.staff_cloud | default(false)) is boolean
       - item.grant_id is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
       - item.box is match('^b[0-9a-hjkmnp-tv-z]{5}\Z')
   loop: "{{ platform_fixed_grant_slots }}"
