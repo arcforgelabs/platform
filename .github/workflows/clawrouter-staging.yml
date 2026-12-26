@@ -5,6 +5,10 @@ on:
     paths:
       - 'scripts/clawrouter/staging/**'
       - 'scripts/clawrouter/*bedrock-au*'
+      - 'scripts/clawrouter/cloudflare-ember.mjs'
+      - 'scripts/clawrouter/token-rates.mjs'
+      - 'scripts/billing/*.mjs'
+      - 'scripts/agent-lab/*receipt*.mjs'
       - '.github/workflows/clawrouter-staging.yml'
 
 permissions:
@@ -26,6 +30,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
+      - name: Test the shared inference meter
+        run: node --test scripts/billing/*.test.mjs scripts/agent-lab/native-receipt.test.mjs
       - name: Build isolated candidate and test staff access
         run: bash scripts/clawrouter/staging/build.sh
       - if: github.event_name == 'workflow_dispatch'
