@@ -13,6 +13,7 @@ import stage_provider as provider
 import stage_state_lease as state
 import stage_runtime as runtime
 import stage_staff as staff
+import stage_witness as witness
 import stage_staff_channel as handoff
 
 
@@ -40,6 +41,7 @@ class Broker:
     private_config: object
     state_gate: object
     serve_state: object
+    reports: object
 
 
 @dataclass(frozen=True)
@@ -106,18 +108,24 @@ def _broker(pins, local, current):
 
     require(staff.INSTALLATION is None and state.INSTALLATION is None
             and local.state_gate is not None and callable(local.serve_state))
-    state.INSTALLATION = local.state_gate
+    require(callable(local.reports))
     staff.INSTALLATION = SimpleNamespace(mint=local.mint, isolated=local.isolated,
         volatile_scratch=local.volatile_scratch, cleanup_armed=local.cleanup_armed,
         private_config=local.private_config, staff_channel=connect)
     with staff.account(pins) as api:
         require(used)
         current()
-        with state.lease(pins, local.mint, api) as pair, local.serve_state(pins, pair):
-            current()
-            readback = Readback(pins.window, pins.attempt, local.mint, api)
-            current()
-            yield SimpleNamespace(mint=local.mint, api=api, readback=readback)
+        with witness.reporting(local.reports, pins) as reporter:
+            require(state.INSTALLATION is None)
+            state.INSTALLATION = witness.StateGate(local.state_gate, reporter, local.mint, api)
+            try:
+                with state.lease(pins, local.mint, api) as pair, local.serve_state(pins, pair):
+                    current()
+                    readback = Readback(pins.window, pins.attempt, local.mint, api)
+                    current()
+                    yield SimpleNamespace(mint=local.mint, api=api, readback=readback)
+            finally:
+                state.INSTALLATION = None
 
 
 def bind(role, implementation):

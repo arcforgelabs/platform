@@ -2,7 +2,8 @@
 from contextlib import contextmanager
 from dataclasses import replace
 
-from stage_session import Ports, _check, require, linode, transport
+import stage_witness as witness
+from stage_session import Session, Ports, _check, require, linode, transport
 import os
 import time
 
@@ -24,7 +25,9 @@ def _current(pins, peers, account, fence):
 from stage_issuer_channel import Client
 
 
-def bind(account, execution):
+def bind(account, execution, *, pricing, approval, reports):
+    """Build one session with the same pricing and approval used to check the raw fence."""
+    require(callable(reports))
     @contextmanager
     def session(pins, peers, receive):
         _check(pins, peers, account)
@@ -35,8 +38,12 @@ def bind(account, execution):
                 return _current(original,peers,account,ports.fence)
             client = Client(pins, peers.planner, current)
             try:
-                yield replace(ports, issuer=client)
+                with witness.reporting(reports, pins) as reporter:
+                    fence = witness.Fence(ports.fence, reporter, issuer=client,
+                                          custody=ports.custody, retirement=ports.retirement,
+                                          execution=ports.execution, pricing=pricing, approval=approval)
+                    yield replace(ports, issuer=client, fence=fence)
                 require(client.finished is True and client.state=="spent")
             finally:
                 client._close()
-    return session
+    return Session(account, pricing, approval, session)

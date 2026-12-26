@@ -38,6 +38,7 @@ class Cutoff:
         self.active = self.closed = self.certified = False
         self.step = 0
         self.receipts = []
+        self.records = {}
 
     def _record(self, event, **details):
         data = canonical(dict(event=event, pin=self.pin, parent=self.parent, **details))
@@ -49,6 +50,7 @@ class Cutoff:
         finally:
             os.close(fd)
         os.fsync(self.directory)
+        self.records[event] = data
 
     def arm(self, attempt, end):
         with self.lock:
