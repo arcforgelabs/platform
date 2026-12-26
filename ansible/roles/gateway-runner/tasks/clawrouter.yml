@@ -45,6 +45,35 @@
     msg: "platform_clawrouter_enabled is true, but admin-token or openai-boxes-key is not placed: the router step stays off (ClawRouter activation record, step 1)"
   when: platform_clawrouter_enabled and not (platform_clawrouter_ready | bool)
 
+# Snapshots and source jobs also use this directory while the timer is off.
+# Never adopt an untrusted existing tree or follow a link to another target.
+- name: Check the ClawRouter state parent before securing it
+  ansible.builtin.stat:
+    path: /var/lib/platform-clawrouter
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: platform_clawrouter_parent
+  failed_when: >-
+    platform_clawrouter_parent.stat.exists and
+    (not platform_clawrouter_parent.stat.isdir or
+     platform_clawrouter_parent.stat.islnk or
+     platform_clawrouter_parent.stat.uid != 0 or
+     platform_clawrouter_parent.stat.wgrp or platform_clawrouter_parent.stat.woth)
+  when: platform_clawrouter_ready | bool or platform_clawrouter_meter_start in ["fresh", "baseline"]
+
+- name: Secure the ClawRouter state parent without changing its contents
+  ansible.builtin.file:
+    path: /var/lib/platform-clawrouter
+    state: directory
+    follow: false
+    recurse: false
+    owner: root
+    group: root
+    mode: "0700"
+  when: platform_clawrouter_ready | bool or platform_clawrouter_meter_start in ["fresh", "baseline"]
+
 # The marker of the order runner's router step and of the meter service
 # (ConditionPathExists). The role writes it from a reviewed switch: operators
 # have no root shell, so no person writes or removes it by hand.
@@ -71,15 +100,6 @@
   ansible.builtin.debug:
     msg: "platform_clawrouter_meter_start must be fresh or baseline: no start marker is written"
   when: platform_clawrouter_meter_start not in ["", "fresh", "baseline"]
-
-- name: Make the meter state folder
-  ansible.builtin.file:
-    path: /var/lib/platform-clawrouter
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
-  when: platform_clawrouter_meter_start in ["fresh", "baseline"]
 
 - name: Write the meter start marker
   ansible.builtin.copy:

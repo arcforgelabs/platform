@@ -1717,7 +1717,7 @@ def metronome_credit(approved, sha, *, inventory=False):
     if inventory:
         result = prepaid_inventory(scope.account)
         if not now <= time.time_ns() // 1_000_000 < until:
-            raise Refused("credit stale")
+            raise CreditHeld("FRESHNESS")
         print("PREPAID_INVENTORY " + result)
         return
     print(f"Metronome read only: verified AUD original_e8={credit.original_e8} "
@@ -1726,9 +1726,23 @@ def metronome_credit(approved, sha, *, inventory=False):
 
 def prepaid_inventory(account, directory=Path("/var/lib/platform-clawrouter/snapshots")):
     """Diagnostic only. A usable tenant grant can still hold a shared key."""
+    stage = "STATE_DIR"
+
+    def mark(value):
+        nonlocal stage
+        stage = value
+
+    try:
+        return _inventory(account, directory, mark)
+    except Exception:
+        raise CreditHeld(stage) from None
+
+
+def _inventory(account, directory, mark):
     with contextlib.ExitStack() as stack:
         fd = None
-        for path in (directory.parent, directory.name):
+        for path, label in ((directory.parent, "STATE_DIR"), (directory.name, "SNAPSHOT_DIR")):
+            mark(label)
             fd = os.open(path,
                          os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                          dir_fd=fd)
@@ -1736,7 +1750,9 @@ def prepaid_inventory(account, directory=Path("/var/lib/platform-clawrouter/snap
             info = os.fstat(fd)
             if info.st_uid != REPORT_OWNER or info.st_mode & 0o077:
                 raise Refused("unsafe snapshot directory")
+        mark("SNAPSHOT_LIST")
         name = max(n for n in os.listdir(fd) if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z\.json", n))
+        mark("SNAPSHOT_FILE")
         with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb") as stream:
             info = os.fstat(stream.fileno())
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != REPORT_OWNER
@@ -1745,7 +1761,9 @@ def prepaid_inventory(account, directory=Path("/var/lib/platform-clawrouter/snap
             raw = stream.read(4194305)
     if len(raw) > 4194304:
         raise Refused("oversized snapshot")
+    mark("SNAPSHOT_JSON")
     record = json.loads(raw.decode("utf8"), object_pairs_hook=unique_metronome_fields)
+    mark("SNAPSHOT_TIME")
     taken = datetime.datetime.strptime(record["taken"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
     if (record["router"] != "https://clawrouter.arcforge.au" or taken.strftime("%Y%m%dT%H%M%SZ.json") != name
             or not 0 <= time.time() - taken.timestamp() < 300):
@@ -1758,8 +1776,11 @@ def prepaid_inventory(account, directory=Path("/var/lib/platform-clawrouter/snap
             raise Refused("ambiguous snapshot rows")
         return by_id
 
+    mark("POLICIES")
     policies = index(record["policies"], "policyId")
+    mark("GRANTS")
     grants = index(record["grants"], "key")
+    mark("POLICY_FIELDS")
     matches = [row for row in policies.values() if row["tenantId"] == account]
     if not matches:
         return "NO_POLICY"
@@ -1775,6 +1796,7 @@ def prepaid_inventory(account, directory=Path("/var/lib/platform-clawrouter/snap
     grant = grants.get(f"oauth/tenants/{account}/openai")
     if grant is None:
         return "NO_TENANT_GRANT"
+    mark("GRANT_FIELDS")
     if grant["provider"] != "openai" or grant["usable"] is not True:
         return "UNUSABLE_GRANT"
     return "KEY_OWNER_UNVERIFIED"
@@ -1925,13 +1947,8 @@ _JOB = None
 
 
 def guarded(argv):
-    if len(argv) == 2 and argv[0] == "prepaid-inventory" and SHA.fullmatch(argv[1]):
-        try:
-            return main(argv)
-        except (Exception, SystemExit):
-            print("PREPAID_INVENTORY HELD")
-            return 1
-    if len(argv) == 2 and argv[0] == "metronome-credit" and SHA.fullmatch(argv[1]):
+    if len(argv) == 2 and argv[0] in ("prepaid-inventory", "metronome-credit") and SHA.fullmatch(argv[1]):
+        inventory = argv[0] == "prepaid-inventory"
         stage = "SOURCE"
         try:
             return main(argv)
@@ -1944,9 +1961,13 @@ def guarded(argv):
                               "RATE_MISSING", "RATE_PARSE", "RATE_START", "RATE_END",
                               "BALANCE_MISSING", "BALANCE_PARSE", "BALANCE_START", "BALANCE_END"):
                 stage = exc.stage
+            elif inventory and exc.stage in ("STATE_DIR", "SNAPSHOT_DIR", "SNAPSHOT_LIST", "SNAPSHOT_FILE",
+                                            "SNAPSHOT_JSON", "SNAPSHOT_TIME", "POLICIES", "GRANTS",
+                                            "POLICY_FIELDS", "GRANT_FIELDS"):
+                stage = exc.stage
         except (Exception, SystemExit):
             pass
-        print("METRONOME_CREDIT_HELD " + stage)
+        print(("PREPAID_INVENTORY_HELD " if inventory else "METRONOME_CREDIT_HELD ") + stage)
         return 1
     try:
         return main(argv)
