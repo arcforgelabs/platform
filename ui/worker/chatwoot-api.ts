@@ -26,6 +26,8 @@ export type ChatwootPublicMessage = {
   text: string
   createdAt: number
   hasImage?: boolean
+  // The one ordinary file on a message, such as a PDF.
+  file?: { size: number; url: string }
   sourceId?: string
 }
 
@@ -88,6 +90,7 @@ type ConversationAddress = Omit<ChatwootSyncHint, 'inboxId'> & {
 
 export type ChatwootPlatformMessage = {
   image?: string
+  file?: { name: string; data: Blob }
   sourceId: string
   text: string
   direction: 'incoming' | 'outgoing'
@@ -248,9 +251,23 @@ function textMessage(
     row.attachments.some((a) => a?.file_type === 'image')
       ? { hasImage: true }
       : {}),
+    ...oneFile(row.attachments),
     ...(platformSource ? { sourceId } : {}),
   }
 }
+
+function oneFile(attachments: unknown): Pick<ChatwootPublicMessage, 'file'> {
+  if (!Array.isArray(attachments) || attachments.length !== 1) return {}
+  const { file_type, file_size, data_url } = object(attachments[0])
+  return file_type === 'file' &&
+    positiveId(file_size) &&
+    typeof data_url === 'string'
+    ? { file: { size: file_size, url: data_url } }
+    : {}
+}
+
+// Chatwoot's Active Storage links. Each is signed and does not check who asks.
+const STORED_FILE = '/rails/active_storage/'
 
 export function createChatwootReader(config: Config, fetchImpl = fetch) {
   const origin = deskOrigin({ CHATWOOT_URL: config.origin })
@@ -501,6 +518,70 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     },
     destinationProof,
     verifyLinkedContact,
+    // Reads the message again on each call. A deleted message, or one that is
+    // now private, has no file, and an old signed link is never reused.
+    async platformFile(
+      link: LinkedChatwootConversation,
+      messageId: number,
+      expected: { sourceId: string; size: number },
+      storageOrigin?: string
+    ): Promise<ReadableStream> {
+      if (!link.expectedIdentifier || !positiveId(messageId))
+        throw new ChatwootApiError(400, 'invalid Chatwoot file reference')
+      await verifyLinkedContact(link, await reader.conversation(link))
+      const page = await reader.messages(link, messageId + 1)
+      const message = page.messages.find((row) => row.id === messageId)
+      if (
+        !message?.file ||
+        message.sourceId !== expected.sourceId ||
+        message.file.size !== expected.size
+      )
+        throw new ChatwootApiError(404, 'Chatwoot file not found')
+      // Use only the path of the link: the desk may name its public host.
+      let target = new URL(new URL(message.file.url).pathname, base)
+      const headers = new AbortController()
+      const timer = setTimeout(() => headers.abort(), 15_000)
+      try {
+        for (let hop = 0; hop < 3; hop++) {
+          const stored =
+            target.origin === base.origin &&
+            target.pathname.startsWith(STORED_FILE)
+          if (
+            !stored &&
+            !(hop > 0 && storageOrigin && target.origin === storageOrigin)
+          )
+            break
+          // No API token: the link is signed, and storage may be another host.
+          const response = await fetchImpl(target, {
+            method: 'GET',
+            // A compressed reply would not match the recorded size.
+            headers: { 'Accept-Encoding': 'identity' },
+            redirect: 'manual',
+            signal: headers.signal,
+          })
+          const next = response.headers.get('location')
+          if (response.status >= 300 && response.status < 400 && next) {
+            await response.body?.cancel()
+            target = new URL(next, target)
+            continue
+          }
+          const length = response.headers.get('content-length')
+          if (
+            response.status !== 200 ||
+            !response.body ||
+            (length !== null && Number(length) !== expected.size)
+          ) {
+            await response.body?.cancel()
+            break
+          }
+          return response.body
+        }
+      } finally {
+        // Limits the wait for a reply, not the time a slow reader takes.
+        clearTimeout(timer)
+      }
+      throw new ChatwootApiError(502, 'Chatwoot file is unavailable')
+    },
     async conversation(
       ref: ConversationAddress
     ): Promise<ChatwootConversation> {
@@ -915,12 +996,15 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         source_id: message.sourceId,
       }
       let payload: object = fields
-      if (message.image) {
+      if (message.image || message.file) {
         const form = new FormData()
         for (const [key, value] of Object.entries(fields))
           form.set(key, String(value))
-        const file = decodeImage(message.image)
-        form.append('attachments[]', file, 'image.' + file.type.slice(6))
+        if (message.image) {
+          const file = decodeImage(message.image)
+          form.append('attachments[]', file, 'image.' + file.type.slice(6))
+        } else if (message.file)
+          form.append('attachments[]', message.file.data, message.file.name)
         payload = form
       }
       const result = await request(
@@ -935,6 +1019,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
           result.account_id !== link.accountId) ||
         posted?.sourceId !== message.sourceId ||
         (message.image && !posted?.hasImage) ||
+        (message.file && posted?.file?.size !== message.file.data.size) ||
         posted?.direction !== message.direction
       )
         throw new ChatwootApiError(502, 'unexpected Chatwoot message receipt')
@@ -960,6 +1045,7 @@ export function findPlatformMessage(
     !existing ||
     existing.direction !== message.direction ||
     (message.image && !existing.hasImage) ||
+    (message.file && existing.file?.size !== message.file.data.size) ||
     existing.text !== message.text
   )
     throw new ChatwootApiError(409, 'ambiguous Chatwoot message receipt')

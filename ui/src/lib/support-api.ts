@@ -5,7 +5,15 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { ApiError, demo, getJson, type Me, sendJson, useMe } from './api'
+import {
+  ApiError,
+  demo,
+  getJson,
+  type Me,
+  sendForm,
+  sendJson,
+  useMe,
+} from './api'
 import { pickedAccount } from './console-api'
 
 // Support tickets (worker/routes/tickets.ts). open = Arc Forge acts next,
@@ -50,6 +58,7 @@ type TicketMessage = {
   kind: 'customer' | 'staff' | 'agent'
   originBox?: string
   hasImage?: boolean
+  file?: { id: string; name: string; type: string; size: number }
   sessionLink?: string
   body: string
   at: string
@@ -57,6 +66,8 @@ type TicketMessage = {
 
 export type TicketThread = {
   replyKeys?: boolean
+  // Largest PDF or text file this request takes. Missing: it takes none.
+  fileMax?: number
   ticket: Ticket
   messages: TicketMessage[]
   before?: string
@@ -142,6 +153,7 @@ export function useTicket(
       }
       return {
         replyKeys: pages[0]!.replyKeys === true,
+        fileMax: pages[0]!.fileMax,
         ticket: pages[0]!.ticket,
         messages: [...messages.values()],
       }
@@ -282,13 +294,14 @@ export function useTicketAction(
   const pending = useRef<{
     path: string
     image?: string
+    file?: File
     body: string
     requestId: string
   } | null>(null)
   return useMutation({
     mutationFn: async (
       input:
-        | { body: string; image?: string; state?: TicketState }
+        | { body: string; image?: string; file?: File; state?: TicketState }
         | { state: TicketState }
     ) => {
       if (demo) throw new Error(demoNote)
@@ -298,20 +311,30 @@ export function useTicketAction(
           !pending.current ||
           pending.current.path !== path ||
           pending.current.body !== input.body ||
-          pending.current.image !== input.image
+          pending.current.image !== input.image ||
+          pending.current.file !== input.file
         )
           pending.current = {
             path,
             body: input.body,
             image: input.image,
+            file: input.file,
             requestId: crypto.randomUUID(),
           }
         const attempt = pending.current
-        const result = await sendJson<{ messageId: number }>(
-          'POST',
-          path + '/messages',
-          { body: input.body, image: input.image, requestId: attempt.requestId }
-        )
+        let result: { messageId: number }
+        if (input.file) {
+          const form = new FormData()
+          form.set('body', input.body)
+          form.set('requestId', attempt.requestId)
+          form.set('file', input.file)
+          result = await sendForm(path + '/files', form)
+        } else
+          result = await sendJson('POST', path + '/messages', {
+            body: input.body,
+            image: input.image,
+            requestId: attempt.requestId,
+          })
         if (!Number.isSafeInteger(result.messageId) || result.messageId <= 0)
           throw new Error('Could not confirm your reply.')
         if (pending.current === attempt) pending.current = null

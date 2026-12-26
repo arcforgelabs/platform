@@ -8,6 +8,7 @@ import type { ConsoleData } from '../db'
 import type { AccountsDirectory } from '../keycloak'
 import type { GrantPolicy } from '../pg/member-grants'
 import type { Pilot } from '../self-hosted'
+import type { SupportFiles } from '../support-files'
 
 export type RouteContext = {
   url: URL
@@ -51,6 +52,8 @@ export type RouteContext = {
   provisionInChatwoot?: boolean
   syncStatusInChatwoot?: boolean
   chatwootClaims?: () => ReturnType<typeof chatwootClaimsConfig>
+  // PDF and text files on replies. Unset: the file routes answer 404.
+  supportFiles?: SupportFiles
   // The person's own account pages (routes/me-account.ts): the public
   // issuer of the arcforge realm, and the Worker secret its cookie key is
   // derived from. Absent: those routes answer 404.

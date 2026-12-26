@@ -156,6 +156,22 @@ export async function sendJson<T = unknown>(
   }
 }
 
+// One file with its fields. The browser sets the form's own content type.
+export async function sendForm<T>(path: string, form: FormData): Promise<T> {
+  const res = await fetchApi(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { accept: 'application/json', 'x-arcforge-upload': '1' },
+    body: form,
+  })
+  if (!res.ok) throw await apiErrorOf(res)
+  try {
+    return (await res.json()) as T
+  } catch {
+    throw new Error(WRITE_OUTCOME_UNKNOWN)
+  }
+}
+
 export function useMe() {
   return useQuery({
     queryKey: ['me'],

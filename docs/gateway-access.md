@@ -141,10 +141,10 @@ pinned manifest and files and reads only the ordered migration names.
 Do not substitute an apply token if the read is unavailable.
 
 Compare the result with `ui/worker/migrations/SHA256SUMS` at the same commit.
-At 0054 that file lists 53 migrations, because there is no 0019. Before the
+At 0055 that file lists 54 migrations, because there is no 0019. Before the
 update, require 42 verified entries through 0043 and pending numbers 0044
-through 0054. After a separately approved update, expect 53 entries through
-0054 and an empty pending list. Any other result requires reconciliation.
+through 0055. After a separately approved update, expect 54 entries through
+0055 and an empty pending list. Any other result requires reconciliation.
 The reader refuses a history of more than 200 entries. The observation neither verifies table contents
 nor approves a write. Keep the existing migration, backup and restore
 holds. This reader does not add a certificate command or change sudo rules.

@@ -9,6 +9,7 @@ import {
   Archive,
   ArrowDown,
   Bot,
+  FileText,
   Paperclip,
   X,
   Mail,
@@ -459,9 +460,32 @@ export function TicketBody({
                                 />
                               </a>
                             )}
-                            {(!m.hasImage || m.body !== '[Image]') && (
-                              <p className='whitespace-pre-wrap'>{m.body}</p>
+                            {m.file && (
+                              <a
+                                href={
+                                  threadPath(live, staff) +
+                                  '/files/' +
+                                  m.file.id
+                                }
+                                download={m.file.name}
+                                className='flex w-fit max-w-full items-center gap-2 rounded-xl border bg-card px-3 py-2 hover:bg-muted [&+p]:mt-2'
+                              >
+                                <FileText
+                                  aria-hidden='true'
+                                  className='size-4 shrink-0 text-muted-foreground'
+                                />
+                                <span className='min-w-0 truncate'>
+                                  {m.file.name}
+                                </span>
+                                <span className='shrink-0 text-xs text-muted-foreground'>
+                                  {fileSize(m.file.size)}
+                                </span>
+                              </a>
                             )}
+                            {!(m.hasImage && m.body === '[Image]') &&
+                              !(m.file && m.body === '[File]') && (
+                                <p className='whitespace-pre-wrap'>{m.body}</p>
+                              )}
                           </li>
                         ))}
                         {live.state === 'closed' && (
@@ -518,6 +542,7 @@ export function TicketBody({
                     moveFocusRef={moveFocusRef}
                     key={live.id}
                     allowImage={!staff && !!thread.data?.replyKeys}
+                    fileMax={staff ? undefined : thread.data?.fileMax}
                     ticket={live}
                     staff={staff}
                     act={decision}
@@ -532,10 +557,16 @@ export function TicketBody({
   )
 }
 
+const fileSize = (bytes: number) =>
+  bytes < 1_000_000
+    ? `${Math.max(1, Math.round(bytes / 1000))} KB`
+    : `${(bytes / 1_000_000).toFixed(1).replace('.0', '')} MB`
+
 function ReplyForm({
   onSent,
   moveFocusRef,
   allowImage,
+  fileMax,
   ticket,
   staff,
   act,
@@ -545,16 +576,34 @@ function ReplyForm({
   onSent: () => void
   moveFocusRef: RefObject<boolean>
   allowImage: boolean
+  fileMax?: number
   act: ReturnType<typeof useTicketAction>
 }) {
   const [body, setBody] = useState('')
   const picker = useRef<HTMLInputElement>(null)
   const [image, setImage] = useState<string>()
+  const [file, setFile] = useState<File>()
   const [reading, setReading] = useState(false)
   const [error, setError] = useState('')
   function attach(file: File) {
     if (reading || act.isPending) return
     setError('')
+    // The Worker checks the contents. This only catches a wrong pick early.
+    if (fileMax && !file.type.startsWith('image/')) {
+      if (
+        !/\.(pdf|txt|log)$/i.test(file.name) ||
+        !file.size ||
+        file.size > fileMax
+      ) {
+        setError(
+          `Choose a PDF or plain text file up to ${fileSize(fileMax)}, or an image.`
+        )
+        return
+      }
+      setImage(undefined)
+      setFile(file)
+      return
+    }
     if (
       !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
       file.size > 1_400_000
@@ -566,8 +615,10 @@ function ReplyForm({
     const reader = new FileReader()
     reader.onloadend = () => {
       setReading(false)
-      if (typeof reader.result === 'string') setImage(reader.result)
-      else setError('Could not read this image.')
+      if (typeof reader.result === 'string') {
+        setFile(undefined)
+        setImage(reader.result)
+      } else setError('Could not read this image.')
     }
     reader.readAsDataURL(file)
   }
@@ -577,6 +628,7 @@ function ReplyForm({
       onSuccess: () => {
         if (clear) onSent()
         if (clear) setImage(undefined)
+        if (clear) setFile(undefined)
         if (clear) setBody((current) => (current === body ? '' : current))
       },
     })
@@ -649,8 +701,15 @@ function ReplyForm({
       }
       onSubmit={(e) => {
         e.preventDefault()
-        if (!reading && !act.isPending && (body.trim() || image))
-          run({ body: body.trim() || '[Image]', image }, true)
+        if (!reading && !act.isPending && (body.trim() || image || file))
+          run(
+            {
+              body: body.trim() || (file ? '[File]' : '[Image]'),
+              image,
+              file,
+            },
+            true
+          )
       }}
     >
       {image && (
@@ -669,6 +728,32 @@ function ReplyForm({
             disabled={act.isPending || reading}
             onClick={() => {
               setImage(undefined)
+              setError('')
+            }}
+          >
+            <X />
+          </Button>
+        </div>
+      )}
+      {file && (
+        <div className='flex w-fit max-w-full items-center gap-2 rounded-xl border px-3 py-1 text-sm'>
+          <FileText
+            aria-hidden='true'
+            className='size-4 shrink-0 text-muted-foreground'
+          />
+          <span className='min-w-0 truncate'>{file.name}</span>
+          <span className='shrink-0 text-xs text-muted-foreground'>
+            {fileSize(file.size)}
+          </span>
+          <Button
+            type='button'
+            aria-label='Remove file'
+            variant='ghost'
+            size='icon'
+            className='size-7 shrink-0 rounded-full'
+            disabled={act.isPending}
+            onClick={() => {
+              setFile(undefined)
               setError('')
             }}
           >
@@ -719,7 +804,10 @@ function ReplyForm({
               hidden
               ref={picker}
               type='file'
-              accept='image/png,image/jpeg,image/webp'
+              accept={
+                'image/png,image/jpeg,image/webp' +
+                (fileMax ? ',.pdf,.txt,.log' : '')
+              }
               onChange={(e) => {
                 const file = e.target.files?.[0]
                 e.target.value = ''
@@ -730,8 +818,8 @@ function ReplyForm({
               type='button'
               variant='ghost'
               size='icon'
-              aria-label='Attach image'
-              title='Attach image'
+              aria-label={fileMax ? 'Attach file' : 'Attach image'}
+              title={fileMax ? 'Attach file' : 'Attach image'}
               className='size-9 rounded-full text-muted-foreground'
               disabled={act.isPending || reading}
               onClick={() => picker.current?.click()}
@@ -743,9 +831,15 @@ function ReplyForm({
         <Button
           className={staff ? undefined : 'order-last ms-auto rounded-full'}
           type='submit'
-          disabled={(!body.trim() && !image) || reading || act.isPending}
+          disabled={
+            (!body.trim() && !image && !file) || reading || act.isPending
+          }
         >
-          {staff ? 'Send to customer' : 'Send'}
+          {staff
+            ? 'Send to customer'
+            : file && act.isPending
+              ? 'Checking file…'
+              : 'Send'}
         </Button>
         {staff && (
           <Button
