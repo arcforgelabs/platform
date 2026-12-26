@@ -102,10 +102,10 @@ class RehearsalPolicy(unittest.TestCase):
 
     def test_console_plan_admission_pins_order_and_exact_source_form(self):
         sha = SHA
-        order = "console-2688-release"
+        order = "console-2588-release"
         with mock.patch.object(owner, "load"), mock.patch.object(
                 owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
-            for command in ("console-plan-2688", "console-plan-2688-status"):
+            for command in ("console-plan-2588", "console-plan-2588-status"):
                 with self.assertRaisesRegex(ValueError, "checking installed owner"):
                     owner.native_admission([command, sha, order], direct_role=True)
                 self.assertTrue(verify.call_args.args[0].endswith("/sbin/platform-role-direct"))
@@ -206,7 +206,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_mint_scripts=[], inventory_hostname=host,
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
-                self.assertEqual(route + " ^console-plan-2688(-status)? [0-9a-f]{40} console-2688-release$" in sudo, offered)
+                self.assertEqual(route + " ^console-plan-2588(-status)? [0-9a-f]{40} console-2588-release$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)

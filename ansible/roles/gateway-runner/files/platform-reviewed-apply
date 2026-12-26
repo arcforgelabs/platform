@@ -708,7 +708,7 @@ def console_listing_plan(plan, *, selected=False, full_checks=()):
     return kv, residual
 
 
-def console_2688_plan(plan):
+def console_2588_plan(plan):
     """Private comparison only. Never print plan values, addresses or diagnostics."""
     (old, new, before, after, actions), _ = console_listing_plan(plan)
     if (plan.get("resource_drift") and not console_empty_tail_drift(plan)
@@ -730,7 +730,7 @@ def console_2688_plan(plan):
             if row.get("mode") != "managed" or body["actions"] != ["update"]:
                 raise Refused("expected Worker update")
             console_artifact_fields(body, plan.get("configuration"),
-                                    expected_hash="5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872")
+                                    expected_hash="a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d")
             worker = body["after"]
             # Cloudflare 5.29.0 getAssetManifestHash over the 234 reviewed dist
             # files. #2399 deployed the same files, so no served page changes.
@@ -738,7 +738,7 @@ def console_2688_plan(plan):
             prior = body["before"]
             prior_assets = prior.get("assets")
             # The #2399 Worker. Match the protected refreshed baseline.
-            if prior.get("content_sha256") != "9c0608e8a693ed58784925da224555d8275f26e75979d9efd1ae9ae6f3d5f85b":
+            if prior.get("content_sha256") != "5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872":
                 raise Refused("prior Console Worker identity mismatch")
             if not isinstance(prior_assets, dict) or prior_assets.get("asset_manifest_sha256") != manifest:
                 raise Refused("prior Console UI identity mismatch")
@@ -760,9 +760,10 @@ def console_2688_plan(plan):
     if not database or not worker or worker["account_id"] != WARP_ACCOUNT or worker["script_name"] != "arcforge-console":
         raise Refused("missing Worker or orders database")
     bindings = {b["name"]: b for b in worker["bindings"]}
-    # #2688 keeps the credits-off cut. credits.tf omits all four bindings.
+    # #2588 keeps the credits-off cut. credits.tf omits all four bindings.
     # console_artifact_fields also requires identical before/after bindings.
-    forbidden = {"CREDITS_MODE", "CREDIT_PACKS", "METRONOME_CONFIG", "METRONOME_API_KEY",
+    forbidden = {"SANDBOX_ORDER", "SANDBOX_CHECKOUT_KEY", "SANDBOX_WEBHOOK_SECRET",
+                 "CREDITS_MODE", "CREDIT_PACKS", "METRONOME_CONFIG", "METRONOME_API_KEY",
                  "BILLING_SHADOW", "BILLING_RATED_USAGE", "BILLING_SANDBOX_PORTAL",
                  "BILLING_SANDBOX_ACCOUNT", "BILLING_SANDBOX_WEBHOOK_SECRET", "CONSOLE_PG", "CONSOLE_PG_SYSTEM"}
     required = {"CHECKOUT_DB", "CLAWS", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"}

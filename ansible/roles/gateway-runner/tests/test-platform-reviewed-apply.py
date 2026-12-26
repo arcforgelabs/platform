@@ -1852,7 +1852,7 @@ class C0testRebuild(unittest.TestCase):
                 oc.route(text)
 
 
-class Console2688(unittest.TestCase):
+class Console2588(unittest.TestCase):
     def setUp(self):
         self.direct = load("console_direct", FILES / "platform-role-direct")
         self.provider = load("console_provider", FILES / "platform-ordinary-provider")
@@ -1864,7 +1864,7 @@ class Console2688(unittest.TestCase):
         def listing(rows):
             return dict(account_id=self.account, namespace_id="kv", id="id", key_name="claws",
                         value=json.dumps(rows, separators=(",", ":")))
-        worker = dict(account_id=self.account, script_name="arcforge-console", content_sha256="9c0608e8a693ed58784925da224555d8275f26e75979d9efd1ae9ae6f3d5f85b",
+        worker = dict(account_id=self.account, script_name="arcforge-console", content_sha256="5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872",
                       content_file="bundle/dist-worker/index.js",
                       assets=dict(directory="bundle/dist", asset_manifest_sha256=self.manifest),
                       bindings=[dict(name="CLAWS", namespace_id="kv", type="kv_namespace"),
@@ -1882,8 +1882,18 @@ class Console2688(unittest.TestCase):
         self.db = resource("cloudflare_d1_database.orders[0]", db, db)
         self.plan = plan(self.kv, self.worker, self.db)
 
+    def test_no_sandbox_even_if_already_bound(self):
+        for name in ("SANDBOX_ORDER", "SANDBOX_CHECKOUT_KEY", "SANDBOX_WEBHOOK_SECRET"):
+            with self.subTest(name=name):
+                bad = copy.deepcopy(self.plan)
+                change = bad["resource_changes"][1]["change"]
+                for side in ("before", "after"):
+                    change[side]["bindings"].append(dict(name=name, type="plain_text" if name == "SANDBOX_ORDER" else "secret_text", text="fixture"))
+                with self.assertRaises(ra.Refused):
+                    ra.console_2588_plan(bad)
+
     def test_private_comparison(self):
-        ra.console_2688_plan(self.plan)
+        ra.console_2588_plan(self.plan)
         for mutate in (
             lambda a: a[1]["change"]["before"].update(content_sha256="a"*64),
             lambda a: a[1]["change"]["before"]["assets"].update(asset_manifest_sha256="b"*64),
@@ -1912,17 +1922,17 @@ class Console2688(unittest.TestCase):
             bad = copy.deepcopy(self.plan)
             mutate(bad["resource_changes"])
             with self.assertRaises(ra.Refused):
-                ra.console_2688_plan(bad)
+                ra.console_2588_plan(bad)
         for side in ("before", "after"):
             self.worker["change"][side]["bindings"].append(dict(name="BILLING_SHADOW"))
         with self.assertRaises(ra.Refused):
-            ra.console_2688_plan(self.plan)
+            ra.console_2588_plan(self.plan)
 
     def test_private_refusal_labels(self):
         shell = (FILES / "platform-tofu").read_text()
-        compare = shell[shell.index("console_2688_compare() {"):shell.index("\napply() {")]
+        compare = shell[shell.index("console_2588_compare() {"):shell.index("\napply() {")]
         def check(raw, label=None, root=FILES):
-            result = subprocess.run(["bash", "-c", compare + '\nTOOLS="$1"; console_2688_compare', "bash",
+            result = subprocess.run(["bash", "-c", compare + '\nTOOLS="$1"; console_2588_compare', "bash",
                                      str(root.parent)], input=raw, text=True, capture_output=True)
             self.assertEqual(result.stdout, "")
             self.assertEqual(result.returncode, int(label is not None))
@@ -1976,7 +1986,7 @@ class Console2688(unittest.TestCase):
         self.assertIn('dest: "{{ platform_libexec_dir }}/platform-operator-command"',
                       (role / "tasks/scripts.yml").read_text())
         shell = (FILES / "platform-tofu").read_text()
-        receipt = shell[shell.index("console_2688_receipt() {"):shell.index("console_2688_compare() {")]
+        receipt = shell[shell.index("console_2588_receipt() {"):shell.index("console_2588_compare() {")]
         branch = shell[shell.index('  elif [ "$stack" = tofu/console ] &&\n'):]
         check = branch[:branch.index("    tofu plan")]
         self.assertIn('[ "$(sha256sum <bundle/dist-worker/index.js)" = "' + self.hash + '  -" ]', check)
@@ -1999,11 +2009,11 @@ def trusted_file(path):
     return Path(%r)
 def private_journal(path, trusted):
     assert path.parent.name == "samuel-direct-console-release"
-def console_2688_receipt(journals, action, digest, status, sha):
+def console_2588_receipt(journals, action, digest, status, sha):
     assert callable(journals.journal_entries) and callable(journals.journal_append)
     print(action, digest, status, sha)
 """ % (fixed, str(selector)))
-            script = receipt + 'console_2688_receipt review fixture 0 commit\n'
+            script = receipt + 'console_2588_receipt review fixture 0 commit\n'
             def invoke():
                 return subprocess.run(["bash", "-ec", script], capture_output=True, text=True,
                                       env={"TOOLS": str(shelf), "PATH": os.environ["PATH"]})
@@ -2032,17 +2042,17 @@ def console_2688_receipt(journals, action, digest, status, sha):
         for bad in (argv + ["extra"], argv[:2] + [SHA[:12]], ["apply", "tofu/github", self.sha]):
             self.assertFalse(self.provider.console_apply(bad))
         base = dict(journal=self.direct.CONSOLE_ORDER, source=self.sha, target="tofu/console")
-        job = dict(base, job="console-2688-plan", caller="samuel", command="platform-tofu plan tofu/console")
-        earlier = dict(journal="console-2399-release-5bd54359", job="console-2399-apply")
+        job = dict(base, job="console-2588-plan", caller="samuel", command="platform-tofu plan tofu/console")
+        earlier = dict(journal="console-2688-release", job="console-2688-apply")
         entries = [dict(earlier, event="start"), dict(earlier, event="end", exit=0)]
         journals = types.SimpleNamespace(journal_file=lambda _: None, journal_entries=lambda *a, **kw: entries,
                                          journal_append=lambda _, value, durable: entries.append(value))
         def call(action, digest="a"*64, status="0", sha=self.sha):
-            self.direct.console_2688_receipt(journals, action, digest, status, sha)
+            self.direct.console_2588_receipt(journals, action, digest, status, sha)
         with patch.object(self.direct, "private_journal"):
             with self.assertRaises(ValueError):
                 call("start")
-            entries.extend([dict(base, event="open", order="https://github.com/arcforgelabs/platform/issues/2688"),
+            entries.extend([dict(base, event="open", order="https://github.com/arcforgelabs/platform/issues/2588"),
                             dict(job, event="start"), dict(job, event="end", exit=0, provider_exit=0,
                             tail=["add=0 change=1 destroy=0", "resources=cloudflare_workers_script.console"])])
             call("review")
