@@ -36,12 +36,37 @@ async function read(request) {
   return JSON.stringify(doc) === text ? doc : null
 }
 
-export async function prepaidControl(request, env, verifyAccessJwt, authorizeAdmin) {
+// Read the initialized policy authority directly. The public admin projection
+// omits generation, and its list helper can initialize records from legacy KV.
+async function inspectPolicy(env, account, pilot, request, token, authority) {
+  const state = await authority(env, '/policies/list', {}, 'policy-bindings', request.signal)
+  if (state?.initialized !== true || !Array.isArray(state.policies) || !current(request, token)) return null
+  const ids = new Set()
+  let result
+  for (const { policyId, policy } of state.policies) {
+    if (typeof policyId !== 'string' || !policyId || ids.has(policyId) || !policy ||
+        (policy.tenantId != null && typeof policy.tenantId !== 'string')) return null
+    ids.add(policyId)
+    if (policy.tenantId !== account) continue
+    if (result || !match(/^box_[bc][0-9a-hjkmnp-tv-z]{5}$/, policyId) ||
+        !match(/^policy_[0-9a-f]{32}$/, policy.generation) ||
+        policy.enabled !== true || policy.tokenRole !== 'service' ||
+        !Array.isArray(policy.providers) || !policy.providers.includes('openai')) return null
+    if (pilot) {
+      const row = pilot.policies.get(policyId)
+      if (row?.account !== account || row.generation !== policy.generation) return null
+    }
+    result = { policyId, generation: policy.generation }
+  }
+  return result
+}
+
+export async function prepaidControl(request, env, verifyAccessJwt, authorizeAdmin, authority) {
   try {
     if (env.ARC_PREPAID_CONTROL !== 'enabled') return new Response(null, { status: 404, headers })
     const action = request.url.slice(request.url.lastIndexOf('/') + 1)
     const h = request.headers
-    if (!['install', 'close', 'slot', 'identity'].includes(action) ||
+    if (!['install', 'close', 'slot', 'identity', 'policy'].includes(action) ||
         request.url !== origin + '/v1/admin/prepaid/' + action || request.method !== 'POST' ||
         h.has('origin') || h.has('cookie') || h.has('content-encoding') ||
         !match(/^application\/json(?:;\s*charset=utf-8)?$/i, h.get('content-type')) ||
@@ -65,6 +90,11 @@ export async function prepaidControl(request, env, verifyAccessJwt, authorizeAdm
         !match(/^[a-f0-9]{32}$/, nonce)) return deny()
     const pilot = pilotInventory(env)
     if (pilot && pilot.account !== account) return deny()
+    if (action === 'policy') {
+      if (env.ARC_PREPAID_INSPECT_ACCOUNT !== account || !exact(payload, [])) return deny()
+      const result = await inspectPolicy(env, account, pilot, request, token, authority)
+      return result ? Response.json({ account, nonce, result }, { headers }) : deny()
+    }
     const object = env.ARC_PREPAID_DISPATCH.getByName(account)
     let result
     if (action === 'identity') {
@@ -76,6 +106,10 @@ export async function prepaidControl(request, env, verifyAccessJwt, authorizeAdm
       if (pilot) {
         const row = pilot.policies.get(payload.allowance.policy)
         if (row?.account !== account || row.generation !== payload.allowance.generation) return deny()
+        // Recheck on each pilot renewal, never on the inference hot path.
+        const live = await inspectPolicy(env, account, pilot, request, token, authority)
+        if (!live || live.policyId !== payload.allowance.policy ||
+            live.generation !== payload.allowance.generation) return deny()
       }
       result = await object.installAllowance(payload)
     } else {

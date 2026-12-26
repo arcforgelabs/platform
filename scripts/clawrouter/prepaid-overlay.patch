@@ -26,8 +26,9 @@ diff --git a/worker/index.ts b/worker/index.ts
 index d785f47..6e8e517 100644
 --- a/worker/index.ts
 +++ b/worker/index.ts
-@@ -1,3 +1,8 @@
+@@ -1,3 +1,9 @@
 +import { DurableObject as ArcObject } from "cloudflare:workers";
++import { authorityCall as prepaidAuthority } from "./authority";
 +import { authorizeAdmin as prepaidAdmin, verifyAccessJwt as prepaidJwt } from "./access";
 +import { prepaidControl } from "./prepaid-control.mjs";
 +import { prepaidObject } from "./prepaid-dispatch.mjs";
@@ -35,11 +36,11 @@ index d785f47..6e8e517 100644
  declare const __CLAWROUTER_LARGE_RUNTIME__: boolean;
  import { emptyUsageSnapshot } from "./usage-sharding.ts";
  import { sessionUsageReport } from "./usage-report-session.ts";
-@@ -50,6 +55,7 @@ export { BudgetLedgerObject, GrantCredentialObject, UsageLedgerObject };
+@@ -50,6 +56,7 @@ export { BudgetLedgerObject, GrantCredentialObject, UsageLedgerObject };
  const handler: ExportedHandler<Env, QueueMessage> = {
    async fetch(request, env, context) {
      const ingressPath = new URL(request.url).pathname;
-+    if (ingressPath.startsWith("/v1/admin/prepaid/")) return prepaidControl(request, env, prepaidJwt, prepaidAdmin);
++    if (ingressPath.startsWith("/v1/admin/prepaid/")) return prepaidControl(request, env, prepaidJwt, prepaidAdmin, prepaidAuthority);
      if(ingressPath.startsWith('/__large_http/'))return new Response(null, { status: 404 });
      const backgroundMark = currentBackgroundMark();
      // Private responses must not pass through public correlation, logging, or CORS.
