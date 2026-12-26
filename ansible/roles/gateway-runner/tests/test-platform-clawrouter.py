@@ -776,6 +776,54 @@ class Probe(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(c.main(argv), 2)
 
+class MeterBoundary(InventoryCase):
+    def test_only_legacy_usage_sent_under_lock(self):
+        policies = [dict(policyId="box_b4x9tz", tenantId="c7k2mq"),
+                    dict(policyId="box_c235hc", tenantId="c235hc")]
+        fake = FakeRouter(policies, Meter().usage())
+        sent = []
+
+        def ingest(events):
+            with self.assertRaises(c.Refused), c.grant_inventory():
+                self.fail("inventory lock released during dispatch")
+            sent.extend(events)
+
+        for state in ("pending", "active", "blocked", "revoked"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as d:
+                self.accounts["c7k2mq"] = dict(mode="dedicated", state=state, version=1)
+                self.save_inventory()
+                previous = {"2026-11-13": 81}
+                c.save_sent(d, {"box_b4x9tz": previous})
+                sent.clear()
+                router = c.Router(CREDS, fake)
+                self.assertEqual(c.meter(router, ingest, d, Meter.NOW), 2)
+                self.assertEqual(c.meter(router, ingest, d, Meter.NOW), 0)
+                self.assertEqual([e["customer_id"] for e in sent], ["c235hc"] * 2)
+                self.assertEqual(c.load_sent(d)["box_b4x9tz"], previous)
+
+    def test_unclassified_or_duplicate_stops_before_any_usage(self):
+        policy = dict(policyId="box_c235hc", tenantId="c235hc")
+        for other in [dict(policyId="box_b4x9tz", tenantId="c00001"),
+                      dict(policy, tenantId="c7k2mq"), dict(policyId="box_b4x9tz")]:
+            with self.subTest(other=other), tempfile.TemporaryDirectory() as d:
+                start(d, "fresh")
+                fake = FakeRouter([policy, other], Meter().usage())
+                with self.assertRaises(c.Refused):
+                    c.meter(c.Router(CREDS, fake), self.fail, d, Meter.NOW)
+                self.assertEqual(len(fake.calls), 1)
+                self.assertIsNone(c.load_sent(d))
+
+    def test_baseline_does_not_claim_dedicated_usage(self):
+        self.accounts["c235hc"] = dict(mode="dedicated", state="active", version=1)
+        self.save_inventory()
+        fake = FakeRouter([dict(policyId="box_c235hc", tenantId="c235hc")])
+        with tempfile.TemporaryDirectory() as d:
+            start(d, "baseline")
+            self.assertEqual(c.meter(c.Router(CREDS, fake), self.fail, d, Meter.NOW), 0)
+            self.assertEqual(c.load_sent(d), {})
+            self.assertEqual(len(fake.calls), 1)
+
+
 class Meter(unittest.TestCase):
     NOW = 1_794_600_000  # 2026-11-13 UTC
 
