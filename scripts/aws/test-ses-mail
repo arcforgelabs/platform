@@ -23,6 +23,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADMIN = "111122223333"
 MAIL = "444455556666"
+SOURCES = "192.0.2.10/32,2001:db8::10/128,192.0.2.11/32,2001:db8::11/128"
 KEY_ID = "AKIASYNTHETIC0000000"
 SECRET = "synthetic/secret+access/key0000000000000"
 
@@ -120,14 +121,14 @@ class SesMail(unittest.TestCase):
         return open(os.path.join(self.d, "log")).read()
 
     def test_setup_makes_a_send_only_user_and_prints_the_tokens(self):
-        r = self.run_script("setup", SOURCE_IPS="192.0.2.10/32,2001:db8::10/128", NOTIFY_EMAIL="ops@example.invalid")
+        r = self.run_script("setup", SOURCE_IPS=SOURCES, NOTIFY_EMAIL="ops@example.invalid")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(json.dumps(["a" * 32, "b" * 32, "c" * 32]).replace(" ", ""), r.stdout)
         st = json.load(open(os.path.join(self.d, "policy.json")))["Statement"]
         self.assertEqual(len(st), 1)
         self.assertEqual(st[0]["Action"], "ses:SendRawEmail")
         self.assertEqual(st[0]["Condition"]["StringEquals"]["ses:FromAddress"], "noreply@accounts.arcforge.au")
-        self.assertEqual(st[0]["Condition"]["IpAddress"]["aws:SourceIp"], ["192.0.2.10/32", "2001:db8::10/128"])
+        self.assertEqual(st[0]["Condition"]["IpAddress"]["aws:SourceIp"], SOURCES.split(","))
         self.assertTrue(all(":%s:" % MAIL in res for res in st[0]["Resource"]))
         log = self.log()
         self.assertIn("--suppression-options SuppressedReasons=BOUNCE,COMPLAINT", log)
@@ -136,8 +137,22 @@ class SesMail(unittest.TestCase):
         self.assertIn("create-user --path /keycloak-mail/", log)
         self.assertNotIn("login-profile", log)
 
+    def test_setup_rejects_incomplete_or_broad_sources_before_any_mail_account_write(self):
+        for sources in (
+            "192.0.2.10/32,2001:db8::10/128",
+            SOURCES.replace("2001:db8::11", "2001:db8:0:0:0:0:0:10"),
+            SOURCES.replace("192.0.2.11/32", "192.0.2.0/24"),
+            SOURCES.replace("2001:db8::11/128", "2001:db8::/64"),
+            SOURCES.replace("2001:db8::11/128", "192.0.2.12/32"),
+        ):
+            with self.subTest(sources=sources):
+                r = self.run_script("setup", SOURCE_IPS=sources, NOTIFY_EMAIL="ops@example.invalid")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("SOURCE_IPS", r.stderr)
+                self.assertNotIn("assume-role", self.log())
+
     def test_setup_alerts_by_email_only_without_delivery_delays(self):
-        self.run_script("setup", SOURCE_IPS="192.0.2.10/32", NOTIFY_EMAIL="ops@example.invalid")
+        self.run_script("setup", SOURCE_IPS=SOURCES, NOTIFY_EMAIL="ops@example.invalid")
         log = self.log()
         self.assertIn('"Sid":"EmailSubscriptionsOnly"', log)
         self.assertIn('"MatchingEventTypes":["BOUNCE","COMPLAINT","REJECT","RENDERING_FAILURE"]', log)

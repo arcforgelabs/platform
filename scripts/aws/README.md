@@ -49,7 +49,7 @@ records and `tofu/keycloak` (`mail-ses.tf`, no AWS provider) has the switch. So 
 sign-up or mail needs an AWS sign-in.
 
 ```text
-Keycloak (prod-keycloak) --SMTP 2587, IAM user keycloak-ses-smtp--> SES Sydney --> inbox
+Keycloak (prod-keycloak and prod-keycloak-2) --SMTP 2587, IAM user keycloak-ses-smtp--> SES Sydney --> inbox
                                          bounces and complaints --> SNS topic --> email
 ```
 
@@ -72,7 +72,12 @@ Rules:
 - Alerts are email only, for bounces, complaints, rejects and rendering
   failures (no delivery delays, which repeat). SNS sends 1,000 alert emails a
   month free; `guards` closes every paid path around them.
+- Before setup, check the public addresses of both customer Keycloak hosts.
+  Set `SOURCE_IPS` to four comma-separated entries, one IPv4 /32 and one IPv6
+  /128 per host. The `public_ips` output covers only the first host.
+  Setup checks the count and format. The operator verifies host ownership.
+  After setup, compare all four entries in `send-signin-mail` with the live hosts.
 - The mail user can only `ses:SendRawEmail` as the sign-in sender, through
-  this identity and set, from prod-keycloak's addresses. It has no console
+  this identity and set, from the two servers' addresses. It has no console
   password. It is the only long-lived AWS key (register row
   `keycloak-ses-smtp-key`); no AWS admin key exists outside Samuel's sign-in.
