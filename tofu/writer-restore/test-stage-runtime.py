@@ -134,7 +134,14 @@ class Runtime(unittest.TestCase):
             Vault.drain = drain
 
         @contextmanager
-        def install(assigned, pins):
+        def install(assigned, pins, *, reporters=None):
+            if role in ("watch", "broker"):
+                require(set(reporters) == ({"staff", "linode", "planner"} if role == "watch" else {"staff"}))
+                for name, peer in reporters.items():
+                    require(peer.pid == self.report_pids[name])
+                    peer.alive()
+            else:
+                require(reporters is None)
             require(assigned == role and type(pins) is ipc.Pins and getattr(pins, role).pid == os.getpid())
             window, attempt = pins.window, pins.attempt
             if role == "watch":
@@ -201,6 +208,17 @@ class Runtime(unittest.TestCase):
         self.addCleanup(os.close, peer.pidfd)
         watchdog = self.enterContext(subprocess.Popen(["/bin/sleep", "15"]))
         self.addCleanup(watchdog.terminate)
+        staff = self.enterContext(subprocess.Popen(["/bin/sleep", "15"]))
+        self.addCleanup(staff.terminate)
+        linode = self.enterContext(subprocess.Popen(["/bin/sleep", "15"], user=61005, group=61005, extra_groups=[]))
+        self.addCleanup(linode.terminate)
+        self.report_pids = dict(planner=planner.pid, staff=staff.pid, linode=linode.pid)
+        rows = {}
+        for key, pid in self.report_pids.items():
+            fd = os.pidfd_open(pid)
+            self.addCleanup(os.close, fd)
+            uid = 61005 if key == "linode" else 0
+            rows[key] = [*stage_launch._birth(ipc.Party(pid, uid, uid, fd)), uid, uid]
         guard = os.pidfd_open(watchdog.pid)
         self.addCleanup(os.close, guard)
         for role, uid in self.ids.items():
@@ -225,6 +243,10 @@ class Runtime(unittest.TestCase):
             packet = dict(window=vars(window), attempt=vars(attempt), role=role, deadline_ns=deadline)
             if role == "issuer":
                 packet["planner"] = stage_launch._birth(peer)
+            if role == "watch":
+                packet["reporters"] = rows
+            if role == "broker":
+                packet["reporters"] = dict(staff=rows["staff"])
             wire.send(sock, packet)
         users = {"writer-stage-"+r: SimpleNamespace(pw_uid=u, pw_gid=u) for r, u in self.ids.items()}
         with patch.object(channels.pwd, "getpwnam", side_effect=users.__getitem__):

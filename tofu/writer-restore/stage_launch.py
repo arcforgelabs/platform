@@ -120,6 +120,27 @@ def resolve_planner(pins):
     return planner
 
 
+def _reporters(role, rows, launcher, resources):
+    expected = {"staff", "linode", "planner"} if role == "watch" else {"staff"}
+    require(role in ("watch", "broker") and type(rows) is dict and set(rows) == expected)
+    peers = {}
+    used = {os.getpid(), launcher}
+    for name, row in rows.items():
+        require(type(row) is list and len(row) == 4 and all(type(v) is int for v in row))
+        pid, ticks, uid, gid = row
+        require(pid > 1 and pid not in used and ticks > 0)
+        require((uid > 0 and gid > 0) if name == "linode" else uid == gid == 0)
+        used.add(pid)
+        fd = os.pidfd_open(pid)
+        resources.callback(os.close, fd)
+        peer = Party(pid, uid, gid, fd)
+        status = dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines())
+        require(status["Uid"].split() == [str(uid)] * 4 and status["Gid"].split() == [str(gid)] * 4
+                and _birth(peer) == [pid, ticks])
+        peers[name] = peer
+    return peers
+
+
 def receive_window(role):
     """First instruction of each installed isolated worker after trusted imports."""
     _private()
@@ -135,11 +156,28 @@ def receive_window(role):
         fields = {"window", "attempt", "deadline_ns", "role"}
         if role == "issuer":
             fields.add("planner")
+        elif role in ("watch", "broker"):
+            fields.add("reporters")
         require(set(msg) == fields and msg["role"] == role)
         window, attempt = Window(**msg["window"]), Attempt(**msg["attempt"])
         window.check(attempt)
         deadline = msg["deadline_ns"]
         require(type(deadline) is int and 0 < deadline - time.monotonic_ns() <= 1200_000_000_000)
+        if role in ("watch", "broker"):
+            with ExitStack() as resources:
+                peers = _reporters(role, msg["reporters"], expected[0], resources)
+                ports = channels.worker(role, sock, window, attempt, deadline)
+                try:
+                    excluded = {getattr(ports.pins, key).pid for key in ROLES}
+                    for peer in peers.values():
+                        require(peer.pid not in excluded)
+                        peer.alive()
+                    ports._resources.enter_context(resources.pop_all())
+                    ports.reporters = peers
+                    return ports
+                except BaseException:
+                    ports.close()
+                    raise
         if role != "issuer":
             return channels.worker(role, sock, window, attempt, deadline)
         with ExitStack() as resources:
@@ -354,12 +392,20 @@ def supervise(window, attempt, hashes, binding):
     try:
         pins = Pins(**parties, window=window, attempt=attempt, deadline_ns=end)
         linode, planner = _fifth(pins, ids, pid, fd, binding)
+        excluded = {os.getpid(), pid, planner.pid, linode.pid, *(p.pid for p in parties.values())}
+        import stage_report_identity
+        staff = stage_report_identity.identity(pins, excluded)
         for role, sock in controls.items():
             require(not select.select([fd], [], [], 0)[0] and time.monotonic_ns() < end)
             sock.setblocking(False)
             msg = dict(role=role, window=vars(window), attempt=vars(attempt), deadline_ns=end)
             if role == "issuer":
                 msg["planner"] = _birth(planner)
+            elif role == "broker":
+                msg["reporters"] = dict(staff=staff)
+            elif role == "watch":
+                msg["reporters"] = dict(staff=staff, planner=[*_birth(planner), 0, 0],
+                                        linode=[*_birth(linode), linode.uid, linode.gid])
             wire.send(sock, msg)
         # The owner is released last. Before that no credential can be issued.
         require(channels.supervisor(controls, pins, fd) is True)

@@ -35,7 +35,6 @@ class Broker:
     principal: str
     group: str
     mint: object
-    staff: Party
     isolated: object
     volatile_scratch: object
     cleanup_armed: object
@@ -54,9 +53,6 @@ class Watcher:
     read: object
     operator: object
     steps_dir: int
-    linode: Party
-    planner: Party
-    staff: Party
 
 
 @dataclass(frozen=True)
@@ -92,8 +88,7 @@ def _watcher(local):
 
 
 @contextmanager
-def _broker(pins, local, current):
-    peer = local.staff
+def _broker(pins, local, current, peer):
     require(type(peer) is Party and peer.uid == peer.gid == 0 and peer.pid > 1
             and peer.pid not in {getattr(pins, r).pid for r in _TYPES}
             and all(callable(f) for f in (local.isolated, local.volatile_scratch,
@@ -142,11 +137,16 @@ def bind(role, implementation):
     used = False
 
     @contextmanager
-    def install(actual, pins):
+    def install(actual, pins, *, reporters=None):
         nonlocal used
         require(not used)
         used = True
         require(role == actual and runtime.INSTALLATION is install)
+        if role in ("watch", "broker"):
+            expected = {"staff", "linode", "planner"} if role == "watch" else {"staff"}
+            require(type(reporters) is dict and set(reporters) == expected)
+        else:
+            require(reporters is None)
         pin = _identity(role, pins)
 
         def current():
@@ -162,11 +162,11 @@ def bind(role, implementation):
             if role in ("watch", "broker"):
                 provider.GROUP = provider._id(local.group)
             if role == "broker":
-                with _broker(pins, local, current) as bound:
+                with _broker(pins, local, current, reporters["staff"]) as bound:
                     yield bound
             elif role == "watch":
                 view = _watcher(local)
-                with reports.collect(pins, local.steps_dir, local.linode, local.planner, local.staff) as evidence:
+                with reports.collect(pins, local.steps_dir, **reporters) as evidence:
                     view.bind_file = evidence.bind_file
                     yield view
             elif role == "issuer":

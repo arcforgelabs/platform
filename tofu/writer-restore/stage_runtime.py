@@ -189,7 +189,8 @@ def run(role):
         try:
             p = ports.pins
             require(getattr(p, role).pid == os.getpid())
-            with INSTALLATION(role, p) as local:
+            kwargs = {"reporters": ports.reporters} if role in ("watch", "broker") else {}
+            with INSTALLATION(role, p, **kwargs) as local:
                 require(services[role](ports, local) is True)
                 _left(p)
                 return True

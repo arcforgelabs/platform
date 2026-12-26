@@ -61,7 +61,7 @@ class Wiring(unittest.TestCase):
     def test_broker_aborted_lease(self):
         party = worker.Party(381, 0, 0, 11)
         self.enterContext(patch.object(worker.state, "INSTALLATION", None))
-        local = worker.Broker("a"*32, "b"*32, Mock(), party, Mock(), Mock(), Mock(), Mock(),
+        local = worker.Broker("a"*32, "b"*32, Mock(), Mock(), Mock(), Mock(), Mock(),
                               Mock(), Mock(), self.reports)
         install = self.install("broker", local)
 
@@ -81,7 +81,7 @@ class Wiring(unittest.TestCase):
         local.serve_state.side_effect = InterruptedError()
         with patch.object(worker.Party, "alive"), patch.object(worker.handoff, "connect",
                 return_value=nullcontext(object())), patch.object(staff, "account", account), patch.object(
-                worker.state, "lease", lease), self.assertRaises(InterruptedError), install("broker", self.pins):
+                worker.state, "lease", lease), self.assertRaises(InterruptedError), install("broker", self.pins, reporters=dict(staff=party)):
             self.fail("aborted lease")
         self.assertTrue(self.reports_closed)
         self.assertIsNone(worker.state.INSTALLATION)
@@ -92,7 +92,7 @@ class Wiring(unittest.TestCase):
         pair = (object(), object())
         lease = self.enterContext(patch.object(worker.state, "lease", return_value=nullcontext(pair)))
         serve = Mock(return_value=nullcontext())
-        local = worker.Broker("a"*32, "b"*32, Mock(), party, Mock(), Mock(), Mock(), Mock(),
+        local = worker.Broker("a"*32, "b"*32, Mock(), Mock(), Mock(), Mock(), Mock(),
                               Mock(), serve, self.reports)
         install = self.install("broker", local)
         client = object()
@@ -109,7 +109,7 @@ class Wiring(unittest.TestCase):
 
         with patch.object(worker.Party, "alive"), patch.object(worker.handoff, "connect", channel), \
                 patch.object(staff, "account", account), patch.object(worker, "Readback") as readback, \
-                install("broker", self.pins) as result:
+                install("broker", self.pins, reporters=dict(staff=party)) as result:
             installed = worker.state.INSTALLATION
             self.assertIs(type(installed), worker.witness.StateGate)
             self.assertIs(installed.gate, local.state_gate)
@@ -135,15 +135,16 @@ class Wiring(unittest.TestCase):
                 for path in (a, b, c):
                     fds.append(os.open(path, os.O_RDONLY | os.O_DIRECTORY))
                 first = fds[0]
-                local = worker.Watcher("a"*32, "b"*32, first, fds[1], Mock(), Mock(), fds[2], Mock(), Mock(), Mock())
+                local = worker.Watcher("a"*32, "b"*32, first, fds[1], Mock(), Mock(), fds[2])
                 install = self.install("watch", local)
-                with install("watch", self.pins) as result:
-                    collect.assert_called_once_with(self.pins, fds[2], local.linode, local.planner, local.staff)
+                peers = dict(staff=Mock(), linode=Mock(), planner=Mock())
+                with install("watch", self.pins, reporters=peers) as result:
+                    collect.assert_called_once_with(self.pins, fds[2], **peers)
                     self.assertIs(result.bind_file, evidence.bind_file)
                     self.assertFalse(hasattr(result, "inventory"))
                     self.assertEqual(vars(result.evidence), {"read": local.read})
                 with self.assertRaises(RuntimeError):
-                    worker._watcher(worker.Watcher("a"*32, "b"*32, first, first, Mock(), Mock(), fds[2], Mock(), Mock(), Mock()))
+                    worker._watcher(worker.Watcher("a"*32, "b"*32, first, first, Mock(), Mock(), fds[2]))
             finally:
                 for fd in fds:
                     os.close(fd)
