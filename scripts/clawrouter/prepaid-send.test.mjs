@@ -300,6 +300,32 @@ async function localFixture(t) {
   return { ...f, wire, op, send, address }
 }
 
+test('pilot permits only pinned legacy owners and keeps the selected tenant prepaid', async t => {
+  const f = await localFixture(t)
+  const dedicated = [f.op.account, f.op.policy, f.op.generation, 'dedicated']
+  const legacy = ['c00002', 'box_b00002', 'two', 'legacy']
+  const owner = { policyId: legacy[1], credentialId: legacy[1] + '_key',
+    policy: { tenantId: legacy[0], generation: legacy[2], enabled: true } }
+  f.env.ARC_PREPAID_PILOT = JSON.stringify([dedicated, legacy])
+  assert.equal(await prepaidRoute(f.env, owner), null)
+  for (const change of [{ tenantId: f.op.account }, { tenantId: 'c00003' }, { generation: 'new' }]) {
+    assert.equal((await prepaidRoute(f.env, { ...owner, policy: { ...owner.policy, ...change } })).status, 503)
+  }
+  assert.equal((await prepaidRoute(f.env, { ...owner, credentialId: f.op.credentialId })).status, 503)
+  assert.equal((await f.send()).status, 503)
+  await f.object.installAllowance(f.wire)
+  f.env.ARC_PREPAID_SEND = 'enabled'
+  assert.equal((await f.send()).status, 200)
+  assert.equal((await f.send()).status, 409)
+  for (const rows of [[], [legacy], [legacy, dedicated], [dedicated, legacy, legacy],
+    [dedicated, legacy, [f.op.account, 'box_b00003', 'one', 'legacy']]]) {
+    f.env.ARC_PREPAID_PILOT = JSON.stringify(rows)
+    assert.equal((await prepaidRoute(f.env, owner)).status, 503)
+    assert.equal((await f.send('other')).status, 503)
+  }
+  assert.equal(f.reads(), 1)
+})
+
 test('limited pool works offline, survives restart and terminally closes', async t => {
   const f = await localFixture(t)
   const { allowanceId } = f.wire.allowance

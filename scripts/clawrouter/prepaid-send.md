@@ -169,12 +169,30 @@ and authenticated bridge transport still need installation and verification.
 ## Local allowances
 
 The overlay is still excluded by default. For a separate reviewed cut,
-ARC_PREPAID_MODE=allowance disables ticket and legacy routing for Arc boxes.
+ARC_PREPAID_MODE=allowance disables ticket and, by default, legacy routing for Arc boxes.
 Use this only once every affected box is mapped or intentionally paused.
 ARC_PREPAID_CONTROL=enabled admits the private gateway operations.
 ARC_PREPAID_SEND=enabled separately permits local dispatch. Turn off sending
 first for rollback, close all pools and import all slots before switching
 modes. Retain the same tenant object and SQLite history across upgrades.
+
+For a single-policy rollout, pin ARC_PREPAID_PILOT in the reviewed Worker
+deployment to compact JSON. The first row must be the sole dedicated policy.
+List each verified legacy policy individually after it. Example with fake IDs:
+
+```json
+[["c00001","box_b00001","one","dedicated"],["c00002","box_b00002","two","legacy"]]
+```
+
+The columns are tenant, policy ID, policy generation and route. Never generate
+legacy rows by subtracting the pilot from the customer list. Reconcile them
+against the gateway ownership inventory and authenticated live policy versions.
+Only the dedicated account can receive prepaid control commands. Missing rows,
+changed generations and mixed owners stop admission. This setting cannot be
+used in ticket mode. Freeze and drain before changing inventory, including
+rollback, and keep the enrolled account out of shared credential refresh.
+Removing the variable restores all-dedicated allowance routing. Do not remove
+it as a way to re-enable a legacy policy.
 
 Install uses the signed edge_allowance.message format, one active allocation
 per tenant. The trusted issuer locks the full amount before signing. The

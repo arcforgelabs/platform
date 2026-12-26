@@ -53,6 +53,20 @@ test('control requires explicit release and both independent authorizations', as
   assert.deepEqual(seen, [])
 })
 
+test('pilot control cannot install for a legacy account or a changed policy', async () => {
+  const { call, account, allowanceId, env, seen } = fixture()
+  env.ARC_PREPAID_MODE = 'allowance'
+  env.ARC_PREPAID_PILOT = JSON.stringify([['c00002', 'box_b00002', 'two', 'dedicated'],
+    [account, 'box_b00001', 'one', 'legacy']])
+  assert.equal((await call('close', { allowanceId })).status, 403)
+  env.ARC_PREPAID_PILOT = JSON.stringify([[account, 'box_b00001', 'one', 'dedicated']])
+  const allowance = { account, allowanceId, policy: 'box_b00001', generation: 'two' }
+  assert.equal((await call('install', { allowance, signature: 'synthetic' })).status, 403)
+  assert.deepEqual(seen, [])
+  allowance.generation = 'one'
+  assert.equal((await call('install', { allowance, signature: 'synthetic' })).status, 200)
+})
+
 test('control echoes account and nonce and exposes only the three fixed RPCs', async () => {
   const { call, allowanceId, account, nonce, seen } = fixture()
   const installation = { allowance: { account, allowanceId }, signature: 'synthetic' }
