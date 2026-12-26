@@ -32,6 +32,9 @@ Apply the Console schema and deploy the Worker before enabling a Staff grant.
 
 Legacy grants use Linode `g6-standard-2` with no inventory build line.
 A single-slot Staff grant can also use Vultr `vx1-g-2c-8g-120s`.
+For a first computer, create the canonical account file with only that
+reviewed b-prefixed cloud slot. Its grant identifies the first box even
+after removal. Do not create a placeholder order or another computer.
 For Vultr, place `build: "team-cloud"` immediately after the inventory
 `grant` line. Omit the inventory `plan` line. The reviewed grant pins the
 Sydney default (2 vCPU, 8 GB RAM, 120 GB NVMe). Include the firewall
