@@ -32,10 +32,29 @@ allows renewal of its own certificate and management of its own token.
 It has no default policy, proxy, template, extra token reader or apply access.
 The existing shared reader retains its broader permissions. The new policy
 limits the preview login only. It cannot restrict other existing principals.
-OpenBao read access also does not limit what a retrieved credential can do.
-The current Console runner identity can submit writes. Before activation,
-verify the downstream permissions and arrange separate GET-only access
-if the preview must be read-only at the Console as well.
+### Console read-only identity
+
+The order runner keeps its own write-capable token. Never copy that token
+into the preview profile. The Console switch `staff_preview_api` defaults
+to false and also requires the order API. It creates a separate Access
+application, policy and service token for `/api/runner/staff-preview`.
+The Worker checks both the preview audience and client ID. Only GET with
+an exact request ID and matching account header can read the record.
+The ordinary Staff reporting route remains POST-only.
+
+Keep previews paused while deploying the matching Worker and runner.
+Existing paid orders do not use the preview route. Check the live Access
+application and service token identities and record their expiry before
+placement. Verify that the preview identity cannot post a result or
+list orders. Never use a live write as a negative test.
+
+The root-only `platform-console staff-preview-token <exact main SHA>`
+mode requires the active installed source. It selects only the sensitive
+`staff_preview_api_token` pair, checks that neither field matches the order
+token, then sends the pair over private stdin for one Staff-approved initial
+placement. It cannot replace an existing pair. Reconcile an uncertain write
+before retrying. No workstation or operator command is granted here.
+An approved attended route and journal are still needed for live placement.
 
 ### Preview enrollment is off
 

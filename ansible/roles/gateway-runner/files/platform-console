@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed console jobs: sudo -n platform-console release-status|d1-history|migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test [stamp]|pg-restore [stamp]|pg-backup-key main|<main SHA>.
+"""Fixed console jobs: sudo -n platform-console release-status|d1-history|migrate|stripe-values|runner-token|staff-preview-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test [stamp]|pg-restore [stamp]|pg-backup-key main|<main SHA>.
 
 migrate: applies ui/worker/migrations to the console's D1 order database
 from a copy of merged main (scripts/console/migrate.py).
@@ -460,6 +460,37 @@ def pilot_handoff(dest, env, expected_id, out=None):
     return 0
 
 
+def staff_preview_token(dest, env):
+    """Initial placement only. No file copy, fallback or replacement."""
+    out = provider_run([PLATFORM_TOFU, "output", "tofu/console"], cwd=dest, env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if out.returncode:
+        raise Refused("could not read approved Console outputs")
+    try:
+        outputs = json.loads(out.stdout)
+        def pair(name):
+            entry = outputs[name]
+            value = entry["value"]
+            if (entry["sensitive"] is not True or not isinstance(value, dict)
+                    or set(value) != {"client_id", "client_secret"}
+                    or not all(type(v) is str and v.strip() == v and v for v in value.values())):
+                raise ValueError()
+            return value
+        token = pair("staff_preview_api_token")
+        writer = pair("order_runner_api_token")
+        if any(token[key] == writer[key] for key in token):
+            raise ValueError()
+    except (TypeError, KeyError, ValueError):
+        raise Refused("separate sensitive preview and order credentials required") from None
+    # Only public placement status and the Staff approval prompt may reach
+    # the terminal. place-key owns validation, Staff approval and CAS.
+    done = subprocess.run([PLACE_KEY, "--openbao", "plan/staff-runner.env", "RUNNER_SERVICE"],
+                          input=json.dumps(token).encode(), env=env)
+    if done.returncode:
+        raise Refused("verify Staff preview placement before any retry")
+    return 0
+
+
 def runner_token(dest, env):
     # platform-tofu output takes the console stack's lock itself.
     out = provider_run([PLATFORM_TOFU, "output", "tofu/console"], cwd=dest, env=env, stdout=subprocess.PIPE)
@@ -902,7 +933,7 @@ def release_status(dest):
     return 0
 
 
-MODES = ("release-status", "d1-history", "migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values",
+MODES = ("release-status", "d1-history", "migrate", "stripe-values", "runner-token", "staff-preview-token", "account-values", "metronome-values", "box-status-values",
          "pg-setup", "pg-count", "pg-copy", "pg-copy-back", "pg-backups", "pg-restore-test", "pg-restore",
          "pg-backup-key", "pg-watch", "local-pilot-handoff")
 
@@ -918,7 +949,7 @@ def main(argv, *, direct=None):
         stamp = argv.pop(1)
     if len(argv) != 2 or argv[0] not in MODES or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
-    if argv[0] in ("d1-history", "release-status") and argv[1] == "main":
+    if argv[0] in ("d1-history", "release-status", "staff-preview-token") and argv[1] == "main":
         raise Refused("Console read requires an exact main commit")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -941,16 +972,16 @@ def main(argv, *, direct=None):
     # stack's lock, so this job must not hold it.
     # Tools-only installs share the role lock. Take the publication lock
     # first when the job must keep the active source fixed through its effect.
-    pin_active_source = direct is not None or argv[0] in ("local-pilot-handoff", "d1-history", "release-status")
+    pin_active_source = direct is not None or argv[0] in ("local-pilot-handoff", "d1-history", "release-status", "staff-preview-token")
     locks = [rs.host_lock(rs.TOOLS_LOCK)] if pin_active_source else []
-    if argv[0] not in ("runner-token", "pg-backup-key", "local-pilot-handoff"):
+    if argv[0] not in ("runner-token", "staff-preview-token", "pg-backup-key", "local-pilot-handoff"):
         locks.append(rs.host_lock("console"))
     locks.append(rs.host_lock(rs.ROLE_LOCK, shared=True))
     with open(rs.CONFIG) as stream:
         repo = json.load(stream)["repo"]
     tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if argv[0] in ("local-pilot-handoff", "d1-history", "release-status"):
+    if argv[0] in ("local-pilot-handoff", "d1-history", "release-status", "staff-preview-token"):
         sha = rs.resolve(tt.github, repo, token, argv[1], trains=False)
     elif direct is None:
         sha = rs.resolve(tt.github, repo, token, argv[1])
@@ -970,10 +1001,10 @@ def main(argv, *, direct=None):
     if re.search(r"^platform-apply-console-[0-9]+-[0-9]+\.service", units.stdout, re.MULTILINE):
         raise ValueError("a console apply unit remains active")
     with tempfile.TemporaryDirectory(prefix="platform-console-", dir="/run") as dest:
-        provider_modes = ("stripe-values", "runner-token", "box-status-values", "account-values",
+        provider_modes = ("stripe-values", "runner-token", "staff-preview-token", "box-status-values", "account-values",
                           "pg-backup-key", "local-pilot-handoff")
         source = rs.installed_source()
-        if argv[0] in ("d1-history", "release-status") and (repo != "arcforgelabs/platform" or source.selected() != sha):
+        if argv[0] in ("d1-history", "release-status", "staff-preview-token") and (repo != "arcforgelabs/platform" or source.selected() != sha):
             raise Refused("Console read requires the active installed Platform source")
         if argv[0] == "local-pilot-handoff" and source.selected() != sha:
             raise ValueError("pilot handoff needs the active installed source")
@@ -1025,6 +1056,8 @@ def dispatch(rs, argv, dest, locks, stamp, sha):
         return d1_history(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
     if argv[0] == "stripe-values":
         return stripe_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+    if argv[0] == "staff-preview-token":
+        return staff_preview_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
     if argv[0] == "runner-token":
         return runner_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
     if argv[0] in ("pg-setup", "pg-count", "pg-copy", "pg-copy-back"):

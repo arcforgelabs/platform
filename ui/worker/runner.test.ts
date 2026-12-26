@@ -297,6 +297,72 @@ describe('runner API access', () => {
       await sign({ common_name: 'runner.access', email: 'a@b.example' }),
     ])
       await expect(check(token)).rejects.toBeInstanceOf(AccessError)
+    const preview = '/api/runner/staff-preview/' + ORDER
+    const build = '/api/runner/staff-box-builds/' + ORDER
+    const previewToken = await sign(
+      { common_name: 'preview.access' },
+      'preview-aud'
+    )
+    const verify = (
+      request: Request,
+      options: Parameters<typeof verifyService>[1]
+    ) => verifyService(request, { ...options, keys })
+    const dispatch = async (
+      path: string,
+      method: string,
+      token = previewToken,
+      over: Partial<RunnerEnv> = {}
+    ) =>
+      (
+        await handleRunner(
+          new Request(ORIGIN + path, {
+            method,
+            headers: {
+              'cf-access-jwt-assertion': token,
+              'X-Staff-Build-Account': 'cqrs00',
+            },
+          }),
+          env({
+            STAFF_PREVIEW_ACCESS_AUD: 'preview-aud',
+            STAFF_PREVIEW_CLIENT_ID: 'preview.access',
+            ...over,
+          }),
+          { verify }
+        )
+      ).status
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']) {
+      expect(await dispatch(preview, method)).toBe(405)
+    }
+    expect(await dispatch(build, 'POST')).toBe(403)
+    expect(await dispatch('/api/runner/orders', 'GET')).toBe(403)
+    expect(await dispatch(preview + '/extra', 'GET')).toBe(403)
+    expect(
+      await dispatch(
+        preview,
+        'GET',
+        await sign({ common_name: 'runner.access' }, 'preview-aud')
+      )
+    ).toBe(403)
+    expect(
+      await dispatch(
+        preview,
+        'GET',
+        await sign({ common_name: 'preview.access' })
+      )
+    ).toBe(403)
+    expect(
+      await dispatch(build, 'GET', await sign({ common_name: 'runner.access' }))
+    ).toBe(405)
+    expect(
+      await dispatch(preview, 'POST', previewToken, {
+        STAFF_PREVIEW_CLIENT_ID: 'runner.access',
+      })
+    ).toBe(404)
+    expect(
+      await dispatch(preview, 'POST', previewToken, {
+        STAFF_PREVIEW_ACCESS_AUD: undefined,
+      })
+    ).toBe(404)
     // A service token with an empty email claim is still the runner.
     await expect(
       check(await sign({ common_name: 'runner.access', email: '' }))

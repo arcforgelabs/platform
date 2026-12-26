@@ -1268,7 +1268,7 @@ class RunnerAPI:
         """Read one immutable Staff request. No authority or credentials in its response."""
         if not UUID.fullmatch(request_id) or not ACCOUNT_ID.fullmatch(account):
             raise Refused("invalid Staff build selector")
-        return self.call("GET", f"{self.base}/api/runner/staff-box-builds/{request_id}",
+        return self.call("GET", f"{self.base}/api/runner/staff-preview/{request_id}",
                          {**self.headers, "X-Staff-Build-Account": account})
 
     def report_staff_box(self, request_id, account, recipient, name, box, status):

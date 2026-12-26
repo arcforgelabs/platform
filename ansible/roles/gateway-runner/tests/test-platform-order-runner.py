@@ -2331,6 +2331,7 @@ class FixedGrant(unittest.TestCase):
             keys.assert_called_with("plan", "staff-runner", "RUNNER_CLIENT_ID|RUNNER_CLIENT_SECRET")
             api.call = mock.Mock()
             api.staff_build(ORDER_B, self.account)
+            self.assertEqual(api.call.call_args.args[:2], ("GET", f"{api.base}/api/runner/staff-preview/{ORDER_B}"))
             self.assertEqual(api.call.call_args.args[2]["X-Staff-Build-Account"], self.account)
 
     def test_private_preview_output(self):

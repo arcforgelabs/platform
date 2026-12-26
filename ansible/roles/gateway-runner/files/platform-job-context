@@ -596,7 +596,7 @@ class Job:
                     if not saved and not destroy:
                         raise ValueError("retirement command is not its exact saved/targeted plan flow")
         elif owner == "platform-console":
-            stack = {"stripe-values": "tofu/stripe", "runner-token": "tofu/console", "local-pilot-handoff": "tofu/console",
+            stack = {"stripe-values": "tofu/stripe", "runner-token": "tofu/console", "staff-preview-token": "tofu/console", "local-pilot-handoff": "tofu/console",
                      "pg-backup-key": "tofu/console", "box-status-values": "tofu/grafana",
                      "account-values": "tofu/keycloak-host"}.get(self.owner_args[0] if self.owner_args else "")
             if stack is None or args != ["output", stack]:
