@@ -135,6 +135,7 @@ class Channels:
     pins: Pins
     sockets: dict
     _resources: ExitStack
+    reporters: dict | None = None
 
     def close(self):
         self._resources.close()
