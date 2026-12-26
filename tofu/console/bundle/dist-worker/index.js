@@ -1909,6 +1909,7 @@ function newTicketId() {
 __name(newTicketId, "newTicketId");
 var INSERT_COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
 function toTicket(r) {
+  const box5 = AGENT_ORIGIN.exec(r.closed_by_uid ?? "")?.[1];
   return {
     id: r.id,
     account: r.account_id,
@@ -1921,7 +1922,15 @@ function toTicket(r) {
     source: r.source,
     ...r.request_channel ? { channel: r.request_channel } : {},
     created: new Date(r.created_at).toISOString(),
-    updated: new Date(r.updated_at).toISOString()
+    updated: new Date(r.updated_at).toISOString(),
+    ...r.state === "closed" && r.closed_by_name && r.closed_by_kind && r.closed_at ? {
+      closedBy: {
+        name: r.closed_by_name,
+        kind: r.closed_by_kind,
+        at: new Date(r.closed_at).toISOString(),
+        ...box5 ? { box: box5 } : {}
+      }
+    } : {}
   };
 }
 __name(toTicket, "toTicket");
@@ -2195,6 +2204,34 @@ async function acceptsCreationKeys(db) {
   }
 }
 __name(acceptsCreationKeys, "acceptsCreationKeys");
+async function acceptsClosedBy(db) {
+  try {
+    await db.prepare(closedByProbe).all();
+    return true;
+  } catch (e) {
+    if (e instanceof Error && /no such column: closed_|column "closed_\w+" does not exist/i.test(
+      e.message
+    ))
+      return false;
+    throw e;
+  }
+}
+__name(acceptsClosedBy, "acceptsClosedBy");
+var closedByProbe = "SELECT closed_by_uid, closed_by_name, closed_by_kind, closed_at FROM support_tickets LIMIT 0";
+async function closedByWrite(db, state, actor, now) {
+  if (!await acceptsClosedBy(db)) return { set: "", args: [] };
+  if (state !== "closed")
+    return {
+      set: ", closed_by_uid = NULL, closed_by_name = NULL, closed_by_kind = NULL, closed_at = NULL",
+      args: []
+    };
+  const keep = /* @__PURE__ */ __name((column, value = "?") => `, ${column} = CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END`, "keep");
+  return {
+    set: keep("closed_by_uid") + keep("closed_by_name") + keep("closed_by_kind") + keep("closed_at", "CAST(? AS BIGINT)"),
+    args: [actor.by, actor.name, actor.kind, now]
+  };
+}
+__name(closedByWrite, "closedByWrite");
 async function acceptsReplyKeys(db) {
   try {
     await db.prepare(keyProbe).all();
@@ -2234,26 +2271,27 @@ async function reply(db, ticket, input2, now = Date.now()) {
       400,
       "This ticket is full. Open a new ticket and name this one."
     );
-  await db.batch([
-    insertMessage(db, ticket.id, input2, now),
-    ticketStateWrite(
-      db,
-      ticket.id,
-      input2.state,
-      now,
-      input2.syncStatusInChatwoot
-    )
-  ]);
+  const state = await ticketStateWrite(
+    db,
+    ticket.id,
+    input2.state,
+    input2,
+    now,
+    input2.syncStatusInChatwoot
+  );
+  await db.batch([insertMessage(db, ticket.id, input2, now), state]);
 }
 __name(reply, "reply");
-async function updateCustomerState(db, ticket, state, sync = false) {
+async function updateCustomerState(db, ticket, state, actor, sync = false) {
   const previous2 = Date.parse(ticket.updated);
   const now = Math.max(Date.now(), previous2 + 1);
+  const closed = await closedByWrite(db, state, actor, now);
   const write2 = sync ? db.prepare(
-    "UPDATE support_tickets SET state = ?, updated_at = ?, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
+    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set}, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
   ).bind(
     state,
     now,
+    ...closed.args,
     crypto.randomUUID(),
     now,
     ticket.id,
@@ -2261,25 +2299,34 @@ async function updateCustomerState(db, ticket, state, sync = false) {
     previous2,
     ticket.state
   ) : db.prepare(
-    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?"
-  ).bind(state, now, ticket.id, ticket.account, previous2, ticket.state);
+    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
+  ).bind(
+    state,
+    now,
+    ...closed.args,
+    ticket.id,
+    ticket.account,
+    previous2,
+    ticket.state
+  );
   return (await write2.run()).meta.changes === 1;
 }
 __name(updateCustomerState, "updateCustomerState");
-async function setState(db, id3, state, now = Date.now(), syncStatusInChatwoot = false) {
-  await ticketStateWrite(db, id3, state, now, syncStatusInChatwoot).run();
+async function setState(db, id3, state, actor, now = Date.now(), syncStatusInChatwoot = false) {
+  await (await ticketStateWrite(db, id3, state, actor, now, syncStatusInChatwoot)).run();
 }
 __name(setState, "setState");
-function ticketStateWrite(db, id3, state, now, syncStatusInChatwoot = false) {
+async function ticketStateWrite(db, id3, state, actor, now, syncStatusInChatwoot = false) {
+  const closed = await closedByWrite(db, state, actor, now);
   return syncStatusInChatwoot ? db.prepare(
     `
-        UPDATE support_tickets SET state = ?, updated_at = ?,
+        UPDATE support_tickets SET state = ?, updated_at = ?${closed.set},
           chatwoot_status_revision = ?, chatwoot_status_check_at = ?
         WHERE id = ?
       `
-  ).bind(state, now, crypto.randomUUID(), now, id3) : db.prepare(
-    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, now, id3);
+  ).bind(state, now, ...closed.args, crypto.randomUUID(), now, id3) : db.prepare(
+    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?`
+  ).bind(state, now, ...closed.args, id3);
 }
 __name(ticketStateWrite, "ticketStateWrite");
 async function renameTicket(db, ticket, title) {
@@ -4464,6 +4511,9 @@ async function applySnapshot(db, claim3, link, snapshot2, now) {
     (latest4, message2) => Math.max(latest4, Math.round(message2.createdAt * 1e3)),
     0
   );
+  const closing = snapshot2.state === "closed";
+  const keep = /* @__PURE__ */ __name((column, value) => `, ${column} = ${closing ? `CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END` : "NULL"}`, "keep");
+  const closedBy = await acceptsClosedBy(db) ? keep("closed_by_uid", "'chatwoot'") + keep("closed_by_name", "'Arc Forge Support'") + keep("closed_by_kind", "'staff'") + keep("closed_at", "CAST(? AS BIGINT)") : "";
   await db.batch([
     // Hold the queue row through the batch so a new revision cannot interrupt
     // the write or make stale data eligible after an expired lease is reclaimed.
@@ -4487,7 +4537,7 @@ async function applySnapshot(db, claim3, link, snapshot2, now) {
     ).bind(link.ticket_id, ...leaseArgs),
     db.prepare(
       `
-      UPDATE support_tickets SET state = ?, updated_at = ?
+      UPDATE support_tickets SET state = ?, updated_at = ?${closedBy}
        WHERE id = ? AND updated_at = ? AND (state <> ? OR updated_at < ?)
          AND chatwoot_status_revision IS NULL
          AND EXISTS (
@@ -4500,6 +4550,7 @@ async function applySnapshot(db, claim3, link, snapshot2, now) {
     ).bind(
       snapshot2.state,
       now,
+      ...closedBy && closing ? [now] : [],
       link.ticket_id,
       link.ticket_updated_at,
       snapshot2.state,
@@ -29239,7 +29290,14 @@ async function route(request, db, self, claws, provisionInChatwoot, syncStatusIn
   const v = await body(request, ["state"]);
   if (v.state !== "open" && v.state !== "closed")
     throw new HttpError(400, "An agent can close or open a ticket again.");
-  await setState(db, ticket.id, v.state, void 0, syncStatusInChatwoot);
+  await setState(
+    db,
+    ticket.id,
+    v.state,
+    { by: `agent:${self}`, name, kind: "agent" },
+    void 0,
+    syncStatusInChatwoot
+  );
   await log(`support.${v.state}`, ticket.id);
   return json({ ok: true });
 }
@@ -33724,6 +33782,16 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON support_read_positions TO console_system
     sql: `
 ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_attempted_at BIGINT;
 ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_note_id BIGINT;
+`
+  },
+  {
+    version: 30,
+    d1: ["0054"],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN closed_by_uid TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_by_name TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_by_kind TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_at BIGINT;
 `
   }
 ];
@@ -39122,7 +39190,6 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   );
   const uid2 = ctx.identity.uid;
   const db = await ctx.data.forAccount(account2);
-  const attach = /* @__PURE__ */ __name((tickets) => withReceipts(ctx.data.system(), uid2, tickets), "attach");
   const blocked = /* @__PURE__ */ new Map();
   let groupPaths;
   const hidden4 = /* @__PURE__ */ __name(async (box5) => {
@@ -39135,6 +39202,18 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     blocked.set(box5, check);
     return check;
   }, "hidden");
+  const attach = /* @__PURE__ */ __name(async (tickets) => withReceipts(
+    ctx.data.system(),
+    uid2,
+    await Promise.all(
+      tickets.map(async (t) => {
+        if (!t.closedBy?.box) return t;
+        const { box: box5, ...closedBy } = t.closedBy;
+        if (await hidden4(box5)) closedBy.name = "OpenClaw";
+        return { ...t, closedBy };
+      })
+    )
+  ), "attach");
   const gone = /* @__PURE__ */ __name(async (t) => await hidden4(t.box) || await hidden4(t.originBox), "gone");
   const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
   if (!ticketId) {
@@ -39223,7 +39302,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       if (!ticket3) return null;
       if (ticket3 === "conflict") return json({ error: "Request changed" }, 409);
       if (!await mayRead(ticket3)) throw new HttpError(404, "not found");
-      return json({ ticket: ticket3 });
+      return json({ ticket: (await attach([ticket3]))[0] });
     }, "replay");
     const accepted = await replay();
     if (accepted) return accepted;
@@ -39359,7 +39438,13 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   if (v.state !== "open" && v.state !== "closed")
     throw new HttpError(400, "A customer can close or open a ticket again.");
-  if ("expectedUpdated" in v && v.expectedUpdated !== ticket.updated || !await updateCustomerState(db, ticket, v.state, ctx.syncStatusInChatwoot))
+  if ("expectedUpdated" in v && v.expectedUpdated !== ticket.updated || !await updateCustomerState(
+    db,
+    ticket,
+    v.state,
+    { by: uid2, name: ctx.identity.name || "Customer", kind: "customer" },
+    ctx.syncStatusInChatwoot
+  ))
     return json(
       { error: "Refresh this request before changing its status." },
       409
@@ -39442,7 +39527,18 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
     return json({ ok: true });
   }
   const state = pickState(v.state);
-  await setState(db, ticket.id, state, void 0, ctx.syncStatusInChatwoot);
+  await setState(
+    db,
+    ticket.id,
+    state,
+    {
+      by: ctx.identity.uid,
+      name: ctx.identity.name || "Arc Forge support",
+      kind: "staff"
+    },
+    void 0,
+    ctx.syncStatusInChatwoot
+  );
   await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id);
   return json({ ok: true });
 }

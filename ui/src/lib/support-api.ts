@@ -26,6 +26,8 @@ export type Ticket = {
   channel?: 'email' | 'sms'
   created: string
   updated: string
+  // Missing on a request closed before the console recorded it.
+  closedBy?: { name: string; kind: TicketMessage['kind']; at: string }
 }
 
 const requestChannelLabels = {

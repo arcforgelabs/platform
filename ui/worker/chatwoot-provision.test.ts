@@ -367,8 +367,20 @@ it('keeps open requests ahead of waiting requests in the recovery list', async (
   const closed = await openTicket('ctest1', 10)
   const waiting = await openTicket('ctest1', 11)
   const open = await openTicket('ctest1', 12)
-  await setState(db, closed.id, 'closed', 20)
-  await setState(db, waiting.id, 'waiting', 20)
+  await setState(
+    db,
+    closed.id,
+    'closed',
+    { by: 'desk', name: 'Sam', kind: 'staff' },
+    20
+  )
+  await setState(
+    db,
+    waiting.id,
+    'waiting',
+    { by: 'desk', name: 'Sam', kind: 'staff' },
+    20
+  )
   const config = {
     accountId: 42,
     inboxIds: new Set([7]),

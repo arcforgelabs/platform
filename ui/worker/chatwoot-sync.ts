@@ -31,6 +31,7 @@ import {
 import type { ChatwootSyncHint } from './chatwoot-webhook'
 import type { ConsoleDb } from './db'
 import { importContactSeen } from './support-read'
+import { acceptsClosedBy } from './support-tickets'
 
 type Reader = ReturnType<typeof createChatwootReader>
 type Snapshot = Awaited<ReturnType<typeof readLinkedChatwootConversation>>
@@ -100,6 +101,18 @@ async function applySnapshot(
     0
   )
 
+  // Chatwoot does not say who changed the status. Name the team on a new close,
+  // keep a name already recorded here, and clear it on a reopen.
+  const closing = snapshot.state === 'closed'
+  const keep = (column: string, value: string) =>
+    `, ${column} = ${closing ? `CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END` : 'NULL'}`
+  const closedBy = (await acceptsClosedBy(db))
+    ? keep('closed_by_uid', "'chatwoot'") +
+      keep('closed_by_name', "'Arc Forge Support'") +
+      keep('closed_by_kind', "'staff'") +
+      keep('closed_at', 'CAST(? AS BIGINT)')
+    : ''
+
   await db.batch([
     // Hold the queue row through the batch so a new revision cannot interrupt
     // the write or make stale data eligible after an expired lease is reclaimed.
@@ -130,7 +143,7 @@ async function applySnapshot(
     db
       .prepare(
         `
-      UPDATE support_tickets SET state = ?, updated_at = ?
+      UPDATE support_tickets SET state = ?, updated_at = ?${closedBy}
        WHERE id = ? AND updated_at = ? AND (state <> ? OR updated_at < ?)
          AND chatwoot_status_revision IS NULL
          AND EXISTS (
@@ -144,6 +157,7 @@ async function applySnapshot(
       .bind(
         snapshot.state,
         now,
+        ...(closedBy && closing ? [now] : []),
         link.ticket_id,
         link.ticket_updated_at,
         snapshot.state,

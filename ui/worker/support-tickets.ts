@@ -29,7 +29,12 @@ export type Ticket = {
   channel?: 'email' | 'sms'
   created: string
   updated: string
+  // Who closed it. Missing on a ticket closed before 0054.
+  closedBy?: { name: string; kind: AuthorKind; at: string; box?: string }
 }
+
+// The person, staff member or agent that changes a ticket's state.
+export type TicketActor = { by: string; name: string; kind: AuthorKind }
 
 export type TicketMessage = {
   chatRequest?: true
@@ -72,12 +77,17 @@ type Row = {
   request_channel?: Ticket['channel'] | null
   created_at: number
   updated_at: number
+  closed_by_uid?: string | null
+  closed_by_name?: string | null
+  closed_by_kind?: AuthorKind | null
+  closed_at?: number | null
 }
 
 const INSERT_COLUMNS =
   'id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at'
 
 function toTicket(r: Row): Ticket {
+  const box = AGENT_ORIGIN.exec(r.closed_by_uid ?? '')?.[1]
   return {
     id: r.id,
     account: r.account_id,
@@ -91,6 +101,19 @@ function toTicket(r: Row): Ticket {
     ...(r.request_channel ? { channel: r.request_channel } : {}),
     created: new Date(r.created_at).toISOString(),
     updated: new Date(r.updated_at).toISOString(),
+    ...(r.state === 'closed' &&
+    r.closed_by_name &&
+    r.closed_by_kind &&
+    r.closed_at
+      ? {
+          closedBy: {
+            name: r.closed_by_name,
+            kind: r.closed_by_kind,
+            at: new Date(r.closed_at).toISOString(),
+            ...(box ? { box } : {}),
+          },
+        }
+      : {}),
   }
 }
 
@@ -537,6 +560,51 @@ export async function acceptsCreationKeys(db: ConsoleDb) {
     throw e
   }
 }
+// A Worker can be live before 0054 adds the columns.
+export async function acceptsClosedBy(db: ConsoleDb) {
+  try {
+    await db.prepare(closedByProbe).all()
+    return true
+  } catch (e) {
+    if (
+      e instanceof Error &&
+      /no such column: closed_|column "closed_\w+" does not exist/i.test(
+        e.message
+      )
+    )
+      return false
+    throw e
+  }
+}
+const closedByProbe =
+  'SELECT closed_by_uid, closed_by_name, closed_by_kind, closed_at FROM support_tickets LIMIT 0'
+
+// Every state write records who closed the ticket, or clears it on a reopen.
+// Closing a closed ticket again keeps the first closer.
+async function closedByWrite(
+  db: ConsoleDb,
+  state: TicketState,
+  actor: TicketActor,
+  now: number
+) {
+  if (!(await acceptsClosedBy(db))) return { set: '', args: [] }
+  if (state !== 'closed')
+    return {
+      set: ', closed_by_uid = NULL, closed_by_name = NULL, closed_by_kind = NULL, closed_at = NULL',
+      args: [],
+    }
+  const keep = (column: string, value = '?') =>
+    `, ${column} = CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END`
+  return {
+    set:
+      keep('closed_by_uid') +
+      keep('closed_by_name') +
+      keep('closed_by_kind') +
+      keep('closed_at', 'CAST(? AS BIGINT)'),
+    args: [actor.by, actor.name, actor.kind, now],
+  }
+}
+
 export async function acceptsReplyKeys(db: ConsoleDb) {
   try {
     await db.prepare(keyProbe).all()
@@ -617,16 +685,15 @@ export async function reply(
       400,
       'This ticket is full. Open a new ticket and name this one.'
     )
-  await db.batch([
-    insertMessage(db, ticket.id, input, now),
-    ticketStateWrite(
-      db,
-      ticket.id,
-      input.state,
-      now,
-      input.syncStatusInChatwoot
-    ),
-  ])
+  const state = await ticketStateWrite(
+    db,
+    ticket.id,
+    input.state,
+    input,
+    now,
+    input.syncStatusInChatwoot
+  )
+  await db.batch([insertMessage(db, ticket.id, input, now), state])
 }
 
 // A customer must act on the revision they read. Compare in the same
@@ -635,18 +702,21 @@ export async function updateCustomerState(
   db: ConsoleDb,
   ticket: Ticket,
   state: TicketState,
+  actor: TicketActor,
   sync = false
 ) {
   const previous = Date.parse(ticket.updated)
   const now = Math.max(Date.now(), previous + 1)
+  const closed = await closedByWrite(db, state, actor, now)
   const write = sync
     ? db
         .prepare(
-          'UPDATE support_tickets SET state = ?, updated_at = ?, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?'
+          `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set}, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
         )
         .bind(
           state,
           now,
+          ...closed.args,
           crypto.randomUUID(),
           now,
           ticket.id,
@@ -656,9 +726,17 @@ export async function updateCustomerState(
         )
     : db
         .prepare(
-          'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?'
+          `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
         )
-        .bind(state, now, ticket.id, ticket.account, previous, ticket.state)
+        .bind(
+          state,
+          now,
+          ...closed.args,
+          ticket.id,
+          ticket.account,
+          previous,
+          ticket.state
+        )
   return (await write.run()).meta.changes === 1
 }
 
@@ -666,34 +744,39 @@ export async function setState(
   db: ConsoleDb,
   id: string,
   state: TicketState,
+  actor: TicketActor,
   now = Date.now(),
   syncStatusInChatwoot = false
 ): Promise<void> {
-  await ticketStateWrite(db, id, state, now, syncStatusInChatwoot).run()
+  await (
+    await ticketStateWrite(db, id, state, actor, now, syncStatusInChatwoot)
+  ).run()
 }
 
-function ticketStateWrite(
+async function ticketStateWrite(
   db: ConsoleDb,
   id: string,
   state: TicketState,
+  actor: TicketActor,
   now: number,
   syncStatusInChatwoot = false
 ) {
+  const closed = await closedByWrite(db, state, actor, now)
   return syncStatusInChatwoot
     ? db
         .prepare(
           `
-        UPDATE support_tickets SET state = ?, updated_at = ?,
+        UPDATE support_tickets SET state = ?, updated_at = ?${closed.set},
           chatwoot_status_revision = ?, chatwoot_status_check_at = ?
         WHERE id = ?
       `
         )
-        .bind(state, now, crypto.randomUUID(), now, id)
+        .bind(state, now, ...closed.args, crypto.randomUUID(), now, id)
     : db
         .prepare(
-          'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
+          `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?`
         )
-        .bind(state, now, id)
+        .bind(state, now, ...closed.args, id)
 }
 
 // A rename does not change message order or read state.
