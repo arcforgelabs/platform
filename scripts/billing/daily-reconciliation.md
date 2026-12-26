@@ -29,6 +29,26 @@ Only a verified, complete report is eligible. The comparison described in
   this observation. Event presence, a matching balance amount and an HTTP
   success alone cannot identify a rated deduction.
 
+## Confirming a deduction
+
+`balance_receipts.BalanceReceipts(delivery, read).confirmed_ids` supplies the
+cumulative transaction IDs that manual_funding needs. It is read only and has
+no installed caller. It confirms a new debit only if all of these agree:
+
+- the drop since the last wallet checkpoint equals every accepted, unconfirmed event
+- each invoice's usage equals the credit applied from this grant on that invoice
+- every invoice is in the pinned AUD unit and has a zero total
+- no other send for the grant is awaiting a lost reply when the balance falls
+- summed usage equals the original credit less the balance just read
+- each event still matches at Metronome by ID, customer, amount and metric
+
+A partly posted batch, a lost reply that has not been read back, a void, another
+product or another grant stops the read. The hold stays and new admission stops
+until a later read agrees. Invoice and balance updates can briefly differ, so a
+short refusal after a debit is expected. The grant must have no other sender.
+The invoice fields follow the public reference. Verify them once against a real
+production reply before relying on this result.
+
 ## Evidence and recovery
 
 Only counters leave the job. Use the protected database to trace the
