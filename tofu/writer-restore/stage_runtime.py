@@ -150,6 +150,7 @@ def _watch(ports, local):
             parent = _active(monitor, p)
             cutoff = Cutoff(local.cutoff_dir, p.window, parent,
                             ipc.watch_expiry(s["watch_expiry"], p), Observer(monitor, ipc.watch_probes(s["watch_probes"], p)))
+            local.bind_file(monitor, cutoff)
             pool.submit(ipc.serve_issuer_cutoff, s["issuer_cutoff"], p, cutoff)
             with local.operator(p.attempt) as conn:
                 custody.serve(conn, p.window, _Bound(cutoff, p.attempt))
@@ -168,6 +169,10 @@ def _watch(ports, local):
                 # while independent cleanup may still be recording deletion.
                 normal = supervision.result(timeout=_left(p))
             finally:
+                # The watcher must stay alive to answer the supervisor. Release
+                # both broker servers now so retirement can finish before that.
+                _shutdown(s["watch_readback"])
+                _shutdown(s["watch_broker"])
                 _shutdown(s["watch_parent"])
                 for name, _, _ in servers:
                     _shutdown(s[name])

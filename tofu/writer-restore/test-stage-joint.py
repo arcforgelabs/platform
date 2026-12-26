@@ -32,7 +32,11 @@ class Joint(unittest.TestCase):
         self.assertTrue(job.approve())
         self.first.assert_called_once_with(self.a, self.a.reservation, self.mint.return_value)
         self.second.assert_called_once_with(self.mint.return_value, self.b)
-        self.deliver.assert_called_once_with(self.root, self.root.reservation, "one", "two")
+        self.deliver.assert_called_once()
+        wrapped, reservation, first, second = self.deliver.call_args.args
+        self.assertIs(wrapped._root, self.root)
+        self.assertIs(job.INSTALLATION, self.root)
+        self.assertEqual((reservation, first, second), (self.root.reservation, "one", "two"))
         self.drop.assert_not_called()
 
     def test_admission_not_closed(self):

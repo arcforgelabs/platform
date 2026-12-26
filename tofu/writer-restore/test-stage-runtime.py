@@ -141,7 +141,11 @@ class Runtime(unittest.TestCase):
                 with self.directory("reservation") as first, self.directory("cutoff") as second:
                     yield SimpleNamespace(reservation_dir=first, cutoff_dir=second,
                                           evidence=SimpleNamespace(read=self.report),
-                                          operator=self.operator)
+                                          bind_file=lambda monitor, cutoff: None, operator=self.operator)
+                    # The real worker holds these directories and ports open
+                    # through the supervisor questions. The broker must exit
+                    # first, after retirement, without relying on ports.close().
+                    require(select.select([pins.broker.pidfd], [], [], 3)[0])
             elif role == "broker":
                 readback = Readback(window, attempt, self.local.mint, self.local.api)
                 yield SimpleNamespace(mint=self.local.mint, api=self.local.api, readback=readback)

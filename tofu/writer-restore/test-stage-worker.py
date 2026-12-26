@@ -126,19 +126,24 @@ class Wiring(unittest.TestCase):
         self.opening.assert_called_once_with(self.pins)
 
     def test_watch_results_only(self):
+        evidence = Mock()
+        collect = self.enterContext(patch.object(worker.reports, "collect", return_value=nullcontext(evidence)))
+        c = self.enterContext(tempfile.TemporaryDirectory())
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             fds = []
             try:
-                for path in (a, b):
+                for path in (a, b, c):
                     fds.append(os.open(path, os.O_RDONLY | os.O_DIRECTORY))
                 first = fds[0]
-                local = worker.Watcher("a"*32, "b"*32, first, fds[1], Mock(), Mock())
+                local = worker.Watcher("a"*32, "b"*32, first, fds[1], Mock(), Mock(), fds[2], Mock(), Mock(), Mock())
                 install = self.install("watch", local)
                 with install("watch", self.pins) as result:
+                    collect.assert_called_once_with(self.pins, fds[2], local.linode, local.planner, local.staff)
+                    self.assertIs(result.bind_file, evidence.bind_file)
                     self.assertFalse(hasattr(result, "inventory"))
                     self.assertEqual(vars(result.evidence), {"read": local.read})
                 with self.assertRaises(RuntimeError):
-                    worker._watcher(worker.Watcher("a"*32, "b"*32, first, first, Mock(), Mock()))
+                    worker._watcher(worker.Watcher("a"*32, "b"*32, first, first, Mock(), Mock(), fds[2], Mock(), Mock(), Mock()))
             finally:
                 for fd in fds:
                     os.close(fd)
