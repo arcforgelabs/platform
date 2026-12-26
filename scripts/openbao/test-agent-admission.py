@@ -17,7 +17,8 @@ import time
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 ANSIBLE = os.environ.get('ANSIBLE_PLAYBOOK', 'ansible-playbook')
 HAVEN, AEGIS, ROBOFORGE = 'prod-arc-haven', 'prod-arc-maint-01', 'prod-gw-c235hc-01'
-# The gateway's stack-key reader (#756): the one identity that is not its host's name.
+# Only the gateway may use a dedicated stack reader identity.
+PREVIEW = 'prod-forge-gateway-preview'
 GATEWAY, STACKS = 'prod-forge-gateway', 'prod-forge-gateway-stacks'
 
 
@@ -54,12 +55,52 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
         enrollment.mkdir(parents=True)
         (enrollment / 'operator-enrollment.json').write_text('{}')
         run([str(source / 'scripts/openbao/configure-staff.sh')], env=env)
+        def read(path, **kwargs):
+            return json.loads(run(['bao', 'read', '-format=json', path], env=env, **kwargs).stdout)['data']
+
+        # The shipping tree must not install the preview login.
+        assert PREVIEW not in run(['bao', 'list', 'auth/cert/certs'], env=env).stdout
+        assert 'staff-preview-reader' not in run(['bao', 'policy', 'list'], env=env).stdout
+        (source / 'scripts/openbao/staff-preview-enrollment').write_text(PREVIEW + '\n')
+        run([str(source / 'scripts/openbao/configure-staff.sh')], env=env)
+        config = read('auth/cert/certs/' + PREVIEW)
+        assert config['token_explicit_max_ttl'] == 3600 and config['token_no_default_policy']
+        assert config['token_policies'] == ['staff-preview-reader']
+        assert config['allowed_common_names'] == [PREVIEW]
+        issued = json.loads(run(['bao', 'write', '-format=json', 'pki-machines/issue/' + PREVIEW,
+                                 'common_name=' + PREVIEW], env=env).stdout)['data']
+        for key in ('certificate', 'private_key'):
+            (work / key).write_text(issued[key])
+        client = dict(env, BAO_CLIENT_CERT=str(work / 'certificate'), BAO_CLIENT_KEY=str(work / 'private_key'))
+        client.pop('BAO_TOKEN')
+        login = json.loads(run(['bao', 'write', '-format=json', 'auth/cert/login', 'name=' + PREVIEW],
+                               env=client).stdout)['auth']
+        assert login['policies'] == ['staff-preview-reader']
+        limited = dict(env, BAO_TOKEN=login['client_token'])
+        for stack in ('staff-runner', 'staff-cloud-preview', 'unrelated'):
+            for mode in ('plan', 'apply'):
+                path = f'stacks/{stack}/{mode}'
+                run(['bao', 'kv', 'put', '-mount=kv-platform', '-cas=0', path, 'test=fixture'], env=env)
+                result = subprocess.run(['bao', 'read', 'kv-platform/data/' + path],
+                                        env=limited, text=True, capture_output=True)
+                if stack != 'unrelated' and mode == 'plan':
+                    assert result.returncode == 0 and 'fixture' in result.stdout
+                else:
+                    assert result.returncode != 0 and '403' in result.stderr, path
+        for args in (['list', 'kv-platform/metadata/stacks'],
+                     ['delete', 'kv-platform/data/stacks/staff-runner/plan'],
+                     ['write', 'kv-platform/data/stacks/staff-runner/plan', 'value=fixture'],
+                     ['write', 'pki-machines/issue/' + STACKS, 'common_name=' + STACKS]):
+            result = subprocess.run(['bao', *args], env=limited, text=True, capture_output=True)
+            assert result.returncode != 0 and '403' in result.stderr, args[1]
+        run(['bao', 'token', 'revoke', '-self'], env=limited)
+        print('PASS limited Staff preview certificate and exact plan reads', flush=True)
         for name in (HAVEN, AEGIS, ROBOFORGE, STACKS):
             configured = json.loads(run(['bao', 'read', '-format=json', f'auth/cert/certs/{name}'], env=env).stdout)
             assert configured['data']['token_explicit_max_ttl'] == 3600, 'machine token hard cap missing'
         assert configured['data']['token_policies'] == ['stack-key-reader'] and configured['data']['token_no_default_policy']
         print('PASS source-owned hard one-hour token caps', flush=True)
-        for name in (HAVEN, AEGIS, ROBOFORGE, STACKS):
+        for name in (HAVEN, AEGIS, ROBOFORGE, STACKS, PREVIEW):
             run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt',
                  'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', f'/CN={name}',
                  '-keyout', str(work / f'{name}.key'), '-out', str(work / f'{name}.crt')])
@@ -71,12 +112,12 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
                  f'token_ttl={ttl}s', f'token_explicit_max_ttl={ttl}s', 'token_max_ttl=24h'], env=env)
 
         def check(label, target, certificate, allowed, *, key=None, override=None, templates=None, enabled=True,
-                  readers=None):
+                  readers=None, proxy=0):
             pair = work / 'pair'
             pair.mkdir(exist_ok=True)
             (pair / 'machine.pem').write_text((work / f'{certificate}.crt').read_text() +
                                              (work / f'{key or certificate}.key').read_text())
-            variables = dict(openbao_agent_dir=str(pair), openbao_agent_addr=env['BAO_ADDR'],
+            variables = dict(openbao_agent_dir=str(pair), openbao_agent_proxy_port=proxy, openbao_agent_addr=env['BAO_ADDR'],
                              openbao_agent_ca_cert=env['BAO_CACERT'])
             if enabled is not None:
                 variables["openbao_agent_enabled"] = enabled
@@ -119,6 +160,15 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
         check('inventory identity substitution', AEGIS, HAVEN, False, override=HAVEN)
         check('Aegis secret template refused', AEGIS, AEGIS, False, templates=[dict(path='/unused', entries=[])])
         check('Aegis disabled by default', AEGIS, AEGIS, False, enabled=None)
+        role(PREVIEW, 'staff-preview-reader')
+        check('limited preview', GATEWAY, PREVIEW, True, override=PREVIEW)
+        check('preview on another host', HAVEN, PREVIEW, False, override=PREVIEW)
+        check('preview cannot use proxy', GATEWAY, PREVIEW, False, override=PREVIEW, proxy=8100)
+        check('preview cannot share token', GATEWAY, PREVIEW, False, override=PREVIEW, readers=['deploy'])
+        role(PREVIEW, 'staff-preview-reader,stack-key-reader')
+        check('preview refuses broad policy', GATEWAY, PREVIEW, False, override=PREVIEW)
+        role(PREVIEW, 'staff-preview-reader', True)
+        check('preview refuses default policy', GATEWAY, PREVIEW, False, override=PREVIEW)
         role(STACKS, 'stack-key-reader')
         check('stack-key reader on the gateway', GATEWAY, STACKS, True, override=STACKS)
         check('stack-key reader as a host of its own', STACKS, STACKS, False)

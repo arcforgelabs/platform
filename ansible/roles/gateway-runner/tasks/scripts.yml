@@ -52,6 +52,13 @@
   ansible.builtin.assert:
     that:
       - platform_stack_key_sources is mapping
+      - platform_stack_keys_preview_only | default(false) is boolean
+      - >-
+        (platform_stack_key_sources | length == 0) or
+        ((platform_stack_keys_preview_only | default(false)) and
+         (platform_stack_key_sources.keys() | sort == ['staff-cloud-preview', 'staff-runner'])) or
+        (not (platform_stack_keys_preview_only | default(false)) and
+         (platform_stack_key_sources.keys() | intersect(['staff-runner', 'staff-cloud-preview']) | length == 0))
       - platform_stack_key_sources.values() | reject('equalto', 'openbao') | list | length == 0
       # The helper refuses the whole map for one name of another form, and
       # then no stack can run.

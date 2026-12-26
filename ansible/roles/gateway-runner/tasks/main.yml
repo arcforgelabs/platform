@@ -150,7 +150,7 @@
     name: openbao-agent
   vars:
     openbao_agent_enabled: true
-    openbao_agent_name: prod-forge-gateway-stacks
+    openbao_agent_name: "{{ 'prod-forge-gateway-preview' if platform_stack_keys_preview_only else 'prod-forge-gateway-stacks' }}"
     openbao_agent_addr: "{{ platform_stack_keys_addresses | first }}"
     openbao_agent_addrs: "{{ platform_stack_keys_addresses }}"
     # No loopback API proxy: root's helper asks the voters itself.

@@ -469,8 +469,18 @@ class RoleMap(unittest.TestCase):
             "    - ansible.builtin.include_tasks: tasks.yml\n")
         self.map = self.root / "stack-key-sources.json"
 
-    def run_role(self, sources, agent=True, address=("https://bao.example:8200", "https://bao-2.example:8200")):
-        extra = {"platform_stack_key_sources": sources, "platform_stack_keys_agent_enabled": agent,
+    def test_preview_only_requires_both_profiles_and_nothing_else(self):
+        both = {"staff-runner": "openbao", "staff-cloud-preview": "openbao"}
+        self.assertEqual(self.run_role({}, preview=True), 0)
+        self.assertNotEqual(self.run_role(both), 0)
+        self.assertNotEqual(self.run_role(both, preview=True, agent=False), 0)
+        self.assertNotEqual(self.run_role({"staff-runner": "openbao"}, preview=True), 0)
+        self.assertNotEqual(self.run_role(dict(both, logging="openbao"), preview=True), 0)
+        self.assertEqual(self.run_role(both, preview=True), 0)
+        self.assertEqual(json.loads(self.map.read_text())["stacks"], both)
+
+    def run_role(self, sources, agent=True, address=("https://bao.example:8200", "https://bao-2.example:8200"), *, preview=False):
+        extra = {"platform_stack_keys_preview_only": preview, "platform_stack_key_sources": sources, "platform_stack_keys_agent_enabled": agent,
                  "platform_stack_keys_addresses": list(address) if isinstance(address, tuple) else address, "platform_config_dir": str(self.root),
                  "platform_stack_keys_file_only": ["console"]}
         # Not root here: the same tasks, without the owner lines.
