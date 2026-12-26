@@ -21,6 +21,12 @@ class Test(unittest.TestCase):
         m.__file__ = str(source)
         exec(compile(source.read_bytes(), str(source), "exec"), m.__dict__)
         self.actions = []
+        self.tokens = []
+        self.report = object.__new__(parent.witness.Reporter)
+        self.report.lost = False
+        self.report.sock = Mock()
+        self.report.tell = Mock(return_value=True)
+        self.enterContext(patch.object(parent.witness, "_connected"))
         self.apis = []
         def login(path):
             self.assertEqual(path,parent.PATH)
@@ -87,6 +93,9 @@ class Test(unittest.TestCase):
         self.local.pins = NS(window=NS(start=now,end=self.guard.end,check=lambda a:"b"*64),
                              attempt=NS(source="4"*40,digest="5"*64,nonce="6"*64),
                              deadline_ns=time.monotonic_ns()+1199*10**9)
+        self.local.pins.watch = self.report.watch = Mock()
+        self.report.pin = self.local.pins.window.check(self.local.pins.attempt)
+        self.local.reports.return_value = nullcontext(self.report)
         yield self.conn
 
     def receive(self,pin,phase,left):
@@ -99,22 +108,29 @@ class Test(unittest.TestCase):
 
     def api(self,api,method,path,*args):
         self.apis.append(api)
+        if method == "GET":
+            return dict(page=1, pages=1, results=len(self.tokens), data=list(self.tokens))
         self.actions.append(method)
         if method=="POST":
             self.status = 200
+            self.tokens.append(dict(args[0],id=66))
             return dict(args[0],id=66,token="s"*48)
         if method=="DELETE":
+            self.tokens.clear()
             self.status = 401
             return {}
         raise AssertionError
 
     def serve(self,pin,phase,dispatch,left):
+        dispatch("inventory",(1,))
         row=dispatch("issue_once",())
         self.assertEqual(set(row),{"id","token","scopes","expiry","label"})
         if not self.finish:
             raise EOFError
+        dispatch("inventory",(1,))
         dispatch("status_once",(66,"before"))
         dispatch("delete_once",(66,))
+        dispatch("inventory",(1,))
         dispatch("status_once",(66,"after"))
         return dispatch("retired",(66,))
 
@@ -131,6 +147,33 @@ class Test(unittest.TestCase):
         self.local.claim_unwrap.return_value=False
         self.assertFalse(self.run_private())
         self.assertEqual(self.actions.count("unwrap"),1)
+
+    def test_reports_are_ordered_and_redacted(self):
+        self.assertTrue(parent.approve())
+        self.assertTrue(self.run_private())
+        self.assertEqual([c.args[:2] for c in self.report.tell.call_args_list],
+                         [(s, event) for s in ("linode-plan", "linode-apply")
+                          for event, kind in parent.witness.EVENTS[s]])
+        self.assertNotIn("s"*48, repr(self.report.tell.call_args_list))
+        self.local.reports.assert_called_once_with(self.local.pins)
+
+    def test_missing_reservation_prevents_issue(self):
+        self.assertTrue(parent.approve())
+        self.report.tell.return_value = False
+        self.assertFalse(self.run_private())
+        self.assertNotIn("POST", self.actions)
+
+    def test_report_loss_after_issue_still_deletes(self):
+        self.assertTrue(parent.approve())
+        def lose(subject, event, value):
+            if event == "issued":
+                self.report.lost = True
+            return not self.report.lost
+        self.report.tell.side_effect = lose
+        self.assertFalse(self.run_private())
+        self.assertEqual(self.actions.count("POST"), 1)
+        self.assertEqual(self.actions.count("DELETE"), 1)
+        self.assertFalse(self.tokens)
 
     def test_wrong_authority(self):
         self.expected="kv-admin/data/cloudflare/master"

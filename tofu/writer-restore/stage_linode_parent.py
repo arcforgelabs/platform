@@ -7,6 +7,7 @@ import re
 import time
 
 import stage_staff as staff
+import stage_witness as witness
 from stage_linode import MINT_SHA256, _exact
 from stage_linode_port import Port
 from stage_native import canonical, digest, require
@@ -143,7 +144,7 @@ def _unwrap(w, mint, linode, channel):
         os.environ.pop("BAO_ADDR", None)
 
 
-def _serve(w, parent, mint, phase):
+def _serve(w, parent, mint, phase, reporter):
     """Only a local trusted transport sees dispatch. No API or object export."""
     local = w.local
     w.current()
@@ -199,7 +200,8 @@ def _serve(w, parent, mint, phase):
             w.current()
             return result
 
-        require(local.serve_once(w.pin, phase, dispatch, w.remaining()) is True and complete)
+        observed = witness.linode(dispatch, reporter, phase)
+        require(local.serve_once(w.pin, phase, observed, w.remaining()) is True and complete)
         w.current()
     finally:
         try:
@@ -232,8 +234,13 @@ def _run(local):
             require(type(parent) is linode.Api and parent.curl == linode.CURL)
             w.current()
             require(channel.acknowledge(w.pin) is True)
-        _serve(w, parent, linode, "plan")
-        _serve(w, parent, linode, "apply")
+        # Both phases share one channel. A lost report must never interrupt
+        # withdrawal, but it prevents acceptance and any subsequent issue.
+        with witness.reporting(local.reports, w.pins) as reporter:
+            _serve(w, parent, linode, "plan", reporter)
+            require(reporter.lost is False)
+            _serve(w, parent, linode, "apply", reporter)
+            require(reporter.lost is False)
     finally:
         if parent is not None:
             parent.close()

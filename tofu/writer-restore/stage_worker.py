@@ -14,6 +14,7 @@ import stage_state_lease as state
 import stage_runtime as runtime
 import stage_staff as staff
 import stage_witness as witness
+import stage_report_channels as reports
 import stage_staff_channel as handoff
 
 
@@ -52,6 +53,10 @@ class Watcher:
     cutoff_dir: int
     read: object
     operator: object
+    steps_dir: int
+    linode: Party
+    planner: Party
+    staff: Party
 
 
 @dataclass(frozen=True)
@@ -75,13 +80,13 @@ def _identity(role, pins):
 def _watcher(local):
     require(callable(local.read) and callable(local.operator))
     directories = []
-    for fd in (local.reservation_dir, local.cutoff_dir):
+    for fd in (local.reservation_dir, local.cutoff_dir, local.steps_dir):
         require(type(fd) is int and fd >= 3 and not os.get_inheritable(fd))
         info = os.fstat(fd)
         require(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
                 and info.st_uid == os.getuid() and not os.listdir(fd))
         directories.append(info)
-    require(not os.path.samestat(*directories))
+    require(len({(d.st_dev, d.st_ino) for d in directories}) == 3)
     return SimpleNamespace(reservation_dir=local.reservation_dir, cutoff_dir=local.cutoff_dir,
                            evidence=SimpleNamespace(read=local.read), operator=local.operator)
 
@@ -160,7 +165,10 @@ def bind(role, implementation):
                 with _broker(pins, local, current) as bound:
                     yield bound
             elif role == "watch":
-                yield _watcher(local)
+                view = _watcher(local)
+                with reports.collect(pins, local.steps_dir, local.linode, local.planner, local.staff) as evidence:
+                    view.bind_file = evidence.bind_file
+                    yield view
             elif role == "issuer":
                 require(callable(local.serve_issuer))
                 yield local

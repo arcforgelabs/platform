@@ -11,8 +11,8 @@ A key is never requested until the watcher has stored the reservation. After
 that a lost report never stops withdrawal, and one wait is at most _SECONDS to
 send and _SECONDS for the reply. The proof stays missing.
 
-The broker and planner wrap their guards here. The watcher, Linode and
-Staff still need their own bindings before activation.
+The installed roles still require sealed identity and credential providers.
+The worker bindings follow these rules.
 
 Workers:
 - Hand the installed objects to the wrappers, never one wrapper to another.
@@ -22,8 +22,8 @@ Workers:
 - Fence: in stage_planner_ports.bind, in the replace() that adds the issuer. The
   issuer does not exist earlier. Pricing and approval belong to stage_session's
   Session, so bind must be given the same two objects.
-- Staff: in pickup_binding.engage, around the Bound root. Install the wrapper as
-  stage_joint.INSTALLATION, so approve() asks it and not the root.
+- Staff: stage_joint.approve wraps the installed root during the handoff.
+  The duplicate watcher pidfd stays open through accepted().
 - linode(): around the dispatch given to serve_once, once for each phase.
 - Each worker closes its report socket when it finishes. Otherwise serve waits
   until the window ends.
@@ -32,7 +32,7 @@ Watcher:
 - In stage_runtime._watch, call bind_file after Cutoff is made and before
   custody.serve. An earlier file report is refused and spoils the file answer.
 - Keep the watcher process, its step folder and both ledger folders open until
-  the last question is answered. Merged _watch returns and exits before that.
+  the last question is answered. The worker installation owns that lifetime.
 
 Controller:
 - Ask nothing until all four workers have finished. Each question works once.
@@ -368,7 +368,11 @@ class Witness:
                                self.pins.window.end - time.time())
                     require(left > 0)
                     sock.settimeout(left)
-                    if not sock.recv(1, socket.MSG_PEEK):
+                    data, _, flags, _ = sock.recvmsg(1, 0, socket.MSG_PEEK)
+                    if not data:
+                        # An empty packet carries credentials (truncated control
+                        # data here). Only a genuine hangup has no flags.
+                        require(flags == 0)
                         return True
                     row = wire.receive(sock, _ids(party))
                     party.alive()

@@ -1,5 +1,8 @@
 """Attended Staff coordinator. Never unwrap, forward to a job or restart."""
 from contextlib import ExitStack
+from dataclasses import replace
+import stage_report_channels as channels
+import stage_witness as witness
 import os
 import re
 
@@ -68,7 +71,33 @@ def _retire(local, reservation, mint, role, wrap):
 
 def approve():
     """No arguments or retry. A false result always requires reconciliation."""
-    local = INSTALLATION
+    global INSTALLATION
+    root = INSTALLATION
+    try:
+        require(root is not None and not isinstance(root, witness.Staff))
+        with ExitStack() as resources:
+            def connect(pins):
+                # _deliver closes its peer pidfds before accepted(). Keep a
+                # private reference to this same watcher until the final report.
+                pins.watch.alive()
+                fd = os.dup(pins.watch.pidfd)
+                resources.callback(os.close, fd)
+                pinned = replace(pins, watch=replace(pins.watch, pidfd=fd))
+                return resources.enter_context(witness.reporting(channels.sender("staff"), pinned))
+
+            local = witness.Staff(root, connect)
+            INSTALLATION = local
+            try:
+                result = _approve(local)
+                require(INSTALLATION is local)
+                return result
+            finally:
+                INSTALLATION = root
+    except BaseException:
+        return False
+
+
+def _approve(local):
     try:
         require(local is not None and os.getresuid() == os.getresgid() == (0,)*3)
         linode, broker = parent.INSTALLATION, cloud.INSTALLATION
