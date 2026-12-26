@@ -10,14 +10,12 @@ import {
   PowerOff,
   Save,
   ShieldCheck,
-  Trash2,
   Upload,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   useBackUpNow,
   exportLink,
-  useDeleteBackups,
   useExportClaw,
   useImportClaw,
   useSetBackups,
@@ -186,7 +184,6 @@ const when = (iso: string) =>
 
 // Restore is not in the console in V0 (17 November 2026): Arc Forge
 // support restores by hand in V0.5; automatic restore is V1.
-type Ask = { point?: BackupPoint }
 
 const done = (message: string, after?: () => void) => ({
   onSuccess: () => {
@@ -200,17 +197,8 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
   const set = useSetBackups()
   const now = useBackUpNow()
   const exportClaw = useExportClaw()
-  const [ask, setAsk] = useState<Ask | null>(null)
-  const close = () => setAsk(null)
   const latest = b.points[0]
-  const row = (p: BackupPoint) => (
-    <PointRow
-      key={p.id}
-      point={p}
-      busy={!!b.job}
-      onDelete={() => setAsk({ point: p })}
-    />
-  )
+  const row = (p: BackupPoint) => <PointRow key={p.id} point={p} />
 
   const enabled = b.state === 'on'
   const schedule = /^\d/.test(b.every) ? 'Every ' + b.every : b.every
@@ -271,12 +259,6 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                       }
                     >
                       <PowerOff /> Turn off backups
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      variant='destructive'
-                      onSelect={() => setAsk({})}
-                    >
-                      <Trash2 /> Delete all backups
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -367,6 +349,7 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                 </div>
               </dl>
               <p className='text-xs text-muted-foreground'>
+                Older backups are removed automatically after each new backup.
                 Saved backups are deleted when the plan ends.
               </p>
             </div>
@@ -385,7 +368,6 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
           />
         </div>
       </div>
-      {ask && <DeleteDialog backups={b} point={ask.point} close={close} />}
     </section>
   )
 }
@@ -592,15 +574,7 @@ function ImportDialog({
   )
 }
 
-function PointRow({
-  point,
-  busy,
-  onDelete,
-}: {
-  point: BackupPoint
-  busy: boolean
-  onDelete: () => void
-}) {
+function PointRow({ point }: { point: BackupPoint }) {
   const at = when(point.at)
   return (
     <div className='flex flex-wrap items-center gap-2 text-sm'>
@@ -610,73 +584,22 @@ function PointRow({
         {point.kind === 'before-restore' && ' · made before a restore'}
         {point.kind === 'manual' && ' · made by you'}
       </span>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant='ghost'
-            size='icon'
-            className='ms-auto'
-            aria-label={`More for ${at}`}
-          >
-            <EllipsisVertical />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align='end'>
-          <DropdownMenuItem
-            variant='destructive'
-            disabled={busy}
-            onSelect={onDelete}
-          >
-            <Trash2 /> Delete
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <Button
+        variant='ghost'
+        size='sm'
+        className='ms-auto'
+        aria-label={`Copy backup time for ${at}`}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(point.at)
+            toast.success('Backup time copied')
+          } catch {
+            toast.error(`Copy this backup time for support: ${point.at}`)
+          }
+        }}
+      >
+        <Copy /> Copy backup time
+      </Button>
     </div>
-  )
-}
-
-// One backup, or all of them. Deleted backups cannot come back.
-function DeleteDialog({
-  backups: b,
-  point,
-  close,
-}: {
-  backups: ClawBackups
-  point?: BackupPoint
-  close: () => void
-}) {
-  const del = useDeleteBackups()
-  return (
-    <AlertDialog open onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {point
-              ? `Delete the backup from ${when(point.at)}?`
-              : `Delete all backups of ${b.label}?`}
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {point
-              ? 'This cannot be undone.'
-              : 'This cannot be undone. Backups turn off.'}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <Button
-            variant='destructive'
-            disabled={del.isPending}
-            onClick={() =>
-              del.mutate(
-                { claw: b.claw, point: point?.id },
-                done(point ? 'Backup deleted' : 'All backups deleted', close)
-              )
-            }
-          >
-            Delete
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }

@@ -1,0 +1,1 @@
+import{r as _}from"./general-D-Oqf__4.js";var $=_;export{$ as component};
