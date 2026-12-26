@@ -2262,15 +2262,19 @@ async function customerReply(db, ticket, input2) {
   return row.body === input2.body && row.image_data === (input2.image ?? null) ? row.id : null;
 }
 __name(customerReply, "customerReply");
-async function reply(db, ticket, input2, now = Date.now()) {
+async function assertRoom(db, ticketId) {
   const count = await db.prepare(
     "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
-  ).bind(ticket.id).first();
+  ).bind(ticketId).first();
   if ((count?.n ?? 0) >= MESSAGES_MAX)
     throw new HttpError(
       400,
       "This ticket is full. Open a new ticket and name this one."
     );
+}
+__name(assertRoom, "assertRoom");
+async function reply(db, ticket, input2, now = Date.now()) {
+  await assertRoom(db, ticket.id);
   const state = await ticketStateWrite(
     db,
     ticket.id,
@@ -2476,10 +2480,18 @@ function textMessage(row, privateNote = false) {
     createdAt: created_at,
     ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name, staffId: row.sender.id } : {},
     ...Array.isArray(row.attachments) && row.attachments.some((a) => a?.file_type === "image") ? { hasImage: true } : {},
+    ...oneFile(row.attachments),
     ...platformSource ? { sourceId } : {}
   };
 }
 __name(textMessage, "textMessage");
+function oneFile(attachments) {
+  if (!Array.isArray(attachments) || attachments.length !== 1) return {};
+  const { file_type, file_size, data_url } = object(attachments[0]);
+  return file_type === "file" && positiveId(file_size) && typeof data_url === "string" ? { file: { size: file_size, url: data_url } } : {};
+}
+__name(oneFile, "oneFile");
+var STORED_FILE = "/rails/active_storage/";
 function createChatwootReader(config, fetchImpl = fetch) {
   const origin = deskOrigin({ CHATWOOT_URL: config.origin });
   if (!origin || !config.token || !positiveId(config.accountId))
@@ -2648,6 +2660,49 @@ function createChatwootReader(config, fetchImpl = fetch) {
     },
     destinationProof,
     verifyLinkedContact,
+    // Reads the message again on each call. A deleted message, or one that is
+    // now private, has no file, and an old signed link is never reused.
+    async platformFile(link, messageId, expected, storageOrigin) {
+      if (!link.expectedIdentifier || !positiveId(messageId))
+        throw new ChatwootApiError(400, "invalid Chatwoot file reference");
+      await verifyLinkedContact(link, await reader.conversation(link));
+      const page = await reader.messages(link, messageId + 1);
+      const message2 = page.messages.find((row) => row.id === messageId);
+      if (!message2?.file || message2.sourceId !== expected.sourceId || message2.file.size !== expected.size)
+        throw new ChatwootApiError(404, "Chatwoot file not found");
+      let target = new URL(new URL(message2.file.url).pathname, base);
+      const headers2 = new AbortController();
+      const timer2 = setTimeout(() => headers2.abort(), 15e3);
+      try {
+        for (let hop = 0; hop < 3; hop++) {
+          const stored = target.origin === base.origin && target.pathname.startsWith(STORED_FILE);
+          if (!stored && !(hop > 0 && storageOrigin && target.origin === storageOrigin))
+            break;
+          const response = await fetchImpl(target, {
+            method: "GET",
+            // A compressed reply would not match the recorded size.
+            headers: { "Accept-Encoding": "identity" },
+            redirect: "manual",
+            signal: headers2.signal
+          });
+          const next = response.headers.get("location");
+          if (response.status >= 300 && response.status < 400 && next) {
+            await response.body?.cancel();
+            target = new URL(next, target);
+            continue;
+          }
+          const length = response.headers.get("content-length");
+          if (response.status !== 200 || !response.body || length !== null && Number(length) !== expected.size) {
+            await response.body?.cancel();
+            break;
+          }
+          return response.body;
+        }
+      } finally {
+        clearTimeout(timer2);
+      }
+      throw new ChatwootApiError(502, "Chatwoot file is unavailable");
+    },
     async conversation(ref2) {
       const payload = await request(conversationPath(ref2));
       const state = typeof payload.status === "string" ? STATES2.get(payload.status) : void 0;
@@ -2936,12 +2991,15 @@ function createChatwootReader(config, fetchImpl = fetch) {
         source_id: message2.sourceId
       };
       let payload = fields2;
-      if (message2.image) {
+      if (message2.image || message2.file) {
         const form = new FormData();
         for (const [key2, value] of Object.entries(fields2))
           form.set(key2, String(value));
-        const file = decodeImage(message2.image);
-        form.append("attachments[]", file, "image." + file.type.slice(6));
+        if (message2.image) {
+          const file = decodeImage(message2.image);
+          form.append("attachments[]", file, "image." + file.type.slice(6));
+        } else if (message2.file)
+          form.append("attachments[]", message2.file.data, message2.file.name);
         payload = form;
       }
       const result = await request(
@@ -2949,7 +3007,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
         payload
       );
       const posted = textMessage(result, privateNote);
-      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || message2.image && !posted?.hasImage || posted?.direction !== message2.direction)
+      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || message2.image && !posted?.hasImage || message2.file && posted?.file?.size !== message2.file.data.size || posted?.direction !== message2.direction)
         throw new ChatwootApiError(502, "unexpected Chatwoot message receipt");
       return posted.id;
     }
@@ -2962,7 +3020,7 @@ function findPlatformMessage(snapshot2, message2) {
   );
   if (matchingSource.length === 0) return void 0;
   const [existing] = matchingSource;
-  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || message2.image && !existing.hasImage || existing.text !== message2.text)
+  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || message2.image && !existing.hasImage || message2.file && existing.file?.size !== message2.file.data.size || existing.text !== message2.text)
     throw new ChatwootApiError(409, "ambiguous Chatwoot message receipt");
   return existing.id;
 }
@@ -33793,6 +33851,33 @@ ALTER TABLE support_tickets ADD COLUMN closed_by_name TEXT;
 ALTER TABLE support_tickets ADD COLUMN closed_by_kind TEXT;
 ALTER TABLE support_tickets ADD COLUMN closed_at BIGINT;
 `
+  },
+  {
+    version: 31,
+    d1: ["0055"],
+    sql: `
+CREATE TABLE support_files (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES support_tickets (id) ON DELETE CASCADE,
+  message_id BIGINT UNIQUE REFERENCES support_messages (id) ON DELETE CASCADE,
+  author_uid TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  request_digest TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('application/pdf', 'text/plain')),
+  size BIGINT NOT NULL,
+  sha256 TEXT NOT NULL,
+  scan_engine TEXT NOT NULL,
+  source_id TEXT NOT NULL UNIQUE,
+  attempted_at BIGINT,
+  created_at BIGINT NOT NULL,
+  UNIQUE (ticket_id, author_uid, request_id)
+);
+ALTER TABLE support_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_files FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_files TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_files TO console_system;
+`
   }
 ];
 
@@ -38826,6 +38911,351 @@ async function retryChatwootSend(db, desk, kind, id3, attemptedAt, now = Date.no
 }
 __name(retryChatwootSend, "retryChatwootSend");
 
+// worker/support-files.ts
+var FILE_MAX = 1e7;
+var FILE_FORM_MAX = FILE_MAX + 32e3;
+var FILE_UPLOAD_HEADER = "x-arcforge-upload";
+var FILE_UPLOAD = /^\/api\/accounts\/c[0-9a-hjkmnp-tv-z]{5}\/tickets\/s[0-9a-hjkmnp-tv-z]{9}\/files$/;
+var ABANDONED = 24 * 60 * 6e4;
+var NAME_MAX = 100;
+function supportFilesConfig(env) {
+  if (env.SUPPORT_FILES !== "true" || !env.SUPPORT_FILE_SCANNER) return;
+  return {
+    scan: boundScanner(env.SUPPORT_FILE_SCANNER),
+    storageOrigin: env.SUPPORT_FILE_STORAGE_ORIGIN || void 0
+  };
+}
+__name(supportFilesConfig, "supportFilesConfig");
+function boundScanner(service) {
+  return async ({ bytes: bytes2, type, sha256: sha2564 }) => {
+    const response = await service.fetch("https://scanner.internal/v1/scan", {
+      method: "POST",
+      headers: { "content-type": type, "x-content-sha256": sha2564 },
+      body: bytes2,
+      signal: AbortSignal.timeout(6e4)
+    });
+    if (!response.ok) throw new Error(`File scanner: ${response.status}`);
+    const result = await response.json();
+    if (result?.sha256 !== sha2564 || typeof result.engine !== "string" || !result.engine || result.engine.length > 100 || result.verdict !== "clean" && result.verdict !== "infected" && result.verdict !== "unscannable")
+      throw new Error("File scanner: invalid result");
+    return { verdict: result.verdict, engine: result.engine };
+  };
+}
+__name(boundScanner, "boundScanner");
+async function sha2563(data) {
+  return Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+}
+__name(sha2563, "sha256");
+var refuse = /* @__PURE__ */ __name(() => new HttpError(400, "Choose a PDF or plain text file up to 10 MB."), "refuse");
+function latin1(bytes2) {
+  return new TextDecoder("latin1").decode(bytes2);
+}
+__name(latin1, "latin1");
+function safeName(name, extension) {
+  const stem = name.slice(0, -extension.length).replace(/[\p{C}\\/:*?"<>|]/gu, "_").trim().replace(/^\.+/, "");
+  const short = Array.from(stem).slice(0, NAME_MAX - extension.length).join("");
+  return (short || "file") + extension;
+}
+__name(safeName, "safeName");
+async function checkFile(file) {
+  if (file.size < 1 || file.size > FILE_MAX) throw refuse();
+  const extension = /\.(?:pdf|txt|log)$/i.exec(file.name)?.[0].toLowerCase();
+  if (!extension) throw refuse();
+  const type = extension === ".pdf" ? "application/pdf" : "text/plain";
+  const declared = file.type.split(";")[0].trim().toLowerCase();
+  if (declared !== type && !(type === "text/plain" && ["", "application/octet-stream"].includes(declared)))
+    throw refuse();
+  const bytes2 = new Uint8Array(await file.arrayBuffer());
+  const pdf = latin1(bytes2.subarray(0, 5)) === "%PDF-";
+  if (type === "application/pdf") {
+    if (!pdf || !latin1(bytes2.subarray(-1024)).includes("%%EOF")) throw refuse();
+    if (/\/Encrypt\s*(?:\d+\s+\d+\s+R|<<)/.test(latin1(bytes2)))
+      throw new HttpError(400, "Remove the password from this PDF first.");
+  } else {
+    let content;
+    try {
+      content = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: false
+      }).decode(bytes2);
+    } catch {
+      throw refuse();
+    }
+    if (pdf || /[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(content)) throw refuse();
+  }
+  return {
+    name: safeName(file.name, extension),
+    type,
+    bytes: bytes2,
+    sha256: await sha2563(bytes2)
+  };
+}
+__name(checkFile, "checkFile");
+async function acceptsFiles(db) {
+  try {
+    await db.prepare("SELECT id FROM support_files LIMIT 0").all();
+    return true;
+  } catch (error) {
+    if (error instanceof Error && /no such table: support_files|relation "support_files" does not exist/i.test(
+      error.message
+    ))
+      return false;
+    throw error;
+  }
+}
+__name(acceptsFiles, "acceptsFiles");
+async function platformLink(db, desk, ticket) {
+  const row = await db.prepare(
+    `SELECT conversation_id, contact_id FROM support_chatwoot_links
+        WHERE ticket_id = ? AND account_id = ? AND inbox_id = ?
+          AND destination_blocked = 0 AND destination_proof IS NULL`
+  ).bind(ticket.id, desk.accountId, desk.platformInboxId).first();
+  if (!row) return;
+  return {
+    accountId: desk.accountId,
+    inboxId: desk.platformInboxId,
+    conversationId: row.conversation_id,
+    contactId: row.contact_id,
+    expectedIdentifier: await platformContactIdentifier(
+      ticket.account,
+      ticket.openedBy
+    )
+  };
+}
+__name(platformLink, "platformLink");
+async function takesFiles(db, desk, ticket) {
+  return await acceptsFiles(db) && !!await platformLink(db, desk, ticket);
+}
+__name(takesFiles, "takesFiles");
+async function withFiles(db, ticketId, messages2) {
+  const { results } = await db.prepare(
+    `SELECT id, message_id, name, type, size FROM support_files
+        WHERE ticket_id = ? AND message_id IS NOT NULL`
+  ).bind(ticketId).all();
+  const files = new Map(
+    results.map(({ message_id, ...file }) => [message_id, file])
+  );
+  return messages2.map((message2) => {
+    const file = files.get(message2.id);
+    return file ? { ...message2, file } : message2;
+  });
+}
+__name(withFiles, "withFiles");
+var unconfirmed = /* @__PURE__ */ __name(() => new HttpError(
+  503,
+  "We could not confirm that your file arrived. Keep it here and send again in a few minutes."
+), "unconfirmed");
+async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
+  const { by, body: body8, file, requestId } = input2;
+  const link = await platformLink(db, desk, ticket);
+  if (!link)
+    throw new HttpError(409, "This request cannot take files yet. Try later.");
+  const digest2 = await sha2563(
+    new TextEncoder().encode(
+      JSON.stringify([body8, file.name, file.type, file.sha256])
+    )
+  );
+  const find = /* @__PURE__ */ __name(() => db.prepare(
+    `SELECT id, message_id, request_digest, source_id, attempted_at
+           FROM support_files
+          WHERE ticket_id = ? AND author_uid = ? AND request_id = ?`
+  ).bind(ticket.id, by, requestId).first(), "find");
+  let row = await find();
+  if (!row) {
+    const other = await db.prepare(
+      "SELECT id FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ?"
+    ).bind(ticket.id, by, requestId).first();
+    if (other) return null;
+    await assertRoom(db, ticket.id);
+    let scan;
+    try {
+      scan = await files.scan(file);
+    } catch {
+      throw new HttpError(
+        503,
+        "We could not check this file. Nothing was sent. Try again."
+      );
+    }
+    if (scan.verdict !== "clean")
+      throw new HttpError(
+        400,
+        scan.verdict === "infected" ? "This file did not pass our safety check. Nothing was sent." : "We could not read this file to check it. Nothing was sent."
+      );
+    await db.prepare(
+      `INSERT INTO support_files
+           (id, ticket_id, author_uid, request_id, request_digest, name, type,
+            size, sha256, scan_engine, source_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+    ).bind(
+      crypto.randomUUID(),
+      ticket.id,
+      by,
+      requestId,
+      digest2,
+      file.name,
+      file.type,
+      file.bytes.length,
+      file.sha256,
+      scan.engine,
+      `arcforge-message:${crypto.randomUUID()}`,
+      now
+    ).run();
+    row = await find();
+    if (!row) throw unconfirmed();
+  }
+  if (row.request_digest !== digest2) return null;
+  if (row.message_id !== null) return row.message_id;
+  const intent = row;
+  const message2 = {
+    sourceId: intent.source_id,
+    text: body8,
+    direction: "incoming",
+    file: {
+      name: file.name,
+      data: new Blob([file.bytes], { type: file.type })
+    }
+  };
+  let attempted = false;
+  let remote;
+  try {
+    if (intent.attempted_at !== null) {
+      remote = await recoverPlatformMessage(desk.reader, link, message2);
+      if (remote === void 0) {
+        if (intent.attempted_at > now - CHATWOOT_REVIEW_DELAY)
+          throw unconfirmed();
+        await db.prepare(
+          "UPDATE support_files SET attempted_at = NULL WHERE id = ? AND attempted_at = ? AND message_id IS NULL"
+        ).bind(intent.id, intent.attempted_at).run();
+      }
+    }
+    remote ??= await desk.reader.sendPlatformMessage(
+      link,
+      message2,
+      async () => {
+        const claim3 = await db.prepare(
+          `UPDATE support_files SET attempted_at = ?
+              WHERE id = ? AND attempted_at IS NULL AND message_id IS NULL
+                AND EXISTS (SELECT 1 FROM support_chatwoot_links
+                  WHERE ticket_id = ? AND destination_blocked = 0)`
+        ).bind(now, intent.id, ticket.id).run();
+        attempted = claim3.meta.changes === 1;
+        return attempted;
+      }
+    );
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    if (error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, link);
+      throw new HttpError(409, "This request cannot take files.");
+    }
+    if (attempted && error instanceof ChatwootApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+      await db.prepare(
+        "UPDATE support_files SET attempted_at = NULL WHERE id = ? AND attempted_at = ? AND message_id IS NULL"
+      ).bind(intent.id, now).run();
+      throw new HttpError(503, "Support did not accept the file. Try again.");
+    }
+    throw unconfirmed();
+  }
+  try {
+    await db.batch([
+      // The desk's own notice can arrive first and import this reply as text.
+      db.prepare(
+        "DELETE FROM support_messages WHERE ticket_id = ? AND chatwoot_message_id = ?"
+      ).bind(ticket.id, remote),
+      insertMessage(
+        db,
+        ticket.id,
+        { by, name: input2.name, kind: "customer", body: body8, requestId },
+        now
+      ),
+      await ticketStateWrite(
+        db,
+        ticket.id,
+        "open",
+        { by, name: input2.name, kind: "customer" },
+        now,
+        input2.syncStatusInChatwoot
+      ),
+      // Marks the reply as delivered, so that the text-only sender skips it.
+      // The draft helper cannot read files, so it skips it too.
+      db.prepare(
+        `INSERT INTO support_chatwoot_delivery
+             (message_id, source_id, attempted_at, remote_message_id, draft_attempted_at)
+           SELECT id, ?, ?, ?, ? FROM support_messages
+            WHERE ticket_id = ? AND author_uid = ? AND request_id = ?`
+      ).bind(intent.source_id, now, remote, now, ticket.id, by, requestId),
+      db.prepare(
+        `UPDATE support_files SET message_id = (
+             SELECT id FROM support_messages
+              WHERE ticket_id = ? AND author_uid = ? AND request_id = ?)
+            WHERE id = ?`
+      ).bind(ticket.id, by, requestId, intent.id)
+    ]);
+  } catch (error) {
+    const saved2 = await find();
+    if (saved2?.message_id == null) throw error;
+    return saved2.message_id;
+  }
+  const saved = await find();
+  if (saved?.message_id == null) throw unconfirmed();
+  return saved.message_id;
+}
+__name(sendFile, "sendFile");
+async function readFile(db, desk, files, ticket, id3) {
+  const missing = /* @__PURE__ */ __name(() => new HttpError(404, "not found"), "missing");
+  if (!await acceptsFiles(db)) throw missing();
+  const row = await db.prepare(
+    `SELECT f.name, f.type, f.size, f.source_id, d.remote_message_id
+         FROM support_files f
+         JOIN support_messages m ON m.id = f.message_id AND m.ticket_id = f.ticket_id
+         JOIN support_chatwoot_delivery d ON d.message_id = f.message_id
+        WHERE f.id = ? AND f.ticket_id = ? AND d.remote_message_id IS NOT NULL`
+  ).bind(id3, ticket.id).first();
+  const link = row && await platformLink(db, desk, ticket);
+  if (!row || !link) throw missing();
+  let body8;
+  try {
+    body8 = await desk.reader.platformFile(
+      link,
+      row.remote_message_id,
+      { sourceId: row.source_id, size: row.size },
+      files.storageOrigin
+    );
+  } catch (error) {
+    if (error instanceof ChatwootApiError && error.status === 404)
+      throw missing();
+    throw new HttpError(503, "This file is unavailable. Try again.");
+  }
+  const plain = row.name.replace(/[^\x20-\x7e]|["\\%]/g, "_");
+  const encoded = encodeURIComponent(row.name).replace(
+    /['()*]/g,
+    (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()
+  );
+  return new Response(body8, {
+    headers: {
+      "Content-Type": row.type === "text/plain" ? "text/plain; charset=utf-8" : row.type,
+      "Content-Length": String(row.size),
+      "Content-Disposition": `attachment; filename="${plain}"; filename*=UTF-8''${encoded}`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cross-Origin-Resource-Policy": "same-origin",
+      "Referrer-Policy": "no-referrer"
+    }
+  });
+}
+__name(readFile, "readFile");
+async function pruneFiles(db, now = Date.now()) {
+  if (!await acceptsFiles(db)) return;
+  await db.prepare(
+    "DELETE FROM support_files WHERE message_id IS NULL AND created_at < ?"
+  ).bind(now - ABANDONED).run();
+}
+__name(pruneFiles, "pruneFiles");
+
 // worker/routes/support-draft.ts
 function unavailable3() {
   throw new HttpError(409, "Continue with human support.");
@@ -39017,6 +39447,7 @@ var ACCOUNT6 = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 );
 var STAFF = new RegExp(`^/api/staff/tickets${TAIL}`);
+var FILES = /^(.*)\/files(?:\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?$/;
 var CLAIM = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/tickets\/claim$/;
 var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var PICK_BOX = "Pick one of the account's agents, or none.";
@@ -39056,6 +39487,8 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
       throw error;
     }
   }
+  const files = FILES.exec(path2);
+  if (files) return fileRoute(request, ctx, files[1], files[2]);
   const staff = STAFF.exec(path2);
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3]);
   const receipt2 = path2.endsWith("/read");
@@ -39064,6 +39497,76 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!m) return null;
   return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4], receipt2);
 }, "handleTickets");
+async function fileRoute(request, ctx, path2, id3) {
+  const staff = STAFF.exec(path2);
+  const m = ACCOUNT6.exec(path2);
+  const file = { id: id3 };
+  if (staff?.[1] && !staff[2])
+    return staffRoute(request, ctx, staff[1], false, void 0, file);
+  if (m?.[2] && !m[3])
+    return customerRoute(
+      request,
+      ctx,
+      m[1],
+      m[2],
+      false,
+      void 0,
+      false,
+      file
+    );
+  return null;
+}
+__name(fileRoute, "fileRoute");
+var filesOn = /* @__PURE__ */ __name((ctx) => {
+  const files = ctx.supportFiles;
+  const desk = ctx.syncStatusInChatwoot ? ctx.chatwootClaims?.() : void 0;
+  return files && desk && ctx.data ? { files, desk, db: ctx.data.system() } : void 0;
+}, "filesOn");
+async function threadFiles(ctx, ticket, page, mayUpload = false) {
+  const on = filesOn(ctx);
+  if (!on || !await acceptsFiles(on.db)) return page;
+  return {
+    ...page,
+    messages: await withFiles(on.db, ticket.id, page.messages),
+    ...mayUpload && await takesFiles(on.db, on.desk, ticket) ? { fileMax: FILE_MAX } : {}
+  };
+}
+__name(threadFiles, "threadFiles");
+async function downloadFile(request, ctx, ticket, id3) {
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const on = filesOn(ctx);
+  if (!on) throw new HttpError(404, "not found");
+  return readFile(on.db, on.desk, on.files, ticket, id3);
+}
+__name(downloadFile, "downloadFile");
+async function uploadFile(request, ctx, ticket, uid2) {
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const on = filesOn(ctx);
+  if (!on || !await takesFiles(on.db, on.desk, ticket))
+    throw new HttpError(404, "not found");
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    throw new HttpError(400, "Invalid attachment.");
+  }
+  const requestId = form.get("requestId");
+  const file = form.get("file");
+  if ([...form.keys()].sort().join() !== "body,file,requestId" || typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(requestId) || !file || typeof file === "string")
+    throw new HttpError(400, "Invalid attachment.");
+  const messageId = await sendFile(on.db, on.desk, on.files, ticket, {
+    by: uid2,
+    name: ctx.identity.name || "Customer",
+    body: text(form.get("body"), BODY_MAX, "a reply"),
+    file: await checkFile(file),
+    requestId,
+    syncStatusInChatwoot: ctx.syncStatusInChatwoot
+  });
+  return messageId === null ? json({ error: "conflict" }, 409) : json({ ok: true, messageId }, 201);
+}
+__name(uploadFile, "uploadFile");
 async function recoveryRoute(request, ctx) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
   const query2 = ctx.url.searchParams;
@@ -39180,7 +39683,7 @@ async function openTicketSession(request, ctx, db, ticket, messageId, maySeeBox)
   });
 }
 __name(openTicketSession, "openTicketSession");
-async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId, receipt2 = false) {
+async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId, receipt2 = false, file) {
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const role = await authorize(
     ctx.dir,
@@ -39331,6 +39834,8 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
+  if (file)
+    return file.id ? downloadFile(request, ctx, ticket, file.id) : uploadFile(request, ctx, ticket, uid2);
   if (receipt2) {
     if (request.method !== "PUT")
       return json({ error: "method not allowed" }, 405);
@@ -39394,18 +39899,25 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     });
     return json({ ok: true }, 201);
   }
-  if (request.method === "GET")
+  if (request.method === "GET") {
+    const replyKeys = await acceptsReplyKeys(db);
     return json({
       ticket: (await attach([ticket]))[0],
-      ...await acceptsReplyKeys(db) ? { replyKeys: true } : {},
-      ...await ticketMessagePage(
-        db,
-        ticket.id,
-        maySeeBox,
-        (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
-        ctx.url.searchParams.get("before")
+      ...replyKeys ? { replyKeys: true } : {},
+      ...await threadFiles(
+        ctx,
+        ticket,
+        await ticketMessagePage(
+          db,
+          ticket.id,
+          maySeeBox,
+          (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
+          ctx.url.searchParams.get("before")
+        ),
+        replyKeys
       )
     });
+  }
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
   const v = await readBody(
@@ -39453,7 +39965,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   return json({ ok: true });
 }
 __name(customerRoute, "customerRoute");
-async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
+async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, file) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
   if (!ctx.data) return json({ error: "not connected" }, 404);
   const db = ctx.data.system();
@@ -39466,6 +39978,10 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket) throw new HttpError(404, "not found");
+  if (file) {
+    if (!file.id) throw new HttpError(404, "not found");
+    return downloadFile(request, ctx, ticket, file.id);
+  }
   const maySeeBox = /* @__PURE__ */ __name(() => true, "maySeeBox");
   if (sessionMessageId && ctx.url.pathname.endsWith("/image"))
     return readImage(db, ticket.id, sessionMessageId, request);
@@ -39503,12 +40019,16 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
   if (request.method === "GET")
     return json({
       ticket,
-      ...await ticketMessagePage(
-        db,
-        ticket.id,
-        maySeeBox,
-        (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
-        ctx.url.searchParams.get("before")
+      ...await threadFiles(
+        ctx,
+        ticket,
+        await ticketMessagePage(
+          db,
+          ticket.id,
+          maySeeBox,
+          (message2) => `${ctx.url.pathname}/messages/${message2}/session`,
+          ctx.url.searchParams.get("before")
+        )
       )
     });
   if (request.method !== "PUT")
@@ -42281,6 +42801,13 @@ function writeRefused(request, env) {
       return json({ error: "too large" }, 413);
     return null;
   }
+  if (env.SUPPORT_FILES === "true" && request.method === "POST" && FILE_UPLOAD.test(path2)) {
+    if (!type.startsWith("multipart/form-data;") || request.headers.get(FILE_UPLOAD_HEADER) !== "1")
+      return json({ error: "unsupported media type" }, 415);
+    if (!(length > 0 && length <= FILE_FORM_MAX))
+      return json({ error: "too large" }, 413);
+    return null;
+  }
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
     return json({ error: "unsupported media type" }, 415);
   const imageReply = request.method === "POST" && /^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/messages$/.test(
@@ -42443,6 +42970,7 @@ async function routeApi(request, env, url, identity3, deps) {
     provisionInChatwoot: Boolean(chatwootProvisionConfig(env)),
     syncStatusInChatwoot: chatwootStatusConfigured(env),
     chatwootClaims: /* @__PURE__ */ __name(() => chatwootClaimsConfig(env), "chatwootClaims"),
+    supportFiles: supportFilesConfig(env),
     archiveBoxes: archiveBoxes(
       signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : void 0
     ),
@@ -42719,6 +43247,10 @@ var index_default = {
     const data = consoleData(env);
     if (!data || frozen(env)) return;
     if (event2.cron === CHATWOOT_INBOUND_CRON) {
+      if (supportFilesConfig(env))
+        await pruneFiles(data.system()).catch(
+          (error) => reportWorkerError(error, "/cron/support-files", env)
+        );
       await flushChatwootInbound(env, data.system());
       return;
     }
