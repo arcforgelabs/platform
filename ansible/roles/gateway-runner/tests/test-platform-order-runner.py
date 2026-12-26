@@ -2304,7 +2304,19 @@ class FixedGrant(unittest.TestCase):
     def test_production_caller_applies_only_the_reviewed_cloud_quote(self):
         self.exercise_production_caller(cloud=True)
 
-    def exercise_production_caller(self, cloud):
+    def test_staff_cloud_as_first_computer(self):
+        self.exercise_production_caller(cloud=True, first=True)
+
+    def test_first_grant_requires_a_cloud_slot_and_survives_removal(self):
+        paid = dict(agent_name="First", order=ORDER_A, build="team-cloud")
+        grant = dict(agent_name="First", grant=ORDER_B)
+        for entry in (paid, grant):
+            with self.assertRaises(Refused):
+                r.parse(r.emit(self.account, {self.box: entry}), self.account)
+        removed = {self.box: dict(grant=ORDER_B, removal=ORDER_A, build="team-cloud")}
+        self.assertEqual(r.parse_removed(r.emit(self.account, {}, removed=removed), self.account), removed)
+
+    def exercise_production_caller(self, cloud, first=False):
         import hashlib
         import contextlib
         root = Path(self.ledger).parent
@@ -2312,7 +2324,7 @@ class FixedGrant(unittest.TestCase):
         folder.mkdir(parents=True)
         customers = root / "customers"
         customers.mkdir()
-        boxes = r.parse(self.paid, self.account)
+        boxes = {} if first else r.parse(self.paid, self.account)
         boxes[self.box] = dict(grant=ORDER_B, agent_name="Client")
         if cloud:
             self.g["plan"] = "vx1-g-2c-8g-120s"
@@ -2355,7 +2367,10 @@ class FixedGrant(unittest.TestCase):
         def run(tree=root):
             (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
             return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), tree, "sha", deps)
-        with mock.patch.object(r.time, "time", return_value=2), mock.patch.object(r, "check_pair"), \
+        mark_installed(root)
+        (root / r.FORMS).parent.mkdir(parents=True)
+        (root / r.FORMS).touch()
+        with mock.patch.object(r.time, "time", return_value=2), \
                 mock.patch.object(r, "list_box") as listed, mock.patch.object(r, "saved_plan",
                     side_effect=[("one", plan), ("unbound", plan), ("revoked", plan), ("two", plan), Refused("verification unavailable")]) as saved:
             # Multiple slots stop before the plan. A bad quote never binds.
@@ -2383,8 +2398,9 @@ class FixedGrant(unittest.TestCase):
             # gets a clean source checkout and the same durable ledger.
             import shutil
             fresh = root / "retry"
-            for name in ("config", "customers"):
+            for name in ("config", "customers", "scripts"):
                 shutil.copytree(root / name, fresh / name)
+            mark_installed(fresh)
             def verified_plan(_, tree, stack, name, state):
                 self.assertEqual(tree, fresh)
                 self.assertEqual(tofu.call_args.args,
