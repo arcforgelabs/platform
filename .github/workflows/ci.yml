@@ -91,6 +91,17 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
+    # A changed release workflow without its reviewed source pin cannot
+    # pass the guard suite. Reject it before starting the PR matrix.
+    - name: Check the ClawHub release source pin before starting PR tests
+      if: github.event_name == 'pull_request'
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        if ! git diff --quiet "$BASE...$HEAD" -- .github/workflows/plugin-clawhub-release.yml; then
+          python3 -I ansible/roles/gateway-runner/tests/test-platform-public-guard.py ReleaseSource
+        fi
     - name: Pick the runner of the heavy lanes
       id: runner
       # The own box ci-runner-1 (tofu/ci-runner) when the repository variable

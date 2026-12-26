@@ -4,6 +4,7 @@ import contextlib
 import base64
 import copy
 import ctypes
+import hashlib
 import io
 import importlib.machinery
 import importlib.util
@@ -48,6 +49,14 @@ EXPECTED = (
 def stored(key=KEY):
     return {"data": {"data": {"key": key}, "metadata": {
         "version": 1, "destroyed": False, "deletion_time": ""}}}
+
+
+class ReleaseSource(unittest.TestCase):
+    def test_reviewed_workflow(self):
+        actual = hashlib.sha256((ROOT / pg.PROOF_PATH).read_bytes()).hexdigest()
+        self.assertEqual(actual, pg.PROOF_SOURCES[pg.PROOF_PATH],
+                         "ClawHub workflow changed. Review the release change and its "
+                         "platform-public-guard pin together before retrying CI.")
 
 
 class Custody(unittest.TestCase):

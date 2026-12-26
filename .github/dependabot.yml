@@ -7,6 +7,9 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    # One conflict can otherwise rebuild the desktop and every changed
+    # workflow on each main edit. Request @dependabot rebase when ready.
+    rebase-strategy: disabled
     schedule:
       interval: weekly
       day: monday
