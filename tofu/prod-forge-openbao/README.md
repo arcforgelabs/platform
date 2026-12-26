@@ -238,8 +238,13 @@ After the unseal box restarts it stays sealed, and the main OpenBao does
 not start again until it is open (OpenBao 2.7.1 exits with `Error
 configuring seal "transit"`; systemd restarts it every 5 seconds). Samuel
 runs `scripts/openbao/unseal-ceremony.sh <commit>` on a YubiKey
-workstation: it pipes the share to `sudo platform-openbao unseal-open
-<commit>`. A running main OpenBao stays unsealed while the unseal box is
+workstation. Step 1 opens the recovery kit; step 2 signs in to the gateway
+and sends the share to `sudo platform-openbao unseal-open <commit>`. Use a
+commit the gateway has installed: `sudo -n platform-role-self status <any
+40-character commit>` there prints it as `installed_floor` (that sign-in
+needs its own touch). A newer commit on main is refused. In Git Bash on
+Windows, put Windows OpenSSH before Git's `ssh` on `PATH`.
+A running main OpenBao stays unsealed while the unseal box is
 down; only its restart waits.
 
 `scripts/openbao/test-unseal-local.sh` proves the flow on two throwaway
