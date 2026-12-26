@@ -15,6 +15,7 @@ class Wiring(unittest.TestCase):
         self.enterContext(patch.object(staff, "INSTALLATION", None))
         self.enterContext(patch.multiple(provider, PRINCIPAL=None, GROUP=None, INSTALLATION=None))
         self.enterContext(patch.object(worker, "_identity", return_value="d"*64))
+        self.enterContext(patch.object(worker.witness, "_connected"))
         self.pins = Mock()
         self.current = Mock(return_value=True)
 
@@ -45,6 +46,46 @@ class Wiring(unittest.TestCase):
         with self.assertRaises(RuntimeError), install("owner", self.pins):
             self.fail("wrong binding")
 
+    @contextmanager
+    def reports(self, pins):
+        self.reporter = object.__new__(worker.witness.Reporter)
+        self.reporter.watch = pins.watch
+        self.reporter.pin = pins.window.check(pins.attempt)
+        self.reporter.sock = Mock()
+        self.reporter.lost = False
+        try:
+            yield self.reporter
+        finally:
+            self.reports_closed = True
+
+    def test_broker_aborted_lease(self):
+        party = worker.Party(381, 0, 0, 11)
+        self.enterContext(patch.object(worker.state, "INSTALLATION", None))
+        local = worker.Broker("a"*32, "b"*32, Mock(), party, Mock(), Mock(), Mock(), Mock(),
+                              Mock(), Mock(), self.reports)
+        install = self.install("broker", local)
+
+        @contextmanager
+        def account(pins):
+            with staff.INSTALLATION.staff_channel(pins):
+                yield object()
+
+        @contextmanager
+        def lease(*args):
+            try:
+                yield (object(), object())
+            finally:
+                self.assertIs(worker.state.INSTALLATION.reporter, self.reporter)
+                self.assertFalse(getattr(self, "reports_closed", False))
+
+        local.serve_state.side_effect = InterruptedError()
+        with patch.object(worker.Party, "alive"), patch.object(worker.handoff, "connect",
+                return_value=nullcontext(object())), patch.object(staff, "account", account), patch.object(
+                worker.state, "lease", lease), self.assertRaises(InterruptedError), install("broker", self.pins):
+            self.fail("aborted lease")
+        self.assertTrue(self.reports_closed)
+        self.assertIsNone(worker.state.INSTALLATION)
+
     def test_broker_exact_once(self):
         party = worker.Party(381, 0, 0, 11)
         self.enterContext(patch.object(worker.state, "INSTALLATION", None))
@@ -52,7 +93,7 @@ class Wiring(unittest.TestCase):
         lease = self.enterContext(patch.object(worker.state, "lease", return_value=nullcontext(pair)))
         serve = Mock(return_value=nullcontext())
         local = worker.Broker("a"*32, "b"*32, Mock(), party, Mock(), Mock(), Mock(), Mock(),
-                              Mock(), serve)
+                              Mock(), serve, self.reports)
         install = self.install("broker", local)
         client = object()
         channel = Mock(return_value=nullcontext(object()))
@@ -69,10 +110,16 @@ class Wiring(unittest.TestCase):
         with patch.object(worker.Party, "alive"), patch.object(worker.handoff, "connect", channel), \
                 patch.object(staff, "account", account), patch.object(worker, "Readback") as readback, \
                 install("broker", self.pins) as result:
+            installed = worker.state.INSTALLATION
+            self.assertIs(type(installed), worker.witness.StateGate)
+            self.assertIs(installed.gate, local.state_gate)
+            self.assertIs(installed.reporter, self.reporter)
             self.assertIs(result.api, client)
             self.assertIs(result.mint, local.mint)
             self.assertEqual(set(vars(result)), {"api", "mint", "readback"})
             readback.assert_called_once_with(self.pins.window, self.pins.attempt, local.mint, client)
+        self.assertIsNone(worker.state.INSTALLATION)
+        self.assertTrue(self.reports_closed)
         lease.assert_called_once_with(self.pins, local.mint, client)
         serve.assert_called_once_with(self.pins, pair)
         channel.assert_called_once_with(self.pins, party)
