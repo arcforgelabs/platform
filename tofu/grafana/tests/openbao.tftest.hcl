@@ -1,5 +1,5 @@
 # The missing OpenBao host rule (24 Dec 2026: the unseal box was off for
-# 26 minutes and no OpenBao alert fired, because "OpenBao down" has no row
+# about 30 minutes and no OpenBao alert fired, because "OpenBao down" has no row
 # for a host whose up series disappears). Plans against a fake provider:
 # no credential, no network. Run from tofu/grafana:
 #   tofu init -backend=false && tofu test

@@ -226,16 +226,11 @@ locals {
     # OpenBao health (refinement 3). Metric names follow OpenBao 2.x
     # Prometheus output (vault_ prefix); check each against the live box.
     # A box that is off pushes nothing, so up{job="openbao"} disappears
-    # instead of going to 0: "OpenBao down" has no row for it and stays
-    # Normal (24 Dec 2026: the unseal box was off 26 minutes and only
-    # "OpenBao sealed" fired, on its return). Keep an expected row for
-    # each of the six hosts so a missing series still pages, naming the
-    # host. The staleness check is filtered to those six, so the drill
-    # host never appears on either side. A host still reporting with
-    # up = 0 is "OpenBao down", not this rule. Delay: the staleness check fires 5 minutes after the
-    # last up sample, like "Gateway silent"; an ordinary reboot is
-    # shorter than that, and "Host silent" (high, 15 minutes) is the
-    # backstop email for any host that goes quiet.
+    # instead of going to 0 and "OpenBao down" has no row for it (24 Dec
+    # 2026: the unseal box was off about 30 minutes and only "OpenBao
+    # sealed" fired, on its return). Keep an expected row for each host, so
+    # a missing series still pages and names the host. Five minutes, like
+    # "Gateway silent", lets an ordinary reboot finish.
     "OpenBao host silent" = [
       local.prom,
       "((time() - max by (host) (last_over_time(timestamp(up{job=\"openbao\",collector=\"alloy\",host=~\"(${local.openbao_host_re})\"})[1d:1m])) > bool 300) or on (host) (${local.openbao_expected}))",
