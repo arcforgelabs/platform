@@ -98,7 +98,32 @@ class MetronomeCredit(unittest.TestCase):
             self.assertEqual(self.out.getvalue(), "PREPAID_INVENTORY NO_POLICY\n")
         with patch.dict(os.environ, SUDO_USER="arc-operator"), contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(m.guarded(["prepaid-inventory", SHA]), 1)
-            self.assertEqual(out.getvalue(), "PREPAID_INVENTORY HELD\n")
+            self.assertEqual(out.getvalue(), "PREPAID_INVENTORY_HELD SOURCE\n")
+
+    def test_inventory_stage_has_no_error_text_or_ids(self):
+        for reason, expected in [("GRANTS", "GRANTS"), ("STATE_DIR", "STATE_DIR"), ("ALIAS", "ALIAS"),
+                                 ("GRANTS\nprivate", "SOURCE"), (self.pin["account"], "SOURCE")]:
+            with patch.object(m, "main", side_effect=m.CreditHeld(reason)), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(m.guarded(["prepaid-inventory", SHA]), 1)
+                self.assertEqual(out.getvalue(), "PREPAID_INVENTORY_HELD " + expected + "\n")
+
+    def test_snapshot_parent_created_implicitly(self):
+        # Same directory creation as tree_of_main followed by snapshot.
+        state = self.root / "state"
+        old = os.umask(0o022)
+        try:
+            os.makedirs(state / "source-jobs", mode=0o700)
+            os.makedirs(state / "snapshots", mode=0o700)
+        finally:
+            os.umask(old)
+        with patch.object(m, "REPORT_OWNER", os.getuid()):
+            for parent, child, expected in [(0o755, 0o700, "STATE_DIR"), (0o700, 0o755, "SNAPSHOT_DIR"),
+                                            (0o700, 0o700, "SNAPSHOT_LIST")]:
+                state.chmod(parent)
+                (state / "snapshots").chmod(child)
+                with self.assertRaises(m.CreditHeld) as error:
+                    m.prepaid_inventory(self.pin["account"], state / "snapshots")
+                self.assertEqual(error.exception.stage, expected)
 
     def test_snapshot_diagnostic_never_authorizes_key(self):
         d = self.root / "snapshots"
