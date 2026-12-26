@@ -1,1 +1,0 @@
-import{t as e}from"./jsx-runtime-Wy9s6hX0.js";import{s as t}from"./index-rd1e7jFp.js";import{n}from"./appearance-form-CdkMGJpj.js";var r=e();function i(){return(0,r.jsx)(t,{title:`Appearance`,children:(0,r.jsx)(n,{})})}var a=i;export{a as component};

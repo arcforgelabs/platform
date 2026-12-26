@@ -61,7 +61,7 @@ cd "$tmp"
 bash scripts/agent-lab/build-native "$tmp/router"
 export PATH=/opt/arc-agent-lab:/usr/local/bin:/usr/bin:/bin
 echo "Runtime $(node -v)"
-node --test scripts/billing/bedrock-meter.test.mjs scripts/agent-lab/native-receipt.test.mjs
+node --test scripts/billing/bedrock-meter.test.mjs scripts/billing/cloudflare-ember.test.mjs scripts/agent-lab/native-receipt.test.mjs
 node scripts/agent-lab/meter-latency.mjs
 cd /home/arcforge-local-pilot/.cache/arc-console/x64/full-app
 for host in bbc123 bst234; do

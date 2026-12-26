@@ -270,7 +270,7 @@ describe('Support page', () => {
     const toggle = s.getByRole('button', { name: 'Filter requests' })
     await expect.element(s.getByRole('searchbox')).not.toBeInTheDocument()
     await userEvent.click(toggle)
-    await userEvent.click(s.getByRole('button', { name: 'Resolved' }))
+    await userEvent.click(s.getByRole('button', { name: 'Closed' }))
     await expect.element(s.getByText('Invoice question')).toBeVisible()
 
     await s.getByRole('searchbox').fill('sms')
@@ -366,6 +366,105 @@ describe('Support page', () => {
         body: { state: 'closed', expectedUpdated: ticket({}).updated },
       })
   })
+
+  it('shows who closed a request and swaps the reply box for Reopen', async () => {
+    let request = ticket({
+      state: 'closed',
+      closedBy: {
+        name: 'Sam',
+        kind: 'staff',
+        at: '2026-11-24T01:00:00Z',
+      },
+    })
+    const writes: unknown[] = []
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        const input = JSON.parse(String(init.body))
+        writes.push(input)
+        request = ticket({ state: input.state })
+        return Response.json({ ok: true })
+      }
+      return Response.json(
+        path.endsWith('/' + request.id)
+          ? { ticket: request, messages: [] }
+          : { tickets: [request] }
+      )
+    })
+    const s = await renderRoute(
+      '/support?account=cqrs00&ticket=' + request.id,
+      { me }
+    )
+    await expect
+      .element(
+        s.getByRole('separator', { name: 'Closed by Sam from Arc Forge' })
+      )
+      .toBeVisible()
+    await expect.element(s.getByText(/This request is closed/)).toBeVisible()
+    await expect.element(s.getByLabelText('Reply')).not.toBeInTheDocument()
+    await expect
+      .element(s.getByRole('button', { name: 'End Conversation' }))
+      .not.toBeInTheDocument()
+    await s.getByRole('button', { name: 'Reopen', exact: true }).click()
+    await expect
+      .poll(() => writes)
+      .toEqual([{ state: 'open', expectedUpdated: ticket({}).updated }])
+    await expect.element(s.getByLabelText('Reply')).toHaveFocus()
+    await expect
+      .element(s.getByRole('separator', { name: /Closed by/ }))
+      .not.toBeInTheDocument()
+    await s.getByRole('button', { name: 'End Conversation' }).click()
+    await expect
+      .element(s.getByRole('button', { name: 'Reopen', exact: true }))
+      .toHaveFocus()
+  })
+
+  it.each(['reopened elsewhere', 'failed'])(
+    'does not reopen a request closed while typing after an own close that %s',
+    async (earlier) => {
+      let request = ticket({ state: 'open' })
+      const writes: unknown[] = []
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          const input = JSON.parse(String(init.body))
+          writes.push(input.state)
+          if (earlier === 'failed')
+            return Response.json({ error: 'try again' }, { status: 500 })
+          request = ticket({ state: input.state })
+          return Response.json({ ok: true })
+        }
+        return Response.json(
+          path.endsWith('/' + request.id)
+            ? { ticket: request, messages: [] }
+            : { tickets: [request] }
+        )
+      })
+      const s = await renderRoute(
+        '/support?account=cqrs00&ticket=' + request.id,
+        { me }
+      )
+      const refresh = (state: Ticket['state']) => {
+        request = ticket({ state })
+        return s.router.options.context.queryClient.invalidateQueries({
+          queryKey: ['ticket', request.id],
+        })
+      }
+      const reopen = s.getByRole('button', { name: 'Reopen', exact: true })
+      await s.getByRole('button', { name: 'End Conversation' }).click()
+      if (earlier === 'failed')
+        await expect.element(s.getByText('try again')).toBeVisible()
+      else {
+        await expect.element(reopen).toHaveFocus()
+        await refresh('open')
+      }
+      await s.getByLabelText('Reply').click()
+      await userEvent.keyboard('Still')
+      await refresh('closed')
+      await expect.element(reopen).toBeVisible()
+      await expect.element(reopen).not.toHaveFocus()
+      await userEvent.keyboard(' broken')
+      expect(writes).toEqual(['closed'])
+    }
+  )
 
   it('opens a closed request directly even when it is outside the current list', async () => {
     const account = 'cqrs01'

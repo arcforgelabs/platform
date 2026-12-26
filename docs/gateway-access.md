@@ -127,7 +127,7 @@ invitation itself. Afterwards restore the development Console build and
 retire this command through reviewed source. Retain the journal. The
 completed #2399 order stays in the same journal, and its commands are retired.
 
-### Console D1 history through 0050
+### Console D1 history
 
 After the gateway owner installs the reviewed tool and verifies the active
 source and receipt, an admitted ordinary operator can use
@@ -138,10 +138,12 @@ the Console stack. It accepts no SQL or database argument. It checks the
 pinned manifest and files and reads only the ordered migration names.
 Do not substitute an apply token if the read is unavailable.
 
-For the seven-file V0 update, require 42 verified entries through 0043 and
-pending numbers 0044 through 0050. After a separately approved update,
-expect 49 entries through 0050 and an empty pending list. Any other result
-requires reconciliation. The observation neither verifies table contents
+Compare the result with `ui/worker/migrations/SHA256SUMS` at the same commit.
+At 0054 that file lists 53 migrations, because there is no 0019. Before the
+update, require 42 verified entries through 0043 and pending numbers 0044
+through 0054. After a separately approved update, expect 53 entries through
+0054 and an empty pending list. Any other result requires reconciliation.
+The reader refuses a history of more than 200 entries. The observation neither verifies table contents
 nor approves a write. Keep the existing migration, backup and restore
 holds. This reader does not add a certificate command or change sudo rules.
 

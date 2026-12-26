@@ -30,13 +30,13 @@ def historical_manifest(path, filename):
 class History(unittest.TestCase):
     def test_only_a_verified_prefix_is_reported(self):
         _, names = m.history_manifest(ROOT)
-        self.assertEqual((len(names), names[41][:4], names[-1][:4]), (52, "0043", "0053"))
+        self.assertEqual((len(names), names[41][:4], names[-1][:4]), (53, "0043", "0054"))
         target = "11111111-2222-4333-8444-555555555555"
         outputs = types.SimpleNamespace(stdout=f'order_database_id = "{target}"\n')
         with (patch.object(m.subprocess, "run", return_value=outputs) as run,
               patch.object(m, "read_d1_history") as reader,
               patch.object(m, "run_migrations") as write):
-            for count in (42, 45, 49, 50, 51, 52):
+            for count in (42, 45, 49, 50, 51, 52, 53):
                 reader.return_value = names[:count]
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(m.dispatch(types.SimpleNamespace(PATH="/fixed"),
@@ -85,7 +85,15 @@ class History(unittest.TestCase):
                 connection.assert_called_once_with("api.cloudflare.com", timeout=30)
                 method, path, body, _ = client.request.call_args.args
                 self.assertEqual((method, path), ("POST", "/client/v4/accounts/acct/d1/database/db/query"))
-                self.assertEqual(json.loads(body), {"sql": "SELECT name FROM d1_migrations ORDER BY id LIMIT 50"})
+                self.assertEqual(json.loads(body), {"sql": "SELECT name FROM d1_migrations ORDER BY id LIMIT 201"})
+                rows = lambda n: json.dumps({"success": True, "result": [
+                    {"success": True, "results": [{"name": f"{i:04}.sql"} for i in range(n)]}]}).encode()
+                for count in (51, 200):
+                    response.read.return_value = rows(count)
+                    self.assertEqual(len(m.read_d1_history("acct", "db")), count)
+                response.read.return_value = rows(201)
+                with self.assertRaisesRegex(m.Refused, "longer than"):
+                    m.read_d1_history("acct", "db")
                 client.reset_mock()
                 response.status = 307
                 with self.assertRaises(m.Refused):

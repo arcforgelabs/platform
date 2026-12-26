@@ -265,7 +265,7 @@ export function RequestDetails({
             <CircleDashed className='size-4 text-muted-foreground' />
           )}
           {closed
-            ? 'Resolved'
+            ? 'Closed'
             : ticket.state === 'waiting'
               ? 'Waiting for your reply'
               : 'Waiting for Arc Forge'}

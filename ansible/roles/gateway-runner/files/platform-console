@@ -727,7 +727,7 @@ def verify_archive_migrator(dest):
 
 # Fixed observer in the installed owner. Never execute a candidate migrator
 # or ask the write job for a dry run. The plan slot is the only credential.
-D1_HISTORY_MANIFEST = "adee2389bdccd4f3d1cfac0357b162ff2c049e1248357dc0e463aff7b860a7a3"
+D1_HISTORY_MANIFEST = "2c8a09bd735d3cc87f0c00185c6f95de511448f4db4d1444d90191838c96f58d"
 D1_PLAN = "/etc/arcforge/secrets/platform/plan/console.env"
 
 
@@ -738,7 +738,7 @@ def history_manifest(dest):
     executor = (root / "scripts/console/migrate.py").read_bytes()
     if (hashlib.sha256(manifest).hexdigest() != D1_HISTORY_MANIFEST
             or hashlib.sha256(executor).hexdigest() != CONSOLE_0041_MIGRATOR_SHA256):
-        raise Refused("D1 history requires the reviewed 0053 manifest and executor")
+        raise Refused("D1 history requires the reviewed 0054 manifest and executor")
     account = re.search(rb'^ACCOUNT = "([0-9a-f]{32})"$', executor, re.MULTILINE)[1].decode()
     entries = [line.split("  ") for line in manifest.decode().splitlines()]
     names = [name for _, name in entries]
@@ -761,13 +761,19 @@ def console_plan_token():
     return tokens[0]
 
 
+# A cut-off read would make a complete database look incomplete. Ask for one
+# row more than allowed and refuse instead of returning a partial history.
+D1_HISTORY_MAX = 200
+
+
 def read_d1_history(account, database):
     token = console_plan_token()
     # No redirects, proxy settings, caller input, DDL or ledger bootstrap.
     client = http.client.HTTPSConnection("api.cloudflare.com", timeout=30)
     try:
         client.request("POST", f"/client/v4/accounts/{account}/d1/database/{database}/query",
-                       json.dumps({"sql": "SELECT name FROM d1_migrations ORDER BY id LIMIT 50"}),
+                       json.dumps({"sql": "SELECT name FROM d1_migrations ORDER BY id"
+                                          f" LIMIT {D1_HISTORY_MAX + 1}"}),
                        {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         response = client.getresponse()
         if response.status != 200:
@@ -781,6 +787,8 @@ def read_d1_history(account, database):
     rows = body["result"][0]["results"]
     if not isinstance(rows, list) or not rows:
         raise Refused("no D1 history verified")
+    if len(rows) > D1_HISTORY_MAX:
+        raise Refused("D1 history is longer than the reader allows")
     return [row["name"] for row in rows]
 
 

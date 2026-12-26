@@ -211,7 +211,14 @@ async function route(
   const v = await body(request, ['state'])
   if (v.state !== 'open' && v.state !== 'closed')
     throw new HttpError(400, 'An agent can close or open a ticket again.')
-  await setState(db, ticket.id, v.state, undefined, syncStatusInChatwoot)
+  await setState(
+    db,
+    ticket.id,
+    v.state,
+    { by: `agent:${self}`, name, kind: 'agent' },
+    undefined,
+    syncStatusInChatwoot
+  )
   await log(`support.${v.state}`, ticket.id)
   return json({ ok: true })
 }
