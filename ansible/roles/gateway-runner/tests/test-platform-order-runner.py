@@ -2255,7 +2255,56 @@ class FixedGrant(unittest.TestCase):
                 r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), root, source, deps)
             listed.assert_not_called()
 
+    def staff_cloud_plan(self):
+        plan = cloud_plan(self.box)
+        resources = plan["resource_changes"]
+        resources[0]["change"]["after"] = dict(plan="vx1-g-2c-8g-120s", region="syd", backups="disabled")
+        resources[2]["change"]["after"] = dict(region="syd", size_gb=40, block_type="high_perf")
+        return plan
+
+    def test_grant_build_is_pinned_to_staff_and_default(self):
+        for staff, sku in [(False, "vx1-g-2c-8g-120s"), (True, "vx1-m-2c-16g-120s")]:
+            with self.assertRaises(Refused):
+                r.grant_entry(ORDER_B, self.box, dict(self.g, staff_request=staff, plan=sku))
+        grant = dict(self.g, staff_request=True, plan="vx1-g-2c-8g-120s")
+        with mock.patch.object(r, "default_plan", return_value="vx1-m-2c-16g-120s"), self.assertRaises(Refused):
+            r.grant_entry(ORDER_B, self.box, grant)
+        for override in [dict(build="team-server"), dict(build="team-cloud", plan="vx1-m-2c-16g-120s")]:
+            entry = dict(agent_name="Client", grant=ORDER_B, **override)
+            with self.assertRaises(Refused):
+                r.parse(r.emit(self.account, {self.box: entry}), self.account)
+
+    def test_staff_cloud_rejects_drift_before_admission(self):
+        self.g.update(staff_request=True, slots={self.box: "Client"}, plan="vx1-g-2c-8g-120s")
+        admit = mock.Mock()
+        for index, fields in [(0, dict(plan="vx1-m-2c-16g-120s")), (0, dict(region="mel")),
+                              (0, dict(backups="enabled")), (2, dict(size_gb=100)),
+                              (2, dict(region="mel")), (2, dict(block_type="storage_opt")),
+                              (1, "missing"), (2, "duplicate"), (0, "other box")]:
+            with self.subTest(fields=fields):
+                plan = self.staff_cloud_plan()
+                resources = plan["resource_changes"]
+                if fields == "missing":
+                    resources.pop(index)
+                elif fields == "duplicate":
+                    resources.append(resources[index])
+                elif fields == "other box":
+                    resources[index]["address"] = resources[index]["address"].replace(self.box, "b22222")
+                else:
+                    resources[index]["change"]["after"].update(fields)
+                self.deps["prepare"] = lambda *_: (plan, 2000, self.box)
+                with self.assertRaises(Refused):
+                    r.provision_grant(ORDER_B, self.box, **self.deps, admit=admit, source_sha="sha")
+        admit.assert_not_called()
+        self.assertEqual(self.writes, [])
+
     def test_production_caller_applies_only_the_reviewed_quote(self):
+        self.exercise_production_caller(cloud=False)
+
+    def test_production_caller_applies_only_the_reviewed_cloud_quote(self):
+        self.exercise_production_caller(cloud=True)
+
+    def exercise_production_caller(self, cloud):
         import hashlib
         import contextlib
         root = Path(self.ledger).parent
@@ -2265,8 +2314,11 @@ class FixedGrant(unittest.TestCase):
         customers.mkdir()
         boxes = r.parse(self.paid, self.account)
         boxes[self.box] = dict(grant=ORDER_B, agent_name="Client")
+        if cloud:
+            self.g["plan"] = "vx1-g-2c-8g-120s"
+            boxes[self.box]["build"] = "team-cloud"
         (customers / (self.account + ".yaml")).write_text(r.emit(self.account, boxes))
-        plan = self.prepare(self.account, self.box, "")[0]
+        plan = self.staff_cloud_plan() if cloud else self.prepare(self.account, self.box, "")[0]
         quote = dict(changes_sha256="wrong", monthly_usd_cents=2000)
         self.g.update(quotes={self.box: quote}, staff_request=True)
         tofu = mock.Mock()
