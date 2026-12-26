@@ -1,5 +1,7 @@
 // Imported only by the optional overlay. Handle before public correlation,
 // browser CORS and dashboard session routes. Never log payloads or errors.
+import { pilotInventory } from './prepaid-route.mjs'
+
 const team = 'arcforgelabs.cloudflareaccess.com'
 const origin = 'https://clawrouter.arcforge.au'
 const headers = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' }
@@ -61,6 +63,8 @@ export async function prepaidControl(request, env, verifyAccessJwt, authorizeAdm
     const { account, nonce, payload } = doc
     if (!match(/^c[0-9a-hjkmnp-tv-z]{5}$/, account) || account === 'c8g5zq' ||
         !match(/^[a-f0-9]{32}$/, nonce)) return deny()
+    const pilot = pilotInventory(env)
+    if (pilot && pilot.account !== account) return deny()
     const object = env.ARC_PREPAID_DISPATCH.getByName(account)
     let result
     if (action === 'identity') {
@@ -69,6 +73,10 @@ export async function prepaidControl(request, env, verifyAccessJwt, authorizeAdm
       result = await object.identity(payload)
     } else if (action === 'install') {
       if (!exact(payload, ['allowance', 'signature']) || payload.allowance.account !== account) return deny()
+      if (pilot) {
+        const row = pilot.policies.get(payload.allowance.policy)
+        if (row?.account !== account || row.generation !== payload.allowance.generation) return deny()
+      }
       result = await object.installAllowance(payload)
     } else {
       if (!match(/^edge_pool_[a-f0-9]{32}$/, payload.allowanceId)) return deny()

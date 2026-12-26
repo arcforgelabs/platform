@@ -6,6 +6,30 @@ const policyId = /^box_[bc][0-9a-hjkmnp-tv-z]{5}$/
 const token = /^[a-zA-Z0-9_-]{1,180}$/
 const fields = new Set(['input', 'model', 'max_output_tokens', 'store'])
 
+// Optional release-bound inventory, never request data. The first tuple is
+// the only prepaid policy. All remaining tuples are verified legacy policies.
+// Refuse an ambiguous inventory in its entirety before any legacy decision.
+export function pilotInventory(env) {
+  const raw = env.ARC_PREPAID_PILOT
+  if (raw === undefined) return null
+  if (env.ARC_PREPAID_MODE !== 'allowance' || typeof raw !== 'string' || raw.length > 16384)
+    throw Error('Invalid pilot')
+  const rows = JSON.parse(raw)
+  if (!Array.isArray(rows) || !rows.length || JSON.stringify(rows) !== raw) throw Error('Invalid pilot')
+  const policies = new Map()
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 4 || row.some(x => typeof x !== 'string'))
+      throw Error('Invalid pilot')
+    const [account, id, generation, mode] = row
+    if (mode !== (policies.size ? 'legacy' : 'dedicated') ||
+        !accountId.test(account) || account === 'c8g5zq' || !policyId.test(id) ||
+        !token.test(generation) || policies.has(id) || (policies.size && account === rows[0][0]))
+      throw Error('Invalid pilot')
+    policies.set(id, { account, generation })
+  }
+  return { account: rows[0][0], policies }
+}
+
 function stop(status = 503) {
   return Response.json({ error: { code: ({
     402: 'credit_required', 403: 'route_denied', 409: 'already_claimed',
@@ -27,6 +51,13 @@ export async function prepaidRoute(env, identity, select) {
     // Select one deployment mode before any network admission. A missing or
     // stale pool cannot fall through to ticket admission or a legacy grant.
     const local = env.ARC_PREPAID_MODE === 'allowance'
+    const pilot = pilotInventory(env)
+    if (pilot) {
+      const row = pilot.policies.get(id)
+      if (row?.account !== account || row.generation !== policy.generation ||
+          (credentialId != null && credentialId !== id + '_key')) return stop()
+      if (account !== pilot.account) return null
+    }
     if (!local && env.ARC_PREPAID_MODE !== undefined && env.ARC_PREPAID_MODE !== 'ticket') return stop()
     const wallet = local ? null : walletClient(env.ARC_PREPAID_WALLET)
     const mode = local ? 'dedicated' : await wallet.classify(owner)
