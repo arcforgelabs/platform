@@ -120,6 +120,33 @@ const REQUEST_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const BOX = /^b[0-9a-hjkmnp-tv-z]{5}$/
 
+// A verified runner must name an existing request and its account. This
+// lookup cannot reserve a slot, choose a plan or authorize provider work.
+export async function readStaffBoxBuild(
+  db: ConsoleDb,
+  id: string,
+  account: string
+) {
+  if (!REQUEST_ID.test(id) || !ACCOUNT.test(account))
+    return json({ error: 'not found' }, 404)
+  const row = await db
+    .prepare(
+      `SELECT id, account, recipient, agent_name, box_id
+       FROM staff_box_build_requests
+       LEFT JOIN staff_box_build_results ON request_id = id
+       WHERE id = ? AND account = ?`
+    )
+    .bind(id, account)
+    .first<
+      Pick<
+        BuildRequest,
+        'id' | 'account' | 'recipient' | 'agent_name' | 'box_id'
+      >
+    >()
+  if (!row) return json({ error: 'not found' }, 404)
+  return json(row)
+}
+
 // Only the authenticated runner can bind a slot or report progress. This
 // record is not spend authority; the gateway verifies reviewed source and
 // current ownership and holds its own durable provider-write reservation.

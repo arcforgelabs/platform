@@ -61,7 +61,10 @@ import type { ConsoleDb } from './db'
 import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
 import { copy, copyBack, CopyRefused, setup } from './pg/setup'
 import { POINT_KEY } from './routes/backups'
-import { reportStaffBoxBuild } from './routes/box-build-requests'
+import {
+  readStaffBoxBuild,
+  reportStaffBoxBuild,
+} from './routes/box-build-requests'
 import { json } from './routes/context'
 import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
 
@@ -229,6 +232,11 @@ export async function handleRunner(
       return await deps.reef(db)
     const staffBox = STAFF_BOX.exec(path)
     if (staffBox) {
+      if (request.method === 'GET') {
+        const account = request.headers.get('X-Staff-Build-Account')
+        if (!account || url.search) return json({ error: 'not found' }, 404)
+        return await readStaffBoxBuild(db, staffBox[1], account)
+      }
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
       return await reportStaffBoxBuild(db, staffBox[1], await body(request))

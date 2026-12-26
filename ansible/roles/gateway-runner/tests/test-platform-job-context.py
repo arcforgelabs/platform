@@ -267,6 +267,29 @@ SHA = {SHA!r}
         with self.assertRaisesRegex(ValueError, "Reef apply differs"):
             job._policy(wire, {})
 
+    def test_private_staff_preview_is_bound_to_one_box_and_plan(self):
+        loader = importlib.machinery.SourceFileLoader("staff_job_context", str(self.helper))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        job = module.Job.__new__(module.Job)
+        gid = "22222222-2222-4222-8222-222222222222"
+        job.owner = "/installed/platform-order-runner"
+        job.owner_args = ["staff-cloud", gid, "b11111"]
+        job.authority = {"kind": "installed"}
+        env = dict(PLATFORM_TOFU_JOB="order-runner", PLATFORM_TOFU_PROFILE="staff-db-preview")
+        args = ["tofu", "tofu/customers@box-b11111"]
+        plan = f"/var/lib/platform-order-runner/preview-{gid}-b11111.tfplan"
+        job._policy(args + ["init", "-input=false", "-lockfile=readonly", "-no-color"], env)
+        job._policy(args + ["plan", "-input=false", "-no-color", "-out=" + plan], env)
+        job._policy(args + ["show", "-json", plan], env)
+        for bad in (args + ["apply", plan], args + ["show", "-json", plan + ".other"],
+                    ["tofu", "tofu/customers@box-b22222", "show", "-json", plan]):
+            with self.assertRaises(ValueError):
+                job._policy(bad, env)
+        job.owner_args[0] = "grant"
+        with self.assertRaises(ValueError):
+            job._policy(args + ["show", "-json", plan], env)
+
     def test_fixed_listing_preservation_custody_and_selected_binary(self):
         loader = importlib.machinery.SourceFileLoader("listing_job_context", str(self.helper))
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))

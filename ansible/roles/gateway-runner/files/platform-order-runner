@@ -910,6 +910,10 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
     boxes[box] = entry
     rendered = emit(account, boxes, removed=removed)
     binding = json.dumps(g, sort_keys=True)
+    if g.get("database_request") is True:
+        # Preserve retry identity without retaining the private owner or display name.
+        binding = json.dumps({"staff_request": True, "request_sha256": g["request_sha256"],
+                              "grant_sha256": hashlib.sha256(binding.encode()).hexdigest()}, sort_keys=True)
     with open(f"{ledger}.{box}.lock", "a") as lock, closing(sqlite3.connect(ledger)) as db:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1259,6 +1263,13 @@ class RunnerAPI:
         if isinstance(row, dict) and row.get("box_id") == box:
             return row.get("checked_at")
         return None
+
+    def staff_build(self, request_id, account):
+        """Read one immutable Staff request. No authority or credentials in its response."""
+        if not UUID.fullmatch(request_id) or not ACCOUNT_ID.fullmatch(account):
+            raise Refused("invalid Staff build selector")
+        return self.call("GET", f"{self.base}/api/runner/staff-box-builds/{request_id}",
+                         {**self.headers, "X-Staff-Build-Account": account})
 
     def report_staff_box(self, request_id, account, recipient, name, box, status):
         if not UUID.fullmatch(request_id):
@@ -1965,9 +1976,11 @@ def tofu_runner(path: str = TOFU, job_run=None):
     """
     import subprocess
 
-    def tofu(dest, stack, *args, out=False):
+    def tofu(dest, stack, *args, out=False, staff_preview=False):
         env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
                "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "order-runner"}
+        if staff_preview:
+            env["PLATFORM_TOFU_PROFILE"] = "staff-db-preview"
         # Both streams are read: platform-tofu and its sandbox print some
         # refusals on stdout (#1459 stopped with no stderr "Error:" line).
         run = job_run or subprocess.run
@@ -1976,6 +1989,10 @@ def tofu_runner(path: str = TOFU, job_run=None):
         def text(b):
             return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
         err, said = text(result.stderr), ("" if out else text(result.stdout))
+        if staff_preview:
+            if result.returncode:
+                raise Refused("private Staff plan command failed")
+            return result.stdout if out else None
         sys.stdout.write(said)  # still in the journal, in full
         sys.stderr.write(err)
         if result.returncode:
@@ -4363,6 +4380,59 @@ def load_module(name: str, path: str):
     return module
 
 
+def staff_database_api():
+    """Use only the installed Agent and the dedicated runner service credential."""
+    sk = load_module("platform_stack_keys", f"{TOOLS}/libexec/platform-runner/platform-stack-keys")
+    try:
+        keys = sk.keys("plan", "staff-runner", "RUNNER_CLIENT_ID|RUNNER_CLIENT_SECRET")
+        if not keys or set(keys) != {"RUNNER_CLIENT_ID", "RUNNER_CLIENT_SECRET"}:
+            raise ValueError()
+        return RunnerAPI({"client_id": keys["RUNNER_CLIENT_ID"], "client_secret": keys["RUNNER_CLIENT_SECRET"]})
+    except Exception:
+        raise Refused("Staff runner identity unavailable from OpenBao") from None
+
+
+def database_grant(policy, api):
+    """Bind the immutable request to the reviewed non-secret approval, never to caller data."""
+    import hashlib
+    gid, account, box = (policy.get(k) for k in ("id", "account", "box_id"))
+    if (policy.get("database_request") is not True or policy.get("staff_request") is not True
+            or policy.get("plan") != STAFF_CLOUD_PLAN or "slots" in policy or "recipient" in policy
+            or not all(isinstance(v, str) for v in (gid, account, box))
+            or not UUID.fullmatch(gid) or not ACCOUNT_ID.fullmatch(account)
+            or not BOX_ID.fullmatch(box) or not box.startswith("b")):
+        raise Refused("invalid database Staff request policy")
+    row = api.staff_build(gid, account)
+    if (not isinstance(row, dict) or set(row) != {"id", "account", "recipient", "agent_name", "box_id"}
+            or row["id"] != gid or row["account"] != account or row["box_id"] not in (None, box)
+            or not isinstance(row["recipient"], str) or not UUID.fullmatch(row["recipient"])
+            or not isinstance(row["agent_name"], str) or not AGENT_NAME.fullmatch(row["agent_name"])):
+        raise Refused("Staff request identity or slot changed")
+    identity = [gid, account, row["recipient"], row["agent_name"], box]
+    digest = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+    if policy.get("request_sha256") != digest:
+        raise Refused("Staff request differs from the approved identity")
+    return dict(policy, recipient=row["recipient"], slots={box: row["agent_name"]})
+
+
+def render_staff_inventory(root, grant):
+    """Write data only in the private, disposable job copy. Never modify a snapshot or Git."""
+    from pathlib import Path
+    folder = Path(root) / CUSTOMERS
+    account, box = grant["account"], grant["box_id"]
+    if not folder.is_dir() or folder.is_symlink() or not ACCOUNT_ID.fullmatch(account):
+        raise Refused("invalid job inventory folder")
+    path = folder / (account + ".yaml")
+    used = used_box_ids(folder)
+    if account in used or box in used:
+        raise Refused("Staff inventory conflicts with an existing customer or box")
+    text = emit(account, {box: grant_entry(grant["id"], box, grant)})
+    parse(text, account)
+    check_pair(root, text)
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as f:
+        f.write(text)
+
+
 def grant_digest(plan):
     import hashlib
     return hashlib.sha256(json.dumps(plan["resource_changes"], sort_keys=True,
@@ -4401,6 +4471,18 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
     if installed_binding != json.dumps(main_grant, sort_keys=True):
         raise Refused("installed grant differs from reviewed main")
 
+    from_database = installed_grant.get("database_request", False)
+    if type(from_database) is not bool or (from_database and (
+            staff_code is None or installed_grant.get("id") != gid or installed_grant.get("box_id") != box
+            or signed_claim is not None or installed_grant.get("runner_handoff", False) is not False)):
+        raise Refused("database inventory requires the installed Staff cloud service")
+    # A database-only box cannot be applied until all later shared inventory
+    # consumers can also recover its row on a fresh checkout.
+    if from_database and (installed_grant.get("preview_only") is not True
+                          or installed_grant.get("active") is not False):
+        raise Refused("database inventory requires an inactive preview")
+
+
     def reviewed(_):
         if deps["main"]() != sha or os.path.exists(deps["halt"]):
             raise Refused("main moved or runner halted")
@@ -4412,6 +4494,8 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
                 or "deploy" not in [label.get("name") for label in issue.get("labels", [])]
                 or f"<!-- fixed-grant:{gid} -->" not in (issue.get("body") or "").splitlines()):
             raise Refused("missing open grant journal")
+        if from_database:
+            return database_grant(grant, staff_database_api())
         return grant
     grant = reviewed(gid)
     staff_request = grant.get("staff_request", False)
@@ -4447,6 +4531,8 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
         staff_api = api
 
     def inventory(account):
+        if from_database:
+            render_staff_inventory(dest, grant)
         folder = Path(dest) / CUSTOMERS
         existing = (folder / (account + ".yaml")).read_text()
         check_pair(dest, existing)
@@ -4456,6 +4542,8 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
             if other.stem != account and (other.stem == box or
                     re.search(rf"^  {box}:", other.read_text(), re.M)):
                 raise Refused("duplicate inventory slot")
+        if staff_code is not None:
+            deps["bind_staff"]()
         return existing, used_box_ids(folder)
     stack = box_state(box)
 
@@ -4467,6 +4555,10 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
             if (command == "apply" and selected_stack == stack
                     and (deps["main"]() != sha or os.path.exists(deps["halt"]))):
                 raise Refused("main moved or runner halted")
+            if from_database:
+                if selected_stack != stack or command not in ("init", "plan", "show"):
+                    raise Refused("database preview refused a write or shared stack")
+                kwargs["staff_preview"] = True
             return deps["tofu"](tree, selected_stack, command, *args, **kwargs)
 
     def prepare(account, slot, rendered):
@@ -4614,7 +4706,7 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
             return cut
 
         @contextlib.contextmanager
-        def checkout(sha, data=None):
+        def checkout(sha, data=None, *, defer_binding=False):
             # Explicit pairs choose approved code; legacy one-argument data
             # callers use the installed cut, never newly merged main code.
             code = sha if data is not None else approved_cut()
@@ -4629,7 +4721,10 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                     unpack(data, other)
                     overlay_customers(dest, other)
                 check_data(dest)
-                with job_context.start(__file__, code, source=dest, authority="installed") as job:
+                # The first Staff checkout can gain one validated private
+                # customer file. Bind once after rendering, before any child.
+                with job_context.start(__file__, code, source=None if defer_binding else dest,
+                                       authority="installed") as job:
                     jobs[dest] = job
                     try:
                         yield dest
@@ -4807,7 +4902,8 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 if grant_request is None or signed_claim is not None or archive_only:
                     raise Refused("invalid installed Staff request")
                 code = approved.selected()
-                dest = stack.enter_context(checkout(code, data=main_sha))
+                dest = stack.enter_context(checkout(code, data=main_sha, defer_binding=True))
+                deps["bind_staff"] = lambda: jobs[dest].bind_source(dest)
                 return run_fixed_grant(grant_request, dest, main_sha, deps, staff_code=code)
             if grant_request is not None:
                 return run_fixed_grant(grant_request, root(), main_sha, deps, signed_claim=signed_claim)

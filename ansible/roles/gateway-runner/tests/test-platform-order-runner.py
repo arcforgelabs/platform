@@ -2316,7 +2316,32 @@ class FixedGrant(unittest.TestCase):
         removed = {self.box: dict(grant=ORDER_B, removal=ORDER_A, build="team-cloud")}
         self.assertEqual(r.parse_removed(r.emit(self.account, {}, removed=removed), self.account), removed)
 
-    def exercise_production_caller(self, cloud, first=False):
+    def test_database_preview(self):
+        self.exercise_production_caller(cloud=True, first=True, database=True)
+
+    def test_staff_openbao_identity_never_falls_back(self):
+        with mock.patch.object(r, "load_module") as module:
+            keys = module.return_value.keys
+            for data in (None, {}, {"RUNNER_CLIENT_ID": "only"}):
+                keys.return_value = data
+                with self.assertRaisesRegex(Refused, "OpenBao"):
+                    r.staff_database_api()
+            keys.return_value = {"RUNNER_CLIENT_ID": "one", "RUNNER_CLIENT_SECRET": "two"}
+            api = r.staff_database_api()
+            keys.assert_called_with("plan", "staff-runner", "RUNNER_CLIENT_ID|RUNNER_CLIENT_SECRET")
+            api.call = mock.Mock()
+            api.staff_build(ORDER_B, self.account)
+            self.assertEqual(api.call.call_args.args[2]["X-Staff-Build-Account"], self.account)
+
+    def test_private_preview_output(self):
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 1, b"private", b"private"))
+        journal = io.StringIO()
+        with contextlib.redirect_stdout(journal), contextlib.redirect_stderr(journal), self.assertRaises(Refused):
+            r.tofu_runner(job_run=run)("tree", r.box_state(self.box), "plan", staff_preview=True)
+        self.assertEqual(journal.getvalue(), "")
+        self.assertEqual(run.call_args.kwargs["env"]["PLATFORM_TOFU_PROFILE"], "staff-db-preview")
+
+    def exercise_production_caller(self, cloud, first=False, database=False):
         import hashlib
         import contextlib
         root = Path(self.ledger).parent
@@ -2363,6 +2388,8 @@ class FixedGrant(unittest.TestCase):
                     backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
         staff_api = mock.Mock()
         deps["staff_api"] = lambda: staff_api
+        deps["bind_staff"] = mock.Mock(side_effect=lambda: self.assertTrue(
+            (customers / (self.account + ".yaml")).is_file()))
         second = self.g["slots"].pop("b22222")
         def run(tree=root, code=INSTALLED_SHA if first else None):
             (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
@@ -2378,6 +2405,35 @@ class FixedGrant(unittest.TestCase):
                     r, "saved_plan", return_value=("preview", plan)) as preview:
                 with self.assertRaisesRegex(Refused, "installed Staff"):
                     run(code=None)
+                if database:
+                    identity = [ORDER_B, self.account, BUYER, "Client", self.box]
+                    digest = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+                    self.g.pop("slots")
+                    self.g.pop("recipient")
+                    self.g.update(database_request=True, box_id=self.box, request_sha256=digest)
+                    with self.assertRaisesRegex(Refused, "inactive"):
+                        run()
+                    self.g["active"] = False
+                    row = dict(id=ORDER_B, account=self.account, recipient=BUYER, agent_name="Client", box_id=None)
+                    with mock.patch.object(r, "staff_database_api", return_value=staff_api):
+                        for change in (dict(id=ORDER_A), dict(account="c11111"), dict(recipient=ORDER_A),
+                                       dict(agent_name="Other"), dict(box_id="b22222"), dict(extra=True)):
+                            staff_api.staff_build.return_value = dict(row, **change)
+                            with self.assertRaises(Refused):
+                                run()
+                        staff_api.staff_build.return_value = row
+                        self.assertEqual(run(), 1)
+                        self.assertEqual(customer_file.read_text(), active_inventory)
+                        customer_file.unlink()
+                        tofu.assert_not_called()
+                        self.assertEqual(run(), 0)
+                        deps["bind_staff"].assert_called_once_with()
+                        self.assertTrue(tofu.call_args.kwargs["staff_preview"])
+                        self.assertEqual(customer_file.stat().st_mode & 0o777, 0o600)
+                        self.assertFalse(r.parse(customer_file.read_text(), self.account)[self.box]["console_listed"])
+                        staff_api.report_staff_box.assert_not_called()
+                        deps["gateway"].assert_not_called()
+                    return
                 self.assertEqual(run(), 1)  # Active grants cannot preview.
                 self.g["active"] = False
                 self.assertEqual(run(), 1)  # Public inventory cannot be used for previews.

@@ -502,6 +502,20 @@ class Job:
                 raise ValueError("raw child lacks its authenticated owner's narrow command profile")
             if len(args) < 3:
                 raise ValueError("raw child has no state/command")
+            if env.get("PLATFORM_TOFU_PROFILE") == "staff-db-preview":
+                if (owner != "platform-order-runner" or len(self.owner_args) != 3
+                        or self.owner_args[0] != "staff-cloud"):
+                    raise ValueError("Staff preview requires the installed Staff entry point")
+                _, gid, box = self.owner_args
+                plan = f"/var/lib/platform-order-runner/preview-{gid}-{box}.tfplan"
+                if (not re.fullmatch(r"[0-9a-f-]{36}", gid)
+                        or not re.fullmatch(r"b[0-9a-hjkmnp-tv-z]{5}", box)
+                        or args[1] != "tofu/customers@box-" + box
+                        or args[2:] not in (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                                            ["plan", "-input=false", "-no-color", "-out=" + plan],
+                                            ["show", "-json", plan])):
+                    raise ValueError("Staff preview differs from its request, box or read command")
+                return
             if owner == "platform-reviewed-apply":
                 if args[1] != self._reviewed_stack():
                     raise ValueError("reviewed child state/workspace differs from its owner wire")

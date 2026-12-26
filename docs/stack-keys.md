@@ -11,6 +11,41 @@ gateway has no stack-key Agent, and no key was moved. Each of those is its
 own reviewed change with a journal and Samuel's own typed go, after the
 failover fix (#1168).
 
+## Staff database preview (#2755)
+
+This optional path is inactive. It cannot apply a plan. It requires the
+gateway Agent and two separately reviewed plan mappings. Follow the
+enrolment and key placement process below before switching either mapping.
+
+| Mapping | Permitted inputs |
+|---|---|
+| `staff-runner` | Only `RUNNER_CLIENT_ID` and `RUNNER_CLIENT_SECRET` for the Console runner service |
+| `staff-cloud-preview` | Customer plan inputs for the selected box, including backend access and read-only provider credentials |
+
+Missing mappings, an unavailable Agent or a refused read stop the preview.
+There is no local provider file fallback. The regular customer stack and
+paid orders retain their current credential sources. State decryption
+and the existing Keycloak ownership check retain their own credentials.
+
+The installed Staff entry point still compares an independent reviewed
+approval with main and checks its open deployment journal. A preview
+approval uses `database_request`, `staff_request` and `preview_only` set
+to true, `active` false, empty quotes and a single `box_id`. Its
+`request_sha256` binds the compact JSON array of request ID, account,
+recipient ID, agent name and proposed box ID in that order. No recipient,
+slot map or customer YAML is supplied in the approval. This first step
+still needs approval metadata in source. Never commit customer rows,
+credentials, private plan files or live examples.
+
+The verified runner reads the exact request and account from Console,
+checks the current Owner and renders a private first-box file before the
+job locks its source. Only init, plan and show for that box are allowed.
+The temporary checkout and saved plan are removed on normal exit.
+Before enabling purchases, move approval metadata to an independent
+runtime approval record and ensure fresh gateway, Console, monitoring,
+restore and rebuild jobs recover the same inventory from durable records.
+A missing database row must never be interpreted as a deletion.
+
 ## Where the keys are
 
 | What | Where |
