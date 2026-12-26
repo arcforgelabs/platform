@@ -2364,12 +2364,48 @@ class FixedGrant(unittest.TestCase):
         staff_api = mock.Mock()
         deps["staff_api"] = lambda: staff_api
         second = self.g["slots"].pop("b22222")
-        def run(tree=root):
+        def run(tree=root, code=INSTALLED_SHA if first else None):
             (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
-            return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), tree, "sha", deps)
+            return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), tree, "sha", deps, staff_code=code)
         mark_installed(root)
         (root / r.FORMS).parent.mkdir(parents=True)
         (root / r.FORMS).touch()
+        if first:
+            self.g.update(preview_only=True, quotes={})
+            customer_file = customers / (self.account + ".yaml")
+            active_inventory = customer_file.read_text()
+            with mock.patch.object(r.time, "time", return_value=2), mock.patch.object(
+                    r, "saved_plan", return_value=("preview", plan)) as preview:
+                with self.assertRaisesRegex(Refused, "installed Staff"):
+                    run(code=None)
+                self.assertEqual(run(), 1)  # Active grants cannot preview.
+                self.g["active"] = False
+                self.assertEqual(run(), 1)  # Public inventory cannot be used for previews.
+                boxes[self.box]["console_listed"] = False
+                customer_file.write_text(r.emit(self.account, boxes))
+                self.g["quotes"] = {self.box: quote}
+                self.assertEqual(run(), 1)
+                self.g["quotes"] = {}
+                preview.assert_not_called()
+                scratch = root / f"preview-{ORDER_B}-{self.box}.tfplan"
+                scratch.write_text("private")
+                self.assertEqual(run(), 0)
+                self.assertFalse(scratch.exists())
+                self.assertEqual(run(), 0)
+                preview.assert_called_once()
+                self.assertFalse(any("apply" in c.args for c in tofu.call_args_list))
+                staff_api.report_staff_box.assert_not_called()
+                deps["keycloak_new_box"].assert_not_called()
+                deps["gateway"].assert_not_called()
+                receipts = [c.args[2]["body"] for c in issue.call_args_list if c.args[0] == "POST"]
+                self.assertEqual(len(receipts), 1)
+                self.assertIn(r.grant_digest(plan), receipts[0])
+                self.assertIn("1 vultr_instance", receipts[0])
+                self.assertNotIn(BUYER, receipts[0])
+                self.assertNotIn("resource_changes", receipts[0])
+                self.g.update(active=True, preview_only=False, quotes={self.box: quote})
+                self.assertEqual(run(), 1)  # Hidden inventory cannot activate.
+                customer_file.write_text(active_inventory)
         with mock.patch.object(r.time, "time", return_value=2), \
                 mock.patch.object(r, "list_box") as listed, mock.patch.object(r, "saved_plan",
                     side_effect=[("one", plan), ("unbound", plan), ("revoked", plan), ("two", plan), Refused("verification unavailable")]) as saved:
@@ -2411,6 +2447,9 @@ class FixedGrant(unittest.TestCase):
             self.assertEqual(run(), 0)
             self.assertEqual(run(), 0)
             listed.assert_called_once()
+            if first:
+                deps["gateway"].assert_any_call("apply", self.box, INSTALLED_SHA, "sha")
+                deps["gateway"].assert_any_call("restore-test", self.box, INSTALLED_SHA, "sha")
             self.assertEqual(staff_api.report_staff_box.call_args.args,
                              (ORDER_B, self.account, BUYER, "Client", self.box, "ready"))
             self.assertEqual([call.args[-1] for call in tofu.call_args_list if "apply" in call.args], ["two"])
@@ -3176,6 +3215,17 @@ class ArchiveLifecycle(unittest.TestCase):
                     r.wait_for_archive_approval(deps, self.row("verified"), {"expires": 600})
             self.assertFalse(r.archive_role_waiting(locks))
             deps["sleep"].assert_not_called()
+
+    def test_staff_cloud_mode_is_separate_from_legacy_grant(self):
+        with (mock.patch.object(r, "preflight", return_value=[]),
+              mock.patch.object(r.os, "geteuid", return_value=0),
+              mock.patch.object(r, "run_once", return_value=0) as run_once):
+            args = dict(grant_id=ORDER_B, box="b11111")
+            self.assertEqual(r.main(["platform-order-runner", "staff-cloud", ORDER_B, args["box"]]), 0)
+            run_once.assert_called_once_with(args, staff_cloud=True)
+            run_once.reset_mock()
+            self.assertEqual(r.main(["platform-order-runner", "grant", ORDER_B, args["box"]]), 0)
+            run_once.assert_called_once_with(args)
 
     def test_archive_uses_its_own_worker_mode(self):
         unit = (FILES / "platform-archive-runner.service").read_text()

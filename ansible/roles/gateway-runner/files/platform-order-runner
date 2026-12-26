@@ -3,6 +3,7 @@
 
     platform-order-runner preflight|run|archive|status|halt
     platform-order-runner resume <order id|console|orders|manual>
+    platform-order-runner staff-cloud GRANT_UUID BOX_ID
     platform-order-runner claim-grant  (signed request on stdin)
 
 Samuel's rule (design review Q1, 11 November 2026): one fixed gateway job may
@@ -478,6 +479,8 @@ def emit(account: str, boxes: dict, form: int = FORM, removed: dict | None = Non
             lines.append(f"    build: {q(boxes[box]['build'])}")
         # A bigger plan than the build's first (platform#814): a box on the
         # default plan has no plan line, so its file never changes form.
+        if boxes[box].get("console_listed") is False:
+            lines.append("    console_listed: false")
         if "plan" in boxes[box]:
             lines.append(f"    plan: {q(boxes[box]['plan'])}")
         for field in ("archive", "restore_generation"):
@@ -564,6 +567,11 @@ def parse_full(text: str, account: str) -> tuple[dict, dict]:
         boxes[box] = {"agent_name": name, source: order}
         if m_build:
             boxes[box]["build"] = m_build.group(1)
+        if i < len(live) and live[i] == "    console_listed: false":
+            if source != "grant" or boxes[box].get("build") != "team-cloud":
+                raise Refused("only Staff cloud previews may defer listing")
+            boxes[box]["console_listed"] = False
+            i += 1
         if m_plan:
             boxes[box]["plan"] = m_plan.group(1)
         for field in ("archive", "restore_generation"):
@@ -821,6 +829,8 @@ def grant_entry(grant_id, box, grant):
     # The inventory omits the default plan. Fail closed if that default moves.
     if (grant.get("staff_request") is True
             and grant.get("plan") == STAFF_CLOUD_PLAN == default_plan("team-cloud")):
+        if grant.get("preview_only") is True:
+            entry["console_listed"] = False
         return dict(entry, build="team-cloud")
     raise Refused("invalid grant scope")
 
@@ -855,7 +865,7 @@ def check_grant_plan(plan, box, build, sku):
 
 
 def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply,
-                    setup=(), admit=None, source_sha=None, effect_guard=contextlib.nullcontext):
+                    setup=(), admit=None, source_sha=None, effect_guard=contextlib.nullcontext, preview=None):
     """Offline adapter: reviewed() reads approved source, prepare() returns an
     immutable saved plan plus its monthly USD-cent quote. The operator entry point supplies those dependencies.
     An interrupted apply retains its reservation until independently reconciled.
@@ -882,10 +892,13 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
         raise Refused("invalid grant scope")
 
     entry = grant_entry(grant_id, box, g)
+    if (g.get("preview_only", False) is not (preview is not None)
+            or (preview is not None and (entry.get("build") != "team-cloud" or g.get("quotes") != {}))):
+        raise Refused("invalid Staff preview")
 
     def current():
         if (reviewed(grant_id) != g or owner(account) != recipient
-                or g["active"] is not True or not g["starts"] <= clock() < g["expires"]):
+                or g["active"] is not (preview is None) or not g["starts"] <= clock() < g["expires"]):
             raise Refused("grant or ownership no longer valid")
 
     current()
@@ -911,6 +924,25 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
              effect_id TEXT NOT NULL UNIQUE, source_sha TEXT NOT NULL, changes_sha256 TEXT NOT NULL,
              state_scope TEXT NOT NULL, host_address TEXT NOT NULL)""")
         prior = db.execute("SELECT binding,done FROM reservations WHERE box=?", (box,)).fetchone()
+        if preview is not None:
+            if prior or db.execute("SELECT 1 FROM staff_grant_effects WHERE grant_id=? OR box=?",
+                                   (grant_id, box)).fetchone():
+                raise Refused("cannot preview a previously reserved Staff slot")
+            # A completed preview cannot be used as a reservation. A changed
+            # grant or installed version needs its own independent review.
+            db.execute("""CREATE TABLE IF NOT EXISTS staff_previews
+                (binding TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(binding, code))""")
+            preview_key = hashlib.sha256((binding + "\n" + rendered).encode()).hexdigest()
+            if not db.execute("SELECT 1 FROM staff_previews WHERE binding=? AND code=?",
+                              (preview_key, source_sha)).fetchone():
+                current()
+                plan, _, _ = prepare(account, box, rendered)
+                check_grant_plan(plan, box, "team-cloud", g["plan"])
+                current()
+                preview(plan)
+                db.execute("INSERT INTO staff_previews VALUES(?,?)", (preview_key, source_sha))
+                db.commit()
+            return rendered
         # 0: uncertain host apply, 1: finished (including old ledgers).
         # 2+: host confirmed, plus the number of completed setup steps.
         if prior and prior[0] == binding and prior[1] == 0:
@@ -947,8 +979,7 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
             with effect_guard():
                 db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
                 if staff_request:
-                    changes_sha256 = hashlib.sha256(json.dumps(
-                        plan["resource_changes"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                    changes_sha256 = grant_digest(plan)
                     state_scope = box_state(box)
                     identity = [grant_id, account, box, source_sha, changes_sha256, state_scope, host_address]
                     effect_id = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
@@ -4332,13 +4363,18 @@ def load_module(name: str, path: str):
     return module
 
 
-def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
+def grant_digest(plan):
+    import hashlib
+    return hashlib.sha256(json.dumps(plan["resource_changes"], sort_keys=True,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None):
     """Use only grant terms and inventory already reviewed onto main.
 
     A per-slot full change-set digest binds the operator's total monthly
     quote to the plan; a different plan needs a new review, never a guess.
     """
-    import hashlib
     from pathlib import Path
     gid, box = req["grant_id"], req["box"]
     if not UUID.fullmatch(gid) or not BOX_ID.fullmatch(box):
@@ -4381,6 +4417,12 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
     staff_request = grant.get("staff_request", False)
     if type(staff_request) is not bool or (staff_request and set(grant["slots"]) != {box}):
         raise Refused("a Staff request must review exactly one box")
+    if staff_code is not None and (staff_request is not True or grant.get("plan") != STAFF_CLOUD_PLAN
+                                   or signed_claim is not None or not re.fullmatch("[0-9a-f]{40}", staff_code)):
+        raise Refused("installed Staff source requires a single Staff cloud grant")
+    preview_only = grant.get("preview_only", False)
+    if type(preview_only) is not bool or (preview_only and staff_code is None):
+        raise Refused("preview requires the installed Staff cloud entry point")
     handoff = grant.get("runner_handoff", False)
     if type(handoff) is not bool or handoff != (signed_claim is not None):
         raise Refused("grant requires its reviewed runner entry point")
@@ -4429,13 +4471,30 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
 
     def prepare(account, slot, rendered):
         tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+        if preview_only:
+            label = f"preview-{gid}-{box}"
+            try:
+                _, plan = saved_plan(tofu, dest, stack, label, deps["state"])
+                return plan, None, None
+            finally:
+                (Path(deps["state"]) / (label + ".tfplan")).unlink(missing_ok=True)
         name, plan = saved_plan(tofu, dest, stack, f"grant-{gid}-{box}", deps["state"])
-        digest = hashlib.sha256(json.dumps(plan["resource_changes"], sort_keys=True,
-                                           separators=(",", ":")).encode()).hexdigest()
+        digest = grant_digest(plan)
         quote = grant["quotes"][box]
         if digest != quote["changes_sha256"]:
             raise Refused("plan does not match the operator-reviewed quote")
         return plan, quote["monthly_usd_cents"], name
+    def publish_preview(plan):
+        from collections import Counter
+        counts = Counter(c["type"] for c in changes(plan))
+        # Only validated type names, counts and fixed plan facts leave the gateway.
+        summary = ", ".join(f"{count} {kind}" for kind, count in sorted(counts.items()))
+        comment(deps["gh"], grant["deploy"],
+                f"Staff cloud preview for {gid}, {box}. Installed {staff_code}, inventory {sha}. "
+                f"Sydney {STAFF_CLOUD_PLAN}, backups disabled, 40 GB high_perf. "
+                f"Creates {summary}. No updates or deletes. Changes SHA-256 `{grant_digest(plan)}`. "
+                "Independent pricing and active grant review still required.")
+
     def apply(name):
         tofu(dest, stack, "apply", "-input=false", "-no-color", name)
     def verify_host():
@@ -4461,12 +4520,13 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
                 list_box(tofu, tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"], still)
     def gateway(mode):
         with guard():
-            if deps["gateway"](mode, box, sha):
+            args = (mode, box, staff_code, sha) if staff_code else (mode, box, sha)
+            if deps["gateway"](*args):
                 raise Refused("grant gateway build or restore test failed")
     grafana_deps = dict(deps, tofu=tofu)
     setup = (verify_host, list_current,
              lambda: deps["keycloak_new_box"](grant["account"], box, grant["recipient"]),
-             lambda: deps["backup_key"](box, sha),
+             lambda: deps["backup_key"](box, staff_code or sha),
              # One step with the role apply: the ledger saves step positions,
              # so a new step must not move the later ones.
              lambda: (grafana_step(grafana_deps, f"grant-{gid}-{box}", box), gateway("apply")),
@@ -4477,7 +4537,8 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
                                reviewed=reviewed, owner=lambda account: grant["recipient"]
                                if deps["owner"](account, grant["recipient"]) is True else None,
                                inventory=inventory, clock=time.time, prepare=prepare, apply=apply, setup=setup,
-                               source_sha=sha, effect_guard=guard,
+                               source_sha=staff_code or sha, effect_guard=guard,
+                               preview=publish_preview if preview_only else None,
                                ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
                 dest, sha, grant_request=req)
     if staff_api is not None:
@@ -4485,7 +4546,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None):
     return result
 
 
-def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> int:
+def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff_cloud=False) -> int:
     """One worker's tick on prod-forge-gateway, once every gate holds (main)."""
     import secrets
     import subprocess
@@ -4742,6 +4803,12 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None) -> in
                     tree.append(stack.enter_context(checkout(main_sha)))
                 return tree[0]
 
+            if staff_cloud:
+                if grant_request is None or signed_claim is not None or archive_only:
+                    raise Refused("invalid installed Staff request")
+                code = approved.selected()
+                dest = stack.enter_context(checkout(code, data=main_sha))
+                return run_fixed_grant(grant_request, dest, main_sha, deps, staff_code=code)
             if grant_request is not None:
                 return run_fixed_grant(grant_request, root(), main_sha, deps, signed_claim=signed_claim)
             if archive_only:
@@ -4802,7 +4869,7 @@ def main(argv: list) -> int:
             print(f"platform-order-runner: archive plan refused: {reason}", file=sys.stderr)
             return 1
         return 0
-    grant = len(argv) == 4 and argv[1] == "grant" and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
+    grant = len(argv) == 4 and argv[1] in ("grant", "staff-cloud") and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
     claimed_grant = len(argv) == 2 and argv[1] == "claim-grant"
     resuming = len(argv) == 3 and argv[1] == "resume" and (argv[2] in HALT_TAGS or UUID.fullmatch(argv[2]))
     if not grant and not claimed_grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt")):
@@ -4867,6 +4934,8 @@ def main(argv: list) -> int:
             print("platform-order-runner: signed runner request refused", file=sys.stderr)
             return 1
         return run_once({"grant_id": claim["grant_id"], "box": claim["box"]}, signed_claim=signed)
+    if grant and mode == "staff-cloud":
+        return run_once({"grant_id": argv[2], "box": argv[3]}, staff_cloud=True)
     if grant:
         return run_once({"grant_id": argv[2], "box": argv[3]})
     return run_once(archive_only=mode == "archive")

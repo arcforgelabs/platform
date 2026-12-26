@@ -37,6 +37,11 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(service['Service']['ExecStart'], '/tools/platform-order-runner grant g b')
         self.assertEqual(service['Unit']['ConditionPathExists'], '/etc/arcforge/platform/order-runner.enabled')
 
+    def test_staff_cloud_uses_explicit_entry_point(self):
+        template = jinja2.Template((ROLE / 'templates/platform-fixed-grant.service.j2').read_text())
+        rendered = template.render(item=dict(grant_id='g', box='b', staff_cloud=True), platform_libexec_dir='/tools')
+        self.assertIn('ExecStart=/tools/platform-order-runner staff-cloud g b\n', rendered + '\n')
+
     def test_withdrawal_disables_timer_before_removing_service(self):
         tasks = yaml.safe_load((ROLE / 'tasks/withdraw-fixed-grant.yml').read_text())
         stop = tasks[0]['ansible.builtin.systemd_service']
