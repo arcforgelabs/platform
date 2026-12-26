@@ -184,7 +184,7 @@ const when = (iso: string) =>
     timeStyle: 'short',
   })
 
-// Restore is not in the console in V0 (Samuel, 17 November 2026): Arc Forge
+// Restore is not in the console in V0 (17 November 2026): Arc Forge
 // support restores by hand in V0.5; automatic restore is V1.
 type Ask = { point?: BackupPoint }
 
@@ -446,7 +446,7 @@ function ExportRow({
   )
 }
 
-// Import (V0, Samuel 17 November 2026): an agent from a stock OpenClaw
+// Import (V0, 17 November 2026): an agent from a stock OpenClaw
 // backup file lands in its own claw, so it replaces this claw's agent. A
 // safety backup comes first; the report has names and counts only.
 function ImportRow({

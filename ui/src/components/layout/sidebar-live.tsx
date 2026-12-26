@@ -185,7 +185,7 @@ function LivePanel({
           </span>
         </div>
         {/* One segment per agent, coloured by its latest check, so the
-            line shows the whole fleet at a glance (Samuel, 24 Nov 2026). */}
+            line shows the whole fleet at a glance (24 Nov 2026). */}
         {claws && claws.length > 0 && (
           <div aria-hidden className='mt-2 flex h-[3px] gap-[2px] opacity-80'>
             {claws.map((c) => (

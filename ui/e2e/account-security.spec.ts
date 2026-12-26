@@ -172,7 +172,7 @@ test('a person may turn two-step sign-in off', async ({ page, browser }) => {
   const user = await createUser(['CONFIGURE_TOTP'])
   await withCode(page, user)
   // The person removed their only code app on the account page (Delete,
-  // then Confirm deletion, as in the test above). Their choice (Samuel,
+  // then Confirm deletion, as in the test above). Their choice (
   // 11 Nov 2026): the password alone signs them in.
   await removeCredentials(user.username, 'otp')
 

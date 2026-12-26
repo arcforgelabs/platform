@@ -627,7 +627,7 @@ async function builtIn(
             Number(a.id === ctx.staffAccount)
         )
       // The name the person wrote in Settings, General; the sign-in's name
-      // when there is none (Samuel, 25 Nov 2026). Shown as written.
+      // when there is none (25 Nov 2026). Shown as written.
       const kc =
         dir?.nameOf && identity.uid
           ? await dir.nameOf(identity.uid).catch(() => null)

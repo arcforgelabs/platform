@@ -1,5 +1,5 @@
 // Adoptions: a customer who paid outside the console (a hand-made Stripe
-// price, Samuel 23 Nov 2026) gets the same account, order and box as a
+// price, 23 Nov 2026) gets the same account, order and box as a
 // console buyer.
 //   GET  /api/staff/adoptions -> {adoptions: [{order_id, account_id, ...}]}
 //   POST /api/staff/adoptions {subscription_id, agent_name, sku, and
@@ -12,7 +12,7 @@
 //
 // What happens next:
 // 1. Keycloak invites the email (createAccountFor). The box does not wait
-//    for them (Samuel, 24 Nov 2026): the runner builds as soon as Stripe
+//    for them (24 Nov 2026): the runner builds as soon as Stripe
 //    shows the link. The person who joins with that checked email becomes
 //    the account's Owner at their first console visit, and
 //    claimAdoptedOrders below names them as the buyer and puts them in the

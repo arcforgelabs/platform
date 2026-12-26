@@ -123,7 +123,7 @@ export function useMeAccount() {
           .catch(() => ({}))) as { connect?: string }
         // Go once. If the trip came back with no token (for example, the
         // sign-in pages are signed in as another person), going again loops
-        // the page without end (Samuel, 24 Nov 2026). Then show the error
+        // the page without end (24 Nov 2026). Then show the error
         // and let the person start again by hand.
         if (connect?.startsWith('/api/me/account/')) {
           if (!connectedRecently()) {

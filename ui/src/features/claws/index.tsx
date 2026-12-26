@@ -336,7 +336,7 @@ function useAgentList(
     }),
   ]
   // An agent with no status has not reported one: not offline, but
-  // Unknown (Samuel, 25 Nov 2026: All 2 with Online 0 and Offline 0).
+  // Unknown (25 Nov 2026: All 2 with Online 0 and Offline 0).
   const stateOf = (agent: Agent): Filter => {
     if (agent.kind === 'self-hosted') {
       if (agent.status === 'ready') return 'online'

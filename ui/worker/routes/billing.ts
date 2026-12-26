@@ -1,4 +1,4 @@
-// The Stripe customer portal for one paid box (Samuel, 16 Nov 2026).
+// The Stripe customer portal for one paid box (16 Nov 2026).
 //   POST /api/accounts/:id/billing/portal {order_id?} -> {url} (Owner)
 // The portal changes the card, shows the invoices and cancels at the end of
 // the paid month with a reason step (tofu/stripe). Each box is its own

@@ -7,7 +7,7 @@
 //   POST /api/claws/:box/resize {sku}    ask for a bigger size
 //
 // The sizes on sale come from tofu/console box_resizes (BOX_SIZES): only
-// catalogue sizes with a locked price (Samuel, 26 November 2026: draft
+// catalogue sizes with a locked price (26 November 2026: draft
 // sizes are not on sale until he locks their prices). Empty: these routes
 // answer 404.
 //

@@ -675,7 +675,7 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('heading', { name: 'Acme assistant' }))
       .toBeVisible()
-    // Samuel, 24 Nov 2026: no update line until updates are worked out.
+    // 24 Nov 2026: no update line until updates are worked out.
     expect(s.getByText('OpenClaw update running').elements()).toHaveLength(0)
   })
 

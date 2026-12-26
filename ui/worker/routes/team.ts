@@ -307,7 +307,7 @@ export const handleTeam: Route = async (request, ctx: TeamContext) => {
 
     case 'PUT signin': {
       // The Owner picks the account's rule; Keycloak enforces it. Arc
-      // Forge enforces nothing on customers (Samuel, 13 Nov 2026).
+      // Forge enforces nothing on customers (13 Nov 2026).
       await authorize(dir, me, id, 'signin.manage')
       const rule = (await body(request)).rule
       if (!SIGNIN_RULES.includes(rule as SigninRule))

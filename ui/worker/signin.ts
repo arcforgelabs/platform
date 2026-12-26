@@ -1,4 +1,4 @@
-// The console's own sign-in (platform#1927, Samuel 27 Nov 2026: option C).
+// The console's own sign-in (platform#1927, 27 Nov 2026: option C).
 // The Worker signs the person in at Keycloak itself, so a person with no box
 // takes no Cloudflare Zero Trust seat. Access stays in front of boxes, WARP
 // and the staff paths (/api/staff/*), which index.ts still checks with

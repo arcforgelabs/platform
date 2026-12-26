@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
 import { MASCOTS } from './mascots'
 
-// The agent card picture (Samuel, 24 Nov 2026): the agent's pixel mascot on
+// The agent card picture (24 Nov 2026): the agent's pixel mascot on
 // the card's accent tint. At rest it is still and there is no rain. While the
 // pointer is on the card, pixel rain rises in three depths and the mascot
 // moves with the far layer; while the pointer moves over the card, the
@@ -36,7 +36,7 @@ export function PixelRain({
   active: boolean
   // Where the pointer is on the picture, from 0 to 1, and when it last moved.
   pointer: React.RefObject<Pointer>
-  // CSS px per mascot pixel: 7 on the cards, 5 in the list rows (Samuel,
+  // CSS px per mascot pixel: 7 on the cards, 5 in the list rows (
   // 24 Nov 2026: smaller there, for the row's shorter picture).
   sprite?: number
   className?: string

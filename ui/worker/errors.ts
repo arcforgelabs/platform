@@ -343,10 +343,10 @@ export async function reportWorkerError(
   await send(scrubEvent(workerEvent(error, path)), env, fetcher)
 }
 
-// A new purchase (Samuel, 17 Nov 2026: "I want to get a notification when
+// A new purchase (17 Nov 2026: "I want to get a notification when
 // a purchase is made"). The Worker sends one Sentry message per paid order,
 // tagged notice=purchase, with its own issue per order (the fingerprint), so
-// Grafana's "New purchase" rule (tofu/grafana/sentry.tf) emails Samuel once
+// Grafana's "New purchase" rule (tofu/grafana/sentry.tf) emails the operator once
 // for each. It names the plan and the Stripe mode only: no person, no
 // account, no amount. Sentry is already the console's error path, so this
 // adds no supplier, no key and no cost past one Sentry event per order.

@@ -1,4 +1,4 @@
-// Grants: what an account may buy at a discount (Samuel, 13 Nov 2026). The
+// Grants: what an account may buy at a discount (13 Nov 2026). The
 // table is migrations/0007_account_grants.sql; checkout.ts reads it when an
 // order is made and puts the promotion's coupon on the Stripe session.
 //   GET    /api/staff/accounts/:id/grants -> {grants: [{sku, promotion, ...}]}

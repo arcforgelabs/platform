@@ -223,7 +223,7 @@ export function standingAll(on: boolean): StandingSetting {
 }
 
 // Extra security for chosen accounts: a wait before a breakglass opens.
-// The standard is no wait (Samuel, 24 Nov 2026).
+// The standard is no wait (24 Nov 2026).
 export const MAX_DELAY_MINUTES = 24 * 60
 
 export function breakglassDelayMs(minutes: number | null | undefined): number {

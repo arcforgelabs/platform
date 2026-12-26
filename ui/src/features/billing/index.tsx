@@ -30,7 +30,7 @@ const soon = () =>
   toast('Billing opens the Stripe customer portal when it is connected.')
 
 // Before billing is connected: the same layout, with dashes and no
-// invoices (Samuel, 25 Nov 2026: the layout is always there, never a
+// invoices (25 Nov 2026: the layout is always there, never a
 // Coming soon card).
 const notConnected: BillingData = {
   plan: '–',
@@ -94,7 +94,7 @@ function AccountBilling() {
   )
 }
 
-// As the Blacksmith console's Usage & Billing (Samuel, 24 Nov 2026): a
+// As the Blacksmith console's Usage & Billing (24 Nov 2026): a
 // total card, a details card with Update buttons, then the invoice
 // history. Every Update and the portal button open the Stripe customer
 // portal: card, email, invoices and cancel (with a reason step). Only an

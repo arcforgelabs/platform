@@ -31,7 +31,7 @@ function readSaved(): Partial<Selection> | null {
 
 function load(): Selection {
   const saved = readSaved()
-  // Arc Forge has one theme, Knot, in light and dark (Samuel, 24 Nov 2026):
+  // Arc Forge has one theme, Knot, in light and dark (24 Nov 2026):
   // a theme saved before then is ignored.
   const { theme, mode } = parseThemeSelection('knot', saved?.themeMode)
   return { theme, themeMode: mode }

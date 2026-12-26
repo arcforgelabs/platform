@@ -16,7 +16,7 @@
 // The console only records the ask (migrations/0024_box_removals.sql). It
 // does not call Stripe. The order runner on the gateway pulls it (runner.ts),
 // checks the Owner, the box and the subscription again at the point of
-// effect, stops the bill at once (no refund in V0: Samuel, 5 November 2026),
+// effect, stops the bill at once (no refund in V0: 5 November 2026),
 // takes a last backup and removes the box. The backups stay 30 days.
 import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'

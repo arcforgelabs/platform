@@ -1,7 +1,7 @@
 import sprites from './mascots.json'
 
 // The 20 agent mascots, 12 by 12 pixels in two tones: '#' is the full accent,
-// '+' a 45% tone, '.' empty. From the mascot library made for Samuel on
+// '+' a 45% tone, '.' empty. From the mascot library made on
 // 24 Nov 2026. The console Worker gives each agent one at random when it is
 // first listed (worker/agent-appearance.ts) and keeps it in D1.
 export const MASCOTS: Record<string, string[]> = sprites

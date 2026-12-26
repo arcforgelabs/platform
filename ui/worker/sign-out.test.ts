@@ -26,7 +26,7 @@ function cleared(res: Response): string[] {
 }
 
 // Access logout on the console, then the console. No team-domain page: it
-// showed "Failed to log out." (Samuel, 25 Nov 2026).
+// showed "Failed to log out." (25 Nov 2026).
 const accessOut = `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(
   `${ORIGIN}/`
 )}`

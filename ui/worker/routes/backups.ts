@@ -15,7 +15,7 @@
 //   PUT    /api/claws/:box/import/:request/:n?upload=  one part, raw bytes
 //   POST   /api/claws/:box/import/:request/done  {upload, parts}  queue it
 //
-// Import (V0, Samuel 17 November 2026): the person uploads one archive made
+// Import (V0, 17 November 2026): the person uploads one archive made
 // by stock `openclaw backup create` on their own machine. Its agent becomes
 // this box's agent (an imported agent lands in its own box). The gateway's
 // backup runner takes the upload to the box, which checks it and switches
@@ -360,7 +360,7 @@ async function list(ctx: RouteContext, data: ConsoleData): Promise<Response> {
     out.push({
       claw: r.name,
       label: r.label || r.name,
-      // Every plan has backups, on by default (Samuel, 11 November 2026).
+      // Every plan has backups, on by default (11 November 2026).
       state: seen?.state ?? 'on',
       every: '6 h',
       keeps: '7 daily, 4 weekly, 12 monthly',
@@ -554,7 +554,7 @@ export const handleBackups: Route = async (request, ctx) => {
         m.now ? 'now' : m.exp ? 'export' : 'update'
       )
     }
-    // Restore (Samuel, 17 November 2026): not in V0. Arc Forge support
+    // Restore (17 November 2026): not in V0. Arc Forge support
     // restores by hand in V0.5, through tested support lanes; automatic
     // restore is V1. The route stays, so the answer is clear.
     await managedBox(ctx, m.restore![1])

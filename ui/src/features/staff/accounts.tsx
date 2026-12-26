@@ -611,7 +611,7 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <p className='text-muted-foreground'>{children}</p>
 }
 
-// A staff Admin renames the organisation (Samuel, 25 Nov 2026: it shows the
+// A staff Admin renames the organisation (25 Nov 2026: it shows the
 // business name, not a person's). This name-only change needs the live
 // Staff-admin role, not a fresh security-key sign-in.
 function RenameAccount({

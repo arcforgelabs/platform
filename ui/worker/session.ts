@@ -1,4 +1,4 @@
-// The console signs out after 1 hour with no use (Samuel, 24 Nov 2026: one
+// The console signs out after 1 hour with no use (24 Nov 2026: one
 // truth for the session, and a quick, visible sign-out). The Access session
 // lasts 8 hours and does not know about use, so the Worker keeps its own
 // last-use time in a sealed cookie, shared by all tabs of the browser.

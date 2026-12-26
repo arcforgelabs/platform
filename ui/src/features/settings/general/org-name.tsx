@@ -49,7 +49,7 @@ function useRenameOrg(account: Account) {
   })
 }
 
-// The organisation's name, apart from the person's own name (Samuel, 25 Nov
+// The organisation's name, apart from the person's own name (25 Nov
 // 2026: the organisation shows the business name). The Owner and Admins
 // rename it here, as in Slack, Linear and GitHub; a User sees it only.
 export function OrgName() {

@@ -240,7 +240,7 @@ export function Buy({ statusPage = false }: { statusPage?: boolean }) {
   )
 }
 
-// The old public buy page (Samuel, 16 Nov 2026: sell from the console, with
+// The old public buy page (16 Nov 2026: sell from the console, with
 // the price, GST, AI limit and cancel terms in front of the buyer). A plain
 // link, so the sign-in door runs on the full page load. /buy/status stays
 // for orders that started here.

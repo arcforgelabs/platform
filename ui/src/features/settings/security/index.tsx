@@ -15,8 +15,8 @@ import { AccountPage, Go, Part, Row, shown, when } from '../components/account'
 const route = getRouteApi('/_authenticated/settings/security')
 
 // Everything the stock Keycloak account page had for signing in, in the
-// console (Samuel, 16 Nov 2026). Your name and email are under General
-// (Samuel, 25 Nov 2026).
+// console (16 Nov 2026). Your name and email are under General
+// (25 Nov 2026).
 
 function Methods({
   list,

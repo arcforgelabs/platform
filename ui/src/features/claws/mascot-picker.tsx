@@ -43,8 +43,8 @@ function useSetMascot(claw: Claw) {
   })
 }
 
-// Change avatar (Samuel, 25 Nov 2026: the word GitHub, Slack and Discord
-// use; was Change mascot), from the agent card's menu (Samuel, 24 Nov 2026): the 20
+// Change avatar (25 Nov 2026: the word GitHub, Slack and Discord
+// use; was Change mascot), from the agent card's menu (24 Nov 2026): the 20
 // mascots in the card's pixel style. A click saves and closes.
 export function MascotPicker({
   claw,

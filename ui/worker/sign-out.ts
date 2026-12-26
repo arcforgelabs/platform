@@ -1,4 +1,4 @@
-// Sign out (Samuel, 24 Nov 2026): end every sign-in in this browser, and stay
+// Sign out (24 Nov 2026): end every sign-in in this browser, and stay
 // on Arc Forge pages from start to end. A person has two sign-ins here:
 //
 //   1. Keycloak (accounts.arcforge.au): the Arc Forge sign-in itself.
@@ -49,7 +49,7 @@ interface SignOutEnv {
 // logout ended the Access team session too: the next visit went to the
 // Keycloak sign-in (Keycloak log, cloudflare-access LOGIN 02:35:22 UTC),
 // and the team-domain logout after it showed Cloudflare's "Failed to log
-// out." page (Samuel). So there is no team-domain step. Access accepts
+// out." page. So there is no team-domain step. Access accepts
 // returnTo only for an address in the same Access account.
 function accessLogout(origin: string): string {
   return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`

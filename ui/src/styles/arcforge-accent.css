@@ -1,4 +1,4 @@
-/* Arc Forge accent: "Electric" #ff5530, chosen by Samuel on 24 November 2026
+/* Arc Forge accent: "Electric" #ff5530, chosen on 24 November 2026
    on the accent design page, on the Knot theme. It replaces the softer
    #eb724e (openclaw.ai buttons) from 17 November. The upstream theme files in
    public/themes stay as copied; this file wins by a higher selector weight.
@@ -7,7 +7,7 @@
    yellow and red sits at hue 20 ("true red", 14 degrees from Electric), so
    neither looks like the orange accent; each passes 4.5:1 as text on its own
    12% tint. One red family serves chips, alerts and solid danger buttons
-   (Samuel: no pink beside red); the solid fill is a deeper step of the same
+   (no pink beside red); the solid fill is a deeper step of the same
    hue with white text. */
 :root:root[data-theme='openknot'] {
   --accent: #ff5530;

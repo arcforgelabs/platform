@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 // one-time-code, laid over the boxes with transparent text. Password managers
 // (Bitwarden, 1Password) and phone autofill write the code into its value and
 // send input events. A React-controlled field (input-otp) dropped a value
-// written that way, so Bitwarden's fill did nothing (Samuel, 24 Nov 2026).
+// written that way, so Bitwarden's fill did nothing (24 Nov 2026).
 // Here React never owns the value: it only reads it to draw the boxes, so
 // what a password manager writes stays and the form sends it. The boxes are
 // drawn only (aria-hidden); screen readers see the one labelled field.

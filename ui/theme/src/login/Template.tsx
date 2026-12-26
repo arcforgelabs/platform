@@ -17,7 +17,7 @@ const alertTone = {
 // The page frame for every sign-in page: mark, card, message, footer.
 // Based on keycloakify/login/Template (MIT), restyled for Arc Forge.
 // The footer links wait for V1: the privacy and service status pages are
-// not ready (Samuel, 15 Nov 2026). Turn them on in V1 by setting this to
+// not ready (15 Nov 2026). Turn them on in V1 by setting this to
 // true.
 const showFooterLinks = false
 const footerLinks = showFooterLinks

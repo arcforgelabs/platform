@@ -1,0 +1,1 @@
+import{t as _}from"./createLucideIcon-DbAWzHJ7.js";var $={name:`chevron-right`,size:24,node:[[`path`,{d:`m9 18 6-6-6-6`,key:`mthhwq`}]]};$.node;var ee=_($);export{ee as t};

@@ -1,6 +1,6 @@
 import { type Check, type Claw } from './api'
 
-// The state of an agent's latest check, for the status lines (Samuel,
+// The state of an agent's latest check, for the status lines (
 // 24 Nov 2026). An agent that has not reported is "unknown" (yellow), not
 // offline. "off" (grey) is for an agent the person turned off; no box
 // reports that yet.

@@ -4,7 +4,7 @@
 // GST included in the price). The signed checkout event then adds one
 // prepaid commit in Metronome that lasts 2 years. Metronome holds the
 // balance and counts use; the ClawRouter budget and the claw day check stop
-// use at zero (Metronome never blocks). Samuel approved the Metronome live
+// use at zero (Metronome never blocks). The owner approved the Metronome live
 // plan on 14 Nov 2026; live waits for its key and the GST tax rates.
 //
 // Contract with the deploy (all or none; missing bindings fail closed):
@@ -84,7 +84,7 @@ type TopUp = {
 }
 
 const METRONOME = 'https://api.metronome.com'
-// Paid credits last 2 years (Samuel, 12 Nov 2026).
+// Paid credits last 2 years (12 Nov 2026).
 const LIFE_YEARS = 2
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -613,7 +613,7 @@ async function resolveContract(
 // router_budget_aud_month) also adds that month's allowance: one credit for
 // the invoice's period, used only by AI use, and used before any top-up
 // (priority 1; top-ups are 10). Metronome counts AI use at our cost, the
-// same unit as the ClawRouter stop, so the two agree (Samuel, 16 Nov 2026:
+// same unit as the ClawRouter stop, so the two agree (16 Nov 2026:
 // the customer sees only the share used). The invoice ID is the uniqueness
 // key, so a repeat adds nothing. A paid month must not lose its allowance:
 // if it cannot be added, this throws 503 and Stripe sends the event again.
@@ -757,7 +757,7 @@ export async function createTopUp(
       payment_intent_data: {
         metadata: { topup_id: id, account_id: input.accountId },
       },
-      // A tax invoice for the GST collected now (cash basis, Samuel).
+      // A tax invoice for the GST collected now (cash basis).
       invoice_creation: { enabled: true },
       // Adaptive pricing showed US dollars in the sandbox proof.
       adaptive_pricing: { enabled: false },

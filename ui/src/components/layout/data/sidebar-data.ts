@@ -114,7 +114,7 @@ export const sidebarData: SidebarData = {
         { title: 'Notifications', url: '/settings/notifications', icon: Bell },
         { title: 'Appearance', url: '/settings/appearance', icon: Palette },
         // Each product's settings, under the product's own rail icon and
-        // name (Samuel, 25 Nov 2026).
+        // name (25 Nov 2026).
         { title: 'Agents', url: '/settings/agents', icon: Bot },
       ],
     },

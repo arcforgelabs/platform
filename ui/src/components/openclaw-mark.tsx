@@ -2,7 +2,7 @@ import { useId } from 'react'
 
 // The OpenClaw lobster, in one colour (currentColor) so it sits in a button
 // like any other icon. Shapes from the OpenClaw brand mark (MIT), with the
-// eyes cut out. `outline` draws it as a line with solid eyes (Samuel,
+// eyes cut out. `outline` draws it as a line with solid eyes (
 // 24 Nov 2026: the agent picture beside the name).
 export function OpenClawMark({
   className,
