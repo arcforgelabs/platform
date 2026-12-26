@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useContext, useState, useRef, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { ListFilter, LogOut, PanelLeft, Plug } from 'lucide-react'
 import { useMe } from '@/lib/api'
@@ -6,6 +6,7 @@ import { consolePreview } from '@/lib/console-preview'
 import { usePhoneHeader } from '@/hooks/use-mobile'
 import { useSidebar } from '@/components/ui/sidebar'
 import { CustomizeNav } from '@/features/customize/local-workspace'
+import { GatewayContext } from '@/features/gateways/context'
 import { accountFeatures } from '@/features/settings/components/account-features'
 import { Requests } from '@/features/support'
 import { NewRequest } from '@/features/support/new-request'
@@ -199,6 +200,7 @@ export function SectionPanelProvider({
 export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
   const { isMobile, setOpenMobile } = useSidebar()
   const { active } = useOrganisation()
+  const gateway = useContext(GatewayContext)
   const { pathname, search } = useLocation()
   const me = useMe().data
   const staff = me?.staff
@@ -207,6 +209,9 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
   if (isMobile !== drawer || (!drawer && (!section || (!open && !preview))))
     return null
   const customize = section?.title === 'Customize'
+  const inventory =
+    consolePreview ||
+    (!!gateway?.customize && !gateway.denied && !gateway.unavailable)
   const support = section?.title === 'Support'
   const title = support ? 'Requests' : (section?.title ?? 'Pages')
   const Tag = support ? 'aside' : 'nav'
@@ -272,15 +277,15 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
   )
   return (
     <SectionPanelFrame
-      wide={customize && consolePreview}
+      wide={customize && inventory}
       as={Tag}
       title={title}
       drawer={drawer}
     >
       {(!support || !active) && header()}
       {customize &&
-        (consolePreview ? (
-          <CustomizeNav close={select} />
+        (inventory ? (
+          <CustomizeNav close={select} readOnly={!consolePreview} />
         ) : (
           <Link
             to='/customize'

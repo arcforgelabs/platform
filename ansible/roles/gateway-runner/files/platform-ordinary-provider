@@ -145,7 +145,7 @@ def native_probe(argv):
         raise ValueError("native SSH qualification command failed or timed out") from None
 
 
-CONSOLE_WORKER = "5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872"
+CONSOLE_WORKER = "a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d"
 
 
 def console_apply(argv):
@@ -154,7 +154,7 @@ def console_apply(argv):
 
 
 def console_release(argv, source):
-    """The #2688 cut, named by its reviewed Worker in the copied source."""
+    """The #2588 cut, named by its reviewed Worker in the copied source."""
     if not console_apply(argv):
         return False
     worker = Path(source, "tofu/console/bundle/dist-worker/index.js")
@@ -195,7 +195,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         digest = r"[0-9a-f]{40}"
         journal = r"[a-z0-9][a-z0-9-]{2,63}"
         expected_forms = ((digest + "|status|archive-migrate-status|console-d1-004[123]-status", journal),
-                          ("console-plan-2688(?:-status)?", digest, "console-2688-release"),
+                          ("console-plan-2588(?:-status)?", digest, "console-2588-release"),
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-004[123](?:-reconcile)?", digest, journal),
                           ("reef-support-apply|reef-support-approval-check", digest, journal, r"[0-9a-f]{64}"),
                           ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),

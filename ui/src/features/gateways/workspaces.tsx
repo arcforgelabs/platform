@@ -2,6 +2,7 @@ import { useContext } from 'react'
 import { useSearch } from '@tanstack/react-router'
 import { consolePreview } from '@/lib/console-preview'
 import { Page } from '@/components/page'
+import { InventoryWorkspace } from '../customize/inventory-workspace'
 import {
   CustomizeAgentMenu,
   LocalCustomize,
@@ -22,6 +23,15 @@ export function CustomizeWorkspace() {
     return <TemplateBrowser picker={<CustomizeAgentMenu />} />
   if (consolePreview && !data?.denied && !data?.unavailable)
     return <LocalCustomize />
+  // Templates and settings keep the draft tools until publishing is proven.
+  if (
+    data?.customize &&
+    !data.denied &&
+    !data.unavailable &&
+    section !== 'templates' &&
+    section !== 'settings'
+  )
+    return <InventoryWorkspace />
   return (
     <Page title='Customize'>
       {data?.denied || data?.unavailable ? (
