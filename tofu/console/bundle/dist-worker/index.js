@@ -2320,17 +2320,25 @@ async function setState(db, id3, state, actor, now = Date.now(), syncStatusInCha
   await (await ticketStateWrite(db, id3, state, actor, now, syncStatusInChatwoot)).run();
 }
 __name(setState, "setState");
-async function ticketStateWrite(db, id3, state, actor, now, syncStatusInChatwoot = false) {
+async function ticketStateWrite(db, id3, state, actor, now, syncStatusInChatwoot = false, only3 = { sql: "", args: [] }) {
   const closed = await closedByWrite(db, state, actor, now);
   return syncStatusInChatwoot ? db.prepare(
     `
         UPDATE support_tickets SET state = ?, updated_at = ?${closed.set},
           chatwoot_status_revision = ?, chatwoot_status_check_at = ?
-        WHERE id = ?
+        WHERE id = ?${only3.sql}
       `
-  ).bind(state, now, ...closed.args, crypto.randomUUID(), now, id3) : db.prepare(
-    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?`
-  ).bind(state, now, ...closed.args, id3);
+  ).bind(
+    state,
+    now,
+    ...closed.args,
+    crypto.randomUUID(),
+    now,
+    id3,
+    ...only3.args
+  ) : db.prepare(
+    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?${only3.sql}`
+  ).bind(state, now, ...closed.args, id3, ...only3.args);
 }
 __name(ticketStateWrite, "ticketStateWrite");
 async function renameTicket(db, ticket, title) {
@@ -38914,8 +38922,10 @@ __name(retryChatwootSend, "retryChatwootSend");
 // worker/support-files.ts
 var FILE_MAX = 1e7;
 var FILE_FORM_MAX = FILE_MAX + 32e3;
+var FILE_POLICY = "default-src 'none'; sandbox";
 var FILE_UPLOAD_HEADER = "x-arcforge-upload";
 var FILE_UPLOAD = /^\/api\/accounts\/c[0-9a-hjkmnp-tv-z]{5}\/tickets\/s[0-9a-hjkmnp-tv-z]{9}\/files$/;
+var FILE_DOWNLOAD = /^\/api\/.+\/tickets\/[^/]+\/files\/[^/]+$/;
 var ABANDONED = 24 * 60 * 6e4;
 var NAME_MAX = 100;
 function supportFilesConfig(env) {
@@ -39048,7 +39058,7 @@ var unconfirmed = /* @__PURE__ */ __name(() => new HttpError(
   503,
   "We could not confirm that your file arrived. Keep it here and send again in a few minutes."
 ), "unconfirmed");
-async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
+async function sendFile(db, desk, files, ticket, input2) {
   const { by, body: body8, file, requestId } = input2;
   const link = await platformLink(db, desk, ticket);
   if (!link)
@@ -39101,7 +39111,7 @@ async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
       file.sha256,
       scan.engine,
       `arcforge-message:${crypto.randomUUID()}`,
-      now
+      Date.now()
     ).run();
     row = await find();
     if (!row) throw unconfirmed();
@@ -39118,13 +39128,13 @@ async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
       data: new Blob([file.bytes], { type: file.type })
     }
   };
-  let attempted = false;
+  let claimed = 0;
   let remote;
   try {
     if (intent.attempted_at !== null) {
       remote = await recoverPlatformMessage(desk.reader, link, message2);
       if (remote === void 0) {
-        if (intent.attempted_at > now - CHATWOOT_REVIEW_DELAY)
+        if (intent.attempted_at > Date.now() - CHATWOOT_REVIEW_DELAY)
           throw unconfirmed();
         await db.prepare(
           "UPDATE support_files SET attempted_at = NULL WHERE id = ? AND attempted_at = ? AND message_id IS NULL"
@@ -39135,14 +39145,16 @@ async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
       link,
       message2,
       async () => {
+        const at2 = Date.now();
         const claim3 = await db.prepare(
           `UPDATE support_files SET attempted_at = ?
               WHERE id = ? AND attempted_at IS NULL AND message_id IS NULL
                 AND EXISTS (SELECT 1 FROM support_chatwoot_links
                   WHERE ticket_id = ? AND destination_blocked = 0)`
-        ).bind(now, intent.id, ticket.id).run();
-        attempted = claim3.meta.changes === 1;
-        return attempted;
+        ).bind(at2, intent.id, ticket.id).run();
+        if (claim3.meta.changes !== 1) return false;
+        claimed = at2;
+        return true;
       }
     );
   } catch (error) {
@@ -39151,16 +39163,23 @@ async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
       await holdChatwootLink(db, link);
       throw new HttpError(409, "This request cannot take files.");
     }
-    if (attempted && error instanceof ChatwootApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+    if (claimed && error instanceof ChatwootApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
       await db.prepare(
         "UPDATE support_files SET attempted_at = NULL WHERE id = ? AND attempted_at = ? AND message_id IS NULL"
-      ).bind(intent.id, now).run();
+      ).bind(intent.id, claimed).run();
       throw new HttpError(503, "Support did not accept the file. Try again.");
     }
     throw unconfirmed();
   }
+  const now = Date.now();
+  const sentAt = claimed || (intent.attempted_at ?? now);
   try {
     await db.batch([
+      // Wait for a desk import that holds this ticket, so that the next
+      // statement sees the messages it added.
+      db.prepare(
+        "UPDATE support_tickets SET updated_at = updated_at WHERE id = ?"
+      ).bind(ticket.id),
       // The desk's own notice can arrive first and import this reply as text.
       db.prepare(
         "DELETE FROM support_messages WHERE ticket_id = ? AND chatwoot_message_id = ?"
@@ -39169,7 +39188,7 @@ async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
         db,
         ticket.id,
         { by, name: input2.name, kind: "customer", body: body8, requestId },
-        now
+        sentAt
       ),
       await ticketStateWrite(
         db,
@@ -39177,7 +39196,14 @@ async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
         "open",
         { by, name: input2.name, kind: "customer" },
         now,
-        input2.syncStatusInChatwoot
+        input2.syncStatusInChatwoot,
+        {
+          sql: ` AND (closed_at IS NULL OR closed_at <= ?) AND NOT EXISTS (
+            SELECT 1 FROM support_messages later
+             WHERE later.ticket_id = support_tickets.id
+               AND later.author_kind = 'staff' AND later.at > ?)`,
+          args: [sentAt, sentAt]
+        }
       ),
       // Marks the reply as delivered, so that the text-only sender skips it.
       // The draft helper cannot read files, so it skips it too.
@@ -39186,7 +39212,7 @@ async function sendFile(db, desk, files, ticket, input2, now = Date.now()) {
              (message_id, source_id, attempted_at, remote_message_id, draft_attempted_at)
            SELECT id, ?, ?, ?, ? FROM support_messages
             WHERE ticket_id = ? AND author_uid = ? AND request_id = ?`
-      ).bind(intent.source_id, now, remote, now, ticket.id, by, requestId),
+      ).bind(intent.source_id, sentAt, remote, now, ticket.id, by, requestId),
       db.prepare(
         `UPDATE support_files SET message_id = (
              SELECT id FROM support_messages
@@ -39241,7 +39267,7 @@ async function readFile(db, desk, files, ticket, id3) {
       "Content-Disposition": `attachment; filename="${plain}"; filename*=UTF-8''${encoded}`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Security-Policy": FILE_POLICY,
       "Cross-Origin-Resource-Policy": "same-origin",
       "Referrer-Policy": "no-referrer"
     }
@@ -39553,13 +39579,15 @@ async function uploadFile(request, ctx, ticket, uid2) {
     throw new HttpError(400, "Invalid attachment.");
   }
   const requestId = form.get("requestId");
+  const body8 = form.get("body");
   const file = form.get("file");
-  if ([...form.keys()].sort().join() !== "body,file,requestId" || typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(requestId) || !file || typeof file === "string")
+  if ([...form.keys()].sort().join() !== "body,file,requestId" || typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(requestId) || !file || typeof file === "string" || typeof body8 !== "string")
     throw new HttpError(400, "Invalid attachment.");
   const messageId = await sendFile(on.db, on.desk, on.files, ticket, {
     by: uid2,
     name: ctx.identity.name || "Customer",
-    body: text(form.get("body"), BODY_MAX, "a reply"),
+    // A form sends each line break as two characters.
+    body: text(body8.replace(/\r\n/g, "\n"), BODY_MAX, "a reply"),
     file: await checkFile(file),
     requestId,
     syncStatusInChatwoot: ctx.syncStatusInChatwoot
@@ -43221,6 +43249,8 @@ var index_default = {
       csp = framedByDesk(csp, desk);
       out.headers.delete("x-frame-options");
     }
+    if (FILE_DOWNLOAD.test(url.pathname) && res.headers.get("content-security-policy") === FILE_POLICY)
+      csp = FILE_POLICY;
     out.headers.set("content-security-policy", csp);
     if (buy) {
       out.headers.set("cache-control", "no-store");
@@ -43247,10 +43277,9 @@ var index_default = {
     const data = consoleData(env);
     if (!data || frozen(env)) return;
     if (event2.cron === CHATWOOT_INBOUND_CRON) {
-      if (supportFilesConfig(env))
-        await pruneFiles(data.system()).catch(
-          (error) => reportWorkerError(error, "/cron/support-files", env)
-        );
+      await pruneFiles(data.system()).catch(
+        (error) => reportWorkerError(error, "/cron/support-files", env)
+      );
       await flushChatwootInbound(env, data.system());
       return;
     }
