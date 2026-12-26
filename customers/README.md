@@ -35,7 +35,7 @@ job and source in Deploy `2026-12-05-c0test-final-retirement`.
 | Linode 110786270 | Already absent. Do not recreate or issue a delete. Only its verified refresh removal may appear. |
 | Backup bucket | Keep `c0test-gw-backups` with the same ID; move only its state address. No object or bucket operation. |
 | Customer outputs | Remove only the c0test entries from `gateways` and `host_secrets`. Keep the shared build token unchanged. |
-| Golden Test organization and memberships | **Blocked.** Keycloak 26.8.1 can delete managed users with the organization. Before any separate writer, verify realm, organization ID, every member ID, managed status, identity-provider links and shared memberships. Keep Samuel, `internal_account_owner`, `application_staff` and the Arc Forge organization. A two-delete plan is not this proof. |
+| Golden Test organization and memberships | **Held for Samuel's final yes and a gateway slot.** Follow [the two-step account removal](#golden-test-account-removal). Keep Samuel, `internal_account_owner`, `application_staff` and the Arc Forge organization. |
 | Router tenants, policies, grants and issued client keys | **Blocked.** Snapshot job `20261207T034743Z-b2c303c4` counted 9 policies, 4 tenants and 11 grants. It did not prove ownership of issued keys. Require exact IDs, issuer and references from other tenants; keep all unknown or shared keys. |
 | Bucket credentials | **Keep.** No exclusive ownership or absence of other users is proved. Do not revoke a key because the bucket is empty. |
 
@@ -59,6 +59,42 @@ job and source in Deploy `2026-12-05-c0test-final-retirement`.
    regenerated plan, manual delete, state forget or old reset command.
 4. Record the result and remaining blocked rows. If apply stops, treat effects
    as unknown until reconciled. Do not replay it.
+
+#### Golden Test account removal
+
+Keycloak 26.8.1 [removes every member first](https://github.com/keycloak/keycloak/blob/26.8.1/model/jpa/src/main/java/org/keycloak/organization/jpa/JpaOrganizationProvider.java)
+when it deletes an organization. A managed member loses their whole login.
+An unmanaged member loses only this membership. So empty the organization
+first, prove it is empty, then delete it.
+
+Run each command as the hardware operator on `prod-forge-gateway`, from the
+installed main commit, under Deploy 1515. Do not run a full realm apply.
+
+1. In the signed-in Console browser, open `/api/staff/accounts/c235hc` and
+   `/api/staff/accounts/c0test`. The Staff page does not show person IDs.
+   Record Samuel's `uid` and `role` on `c235hc` privately. Every `c0test`
+   member must be a person you expect. In the private Keycloak admin console,
+   check that realm `arcforge` has one organization with alias `c0test`.
+   Record its ID, and check that it has no linked identity provider.
+2. `sudo -n platform-tofu destroy-target tofu/keycloak 'keycloak_organization_memberships.golden_test[0]' SHA`.
+   Provider 5.10.0 [skips managed members here](https://github.com/keycloak/terraform-provider-keycloak/blob/v5.10.0/provider/resource_keycloak_organization_memberships.go),
+   so this step cannot delete a login.
+3. Open both addresses again. **Stop** unless `c0test` has empty `members`
+   and `invitations`, and `c235hc` still lists Samuel with the same `uid`.
+   Keycloak returns an empty list when the Console may not view people, so
+   the second check proves the first. A person still there may be managed.
+4. Straight after step 3, run
+   `sudo -n platform-tofu destroy-target tofu/keycloak 'keycloak_organization.golden_test[0]' SHA`.
+   Before you type yes, check that the plan shows alias `c0test` and the
+   organization ID from step 1. Each command refuses a plan that is not
+   exactly that one delete.
+5. Check Samuel's sign-in, and the same `uid` and Owner role on `c235hc`.
+   Check that the Staff page no longer finds `c0test`.
+
+`cggeyr` (Runner Takeover Pilot) is not retired. The runner pilot (#2059)
+is fixed to that account. Keep it until the pilot owner releases it.
+
+### Client IDs
 
 The file name is the client ID: `c` and five Crockford base 32 characters
 (0-9 and a-z without i, l, o and u), random, for example `c7k2mq`. It says

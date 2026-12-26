@@ -1319,6 +1319,9 @@ with open({str(self.events)!r}, "a") as out:
                 ('linode_instance.monitoring', True),
                 ('module.gateway["c0test"].module.host.linode_instance.gateway', True),
                 ('module.edge.cloudflare_dns_record.gateway["x.arcforge.space"]', True),
+                ('keycloak_organization.golden_test[0]', True),
+                ('keycloak_organization.golden_test[*]', False), ('keycloak_organization.golden_test[00]', False),
+                ('keycloak_organization.golden_test[0', False), ('module.gateway[0]', False),
                 ('module.gateway[*].linode_instance.gateway', False), ('module..x.y', False),
                 ('linode_instance.gateway; id', False), ('module.gateway["c0test"]', False), ('-target=x.y', False)):
             with self.subTest(address=address):

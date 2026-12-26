@@ -459,6 +459,7 @@ The staff users, Arc Forge account and owner input remain unchanged.
 Before the live delete, inspect member types and their other accounts.
 Keycloak can delete managed members when their Organization is deleted.
 Do not delete the Organization until required identities are safe.
+Use [the two-step removal](../../customers/README.md#golden-test-account-removal): members first, then the empty Organization.
 Preserve user identities, their sign-in rules, audit records and shared credentials.
 Source removal does not prove live deletion.
 The hardware-key operator must review the exact plan before apply.
