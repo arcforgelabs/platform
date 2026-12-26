@@ -768,6 +768,8 @@ def put_stack(target, values, replace=False, migrate=False):
     path = stack_path(target)
     mint = mint_module()
     old, version = mint.read_openbao_stack(path)
+    if target in STAFF_FIELDS and not (set(old) | set(values)) <= STAFF_FIELDS[target]:
+        die("unexpected Staff profile field; reconcile before placement")
     if migrate and version:
         die("migration requires a new OpenBao path; no overwrite")
     if not replace and set(old) & set(values):
@@ -785,6 +787,55 @@ def put_stack(target, values, replace=False, migrate=False):
             "Read the path's version before any retry")
 
 
+STAFF_RUNNER = "plan/staff-runner.env"
+STAFF_PREVIEW = "plan/staff-cloud-preview.env"
+DEPLOY_PUBLIC = "/root/.ssh/customers-deploy.pub"
+STAFF_FIELDS = {
+    STAFF_RUNNER: {"RUNNER_CLIENT_ID", "RUNNER_CLIENT_SECRET"},
+    STAFF_PREVIEW: {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN",
+                    "TF_VAR_gateway_ssh_public_key", "TF_VAR_linode_token",
+                    "TF_VAR_tailscale_oauth_client", "TF_VAR_vultr_api_key"},
+}
+
+
+def migration_target(target):
+    stack_path(target)
+    if target.split("/", 1)[1] in ("staff-runner.env", "staff-cloud-preview.env"):
+        die("Staff profiles require dedicated placement")
+
+
+def staff_pair(text):
+    def unique(items):
+        if len(items) != len(dict(items)):
+            die("duplicate Staff runner field")
+        return dict(items)
+    try:
+        obj = json.loads(text, object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        die("expected Staff runner service JSON")
+    if (type(obj) is not dict or set(obj) != set(RUNNER_TOKEN_RES)
+            or not all(type(obj[k]) is str and form.fullmatch(obj[k])
+                       and not obj[k].startswith("sk-admin-") for k, form in RUNNER_TOKEN_RES.items())):
+        die("expected Staff runner client_id and client_secret")
+    return {"RUNNER_CLIENT_ID": obj["client_id"], "RUNNER_CLIENT_SECRET": obj["client_secret"]}
+
+
+def deploy_public():
+    # Never take a replacement SSH identity from the caller.
+    fd = os.open(DEPLOY_PUBLIC, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_nlink != 1:
+            die("unsafe gateway deploy public key")
+        raw = os.read(fd, 1025)
+    finally:
+        os.close(fd)
+    if len(raw) != info.st_size or len(raw) > 1024 or not re.fullmatch(
+            rb"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}( [!-~]+)?\n?", raw):
+        die("invalid gateway deploy public key")
+    return raw.decode("ascii").rstrip("\n")
+
+
 def direct_openbao(argv, stdin):
     replace = "--replace" in argv
     args = [a for a in argv if a != "--replace"]
@@ -792,9 +843,17 @@ def direct_openbao(argv, stdin):
         die("use --openbao plan|apply/<stack>.env NAME [--replace]")
     target, name = args
     check_openbao_name(target, name)
+    if target == STAFF_PREVIEW and name == "TF_VAR_gateway_ssh_public_key":
+        put_stack(target, {name: deploy_public()}, replace)
+        print("place-key: placed gateway deploy public key in Staff plan")
+        return
     data = stdin if stdin is not None else sys.stdin.read(MAX_INPUT + 1)
     if len(data) > MAX_INPUT:
         die("stdin is too long")
+    if target == STAFF_RUNNER:
+        put_stack(target, staff_pair(data), replace)
+        print("place-key: placed Staff runner pair in OpenBao")
+        return
     value = data.strip("\n")
     check_value(target, name, value)
     if name == "GITHUB_APP_PERMISSIONS":
@@ -810,6 +869,15 @@ def direct_openbao(argv, stdin):
 
 
 def check_openbao_name(target, name):
+    if target == STAFF_RUNNER and name == "RUNNER_SERVICE":
+        return
+    if target == STAFF_PREVIEW and name == "TF_VAR_gateway_ssh_public_key":
+        return
+    if target in (STAFF_RUNNER, "apply/staff-runner.env", "apply/staff-cloud-preview.env"):
+        die("invalid Staff placement")
+    if target == STAFF_PREVIEW and name not in (
+            "TF_VAR_linode_token", "TF_VAR_tailscale_oauth_client", "TF_VAR_vultr_api_key"):
+        die("invalid Staff provider field")
     check_name(target, name)
     if name == "GITHUB_APP_PERMISSIONS" and target not in ("plan/docs-site.env", "apply/docs-site.env"):
         die("OpenBao mint descriptors are only enrolled for docs-site")
@@ -826,6 +894,7 @@ def check_descriptor(target, value):
 def migration_values(target, text):
     """The fields of one key file, or stop. The same names and the same line
     rule as platform-tofu (a line ends at a newline and at nothing else)."""
+    migration_target(target)
     values = {}
     for line in text.split("\n"):
         if not line or line.startswith("#"):
@@ -852,7 +921,7 @@ def migration_values(target, text):
 
 
 def migrate_openbao(target, secrets, preflight=False):
-    stack_path(target)
+    migration_target(target)
     folder = os.path.join(secrets, target.split("/")[0])
     check_folder(folder)
     # The folder lock covers the read only. The staff approval can take
@@ -973,7 +1042,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if "--preflight" in argv:
         args = [a for a in argv if a != "--preflight"]
         if len(args) == 2 and args[0] == "--migrate-openbao":
-            stack_path(args[1])
+            migration_target(args[1])
             check_folder(os.path.join(secrets, args[1].split('/')[0]))
             try:
                 check_file(os.path.join(secrets, args[1]))

@@ -35,6 +35,18 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 TRIES, WAIT = 3, 2
 
 
+# These profiles have no apply mode. A broad caller expression must not
+# allow an unrelated provider, a state passphrase or a Terraform override.
+STAFF_PLAN = {
+    "staff-runner": frozenset({"RUNNER_CLIENT_ID", "RUNNER_CLIENT_SECRET"}),
+    "staff-cloud-preview": frozenset({
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN",
+        "TF_VAR_gateway_ssh_public_key", "TF_VAR_linode_token",
+        "TF_VAR_tailscale_oauth_client", "TF_VAR_vultr_api_key",
+    }),
+}
+
+
 class Refused(Exception):
     pass
 
@@ -131,6 +143,12 @@ def admit(data: object, mode: str, allowed: str, stack: str = "") -> dict:
     """The whole object or nothing: allowed names, one-line values."""
     if not isinstance(data, dict) or not data:
         raise Refused("the stack's key object is empty or not an object")
+    if stack in STAFF_PLAN:
+        if mode != "plan" or set(data) != STAFF_PLAN[stack]:
+            raise Refused("unexpected Staff plan key set")
+        if any(not isinstance(v, str) or not v.strip() or v.strip().lower() == "unset"
+               for v in data.values()):
+            raise Refused("missing Staff plan input")
     if stack == "docs-site" and "GITHUB_APP_PERMISSIONS" not in data:
         raise Refused("docs-site requires its mode-specific mint descriptor")
     for key, value in data.items():
@@ -154,16 +172,41 @@ def keys(mode: str, stack: str, allowed: str) -> dict | None:
     """The stack's keys, or None when main has not switched the stack."""
     if mode not in ("plan", "apply") or not NAME.fullmatch(stack):
         raise Refused("use platform-stack-keys <plan|apply> <stack name> <allowed-name expression>")
+    if stack in STAFF_PLAN and mode != "plan":
+        raise Refused("Staff profiles are plan only")
     addresses, stacks = sources(trusted_file(CONFIG, 0))
     if stack not in stacks:
         return None
     token = trusted_file(TOKEN, pwd.getpwnam(AGENT_USER).pw_uid, 0o640).strip()
     if not token:
         raise Refused("the OpenBao Agent has no token")
-    return admit(read_keys(addresses, token, mode, stack), mode, allowed, stack)
+    data = admit(read_keys(addresses, token, mode, stack), mode, allowed, stack)
+    if stack == "staff-cloud-preview":
+        public = trusted_file("/root/.ssh/customers-deploy.pub", 0).removesuffix("\n")
+        if (not re.fullmatch(r"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}( [!-~]+)?", public)
+                or data["TF_VAR_gateway_ssh_public_key"] != public):
+            raise Refused("Staff preview deploy key mismatch")
+    return data
+
+
+def check_staff_preview() -> None:
+    """Exercise the installed plan reader without exporting either object."""
+    for stack, names in STAFF_PLAN.items():
+        try:
+            if keys("plan", stack, "|".join(sorted(names))) is None:
+                raise Refused("mapping missing")
+        except Exception:
+            # Neither provider response nor exception text may reach the journal.
+            raise Refused(f"{stack} plan inputs unavailable") from None
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["--check-staff-preview"]:
+        if os.geteuid() != 0:
+            raise Refused("root only")
+        check_staff_preview()
+        print("Staff plan key sets readable")
+        return 0
     if len(argv) != 3:
         raise Refused("use platform-stack-keys <plan|apply> <stack name> <allowed-name expression>")
     if os.geteuid() != 0:

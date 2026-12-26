@@ -108,6 +108,87 @@ class Reader(unittest.TestCase):
             k.main(["plan", "logging", ALLOWED])
 
 
+class StaffProfiles(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(k.os, "geteuid", return_value=0))
+        self.enterContext(patch.object(k.pwd, "getpwnam"))
+        self.maps = {s: "openbao" for s in k.STAFF_PLAN}
+        self.public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "a"*43
+        def read(path, owner, mode=None):
+            if path == k.CONFIG:
+                return json.dumps({"addresses": VOTERS, "stacks": self.maps})
+            if path == "/root/.ssh/customers-deploy.pub":
+                return self.public + "\n"
+            self.assertEqual(path, k.TOKEN)
+            return "private-fixture"
+        self.enterContext(patch.object(k, "trusted_file", side_effect=read))
+        self.data = {s: dict.fromkeys(names, "synthetic") for s,names in k.STAFF_PLAN.items()}
+        self.data["staff-cloud-preview"]["TF_VAR_gateway_ssh_public_key"] = self.public
+        self.read = self.enterContext(patch.object(k, "read_keys", side_effect=lambda a,t,m,s:self.data[s]))
+        self.out = self.enterContext(redirect_stdout(io.StringIO()))
+
+    def test_gateway_key_drift(self):
+        self.public = self.public[:-1] + "b"
+        with self.assertRaises(k.Refused):
+            k.main(["--check-staff-preview"])
+        self.assertEqual(self.out.getvalue(), "")
+
+    def test_plan_contract(self):
+        self.assertEqual(k.STAFF_PLAN, {
+            "staff-runner": {"RUNNER_CLIENT_ID", "RUNNER_CLIENT_SECRET"},
+            "staff-cloud-preview": {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+                "CLOUDFLARE_API_TOKEN", "TF_VAR_gateway_ssh_public_key", "TF_VAR_linode_token",
+                "TF_VAR_tailscale_oauth_client", "TF_VAR_vultr_api_key"},
+        })
+
+    def test_check_prints_no_values(self):
+        self.assertEqual(k.main(["--check-staff-preview"]), 0)
+        self.assertEqual(self.out.getvalue(), "Staff plan key sets readable\n")
+        self.assertEqual([call.args[2:] for call in self.read.call_args_list],
+                         [("plan", "staff-runner"), ("plan", "staff-cloud-preview")])
+
+    def test_no_apply_even_before_enrollment(self):
+        for stack in self.maps:
+            with self.assertRaises(k.Refused):
+                k.keys("apply", stack, ".*")
+        self.read.assert_not_called()
+
+    def test_each_missing_unexpected_or_placeholder_input_stops_both_paths(self):
+        for stack, values in self.data.items():
+            for key in values:
+                for bad in (None, " ", "unset"):
+                    obj = dict(values)
+                    if bad is None:
+                        del obj[key]
+                    else:
+                        obj[key] = bad
+                    with self.subTest(stack=stack, key=key, bad=bad), patch.dict(self.data, {stack:obj}):
+                        with self.assertRaises(k.Refused):
+                            k.main(["--check-staff-preview"])
+                        with self.assertRaises(k.Refused):
+                            k.keys("plan", stack, ".*")
+            for extra in ("TF_VAR_customers_dir", "PLAN_REFRESH", "GITHUB_TOKEN", "TF_VAR_state_passphrase"):
+                with patch.dict(values, {extra:"false"}), self.assertRaises(k.Refused):
+                    k.keys("plan", stack, ".*")
+        self.assertEqual(self.out.getvalue(), "")
+
+    def test_missing_mapping_or_refusal_has_no_fallback(self):
+        for stack in list(self.maps):
+            with patch.dict(self.maps):
+                del self.maps[stack]
+                with self.assertRaisesRegex(k.Refused, stack):
+                    k.main(["--check-staff-preview"])
+        self.read.side_effect = ValueError("private-fixture")
+        with self.assertRaisesRegex(k.Refused, "^staff-runner plan inputs unavailable$"):
+            k.main(["--check-staff-preview"])
+        self.assertEqual(self.out.getvalue(), "")
+
+    def test_root_only(self):
+        with patch.object(k.os, "geteuid", return_value=1), self.assertRaises(k.Refused):
+            k.main(["--check-staff-preview"])
+        self.read.assert_not_called()
+
+
 class Files(unittest.TestCase):
     def test_a_file_that_another_user_can_change_is_refused(self):
         me = os.getuid()
