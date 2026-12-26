@@ -9,13 +9,13 @@ playbook target `openbao_agents`, with installation disabled. Its private
 route and installation remain follow-up work. It must never reuse Haven's certificate, token or Arc environment
 templates. See [the enrollment boundary](../../../docs/gateway-operator-route.md#aegis-machine-enrollment-prerequisite-848).
 
-A third identity is the gateway's stack-key reader,
-`prod-forge-gateway-stacks` (policy `stack-key-reader`, platform#756). It is
-the one identity that is not its host's name: prod-forge-gateway runs it, so
-that the reader never shares the gateway's privileged certificate. The
-gateway-runner role includes this role for it when
-`platform_stack_keys_agent_enabled` is true (default false); it has no token
-readers and no secret templates. See [stack keys](../../../docs/stack-keys.md).
+The gateway can use one dedicated certificate identity at a time. The
+shared reader is `prod-forge-gateway-stacks` (policy `stack-key-reader`).
+For an inactive Staff preview the alternative is
+`prod-forge-gateway-preview` (policy `staff-preview-reader`). Both are
+restricted to prod-forge-gateway with no extra token readers or templates.
+The limited reader also requires the proxy to be disabled. Both are off
+by default. See [stack keys](../../../docs/stack-keys.md).
 
 Run it on prod-forge-gateway from a copy of a merged commit:
 
@@ -29,7 +29,7 @@ sudo platform-openbao agent <commit>
 | Users | `openbao-agent` reads the certificate key. Group `openbao-token` reads the token file; `openbao_agent_token_readers` (on Haven: `deploy`) join it |
 | First certificate | Only when the machine has none valid for one more day: the gateway runs `scripts/openbao/issue-machine-cert.sh <name>` with its own OpenBao sign-in, and the key goes to the host in a `no_log` task |
 | Agent | `templates/agent.hcl.j2`: cert sign-in with `reload = true`, a file sink at `/run/openbao-agent/token` (mode 0640), one template per `openbao_agent_env_files` item, and a `pkiCert` template that renews the 30-day certificate before it ends. The certificate and its key share one file, `machine.pem`, because pkiCert reads the pair back from it after a restart |
-| Admission | Inventory target, certificate CN and key must agree before changes. Real cert login must carry exactly Haven's `arc-read, default`, Aegis's `aegis-machine` or the stack-key reader's `stack-key-reader`, including identity policies; admission tokens are self-revoked when authorized, otherwise installation fails with an expiry/reconciliation record |
+| Admission | Inventory target, certificate CN and key must agree before changes. Real cert login must carry exactly Haven's `arc-read, default`, Aegis's `aegis-machine` or the selected gateway policy (`stack-key-reader` or `staff-preview-reader`), including identity policies; admission tokens are self-revoked when authorized, otherwise installation fails with an expiry/reconciliation record |
 | Voter | `openbao-agent-pick start` (ExecStartPre) writes `BAO_ADDR` for a healthy voter from `openbao_agent_addrs` (active, else an unsealed standby) to `/run/openbao-agent/addr.env`; that value overrides the address in `agent.hcl`. `openbao-agent-failover.timer` checks it every minute and restarts the Agent on another voter when its voter is down or sealed |
 | Proxy | A loopback listener on `127.0.0.1:<openbao_agent_proxy_port>` (default 8100) with `api_proxy`, so apps follow the Agent to a healthy voter. The app's own token goes with each request; the proxy never adds the Agent's token. 0 turns it off |
 | Check | The token file appears, and its token has exactly the authorized policies |

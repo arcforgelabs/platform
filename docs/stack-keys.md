@@ -26,7 +26,43 @@ Both profiles are plan-only. The cloud profile requires exactly
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CLOUDFLARE_API_TOKEN`,
 `TF_VAR_gateway_ssh_public_key`, `TF_VAR_linode_token`,
 `TF_VAR_tailscale_oauth_client` and `TF_VAR_vultr_api_key`. The reader enforces this narrower profile.
-The underlying Agent policy still permits plan and apply reads across stacks.
+Use only the separate `prod-forge-gateway-preview` identity for this map.
+Its `staff-preview-reader` policy reads those two exact plan paths and
+allows renewal of its own certificate and management of its own token.
+It has no default policy, proxy, template, extra token reader or apply access.
+The existing shared reader retains its broader permissions. The new policy
+limits the preview login only. It cannot restrict other existing principals.
+OpenBao read access also does not limit what a retrieved credential can do.
+The current Console runner identity can submit writes. Before activation,
+verify the downstream permissions and arrange separate GET-only access
+if the preview must be read-only at the Console as well.
+
+### Preview enrollment is off
+
+No enrollment marker or enabled inventory ships with this change. Before
+activation the Staff owner must record a separate reviewed journal. Verify
+the gateway has no existing Agent, certificate, token or mapping to replace.
+The two identities use the same Agent service and token sink. They cannot
+run together. Stop on a conflict and reconcile it with the current owner.
+
+1. A separate approved source change must add the regular file
+   `scripts/openbao/staff-preview-enrollment` containing only
+   `prod-forge-gateway-preview`. The existing Staff setup owner configures
+   the policy and certificate role. Check exact policy, certificate name,
+   absence of default and identity policies, and one-hour token cap.
+2. For a separately reviewed gateway install, select both
+   `platform_stack_keys_agent_enabled` and `platform_stack_keys_preview_only`
+   as true with an empty source map. Check the certificate and login.
+3. After approved placement, select exactly the two plan mappings above.
+   Neither a partial map nor a shared map is admitted. Verify allowed reads,
+   forbidden reads and live service authentication before a preview.
+
+To stop, disable the job and clear the map. Removing the marker or setting
+an inventory switch to false does not revoke a login, stop an existing
+Agent or remove a certificate. Handle those with the enrollment owner and
+verify revocation separately. Never fall back to shared keys.
+
+### Plan inputs
 
 Use the existing Staff-approved OpenBao placement route for initial enrollment.
 `place-key --openbao plan/staff-runner.env RUNNER_SERVICE` accepts the dedicated
@@ -107,9 +143,9 @@ A missing database row must never be interpreted as a deletion.
 A plan unit gets nothing new: no token, no certificate and no network path to
 OpenBao. It gets the plan keys as a systemd credential, as it does today.
 
-### The reader's identity
+### The shared reader's identity
 
-The gateway runs a second, stock OpenBao Agent under the machine name
+When enabled without preview-only mode, the gateway uses the machine name
 `prod-forge-gateway-stacks` (the `openbao-agent` role, included by the
 gateway-runner role when `platform_stack_keys_agent_enabled` is true). It
 never uses the gateway's privileged certificate (`platform-gateway`).
@@ -136,7 +172,7 @@ not used:
 
 ### Limits to know before a switch
 
-- The reader's token reads the plan and apply keys of every stack. Root on
+- The shared reader's token reads the plan and apply keys of every stack. Root on
   the gateway can read all of them, as root can read every key file today.
 - The keys are in a root-only file in `/run` (memory) for the length of the
   run, as today.

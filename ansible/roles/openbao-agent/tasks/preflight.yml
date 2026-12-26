@@ -1,17 +1,16 @@
 ---
-# Each identity is its host's own name. The one exception is the gateway's
-# stack-key reader (platform#756): prod-forge-gateway runs it, under its own
-# name, so that it never shares the gateway's privileged certificate.
+# The gateway uses one dedicated reader identity instead of its host name.
 - name: Bind the Agent identity to the inventory target
   ansible.builtin.assert:
     that:
       - openbao_agent_enabled | bool
       - >-
-        (openbao_agent_name == inventory_hostname and openbao_agent_name != 'prod-forge-gateway-stacks') or
-        (openbao_agent_name == 'prod-forge-gateway-stacks' and inventory_hostname == 'prod-forge-gateway')
-      - openbao_agent_name in ['prod-arc-haven', 'prod-arc-maint-01', 'prod-gw-c235hc-01', 'prod-forge-gateway-stacks']
+        (openbao_agent_name == inventory_hostname and openbao_agent_name not in ['prod-forge-gateway-stacks', 'prod-forge-gateway-preview']) or
+        (openbao_agent_name in ['prod-forge-gateway-stacks', 'prod-forge-gateway-preview'] and inventory_hostname == 'prod-forge-gateway')
+      - openbao_agent_name in ['prod-arc-haven', 'prod-arc-maint-01', 'prod-gw-c235hc-01', 'prod-forge-gateway-stacks', 'prod-forge-gateway-preview']
       - openbao_agent_name == 'prod-arc-haven' or openbao_agent_env_files | length == 0
-      - openbao_agent_name != 'prod-forge-gateway-stacks' or openbao_agent_token_readers | length == 0
+      - openbao_agent_name not in ['prod-forge-gateway-stacks', 'prod-forge-gateway-preview'] or openbao_agent_token_readers | length == 0
+      - openbao_agent_name != 'prod-forge-gateway-preview' or openbao_agent_proxy_port == 0
     fail_msg: >-
       Agent identity must match an enrolled inventory target; only Haven has
       secret templates, and the stack-key reader has no token readers
@@ -22,6 +21,7 @@
       {{ {'prod-arc-haven': ['arc-read', 'default'],
           'prod-arc-maint-01': ['aegis-machine'],
           'prod-gw-c235hc-01': ['roboforge-machine'],
+          'prod-forge-gateway-preview': ['staff-preview-reader'],
           'prod-forge-gateway-stacks': ['stack-key-reader']}[openbao_agent_name] }}
 
 - name: Inspect the existing machine certificate

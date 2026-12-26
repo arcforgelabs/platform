@@ -427,6 +427,8 @@ platform_stack_keys_addresses:
 # The gateway's own OpenBao Agent (prod-forge-gateway-stacks). Set true in a
 # reviewed change, after the staff ceremony made its certificate role.
 platform_stack_keys_agent_enabled: false
+# Select the limited identity in place of the shared reader on this host.
+platform_stack_keys_preview_only: false
 # <stack name>: openbao. One reviewed change for each stack, after its keys
 # are in kv-platform/stacks/<stack>/plan and /apply. platform-tofu then reads
 # that stack's keys from OpenBao and never from its key files.
