@@ -36814,6 +36814,19 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleBoxBuildRequests");
 var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 var BOX5 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
+async function readStaffBoxBuild(db, id3, account2) {
+  if (!REQUEST_ID.test(id3) || !ACCOUNT2.test(account2))
+    return json({ error: "not found" }, 404);
+  const row = await db.prepare(
+    `SELECT id, account, recipient, agent_name, box_id
+       FROM staff_box_build_requests
+       LEFT JOIN staff_box_build_results ON request_id = id
+       WHERE id = ? AND account = ?`
+  ).bind(id3, account2).first();
+  if (!row) return json({ error: "not found" }, 404);
+  return json(row);
+}
+__name(readStaffBoxBuild, "readStaffBoxBuild");
 async function reportStaffBoxBuild(db, id3, input2) {
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
     return json({ error: "invalid build report" }, 400);
@@ -41985,6 +41998,11 @@ async function handleRunner(request, env, deps = {}) {
       return await deps.reef(db);
     const staffBox = STAFF_BOX.exec(path2);
     if (staffBox) {
+      if (request.method === "GET") {
+        const account2 = request.headers.get("X-Staff-Build-Account");
+        if (!account2 || url.search) return json({ error: "not found" }, 404);
+        return await readStaffBoxBuild(db, staffBox[1], account2);
+      }
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await reportStaffBoxBuild(db, staffBox[1], await body7(request));
