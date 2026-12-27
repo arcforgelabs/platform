@@ -13,7 +13,7 @@ their own Boat workflows, which this variable does not change.
 
 | Value | Lanes move to | Cost |
 | --- | --- | --- |
-| `local` | Extensions only on first pushes to main, if selected | Workstation, other jobs stay hosted |
+| `local` | Eligible first attempts on protected main | Workstation, other jobs stay hosted |
 | `off` | GitHub-hosted | Enterprise included minutes, then the Actions budget |
 | `boat-small` | The two lanes above: Boat, 2 vCPU and 4 GB | USD 0.00175 a minute |
 | `boat` | The two lanes above: Boat, 4 vCPU and 8 GB | USD 0.0035 a minute |
@@ -91,11 +91,22 @@ services, metadata or production. Permit only required external dependencies
 through a managed network boundary. Destroy the VM and job disk on completion,
 timeout or failure. An offline image check alone does not admit a runner.
 
-Only the extensions job on a first-attempt push to main can use this route.
-PRs, dispatches, release branches and retries remain on GitHub in local mode.
-For a single job, switch back to `native` as soon as it starts. Leave local
-enabled only with a supervisor that replaces each spent runner after cleanup
-and repeats admission checks. An offline runner can leave work queued.
+The workstation accepts only first attempts on protected main, from a push
+or a manual CI run by IAMSamuelRodda. PRs, releases and retries stay hosted.
+Start the workstation supervisor before merging or dispatching CI. It checks
+the isolated group before each registration, runs one job per disposable VM
+and serves queued jobs sequentially. Keep it running until the queue drains.
+
+- Local jobs cover additional checks, services, edge, identity, customer
+  stacks, estate, extensions and the seven recommended setup cases.
+- The UI build and browser cases can run locally. The worker cases use Docker.
+- Local role cases are contracts, reset, plans, snapshots and the three
+  OpenBao cases. Install their system dependencies in the clean image.
+  Gateway, deployment, guards and tool shelf require sudo or Docker.
+- Keep sign-in, monitoring, workstation tests, Bitwarden E2E, security
+  checks, native packaging, workflow control and reporting on hosted runners.
+
+An offline runner can leave work queued.
 There is no automatic provider switch. Run `native`, cancel only the affected run and choose **Re-run all
 jobs** to repeat preflight. Re-running failed jobs alone can reuse old outputs.
 

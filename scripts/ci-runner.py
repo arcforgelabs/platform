@@ -42,7 +42,7 @@ def effective(box, runner):
     if box == "on":
         return "legacy box"
     if runner.lower() == "local":
-        return "local (extensions on main pushes only)"
+        return "local (eligible jobs on protected main)"
     return runner if runner in PAID else "native"
 
 
