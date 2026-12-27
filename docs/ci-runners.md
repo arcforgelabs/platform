@@ -79,7 +79,7 @@ fine-grained credential. Use the approved operator identity. Keep all
 operator credentials outside guests. Restrict
 the dedicated `platform-workstation-ci` group to this repository, exclude public repositories and allow only
 `arcforgelabs/platform/.github/workflows/ci.yml@refs/heads/main`. GitHub applies
-this restriction outside the PR's copy of the workflow. Require exactly one
+this restriction outside the PR's copy of the workflow. Before switching require exactly one
 online, idle, ephemeral runner with only the labels `self-hosted`, `linux`,
 `x64` and `platform-workstation`. Never add
 `arcforge-ci` to this runner. That label accepts other jobs including sudo.
@@ -95,7 +95,12 @@ The workstation accepts only first attempts on protected main, from a push
 or a manual CI run by IAMSamuelRodda. PRs, releases and retries stay hosted.
 Start the workstation supervisor before merging or dispatching CI. It checks
 the isolated group before each registration, runs one job per disposable VM
-and serves queued jobs sequentially. Keep it running until the queue drains.
+and can serve up to eight jobs concurrently. Keep it running until the queue drains.
+The controller serializes registration and checks the GitHub issuance record
+for every existing peer against the current main revision. A merge during a
+batch can block new admissions until older guests finish. Drain from native
+after they finish. Removal targets a single idle offline slot by name and ID.
+Run the empty-group check after all jobs finish.
 
 - Local jobs cover additional checks, services, edge, identity, customer
   stacks, estate, extensions and seven recommended setup cases.

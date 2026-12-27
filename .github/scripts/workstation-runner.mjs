@@ -27,7 +27,7 @@ async function api(path, method = "GET", data) {
 // The organization inventory does not reliably expose ephemeral. Require
 // proof of issuance by generate-jitconfig for this exact numeric runner ID.
 // Artifact names alone are untrusted. Check the producing run too.
-async function verifyIssuance(id) {
+async function verifyIssuance(id, issuedSlot) {
   const root = "https://api.github.com/repos/arcforgelabs/platform/actions";
   async function read(path) {
     const res = await fetch(root + path, {
@@ -37,7 +37,7 @@ async function verifyIssuance(id) {
     assert(res.ok);
     return res.json();
   }
-  const artifactName = `sealed-registration-${slot}-${id}`;
+  const artifactName = `sealed-registration-${issuedSlot}-${id}`;
   const list = await read("/artifacts?name=" + artifactName);
   assert(list.total_count === 1 && list.artifacts.length === 1);
   const artifact = list.artifacts[0];
@@ -51,7 +51,7 @@ async function verifyIssuance(id) {
   // Intentionally fail closed across merges. Restart the slot on the new main
   // so issuance and admission always use the exact same trusted code.
   assert(run.head_branch === "main" && run.head_sha === process.env.GITHUB_SHA);
-  assert(run.display_title === "Workstation register " + slot);
+  assert(run.display_title === "Workstation register " + issuedSlot);
 }
 
 async function run() {
@@ -65,12 +65,24 @@ async function run() {
   assert(repos.total_count === 1 && repos.repositories[0].id === 1409878220);
   assert(repos.repositories[0].private === true);
   const list = await api(group + "/runners");
+  // The workflow concurrency group serializes admission. Only the initial
+  // slot may enable local mode. Replacements can coexist with known JITs.
+  assert(list.total_count === list.runners.length && list.total_count <= 8);
   if (op === "check") {
     assert(list.total_count === 0);
     return;
   }
   if (op === "register") {
-    assert(list.total_count === 0);
+    assert(list.total_count < 8);
+    const seen = new Set([name]);
+    for (const peer of list.runners) {
+      const match = /^platform-slot-([0-9a-f]{32})$/.exec(peer.name);
+      assert(match && !seen.has(peer.name));
+      seen.add(peer.name);
+      assert(Number.isSafeInteger(peer.id) && peer.id > 0);
+      assert.deepEqual(peer.labels.map(l => l.name.toLowerCase()).sort(), [...labels].sort());
+      await verifyIssuance(peer.id, match[1]);
+    }
     const publicKey = createPublicKey({ key: Buffer.from(key, "base64"), format: "der", type: "spki" });
     assert(publicKey.asymmetricKeyType === "rsa" && publicKey.asymmetricKeyDetails.modulusLength === 3072);
     const secret = randomBytes(32);
@@ -89,9 +101,10 @@ async function run() {
       { mode: 0o600, flag: "wx" });
     return;
   }
-  if (op === "remove" && list.total_count === 0) return;
-  assert(list.total_count === 1 && list.runners.length === 1);
-  const entry = list.runners[0];
+  const matches = list.runners.filter(r => r.name === name);
+  if (op === "remove" && matches.length === 0) return;
+  assert(matches.length === 1 && (op === "remove" || list.total_count === 1));
+  const entry = matches[0];
   assert(Number.isSafeInteger(entry.id) && entry.id > 0 && entry.name === name);
   // Read the individual runner as well as the group inventory. Never log the
   // API payload, registration, host name or arbitrary label text.
@@ -105,7 +118,7 @@ async function run() {
   assert(r.busy === false && entry.busy !== true && exact);
   if (op === "ready") {
     assert(r.status === "online" && entry.status === "online" && entry.busy === false);
-    await verifyIssuance(r.id);
+    await verifyIssuance(r.id, slot);
     console.log("Verified single-job issuance for runner", r.id);
     return;
   }
@@ -113,7 +126,9 @@ async function run() {
   // Only the exact random slot in this dedicated group can be discarded.
   assert(op === "remove" && r.status === "offline" && entry.status === "offline");
   await api("/runners/" + r.id, "DELETE");
-  assert((await api(group + "/runners")).total_count === 0);
+  const after = await api(group + "/runners");
+  assert(after.total_count === after.runners.length);
+  assert(!after.runners.some(peer => peer.id === r.id || peer.name === name));
 }
 
 run().catch(err => {
