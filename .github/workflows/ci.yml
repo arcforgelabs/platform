@@ -203,7 +203,16 @@ jobs:
   check-additional:
     needs: preflight
     if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # check-shard (lane, scope in preflight)
@@ -345,7 +354,16 @@ jobs:
   checks-services:
     needs: preflight
     if: needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # checks-console (lane, scope in preflight)
@@ -482,7 +500,16 @@ jobs:
   checks-edge:
     needs: preflight
     if: needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # checks-edge-logs (lane, scope in preflight)
@@ -594,7 +621,16 @@ jobs:
   checks-identity:
     needs: preflight
     if: needs.preflight.outputs.checks_keycloak == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # checks-keycloak (lane, scope in preflight)
@@ -636,7 +672,16 @@ jobs:
   checks-customer-stacks:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_tofu_test == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # checks-customers-tofu-test (lane, scope in preflight)
@@ -694,7 +739,16 @@ jobs:
   checks-estate:
     needs: preflight
     if: needs.preflight.outputs.checks_estate_tofu_test == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # checks-estate-tofu-test (lane, scope in preflight)
@@ -1029,7 +1083,17 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           contains(fromJSON('["contracts","reset","plans","snapshots","openbao-server","openbao-agent","openbao-runner"]'), matrix.part) &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     # 30: on a slow runner the apt step (7 min) and the tool shelf test
     # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
     timeout-minutes: 30
@@ -1401,7 +1465,17 @@ jobs:
       fail-fast: false
       matrix:
         part: [worker-1, worker-2, worker-3, browser, build]
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           contains(fromJSON('["build","browser"]'), matrix.part) &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -1472,9 +1546,11 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && github.event_name == 'push' &&
-           github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
-           github.repository == 'arcforgelabs/platform') &&
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
           fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
           'ubuntu-latest' }}
     timeout-minutes: 20
@@ -1636,7 +1712,17 @@ jobs:
       fail-fast: false
       matrix:
         part: [setup, profiles, config, settings, internal, sandbox, beta]
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           contains(fromJSON('["setup","profiles","config","settings","internal","sandbox","beta"]'), matrix.part) &&
+           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     # 20: the apt step alone passed 10 on a slow runner mirror (PR #1697).
     timeout-minutes: 20
     steps:
