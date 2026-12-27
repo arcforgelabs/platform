@@ -112,14 +112,8 @@ if [ "${1:-}" = --gateway-role-only ]; then
   exit 0
 fi
 
-# Off until a separate reviewed Staff enrollment. No environment switch.
-preview_enabled=false
-preview_marker="$REPO/scripts/openbao/staff-preview-enrollment"
-if [ -e "$preview_marker" ] || [ -L "$preview_marker" ]; then
-  [ -f "$preview_marker" ] && [ ! -L "$preview_marker" ] &&
-    [ "$(cat "$preview_marker")" = prod-forge-gateway-preview ] || die "invalid Staff preview enrollment"
-  preview_enabled=true
-fi
+# The Staff preview has its own three-object enrollment. A general Staff
+# setup must never install or update that identity.
 roboforge_enabled=false
 if [ ! -e "$roboforge_state" ] && [ -f "$roboforge_enrollment" ]; then
   roboforge_enabled=true
@@ -225,11 +219,6 @@ configure_gateway_role
 # The gateway's stack-key reader (#756) gets only its own policy as well.
 machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true
   prod-forge-gateway-stacks:stack-key-reader:true)
-if [ "$preview_enabled" = true ]; then
-  # Outside policies/*.hcl so cluster bootstrap never installs this by default.
-  bao policy write staff-preview-reader "$REPO/scripts/openbao/staff-preview-reader.hcl" >/dev/null
-  machines+=(prod-forge-gateway-preview:staff-preview-reader:true)
-fi
 if [ "$roboforge_enabled" = true ]; then
   machines+=(prod-gw-c235hc-01:roboforge-machine:true)
 fi

@@ -5,6 +5,9 @@ ANSIBLE_PLAYBOOK=ansible-playbook python3 scripts/openbao/test-agent-admission.p
 The optional tree enables red/green against a trusted archived base.
 """
 import json
+import runpy
+from unittest.mock import patch
+import ssl
 import os
 from pathlib import Path
 import shutil
@@ -58,11 +61,49 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
         def read(path, **kwargs):
             return json.loads(run(['bao', 'read', '-format=json', path], env=env, **kwargs).stdout)['data']
 
-        # The shipping tree must not install the preview login.
+        # General setup never enrolls the preview identity.
         assert PREVIEW not in run(['bao', 'list', 'auth/cert/certs'], env=env).stdout
         assert 'staff-preview-reader' not in run(['bao', 'policy', 'list'], env=env).stdout
-        (source / 'scripts/openbao/staff-preview-enrollment').write_text(PREVIEW + '\n')
-        run([str(source / 'scripts/openbao/configure-staff.sh')], env=env)
+        installer = runpy.run_path(str(source / 'scripts/openbao/enroll-staff-preview.py'))
+        paths = [installer[k] for k in ('ACL', 'PKI', 'CERT')]
+        rules = ''.join('path "' + path + '" { capabilities = ["create", "read", "update"] }\n'
+                        for path in paths)
+        rules += 'path "pki-machines/cert/ca" { capabilities = ["read"] }\n'
+        run(['bao', 'policy', 'write', 'fixture-installer', '-'], env=env, input=rules)
+        token = run(['bao', 'token', 'create', '-policy=fixture-installer', '-no-default-policy',
+                     '-field=token'], env=env).stdout.strip()
+        client = installer['client'](f'127.0.0.1:{port}', token,
+                                     ssl.create_default_context(cafile=env['BAO_CACERT']))
+        writes = []
+        def request(method, path, body=None):
+            if method != 'GET':
+                writes.append(path)
+            return client(method, path, body)
+        with patch('http.client.HTTPSConnection') as connection:
+            response = connection.return_value.getresponse.return_value
+            for status, raw in [(200, b'{"data":null}'), (200, b'{"data":[]}'),
+                                (403, b'{"errors":[]}'), (404, b'{"errors":["bad path"]}'),
+                                (307, b'{}')]:
+                response.status = status
+                response.read.return_value = raw
+                try:
+                    client('GET', paths[0])
+                except installer['Stop']:
+                    pass
+                else:
+                    raise AssertionError('ambiguous read accepted')
+        installer['enroll'](request, apply=False)
+        assert not writes
+        installer['enroll'](request, apply=True)
+        assert writes == paths
+        try:
+            installer['enroll'](request, apply=True)
+        except installer['Stop'] as error:
+            assert 'existing entry' in str(error)
+        else:
+            raise AssertionError('second install not refused')
+        assert writes == paths
+        print('PASS preview-only enrollment and repeat refusal', flush=True)
         config = read('auth/cert/certs/' + PREVIEW)
         assert config['token_explicit_max_ttl'] == 3600 and config['token_no_default_policy']
         assert config['token_policies'] == ['staff-preview-reader']
