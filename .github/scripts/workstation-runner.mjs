@@ -15,6 +15,7 @@ async function api(path, method = "GET", data) {
     headers: {
       authorization: "Bearer " + process.env.RUNNER_APP_TOKEN,
       accept: "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10",
       "content-type": "application/json",
     },
     body: data && JSON.stringify(data),
@@ -56,15 +57,26 @@ async function run() {
     return;
   }
   if (op === "remove" && list.total_count === 0) return;
-  assert(list.total_count === 1);
-  const r = list.runners[0];
-  assert(r.name === name && r.ephemeral === true && r.busy === false);
-  assert.deepEqual(r.labels.map(l => l.name.toLowerCase()).sort(), labels.sort());
+  assert(list.total_count === 1 && list.runners.length === 1);
+  const entry = list.runners[0];
+  assert(Number.isSafeInteger(entry.id) && entry.id > 0 && entry.name === name);
+  // Read the individual runner as well as the group inventory. Never log the
+  // API payload, registration, host name or arbitrary label text.
+  const r = await api("/runners/" + entry.id);
+  assert(r.id === entry.id && r.name === name);
+  const actual = new Set(r.labels.map(l => l.name.toLowerCase()));
+  const exact = actual.size === labels.length && labels.every(label => actual.has(label));
+  const state = ["online", "offline"].includes(r.status) ? r.status : "unknown";
+  const oneJob = r.ephemeral === true || (r.ephemeral == null && entry.ephemeral === true);
+  console.log("Runner", r.id, state, "idle", r.busy === false, "one-job", oneJob, "labels match", exact);
+  assert(r.busy === false && entry.busy !== true && exact);
   if (op === "ready") {
-    assert(r.status === "online");
+    assert(oneJob && entry.ephemeral !== false && r.status === "online");
     return;
   }
-  assert(op === "remove" && r.status === "offline" && Number.isSafeInteger(r.id));
+  // A never-connected registration can be missing its runtime metadata.
+  // Only the exact random slot in this dedicated group can be discarded.
+  assert(op === "remove" && r.status === "offline" && entry.status === "offline");
   await api("/runners/" + r.id, "DELETE");
   assert((await api(group + "/runners")).total_count === 0);
 }
