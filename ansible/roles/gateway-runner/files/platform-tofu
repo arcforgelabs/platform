@@ -3654,7 +3654,22 @@ PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
   local console_digest= console_exit=0 reef_digest= reef_exit=0
-  if [ "$stack" = tofu/customers ] && [ "$workspace" = box-cw42km ] && [ -f reef-move.tf ]; then
+  if [ "$name" = clawrouter-staging ]; then
+    # Do not print live refresh IDs. Show the saved plan before any write prompt.
+    tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
+      die "staging plan failed before verification"
+    verified="$(tofu show -json "$tmp/tfplan" 2>/dev/null | check_clawrouter_staging_plan)" || die "staging plan refused"
+    case "$verified" in
+      readback)
+        echo "Verified staging usage queue producer and consumer, empty failed queue links and empty Worker tail consumers. Nothing applied."
+        return 0 ;;
+      normal)
+        verified="$(tofu show "$tmp/tfplan" 2>/dev/null)" || die "cannot display staging plan"
+        [ -n "$verified" ] || die "empty staging plan display"
+        printf "%s\n" "$verified" ;;
+      *) die "unknown staging plan verdict" ;;
+    esac
+  elif [ "$stack" = tofu/customers ] && [ "$workspace" = box-cw42km ] && [ -f reef-move.tf ]; then
     [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ -z "$check" ] ||
       die "Reef staging requires the attended hardware operator"
     trusted "$TOOLS/sbin/platform-role-direct"
@@ -3671,21 +3686,6 @@ PY
     echo "prod-gw-cw42km-02 in syd, vx1-g-2c-8g-120s, firewall, 40 GB high_perf disk."
     echo "Separate build-only SSH tunnel, connector secret, configuration, Access app, policy and DNS."
     echo "Plan SHA256 $reef_digest"
-  elif [ "$name" = clawrouter-staging ]; then
-    # Do not print live refresh IDs. Show the saved plan before any write prompt.
-    tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
-      die "staging plan failed before verification"
-    verified="$(tofu show -json "$tmp/tfplan" 2>/dev/null | check_clawrouter_staging_plan)" || die "staging plan refused"
-    case "$verified" in
-      readback)
-        echo "Verified staging usage queue producer and consumer, empty failed queue links and empty Worker tail consumers. Nothing applied."
-        return 0 ;;
-      normal)
-        verified="$(tofu show "$tmp/tfplan" 2>/dev/null)" || die "cannot display staging plan"
-        [ -n "$verified" ] || die "empty staging plan display"
-        printf "%s\n" "$verified" ;;
-      *) die "unknown staging plan verdict" ;;
-    esac
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
