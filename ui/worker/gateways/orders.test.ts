@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { sandboxBilling } from '../billing/orders'
 import { hostOrders } from './host-orders'
 import { provisioning } from './provisioning'
@@ -106,9 +106,16 @@ it('reconciles two Host orders on one computer through Billing and Gateways', as
     offerId: 'team',
   }
   const source = { kind: 'template', id: 'default', revision: '1' } as const
+  let enrolled = true
+  let owner = true
+  let wait: Promise<void> | undefined
   const billing = sandboxBilling(user.accountId, 'test:c00001:cus_a', {
     transaction,
-    authorized: async () => true,
+    authorized: async () => enrolled,
+    canReadHostReceipt: async () => {
+      await wait
+      return owner
+    },
     webhookSecret: crypto.randomUUID(),
     price: async () => {
       throw Error('VPS charge')
@@ -166,6 +173,52 @@ it('reconciles two Host orders on one computer through Billing and Gateways', as
       grantRevision: '1',
     }),
   })
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+  try {
+    const request = () => ({
+      source,
+      placement: { ...computer, kind: 'local' as const },
+      requestId: crypto.randomUUID(),
+      grantRevision: '1',
+      name: 'Scout',
+    })
+    const revoked = await service.quote(user, request())
+    enrolled = false
+    await expect(
+      service.accept(user, revoked.orderId, revoked.quoteRevision)
+    ).rejects.toThrow('denied')
+    clock.mockReturnValue(62000)
+    owner = false
+    await expect(
+      service.status(user, revoked.orderId, revoked.quoteRevision)
+    ).rejects.toThrow('denied')
+    owner = true
+    expect(
+      await service.status(user, revoked.orderId, revoked.quoteRevision)
+    ).toBe('expired-unaccepted')
+    expect((await service.load(user)).pending).toBeNull()
+    enrolled = true
+    const race = await service.quote(user, request())
+    let release!: () => void
+    wait = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const read = billing.acceptance(
+      race.orderId,
+      user.actorId,
+      race.quoteRevision
+    )
+    await expect(
+      service.accept(user, race.orderId, race.quoteRevision)
+    ).rejects.toThrow('lost')
+    clock.mockReturnValue(130000)
+    release()
+    expect(await read).toBe('accepted')
+    expect((await service.load(user)).pending?.name).toBe('Scout')
+    await service.acknowledge(user, race.orderId, race.quoteRevision)
+  } finally {
+    clock.mockRestore()
+  }
   const ids = []
   for (const name of ['Scout', 'Sage']) {
     const input = {

@@ -40,7 +40,7 @@ function Resolve-ArcForgeMachine {
         }
     }
     if ($Machine.account_id -isnot [string] -or $Machine.account_id -cnotmatch '\Ac[0-9a-hjkmnp-tv-z]{5}\z' -or
-        $Machine.box_id -isnot [string] -or $Machine.box_id -cnotmatch '\Ab[0-9a-hjkmnp-tv-z]{5}\z' -or
+        $Machine.box_id -isnot [string] -or $Machine.box_id -ceq 'b2ka0z' -or $Machine.box_id -cnotmatch '\Ab[0-9a-hjkmnp-tv-z]{5}\z' -or
         $Machine.account_id -cne $Enrollment.account_id -or $Machine.computer_id -cne $Enrollment.computer_id -or
         $Machine.generation -isnot [long] -or $Machine.generation -lt 1 -or $Machine.generation -ne $Enrollment.generation -or
         $Enrollment.enabled -isnot [bool] -or !$Enrollment.enabled) { throw 'Enrollment changed or revoked.' }

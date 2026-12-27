@@ -40,3 +40,18 @@ run "larger" {
     error_message = "Team Max must stay isolated on its own disks."
   }
 }
+
+run "protect_existing_arc" {
+  command = plan
+  variables {
+    order = {
+      account_id   = "c7k2mq"
+      computer_id  = "6c708600-eaca-4ab7-a5c8-c9154a657b57"
+      generation   = 3
+      box_id       = "b2ka0z"
+      operation_id = "48c79a1d-a9f8-4982-80c1-58a25f17fc32"
+      offer_id     = "team-max"
+    }
+  }
+  expect_failures = [var.order]
+}

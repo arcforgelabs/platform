@@ -13,6 +13,7 @@ variable "order" {
   validation {
     condition = (
       can(regex("^c[0-9a-hjkmnp-tv-z]{5}$", var.order.account_id)) &&
+      var.order.box_id != "b2ka0z" &&
       can(regex("^b[0-9a-hjkmnp-tv-z]{5}$", var.order.box_id)) &&
       alltrue([for id in [var.order.computer_id, var.order.operation_id] :
       can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))]) &&

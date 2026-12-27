@@ -38,6 +38,7 @@ function setup(
   const policy = {
     allowed: true,
     paid: false,
+    reserved: host.gatewayId,
     lost: false,
     online: true,
     wrong: false,
@@ -70,7 +71,7 @@ function setup(
     local: installed
       ? {
           allowed: async () => policy.enrolled,
-          reserve: async () => host.gatewayId,
+          reserve: async () => policy.reserved,
           dispatch: async (j) => {
             expect(hostBuildOrder(j)).toEqual({
               account_id: offer.accountId,
@@ -179,4 +180,13 @@ it('never substitutes Cloud or another enrollment after a Local order', async ()
   policy.enrolled = false
   await expect(tick()).rejects.toThrow('denied')
   expect(calls).toEqual(['local'])
+})
+
+it('refuses the existing Arc identity before dispatch', async () => {
+  const { api, offer, policy, tick, calls } = setup(local)
+  await api.accept(await api.quote(offer))
+  policy.paid = true
+  policy.reserved = 'b2ka0z'
+  await expect(tick()).rejects.toThrow('conflict')
+  expect(calls).toEqual([])
 })

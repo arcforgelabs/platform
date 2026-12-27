@@ -137,6 +137,7 @@ export function hostBuildOrder(job: Readonly<Job>) {
     job.state !== 'provisioning' ||
     !job.operationId ||
     !job.host ||
+    job.host.gatewayId === 'b2ka0z' ||
     placement.kind !== 'local' ||
     !onComputer(placement, job.host)
   )
@@ -311,7 +312,7 @@ export function provisioning(enabled: boolean, services: Services) {
     if (job.state === 'accepted' && q.placement.kind === 'local') {
       if (!services.local) throw new Error('denied')
       const gatewayId = await services.local.reserve(job)
-      if (!/^b[0-9a-hjkmnp-tv-z]{5}$/.test(gatewayId))
+      if (gatewayId === 'b2ka0z' || !/^b[0-9a-hjkmnp-tv-z]{5}$/.test(gatewayId))
         throw new Error('conflict')
       const { computerId, generation } = q.placement
       const host = { computerId, gatewayId, generation }

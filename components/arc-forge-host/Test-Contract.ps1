@@ -41,6 +41,7 @@ function Assert-Refused($change, $policy, $space) {
     } catch { return }
     throw 'Invalid allocation accepted.'
 }
+Assert-Refused @{ box_id='b2ka0z'; host='prod-gw-b2ka0z-01' } $enrollment $capacity
 Assert-Refused @{ generation=2 } $enrollment $capacity
 Assert-Refused @{ account_id='c7k2mr' } $enrollment $capacity
 Assert-Refused @{ box_id='../bad' } $enrollment $capacity
@@ -50,4 +51,4 @@ Assert-Refused @{} $enrollment @{Processors=8;FreeMemory=2GB;FreeDisk=512GB}
 Assert-Refused @{} $enrollment @{Processors=8;FreeMemory=64GB;FreeDisk=64GB}
 $enrollment.enabled=$false
 Assert-Refused @{} $enrollment $capacity
-"PASS $($names.Count) Team sizes and eight refusal cases. No VM created."
+"PASS $($names.Count) Team sizes and nine refusal cases. No VM created."

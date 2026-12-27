@@ -47,6 +47,9 @@ type Services = {
   // including retries. The request comes from Gateways' persisted selection.
   authorized(request: CreateRequest): Promise<boolean>
   // A Local order needs its own entitlement and terms. Never inherit VPS charges.
+  // Receipt access is scoped to an account owner, independently of whether
+  // a previously selected computer is still enrolled.
+  canReadHostReceipt?(accountId: string, actorId: string): Promise<boolean>
   localTerms?(request: CreateRequest): Promise<Terms>
   price(request: CreateRequest): Promise<Terms>
   // Reload the invoice and resolve its payments, intent and latest charge.
@@ -508,16 +511,26 @@ export function sandboxBilling(
     actorId: string,
     revision: string
   ) {
-    const snapshot = await load(orderId)
-    if (
-      snapshot.quote.actorId !== actorId ||
-      snapshot.quote.quoteRevision !== revision
-    )
+    if (!(await services.canReadHostReceipt?.(accountId, actorId)))
       throw new Error('denied')
-    if (snapshot.acceptedAt !== null) return 'accepted' as const
-    return snapshot.quote.validUntil <= Date.now()
-      ? ('expired-unaccepted' as const)
-      : ('unknown' as const)
+    return services.transaction(async (tx) => {
+      const now = Date.now()
+      const snapshot = await tx.get<Snapshot>(orderKey(orderId))
+      if (
+        !snapshot ||
+        snapshot.customer !== customer ||
+        snapshot.quote.accountId !== accountId ||
+        snapshot.quote.orderId !== orderId ||
+        snapshot.quote.placement.kind !== 'local' ||
+        snapshot.quote.actorId !== actorId ||
+        snapshot.quote.quoteRevision !== revision
+      )
+        throw new Error('denied')
+      if (snapshot.acceptedAt !== null) return 'accepted' as const
+      return snapshot.quote.validUntil <= now
+        ? ('expired-unaccepted' as const)
+        : ('unknown' as const)
+    })
   }
   return { quote, accept, acceptance, receive, verified, recordFulfilment }
 }
