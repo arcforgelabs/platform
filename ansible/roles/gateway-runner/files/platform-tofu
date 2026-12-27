@@ -3450,6 +3450,44 @@ if active != requested:
 PYTHON
 }
 
+reef_stage_check() {
+  python3 -I -c '
+import json, runpy, sys
+try:
+    owner = runpy.run_path(sys.argv[1])
+    plan = json.load(sys.stdin)
+    if sys.argv[2] == "after":
+        print(json.dumps(owner["reef_handoff"](plan)))
+    else:
+        owner["reef_stage_plan"](plan)
+except Exception:
+    sys.exit("Reef saved plan differs from the reviewed stage")
+' "$TOOLS/sbin/platform-role-direct" "$1"
+}
+
+reef_stage_record() {
+  python3 -I - "$TOOLS" "$@" "$tmp" <<'PYTHON'
+import os, runpy, stat, sys, types
+from pathlib import Path
+import json
+root, action, sha, digest, status, scratch = sys.argv[1:]
+owner = runpy.run_path(root + "/sbin/platform-role-direct")
+account = owner["REEF_STAGE_ACCOUNT"]
+directory = Path("/var/lib/platform-operator-journal") / account
+for part in directory.parents:
+    info = part.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid or info.st_mode & 0o022:
+        sys.exit("Reef journal parent lost custody")
+directory.mkdir(mode=0o700, exist_ok=True)
+role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
+journals = owner["JournalOwner"](role, owner["trusted_file"], account).journal_owner()
+handoff = None
+if action == "end" and status == "0":
+    handoff = json.loads((Path(scratch) / "reef-binding").read_bytes())
+owner["reef_stage_receipt"](journals, action, sha, digest, int(status), handoff)
+PYTHON
+}
+
 console_2766_receipt() {
   python3 -I - "$TOOLS" "$@" <<'PYTHON'
 import runpy, sys, types
@@ -3624,7 +3662,7 @@ json.dump({"alloy_hosts": sorted(hosts)}, sys.stdout)
 PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
-  local console_digest= console_exit=0
+  local console_digest= console_exit=0 reef_digest= reef_exit=0
   if [ "$name" = clawrouter-staging ]; then
     # Do not print live refresh IDs. Show the saved plan before any write prompt.
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
@@ -3640,6 +3678,23 @@ PY
         printf "%s\n" "$verified" ;;
       *) die "unknown staging plan verdict" ;;
     esac
+  elif [ "$stack" = tofu/customers ] && [ "$workspace" = box-cw42km ] && [ -f reef-move.tf ]; then
+    [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ -z "$check" ] ||
+      die "Reef staging requires the attended hardware operator"
+    trusted "$TOOLS/sbin/platform-role-direct"
+    trusted "$TOOLS/sbin/platform-role-self"
+    # Pin the reviewed references, including IDs not yet known to OpenTofu.
+    [ "$(sha256sum <reef-move.tf)" = "b6d6f1280064b9723305223a889c191a392cd7b09cbee1dd5438ab78581e0065  -" ] ||
+      die "Reef staging source changed"
+    tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Reef staging plan unavailable"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | reef_stage_check before || die "Reef staging refused"
+    reef_digest="$(sha256sum <"$tmp/tfplan")"
+    reef_digest="${reef_digest%% *}"
+    reef_stage_record review "$sha" "$reef_digest" 0 || die "Reef journal unavailable or requires reconciliation"
+    echo "reef-2779-stage $sha: 10 additions, 0 changes, 0 deletions. No customer route changes."
+    echo "prod-gw-cw42km-02 in syd, vx1-g-2c-8g-120s, firewall, 40 GB high_perf disk."
+    echo "Separate build-only SSH tunnel, connector secret, configuration, Access app, policy and DNS."
+    echo "Plan SHA256 $reef_digest"
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
@@ -3747,6 +3802,22 @@ for row in json.load(sys.stdin)["resource_changes"]:
     # The order runner uses the last full Grafana apply as its code floor.
     # A targeted Grafana creation must leave that marker alone.
     tofu apply -input=false "$tmp/tfplan"
+    return
+  fi
+  if [ -n "$reef_digest" ]; then
+    [ "$(sha256sum <"$tmp/tfplan")" = "$reef_digest  -" ] || die "Reef plan changed"
+    reef_stage_record start "$sha" "$reef_digest" 0 || die "Reef start refused"
+    set +e
+    ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
+    reef_exit=$?
+    set -e
+    if [ "$reef_exit" = 0 ]; then
+      tofu plan -input=false -detailed-exitcode -out="$tmp/reef-after" >/dev/null 2>&1 &&
+        tofu show -json "$tmp/reef-after" 2>/dev/null | reef_stage_check after >"$tmp/reef-binding" || reef_exit=1
+    fi
+    reef_stage_record end "$sha" "$reef_digest" "$reef_exit" || die "Reef receipt missing; reconcile"
+    [ "$reef_exit" = 0 ] || die "Reef staging incomplete; reconcile without replay"
+    echo "reef-2779-stage complete. Empty follow-up plan. Original host retained."
     return
   fi
   if [ -n "$console_digest" ]; then

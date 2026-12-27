@@ -72,6 +72,29 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
+### Reef staging for #2779
+
+Use the activated main commit with the staging checks and the reviewed
+second host. Samuel uses the ordinary hardware SSH account. Keep the
+production host, its worktree volume and all existing routes in place.
+Review the live plan independently before answering the existing prompt.
+The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/2779).
+
+```
+sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
+```
+
+While reef-move.tf is present, the attended job accepts only ten additions.
+It records the plan digest and source in the private samuel-direct-reef-stage
+journal, checks the digest again, and records the start before the apply.
+A clean second plan binds both servers, addresses and work disks in the private
+receipt and closes reef-2779-stage. Only computed tunnel activity, instance
+console links, pending disk charges and the new firewall modification date
+can refresh on the named resources. A missing end or failed apply
+requires reconciliation under the box lock. Do not replay or clear the
+journal. Do not use this stage to transfer data, admit customer traffic or
+retire either host. Those changes require their own reviewed cuts.
+
 ### Console release #2766
 
 Use the full installed main commit containing the reviewed 958ead5e Console
