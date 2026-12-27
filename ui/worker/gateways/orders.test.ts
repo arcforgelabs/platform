@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { sandboxBilling } from '../billing/orders'
-import { hostOrders } from './host-orders'
+import { connectHost } from './host-delivery'
 import { provisioning } from './provisioning'
 
 it('recovers an accepted shared-host order after a lost Billing response without resubmitting', async () => {
@@ -140,47 +140,50 @@ it('reconciles two Host orders on one computer through Billing and Gateways', as
     settledInvoice: async () => null,
   })
   let lost = true
-  const jobs = provisioning(true, {
-    transaction,
-    billing: {
-      ...billing,
-      accept: async (...args) => {
-        const q = await billing.accept(...args)
-        if (lost) throw Error('lost')
-        return q
+  let active = true
+  const connect = () =>
+    connectHost({
+      transaction,
+      current: async (_tx, j) =>
+        active && enrolled && owner && j.quote.actorId === user.actorId,
+      billing: {
+        ...billing,
+        accept: async (...args) => {
+          const q = await billing.accept(...args)
+          if (lost) throw Error('lost')
+          return q
+        },
       },
-    },
-    allowed: async () => true,
-    local: {
-      allowed: async (r) =>
-        r.placement.kind === 'local' &&
-        r.placement.draft?.grantRevision === '1',
-      reserve: async (j) =>
-        j.quote.placement.kind === 'local' &&
-        j.quote.placement.draft?.name === 'Scout'
-          ? 'b00001'
-          : 'b00002',
+      allowed: async () => true,
+      local: {
+        allowed: async (r) =>
+          r.placement.kind === 'local' &&
+          r.placement.draft?.grantRevision === '1',
+        reserve: async (j) => {
+          const p = j.quote.placement
+          if (p.kind !== 'local') throw Error('wrong placement')
+          return p.draft?.name === 'Scout'
+            ? 'b00001'
+            : p.draft?.name === 'Sage'
+              ? 'b00002'
+              : 'b00003'
+        },
+      },
       dispatch: async () => {},
       inspect: async (j) => j.host!,
-    },
-    dispatch: async () => {},
-    inspect: async (j) => j.host!,
-    verify: async (j) => ({
-      ...j.host!,
-      agentId: j.jobId,
-      upstreamAgentId: 'default',
-    }),
-  })
-  const service = hostOrders({
-    jobs,
-    transaction,
-    acceptance: billing.acceptance,
-    directory: async () => ({
-      computers: [{ ...computer, label: 'PC' }],
-      source,
-      grantRevision: '1',
-    }),
-  })
+      verify: async (j) => ({
+        ...j.host!,
+        agentId: j.jobId,
+        upstreamAgentId: 'default',
+      }),
+      directory: async () => ({
+        computers: [{ ...computer, label: 'PC' }],
+        source,
+        grantRevision: '1',
+      }),
+    })
+  const delivery = connect()
+  const service = delivery.orders
   const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
   try {
     const request = () => ({
@@ -256,9 +259,9 @@ it('reconciles two Host orders on one computer through Billing and Gateways', as
     expect(await service.status(user, race.orderId, race.quoteRevision)).toBe(
       'accepted'
     )
-    await expect(jobs.advance(user.accountId, race.orderId)).rejects.toThrow(
-      'denied'
-    )
+    await expect(
+      delivery.advance(user.accountId, race.orderId)
+    ).rejects.toThrow('denied')
     await service.acknowledge(user, race.orderId, race.quoteRevision)
     enrolled = true
   } finally {
@@ -296,9 +299,75 @@ it('reconciles two Host orders on one computer through Billing and Gateways', as
     expect((await service.load(user)).pending?.name).toBe(name)
     await service.acknowledge(user, q.orderId, q.quoteRevision)
     expect((await service.load(user)).pending).toBeNull()
-    const tick = () => jobs.advance(user.accountId, q.orderId)
-    for (let n = 0; n < 5; n++) await tick()
+    const tick = () => delivery.advance(user.accountId, q.orderId)
+    await tick()
+    const claimed = await tick()
+    const extra =
+      name === 'Sage'
+        ? await service.quote(user, {
+            ...input,
+            name: 'No space',
+            requestId: crypto.randomUUID(),
+          })
+        : null
+    if (extra) {
+      await service.accept(user, extra.orderId, extra.quoteRevision)
+      await service.acknowledge(user, extra.orderId, extra.quoteRevision)
+      await delivery.advance(user.accountId, extra.orderId)
+      await delivery.advance(user.accountId, extra.orderId)
+    }
+    const device = {
+      account_id: user.accountId,
+      computer_id: computer.computerId,
+      generation: computer.generation,
+    }
+    expect(await delivery.device.poll({ ...device, generation: 2 })).toBeNull()
+    owner = false
+    expect(await delivery.device.poll(device)).toBeNull()
+    owner = true
+    const order = await delivery.device.poll(device)
+    if (!order) throw Error('missing order')
+    expect(order.box_id).toBe(name === 'Scout' ? 'b00001' : 'b00002')
+    const restarted = connect()
+    expect(await restarted.device.poll(device)).toEqual(order)
+    expect(await tick()).toEqual(claimed)
+    active = false
+    await expect(restarted.device.staged(device, order)).rejects.toThrow(
+      'denied'
+    )
+    active = true
+    await expect(
+      restarted.device.staged(device, { ...order, box_id: 'b00003' })
+    ).rejects.toThrow('conflict')
+    await restarted.device.staged(device, order)
+    await restarted.device.staged(device, order)
+    if (extra) {
+      const sibling = await restarted.device.poll(device)
+      if (sibling?.box_id !== 'b00003') throw Error('missing sibling')
+      await restarted.device.staged(device, sibling)
+      await restarted.allocator.complete(sibling, 'failed')
+      expect(
+        (await restarted.advance(user.accountId, extra.orderId)).state
+      ).toBe('failed')
+      await connect().device.staged(device, sibling)
+      await expect(
+        connect().allocator.complete(sibling, 'allocated')
+      ).rejects.toThrow('conflict')
+    }
+    expect(await restarted.device.poll(device)).toBeNull()
+    expect((await tick()).state).toBe('provisioning')
+    enrolled = false
+    await expect(restarted.allocator.authorize(order)).rejects.toThrow('denied')
+    enrolled = true
+    expect(await restarted.allocator.authorize(order)).toEqual(order)
+    await restarted.allocator.complete(order, 'allocated')
+    for (let n = 0; n < 3; n++) await tick()
     ids.push((await tick()).target?.gatewayId)
+    await connect().device.staged(device, order)
+    await expect(
+      connect().device.staged(device, { ...order, offer_id: 'team-max' })
+    ).rejects.toThrow('conflict')
+    expect((await tick()).state).toBe('ready')
   }
   expect(ids).toEqual(['b00001', 'b00002'])
 })

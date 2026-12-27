@@ -2,7 +2,7 @@
   "design": {
     "title": "Arc Forge Host",
     "problem": "Today, an owner must set up each local Gateway by hand.",
-    "summary": "Install Host once. Choose Cloud or your computer in Console. Each new Gateway gets its own machine. The installer and live connection are still pending.",
+    "summary": "Install Host once. Choose Cloud or your computer in Console. Each new Gateway gets its own machine. The Windows preview can receive test orders. Signing and live access are still pending.",
     "views": {
       "design": {
         "label": "Gateway creation",
@@ -123,7 +123,7 @@
             "links": [
               [
                 "Platform source",
-                "https://github.com/arcforgelabs/platform/blob/345ef77205193245d756274dec846d45dc91d3bf/components/arc-forge-host/README.md"
+                "https://github.com/arcforgelabs/platform/blob/main/components/arc-forge-host/README.md"
               ]
             ]
           },
@@ -212,7 +212,7 @@
     }
   },
   "plan": {
-    "summary": "The Windows team can prepare the installer while the Console team connects orders. Both must work before anyone moves Arc.",
+    "summary": "Two test orders reached the Windows preview and produced separate build plans. No software was installed. Arc stays on Vultr.",
     "checked": {
       "label": "27 Dec 2026"
     },
@@ -288,7 +288,7 @@
         "status": "done",
         "summary": "Read the Cloud plans and compare the processor, memory and disk settings.",
         "problem": "An incorrect limit can prevent a Gateway from starting.",
-        "proof": "The Windows contract check matched Team, Team Plus and Team Max. Two OpenTofu checks passed.",
+        "proof": "The Windows contract check matched Team, Team Plus and Team Max. Three OpenTofu checks passed, including the check that protects Arc.",
         "recovery": "This comparison made no changes to a running computer.",
         "undo": "review",
         "immediate": true,
@@ -319,10 +319,10 @@
       },
       "enroll": {
         "name": "Install Host once",
-        "status": "waiting",
+        "status": "blocked",
         "summary": "Package a signed Windows service. Let the owner sign in once and approve a storage location and resource limits.",
-        "problem": "The current driver needs a trusted service to check each request.",
-        "proof": "Save a signed installer receipt. Confirm Host reconnects after a restart before anyone signs into Windows.",
+        "problem": "The preview has no release signature. Sign-in and a restart test still need an approved installation.",
+        "proof": "The Windows packaging tool built an unsigned installer. The service code kept one receipt per order across process restarts. Windows startup remains untested.",
         "recovery": "Disable Host and revoke its access. Keep every existing disk. Verify the computer stops accepting jobs.",
         "undo": "partial",
         "immediate": false,
@@ -336,10 +336,10 @@
       },
       "connect": {
         "name": "Connect orders",
-        "status": "waiting",
+        "status": "blocked",
         "summary": "Connect Console to a private service that records orders and checks the current owner before each build.",
-        "problem": "A stale request could start a second machine after the owner has removed access.",
-        "proof": "Record one job after a lost reply. Confirm a revoked computer gets no more jobs.",
+        "problem": "Live delivery needs a trusted connection to the computer and a permanent order store.",
+        "proof": "Two test orders kept separate IDs through Windows and OpenTofu. A lost reply returned the same order. Revocation blocked delivery. The test copied files between systems.",
         "recovery": "Stop new requests. Check every pending order before retrying it. Keep the original receipts.",
         "undo": "partial",
         "immediate": false,
@@ -432,7 +432,7 @@
     },
     "Match Team sizes": {
       "meaning": "Read the Cloud plans and compare the processor, memory and disk settings.",
-      "example": "The Windows contract check matched Team, Team Plus and Team Max. Two OpenTofu checks passed.",
+      "example": "The Windows contract check matched Team, Team Plus and Team Max. Three OpenTofu checks passed, including the check that protects Arc.",
       "see": [
         "Vultr"
       ]
@@ -446,14 +446,14 @@
     },
     "Install Host once": {
       "meaning": "Package a signed Windows service. Let the owner sign in once and approve a storage location and resource limits.",
-      "example": "Save a signed installer receipt. Confirm Host reconnects after a restart before anyone signs into Windows.",
+      "example": "The Windows packaging tool built an unsigned installer. The service code kept one receipt per order across process restarts. Windows startup remains untested.",
       "see": [
         "Arc Forge Host"
       ]
     },
     "Connect orders": {
       "meaning": "Connect Console to a private service that records orders and checks the current owner before each build.",
-      "example": "Record one job after a lost reply. Confirm a revoked computer gets no more jobs.",
+      "example": "Two test orders kept separate IDs through Windows and OpenTofu. A lost reply returned the same order. Revocation blocked delivery. The test copied files between systems.",
       "see": [
         "Build order"
       ]
