@@ -29,6 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     permissions:
+      actions: read
       contents: read
       id-token: write
     steps:
@@ -45,7 +46,9 @@ jobs:
           owner: arcforgelabs
           permission-organization-self-hosted-runners: write
       - name: Check the group and manage one disposable runner
+        id: slot
         env:
+          RUN_METADATA_TOKEN: ${{ github.token }}
           RUNNER_APP_TOKEN: ${{ steps.app.outputs.token }}
           OPERATION: ${{ inputs.operation }}
           SLOT_ID: ${{ inputs.slot }}
@@ -54,7 +57,7 @@ jobs:
       - if: inputs.operation == 'register'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sealed-registration
+          name: ${{ steps.slot.outputs.artifact }}
           path: ${{ runner.temp }}/registration.json
           if-no-files-found: error
           retention-days: 1
