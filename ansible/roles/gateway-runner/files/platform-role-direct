@@ -163,6 +163,8 @@ GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
 REEF_WRITE = "reef-support-apply"
 REEF_CHECK = "reef-support-approval-check"
 REEF_PREPARE = "reef-prepare"
+REEF_COPY = "reef-copy"
+REEF_NAMESPACE = "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
 ROBOFORGE_RECOVERY = "roboforge-recovery"
 ROBOFORGE_JOURNAL = "roboforge-drill-a7d43421"
 ROBOFORGE_NAMESPACE = "archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d"
@@ -186,12 +188,15 @@ MODES = {
     "console-d1-0041-reconcile": ("Read back Console D1 migrations through 0041", "console-d1-0041-reconcile"),
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
+    REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
     ROBOFORGE_RECOVERY: ("Approve the Robo Forge backup drill", ROBOFORGE_RECOVERY),
 }
 
 
 def parse_request(argv):
+    if argv and argv[0] == REEF_COPY and argv[-1] != "reef-2779-copy":
+        raise ValueError("wrong Reef copy journal")
     if argv and argv[0] == REEF_PREPARE and argv[-1] != "reef-2779-prepare":
         raise ValueError("wrong Reef journal")
     if argv and argv[0].startswith("console-d1-0055") and argv[-1] != "console-2766-d1":
@@ -404,7 +409,8 @@ class Approval(JournalOwner):
             self.account = SURE_ACCOUNT
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
             self.account = "samuel-direct-roboforge"
-        if self.mode == REEF_PREPARE or argv == ["status", "reef-2779-prepare"]:
+        if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
+                ["status", "reef-2779-prepare"], ["status", "reef-2779-copy"]):
             self.account = REEF_STAGE_ACCOUNT
         self.approved = None
         self.rehearsal_finished = False
@@ -1044,6 +1050,126 @@ def reef_binding(entries):
     return binding
 
 
+def reef_switch_plan(plan, *, empty=False):
+    prefix = 'module.team_cloud["cw42km"].module.edge.'
+    route = 'cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]'
+    dns = {prefix + 'cloudflare_dns_record.gateway["' + name + '"]': name for name in (
+        "cw42km.arcforge.space", "cw42km-widgets.arcforge.space", "cw42km-hooks.arcforge.space")}
+    rows = plan["resource_changes"]
+    changes = {row["address"] for row in rows if row["mode"] == "managed"
+               and row["change"]["actions"] != ["no-op"]}
+    if changes != (set() if empty else {route, *dns}):
+        raise ValueError("unexpected Reef switch scope")
+    observed, checked = {}, []
+    for row in rows:
+        address, change = row["address"], row["change"]
+        if row["mode"] == "managed":
+            observed[address] = change["after"]
+        if address in changes:
+            if (change["actions"] != ["update"] or not change["before"].get("id")
+                    or change["before"]["id"] != change["after"]["id"]):
+                raise ValueError("only in-place service updates are allowed")
+            checked.append(dict(row, change=dict(change, actions=["no-op"])))
+        else:
+            checked.append(row)
+    handoff = reef_handoff(dict(plan, resource_changes=checked))
+    old = observed[prefix + "cloudflare_zero_trust_tunnel_cloudflared.gateway"]["id"]
+    new = observed['cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"]']["id"]
+    if not old or not new or old == new or observed[route]["tunnel_id"] != new:
+        raise ValueError("unexpected tunnel identity")
+    for row in rows:
+        name = dns.get(row["address"])
+        if name is None:
+            continue
+        change = row["change"]
+        for value, tunnel in ((change["after"], new), (change["before"], new if empty else old)):
+            if (value["name"] != name or value["content"] != tunnel + ".cfargotunnel.com"
+                    or value["type"] != "CNAME" or value["proxied"] is not True or value["ttl"] != 1):
+                raise ValueError("unexpected Reef DNS change")
+    if not set(dns).issubset(observed):
+        raise ValueError("missing customer service name")
+    rules = observed[route]["config"]["ingress"]
+    original = observed[prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"]["config"]["ingress"]
+    if (len(rules) != 5 or len(original) != 5 or rules[1:4] != original[:3]
+            or rules[0]["hostname"] != "cw42km-02-build.arcforge.space"
+            or rules[0]["service"] != "ssh://localhost:2222" or rules[-1]["service"] != "http_status:404"
+            or rules[-1].get("hostname") or rules[1]["origin_request"]["access"]["required"] is not True
+            or not rules[1]["origin_request"]["access"]["aud_tag"]
+            or rules[3]["path"] != "^/hubspot/webhook$"):
+        raise ValueError("unexpected Reef ingress")
+    return handoff
+
+
+def reef_switch_receipt(journals, action, sha, digest, status, handoff):
+    account = REEF_STAGE_ACCOUNT
+    entries = journals.journal_entries(account, strict=True)
+    cut = "reef-2779-switch"
+    first = next((i for i, e in enumerate(entries) if e["journal"] == cut), len(entries))
+    start, end = entries[first-2:first]
+    if (start["event"] != "start" or end["event"] != "end" or start["job"] != end["job"]
+            or end["result"] != "done" or end["exit"] != 0
+            or any(r["target"] != TARGET or r["source"] != sha or r["operation"] != REEF_COPY
+                   or r["journal"] != "reef-2779-copy" for r in (start, end))
+            or not SHA.fullmatch(sha) or not PLAN_SHA.fullmatch(digest)):
+        raise ValueError("missing completed Reef copy")
+    if prepared_reef(entries[:first-2]) != handoff:
+        raise ValueError("source or destination changed")
+    record = dict(journal=cut, source=sha, plan_sha256=digest, target=REEF_STAGE_STACK,
+                  caller="samuel", job="reef-2779-route", command="platform-tofu apply " + REEF_STAGE_STACK + " " + sha)
+    history = entries[first:]
+    if action == "end":
+        if not history or history[-1]["event"] != "start" or any(
+                history[-1].get(k) != v for k, v in record.items()):
+            raise ValueError("no matching Reef switch")
+        journals.journal_append(account, dict(record, event="end", exit=status,
+                                             result="done" if not status else "reconcile"), durable=True)
+        return
+    if (action not in ("review", "start") or any(r["event"] != "review" for r in history)
+            or action == "start" and (not history or history[-1]["plan_sha256"] != digest)):
+        raise ValueError("switch already attempted or plan changed")
+    journals.journal_append(account, dict(record, event=action), durable=True)
+
+
+def prepared_reef(entries):
+    start, end = entries[-2:]
+    if (start["event"] != "start" or end["event"] != "end" or start["job"] != end["job"]
+            or end["result"] != "done" or end["exit"] != 0 or start["source"] != end["source"]
+            or any(row["target"] != TARGET or row["operation"] != REEF_PREPARE
+                   or row["journal"] != "reef-2779-prepare" for row in (start, end))):
+        raise ValueError("Reef build was not prepared")
+    return reef_binding(entries[:-2])
+
+
+def copy_reef(approval, customer, binding):
+    runner = approval.load("reef_transfer_reader", approval.shelf / "libexec/platform-runner/platform-order-runner")
+    original = binding["old"]["server_id"]
+    sha = approval.sha
+
+    def invoke(action, suffix=""):
+        return subprocess.run([customer, action, "cw42km", sha, REEF_NAMESPACE + suffix, "--data", sha],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              env={"PATH": approval.role.PATH, "HOME": "/root", "LANG": "C.UTF-8"},
+                              check=False).returncode
+
+    # Before the replacement starts, only the original can have accepted writes.
+    # After dispatch, even a failed restore may have started the new writer.
+    try:
+        if invoke("archive-capture"):
+            raise ValueError("capture incomplete")
+        point, digest = runner.read_archive_receipt("cw42km", REEF_NAMESPACE, original)
+    except (OSError, ValueError, runner.Refused):
+        if invoke("archive-cancel", ":" + original):
+            raise ValueError("reconcile the source freezer before retrying") from None
+        raise ValueError("copy stopped, check the original service") from None
+    print("Verified final Reef archive and work disk. Starting private restore.", flush=True)
+    result = invoke("archive-restore", ":" + point + ":" + digest)
+    if result:
+        raise ValueError("restore uncertain, keep source fenced and reconcile new writes")
+    approval.finish(0)
+    print("Reef restored privately. Keep source fenced through routing verification.")
+    return 0
+
+
 def prepare_reef(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     customer = shelf / "sbin/platform-customer-gateway"
@@ -1065,6 +1191,10 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
+        if approval.mode == REEF_COPY:
+            binding = prepared_reef(approval.ledger[1])
+            approval.authorize(TARGET, sha)
+            return copy_reef(approval, customer, binding)
         reef_binding(approval.ledger[1])
         approval.authorize(TARGET, sha)
         result = subprocess.run([customer, REEF_PREPARE, "cw42km", sha],
@@ -1157,7 +1287,7 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
-    if argv[0] == REEF_PREPARE:
+    if argv[0] in (REEF_PREPARE, REEF_COPY):
         return prepare_reef(approval, launcher)
     if argv[0] == ROBOFORGE_RECOVERY:
         return roboforge_recovery(approval, launcher)

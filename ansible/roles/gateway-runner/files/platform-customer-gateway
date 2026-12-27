@@ -2090,7 +2090,20 @@ def overlay_customers(code: str, data: str) -> None:
         shutil.copyfile(os.path.join(source, name), os.path.join(target, name))
 
 
-def reef_prepare_inputs(built, binding, run_env, rs):
+def reef_build_options(mode, binding):
+    if mode == "reef-prepare":
+        tags = ["--tags", "preflight,base"]
+    elif mode == "archive-restore":
+        # The build name cannot supply production monitoring or run the
+        # production connector. Keep ordinary service and file checks.
+        tags = ["--skip-tags", "tunnel,box-status"]
+    else:
+        raise ValueError("unsupported Reef build operation")
+    return [*tags, "--extra-vars",
+            json.dumps({"reef_build": True, "roboforge_server_id": binding["new"]["server_id"]})]
+
+
+def reef_prepare_inputs(built, binding, run_env, rs, *, mint=True):
     import ipaddress
     import shlex
     old, new = binding["old"], binding["new"]
@@ -2107,7 +2120,7 @@ def reef_prepare_inputs(built, binding, run_env, rs):
     for suffix, target, identity in (("01", "cw42km-ssh.arcforge.space", old),
                                      ("02", "cw42km-02-build.arcforge.space", new)):
         options = shlex.split(ROBOFORGE_SSH_ARGS)
-        if suffix == "02":
+        if suffix == "02" and mint:
             # Same first-use policy as customer Ansible, on the fresh name only.
             options[options.index("StrictHostKeyChecking=yes")] = "StrictHostKeyChecking=accept-new"
         host = "prod-gw-cw42km-" + suffix
@@ -2116,6 +2129,8 @@ def reef_prepare_inputs(built, binding, run_env, rs):
         if bounded_observation(ssh, run_env) != (host + "\n" + identity["server_id"] + "\n").encode():
             raise ValueError("wrong Reef host")
     backup_keys("cw42km", server=old["server_id"])
+    if not mint:
+        return backup_keys("cw42km", server=new["server_id"], required_generation=True)
     setup = rs.load("reef_order_setup", f"{TOOLS}/sbin/platform-order-setup")
     setup.RS = rs  # standing() needs the installed role's bounded PATH
     if not os.path.isfile(setup.BACKUP_MINTER_ENABLED):
@@ -2293,6 +2308,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     if prepare:
         modes = (*modes, "reef-prepare")
     archive_job = mode in ARCHIVE_MODES
+    transferring = archive_job and point.partition(":")[0] == "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
+    if transferring and (client != "cw42km" or sha != data or "SUDO_USER" in os.environ or "SUDO_UID" in os.environ):
+        raise SystemExit("invalid transfer")
+    replacement = transferring and mode == "archive-restore"
     monitoring = (mode in MONITORING and client == "b2ka0z" and not (team or maintenance or data or point)
                   and re.fullmatch(r"[0-9a-f]{40}", sha))
     # Only the fixed root timer supplies this callback. No operator sudo rule.
@@ -2363,6 +2382,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         target_work = os.path.join(WORK, client)
         os.makedirs(target_work, mode=0o700, exist_ok=True)
         archive_hold = os.path.join(target_work, "archive-hold")
+        if replacement and not os.path.lexists(archive_hold):
+            raise ValueError("missing Reef transfer hold")
         if os.path.lexists(archive_hold):
             if diagnostics is not None:
                 raise ValueError("Reef is held for archive")
@@ -2617,7 +2638,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
-            if prepare:
+            if prepare or transferring:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
                     raise ValueError("unverified Reef source")
@@ -2627,22 +2648,33 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 context = rs.load("reef_parent", f"{rs.LIBEXEC}/platform-job-context")
                 parent = context.process(os.getppid())
                 launcher = f"{TOOLS}/sbin/platform-role-direct"
-                if context.invocation(parent, launcher) != ["reef-prepare", sha, "reef-2779-prepare"]:
+                operation, record = (("reef-copy", "reef-2779-copy") if transferring else
+                                     ("reef-prepare", "reef-2779-prepare"))
+                if context.invocation(parent, launcher) != [operation, sha, record]:
                     raise ValueError("missing Reef approval owner")
                 direct = rs.load("reef_owner", launcher)
                 owner = direct.JournalOwner(rs, direct.trusted_file, direct.REEF_STAGE_ACCOUNT)
                 entries = owner.journal_owner().journal_entries(owner.account, strict=True)
                 active = entries.pop()
-                if (active["event"] != "start" or active["operation"] != mode or active["source"] != sha
-                        or active["journal"] != "reef-2779-prepare" or active["target"] != direct.TARGET):
+                if (active["event"] != "start" or active["operation"] != operation or active["source"] != sha
+                        or active["journal"] != record or active["target"] != direct.TARGET):
                     raise ValueError("missing Reef approval receipt")
-                binding = direct.reef_binding(entries)
-                reef_keys = reef_prepare_inputs(built, binding, ssh_env(outputs, env), rs)
+                binding = direct.prepared_reef(entries) if transferring else direct.reef_binding(entries)
+                if built.get("server_id") != binding["old"]["server_id"]:
+                    raise ValueError("original host changed")
+                if mode != "archive-cancel":
+                    reef_keys = reef_prepare_inputs(built, binding, ssh_env(outputs, env), rs, mint=prepare)
+                if replacement:
+                    reader = rs.load("reef_verified_archive", f"{rs.LIBEXEC}/platform-order-runner")
+                    pinned = reader.read_archive_receipt(client, direct.REEF_NAMESPACE, built["server_id"])
+                    if tuple(point.split(":")[1:]) != pinned:
+                        raise ValueError("archive does not match its receipt")
+                    built = {**built, **binding["new"]}
             if login == "arcforge" and mode not in ("support", "archive-cancel"):
                 box_users = keycloak_box_users(account, client)
             secrets = {}
             if mode not in ("support", "users", "archive-cancel"):
-                keys = reef_keys if prepare else (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
+                keys = reef_keys if (prepare or replacement) else (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
                         if built.get("server_id") is not None or mode == "archive-restore" else backup_keys(client))
                 secrets = {"tunnel_token": tunnel_token(outputs, client), **keys,
                            **customer_backup(client, initialize=mode != "check" and not archive_job and not prepare),
@@ -2759,9 +2791,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":
             cmd += ["--check", "--diff"]
-        if prepare:
-            cmd += ["--tags", "preflight,base", "--extra-vars",
-                    json.dumps({"reef_build": True, "roboforge_server_id": binding["new"]["server_id"]})]
+        if prepare or replacement:
+            # The build connector is the only route until the separate DNS cut.
+            cmd += reef_build_options(mode, binding)
             run_env["ANSIBLE_SSH_ARGS"] = "-o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none"
             run_env["ANSIBLE_HOST_KEY_CHECKING"] = "true"
         if mode in MODE_TAGS and not (maintenance or team):
@@ -2787,7 +2819,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 cmd += ["--extra-vars", "@" + private.name]
                 return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
         status = subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
-        if status == 0 and mode in ("archive-restore", "archive-cancel") and os.path.exists(archive_hold):
+        if status == 0 and not replacement and mode in ("archive-restore", "archive-cancel") and os.path.exists(archive_hold):
             os.unlink(archive_hold)
         return status
     finally:

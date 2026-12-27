@@ -311,6 +311,8 @@ module "team_cloud" {
   source   = "../modules/team-cloud"
   for_each = local.cloud_boxes
 
+  reef_service_tunnel = each.key == "cw42km" ? cloudflare_zero_trust_tunnel_cloudflared.reef_move[each.key].id : null
+
   client_id          = each.value.account
   box_id             = each.key == each.value.account ? null : each.key
   instance           = try(each.value.instance, "01")

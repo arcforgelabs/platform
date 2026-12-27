@@ -975,6 +975,58 @@ class RoleSelfTests(unittest.TestCase):
             with mock.patch.dict(obj, mutation), self.assertRaises(ValueError):
                 direct.reef_handoff(plan)
 
+        prefix = 'module.team_cloud["cw42km"].module.edge.'
+        def row(address, before, after=None):
+            rows.append(dict(mode="managed", address=address,
+                             change=dict(actions=["update"] if after else ["no-op"],
+                                         before=before, after=after or before)))
+        row(prefix + "cloudflare_zero_trust_tunnel_cloudflared.gateway", dict(id="source"))
+        proposed["cloudflare_zero_trust_tunnel_cloudflared"]["id"] = "replacement"
+        names = ["cw42km.arcforge.space", "cw42km-widgets.arcforge.space", "cw42km-hooks.arcforge.space"]
+        for name in names:
+            current = dict(id=name, name=name, content="source.cfargotunnel.com", type="CNAME", ttl=1, proxied=True)
+            row(prefix + 'cloudflare_dns_record.gateway["' + name + '"]', current,
+                dict(current, content="replacement.cfargotunnel.com"))
+        services = [dict(hostname=names[0], service="http://localhost:18789",
+                         origin_request=dict(access=dict(required=True, aud_tag=["aud"]))),
+                    dict(hostname=names[1], service="http://localhost:18790"),
+                    dict(hostname=names[2], service="http://localhost:18789", path="^/hubspot/webhook$")]
+        row(prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway",
+            dict(config=dict(ingress=services + [{}, {}])))
+        before = dict(config["after"], id="config", tunnel_id="replacement")
+        ssh, deny = before["config"]["ingress"]
+        config.update(actions=["update"], before=before, after=dict(before, config=dict(ingress=[ssh, *services, deny])))
+        self.assertEqual(direct.reef_switch_plan(plan), binding)
+        for subject, mutation in ((rows[-2]["change"]["after"], dict(content="different")),
+                                  (config, dict(actions=["delete", "create"])),
+                                  (rows[0]["change"], dict(actions=["delete"])),
+                                  (services[0]["origin_request"]["access"], dict(required=False))):
+            with mock.patch.dict(subject, mutation), self.assertRaises(ValueError):
+                direct.reef_switch_plan(plan)
+        for item in rows:
+            item["change"].update(actions=["no-op"], before=item["change"]["after"])
+        self.assertEqual(direct.reef_switch_plan(plan, empty=True), binding)
+
+    def test_reef_copy_never_reopens_source_after_a_restore_attempt(self):
+        direct = rs.load("reef_copy", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        approval = mock.Mock(sha="a" * 40, shelf=Path("/test"))
+        reader = approval.load.return_value
+        reader.Refused = ValueError
+        reader.read_archive_receipt.return_value = ("point", "b" * 64)
+        for codes, expected in (([1, 0], ["archive-capture", "archive-cancel"]),
+                                ([0, 1], ["archive-capture", "archive-restore"]),
+                                ([0, 0], ["archive-capture", "archive-restore"])):
+            with mock.patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], code) for code in codes]) as invoke:
+                if any(codes):
+                    with self.assertRaises(ValueError):
+                        direct.copy_reef(approval, "tool", {"old": {"server_id": "source"}})
+                    approval.finish.assert_not_called()
+                else:
+                    self.assertEqual(direct.copy_reef(approval, "tool", {"old": {"server_id": "source"}}), 0)
+                    approval.finish.assert_called_once_with(0)
+                self.assertEqual([call.args[0][1] for call in invoke.call_args_list], expected)
+
     def test_reef_stage_records_one_apply_and_refuses_replay(self):
         direct = rs.load("reef_receipt", os.path.join(HERE, "..", "files", "platform-role-direct"))
         journal = rs.load("reef_ledger", os.path.join(HERE, "..", "files", "platform-operator-command"))
@@ -1246,6 +1298,29 @@ class RoleSelfTests(unittest.TestCase):
                 dict(job, event="start"), dict(job, event="end", exit=0, handoff=handoff),
                 dict(base, event="close", result="done")]
         self.assertEqual(direct.reef_binding(rows), handoff)
+        entries = list(rows)
+        journal = mock.Mock()
+        journal.journal_entries.side_effect = lambda account, strict: list(entries)
+        journal.journal_append.side_effect = lambda account, item, durable: entries.append(item)
+        def record(action):
+            direct.reef_switch_receipt(journal, action, sha, "c" * 64, 0, handoff)
+        with self.assertRaises((ValueError, KeyError)):
+            record("review")
+        for op in ("prepare", "copy"):
+            event = dict(target=direct.TARGET, operation="reef-" + op, job=op,
+                         journal="reef-2779-" + op, source=sha)
+            entries.extend([dict(event, event="start"), dict(event, event="end", result="done", exit=0)])
+        with mock.patch.dict(entries[-1], dict(exit=1)), self.assertRaises(ValueError):
+            record("review")
+        record("review")
+        with self.assertRaises(ValueError):
+            direct.reef_switch_receipt(journal, "start", sha, "d" * 64, 0, handoff)
+        record("start")
+        with self.assertRaises(ValueError):
+            record("start")
+        record("end")
+        with self.assertRaises(ValueError):
+            record("review")
         for row, change in [(rows[2], dict(exit=1)), (rows[3], dict(source="c" * 40)),
                             (handoff["new"], dict(disk_id="1")), (rows[1], dict(plan_sha256="c" * 64))]:
             with mock.patch.dict(row, change), self.assertRaises(ValueError):
