@@ -1,4 +1,5 @@
 import Stripe from 'stripe'
+import { type Placement, localKey, onComputer } from '../../gateway-placement'
 import { idOf, pilotFor, singlePrice } from './reconcile'
 
 // Trusted service boundary, revision 1 (dd722eae). Never deserialize a caller's
@@ -9,12 +10,7 @@ type CreateRequest = {
   actorId: string
   requestId: string
   source: { kind: 'template' | 'import'; id: string; revision: string }
-  placement:
-    | { kind: 'new'; offerId: string }
-    | {
-        kind: 'existing'
-        host: { computerId: string; gatewayId: string; generation: number }
-      }
+  placement: Placement
 }
 type Terms = {
   priceId: string
@@ -36,6 +32,7 @@ type Snapshot = {
   priceId: string
   customer: string
   acceptedAt: number | null
+  expired?: true
 }
 
 // Access supplies durable, serializable transactions before integration.
@@ -50,6 +47,11 @@ type Services = {
   // Resolve the current owner and exact authorised target on every invocation,
   // including retries. The request comes from Gateways' persisted selection.
   authorized(request: CreateRequest): Promise<boolean>
+  // A Local order needs its own entitlement and terms. Never inherit VPS charges.
+  // Receipt access is scoped to an account owner, independently of whether
+  // a previously selected computer is still enrolled.
+  canReadHostReceipt?(accountId: string, actorId: string): Promise<boolean>
+  localTerms?(request: CreateRequest): Promise<Terms>
   price(request: CreateRequest): Promise<Terms>
   // Reload the invoice and resolve its payments, intent and latest charge.
   // Return null for ambiguous, reversed or unsettled payments.
@@ -62,17 +64,19 @@ type Services = {
 function selection(request: CreateRequest) {
   const { source, placement } = request
   const target =
-    placement.kind === 'new'
-      ? [placement.offerId]
-      : [
-          placement.host.computerId,
-          placement.host.gatewayId,
-          String(placement.host.generation),
-        ]
+    placement.kind === 'local'
+      ? localKey(placement)
+      : placement.kind === 'new'
+        ? [placement.offerId]
+        : [
+            placement.host.computerId,
+            placement.host.gatewayId,
+            String(placement.host.generation),
+          ]
   if (
     request.version !== 1 ||
     !['template', 'import'].includes(source.kind) ||
-    !['new', 'existing'].includes(placement.kind) ||
+    !['new', 'existing', 'local'].includes(placement.kind) ||
     (placement.kind === 'existing' &&
       (!Number.isSafeInteger(placement.host.generation) ||
         placement.host.generation < 1)) ||
@@ -90,6 +94,9 @@ function selection(request: CreateRequest) {
     source.id,
     source.revision,
     placement.kind,
+    ...(placement.kind === 'local'
+      ? [placement.draft?.name, placement.draft?.grantRevision]
+      : []),
     ...target,
   ])
 }
@@ -110,6 +117,7 @@ export function sandboxBilling(
   const verifiedKey = (orderId: string) => key('verified', accountId, orderId)
   async function check(request: CreateRequest) {
     if (
+      (request.placement.kind === 'local' && !services.localTerms) ||
       request.accountId !== accountId ||
       !(await services.authorized(request))
     )
@@ -149,7 +157,10 @@ export function sandboxBilling(
       validUntil,
       recurringMinor,
       usageTerms,
-    } = await services.price(request)
+    } =
+      request.placement.kind === 'local'
+        ? await services.localTerms!(request)
+        : await services.price(request)
     if (
       (request.placement.kind === 'existing' && recurringMinor !== 0) ||
       !priceId ||
@@ -206,7 +217,7 @@ export function sandboxBilling(
         throw new Error('conflict')
       if (saved.acceptedAt === null) {
         const now = Date.now()
-        if (now >= quote.validUntil) throw new Error('expired')
+        if (saved.expired || now >= quote.validUntil) throw new Error('expired')
         await tx.put(orderKey(orderId), { ...saved, acceptedAt: now })
       }
       return quote
@@ -436,6 +447,12 @@ export function sandboxBilling(
         payment.paymentState !== 'verified'
       )
         throw new Error('conflict')
+      if (
+        target &&
+        payment.placement.kind === 'local' &&
+        !onComputer(payment.placement, target)
+      )
+        throw new Error('conflict')
       if (target && payment.placement.kind === 'existing') {
         const h = payment.placement.host
         if (
@@ -490,5 +507,34 @@ export function sandboxBilling(
       return receipt
     })
   }
-  return { quote, accept, receive, verified, recordFulfilment }
+  async function acceptance(
+    orderId: string,
+    actorId: string,
+    revision: string
+  ) {
+    if (!(await services.canReadHostReceipt?.(accountId, actorId)))
+      throw new Error('denied')
+    return services.transaction(async (tx) => {
+      const now = Date.now()
+      const snapshot = await tx.get<Snapshot>(orderKey(orderId))
+      if (
+        !snapshot ||
+        snapshot.customer !== customer ||
+        snapshot.quote.accountId !== accountId ||
+        snapshot.quote.orderId !== orderId ||
+        snapshot.quote.placement.kind !== 'local' ||
+        snapshot.quote.actorId !== actorId ||
+        snapshot.quote.quoteRevision !== revision
+      )
+        throw new Error('denied')
+      if (snapshot.acceptedAt !== null) return 'accepted' as const
+      if (snapshot.expired) return 'expired-unaccepted' as const
+      if (snapshot.quote.validUntil > now) return 'unknown' as const
+      // Write the same row as accept so a serializable store cannot commit
+      // both decisions when a pre-deadline acceptance is still in flight.
+      await tx.put(orderKey(orderId), { ...snapshot, expired: true })
+      return 'expired-unaccepted' as const
+    })
+  }
+  return { quote, accept, acceptance, receive, verified, recordFulfilment }
 }

@@ -1,0 +1,1 @@
+import{t as _}from"./forbidden-F17mjZdk.js";var $=_;export{$ as component};

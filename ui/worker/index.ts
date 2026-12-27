@@ -74,6 +74,7 @@ import { handleCredits } from './routes/credits'
 import { handleDesktopDownloads, desktopPath } from './routes/desktop-downloads'
 import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
+import { handleHostOrders, type HostOrders } from './routes/host-orders'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
 import { handleReef, runnerReef } from './routes/reef-rpc'
@@ -172,6 +173,7 @@ export interface Env
     SignInEnv,
     SupportDeskEnv,
     SupportFilesEnv {
+  ARC_FORGE_HOST?: HostOrders
   SUPPORT_DRAFT_PORTAL?: string
   SUPPORT_DRAFT_LOCALE?: string
   ASSETS: Fetcher
@@ -222,6 +224,7 @@ const routes: Route[] = [
   handleDevices,
   handleConnectorSettings,
   handleMeAccount,
+  handleHostOrders,
   handleLocalGateways,
   handleAppearance,
   handleAccountName,
@@ -491,6 +494,7 @@ async function routeApi(
     data,
     connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
     selfHosted: localRoutes(env),
+    hostOrders: env.ARC_FORGE_HOST,
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
@@ -652,6 +656,7 @@ async function builtIn(
         staff,
         staffRole,
         pilotAccount: pilotId,
+        arcForgeHost: env.ARC_FORGE_HOST ? true : undefined,
         accountFeatures:
           pilotId && (pilot?.preferences || choices)
             ? {

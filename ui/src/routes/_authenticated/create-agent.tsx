@@ -11,6 +11,7 @@ import { Personality } from '@/features/customize/template-browser'
 import { AgentsPage } from '@/features/gateways/pilot'
 import { BuyBox, PlanArt } from '@/features/onboarding/buy-box'
 import { CloudAgent } from '@/features/onboarding/cloud-agent'
+import { HostOrder } from '@/features/onboarding/host-order'
 import { LocalGateway } from '@/features/onboarding/local-gateway'
 import { NewAgent, type Identity } from '@/features/onboarding/new-agent'
 import { readPurchaseSelection } from '@/features/onboarding/purchase-intent'
@@ -152,36 +153,47 @@ function Setup({ account, name }: { account?: string; name?: string }) {
         </div>
         {mode === 'local' && (
           <div className='mt-7 space-y-6'>
-            <div className='flex items-start gap-4 rounded-xl border bg-card p-5'>
-              <div className='hidden sm:block'>
-                <PlanArt art='local' />
-              </div>
-              <div className='flex-1'>
-                <h2 className='font-medium'>Use your computer</h2>
-                <p className='mt-1 text-sm text-muted-foreground'>
-                  Connect an existing Gateway to Agents. On a shared computer,
-                  give each Gateway its own Linux virtual machine or container
-                  with a separate network, private storage and connector key.
-                  Separate Linux users alone can still reach the same Gateway.
-                </p>
-              </div>
-            </div>
             {showFunding && draft.template ? (
               <p>
                 Templates currently require Cloud. Choose a blank agent to
                 connect an existing Gateway.
               </p>
             ) : account ? (
-              <LocalGateway
+              <HostOrder
                 account={account}
-                accountName={name ?? 'account'}
                 name={showFunding ? draft.name : agentName}
                 setName={
                   showFunding
                     ? (name) => save({ ...draft, name })
                     : setAgentName
                 }
-              />
+              >
+                <div className='flex items-start gap-4 rounded-xl border bg-card p-5'>
+                  <div className='hidden sm:block'>
+                    <PlanArt art='local' />
+                  </div>
+                  <div className='flex-1'>
+                    <h2 className='font-medium'>Use your computer</h2>
+                    <p className='mt-1 text-sm text-muted-foreground'>
+                      Connect an existing Gateway to Agents. On a shared
+                      computer, give each Gateway its own Linux virtual machine
+                      or container with a separate network, private storage and
+                      connector key. Separate Linux users alone can still reach
+                      the same Gateway.
+                    </p>
+                  </div>
+                </div>
+                <LocalGateway
+                  account={account}
+                  accountName={name ?? 'account'}
+                  name={showFunding ? draft.name : agentName}
+                  setName={
+                    showFunding
+                      ? (name) => save({ ...draft, name })
+                      : setAgentName
+                  }
+                />
+              </HostOrder>
             ) : (
               <p>An Arc Forge account owner can pair a Local Gateway.</p>
             )}

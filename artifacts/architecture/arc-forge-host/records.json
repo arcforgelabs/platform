@@ -1,0 +1,483 @@
+{
+  "design": {
+    "title": "Arc Forge Host",
+    "problem": "Today, an owner must set up each local Gateway by hand.",
+    "summary": "Install Host once. Choose Cloud or your computer in Console. Each new Gateway gets its own machine. The installer and live connection are still pending.",
+    "views": {
+      "design": {
+        "label": "Gateway creation",
+        "wide": {
+          "console": [
+            0.13,
+            0.44
+          ],
+          "order": [
+            0.37,
+            0.44
+          ],
+          "cloud": [
+            0.64,
+            0.18
+          ],
+          "host": [
+            0.64,
+            0.7
+          ],
+          "gateway": [
+            0.88,
+            0.44
+          ]
+        },
+        "compact": {
+          "console": [
+            0.5,
+            0.08
+          ],
+          "order": [
+            0.5,
+            0.32
+          ],
+          "cloud": [
+            0.24,
+            0.57
+          ],
+          "host": [
+            0.76,
+            0.57
+          ],
+          "gateway": [
+            0.5,
+            0.84
+          ]
+        },
+        "height": {
+          "wide": 425,
+          "compact": 515
+        },
+        "nodes": {
+          "console": {
+            "label": "Console",
+            "icon": "screen",
+            "summary": "The owner names an agent and chooses a computer and size.",
+            "problem": "A second setup page makes people repeat work and copy files.",
+            "facts": [
+              [
+                "Example",
+                "Choose Scout on Office PC. The same page keeps the name when you switch back to Cloud."
+              ]
+            ],
+            "links": [
+              [
+                "Platform source",
+                "https://github.com/arcforgelabs/platform/blob/b819111cc25bc74029c257fdb8f77ff1c060f5c9/ui/src/routes/_authenticated/create-agent.tsx"
+              ]
+            ]
+          },
+          "order": {
+            "label": "Build order",
+            "icon": "file",
+            "summary": "The order records the account, computer, size and current permission to build.",
+            "problem": "A retry could create another machine or send work to the wrong computer.",
+            "facts": [
+              [
+                "Example",
+                "If a reply gets lost, check the same order before asking for another machine."
+              ]
+            ],
+            "links": [
+              [
+                "Platform source",
+                "https://github.com/arcforgelabs/platform/blob/b819111cc25bc74029c257fdb8f77ff1c060f5c9/ui/worker/gateways/provisioning.ts"
+              ]
+            ]
+          },
+          "cloud": {
+            "label": "Vultr",
+            "icon": "server",
+            "summary": "Vultr supplies the Cloud machine. Its Team sizes also guide the local build.",
+            "problem": "Different size rules could give the same plan less memory at home.",
+            "facts": [
+              [
+                "Example",
+                "Team starts with 2 virtual processors, 8 GB of memory and a 120 GB system disk. A new box gets another 40 GB for work."
+              ]
+            ],
+            "links": [
+              [
+                "Platform source",
+                "https://github.com/arcforgelabs/platform/blob/b819111cc25bc74029c257fdb8f77ff1c060f5c9/tofu/modules/team-cloud/main.tf"
+              ]
+            ]
+          },
+          "host": {
+            "label": "Arc Forge Host",
+            "icon": "box",
+            "summary": "Host runs on Windows. It uses Hyper-V to give each Gateway a separate Linux machine.",
+            "problem": "Two Windows or Linux users can still reach the same network service.",
+            "facts": [
+              [
+                "Example",
+                "Two Gateways need two private networks, two pairs of disks and different keys. Keep personal folders outside both machines."
+              ]
+            ],
+            "links": [
+              [
+                "Platform source",
+                "https://github.com/arcforgelabs/platform/blob/345ef77205193245d756274dec846d45dc91d3bf/components/arc-forge-host/README.md"
+              ]
+            ]
+          },
+          "gateway": {
+            "label": "Gateway",
+            "icon": "lock",
+            "summary": "The Gateway runs the agent. Console should open it through the same account and sign-in on either computer.",
+            "problem": "A running machine alone cannot prove that the right person can chat.",
+            "facts": [
+              [
+                "Example",
+                "Open Scout from Agents. If Office PC goes offline, Scout should stay in the list and lose its Open button."
+              ]
+            ],
+            "links": [
+              [
+                "Platform source",
+                "https://github.com/arcforgelabs/platform/blob/b819111cc25bc74029c257fdb8f77ff1c060f5c9/docs/plans/local-gateway-enrollment.md"
+              ]
+            ]
+          }
+        },
+        "edges": [
+          {
+            "from": "console",
+            "to": "order",
+            "ports": [
+              "right",
+              "left"
+            ],
+            "compact": [
+              "bottom",
+              "top"
+            ]
+          },
+          {
+            "from": "order",
+            "to": "cloud",
+            "ports": [
+              "right",
+              "left"
+            ],
+            "compact": [
+              "bottom",
+              "top"
+            ]
+          },
+          {
+            "from": "order",
+            "to": "host",
+            "ports": [
+              "right",
+              "left"
+            ],
+            "compact": [
+              "bottom",
+              "top"
+            ]
+          },
+          {
+            "from": "cloud",
+            "to": "gateway",
+            "ports": [
+              "right",
+              "left"
+            ],
+            "compact": [
+              "bottom",
+              "top"
+            ]
+          },
+          {
+            "from": "host",
+            "to": "gateway",
+            "ports": [
+              "right",
+              "left"
+            ],
+            "compact": [
+              "bottom",
+              "top"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "plan": {
+    "summary": "The Windows team can prepare the installer while the Console team connects orders. Both must work before anyone moves Arc.",
+    "checked": {
+      "label": "27 Dec 2026"
+    },
+    "nextStep": "enroll",
+    "views": {
+      "map": {
+        "label": "Delivery",
+        "wide": {
+          "sizes": [
+            0,
+            0
+          ],
+          "choose": [
+            0,
+            1
+          ],
+          "enroll": [
+            0,
+            2
+          ],
+          "connect": [
+            0,
+            3
+          ],
+          "boot": [
+            0,
+            4
+          ],
+          "verify": [
+            0,
+            5
+          ],
+          "move": [
+            0,
+            6
+          ]
+        },
+        "edges": [
+          {
+            "from": "sizes",
+            "to": "choose"
+          },
+          {
+            "from": "sizes",
+            "to": "enroll"
+          },
+          {
+            "from": "choose",
+            "to": "connect"
+          },
+          {
+            "from": "enroll",
+            "to": "boot"
+          },
+          {
+            "from": "connect",
+            "to": "boot"
+          },
+          {
+            "from": "boot",
+            "to": "verify"
+          },
+          {
+            "from": "verify",
+            "to": "move"
+          }
+        ]
+      }
+    },
+    "steps": {
+      "sizes": {
+        "name": "Match Team sizes",
+        "status": "done",
+        "summary": "Read the Cloud plans and compare the processor, memory and disk settings.",
+        "problem": "An incorrect limit can prevent a Gateway from starting.",
+        "proof": "The Windows contract check matched Team, Team Plus and Team Max. Two OpenTofu checks passed.",
+        "recovery": "This comparison made no changes to a running computer.",
+        "undo": "review",
+        "immediate": true,
+        "links": [
+          [
+            "Show Vultr",
+            "#design--cloud"
+          ]
+        ],
+        "facts": []
+      },
+      "choose": {
+        "name": "Choose a computer",
+        "status": "done",
+        "summary": "Add the enrolled computer to the Create agent order form.",
+        "problem": "An owner needs to start a new machine without sharing another Gateway.",
+        "proof": "The browser test sent the computer, size and name through Create agent using a test service.",
+        "recovery": "Remove the service connection to return to the current setup. Check the Cloud form again.",
+        "undo": "yes",
+        "immediate": true,
+        "links": [
+          [
+            "Show Console",
+            "#design--console"
+          ]
+        ],
+        "facts": []
+      },
+      "enroll": {
+        "name": "Install Host once",
+        "status": "waiting",
+        "summary": "Package a signed Windows service. Let the owner sign in once and approve a storage location and resource limits.",
+        "problem": "The current driver needs a trusted service to check each request.",
+        "proof": "Save a signed installer receipt. Confirm Host reconnects after a restart before anyone signs into Windows.",
+        "recovery": "Disable Host and revoke its access. Keep every existing disk. Verify the computer stops accepting jobs.",
+        "undo": "partial",
+        "immediate": false,
+        "links": [
+          [
+            "Show Arc Forge Host",
+            "#design--host"
+          ]
+        ],
+        "facts": []
+      },
+      "connect": {
+        "name": "Connect orders",
+        "status": "waiting",
+        "summary": "Connect Console to a private service that records orders and checks the current owner before each build.",
+        "problem": "A stale request could start a second machine after the owner has removed access.",
+        "proof": "Record one job after a lost reply. Confirm a revoked computer gets no more jobs.",
+        "recovery": "Stop new requests. Check every pending order before retrying it. Keep the original receipts.",
+        "undo": "partial",
+        "immediate": false,
+        "links": [
+          [
+            "Show Build order",
+            "#design--order"
+          ]
+        ],
+        "facts": []
+      },
+      "boot": {
+        "name": "Start two Gateways",
+        "status": "blocked",
+        "summary": "Use the existing Ubuntu setup and separate networks. Check each machine against its approved size.",
+        "problem": "The host needs enough memory for both machines. A private network and a trusted image are still missing.",
+        "proof": "Save the two machine IDs and disk locations. Verify neither guest can reach the other or the desktop.",
+        "recovery": "Stop the new machines and keep their disks. Check that existing services still work.",
+        "undo": "partial",
+        "immediate": false,
+        "links": [
+          [
+            "Show Arc Forge Host",
+            "#design--host"
+          ]
+        ],
+        "facts": []
+      },
+      "verify": {
+        "name": "Check chat and recovery",
+        "status": "waiting",
+        "summary": "Compare Cloud and Local side by side. Sign in, send a message, disconnect and reconnect. Update one Gateway and restore a private copy.",
+        "problem": "An agent can look ready but lose messages or give the wrong person access.",
+        "proof": "Keep proof of a saved reply, blocked access, a working second Gateway and a successful restore.",
+        "recovery": "Stop new writes. Restore the previous release and check the saved messages and access again.",
+        "undo": "partial",
+        "immediate": false,
+        "links": [
+          [
+            "Show Gateway",
+            "#design--gateway"
+          ]
+        ],
+        "facts": []
+      },
+      "move": {
+        "name": "Keep Arc separate",
+        "status": "blocked",
+        "summary": "Move Arc only after live checks pass and the operator receives approval for that box.",
+        "problem": "Two copies accepting changes could lose history. The original disk is needed for recovery.",
+        "proof": "Verify box b2ka0z, sign-in, history, backups and a single active writer. Keep the Vultr machine and its 100 GB work disk.",
+        "recovery": "Stop writes, reconcile changes and restore the original route. Check sign-in and message delivery. Retire nothing during the move.",
+        "undo": "partial",
+        "immediate": false,
+        "links": [
+          [
+            "Show Gateway",
+            "#design--gateway"
+          ]
+        ],
+        "facts": []
+      }
+    }
+  },
+  "terms": {
+    "Console": {
+      "meaning": "The owner names an agent and chooses a computer and size.",
+      "example": "Choose Scout on Office PC. The same page keeps the name when you switch back to Cloud.",
+      "see": []
+    },
+    "Build order": {
+      "meaning": "The order records the account, computer, size and current permission to build.",
+      "example": "If a reply gets lost, check the same order before asking for another machine.",
+      "see": []
+    },
+    "Vultr": {
+      "meaning": "Vultr supplies the Cloud machine. Its Team sizes also guide the local build.",
+      "example": "Team starts with 2 virtual processors, 8 GB of memory and a 120 GB system disk. A new box gets another 40 GB for work.",
+      "see": []
+    },
+    "Arc Forge Host": {
+      "meaning": "Host runs on Windows. It uses Hyper-V to give each Gateway a separate Linux machine.",
+      "example": "Two Gateways need two private networks, two pairs of disks and different keys. Keep personal folders outside both machines.",
+      "see": []
+    },
+    "Gateway": {
+      "meaning": "The Gateway runs the agent. Console should open it through the same account and sign-in on either computer.",
+      "example": "Open Scout from Agents. If Office PC goes offline, Scout should stay in the list and lose its Open button.",
+      "see": []
+    },
+    "Match Team sizes": {
+      "meaning": "Read the Cloud plans and compare the processor, memory and disk settings.",
+      "example": "The Windows contract check matched Team, Team Plus and Team Max. Two OpenTofu checks passed.",
+      "see": [
+        "Vultr"
+      ]
+    },
+    "Choose a computer": {
+      "meaning": "Add the enrolled computer to the Create agent order form.",
+      "example": "The browser test sent the computer, size and name through Create agent using a test service.",
+      "see": [
+        "Console"
+      ]
+    },
+    "Install Host once": {
+      "meaning": "Package a signed Windows service. Let the owner sign in once and approve a storage location and resource limits.",
+      "example": "Save a signed installer receipt. Confirm Host reconnects after a restart before anyone signs into Windows.",
+      "see": [
+        "Arc Forge Host"
+      ]
+    },
+    "Connect orders": {
+      "meaning": "Connect Console to a private service that records orders and checks the current owner before each build.",
+      "example": "Record one job after a lost reply. Confirm a revoked computer gets no more jobs.",
+      "see": [
+        "Build order"
+      ]
+    },
+    "Start two Gateways": {
+      "meaning": "Use the existing Ubuntu setup and separate networks. Check each machine against its approved size.",
+      "example": "Save the two machine IDs and disk locations. Verify neither guest can reach the other or the desktop.",
+      "see": [
+        "Arc Forge Host"
+      ]
+    },
+    "Check chat and recovery": {
+      "meaning": "Compare Cloud and Local side by side. Sign in, send a message, disconnect and reconnect. Update one Gateway and restore a private copy.",
+      "example": "Keep proof of a saved reply, blocked access, a working second Gateway and a successful restore.",
+      "see": [
+        "Gateway"
+      ]
+    },
+    "Keep Arc separate": {
+      "meaning": "Move Arc only after live checks pass and the operator receives approval for that box.",
+      "example": "Verify box b2ka0z, sign-in, history, backups and a single active writer. Keep the Vultr machine and its 100 GB work disk.",
+      "see": [
+        "Gateway"
+      ]
+    }
+  }
+}

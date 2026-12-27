@@ -110,6 +110,154 @@ describe('Create an agent page', () => {
     expect(s.router.state.location.search).toMatchObject({ account: 'c7k2mq' })
   })
 
+  it('can pair an existing Gateway while the Host directory is unavailable', async () => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.endsWith('/host-orders')
+        ? new Promise(() => {})
+        : Response.json({ products: [] })
+    )
+    const s = await renderRoute('/create-agent', {
+      claws: [],
+      me: { ...me([account('c7k2mq', 'Acme')]), arcForgeHost: true },
+    })
+    await s.getByRole('button', { name: 'Local', exact: true }).click()
+    await expect.element(s.getByText(/Checking your computers/)).toBeVisible()
+    await s.getByRole('button', { name: 'Connect an existing Gateway' }).click()
+    await expect
+      .element(s.getByRole('button', { name: 'Download setup' }))
+      .toBeVisible()
+  })
+  it('keeps the recovered name editable after a pending order expires', async () => {
+    const computer = {
+      computerId: '6c708600-eaca-4ab7-a5c8-c9154a657b57',
+      generation: 1,
+      label: 'Office PC',
+      offerId: 'team',
+    }
+    let expired = false
+    let quoted = ''
+    const quote = {
+      orderId: 'o1',
+      quoteRevision: 'r',
+      amountMinor: 0,
+      recurringMinor: 0,
+      currency: 'AUD',
+      usageTerms: 'Usage only',
+      validUntil: 100,
+    }
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!url.endsWith('/host-orders')) return Response.json({ products: [] })
+      if (!init?.body)
+        return Response.json({
+          enabled: true,
+          actorId: 'owner',
+          grantRevision: 'g',
+          source: { kind: 'template', id: 'default', revision: '1' },
+          computers: [computer],
+          pending: expired
+            ? null
+            : {
+                name: 'Scout',
+                quote,
+                placement: { kind: 'local', ...computer },
+              },
+        })
+      const input = JSON.parse(String(init.body))
+      if (input.action === 'status') {
+        expired = true
+        return Response.json('expired-unaccepted')
+      }
+      quoted = input.name
+      return Response.json(quote)
+    })
+    const s = await renderRoute('/create-agent', {
+      claws: [],
+      me: { ...me([account('c7k2mq', 'Acme')]), arcForgeHost: true },
+    })
+    await s.getByRole('button', { name: 'Local', exact: true }).click()
+    await s.getByRole('button', { name: 'Check order' }).click()
+    const field = s.getByRole('textbox', { name: 'Agent name (optional)' })
+    await expect.element(field).toBeEnabled()
+    await expect.element(field).toHaveValue('Scout')
+    await field.fill('Sage')
+    await s.getByRole('button', { name: 'Get quote' }).click()
+    expect(quoted).toBe('Sage')
+  })
+  it('creates on an enrolled computer without a manual pairing step', async () => {
+    const computer = {
+      computerId: '6c708600-eaca-4ab7-a5c8-c9154a657b57',
+      generation: 2,
+      label: 'Office PC',
+      offerId: 'team',
+    }
+    const orders: unknown[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!url.endsWith('/host-orders')) return Response.json({ products: [] })
+      if (!init?.body)
+        return Response.json({
+          enabled: true,
+          actorId: 'owner',
+          grantRevision: '1',
+          computers: [computer],
+          source: { kind: 'template', id: 'default', revision: '1' },
+          pending: null,
+        })
+      const input = JSON.parse(String(init.body))
+      orders.push(input)
+      return Response.json(
+        input.action === 'quote'
+          ? {
+              orderId: 'o1',
+              quoteRevision: 'q1',
+              currency: 'AUD',
+              usageTerms: 'Usage only',
+              amountMinor: 0,
+              recurringMinor: 0,
+              validUntil: Date.now() + 60000,
+            }
+          : 'accepted'
+      )
+    })
+    const screen = await renderRoute('/create-agent', {
+      claws: [],
+      me: { ...me([account('c7k2mq', 'Acme')]), arcForgeHost: true },
+    })
+    await screen.getByLabelText('Agent name (optional)').fill('Scout')
+    await screen.getByRole('button', { name: 'Local', exact: true }).click()
+    await expect
+      .element(screen.getByRole('button', { name: 'Download setup' }))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('heading', { name: 'Scout' }))
+      .toBeVisible()
+    await screen
+      .getByRole('button', { name: 'Connect an existing Gateway' })
+      .click()
+    await expect
+      .element(screen.getByRole('button', { name: 'Download setup' }))
+      .toBeVisible()
+    await screen.getByRole('button', { name: 'Create a new Gateway' }).click()
+    await screen.getByRole('button', { name: 'Choose a plan' }).click()
+    await screen.getByRole('button', { name: 'Get quote' }).click()
+    await screen.getByRole('button', { name: 'Accept quote' }).click()
+    await expect.element(screen.getByText(/Order accepted/)).toBeVisible()
+    expect(orders).toHaveLength(2)
+    await screen.getByRole('button', { name: 'View agents' }).click()
+    expect(orders).toEqual([
+      expect.objectContaining({
+        name: 'Scout',
+        placement: {
+          kind: 'local',
+          computerId: computer.computerId,
+          generation: 2,
+          offerId: 'team',
+        },
+      }),
+      { action: 'accept', orderId: 'o1', revision: 'q1' },
+      { action: 'acknowledge', orderId: 'o1', revision: 'q1' },
+    ])
+  })
+
   it('uses only the sidebar for multiple accounts', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ products: [] }))
     const s = await renderRoute('/create-agent', {
