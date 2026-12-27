@@ -1467,7 +1467,16 @@ jobs:
     # rounds each job up to a whole minute.
     needs: preflight
     if: needs.preflight.outputs.checks_extensions == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    # A workstation gets only this read-only job on reviewed main. Its group
+    # must independently restrict admission to this workflow on refs/heads/main.
+    runs-on: >-
+      ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
+          needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (vars.PLATFORM_CI_RUNNER == 'local' && github.event_name == 'push' &&
+           github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+           github.repository == 'arcforgelabs/platform') &&
+          fromJSON('{"group":"platform-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

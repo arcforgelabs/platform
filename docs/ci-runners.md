@@ -13,6 +13,7 @@ their own Boat workflows, which this variable does not change.
 
 | Value | Lanes move to | Cost |
 | --- | --- | --- |
+| `local` | Extensions only on first pushes to main, if selected | Workstation, other jobs stay hosted |
 | `off` | GitHub-hosted | Enterprise included minutes, then the Actions budget |
 | `boat-small` | The two lanes above: Boat, 2 vCPU and 4 GB | USD 0.00175 a minute |
 | `boat` | The two lanes above: Boat, 4 vCPU and 8 GB | USD 0.0035 a minute |
@@ -43,12 +44,53 @@ newer image.
 
 ## Change or fall back
 
+Run from the Platform checkout with Python 3.9+ and GitHub CLI 2.48.0 or newer.
+Every command uses `gh api --slurp`, including rollback. On Windows use
+`py -3` in place of `python3`. Use one operator at a time. The two GitHub
+variables have no shared transaction. The command checks each write and
+clears any hidden paid choice before it removes a legacy box override.
+
 ```sh
-gh variable set PLATFORM_CI_RUNNER -R arcforgelabs/platform --body boat-small
-gh variable set PLATFORM_CI_RUNNER -R arcforgelabs/platform --body off
+python3 scripts/ci-runner.py status
+python3 scripts/ci-runner.py native
+python3 scripts/ci-runner.py local
+# Only after Samuel approves provider charges
+python3 scripts/ci-runner.py blacksmith --approved-spend
+python3 scripts/ci-runner.py boat-small --approved-spend
+python3 scripts/ci-runner.py boat --approved-spend
 ```
 
-A new value applies to new runs on branches that hold this workflow. A re-run
-(attempt 2 or later) and a fork pull request always use GitHub. If a job stays
-queued because Boat refused it, set the variable to `off`, cancel the run and
-choose **Re-run all jobs**. Re-running only the failed jobs keeps the old choice.
+Status shows the configured choice for eligible jobs. An absent setting
+defaults to off after checking organization values. A legacy box override
+still wins. Use `native` to clear conflicts. Check status again after any
+interrupted write. The command does not change budgets or cancel active runs.
+
+### Workstation admission
+
+Keep local off until the workflow has landed and an isolated one-job runner
+is available. The selector checks the existing private repository and fork
+rules and requires access to read the organization group. For this lookup,
+GitHub requires `admin:org` on classic
+or OAuth tokens, or read access to organization self-hosted runners on a
+fine-grained credential. Use the approved operator identity. Keep all
+operator credentials outside guests. Restrict
+`platform-ci` to this repository, exclude public repositories and allow only
+`arcforgelabs/platform/.github/workflows/ci.yml@refs/heads/main`. Check other
+users of that group before changing it. Require one online, idle, ephemeral
+Linux x64 runner with `self-hosted` and `platform-workstation`. Never add
+`arcforge-ci` to this runner. That label accepts other jobs including sudo.
+
+Labels cannot prove isolation. Before each registration, enforce the same
+fork and group rules, use the restricted runner App outside the guest, and
+create a fresh VM with no host shares, host credentials or access to private
+services, metadata or production. Permit only required external dependencies
+through a managed network boundary. Destroy the VM and job disk on completion,
+timeout or failure. An offline image check alone does not admit a runner.
+
+Only the extensions job on a first-attempt push to main can use this route.
+PRs, dispatches, release branches and retries remain on GitHub in local mode.
+For a single job, switch back to `native` as soon as it starts. Leave local
+enabled only with a supervisor that replaces each spent runner after cleanup
+and repeats admission checks. An offline runner can leave work queued.
+There is no automatic provider switch. Run `native`, cancel only the affected run and choose **Re-run all
+jobs** to repeat preflight. Re-running failed jobs alone can reuse old outputs.
