@@ -898,6 +898,7 @@ class RoleSelfTests(unittest.TestCase):
             "vultr_block_storage": dict(label=host + "-worktrees", region="syd", size_gb=40,
                                         block_type="high_perf"),
             "vultr_firewall_group": {},
+            "vultr_firewall_rule": dict(protocol="icmp", ip_type="v4", subnet="192.0.2.1", subnet_size=32),
             "cloudflare_dns_record": dict(name=domain),
             "cloudflare_zero_trust_access_policy": dict(decision="non_identity"),
             "cloudflare_zero_trust_access_application": dict(domain=domain),
@@ -908,7 +909,7 @@ class RoleSelfTests(unittest.TestCase):
         rows = [dict(mode="managed", address='module.team_cloud["cw42km"].vultr_instance.gateway',
                      change=dict(actions=["no-op"]))]
         for kind, value in proposed.items():
-            key = "[0]" if kind == "vultr_firewall_group" else '["cw42km"]'
+            key = "[0]" if kind.startswith("vultr_firewall_") else '["cw42km"]'
             rows.append(dict(mode="managed", address=kind + ".reef_move" + key,
                              change=dict(actions=["create"], before=None, after=value)))
         config = rows[-1]["change"]

@@ -617,7 +617,7 @@ def reef_stage_plan(plan, *, empty=False):
             "cloudflare_zero_trust_tunnel_cloudflared_config", "cloudflare_dns_record",
             "cloudflare_zero_trust_access_application", "cloudflare_zero_trust_access_policy",
             "vultr_instance", "vultr_block_storage")
-    } | {"vultr_firewall_group.reef_move[0]"}
+    } | {"vultr_firewall_group.reef_move[0]", "vultr_firewall_rule.reef_move[0]"}
     changes, seen = {}, set()
     for row in plan["resource_changes"]:
         addr, change = row["address"], row["change"]
@@ -646,7 +646,11 @@ def reef_stage_plan(plan, *, empty=False):
             raise ValueError("Reef staging is incomplete")
         return
     if changes.keys() != expected:
-        raise ValueError("expected exactly nine staging resources")
+        raise ValueError("expected exactly ten staging resources")
+    rule = changes["vultr_firewall_rule.reef_move[0]"]
+    if (rule["protocol"], rule["ip_type"], rule["subnet"], rule["subnet_size"]) != (
+            "icmp", "v4", "192.0.2.1", 32):
+        raise ValueError("unexpected firewall rule")
     host = changes['vultr_instance.reef_move["cw42km"]']
     disk = changes['vultr_block_storage.reef_move["cw42km"]']
     domain = "cw42km-02-build.arcforge.space"
@@ -694,7 +698,7 @@ def reef_stage_receipt(journals, action, sha, digest, status):
             or any(r.get("event") != "review" for r in rows[1:-1])
             or any(rows[-1].get(k) != v for k, v in job.items())):
         raise ValueError("reconcile the earlier Reef apply before retrying")
-    result = "nine additions verified, empty follow-up plan" if status == 0 else "reconcile before retry"
+    result = "ten additions verified, empty follow-up plan" if status == 0 else "reconcile before retry"
     journals.journal_append(account, dict(job, event="end", exit=status, tail=[result]), durable=True)
     if status == 0:
         journals.journal_append(account, dict(record, event="close", result="done"), durable=True)

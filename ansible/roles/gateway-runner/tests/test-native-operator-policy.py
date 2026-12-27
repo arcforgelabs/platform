@@ -372,11 +372,14 @@ class NativePolicy(unittest.TestCase):
         return rows, dict(boot=boot,ticks=1)
 
     def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False, org_actions=False,
-                  replacement_context=None, root_check=None, sure_args=None, sure_user="samuel", fleet_user=None):
+                  replacement_context=None, root_check=None, sure_args=None, sure_user="samuel", fleet_user=None, reef_user=None):
         replacement = replacement_context is not None
         account = sure_user if sure_args else 'samuel' if replacement else 'fixture'
         argv = sure_args or (['clawhub', SHA] if org_actions else [SHA] if replacement else ['place', SHA] if fergus
                              else ['apply', 'tofu/console', SHA])
+        if reef_user:
+            account = reef_user
+            argv = ["apply", "tofu/customers@box-cw42km", SHA]
         if fleet_user:
             account = fleet_user
             argv = ["apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
@@ -402,6 +405,44 @@ class NativePolicy(unittest.TestCase):
             return owner.native_admission(argv, fergus=fergus, replacement=replacement, org_actions=org_actions,
                                           sure_setup=sure_args is not None and argv[0] != "runner-first-approval",
                                           first_approval=argv[0] == "runner-first-approval")
+
+    def test_reef_account_is_observed_not_inherited(self):
+        for account in ("fixture", "samuel"):
+            rows, floor = self.model(split=True)
+            args = ["apply", "tofu/customers@box-cw42km", SHA]
+            for pid in (10, 11):
+                rows[pid]["argv"] = ["sudo", "-n", "platform-tofu", *args]
+            for pid in (13, 14):
+                rows[pid]["argv"][0] = rows[pid]["argv"][0].replace("fixture", account)
+            if account == "samuel":
+                policy = self.base / "policy"
+                policy.write_text(policy.read_text().replace('"account": "fixture"', '"account": "samuel"'))
+                (self.base / "ordinary-samuel.authorized_keys").write_bytes(
+                    (self.base / "ordinary-fixture.authorized_keys").read_bytes())
+            with mock.patch.dict(os.environ, SUDO_USER="samuel" if account == "fixture" else "fixture"):
+                self.assertEqual(self.admission(rows, floor, reef_user=account), account)
+        self.assertFalse(owner.reef_apply(args + ["--other"]))
+        self.assertFalse(owner.reef_apply(["apply", "tofu/customers", SHA]))
+
+    def test_reef_staging_requires_the_rechecked_operator(self):
+        args = ["apply", "tofu/customers@box-cw42km", SHA]
+        trusted = mock.MagicMock(LIBEXEC="/fixture", PATH="/usr/bin")
+        def checkout(sha, dest):
+            staging = Path(dest, "tofu/customers/reef-move.tf")
+            staging.parent.mkdir(parents=True)
+            staging.touch()
+        trusted.installed_source.return_value.checkout.side_effect = checkout
+        child = trusted.start.return_value.__enter__.return_value
+        child.run.return_value.returncode = 0
+        with (mock.patch.object(owner, "load", return_value=trusted),
+              mock.patch.object(owner, "WORK", str(self.base)),
+              mock.patch.object(owner.os, "geteuid", return_value=0),
+              mock.patch.object(owner, "native_admission", side_effect=["samuel", "fixture", "samuel", "samuel"])):
+            with self.assertRaisesRegex(ValueError, "Reef staging requires"):
+                owner.main(args)
+            child.run.assert_not_called()
+            self.assertEqual(owner.main(args), 0)
+            self.assertEqual(child.run.call_args.kwargs["env"]["SUDO_USER"], "samuel")
 
     def test_fleet_account_comes_from_hardware_lineage(self):
         for account in ("fixture", "samuel"):

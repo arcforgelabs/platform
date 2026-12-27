@@ -148,6 +148,11 @@ def native_probe(argv):
 CONSOLE_WORKER = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61"
 
 
+def reef_apply(argv):
+    return (len(argv) == 3 and argv[:2] == ["apply", "tofu/customers@box-cw42km"]
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
+
+
 def console_apply(argv):
     return (len(argv) == 3 and argv[:2] == ["apply", "tofu/console"]
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
@@ -362,7 +367,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         raise ValueError("native authentication floor changed during admission")
     if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
         raise ValueError("native trust changed during admission")
-    if console_apply(argv):
+    if console_apply(argv) or reef_apply(argv):
         # main() requires Samuel when the copied source is the reviewed cut.
         return account.pw_name
     if fleet_snapshot(argv):
@@ -406,7 +411,7 @@ def main(argv):
         admitted = native_admission(argv)  # recheck after source copy, immediately before effects
         with context.start(__file__, sha, source=dest, authority="installed") as job:
             env = dict(PATH=rs.PATH, HOME="/root", LANG="C.UTF-8")
-            if argv == ["apply", "tofu/customers@box-cw42km", sha] and os.path.isfile(
+            if reef_apply(argv) and os.path.isfile(
                     os.path.join(dest, "tofu/customers/reef-move.tf")):
                 if admitted != "samuel":
                     raise ValueError("Reef staging requires Samuel's hardware account")

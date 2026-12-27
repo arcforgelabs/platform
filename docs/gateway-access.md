@@ -84,7 +84,7 @@ The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/
 sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
-While reef-move.tf is present, the attended job accepts only nine additions.
+While reef-move.tf is present, the attended job accepts only ten additions.
 It records the plan digest and source in the private samuel-direct-reef-stage
 journal, checks the digest again, and records the start before the apply.
 A clean second plan closes reef-2779-stage. A missing end or failed apply

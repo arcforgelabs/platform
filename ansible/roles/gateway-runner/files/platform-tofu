@@ -3660,14 +3660,14 @@ PY
     trusted "$TOOLS/sbin/platform-role-direct"
     trusted "$TOOLS/sbin/platform-role-self"
     # Pin the reviewed references, including IDs not yet known to OpenTofu.
-    [ "$(sha256sum <reef-move.tf)" = "4b7016e6cb322eb1052d8a9e440b3993453e5147f76ec9736e19a4c616ea83a1  -" ] ||
+    [ "$(sha256sum <reef-move.tf)" = "b6d6f1280064b9723305223a889c191a392cd7b09cbee1dd5438ab78581e0065  -" ] ||
       die "Reef staging source changed"
     tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Reef staging plan unavailable"
     tofu show -json "$tmp/tfplan" 2>/dev/null | reef_stage_check before || die "Reef staging refused"
     reef_digest="$(sha256sum <"$tmp/tfplan")"
     reef_digest="${reef_digest%% *}"
     reef_stage_record review "$sha" "$reef_digest" 0 || die "Reef journal unavailable or requires reconciliation"
-    echo "reef-2779-stage $sha: 9 additions, 0 changes, 0 deletions. No customer route changes."
+    echo "reef-2779-stage $sha: 10 additions, 0 changes, 0 deletions. No customer route changes."
     echo "prod-gw-cw42km-02 in syd, vx1-g-2c-8g-120s, firewall, 40 GB high_perf disk."
     echo "Separate build-only SSH tunnel, connector secret, configuration, Access app, policy and DNS."
     echo "Plan SHA256 $reef_digest"
