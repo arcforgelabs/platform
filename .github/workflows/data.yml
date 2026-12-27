@@ -23,6 +23,6 @@ permissions:
 
 jobs:
   data-checks:
-    uses: arcforgelabs/platform/.github/workflows/data-checks.yml@2eab4593934f158466b4221a1a17b53cce1006f5
+    uses: arcforgelabs/platform/.github/workflows/data-checks.yml@b5e7a838de2222275014fb42e708f2f272f464f0
     with:
       checker_commit: 2eab4593934f158466b4221a1a17b53cce1006f5
