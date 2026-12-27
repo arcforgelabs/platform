@@ -285,9 +285,9 @@ locals {
     ]
     "Evidence archive stale" = [
       local.prom,
-      "time() - max(wazuh_archive_last_success_timestamp{collector=\"alloy\"}) > 93600",
+      "time() - max(wazuh_archive_last_success_timestamp{collector=\"alloy\"}) > bool 93600 or vector(1)",
       "high", "0s", "OK",
-      "No Wazuh evidence archive reached R2 in 26 hours",
+      "Wazuh archive timestamp missing or last reported R2 upload over 26 hours ago",
       "gt",
     ]
     # Grafana Cloud spend (17 Nov 2026: a US$90 metrics overage ran for 4
@@ -297,9 +297,26 @@ locals {
     # own usage feed. Grafana Cloud has no self-serve spend cap: these rules
     # and the Alloy sample limits (security-agent role) are the guard.
     # Spend is "look today", so high (email), never the phone: a month's
-    # overage stays up until the month ends, and a critical rule on it paged
-    # every hour (17 Nov 2026). The overage rule fires only while the overage
-    # grows, so it stops once the cause is fixed.
+    # overage can persist after recovery. Keep live warnings separate so
+    # a second surge can notify while the billed warning is still firing.
+    # At one included point per minute, either measure can drive the bill.
+    # Smooth scrape jitter and fail closed if either feed is missing.
+    "Grafana Cloud live usage near allowance" = [
+      local.usage,
+      "clamp_max(((sum(grafanacloud_instance_active_series) > bool ${var.series_budget}) or vector(1)) + ((sum(avg_over_time(grafanacloud_instance_samples_per_second[15m])) * 60 > bool ${var.series_budget}) or vector(1)), 1)",
+      "high", "15m", "OK",
+      "Grafana Cloud active series or samples per minute above ${var.series_budget}, or live usage missing",
+      "gt",
+      { runbook = local.spend_runbook },
+    ]
+    "Grafana Cloud allowance exceeded" = [
+      local.usage,
+      "(max(grafanacloud_org_total_overage) > bool 0) or vector(1)",
+      "high", "0s", "OK",
+      "Grafana Cloud reports a monthly overage or the overage feed is missing",
+      "gt",
+      { runbook = local.spend_runbook },
+    ]
     "Grafana Cloud series near allowance" = [
       local.usage,
       "max(grafanacloud_org_metrics_billable_series) > bool ${var.series_budget}",
