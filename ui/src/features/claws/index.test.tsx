@@ -73,7 +73,7 @@ describe('Agents page', () => {
       .toBeVisible()
     await s.getByRole('button', { name: 'Close details' }).click()
     await expect
-      .element(s.getByRole('link', { name: 'Open in browser' }))
+      .element(s.getByRole('link', { name: 'Open studio-box' }))
       .not.toBeInTheDocument()
     await expect
       .element(s.getByRole('heading', { name: 'Local Gateways' }))
@@ -82,19 +82,15 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('menuitem', { name: 'Import agent' }))
       .toHaveAttribute('href', '/agents?tool=import')
-    await s.getByRole('menuitem', { name: 'Pair a Local Gateway' }).click()
+    await userEvent.keyboard('{Escape}')
+    await s.getByRole('button', { name: 'More for studio-box' }).click()
+    await s.getByRole('menuitem', { name: 'Disconnect' }).click()
     await expect
-      .element(s.getByRole('dialog', { name: 'Pair a Local Gateway' }))
+      .element(
+        s.getByRole('alertdialog', { name: 'Disconnect studio-box from Acme?' })
+      )
       .toBeVisible()
-    const dialog = s.getByRole('dialog', { name: 'Pair a Local Gateway' })
-    expect(dialog.getByRole('combobox').elements()).toHaveLength(0)
-    await expect.element(dialog.getByText('studio-box')).toBeVisible()
-    await expect
-      .element(s.getByRole('button', { name: 'Disconnect studio-box' }))
-      .toBeVisible()
-    await expect
-      .element(s.getByRole('button', { name: 'Get a pairing code' }))
-      .toBeVisible()
+    await s.getByRole('button', { name: 'Cancel' }).click()
   })
 
   it('scopes cloud, Local and backup links on switching organisations', async () => {
@@ -288,18 +284,21 @@ describe('Agents page', () => {
         accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
       },
     })
+    const open = page.getByRole('link', { name: 'Open Acme assistant' })
     await expect
-      .element(page.getByRole('link', { name: 'Open in browser' }))
-      .toHaveAttribute(
-        'href',
-        '/api/accounts/c7k2mq/local-gateways/shared/open'
-      )
+      .poll(() => open.elements().map((link) => link.getAttribute('href')))
+      .toEqual([
+        claws[0].url,
+        '/api/accounts/c7k2mq/local-gateways/shared/open',
+      ])
+    await page
+      .getByRole('button', { name: 'More for Acme assistant' })
+      .last()
+      .click()
     await expect
-      .element(page.getByRole('link', { name: 'Open Acme assistant' }))
+      .element(page.getByRole('menuitem', { name: 'Pause remote access' }))
       .toBeVisible()
-    await expect
-      .element(page.getByRole('button', { name: 'Pause remote access' }))
-      .toBeVisible()
+    await userEvent.keyboard('{Escape}')
     expect(
       page
         .getByRole('heading', { name: 'Acme assistant', exact: true })
@@ -320,9 +319,9 @@ describe('Agents page', () => {
     await expect
       .element(page.getByRole('button', { name: 'Remote unavailable' }))
       .toBeVisible()
-    await expect
-      .element(page.getByRole('link', { name: 'Open in browser' }))
-      .not.toBeInTheDocument()
+    expect(open.elements().map((link) => link.getAttribute('href'))).toEqual([
+      claws[0].url,
+    ])
     await page.getByRole('button', { name: /Filter & sort/ }).click()
     await page.getByRole('button', { name: /Status All agents/ }).click()
     await page.getByRole('menuitemradio', { name: 'Offline 1' }).click()
@@ -692,7 +691,7 @@ describe('Agents page', () => {
     await expect.element(s.getByText('Create your first agent.')).toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Create agent' }))
-      .toHaveAttribute('href', '/create-agent')
+      .toHaveAttribute('href', '/create-agent?account=c7k2mq')
     await s.getByRole('link', { name: 'Create agent' }).click()
     await expect
       .element(s.getByRole('heading', { name: 'Create an agent' }))

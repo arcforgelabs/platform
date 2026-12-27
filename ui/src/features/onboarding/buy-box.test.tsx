@@ -240,6 +240,19 @@ describe('Create an agent', () => {
       .element(s.getByRole('button', { name: 'Create agent', exact: true }))
       .toBeDisabled()
   })
+  it('keeps placement available when the Cloud estimate cannot load', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({}, { status: 503 }))
+    const s = await renderRoute('/create-agent', { me, claws: [] })
+    await page.getByLabelText('Display name').fill('Scout')
+    await page.getByRole('button', { name: 'Create', exact: true }).click()
+    await s.getByRole('button', { name: 'Local', exact: true }).click()
+    await expect
+      .element(s.getByLabelText('Agent name', { exact: true }))
+      .toHaveValue('Scout')
+    await expect
+      .element(s.getByRole('button', { name: 'Download setup' }))
+      .toBeEnabled()
+  })
   it.each([403, 404, 503])(
     'does not infer funds or a quote on %s',
     async (status) => {

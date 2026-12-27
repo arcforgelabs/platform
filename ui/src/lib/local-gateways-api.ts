@@ -79,6 +79,7 @@ export function localGatewaysQuery(account: string) {
 export type SelfHostedGateway = LocalGatewayRecord & {
   account: string
   accountName: string
+  owner: boolean
 }
 
 export function useSelfHostedGateways(accounts: AccountSummary[]) {
@@ -91,6 +92,7 @@ export function useSelfHostedGateways(accounts: AccountSummary[]) {
           ...gateway,
           account: id,
           accountName: name,
+          owner: accounts[index].role === 'owner',
         }))
       }),
       pending: results.some((result) => result.isPending),

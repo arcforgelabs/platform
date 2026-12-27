@@ -95,7 +95,7 @@ import {
   openSelfHostedBrowser,
   reportSelfHosted,
   SELF_HOSTED_REPORT,
-  selfHostedPilot,
+  localRoutes,
   type SelfHostedEnv,
 } from './self-hosted'
 import { checkSession, SESSION_PATH } from './session'
@@ -490,7 +490,7 @@ async function routeApi(
     dir,
     data,
     connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
-    selfHosted: selfHostedPilot(env),
+    selfHosted: localRoutes(env),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
@@ -762,7 +762,10 @@ export default {
     const url = new URL(request.url)
     let res: Response
     try {
-      if (url.hostname === env.SELF_HOSTED_PUBLIC_HOST)
+      if (
+        url.hostname === env.SELF_HOSTED_PUBLIC_HOST ||
+        /^[0-9a-f-]{36}-local\./.test(url.hostname)
+      )
         return await openSelfHostedBrowser(
           request,
           env,
@@ -774,7 +777,8 @@ export default {
       // takes a person's sign-in, and a person's route never takes the token.
       res = refusedByFreeze(request, url, env)
         ? paused()
-        : url.pathname === SELF_HOSTED_REPORT
+        : url.pathname === SELF_HOSTED_REPORT ||
+            url.pathname.startsWith(SELF_HOSTED_REPORT + '/')
           ? await reportSelfHosted(request, env, consoleData(env))
           : url.pathname === '/webhooks/chatwoot'
             ? await handleChatwootInbound(request, env, () =>

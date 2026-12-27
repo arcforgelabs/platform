@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
 import {
-  Cable,
   Columns3,
   ContactRound,
   LayoutGrid,
@@ -53,7 +52,6 @@ import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
-import { PairGatewayDialog } from '@/features/onboarding/local-gateway'
 import { AgentDetails } from './agent-details'
 import { ClawCard } from './claw-card'
 import { EmptyAgents } from './empty-agents'
@@ -87,7 +85,7 @@ export function Claws() {
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<Sort>('default')
   const [filter, setFilter] = useState<Filter>('all')
-  const [pairOpen, setPairOpen] = useState(false)
+
   const [connectOpen, setConnectOpen] = useState(false)
 
   const list = useAgentList(
@@ -185,7 +183,7 @@ export function Claws() {
             <div className='flex'>
               {canCreate && !tablet && (
                 <Button asChild className='rounded-e-none'>
-                  <Link to='/create-agent'>
+                  <Link to='/create-agent' search={{ account: active?.id }}>
                     <Plus /> Create agent
                   </Link>
                 </Button>
@@ -213,6 +211,13 @@ export function Claws() {
                   </TooltipContent>
                 </Tooltip>
                 <DropdownMenuContent align='end' className='w-52'>
+                  {tablet && canCreate && (
+                    <DropdownMenuItem asChild>
+                      <Link to='/create-agent' search={{ account: active?.id }}>
+                        <Plus /> Create agent
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem asChild>
                     <Link to='/agents' search={{ tool: 'import' }}>
                       <Upload /> Import agent
@@ -221,11 +226,6 @@ export function Claws() {
                   {active && (
                     <DropdownMenuItem onSelect={() => setConnectOpen(true)}>
                       <Laptop /> Connect a computer
-                    </DropdownMenuItem>
-                  )}
-                  {active && (
-                    <DropdownMenuItem onSelect={() => setPairOpen(true)}>
-                      <Cable /> Pair a Local Gateway
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
@@ -242,13 +242,6 @@ export function Claws() {
           accounts={[active]}
           open={connectOpen}
           onOpenChange={setConnectOpen}
-        />
-      )}
-      {active && (
-        <PairGatewayDialog
-          selected={active}
-          open={pairOpen}
-          onOpenChange={setPairOpen}
         />
       )}
       {selfHosted.error && (

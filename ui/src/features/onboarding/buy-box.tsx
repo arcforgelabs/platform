@@ -43,14 +43,21 @@ const TERMS = 'https://arcforge.au/terms'
 // box, and the person names the account too: the account is made when the
 // first payment lands. The buyer can choose the agent's name or let the
 // Worker pick one.
-export function BuyBox({ account }: { account?: string }) {
+export function BuyBox({
+  account,
+  agentName,
+  setAgentName,
+}: {
+  account?: string
+  agentName: string
+  setAgentName: (name: string) => void
+}) {
   const navigate = useNavigate()
   const products = useProducts(account)
   const [saved] = useState(() => readPurchaseSelection(account))
   const [planning, setPlanning] = useState(Boolean(saved?.sku))
   const [picked, setPicked] = useState(saved?.sku ?? '')
   const [name, setName] = useState(saved?.accountName ?? '')
-  const [agentName, setAgentName] = useState(saved?.agentName ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 

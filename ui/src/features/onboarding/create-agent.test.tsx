@@ -12,6 +12,7 @@ const me = (accounts: unknown[]) => ({
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 describe('Create an agent page', () => {
@@ -33,19 +34,77 @@ describe('Create an agent page', () => {
     ).toHaveLength(0)
     expect(
       s.getByRole('group', { name: 'Gateway hosting' }).elements()
-    ).toHaveLength(0)
+    ).toHaveLength(1)
     const local = s.getByRole('button', { name: 'Local', exact: true })
     await local.click()
     await expect
       .element(s.getByLabelText('Agent name (optional)'))
       .not.toBeVisible()
     await expect
-      .element(s.getByRole('button', { name: 'Get a pairing code' }))
+      .element(s.getByLabelText('Agent name', { exact: true }))
+      .toHaveValue('Scout')
+    await s.getByRole('radio', { name: 'Docker' }).click()
+    await expect
+      .element(s.getByText(/dedicated persistent volume/))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Download setup' }))
       .toBeVisible()
     await s.getByRole('button', { name: 'Cloud', exact: true }).click()
     await expect
       .element(s.getByLabelText('Agent name (optional)'))
       .toHaveValue('Scout')
+  })
+
+  it('scopes the downloaded setup and confirmation to the chosen account and name', async () => {
+    const id = 'd4dcd7ca-3b9a-469b-a280-791ab85e9c3b'
+    const path = '/api/accounts/c7k2mq/local-gateways'
+    const actualFetch = window.fetch.bind(window)
+    const put = vi.fn()
+    vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+      if (url === '/arcforge-local-pair.mjs') return actualFetch(url)
+      if (url === path && options?.method === 'POST')
+        return Response.json({ pairing: id })
+      if (options?.method === 'PUT') put(url, JSON.parse(String(options.body)))
+      return Response.json(url.endsWith('/orders') ? { products: [] } : [])
+    })
+    let download = ''
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      download = this.href
+    })
+    const s = await renderRoute('/create-agent', {
+      claws: [],
+      me: me([account('c7k2mq', 'Acme')]),
+    })
+    await s.getByLabelText('Agent name (optional)').fill('Scout')
+    await s.getByRole('button', { name: 'Local', exact: true }).click()
+    await s.getByRole('button', { name: 'Download setup' }).click()
+    const input = s.getByLabelText('Connect with confirmation file')
+    await expect.element(input).toBeVisible()
+    const script = await (await actualFetch(download)).text()
+    expect(script).toContain(JSON.stringify(['c7k2mq', id, 'Scout', 'linux']))
+    await input.upload(new File(['{}'], 'wrong.json'))
+    await expect
+      .element(s.getByRole('alert'))
+      .toHaveTextContent('Choose the confirmation file for Scout.')
+    expect(put).not.toHaveBeenCalled()
+    const proof = {
+      version: 1,
+      name: 'Scout',
+      key: 'a'.repeat(43),
+      signature: 'b'.repeat(86),
+    }
+    await input.upload(
+      new File(
+        [JSON.stringify({ ...proof, extra: 'unrelated' })],
+        'confirmation.json'
+      )
+    )
+    await expect.poll(() => s.router.state.location.pathname).toBe('/agents')
+    expect(put).toHaveBeenCalledWith(path + '/' + id, proof)
+    expect(s.router.state.location.search).toMatchObject({ account: 'c7k2mq' })
   })
 
   it('uses only the sidebar for multiple accounts', async () => {

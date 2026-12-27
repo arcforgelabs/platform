@@ -56,6 +56,9 @@ function Setup({ account, name }: { account?: string; name?: string }) {
   )
   const [resume, setResume] = useState(returned?.identity)
   const [review, openReview] = useState(false)
+  const [agentName, setAgentName] = useState(
+    () => readPurchaseSelection(account)?.agentName ?? ''
+  )
   const fresh = account && !readPurchaseSelection(account)?.sku
   const showFunding =
     account && consolePreview && (fresh || returned?.identity.template)
@@ -87,15 +90,30 @@ function Setup({ account, name }: { account?: string; name?: string }) {
       </>
     )
   const local = (
-    <Button
-      type='button'
-      size='sm'
-      variant='outline'
-      onClick={() => setMode('local')}
-    >
-      <Laptop />
-      Local
-    </Button>
+    <div role='group' aria-label='Gateway hosting' className='flex gap-1'>
+      {(['cloud', 'local'] as const).map((kind) => (
+        <Button
+          key={kind}
+          type='button'
+          size='sm'
+          variant={mode === kind ? 'default' : 'outline'}
+          aria-pressed={mode === kind}
+          onClick={() => setMode(kind)}
+        >
+          {kind === 'cloud' ? (
+            <>
+              <Cloud />
+              Cloud
+            </>
+          ) : (
+            <>
+              <Laptop />
+              Local
+            </>
+          )}
+        </Button>
+      ))}
+    </div>
   )
   return (
     <>
@@ -108,12 +126,11 @@ function Setup({ account, name }: { account?: string; name?: string }) {
           <h1 className='console-page-title text-2xl font-semibold tracking-tight'>
             Create an agent
           </h1>
-          {!showFunding && mode === 'cloud' && local}
+          {local}
         </div>
         <div hidden={mode !== 'cloud'}>
           {account && showFunding ? (
             <CloudAgent
-              local={local}
               key={account}
               account={account}
               name={name}
@@ -126,7 +143,11 @@ function Setup({ account, name }: { account?: string; name?: string }) {
               edit={() => openReview(false)}
             />
           ) : (
-            <BuyBox account={account} />
+            <BuyBox
+              account={account}
+              agentName={agentName}
+              setAgentName={setAgentName}
+            />
           )}
         </div>
         {mode === 'local' && (
@@ -136,29 +157,29 @@ function Setup({ account, name }: { account?: string; name?: string }) {
                 <PlanArt art='local' />
               </div>
               <div className='flex-1'>
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <h2 className='font-medium'>Connect a local gateway</h2>
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='outline'
-                    onClick={() => setMode('cloud')}
-                  >
-                    <Cloud />
-                    Cloud
-                  </Button>
-                </div>
+                <h2 className='font-medium'>Use your computer</h2>
                 <p className='mt-1 text-sm text-muted-foreground'>
-                  Use your own Linux computer. Pairing does not give Arc Forge
-                  access to it.
+                  Connect an existing Gateway to Agents. Each agent needs its
+                  own Linux user or container, private storage and connector
+                  key.
                 </p>
               </div>
             </div>
-            {account ? (
+            {showFunding && draft.template ? (
+              <p>
+                Templates currently require Cloud. Choose a blank agent to
+                connect an existing Gateway.
+              </p>
+            ) : account ? (
               <LocalGateway
                 account={account}
                 accountName={name ?? 'account'}
-                canManage
+                name={showFunding ? draft.name : agentName}
+                setName={
+                  showFunding
+                    ? (name) => save({ ...draft, name })
+                    : setAgentName
+                }
               />
             ) : (
               <p>An Arc Forge account owner can pair a Local Gateway.</p>

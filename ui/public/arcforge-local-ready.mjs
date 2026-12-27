@@ -23,9 +23,10 @@ async function report() {
     !credentials
   ) throw new Error('Usage: node arcforge-local-ready.mjs ACCOUNT ENROLLMENT /path/to/report-token.json')
 
-  const { report_id, report_secret } = JSON.parse(privateFile(credentials))
+  const { report_id, report_secret, enrollment } = JSON.parse(privateFile(credentials))
   if (typeof report_id !== 'string' || typeof report_secret !== 'string' || !report_id || !report_secret)
     throw new Error('The report token file needs report_id and report_secret.')
+  if (enrollment !== undefined && enrollment !== id) throw new Error('Report credentials belong to another enrollment.')
   const key = createPrivateKey(privateFile(join(homedir(), '.arcforge-local', 'connector.pem')))
   if (key.asymmetricKeyType !== 'ed25519') throw new Error('The existing pairing key must be Ed25519.')
 
@@ -43,7 +44,7 @@ async function report() {
   const signature = sign(null, Buffer.from(JSON.stringify([
     'arcforge-local-ready-v1', account, id, at,
   ])), key).toString('base64url')
-  const response = await fetch('https://platform.arcforge.au/api/self-hosted/report', {
+  const response = await fetch('https://platform.arcforge.au/api/self-hosted/report' + (enrollment ? '/' + id : ''), {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(8000),
