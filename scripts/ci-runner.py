@@ -74,7 +74,7 @@ def require_local():
             or group["selected_workflows"] != [f"{REPO}/.github/workflows/ci.yml@refs/heads/main"]
             or [r["id"] for r in collection(path + "/repositories", "repositories")] != [repo["id"]]):
         raise ValueError("Local blocked. Check platform-ci repository and workflow restrictions.")
-    runners = collection(API + "/actions/runners", "runners")
+    runners = collection(path + "/runners", "runners")
     matches = [(r, {label["name"].lower() for label in r["labels"]}) for r in runners]
     candidates = [(r, labels) for r, labels in matches if {"self-hosted", "platform-workstation"} <= labels]
     if len(candidates) != 1:
@@ -82,8 +82,7 @@ def require_local():
     runner, labels = candidates[0]
     if ("arcforge-ci" in labels or not {"linux", "x64"} <= labels
             or runner["status"] != "online" or runner["busy"] is not False
-            or runner["ephemeral"] is not True
-            or runner["id"] not in {r["id"] for r in collection(path + "/runners", "runners")}):
+            or runner["ephemeral"] is not True):
         raise ValueError("No idle, isolated workstation runner in platform-ci.")
 
 

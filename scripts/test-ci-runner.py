@@ -61,6 +61,7 @@ class Selector(unittest.TestCase):
                 return dict(total_count=1, repositories=[dict(id=1)])
             if "runner-groups?" in path:
                 return dict(total_count=1, runner_groups=[group])
+            self.assertEqual(path, ci.ORG + "/2/runners?per_page=100")
             return dict(total_count=1, runners=[runner])
 
         with patch.object(ci, "read", read):
