@@ -8,6 +8,7 @@ import sys
 REPO = "arcforgelabs/platform"
 API = f"repos/{REPO}"
 ORG = "orgs/arcforgelabs/actions/runner-groups"
+GROUP = "platform-workstation-ci"
 BOX = "PLATFORM_CI_BOX"
 RUNNER = "PLATFORM_CI_RUNNER"
 PAID = ("blacksmith", "boat-small", "boat")
@@ -60,32 +61,37 @@ def collection(path, key):
 
 def require_local():
     repo = read(API)
-    if repo["private"] is not True or repo["allow_forking"] is not False:
-        raise ValueError("Local blocked. Platform must be private with forks disabled.")
+    # Fork creation is independent of executing fork code. GitHub enforces
+    # the group restriction even if a PR edits its own workflow.
+    if repo["private"] is not True or repo["default_branch"] != "main":
+        raise ValueError("Local blocked. Expected private Platform with main as default.")
+    if read(f"{API}/branches/main")["protected"] is not True:
+        raise ValueError("Local blocked. Main must be protected.")
     policy = read(f"{API}/actions/permissions/fork-pr-workflows-private-repos")
     if policy["run_workflows_from_fork_pull_requests"] is not False:
         raise ValueError("Local blocked. Fork workflows must be disabled.")
     groups = collection(ORG, "runner_groups")
-    selected = [g for g in groups if g["name"] == "platform-ci"]
+    selected = [g for g in groups if g["name"] == GROUP]
     if len(selected) != 1:
-        raise ValueError("Missing or ambiguous platform-ci runner group.")
+        raise ValueError("Missing or ambiguous platform-workstation-ci runner group.")
     group = selected[0]
     path = f"{ORG}/{group['id']}"
-    if (group["visibility"] != "selected" or group["allows_public_repositories"] is not False
+    if (group["default"] is not False or group["inherited"] is not False
+            or group["visibility"] != "selected" or group["allows_public_repositories"] is not False
             or group["restricted_to_workflows"] is not True
             or group["selected_workflows"] != [f"{REPO}/.github/workflows/ci.yml@refs/heads/main"]
             or [r["id"] for r in collection(path + "/repositories", "repositories")] != [repo["id"]]):
-        raise ValueError("Local blocked. Check platform-ci repository and workflow restrictions.")
+        raise ValueError("Local blocked. Check platform-workstation-ci repository and workflow restrictions.")
     runners = collection(path + "/runners", "runners")
-    matches = [(r, {label["name"].lower() for label in r["labels"]}) for r in runners]
-    candidates = [(r, labels) for r, labels in matches if {"self-hosted", "platform-workstation"} <= labels]
-    if len(candidates) != 1:
-        raise ValueError("Local requires exactly one platform-workstation runner.")
-    runner, labels = candidates[0]
-    if ("arcforge-ci" in labels or not {"linux", "x64"} <= labels
+    if len(runners) != 1:
+        raise ValueError("Local requires a dedicated group with exactly one runner.")
+    runner = runners[0]
+    labels = {label["name"].lower() for label in runner["labels"]}
+    if (labels != {"self-hosted", "linux", "x64", "platform-workstation"}
             or runner["status"] != "online" or runner["busy"] is not False
             or runner["ephemeral"] is not True):
-        raise ValueError("No idle, isolated workstation runner in platform-ci.")
+        raise ValueError("No eligible one-job runner in platform-workstation-ci.")
+
 
 
 def switch(mode, approved):

@@ -51,23 +51,23 @@ class Selector(unittest.TestCase):
             ci.switch("native", False)
             self.assertEqual(self.state[ci.RUNNER], "off")
 
-    def test_forks_block_local(self):
-        with patch.object(ci, "read", return_value={"private": True, "allow_forking": True}):
-            with self.assertRaisesRegex(ValueError, "forks disabled"):
-                ci.switch("local", False)
-        self.assertFalse(self.writes)
-
-    def test_offline_or_shared_runner_cannot_receive_work(self):
-        group = dict(name="platform-ci", id=2, visibility="selected",
-                     allows_public_repositories=False, restricted_to_workflows=True,
+    def test_workstation_admission(self):
+        repo = dict(id=1, private=True, allow_forking=True, default_branch="main")
+        branch = dict(protected=True)
+        policy = dict(run_workflows_from_fork_pull_requests=False)
+        group = dict(name="platform-workstation-ci", id=2, visibility="selected",
+                     default=False, inherited=False, allows_public_repositories=False,
+                     restricted_to_workflows=True,
                      selected_workflows=[ci.REPO + "/.github/workflows/ci.yml@refs/heads/main"])
         runner = dict(id=3, busy=False, ephemeral=True, status="offline",
                       labels=[dict(name=x) for x in ("self-hosted", "linux", "x64", "platform-workstation")])
         def read(path):
             if path == ci.API:
-                return dict(id=1, private=True, allow_forking=False)
+                return repo
+            if path == ci.API + "/branches/main":
+                return branch
             if "fork-pr-workflows" in path:
-                return dict(run_workflows_from_fork_pull_requests=False)
+                return policy
             if "repositories?" in path:
                 return dict(total_count=1, repositories=[dict(id=1)])
             if "runner-groups?" in path:
@@ -84,6 +84,22 @@ class Selector(unittest.TestCase):
                 ci.switch("local", False)
             self.assertFalse(self.writes)
             runner["labels"].pop()
+            for obj, field, value in [
+                (repo, "private", False), (repo, "default_branch", "dev"),
+                (branch, "protected", False),
+                (policy, "run_workflows_from_fork_pull_requests", True),
+                (group, "name", "platform-ci"), (group, "visibility", "all"),
+                (group, "default", True), (group, "inherited", True),
+                (group, "allows_public_repositories", True),
+                (group, "restricted_to_workflows", False),
+                (group, "selected_workflows", [ci.REPO + "/.github/workflows/ci.yml@refs/heads/dev"]),
+                (group, "selected_workflows", group["selected_workflows"] + ["other"]),
+                (runner, "busy", True), (runner, "ephemeral", False),
+            ]:
+                with self.subTest(field=field), patch.dict(obj, {field: value}):
+                    with self.assertRaises(ValueError):
+                        ci.switch("local", False)
+                    self.assertFalse(self.writes)
             ci.switch("local", False)
             ci.switch("native", False)
             self.assertEqual(self.writes, [("off", "local"), ("off", "off")])

@@ -1475,7 +1475,7 @@ jobs:
           (vars.PLATFORM_CI_RUNNER == 'local' && github.event_name == 'push' &&
            github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
            github.repository == 'arcforgelabs/platform') &&
-          fromJSON('{"group":"platform-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
           'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
