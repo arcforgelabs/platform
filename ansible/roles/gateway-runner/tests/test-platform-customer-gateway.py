@@ -2666,6 +2666,15 @@ def load_tests(loader, tests, pattern):
 
 
 class ReefBuild(unittest.TestCase):
+    def test_private_restore_keeps_service_checks_and_avoids_production_connector_and_telemetry(self):
+        hosts = {"new": {"server_id": "replacement"}, "old": {"server_id": "source"}}
+        restore = pcg.reef_build_options("archive-restore", hosts)
+        self.assertEqual(restore[:3], ["--skip-tags", "tunnel,box-status", "--extra-vars"])
+        self.assertEqual(json.loads(restore[-1]), {"reef_build": True, "roboforge_server_id": "replacement"})
+        self.assertEqual(pcg.reef_build_options("reef-prepare", hosts)[:2], ["--tags", "preflight,base"])
+        with self.assertRaises(ValueError):
+            pcg.reef_build_options("archive-capture", hosts)
+
     def test_prepare_checks_both_hosts_before_mint_and_uses_only_new_ip(self):
         old = dict(server_id="00000000-0000-4000-8000-000000000001", public_ips=["1.1.1.1"])
         new = dict(server_id="00000000-0000-4000-8000-000000000002", public_ips=["8.8.8.8"])
