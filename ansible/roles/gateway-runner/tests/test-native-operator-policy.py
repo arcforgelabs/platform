@@ -51,6 +51,32 @@ class RehearsalPolicy(unittest.TestCase):
             self.assertIsNotNone(re.fullmatch(pattern, "runner-token " + SHA))
             self.assertNotIn("STAFF_PREVIEW_PLACE", rendered)
 
+    def test_attended_staff_preview_placement_only(self):
+        import yaml
+        scripts = yaml.safe_load((ROLE / "defaults/main.yml").read_text())["platform_mint_scripts"]
+        template = environment().get_template("sudoers-operators.j2")
+        expected = [
+            "Cmnd_Alias STAFF_PREVIEW_PLACE = /usr/local/sbin/platform-console ^staff-preview-token [0-9a-f]{40}$",
+            "Defaults!STAFF_PREVIEW_PLACE !use_pty, !log_input, !log_output",
+            "samuel ALL=(root) NOPASSWD: STAFF_PREVIEW_PLACE",
+        ]
+        for change in ({}, {"inventory_hostname": "prod-forge-gateway-next"},
+                       {"platform_direct_role_enabled": False}, {"platform_stack_keys_preview_only": False},
+                       {"platform_stack_keys_agent_enabled": False}, {"platform_stack_keys_preview_only": "true"},
+                       {"platform_operators": [dict(self.hardware_operator(), name="other")]},
+                       {"platform_operators": [dict(name="samuel")]}):
+            values = dict(ansible_managed="fixture", platform_operators=[dict(self.hardware_operator(), name="samuel")],
+                          platform_mint_scripts=scripts, inventory_hostname="prod-forge-gateway", platform_direct_role_enabled=True,
+                          platform_stack_keys_preview_only=True, platform_stack_keys_agent_enabled=True)
+            rendered = template.render(**(values | change))
+            lines = [row for row in rendered.splitlines() if "STAFF_PREVIEW_PLACE" in row or "staff-preview-token" in row]
+            self.assertEqual(lines, [] if change else expected)
+            self.assertNotIn("/usr/local/sbin/platform-console *", rendered)
+            if not change:
+                visudo = "/usr/sbin/visudo.ws" if Path("/usr/sbin/visudo.ws").is_file() else "/usr/sbin/visudo"
+                parsed = subprocess.run([visudo, "-cf", "-"], input=rendered, capture_output=True, text=True)
+                self.assertEqual(parsed.returncode, 0, parsed.stderr)
+
     def test_exact_router_snapshot_only(self):
         template = environment().get_template("sudoers-operators.j2")
         for host, enabled, name, keys, offered in [

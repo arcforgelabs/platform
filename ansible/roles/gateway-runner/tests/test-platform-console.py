@@ -553,6 +553,12 @@ class RunnerToken(unittest.TestCase):
         self.assertNotIn("5ec", out.getvalue())
         self.assertEqual(calls, [([m.PLACE_KEY, "order-runner/runner-api-token.json", "--replace"], self.TOKEN)])
 
+    def test_attended_preview_gate(self):
+        for name, terminal, errors in (("other", True, True), ("samuel", False, True), ("samuel", True, False)):
+            with patch.dict(m.os.environ, {"SUDO_USER": name}), patch.object(m.sys.stdin, "isatty", return_value=terminal), \
+                    patch.object(m.sys.stderr, "isatty", return_value=errors), self.assertRaisesRegex(m.Refused, "private terminal"):
+                m.main(["staff-preview-token", "b" * 40])
+
     def test_separate_preview_placement(self):
         preview = {"client_id": "preview.access", "client_secret": "private-fixture"}
         writer = {"sensitive": True, "value": self.TOKEN}
