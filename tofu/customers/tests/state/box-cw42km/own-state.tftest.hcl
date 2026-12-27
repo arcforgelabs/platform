@@ -77,7 +77,10 @@ run "only_the_build_service_can_reach_the_empty_second_host" {
       module.team_cloud["cw42km"].plan == "vx1-m-2c-16g-120s" &&
       vultr_instance.reef_move["cw42km"].hostname == "prod-gw-cw42km-02" &&
       vultr_instance.reef_move["cw42km"].plan == "vx1-g-2c-8g-120s" &&
-      vultr_block_storage.reef_move["cw42km"].size_gb == 40
+      vultr_block_storage.reef_move["cw42km"].size_gb == 40 &&
+      vultr_firewall_rule.reef_move[0].protocol == "icmp" &&
+      vultr_firewall_rule.reef_move[0].subnet == "192.0.2.1" &&
+      vultr_firewall_rule.reef_move[0].subnet_size == 32
     )
     error_message = "Keep the old 16 GB host as the only published Gateway and stage a separate 8 GB host and disk."
   }

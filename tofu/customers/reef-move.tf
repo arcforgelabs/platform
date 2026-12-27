@@ -81,8 +81,19 @@ resource "cloudflare_dns_record" "reef_move" {
 
 resource "vultr_firewall_group" "reef_move" {
   count       = length(local.reef_move)
-  description = "prod-gw-cw42km-02: no inbound rule (tofu/customers)"
+  description = "prod-gw-cw42km-02: build tunnel only (tofu/customers)"
   depends_on  = [random_bytes.reef_move]
+}
+
+# An empty group does not filter packets. Permit only ICMP from a
+# documentation address so filtering starts before the server boots.
+resource "vultr_firewall_rule" "reef_move" {
+  count             = length(local.reef_move)
+  firewall_group_id = vultr_firewall_group.reef_move[0].id
+  protocol          = "icmp"
+  ip_type           = "v4"
+  subnet            = "192.0.2.1"
+  subnet_size       = 32
 }
 
 resource "vultr_instance" "reef_move" {
@@ -110,7 +121,7 @@ resource "vultr_instance" "reef_move" {
     metadata_guard      = trimspace(file("${path.module}/../modules/gateway-host/metadata-guard.nft"))
     metadata_guard_unit = trimspace(file("${path.module}/../modules/gateway-host/arcforge-metadata-guard.service"))
   })
-  depends_on = [cloudflare_dns_record.reef_move]
+  depends_on = [cloudflare_dns_record.reef_move, vultr_firewall_rule.reef_move]
   lifecycle {
     ignore_changes  = [user_data, os_id]
     prevent_destroy = true
