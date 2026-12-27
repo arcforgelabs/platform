@@ -180,3 +180,19 @@ run "preview_requires_explicit_opt_in" {
     error_message = "next.arcforge.au goes to the site Worker."
   }
 }
+
+run "sure_outage_routes" {
+  command = plan
+
+  assert {
+    condition = (
+      !cloudflare_workers_script_subdomain.sure_outage.enabled &&
+      !cloudflare_workers_script_subdomain.sure_outage.previews_enabled &&
+      toset([for r in cloudflare_workers_route.sure_outage : r.pattern]) == toset([
+        "https://money.arcforge.au/*", "https://personal-money.arcforge.au/*"
+      ]) &&
+      alltrue([for r in cloudflare_workers_route.sure_outage : r.script == cloudflare_workers_script.sure_outage.script_name])
+    )
+    error_message = "Keep the retry worker on just the two existing HTTPS hosts, with no preview endpoint."
+  }
+}
