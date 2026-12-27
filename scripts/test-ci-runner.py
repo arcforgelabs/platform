@@ -1,0 +1,81 @@
+"""Exercise the operator command without changing GitHub settings."""
+import contextlib
+import importlib.util
+import io
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("selector", Path(__file__).with_name("ci-runner.py"))
+ci = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ci)
+
+
+class Selector(unittest.TestCase):
+    def setUp(self):
+        self.state = {ci.BOX: "off", ci.RUNNER: "off"}
+        self.writes = []
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.enterContext(patch.object(ci, "settings", lambda: tuple(self.state.values())))
+        self.enterContext(patch.object(ci, "gh", self.write))
+
+    def write(self, *args):
+        self.assertEqual(args[:2], ("variable", "set"))
+        self.state[args[2]] = args[-1]
+        self.writes.append(tuple(self.state.values()))
+
+    def test_clear_hidden_paid_choice_before_box(self):
+        self.state.update({ci.BOX: "on", ci.RUNNER: "blacksmith"})
+        ci.switch("native", False)
+        self.assertEqual(self.writes, [("on", "off"), ("off", "off")])
+
+    def test_paid_opt_in_and_rollback(self):
+        for mode in ci.PAID:
+            with self.assertRaises(ValueError):
+                ci.switch(mode, False)
+            self.assertEqual(self.state[ci.RUNNER], "off")
+            ci.switch(mode, True)
+            self.assertEqual(self.state[ci.RUNNER], mode)
+            ci.switch("native", False)
+            self.assertEqual(self.state[ci.RUNNER], "off")
+
+    def test_forks_block_local(self):
+        with patch.object(ci, "read", return_value={"private": True, "allow_forking": True}):
+            with self.assertRaisesRegex(ValueError, "forks disabled"):
+                ci.switch("local", False)
+        self.assertFalse(self.writes)
+
+    def test_offline_or_shared_runner_cannot_receive_work(self):
+        group = dict(name="platform-ci", id=2, visibility="selected",
+                     allows_public_repositories=False, restricted_to_workflows=True,
+                     selected_workflows=[ci.REPO + "/.github/workflows/ci.yml@refs/heads/main"])
+        runner = dict(id=3, busy=False, ephemeral=True, status="offline",
+                      labels=[dict(name=x) for x in ("self-hosted", "linux", "x64", "platform-workstation")])
+        def read(path):
+            if path == ci.API:
+                return dict(id=1, private=True, allow_forking=False)
+            if "fork-pr-workflows" in path:
+                return dict(run_workflows_from_fork_pull_requests=False)
+            if "repositories?" in path:
+                return dict(total_count=1, repositories=[dict(id=1)])
+            if "runner-groups?" in path:
+                return dict(total_count=1, runner_groups=[group])
+            return dict(total_count=1, runners=[runner])
+
+        with patch.object(ci, "read", read):
+            with self.assertRaises(ValueError):
+                ci.switch("local", False)
+            runner["status"] = "online"
+            runner["labels"].append(dict(name="arcforge-ci"))
+            with self.assertRaises(ValueError):
+                ci.switch("local", False)
+            self.assertFalse(self.writes)
+            runner["labels"].pop()
+            ci.switch("local", False)
+            ci.switch("native", False)
+            self.assertEqual(self.writes, [("off", "local"), ("off", "off")])
+
+
+if __name__ == "__main__":
+    unittest.main()
