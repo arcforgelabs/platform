@@ -2117,6 +2117,7 @@ def reef_prepare_inputs(built, binding, run_env, rs):
             raise ValueError("wrong Reef host")
     backup_keys("cw42km", server=old["server_id"])
     setup = rs.load("reef_order_setup", f"{TOOLS}/sbin/platform-order-setup")
+    setup.RS = rs  # standing() needs the installed role's bounded PATH
     if not os.path.isfile(setup.BACKUP_MINTER_ENABLED):
         raise ValueError("standing backup minter unavailable")
     path = setup.BACKUP_ENV.format(box="cw42km").removesuffix(".env") + "-" + new["server_id"] + ".env"

@@ -2673,11 +2673,14 @@ class ReefBuild(unittest.TestCase):
                      support_open=False)
         binding = dict(old=old, new=new)
         rs = mock.Mock()
-        setup = rs.load.return_value
+        rs.PATH = "/usr/bin:/bin"
+        setup = load("reef_order", os.path.join(FILES, "platform-order-setup"))
+        rs.load.return_value = setup
         setup.BACKUP_ENV = "/test/{box}.env"
         with mock.patch.object(pcg, "bounded_observation") as read, mock.patch.object(pcg, "backup_keys") as keys, (
                 mock.patch.object(os.path, "isfile", return_value=True)), mock.patch.object(
-                    os.path, "lexists", return_value=False):
+                    os.path, "lexists", return_value=False), mock.patch.object(
+                    subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mint:
             first = ("prod-gw-cw42km-01\n" + old["server_id"] + "\n").encode()
             second = ("prod-gw-cw42km-02\n" + new["server_id"] + "\n").encode()
             with mock.patch.dict(built, support_open=True), self.assertRaises(ValueError):
@@ -2686,11 +2689,13 @@ class ReefBuild(unittest.TestCase):
             read.side_effect = [first, first]
             with self.assertRaises(ValueError):
                 pcg.reef_prepare_inputs(built, binding, {}, rs)
-            setup.standing.assert_not_called()
+            mint.assert_not_called()
             read.side_effect = [first, second]
             pcg.reef_prepare_inputs(built, binding, {}, rs)
-            setup.standing.assert_called_once_with("backup-key", "cw42km", "--server-id", new["server_id"],
-                                                   "--allow-ip", "8.8.8.8/32")
+            mint.assert_called_once_with([setup.MINT, "backup-key", "cw42km", "--server-id", new["server_id"],
+                                          "--allow-ip", "8.8.8.8/32"], stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                         env={"PATH": rs.PATH, "LANG": "C.UTF-8"})
             keys.assert_called_with("cw42km", server=new["server_id"], required_generation=True)
 
 
