@@ -15,24 +15,32 @@ async function disconnected(response) {
   if (![530, 502].includes(response.status) || !response.body ||
       !/^text\/(html|plain)\b/i.test(response.headers.get("content-type") || "")) return false;
   const reader = response.clone().body.getReader();
+  let expired = false;
+  const deadline = setTimeout(() => {
+    expired = true;
+    void reader.cancel().catch(() => {});
+  }, 1000);
   const decoder = new TextDecoder();
   let body = "";
   try {
     for (;;) {
       const {done, value} = await reader.read();
+      if (expired) return false;
       if (done) break;
       body += decoder.decode(value, {stream: true});
       if (body.length > 65536) return false;
     }
     body += decoder.decode();
-    if (response.status === 502) return body.includes("Unable to reach the origin service.") &&
-      body.includes("from cloudflared");
+    if (response.status === 502) return body.trim() ===
+      "Unable to reach the origin service. The service may be down or it may not be responding to traffic from cloudflared";
     return /^error code: 1033$/i.test(body.trim()) ||
-      (/\b1033\b/.test(body) && /Cloudflare Tunnel error/i.test(body));
+      (/<title>[^<]*Cloudflare Tunnel error[^<]*<\/title>/i.test(body) &&
+       /<span[^>]*class="cf-error-code"[^>]*>1033<\/span>/i.test(body));
   } catch {
     return false;
   } finally {
-    void reader.cancel().catch(() => {});
+    clearTimeout(deadline);
+    if (!expired) void reader.cancel().catch(() => {});
   }
 }
 

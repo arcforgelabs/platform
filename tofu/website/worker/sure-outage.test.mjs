@@ -47,3 +47,29 @@ test('keeps ordinary failures, login redirects and ambiguous gateway errors inta
   fetch.mock.mockImplementationOnce(() => new Response('Unable to reach the origin service. The service may be down or it may not be responding to traffic from cloudflared', {status:502}))
   assert.equal((await worker.fetch(req)).status, 503)
 })
+
+test('stalled inspection releases the original stream without eating bytes', async t => {
+  let controller
+  const stream = new ReadableStream({start(c) { controller = c }})
+  const original = new Response(stream, {status:502,headers:{'content-type':'text/plain'}})
+  t.mock.method(globalThis, 'fetch', () => original)
+  const req = new Request('https://money.arcforge.au/', {headers})
+  const result = await worker.fetch(req)
+  assert.equal(result, original)
+  controller.enqueue(new TextEncoder().encode('slow response'))
+  controller.close()
+  assert.equal(await result.text(), 'slow response')
+})
+
+test('distinguishes a formatted tunnel error from an app discussing one', async t => {
+  const req = new Request('https://money.arcforge.au/', {headers})
+  const fetch = t.mock.method(globalThis, 'fetch', outage)
+  for (const [status,body,expected] of [
+    [530,'<title>Cloudflare Tunnel error</title><span class="cf-error-code">1033</span>',503],
+    [530,'An article about Cloudflare Tunnel error 1033',530],
+    [502,'We heard "Unable to reach the origin service." from cloudflared.',502],
+  ]) {
+    fetch.mock.mockImplementationOnce(() => new Response(body,{status,headers:{'content-type':'text/html'}}))
+    assert.equal((await worker.fetch(req)).status,expected)
+  }
+})
