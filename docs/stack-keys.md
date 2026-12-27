@@ -63,17 +63,31 @@ journal. A missing approval or uncertain result is a stop, never a retry.
 
 ### Preview enrollment is off
 
-No enrollment marker or enabled inventory ships with this change. Before
+The source marker identifies the preview login. Inventory remains off. Before
 activation the Staff owner must record a separate reviewed journal. Verify
 the gateway has no existing Agent, certificate, token or mapping to replace.
 The two identities use the same Agent service and token sink. They cannot
 run together. Stop on a conflict and reconcile it with the current owner.
 
-1. A separate approved source change must add the regular file
-   `scripts/openbao/staff-preview-enrollment` containing only
-   `prod-forge-gateway-preview`. The existing Staff setup owner configures
-   the policy and certificate role. Check exact policy, certificate name,
-   absence of default and identity policies, and one-hour token cap.
+1. Queue enrollment with the gateway deployment owner. General Staff setup
+   does not install this login. The marker identifies the exact machine.
+   The owner needs separate authority for the existing machine CA read
+   and the three named objects below. A Staff login alone is insufficient.
+   Use only the admitted deployment route with reviewed source. The installer
+   grants no access and creates no admin session. Do not use the recovery kit
+   or a writer pilot for this job.
+   - Use `scripts/openbao/enroll-staff-preview.py` in `check` mode to confirm
+     the CA is readable and all three destinations are absent. This does
+     not prove write access. A failed read is a stop.
+   - The owner must serialize `install` against all other policy and role
+     writers through final readback. These endpoints have no atomic
+     create-only guarantee. Install reads and verifies the policy
+     `staff-preview-reader`, the PKI role `prod-forge-gateway-preview` and
+     the certificate login of the same name. No credential is issued.
+     Stop on any partial result. Record which objects exist and have the
+     owner reconcile them before any retry. Never remove a prior object.
+   - Verify the role's machine name, exact policy, one-hour token cap and
+     absence of default or inherited policies before use.
 2. For a separately reviewed gateway install, select both
    `platform_stack_keys_agent_enabled` and `platform_stack_keys_preview_only`
    as true with an empty source map. Check the certificate and login.
