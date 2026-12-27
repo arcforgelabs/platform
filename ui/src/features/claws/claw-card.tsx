@@ -160,7 +160,7 @@ function CardPicture({
 }
 
 // Keep the rain behind a solid surface, even while the icon changes colour.
-const artworkControl =
+export const artworkControl =
   'artwork-control rounded-full bg-card dark:bg-card transition-colors hover:bg-card dark:hover:bg-card hover:border-primary/60 hover:text-primary focus-visible:border-primary/60 focus-visible:text-primary data-[state=open]:border-primary/60 data-[state=open]:text-primary motion-reduce:transition-none'
 
 // Only hide controls when the pointer can reveal them. Keep keyboard and menu access.
@@ -193,13 +193,6 @@ export function ClawCard({
   const rename = useRename(claw)
   const [editingName, setEditingName] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
-  const picture: AgentPicture =
-    claw.appearance?.style === 'pixel' ? 'pixel' : 'lobsterdex'
-  const illustration = useIllustration(claw)
-  const openLink = useRef<HTMLAnchorElement>(null)
-  const [nearOpen, setNearOpen] = useState(false)
-  const [hover, setHover] = useState(false)
-  const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
   const actions = (
     <ClawActions
       claw={claw}
@@ -211,7 +204,78 @@ export function ClawCard({
     />
   )
   const nameSize = row ? 'text-base font-medium' : 'text-xl'
-  const openButton = (!claw.archive || claw.archive === 'available') && (
+  return (
+    <AgentCardFrame
+      claw={claw}
+      layout={layout}
+      details={details}
+      canOpen={!claw.archive || claw.archive === 'available'}
+      actions={actions}
+      editor={
+        editingName &&
+        !readOnly && (
+          <AgentNameInput
+            claw={claw}
+            className={nameSize}
+            onFinish={(label, restoreFocus) => {
+              setEditingName(false)
+              if (
+                label !== undefined &&
+                (label.trim() !== claw.label || claw.nameUpdate)
+              )
+                rename.mutate(label)
+              if (restoreFocus) menuButton.current?.focus()
+            }}
+          />
+        )
+      }
+      metadata={
+        <>
+          {' '}
+          {details && claw.archive && claw.archive !== 'available' && (
+            <StatusIcon claw={claw} />
+          )}
+          {!details && (
+            <>
+              <StatusIcon claw={claw} />
+              <AgentKind />
+              <CopyAgentUrl key={claw.url} url={claw.url} label={claw.label} />
+              <BackupStatus backup={backup} pending={backupsPending} />
+            </>
+          )}
+        </>
+      }
+    />
+  )
+}
+
+export function AgentCardFrame({
+  claw,
+  layout,
+  details,
+  canOpen,
+  actions,
+  editor,
+  metadata,
+}: {
+  claw: Claw
+  layout: 'poster' | 'row' | 'feature'
+  details: boolean
+  canOpen: boolean
+  actions: React.ReactNode
+  editor?: React.ReactNode
+  metadata?: React.ReactNode
+}) {
+  const row = layout === 'row'
+  const nameSize = row ? 'text-base font-medium' : 'text-xl'
+  const picture: AgentPicture =
+    claw.appearance?.style === 'pixel' ? 'pixel' : 'lobsterdex'
+  const illustration = useIllustration(claw)
+  const openLink = useRef<HTMLAnchorElement>(null)
+  const [nearOpen, setNearOpen] = useState(false)
+  const [hover, setHover] = useState(false)
+  const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
+  const openButton = canOpen && (
     <a
       ref={openLink}
       data-near={nearOpen}
@@ -317,21 +381,7 @@ export function ClawCard({
       >
         <div className={cn('min-w-0', row ? 'flex-1 basis-20' : 'flex-1')}>
           <div className='flex w-full min-w-0 items-center gap-3'>
-            {editingName && !readOnly ? (
-              <AgentNameInput
-                claw={claw}
-                className={nameSize}
-                onFinish={(label, restoreFocus) => {
-                  setEditingName(false)
-                  if (
-                    label !== undefined &&
-                    (label.trim() !== claw.label || claw.nameUpdate)
-                  )
-                    rename.mutate(label)
-                  if (restoreFocus) menuButton.current?.focus()
-                }}
-              />
-            ) : (
+            {editor || (
               <h3
                 className={cn(
                   'min-w-0 truncate leading-tight font-normal text-strong',
@@ -341,7 +391,7 @@ export function ClawCard({
                 {claw.label}
               </h3>
             )}
-            {claw.primary && !editingName && (
+            {claw.primary && !editor && (
               <Star
                 role='img'
                 aria-label={claw.label + ' is your primary agent'}
@@ -370,17 +420,7 @@ export function ClawCard({
             row ? 'gap-0 sm:gap-1' : 'mt-3'
           )}
         >
-          {details && claw.archive && claw.archive !== 'available' && (
-            <StatusIcon claw={claw} />
-          )}
-          {!details && (
-            <>
-              <StatusIcon claw={claw} />
-              <AgentKind />
-              <CopyAgentUrl key={claw.url} url={claw.url} label={claw.label} />
-              <BackupStatus backup={backup} pending={backupsPending} />
-            </>
-          )}
+          {metadata}
           {(row || details) && openButton}
           {row && actions}
         </div>
@@ -486,7 +526,7 @@ export function ClawStatus({ claw }: { claw: Claw }) {
 }
 
 // On the poster card each action sits in a top corner of the picture.
-function Corner({
+export function Corner({
   split,
   at,
   children,

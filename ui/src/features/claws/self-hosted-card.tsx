@@ -1,15 +1,32 @@
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, Server } from 'lucide-react'
+import { Ellipsis, Unplug, Power } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   localGatewayRequest,
   localGatewaysPath,
   localGatewaysQuery,
   type SelfHostedGateway,
 } from '@/lib/local-gateways-api'
-import { cn } from '@/lib/utils'
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { type states } from './agent-labels'
+import { AgentCardFrame, Corner, artworkControl } from './claw-card'
 
 export function SelfHostedCard({
   gateway,
@@ -23,67 +40,96 @@ export function SelfHostedCard({
   const { account, name, id, remote } = gateway
   const path = `${localGatewaysPath(account)}/${encodeURIComponent(id)}`
   const client = useQueryClient()
-  const canOpen = status === 'ready' && remote?.canOpen
+  const [confirm, setConfirm] = useState(false)
   const change = useMutation({
-    mutationFn: (settings: { enabled: boolean; revision: number }) =>
-      localGatewayRequest(`${path}/remote`, 'PUT', settings),
+    mutationFn: (
+      action: 'disconnect' | { enabled: boolean; revision: number }
+    ) =>
+      action === 'disconnect'
+        ? localGatewayRequest(path, 'DELETE')
+        : localGatewayRequest(`${path}/remote`, 'PUT', action),
+    onError: (error) => toast.error(error.message),
     onSettled: () =>
       client.invalidateQueries({
         queryKey: localGatewaysQuery(account).queryKey,
       }),
   })
+  const actions = gateway.owner && (
+    <Corner split={!row} at='end-4'>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant='outline'
+            size='icon'
+            className={artworkControl}
+            disabled={change.isPending}
+            aria-label={`More for ${name}`}
+          >
+            <Ellipsis />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end'>
+          {remote?.canManage && (
+            <DropdownMenuItem
+              onSelect={() =>
+                change.mutate({
+                  enabled: !remote.enabled,
+                  revision: remote.revision,
+                })
+              }
+            >
+              <Power />
+              {remote.enabled ? 'Pause remote access' : 'Enable remote access'}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => setConfirm(true)}>
+            <Unplug />
+            Disconnect
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </Corner>
+  )
   return (
-    <Card className={cn('gap-0 overflow-hidden py-0', row && 'flex-row')}>
-      <div
-        className={cn(
-          'grid h-36 shrink-0 place-items-center bg-primary/5 text-primary/70',
-          row && 'h-auto min-h-28 w-20 min-[480px]:w-28 sm:w-40'
-        )}
-      >
-        <Server aria-hidden className='size-8' />
-      </div>
-      <div className='flex min-w-0 flex-1 flex-col gap-3 p-4'>
-        <div>
-          <h3 className='text-xl font-semibold wrap-break-word'>{name}</h3>
-          <p className='mt-1 truncate text-xs text-muted-foreground'>
-            {gateway.accountName}
-          </p>
-        </div>
-
-        {remote && (canOpen || remote.canManage) && (
-          <div className='flex flex-wrap gap-2'>
-            {canOpen && (
-              <Button asChild size='sm' variant='outline'>
-                <a href={`${path}/open`} target='_blank' rel='noopener'>
-                  <ExternalLink /> Open in browser
-                </a>
-              </Button>
-            )}
-            {remote.canManage && (
-              <Button
-                size='sm'
-                variant='outline'
-                disabled={change.isPending}
-                onClick={() =>
-                  change.mutate({
-                    enabled: !remote.enabled,
-                    revision: remote.revision,
-                  })
-                }
-              >
-                {remote.enabled
-                  ? 'Pause remote access'
-                  : 'Enable remote access'}
-              </Button>
-            )}
-          </div>
-        )}
-        {change.error && (
-          <p role='alert' className='text-sm text-destructive'>
-            {change.error.message}
-          </p>
-        )}
-      </div>
-    </Card>
+    <>
+      <AgentCardFrame
+        claw={{ name: id, account, label: name, url: `${path}/open` }}
+        layout={row ? 'row' : 'poster'}
+        details
+        canOpen={
+          status === 'ready' &&
+          remote?.canOpen === true &&
+          !change.isPending &&
+          !(
+            change.isSuccess &&
+            (change.variables === 'disconnect' ||
+              change.variables.revision === remote.revision)
+          )
+        }
+        actions={actions}
+      />
+      {gateway.owner && (
+        <AlertDialog open={confirm} onOpenChange={setConfirm}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                Disconnect {name} from {gateway.accountName}?
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                This removes the agent from this account and revokes remote
+                access. The Gateway keeps running and its data stays on your
+                computer. You’ll need to pair it again to reconnect.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={() => change.mutate('disconnect')}>
+                Disconnect
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+    </>
   )
 }

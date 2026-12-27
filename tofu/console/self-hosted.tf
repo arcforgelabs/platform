@@ -1,4 +1,4 @@
-# One reviewed pilot binding. The home tunnel has no public ingress.
+# Preserve the original pilot resource addresses. The home tunnel has no public ingress.
 # All HTTP and WebSocket traffic goes through the Platform Worker.
 variable "self_hosted_pilot" {
   type = object({
@@ -19,8 +19,31 @@ variable "self_hosted_pilot" {
   }
 }
 
+variable "local_gateways" {
+  description = "Additional isolated Gateways keyed by existing enrollment UUID. Each needs its own Linux guest or container with private storage."
+  type = map(object({
+    account = string
+    owner   = string
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([for id, gateway in var.local_gateways : (
+      can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id)) &&
+      can(regex("^c[0-9a-hjkmnp-tv-z]{5}$", gateway.account)) &&
+      can(regex("^[^ @]+@[^ @]+$", gateway.owner))
+    )])
+    error_message = "Provide a valid enrollment, account and Owner email for each Local Gateway."
+  }
+}
+
 locals {
-  pilot       = var.self_hosted_pilot == null ? {} : { pilot = var.self_hosted_pilot }
+  pilot = merge(var.self_hosted_pilot == null ? {} : { pilot = var.self_hosted_pilot }, {
+    for id, gateway in var.local_gateways : id => merge(gateway, { id = id })
+  })
+  binding_suffix = { for key, gateway in local.pilot : key => key == "pilot" ? "" : "_${replace(gateway.id, "-", "")}" }
+
   pilot_hosts = { for key, config in local.pilot : key => "${config.id}-local.${var.claw_zone_name}" }
 }
 
@@ -48,6 +71,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared" "self_hosted" {
   lifecycle {
     precondition {
       condition = (
+        length(distinct(values(local.pilot_hosts))) == length(local.pilot_hosts) &&
         var.claw_zone_name != var.zone_name &&
         !endswith(var.claw_zone_name, ".${var.zone_name}") &&
         !endswith(var.zone_name, ".${var.claw_zone_name}") &&
@@ -131,26 +155,28 @@ resource "cloudflare_zero_trust_access_application" "self_hosted_report" {
   account_id           = var.account_id
   name                 = "Local Gateway pilot readiness endpoint"
   type                 = "self_hosted"
-  domain               = "${var.hostname}/api/self-hosted/report"
+  domain               = "${var.hostname}/api/self-hosted/report${each.key == "pilot" ? "" : "/${each.key}"}"
   app_launcher_visible = false
   session_duration     = "15m"
   policies             = [{ id = cloudflare_zero_trust_access_policy.self_hosted_report[each.key].id, precedence = 1 }]
 }
 
 locals {
-  self_hosted_bindings = flatten([for key, pilot in local.pilot : [
-    { type = "vpc_service", name = "SELF_HOSTED_ORIGIN", service_id = cloudflare_connectivity_directory_service.self_hosted[key].service_id },
-    { type = "plain_text", name = "SELF_HOSTED_PUBLIC_HOST", text = local.pilot_hosts[key] },
-    { type = "plain_text", name = "SELF_HOSTED_PILOT", text = jsonencode({
-      account  = pilot.account
-      id       = pilot.id
-      hostname = local.pilot_hosts[key]
-      audience = cloudflare_zero_trust_access_application.self_hosted_owner[key].aud
-      email    = lower(pilot.owner)
-    }) },
-    { type = "plain_text", name = "SELF_HOSTED_REPORT_AUD", text = cloudflare_zero_trust_access_application.self_hosted_report[key].aud },
-    { type = "secret_text", name = "SELF_HOSTED_REPORT_CLIENT_ID", text = cloudflare_zero_trust_access_service_token.self_hosted_report[key].client_id },
-  ]])
+  self_hosted_bindings = concat(length(var.local_gateways) == 0 ? [] : [
+    { type = "plain_text", name = "SELF_HOSTED_IDS", text = join(",", keys(var.local_gateways)) }
+    ], flatten([for key, pilot in local.pilot : [
+      { type = "vpc_service", name = "SELF_HOSTED_ORIGIN${local.binding_suffix[key]}", service_id = cloudflare_connectivity_directory_service.self_hosted[key].service_id },
+      { type = "plain_text", name = "SELF_HOSTED_PUBLIC_HOST${local.binding_suffix[key]}", text = local.pilot_hosts[key] },
+      { type = "plain_text", name = "SELF_HOSTED_PILOT${local.binding_suffix[key]}", text = jsonencode({
+        account  = pilot.account
+        id       = pilot.id
+        hostname = local.pilot_hosts[key]
+        audience = cloudflare_zero_trust_access_application.self_hosted_owner[key].aud
+        email    = lower(pilot.owner)
+      }) },
+      { type = "plain_text", name = "SELF_HOSTED_REPORT_AUD${local.binding_suffix[key]}", text = cloudflare_zero_trust_access_application.self_hosted_report[key].aud },
+      { type = "secret_text", name = "SELF_HOSTED_REPORT_CLIENT_ID${local.binding_suffix[key]}", text = cloudflare_zero_trust_access_service_token.self_hosted_report[key].client_id },
+  ]]))
 }
 
 resource "cloudflare_workers_custom_domain" "self_hosted" {
@@ -181,4 +207,20 @@ output "self_hosted_pilot_credentials" {
     report_id     = cloudflare_zero_trust_access_service_token.self_hosted_report["pilot"].client_id
     report_secret = cloudflare_zero_trust_access_service_token.self_hosted_report["pilot"].client_secret
   }
+}
+
+output "local_gateway_credentials" {
+  description = "Per-enrollment credentials. Deliver only the matching entry through the approved secret channel."
+  sensitive   = true
+  value = { for id, gateway in var.local_gateways : id => {
+    account    = gateway.account
+    enrollment = id
+    tunnel_token = base64encode(jsonencode({
+      a = var.account_id
+      t = cloudflare_zero_trust_tunnel_cloudflared.self_hosted[id].id
+      s = random_id.self_hosted_tunnel[id].b64_std
+    }))
+    report_id     = cloudflare_zero_trust_access_service_token.self_hosted_report[id].client_id
+    report_secret = cloudflare_zero_trust_access_service_token.self_hosted_report[id].client_secret
+  } }
 }

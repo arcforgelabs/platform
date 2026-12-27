@@ -21,7 +21,7 @@ export type RouteContext = {
   data?: ConsoleData
   sharedUsage?: UsageReader
   connectorEnabled?: boolean
-  selfHosted?: Pilot
+  selfHosted?: Pilot[]
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace
   // Plain box exports (routes/backups.ts), written by the gateway's backup

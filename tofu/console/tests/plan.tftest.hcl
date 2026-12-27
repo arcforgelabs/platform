@@ -202,11 +202,23 @@ run "self_hosted_pilot_has_only_a_private_origin" {
     keycloak_access_client_id     = "synthetic"
     keycloak_access_client_secret = "synthetic"
     console_pg_setup              = false
+    local_gateways = {
+      "e4dcd7ca-3b9a-469b-a280-791ab85e9c3b" = { account = "cabcde", owner = "owner@example.test" }
+    }
     self_hosted_pilot = {
       account = "cabcde"
       id      = "d4dcd7ca-3b9a-469b-a280-791ab85e9c3b"
       owner   = "owner@example.test"
     }
+  }
+
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_tunnel_cloudflared.self_hosted) == 2 &&
+      one([for binding in cloudflare_workers_script.console["console"].bindings : binding.type if binding.name == "SELF_HOSTED_ORIGIN_e4dcd7ca3b9a469ba280791ab85e9c3b"]) == "vpc_service" &&
+      endswith(cloudflare_zero_trust_access_application.self_hosted_report["e4dcd7ca-3b9a-469b-a280-791ab85e9c3b"].domain, "/report/e4dcd7ca-3b9a-469b-a280-791ab85e9c3b")
+    )
+    error_message = "Each additional Gateway needs a separate private origin and report application."
   }
 
   assert {

@@ -30,7 +30,23 @@ const roleOf = vi.fn(async (requestedAccount: string, uid: string) =>
 )
 const dir = { roleOf } as unknown as AccountsDirectory
 const origin = vi.fn()
+const secondId = 'e4dcd7ca-3b9a-469b-a280-791ab85e9c3b'
+const secondHost = secondId + '-local.example.test'
+const suffix = '_' + secondId.replaceAll('-', '')
+const secondOrigin = vi.fn()
 const flags = {
+  SELF_HOSTED_IDS: secondId,
+  ['SELF_HOSTED_PUBLIC_HOST' + suffix]: secondHost,
+  ['SELF_HOSTED_PILOT' + suffix]: JSON.stringify({
+    account,
+    id: secondId,
+    hostname: secondHost,
+    audience: 'second-browser',
+    email: owner.email,
+  }),
+  ['SELF_HOSTED_REPORT_AUD' + suffix]: 'second-report',
+  ['SELF_HOSTED_REPORT_CLIENT_ID' + suffix]: 'second-client',
+  ['SELF_HOSTED_ORIGIN' + suffix]: { fetch: secondOrigin },
   SELF_HOSTED_PUBLIC_HOST: hostname,
   SELF_HOSTED_PILOT: JSON.stringify({
     account,
@@ -102,25 +118,30 @@ const call = (action = '', method = 'GET', identity = owner, body?: unknown) =>
     }
   )
 
-function reportRequest(at: number, key = privateKey) {
-  return new Request(consoleOrigin + '/api/self-hosted/report', {
-    method: 'POST',
-    body: JSON.stringify({
-      at,
-      signature: sign(
-        null,
-        Buffer.from(
-          JSON.stringify(['arcforge-local-ready-v1', account, id, at])
-        ),
-        key
-      ).toString('base64url'),
-    }),
-  })
+function reportRequest(at: number, key = privateKey, enrollment = id) {
+  return new Request(
+    consoleOrigin +
+      '/api/self-hosted/report' +
+      (enrollment === id ? '' : '/' + enrollment),
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        at,
+        signature: sign(
+          null,
+          Buffer.from(
+            JSON.stringify(['arcforge-local-ready-v1', account, enrollment, at])
+          ),
+          key
+        ).toString('base64url'),
+      }),
+    }
+  )
 }
 
-const browser = (identity = owner, requestOrigin?: string) =>
+const browser = (identity = owner, requestOrigin?: string, host = hostname) =>
   openSelfHostedBrowser(
-    new Request(`https://${hostname}/dashboard`, {
+    new Request(`https://${host}/dashboard`, {
       headers: {
         cookie: 'CF_Authorization=private',
         'cf-connecting-ip': '192.0.2.20',
@@ -240,6 +261,40 @@ it('requires an assigned live Owner and independent, fresh readiness before brow
     expect(page.headers.has('access-control-allow-credentials')).toBe(false)
     expect(page.headers.get('cross-origin-opener-policy')).toBe('same-origin')
     expect(await page.text()).toBe('Gateway UI')
+    // A sibling on the same account has a separate connector, Access
+    // application and private service, even when the Owner is identical.
+    const keys = generateKeyPairSync('ed25519')
+    await db.batch([
+      db
+        .prepare(
+          'INSERT INTO local_gateway_pairings (id, account_id, owner_id, expires_at) VALUES (?, ?, ?, 1)'
+        )
+        .bind(secondId, account, owner.uid),
+      db
+        .prepare(
+          'INSERT INTO local_gateways (id, account_id, name, connector_key, paired_at) VALUES (?, ?, ?, ?, 0)'
+        )
+        .bind(
+          secondId,
+          account,
+          'Sibling',
+          keys.publicKey.export({ format: 'jwk' }).x
+        ),
+    ])
+    expect(
+      (
+        await call('/' + secondId + '/remote', 'PUT', owner, {
+          enabled: true,
+          revision: 0,
+        })
+      ).status
+    ).toBe(200)
+    clock.mockReturnValue(at + 3000)
+    expect(
+      (await report(reportRequest(at + 3000, privateKey, secondId))).status
+    ).toBe(403)
+    expect(secondOrigin).not.toHaveBeenCalled()
+    expect((await call('/' + secondId + '/open')).status).toBe(409)
     clock.mockReturnValue(at + 48_000)
     expect((await call(`/${id}/open`)).status).toBe(409)
     expect((await listedGateways())[0].remote).toMatchObject({
@@ -248,6 +303,22 @@ it('requires an assigned live Owner and independent, fresh readiness before brow
       canOpen: false,
     })
     expect((await browser()).status).toBe(403)
+    clock.mockReturnValue(at + 48_500)
+    origin.mockResolvedValueOnce(new Response())
+    expect((await report(reportRequest(at + 48_500))).status).toBe(204)
+    expect((await call('/' + id + '/open')).status).toBe(302)
+    secondOrigin.mockResolvedValueOnce(new Response())
+    expect(
+      (await report(reportRequest(at + 48_500, keys.privateKey, secondId)))
+        .status
+    ).toBe(204)
+    expect(verify).toHaveBeenLastCalledWith(
+      expect.any(Request),
+      expect.objectContaining({
+        audience: 'second-report',
+        clientId: 'second-client',
+      })
+    )
     clock.mockReturnValue(at + 49_000)
     origin.mockImplementationOnce(async () => {
       expect(
@@ -272,6 +343,16 @@ it('requires an assigned live Owner and independent, fresh readiness before brow
     expect((await listedGateways())[0].remote.status).toBe('paused')
     expect((await browser()).status).toBe(403)
     expect((await call(`/${id}`, 'DELETE')).status).toBe(200)
+    expect((await browser()).status).toBe(403)
+    expect((await call('/' + secondId + '/open')).headers.get('location')).toBe(
+      'https://' + secondHost + '/'
+    )
+    secondOrigin.mockResolvedValueOnce(new Response('Sibling UI'))
+    expect(await (await browser(owner, undefined, secondHost)).text()).toBe(
+      'Sibling UI'
+    )
+    expect((await browser(member, undefined, secondHost)).status).toBe(403)
+    expect((await call('/' + secondId, 'DELETE')).status).toBe(200)
     expect(await (await call()).json()).toEqual([])
   } finally {
     clock.mockRestore()

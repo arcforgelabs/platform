@@ -1,16 +1,23 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
-import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const [account, pairing, name] = process.argv.slice(2)
+const [account, pairing, name, build] = /* setup arguments */ process.argv.slice(2)
 if (!/^[a-zA-Z0-9_-]+$/.test(account ?? '') ||
     !/^[0-9a-f-]{36}$/.test(pairing ?? '') ||
     !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,63}$/.test(name ?? '')) {
   console.error('Usage: node pair.mjs ACCOUNT PAIRING "Gateway name"')
   process.exit(2)
+}
+
+if (build && (process.platform !== 'linux' ||
+    (build !== 'linux' && build !== 'docker') ||
+    (build === 'docker') !== existsSync('/.dockerenv'))) {
+  console.error('Run setup in the selected Linux or Docker environment.')
+  process.exit(1)
 }
 
 try {
@@ -49,9 +56,17 @@ if (!keyFile.isFile() || keyFile.isSymbolicLink() || (keyFile.mode & 0o077) !== 
 const privateKey = createPrivateKey(readFileSync(keyPath))
 const publicKey = createPublicKey(privateKey).export({ format: 'jwk' })
 const challenge = Buffer.from(JSON.stringify(['arcforge-local-v1', account, pairing, name]))
-console.log(JSON.stringify({
+const proof = JSON.stringify({
   version: 1,
   name,
   key: publicKey.x,
   signature: sign(null, challenge, privateKey).toString('base64url'),
-}))
+})
+
+if (build) {
+  const file = 'arcforge-' + pairing + '.json'
+  writeFileSync(file, proof, { mode: 0o600, flag: 'wx' })
+  console.log('Select ' + file + ' in Create agent to finish connecting.')
+} else {
+  console.log(proof)
+}

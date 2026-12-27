@@ -270,13 +270,7 @@ export function Credits({
     </div>
   )
 }
-function Estimate({
-  account,
-  local,
-}: {
-  account: string
-  local: React.ReactNode
-}) {
+function Estimate({ account }: { account: string }) {
   const { data: r, loading } = useSnapshot<Rate>(account, 'compute-estimate')
   const valid =
     r?.state === 'quoted' &&
@@ -299,7 +293,6 @@ function Estimate({
           <Cpu className='size-4' />
           Cloud compute
         </h2>
-        {local}
       </div>
       <div className='my-4 flex flex-wrap items-baseline justify-between gap-2 border-y py-4 text-sm'>
         <span>Estimated monthly cost</span>
@@ -321,7 +314,6 @@ function Estimate({
 }
 
 export function CloudAgent({
-  local,
   templateReview,
   draft,
   edit,
@@ -330,7 +322,6 @@ export function CloudAgent({
 }: {
   account: string
   name?: string
-  local: React.ReactNode
   templateReview?: React.ReactNode
   draft: Identity
   edit: () => void
@@ -362,7 +353,7 @@ export function CloudAgent({
       </div>
       {templateReview ?? (
         <div className='grid gap-4'>
-          <Estimate account={account} local={local} />
+          <Estimate account={account} />
           <Credits key={account} account={account} />
           <div className='flex flex-wrap items-center justify-between gap-3'>
             <Link

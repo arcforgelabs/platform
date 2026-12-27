@@ -37720,6 +37720,32 @@ var SELF_HOSTED_REPORT = "/api/self-hosted/report";
 var FRESH_MS = 45e3;
 var REPORT_AGE_MS = 12e3;
 var SOCKET_LEASE_MS = 25e3;
+function localRoutes(env) {
+  const legacy = selfHostedPilot(env);
+  const routes2 = legacy ? [legacy] : [];
+  const bindings = env;
+  for (const id3 of env.SELF_HOSTED_IDS?.split(",") ?? []) {
+    if (!ENROLLMENT_ID.test(id3)) return [];
+    const suffix = "_" + id3.replaceAll("-", "");
+    const route3 = selfHostedPilot({
+      ACCESS_TEAM_DOMAIN: env.ACCESS_TEAM_DOMAIN,
+      SELF_HOSTED_PILOT: bindings["SELF_HOSTED_PILOT" + suffix],
+      SELF_HOSTED_PUBLIC_HOST: bindings["SELF_HOSTED_PUBLIC_HOST" + suffix],
+      SELF_HOSTED_REPORT_AUD: bindings["SELF_HOSTED_REPORT_AUD" + suffix],
+      SELF_HOSTED_REPORT_CLIENT_ID: bindings["SELF_HOSTED_REPORT_CLIENT_ID" + suffix],
+      SELF_HOSTED_ORIGIN: bindings["SELF_HOSTED_ORIGIN" + suffix]
+    });
+    if (!route3 || route3.id !== id3 || !route3.hostname.startsWith(id3 + "-local."))
+      continue;
+    if (routes2.some(
+      (other) => other.id === id3 || other.hostname === route3.hostname || other.audience === route3.audience || other.reportAudience === route3.reportAudience || other.reportClientId === route3.reportClientId || other.origin === route3.origin
+    ))
+      return [];
+    routes2.push(route3);
+  }
+  return routes2;
+}
+__name(localRoutes, "localRoutes");
 function selfHostedPilot(env) {
   if (!env.SELF_HOSTED_PILOT || !env.SELF_HOSTED_ORIGIN || !env.SELF_HOSTED_REPORT_AUD || !env.SELF_HOSTED_REPORT_CLIENT_ID)
     return;
@@ -37807,7 +37833,11 @@ async function readReport(request) {
 }
 __name(readReport, "readReport");
 async function reportSelfHosted(request, env, data, verify2 = verifyService) {
-  const pilot = selfHostedPilot(env);
+  const path2 = new URL(request.url).pathname;
+  const legacy = selfHostedPilot(env);
+  const pilot = localRoutes(env).find(
+    (route3) => path2 === (route3.id === legacy?.id ? SELF_HOSTED_REPORT : SELF_HOSTED_REPORT + "/" + route3.id)
+  );
   if (!pilot || !data || request.method !== "POST") return denied();
   try {
     await verify2(request, {
@@ -37929,8 +37959,10 @@ function leasedSocket(upstream2, waitUntil, leaseMs = SOCKET_LEASE_MS) {
 __name(leasedSocket, "leasedSocket");
 async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = verifyAccess) {
   const began = Date.now();
-  const pilot = selfHostedPilot(env);
   const url = new URL(request.url);
+  const pilot = localRoutes(env).find(
+    (route3) => route3.hostname === url.hostname
+  );
   if (!pilot || !data || !dir || url.hostname !== pilot.hostname || url.protocol !== "https:")
     return denied();
   const access = await verify2(request, {
@@ -38001,10 +38033,11 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   const { data, dir, identity: identity3 } = ctx;
   if (!data || !dir || !identity3.uid || !ACCOUNT_ID.test(account2) || id3 && !ENROLLMENT_ID.test(id3))
     return json({ error: "not found" }, 404);
-  const pilot = ctx.selfHosted?.account === account2 ? ctx.selfHosted : void 0;
-  const eligible = pilot && identity3.email.toLowerCase() === pilot.email;
+  const routes2 = ctx.selfHosted?.filter((route3) => route3.account === account2) ?? [];
   if (action3) {
-    if (!pilot || pilot.id !== id3) return json({ error: "not found" }, 404);
+    const pilot = routes2.find((route3) => route3.id === id3);
+    if (!pilot) return json({ error: "not found" }, 404);
+    const eligible = identity3.email.toLowerCase() === pilot.email;
     await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     if (action3 === "open" && request.method === "GET") {
@@ -38048,16 +38081,17 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     const role = await authorize(dir, identity3, account2, "boxes.read");
     const db = await data.forAccount(account2);
     const { results } = await db.prepare(
-      "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
+      !routes2.length ? "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC" : "SELECT id, name, paired_at, connector_key, remote_owner, remote_revision, remote_changed_at, rpc_seen_at, tunnel_seen_at, remote_seen_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
     ).bind(account2).all();
-    if (!pilot || !results.some((gateway) => gateway.id === pilot.id))
-      return json(results);
-    const row = await pilotRow(db, pilot);
-    if (!row) return json(results.filter((gateway) => gateway.id !== pilot.id));
-    const readyForMs = remoteReadyFor(row);
+    const byId = new Map(routes2.map((route3) => [route3.id, route3]));
     return json(
-      results.map(
-        (gateway) => gateway.id === pilot.id ? {
+      results.map(({ id: id4, name, paired_at, ...row }) => {
+        const gateway = { id: id4, name, paired_at };
+        const route3 = byId.get(id4);
+        if (!route3) return gateway;
+        const eligible = identity3.email.toLowerCase() === route3.email;
+        const readyForMs = remoteReadyFor(row);
+        return {
           ...gateway,
           ...role === "owner" && eligible ? { connectorPublicKey: row.connector_key } : {},
           remote: {
@@ -38069,8 +38103,8 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
             canOpen: readyForMs > 0 && eligible && role === "owner" && row.remote_owner === identity3.uid,
             enabled: !!row.remote_owner
           }
-        } : gateway
-      )
+        };
+      })
     );
   }
   if (request.method === "POST" && !id3) {
@@ -43007,7 +43041,7 @@ async function routeApi(request, env, url, identity3, deps) {
     dir,
     data,
     connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
-    selfHosted: selfHostedPilot(env),
+    selfHosted: localRoutes(env),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
@@ -43223,7 +43257,7 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      if (url.hostname === env.SELF_HOSTED_PUBLIC_HOST)
+      if (url.hostname === env.SELF_HOSTED_PUBLIC_HOST || /^[0-9a-f-]{36}-local\./.test(url.hostname))
         return await openSelfHostedBrowser(
           request,
           env,
@@ -43231,7 +43265,7 @@ var index_default = {
           directoryFrom(env),
           ctx
         );
-      res = refusedByFreeze(request, url, env) ? paused() : url.pathname === SELF_HOSTED_REPORT ? await reportSelfHosted(request, env, consoleData(env)) : url.pathname === "/webhooks/chatwoot" ? await handleChatwootInbound(
+      res = refusedByFreeze(request, url, env) ? paused() : url.pathname === SELF_HOSTED_REPORT || url.pathname.startsWith(SELF_HOSTED_REPORT + "/") ? await reportSelfHosted(request, env, consoleData(env)) : url.pathname === "/webhooks/chatwoot" ? await handleChatwootInbound(
         request,
         env,
         () => consoleData(env)?.system()

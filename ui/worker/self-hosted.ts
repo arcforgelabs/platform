@@ -12,6 +12,7 @@ const REPORT_AGE_MS = 12_000
 const SOCKET_LEASE_MS = 25_000
 
 export type SelfHostedEnv = {
+  SELF_HOSTED_IDS?: string
   SELF_HOSTED_PILOT?: string
   SELF_HOSTED_PUBLIC_HOST?: string
   SELF_HOSTED_REPORT_AUD?: string
@@ -31,7 +32,50 @@ export type Pilot = {
   reportClientId: string
 }
 
-export function selfHostedPilot(env: SelfHostedEnv): Pilot | undefined {
+// Keep the original, unsuffixed binding and report endpoint for installed hosts.
+// Only reviewed deployments can add a private service. Never construct a fetch
+// target or look up an arbitrary binding from a request.
+export function localRoutes(env: SelfHostedEnv): Pilot[] {
+  const legacy = selfHostedPilot(env)
+  const routes = legacy ? [legacy] : []
+  const bindings = env as unknown as Record<string, unknown>
+  for (const id of env.SELF_HOSTED_IDS?.split(',') ?? []) {
+    if (!ENROLLMENT_ID.test(id)) return []
+    const suffix = '_' + id.replaceAll('-', '')
+    const route = selfHostedPilot({
+      ACCESS_TEAM_DOMAIN: env.ACCESS_TEAM_DOMAIN,
+      SELF_HOSTED_PILOT: bindings['SELF_HOSTED_PILOT' + suffix] as string,
+      SELF_HOSTED_PUBLIC_HOST: bindings[
+        'SELF_HOSTED_PUBLIC_HOST' + suffix
+      ] as string,
+      SELF_HOSTED_REPORT_AUD: bindings[
+        'SELF_HOSTED_REPORT_AUD' + suffix
+      ] as string,
+      SELF_HOSTED_REPORT_CLIENT_ID: bindings[
+        'SELF_HOSTED_REPORT_CLIENT_ID' + suffix
+      ] as string,
+      SELF_HOSTED_ORIGIN: bindings['SELF_HOSTED_ORIGIN' + suffix] as Fetcher,
+    })
+    if (!route || route.id !== id || !route.hostname.startsWith(id + '-local.'))
+      continue
+    if (
+      routes.some(
+        (other) =>
+          other.id === id ||
+          other.hostname === route.hostname ||
+          other.audience === route.audience ||
+          other.reportAudience === route.reportAudience ||
+          other.reportClientId === route.reportClientId ||
+          other.origin === route.origin
+      )
+    )
+      return []
+    routes.push(route)
+  }
+  return routes
+}
+
+function selfHostedPilot(env: SelfHostedEnv): Pilot | undefined {
   if (
     !env.SELF_HOSTED_PILOT ||
     !env.SELF_HOSTED_ORIGIN ||
@@ -178,7 +222,15 @@ export async function reportSelfHosted(
   data: ConsoleData | undefined,
   verify = verifyService
 ) {
-  const pilot = selfHostedPilot(env)
+  const path = new URL(request.url).pathname
+  const legacy = selfHostedPilot(env)
+  const pilot = localRoutes(env).find(
+    (route) =>
+      path ===
+      (route.id === legacy?.id
+        ? SELF_HOSTED_REPORT
+        : SELF_HOSTED_REPORT + '/' + route.id)
+  )
   if (!pilot || !data || request.method !== 'POST') return denied()
   try {
     await verify(request, {
@@ -339,8 +391,10 @@ export async function openSelfHostedBrowser(
   verify = verifyAccess
 ) {
   const began = Date.now()
-  const pilot = selfHostedPilot(env)
   const url = new URL(request.url)
+  const pilot = localRoutes(env).find(
+    (route) => route.hostname === url.hostname
+  )
   if (
     !pilot ||
     !data ||

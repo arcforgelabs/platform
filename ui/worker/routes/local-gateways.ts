@@ -2,6 +2,7 @@ import { ACCOUNT_ID } from '../access'
 import { authorize } from '../authz'
 import { verifyLocalProof } from '../local-gateway-proof'
 import {
+  type RemoteRow,
   ENROLLMENT_ID,
   changeRemote,
   pilotRow,
@@ -25,11 +26,13 @@ export const handleLocalGateways: Route = async (request, ctx) => {
     (id && !ENROLLMENT_ID.test(id))
   )
     return json({ error: 'not found' }, 404)
-  const pilot = ctx.selfHosted?.account === account ? ctx.selfHosted : undefined
-  const eligible = pilot && identity.email.toLowerCase() === pilot.email
+  const routes =
+    ctx.selfHosted?.filter((route) => route.account === account) ?? []
 
   if (action) {
-    if (!pilot || pilot.id !== id) return json({ error: 'not found' }, 404)
+    const pilot = routes.find((route) => route.id === id)
+    if (!pilot) return json({ error: 'not found' }, 404)
+    const eligible = identity.email.toLowerCase() === pilot.email
     await authorize(dir, identity, account, 'local-gateways.manage')
     const db = await data.forAccount(account)
     if (action === 'open' && request.method === 'GET') {
@@ -88,46 +91,54 @@ export const handleLocalGateways: Route = async (request, ctx) => {
     const db = await data.forAccount(account)
     const { results } = await db
       .prepare(
-        'SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC'
+        !routes.length
+          ? 'SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC'
+          : 'SELECT id, name, paired_at, connector_key, remote_owner, remote_revision, remote_changed_at, rpc_seen_at, tunnel_seen_at, remote_seen_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC'
       )
       .bind(account)
-      .all<{ id: string; name: string; paired_at: number }>()
-    if (!pilot || !results.some((gateway) => gateway.id === pilot.id))
-      return json(results)
-    const row = await pilotRow(db, pilot)
-    if (!row) return json(results.filter((gateway) => gateway.id !== pilot.id))
-    const readyForMs = remoteReadyFor(row)
+      .all<
+        RemoteRow & {
+          connector_key: string
+          id: string
+          name: string
+          paired_at: number
+        }
+      >()
+    const byId = new Map(routes.map((route) => [route.id, route]))
     return json(
-      results.map((gateway) =>
-        gateway.id === pilot.id
-          ? {
-              ...gateway,
-              ...(role === 'owner' && eligible
-                ? { connectorPublicKey: row.connector_key }
-                : {}),
-              remote: {
-                status: row.remote_owner
-                  ? readyForMs > 0
-                    ? 'ready'
-                    : 'unavailable'
-                  : row.remote_changed_at
-                    ? 'paused'
-                    : 'disabled',
-                lastSeen: row.remote_seen_at,
-                revision: row.remote_revision,
-                readyForMs,
-                canManage:
-                  role === 'owner' && Boolean(eligible || row.remote_owner),
-                canOpen:
-                  readyForMs > 0 &&
-                  eligible &&
-                  role === 'owner' &&
-                  row.remote_owner === identity.uid,
-                enabled: !!row.remote_owner,
-              },
-            }
-          : gateway
-      )
+      results.map(({ id, name, paired_at, ...row }) => {
+        const gateway = { id, name, paired_at }
+        const route = byId.get(id)
+        if (!route) return gateway
+        const eligible = identity.email.toLowerCase() === route.email
+        const readyForMs = remoteReadyFor(row)
+        return {
+          ...gateway,
+          ...(role === 'owner' && eligible
+            ? { connectorPublicKey: row.connector_key }
+            : {}),
+          remote: {
+            status: row.remote_owner
+              ? readyForMs > 0
+                ? 'ready'
+                : 'unavailable'
+              : row.remote_changed_at
+                ? 'paused'
+                : 'disabled',
+            lastSeen: row.remote_seen_at,
+            revision: row.remote_revision,
+            readyForMs,
+            canManage:
+              role === 'owner' && Boolean(eligible || row.remote_owner),
+            canOpen:
+              readyForMs > 0 &&
+              eligible &&
+              role === 'owner' &&
+              row.remote_owner === identity.uid,
+            enabled: !!row.remote_owner,
+          },
+        }
+      })
     )
   }
   if (request.method === 'POST' && !id) {
