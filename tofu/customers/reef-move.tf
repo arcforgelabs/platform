@@ -80,8 +80,8 @@ resource "cloudflare_dns_record" "reef_move" {
 }
 
 resource "vultr_firewall_group" "reef_move" {
-  for_each    = local.reef_move
-  description = "${each.value}: no inbound rule (tofu/customers)"
+  count       = length(local.reef_move)
+  description = "prod-gw-cw42km-02: no inbound rule (tofu/customers)"
   depends_on  = [random_bytes.reef_move]
 }
 
@@ -92,7 +92,7 @@ resource "vultr_instance" "reef_move" {
   region            = "syd"
   plan              = "vx1-g-2c-8g-120s"
   os_id             = 2760
-  firewall_group_id = vultr_firewall_group.reef_move[each.key].id
+  firewall_group_id = vultr_firewall_group.reef_move[0].id
   tags              = ["customer", "env:prod", "role:gw-staging", "client:${each.key}"]
   enable_ipv6       = false
   backups           = "disabled"
