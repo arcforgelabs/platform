@@ -72,25 +72,34 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
-### One Console plan for order #2588
+### Console release #2766
 
-This cut adds the sandbox checkout code and keeps the #2688 invitation repair.
-It refuses all three sandbox settings, even if already present. Opening a test
-order needs a separately reviewed change. This release
-changes the Worker script only. The Worker SHA-256 is
-`a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d`.
-The 234 page files are the ones #2399 deployed. A squash commit cannot name
-itself, so the tools pin those files and `<release-SHA>` below is the main
-commit that a full gateway install activated for this cut.
+Use the full installed main commit containing the reviewed 958ead5e Console
+and the release tools. Verify the #2588 deployment and rollback assets,
+refresh the private D1 recovery bookmark and confirm exactly 42 migrations
+through 0043 before starting. Keep the previous Worker serving traffic.
+
+Use the hardware login and Staff approval for the fixed migration batch.
+
+```
+sudo -n /usr/local/sbin/platform-role-direct console-d1-0055 <release-SHA> console-2766-d1
+sudo -n /usr/local/sbin/platform-role-direct console-d1-0055-status console-2766-d1
+```
+
+Require a successful journal and fresh D1 history showing 54 entries through
+0055 before opening the Worker order. On interruption stop and inspect
+history. Only a complete batch can be reconciled with
+`console-d1-0055-reconcile <release-SHA> console-2766-d1` on the same
+launcher. Never replay a partial write. Seek separate recovery approval.
 
 After owner review, production release confirmation, that install and its
 receipt check, use Samuel's existing hardware session on prod-forge-gateway.
 
 ```
-sudo -n /usr/local/sbin/platform-role-direct console-plan-2588 <release-SHA> console-2588-release
+sudo -n /usr/local/sbin/platform-role-direct console-plan-2766 <release-SHA> console-2766-release
 ```
 
-Use the same arguments with `console-plan-2588-status` for readback. The
+Use the same arguments with `console-plan-2766-status` for readback. The
 plan refuses a commit without an install receipt or without the reviewed
 Worker. It also refuses while an earlier Console order is unfinished. It
 opens the order once in the private samuel-direct-console-release journal,
@@ -111,23 +120,12 @@ sudo -n /usr/local/sbin/platform-tofu apply tofu/console <release-SHA>
 ```
 
 The apply owner checks a fresh protected saved plan under the stack lock
-before the normal approval prompt. It requires the #2688 Worker and pages as
-the live baseline, the reviewed Worker as the only change, unchanged
-bindings and listing records, the existing orders database and disabled
-pilots. Require independent review of that comparison. The digest identifies
-the plan at the prompt. No plan values go to the journal. Decline on drift
-or incomplete evidence.
-
-This cut keeps D1 at 42 verified entries through 0043 and runs no migration.
-The approved attempt appends start and end to the same private order. Read
-back through the status command. Stop on a missing end, nonzero exit, failed
-verification or uncertain outcome. Never repeat a started write. There is no
-automatic rollback. Recovery needs a separately reviewed forward cut.
-
-Verify Worker traffic, assets, bindings and access separately, then the
-invitation itself. Afterwards restore the development Console build and
-retire this command through reviewed source. Retain the journal. The
-completed #2399 order stays in the same journal, and its commands are retired.
+before the normal approval prompt. Require independent confirmation of the
+exact Worker and 226-file asset manifest, unchanged 39 bindings and listing
+records, D1 retained and pilots, attachments and Staff preview off. Decline
+on drift. Preserve both journals and check production traffic, fresh assets,
+bindings and authenticated owner views. Stop on unexpected results. A Worker
+rollback requires separate review and leaves D1 data in place.
 
 ### Console D1 history
 

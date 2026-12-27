@@ -19,13 +19,13 @@ import time
 
 TARGET = "prod-forge-gateway"
 ACCOUNT = "samuel-direct"
-# The reviewed Worker names the #2588 cut. A squash commit cannot name itself,
+# The reviewed Worker names the #2766 cut. A squash commit cannot name itself,
 # so the operator names the installed commit and the order binds to it.
-CONSOLE_WORKER = "a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d"
-CONSOLE_ORDER = "console-2588-release"
-CONSOLE_ISSUE = "https://github.com/arcforgelabs/platform/issues/2588"
+CONSOLE_WORKER = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61"
+CONSOLE_ORDER = "console-2766-release"
+CONSOLE_ISSUE = "https://github.com/arcforgelabs/platform/issues/2766"
 CONSOLE_ACCOUNT = "samuel-direct-console-release"
-CONSOLE_PLAN = ("console-plan-2588", "console-plan-2588-status")
+CONSOLE_PLAN = ("console-plan-2766", "console-plan-2766-status")
 CONSOLE_PLAN_ROOT = "/run"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
@@ -169,6 +169,8 @@ ROBOFORGE_POINT = "20261213T110540Z-a7d43421.tar.gz"
 ROBOFORGE_BUCKET = "c235hc-gw-backups"
 ROBOFORGE_TTL = 10800
 MODES = {
+    "console-d1-0055": ("Apply Console migrations 0044 through 0055", "console-d1-0055"),
+    "console-d1-0055-reconcile": ("Verify Console migrations through 0055", "console-d1-0055-reconcile"),
     "check": ("Rehearse gateway role", "role-check"),
     "tools": ("Update gateway tools only", "tools-run"),
     GRAFANA_WRITE: ("Approve Grafana paging for expired keys", "2117 grafana-key-dates"),
@@ -188,10 +190,12 @@ MODES = {
 
 
 def parse_request(argv):
+    if argv and argv[0].startswith("console-d1-0055") and argv[-1] != "console-2766-d1":
+        raise ValueError("invalid fixed direct role argv")
     if (len(argv) == 3 and argv[0] in CONSOLE_PLAN and SHA.fullmatch(argv[1])
             and argv[2] == CONSOLE_ORDER):
         return argv[1], CONSOLE_ORDER, None
-    if (len(argv) == 2 and (argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status") or SHA.fullmatch(argv[0]))
+    if (len(argv) == 2 and (argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status") or SHA.fullmatch(argv[0]))
             and JOURNAL.fullmatch(argv[1])):
         return argv[0], argv[1], None
     if (len(argv) == 3 and argv[0] in MODES and argv[0] != ROBOFORGE_RECOVERY
@@ -391,7 +395,7 @@ class Approval(JournalOwner):
         self.argv = argv
         self.sha, self.journal, self.recovery_of = parse_request(argv)
         self.mode = argv[0] if argv[0] in MODES else None
-        self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043")) else ACCOUNT
+        self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
@@ -456,7 +460,7 @@ class Approval(JournalOwner):
         self.ledger = journals, entries
 
     def authorize(self, target, sha):
-        expected = ARCHIVE_TARGET if self.mode in ("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043") else TARGET
+        expected = ARCHIVE_TARGET if self.mode in ("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055") else TARGET
         if self.mode in SURE_MODES:
             expected = SURE_TARGET
         if target != expected or sha != self.sha or self.approved is not None or self.ledger is None:
@@ -515,7 +519,7 @@ class Approval(JournalOwner):
         self.approved = (journals, who)
 
     def migration_reconciliation(self):
-        if self.mode not in ("archive-migrate-reconcile", "console-d1-0041-reconcile", "console-d1-0042-reconcile", "console-d1-0043-reconcile"):
+        if self.mode not in ("archive-migrate-reconcile", "console-d1-0041-reconcile", "console-d1-0042-reconcile", "console-d1-0043-reconcile", "console-d1-0055-reconcile"):
             raise ValueError("direct request differs from the selected operation")
         journals = self.journal_owner()
         entries = journals.journal_entries(ARCHIVE_ACCOUNT, strict=True)
@@ -607,7 +611,7 @@ def console_order(journals):
     return [row for row in rows if row.get("journal") == CONSOLE_ORDER]
 
 
-def console_2588_receipt(journals, action, digest, status, sha):
+def console_2766_receipt(journals, action, digest, status, sha):
     """Called under the ordinary apply's Console lock. No new command or grant."""
     rows = console_order(journals)
     record = dict(journal=CONSOLE_ORDER, source=sha, target="tofu/console")
@@ -616,7 +620,7 @@ def console_2588_receipt(journals, action, digest, status, sha):
             or [row["event"] for row in rows] != ["open", "start", "end"] + (["start"] if action == "end" else [])
             or any(row.get(k) != v for row in rows for k, v in record.items())
             or rows[0].get("order") != CONSOLE_ISSUE
-            or any(row.get("job") != "console-2588-plan" or row.get("caller") != "samuel"
+            or any(row.get("job") != "console-2766-plan" or row.get("caller") != "samuel"
                    or row.get("command") != "platform-tofu plan tofu/console" for row in rows[1:3])
             or rows[2].get("exit") != 0 or rows[2].get("provider_exit") != 0
             or rows[2]["tail"][:2] != ["add=0 change=1 destroy=0",
@@ -624,7 +628,7 @@ def console_2588_receipt(journals, action, digest, status, sha):
         raise ValueError("Console order requires reconciliation")
     if action == "review":
         return
-    record.update(job="console-2588-apply", caller="samuel", plan_sha256=digest,
+    record.update(job="console-2766-apply", caller="samuel", plan_sha256=digest,
                   command="platform-tofu apply tofu/console " + sha)
     if action == "end":
         if any(rows[3].get(k) != v for k, v in record.items()):
@@ -648,6 +652,14 @@ def console_plan(approval, launcher):
         entries = journals.journal_entries(account, strict=True)
         print(json.dumps([e for e in entries if e.get("journal") == CONSOLE_ORDER]))
         return 0
+    migration = [row for row in journals.journal_entries(ARCHIVE_ACCOUNT, strict=True)
+                 if row.get("journal") == "console-2766-d1"]
+    if (len(migration) != 2 or migration[0]["event"] != "start" or migration[1]["event"] != "end"
+            or migration[0]["job"] != migration[1]["job"] or migration[1]["exit"] != 0
+            or migration[1]["result"] not in ("done", "reconciled-applied")
+            or any(row["source"] != sha or row["operation"] != "console-d1-0055"
+                   or row["target"] != ARCHIVE_TARGET for row in migration)):
+        raise ValueError("Console 0055 migration receipt required")
     if console_order(journals):
         raise ValueError("Console plan already opened; reconcile the original journal")
     units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend",
@@ -662,12 +674,14 @@ def console_plan(approval, launcher):
     role.resolve(github.github, repo, github.installation_token({"contents": "read"}), sha, trains=False)
     role.ci_gate_passed(repo, sha)
     installed = role.installed_source()
-    current = Path(installed.snapshot(installed.selected()))
+    if installed.selected() != sha:
+        raise ValueError("Console release requires the active source")
+    current = Path(installed.snapshot(sha))
     tofu = approval.trusted(shelf / "sbin/platform-tofu")
     for path in (launcher, tofu):
         if path.read_bytes() != (current / "ansible/roles/gateway-runner/files" / path.name).read_bytes():
             raise ValueError("installed Console plan tools differ")
-    with tempfile.TemporaryDirectory(prefix="console-2588-", dir=CONSOLE_PLAN_ROOT) as dest:
+    with tempfile.TemporaryDirectory(prefix="console-2766-", dir=CONSOLE_PLAN_ROOT) as dest:
         installed.checkout(sha, dest)
         worker = Path(dest, "tofu/console/bundle/dist-worker/index.js").read_bytes()
         if hashlib.sha256(worker).hexdigest() != CONSOLE_WORKER:
@@ -677,7 +691,7 @@ def console_plan(approval, launcher):
             raise ValueError("Console plan session changed")
         record = dict(journal=CONSOLE_ORDER, source=sha, target="tofu/console")
         journals.journal_append(account, dict(record, event="open", order=CONSOLE_ISSUE), durable=True)
-        record.update(job="console-2588-plan", caller="samuel", command="platform-tofu plan tofu/console")
+        record.update(job="console-2766-plan", caller="samuel", command="platform-tofu plan tofu/console")
         journals.journal_append(account, dict(record, event="start"), durable=True)
         # An interruption leaves the start unresolved. Never infer success or replay.
         result = subprocess.run([str(tofu), "plan", "tofu/console"], cwd=dest, stdin=subprocess.DEVNULL,
@@ -913,7 +927,7 @@ def main(argv):
     role = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(role)
     approval = Approval(role, trusted_file, shelf, argv)
-    if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status"):
+    if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
     if argv[0] in CONSOLE_PLAN:

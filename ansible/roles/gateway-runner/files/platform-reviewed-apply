@@ -708,8 +708,10 @@ def console_listing_plan(plan, *, selected=False, full_checks=()):
     return kv, residual
 
 
-def console_2588_plan(plan):
+def console_2766_plan(plan):
     """Private comparison only. Never print plan values, addresses or diagnostics."""
+    if plan.get("variables", {}).get("staff_preview_api", {}).get("value") is not False:
+        raise Refused("Staff preview must remain off")
     (old, new, before, after, actions), _ = console_listing_plan(plan)
     if (plan.get("resource_drift") and not console_empty_tail_drift(plan)
             or plan.get("applyable") is False or outputs_change(plan)):
@@ -730,21 +732,20 @@ def console_2588_plan(plan):
             if row.get("mode") != "managed" or body["actions"] != ["update"]:
                 raise Refused("expected Worker update")
             console_artifact_fields(body, plan.get("configuration"),
-                                    expected_hash="a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d")
+                                    expected_hash="86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61")
             worker = body["after"]
-            # Cloudflare 5.29.0 getAssetManifestHash over the 234 reviewed dist
-            # files. #2399 deployed the same files, so no served page changes.
+            # Cloudflare 5.29.0 manifest of the 234 live files, then 226 reviewed files.
             manifest = "04e6b84ba82d4ef3517614205af5d5b64b2ca7190675b15f72f920e5e50f2882"
             prior = body["before"]
             prior_assets = prior.get("assets")
-            # The #2399 Worker. Match the protected refreshed baseline.
-            if prior.get("content_sha256") != "5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872":
+            # The #2588 Worker. Match the protected refreshed baseline.
+            if prior.get("content_sha256") != "a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d":
                 raise Refused("prior Console Worker identity mismatch")
             if not isinstance(prior_assets, dict) or prior_assets.get("asset_manifest_sha256") != manifest:
                 raise Refused("prior Console UI identity mismatch")
             if (worker.get("content_file") != "bundle/dist-worker/index.js"
                     or worker.get("assets", {}).get("directory") != "bundle/dist"
-                    or worker["assets"].get("asset_manifest_sha256") != manifest
+                    or worker["assets"].get("asset_manifest_sha256") != "aa0973df04817da65bb546154eb52d4f2b9f4abc8c960d4c33cc63ab9bb9152f"
                     or profile_unknown(body.get("after_unknown", {}).get("assets", {}))
                     or profile_unknown(body.get("after_unknown", {}).get("content_sha256", False))):
                 raise Refused("Console UI or Worker artifact identity mismatch")
@@ -760,14 +761,15 @@ def console_2588_plan(plan):
     if not database or not worker or worker["account_id"] != WARP_ACCOUNT or worker["script_name"] != "arcforge-console":
         raise Refused("missing Worker or orders database")
     bindings = {b["name"]: b for b in worker["bindings"]}
-    # #2588 keeps the credits-off cut. credits.tf omits all four bindings.
+    # #2766 keeps the credits-off cut. credits.tf omits all four bindings.
     # console_artifact_fields also requires identical before/after bindings.
-    forbidden = {"SANDBOX_ORDER", "SANDBOX_CHECKOUT_KEY", "SANDBOX_WEBHOOK_SECRET",
+    forbidden = {"SUPPORT_FILES", "SUPPORT_FILE_SCANNER", "STAFF_PREVIEW_ACCESS_AUD",
+                 "STAFF_PREVIEW_CLIENT_ID", "SANDBOX_ORDER", "SANDBOX_CHECKOUT_KEY", "SANDBOX_WEBHOOK_SECRET",
                  "CREDITS_MODE", "CREDIT_PACKS", "METRONOME_CONFIG", "METRONOME_API_KEY",
                  "BILLING_SHADOW", "BILLING_RATED_USAGE", "BILLING_SANDBOX_PORTAL",
                  "BILLING_SANDBOX_ACCOUNT", "BILLING_SANDBOX_WEBHOOK_SECRET", "CONSOLE_PG", "CONSOLE_PG_SYSTEM"}
-    required = {"CHECKOUT_DB", "CLAWS", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"}
-    if (not required.issubset(bindings) or len(bindings) != len(worker["bindings"])
+    required = {"CONSOLE_PG_ADMIN", "CHECKOUT_DB", "CLAWS", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"}
+    if (len(bindings) != 39 or not required.issubset(bindings) or len(bindings) != len(worker["bindings"])
             or forbidden.intersection(bindings)
             or bindings["CHECKOUT_DB"]["type"] != "d1" or bindings["CHECKOUT_DB"]["id"] != database
             or bindings["CLAWS"]["namespace_id"] != before["namespace_id"]

@@ -895,7 +895,10 @@ class RoleSelfTests(unittest.TestCase):
         # A completed earlier order stays in the journal. An unfinished one blocks.
         earlier = dict(journal="console-2399-release-5bd54359", job="console-2399-apply")
         entries = [dict(earlier, event="start")]
-        journals.journal_entries.return_value = entries
+        migration = []
+        journals.journal_entries.side_effect = lambda account, **kw: (
+            migration if account == direct.ARCHIVE_ACCOUNT else entries)
+        request.role.installed_source.return_value.selected.return_value = SHA
         def append(account, event, *, durable):
             self.assertEqual(account, "samuel-direct-console-release")
             self.assertTrue(durable)
@@ -926,6 +929,12 @@ class RoleSelfTests(unittest.TestCase):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(name)
             launcher = request.shelf / "sbin/platform-role-direct"
+            approved = dict(journal="console-2766-d1", source=SHA, target="arcforge-console-orders",
+                            operation="console-d1-0055", job="approval")
+            for row in (dict(approved, event="start"), dict(approved, event="end", exit=0, result="done")):
+                with self.assertRaisesRegex(ValueError, "migration receipt"):
+                    direct.console_plan(request, launcher)
+                migration.append(row)
             with self.assertRaisesRegex(ValueError, "earlier Console order"):
                 direct.console_plan(request, launcher)
             run.assert_not_called()

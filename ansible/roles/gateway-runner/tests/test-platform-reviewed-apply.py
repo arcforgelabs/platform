@@ -1852,7 +1852,7 @@ class C0testRebuild(unittest.TestCase):
                 oc.route(text)
 
 
-class Console2588(unittest.TestCase):
+class Console2766(unittest.TestCase):
     def setUp(self):
         self.direct = load("console_direct", FILES / "platform-role-direct")
         self.provider = load("console_provider", FILES / "platform-ordinary-provider")
@@ -1864,13 +1864,15 @@ class Console2588(unittest.TestCase):
         def listing(rows):
             return dict(account_id=self.account, namespace_id="kv", id="id", key_name="claws",
                         value=json.dumps(rows, separators=(",", ":")))
-        worker = dict(account_id=self.account, script_name="arcforge-console", content_sha256="5014a42c50864bad777e7a2a12b08650b33feb59c22f4b74ab53b1767dc4f872",
+        worker = dict(account_id=self.account, script_name="arcforge-console", content_sha256="a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d",
                       content_file="bundle/dist-worker/index.js",
                       assets=dict(directory="bundle/dist", asset_manifest_sha256=self.manifest),
                       bindings=[dict(name="CLAWS", namespace_id="kv", type="kv_namespace"),
                                 dict(name="CHECKOUT_DB", id="orders", type="d1")] + [
                                     dict(type="secret_text", name=name, text="fixture")
                                     for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET")])
+        worker["bindings"].append(dict(name="CONSOLE_PG_ADMIN", type="hyperdrive", id="admin"))
+        worker["bindings"].extend(dict(name=f"FIXTURE_{i}", type="plain_text", text="on") for i in range(34))
         db = dict(id="orders", account_id=self.account, name="arcforge-console-orders")
         def resource(address, old, new):
             return dict(address=address, type=address.split(".")[0], mode="managed",
@@ -1880,7 +1882,22 @@ class Console2588(unittest.TestCase):
         self.worker = resource('cloudflare_workers_script.console["console"]', worker,
                                dict(worker, content_sha256=self.hash))
         self.db = resource("cloudflare_d1_database.orders[0]", db, db)
+        self.worker["change"]["after"]["assets"]["asset_manifest_sha256"] = "aa0973df04817da65bb546154eb52d4f2b9f4abc8c960d4c33cc63ab9bb9152f"
         self.plan = plan(self.kv, self.worker, self.db)
+        self.plan["variables"] = {"staff_preview_api": {"value": False}}
+
+    def test_staff_and_support_stay_off(self):
+        for setting in (None, True, 0, "false"):
+            bad = copy.deepcopy(self.plan)
+            bad["variables"]["staff_preview_api"]["value"] = setting
+            with self.assertRaises(ra.Refused):
+                ra.console_2766_plan(bad)
+        for name in ("STAFF_PREVIEW_ACCESS_AUD", "STAFF_PREVIEW_CLIENT_ID", "SUPPORT_FILES", "SUPPORT_FILE_SCANNER"):
+            bad = copy.deepcopy(self.plan)
+            for side in ("before", "after"):
+                bad["resource_changes"][1]["change"][side]["bindings"][-1]["name"] = name
+            with self.assertRaises(ra.Refused):
+                ra.console_2766_plan(bad)
 
     def test_no_sandbox_even_if_already_bound(self):
         for name in ("SANDBOX_ORDER", "SANDBOX_CHECKOUT_KEY", "SANDBOX_WEBHOOK_SECRET"):
@@ -1890,10 +1907,10 @@ class Console2588(unittest.TestCase):
                 for side in ("before", "after"):
                     change[side]["bindings"].append(dict(name=name, type="plain_text" if name == "SANDBOX_ORDER" else "secret_text", text="fixture"))
                 with self.assertRaises(ra.Refused):
-                    ra.console_2588_plan(bad)
+                    ra.console_2766_plan(bad)
 
     def test_private_comparison(self):
-        ra.console_2588_plan(self.plan)
+        ra.console_2766_plan(self.plan)
         for mutate in (
             lambda a: a[1]["change"]["before"].update(content_sha256="a"*64),
             lambda a: a[1]["change"]["before"]["assets"].update(asset_manifest_sha256="b"*64),
@@ -1922,17 +1939,17 @@ class Console2588(unittest.TestCase):
             bad = copy.deepcopy(self.plan)
             mutate(bad["resource_changes"])
             with self.assertRaises(ra.Refused):
-                ra.console_2588_plan(bad)
+                ra.console_2766_plan(bad)
         for side in ("before", "after"):
             self.worker["change"][side]["bindings"].append(dict(name="BILLING_SHADOW"))
         with self.assertRaises(ra.Refused):
-            ra.console_2588_plan(self.plan)
+            ra.console_2766_plan(self.plan)
 
     def test_private_refusal_labels(self):
         shell = (FILES / "platform-tofu").read_text()
-        compare = shell[shell.index("console_2588_compare() {"):shell.index("\napply() {")]
+        compare = shell[shell.index("console_2766_compare() {"):shell.index("\napply() {")]
         def check(raw, label=None, root=FILES):
-            result = subprocess.run(["bash", "-c", compare + '\nTOOLS="$1"; console_2588_compare', "bash",
+            result = subprocess.run(["bash", "-c", compare + '\nTOOLS="$1"; console_2766_compare', "bash",
                                      str(root.parent)], input=raw, text=True, capture_output=True)
             self.assertEqual(result.stdout, "")
             self.assertEqual(result.returncode, int(label is not None))
@@ -1986,7 +2003,7 @@ class Console2588(unittest.TestCase):
         self.assertIn('dest: "{{ platform_libexec_dir }}/platform-operator-command"',
                       (role / "tasks/scripts.yml").read_text())
         shell = (FILES / "platform-tofu").read_text()
-        receipt = shell[shell.index("console_2588_receipt() {"):shell.index("console_2588_compare() {")]
+        receipt = shell[shell.index("console_2766_receipt() {"):shell.index("console_2766_compare() {")]
         branch = shell[shell.index('  elif [ "$stack" = tofu/console ] &&\n'):]
         check = branch[:branch.index("    tofu plan")]
         self.assertIn('[ "$(sha256sum <bundle/dist-worker/index.js)" = "' + self.hash + '  -" ]', check)
@@ -2009,11 +2026,11 @@ def trusted_file(path):
     return Path(%r)
 def private_journal(path, trusted):
     assert path.parent.name == "samuel-direct-console-release"
-def console_2588_receipt(journals, action, digest, status, sha):
+def console_2766_receipt(journals, action, digest, status, sha):
     assert callable(journals.journal_entries) and callable(journals.journal_append)
     print(action, digest, status, sha)
 """ % (fixed, str(selector)))
-            script = receipt + 'console_2588_receipt review fixture 0 commit\n'
+            script = receipt + 'console_2766_receipt review fixture 0 commit\n'
             def invoke():
                 return subprocess.run(["bash", "-ec", script], capture_output=True, text=True,
                                       env={"TOOLS": str(shelf), "PATH": os.environ["PATH"]})
@@ -2024,6 +2041,24 @@ def console_2588_receipt(journals, action, digest, status, sha):
             misplaced.parent.mkdir(parents=True)
             selector.rename(misplaced)
             self.assertNotEqual(invoke().returncode, 0)
+
+    def test_publication_guard_requires_active_commit_and_excludes_writer(self):
+        shell = (FILES / "platform-tofu").read_text()
+        guard = shell[shell.index("console_2766_active() {"):shell.index("console_2766_receipt() {")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sbin").mkdir()
+            (root / "sbin/platform-role-self").write_text(
+                "class installed_source:\n    def selected(self): return 'active'\n")
+            script = guard + """
+die() { exit 1; }
+LOCK_DIR="$1"; TOOLS="$1"
+console_2766_active "$2"
+if flock -xn "$1/gateway-tools.lock" true; then exit 2; fi
+exit 0
+"""
+            for requested, result in (("retained", 1), ("active", 0)):
+                self.assertEqual(subprocess.run(["bash", "-c", script, "bash", tmp, requested]).returncode, result)
 
     def test_native_scope_and_journal(self):
         argv = ["apply", "tofu/console", self.sha]
@@ -2042,17 +2077,17 @@ def console_2588_receipt(journals, action, digest, status, sha):
         for bad in (argv + ["extra"], argv[:2] + [SHA[:12]], ["apply", "tofu/github", self.sha]):
             self.assertFalse(self.provider.console_apply(bad))
         base = dict(journal=self.direct.CONSOLE_ORDER, source=self.sha, target="tofu/console")
-        job = dict(base, job="console-2588-plan", caller="samuel", command="platform-tofu plan tofu/console")
+        job = dict(base, job="console-2766-plan", caller="samuel", command="platform-tofu plan tofu/console")
         earlier = dict(journal="console-2688-release", job="console-2688-apply")
         entries = [dict(earlier, event="start"), dict(earlier, event="end", exit=0)]
         journals = types.SimpleNamespace(journal_file=lambda _: None, journal_entries=lambda *a, **kw: entries,
                                          journal_append=lambda _, value, durable: entries.append(value))
         def call(action, digest="a"*64, status="0", sha=self.sha):
-            self.direct.console_2588_receipt(journals, action, digest, status, sha)
+            self.direct.console_2766_receipt(journals, action, digest, status, sha)
         with patch.object(self.direct, "private_journal"):
             with self.assertRaises(ValueError):
                 call("start")
-            entries.extend([dict(base, event="open", order="https://github.com/arcforgelabs/platform/issues/2588"),
+            entries.extend([dict(base, event="open", order="https://github.com/arcforgelabs/platform/issues/2766"),
                             dict(job, event="start"), dict(job, event="end", exit=0, provider_exit=0,
                             tail=["add=0 change=1 destroy=0", "resources=cloudflare_workers_script.console"])])
             call("review")
