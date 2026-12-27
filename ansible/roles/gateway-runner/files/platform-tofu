@@ -3420,19 +3420,31 @@ except (KeyError, TypeError, ValueError, AttributeError):
 PY
 }
 
-# Only the reviewed #2588 cut, under the existing role and stack locks.
-console_2588_receipt() {
+# Only the reviewed #2766 cut, under the existing role and stack locks.
+console_2766_active() {
+  # Stack and role are already locked. Never wait in reverse lock order.
+  exec 6>"$LOCK_DIR/gateway-tools.lock"
+  flock -s -n 6 || die "Console publication busy"
+  python3 -I - "$TOOLS" "$1" <<'PYTHON' || die "Console source no longer active"
+import runpy, sys
+role = runpy.run_path(sys.argv[1] + "/sbin/platform-role-self")
+if role["installed_source"]().selected() != sys.argv[2]:
+    raise SystemExit(1)
+PYTHON
+}
+
+console_2766_receipt() {
   python3 -I - "$TOOLS" "$@" <<'PYTHON'
 import runpy, sys, types
 root, action, digest, status, sha = sys.argv[1:]
 owner = runpy.run_path(root + "/sbin/platform-role-direct")
 role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
 journals = owner["JournalOwner"](role, owner["trusted_file"], "samuel-direct-console-release").journal_owner()
-owner["console_2588_receipt"](journals, action, digest, status, sha)
+owner["console_2766_receipt"](journals, action, digest, status, sha)
 PYTHON
 }
 
-console_2588_compare() {
+console_2766_compare() {
   python3 -I -c '
 import runpy, sys
 stage = "loader"
@@ -3441,7 +3453,7 @@ try:
     stage = "input"
     plan = rules["console_listing_json"](sys.stdin.read())
     stage = "structure"
-    rules["console_2588_plan"](plan)
+    rules["console_2766_plan"](plan)
 except Exception as exc:
     # Only constant labels leave the private comparison. Never render a plan,
     # exception, dynamic field name, address or traceback.
@@ -3605,19 +3617,20 @@ PY
       *) die "unknown staging plan verdict" ;;
     esac
   elif [ "$stack" = tofu/console ] &&
-      [ "$(sha256sum <bundle/dist-worker/index.js)" = "a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d  -" ]; then
+      [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended Console operator required"
     trusted "$TOOLS/sbin/platform-role-direct"
     trusted "$TOOLS/sbin/platform-reviewed-apply"
     trusted "$TOOLS/sbin/platform-role-self"
+    console_2766_active "$sha"
     tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Console saved plan unavailable"
-    tofu show -json "$tmp/tfplan" 2>/dev/null | console_2588_compare || die "Console comparison failed"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | console_2766_compare || die "Console comparison failed"
     console_digest="$(sha256sum <"$tmp/tfplan")"
     console_digest="${console_digest%% *}"
-    console_2588_receipt review "$console_digest" 0 "$sha" || die "Console order is not ready"
-    echo "Console #2588: 0 add, 1 update, 0 destroy. Checkout code only. Sandbox off."
-    echo "Pages, bindings and listings unchanged, pilots off, orders target preserved. SHA256 $console_digest"
+    console_2766_receipt review "$console_digest" 0 "$sha" || die "Console order is not ready"
+    echo "Console #2766: 0 add, 1 update, 0 destroy. Reviewed Worker and assets. Staff preview off."
+    echo "Bindings and listings unchanged, pilots off, orders target preserved. SHA256 $console_digest"
   else
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   fi
@@ -3714,12 +3727,12 @@ for row in json.load(sys.stdin)["resource_changes"]:
   fi
   if [ -n "$console_digest" ]; then
     [ "$(sha256sum <"$tmp/tfplan")" = "$console_digest  -" ] || die "Console plan changed"
-    console_2588_receipt start "$console_digest" 0 "$sha" || die "Console start refused"
+    console_2766_receipt start "$console_digest" 0 "$sha" || die "Console start refused"
     set +e
     ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
     console_exit=$?
     set -e
-    console_2588_receipt end "$console_digest" "$console_exit" "$sha" || die "Console end missing; reconcile"
+    console_2766_receipt end "$console_digest" "$console_exit" "$sha" || die "Console end missing; reconcile"
     [ "$console_exit" = 0 ] || die "Console apply failed; reconcile the receipt"
     echo "Console saved plan applied. Verify the live release."
     return

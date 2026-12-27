@@ -28,6 +28,35 @@ def historical_manifest(path, filename):
 
 
 class History(unittest.TestCase):
+    def test_0055_refuses_partial_history_and_checks_again_after_approval(self):
+        _, names = m.history_manifest(ROOT)
+        role, sha = types.SimpleNamespace(PATH="/fixed"), "a"*40
+        with (patch.object(m, "checked_history") as history, patch.object(m, "run_migrations", return_value=0) as run):
+            direct = Mock()
+            for count in (0, 41, 43, 53, 54):
+                history.return_value = names, names[:count]
+                with self.assertRaisesRegex(m.Refused, "0043"):
+                    m.release_0055(role, ROOT, [], direct, sha, None)
+            direct.authorize.assert_not_called()
+            start, end = (names, names[:42]), (names, names)
+            history.side_effect = [start, end]
+            with self.assertRaisesRegex(m.Refused, "during approval"):
+                m.release_0055(role, ROOT, [], direct, sha, None)
+            run.assert_not_called()
+            direct.reset_mock()
+            history.side_effect = [start, start, end]
+            self.assertEqual(m.release_0055(role, ROOT, [], direct, sha, None), 0)
+            direct.authorize.assert_called_once_with("arcforge-console-orders", sha)
+            run.assert_called_once_with(role, ROOT, [], "--support-only")
+            direct.finish.assert_called_once_with(0)
+            history.side_effect = [start, end]
+            with self.assertRaisesRegex(m.Refused, "incomplete"):
+                m.release_0055(role, ROOT, [], direct, sha, "prior")
+            self.assertEqual(m.release_0055(role, ROOT, [], direct, sha, "prior"), 0)
+            direct.finish_migration_reconciliation.assert_called_once_with("prior", 0)
+            run.assert_called_once()
+
+
     def test_only_a_verified_prefix_is_reported(self):
         _, names = m.history_manifest(ROOT)
         self.assertEqual((len(names), names[41][:4], names[-1][:4]), (54, "0043", "0055"))

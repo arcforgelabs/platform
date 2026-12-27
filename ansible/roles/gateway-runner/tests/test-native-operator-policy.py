@@ -146,10 +146,10 @@ class RehearsalPolicy(unittest.TestCase):
 
     def test_console_plan_admission_pins_order_and_exact_source_form(self):
         sha = SHA
-        order = "console-2588-release"
+        order = "console-2766-release"
         with mock.patch.object(owner, "load"), mock.patch.object(
                 owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
-            for command in ("console-plan-2588", "console-plan-2588-status"):
+            for command in ("console-plan-2766", "console-plan-2766-status"):
                 with self.assertRaisesRegex(ValueError, "checking installed owner"):
                     owner.native_admission([command, sha, order], direct_role=True)
                 self.assertTrue(verify.call_args.args[0].endswith("/sbin/platform-role-direct"))
@@ -164,14 +164,17 @@ class RehearsalPolicy(unittest.TestCase):
     def test_reason_command_reaches_installed_owner_check_only_for_exact_forms(self):
         with mock.patch.object(owner, "load"), mock.patch.object(
                 owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
-            for argv in (["console-d1-0043", SHA, "reef-check"],
+            for argv in (["console-d1-0055", SHA, "console-2766-d1"],
+                         ["console-d1-0055-reconcile", SHA, "console-2766-d1"],
+                         ["console-d1-0055-status", "console-2766-d1"],
+                         ["console-d1-0043", SHA, "reef-check"],
                          ["console-d1-0043-reconcile", SHA, "reef-check"],
                          ["console-d1-0043-status", "reef-check"]):
                 with self.assertRaisesRegex(ValueError, "checking installed owner"):
                     owner.native_admission(argv, direct_role=True)
                 self.assertTrue(verify.call_args.args[0].endswith("/sbin/platform-role-direct"))
                 verify.reset_mock()
-                for invalid in (argv + ["--sql"], [argv[0].replace("0043", "0044"), *argv[1:]]):
+                for invalid in (argv + ["--sql"], [argv[0].replace("0043", "0044").replace("0055", "0056"), *argv[1:]]):
                     with self.assertRaisesRegex(ValueError, "invalid fixed direct role"):
                         owner.native_admission(invalid, direct_role=True)
                     verify.assert_not_called()
@@ -197,6 +200,12 @@ class RehearsalPolicy(unittest.TestCase):
         self.assertIn(
             f"samuel ALL=(root) NOPASSWD: {command} ^console-d1-0043(-reconcile)? [0-9a-f]{{40}} {journal}, "
             f"{command} ^console-d1-0043-status {journal}",
+            sudo.splitlines(),
+        )
+
+        self.assertIn(
+            f"samuel ALL=(root) NOPASSWD: {command} ^console-d1-0055(-reconcile)? [0-9a-f]{{40}} console-2766-d1$, "
+            f"{command} ^console-d1-0055-status console-2766-d1$",
             sudo.splitlines(),
         )
 
@@ -250,7 +259,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_mint_scripts=[], inventory_hostname=host,
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
-                self.assertEqual(route + " ^console-plan-2588(-status)? [0-9a-f]{40} console-2588-release$" in sudo, offered)
+                self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
