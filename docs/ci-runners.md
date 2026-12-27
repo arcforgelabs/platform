@@ -44,7 +44,8 @@ newer image.
 
 ## Change or fall back
 
-Run from the Platform checkout with Python 3 and GitHub CLI. On Windows use
+Run from the Platform checkout with Python 3.9+ and GitHub CLI 2.48.0 or newer.
+Every command uses `gh api --slurp`, including rollback. On Windows use
 `py -3` in place of `python3`. Use one operator at a time. The two GitHub
 variables have no shared transaction. The command checks each write and
 clears any hidden paid choice before it removes a legacy box override.
@@ -68,7 +69,8 @@ interrupted write. The command does not change budgets or cancel active runs.
 
 Keep local off until the workflow has landed and an isolated one-job runner
 is available. The selector checks the existing private repository and fork
-rules and requires access to read the organization group. For this lookup, GitHub requires `admin:org` on classic
+rules and requires access to read the organization group. For this lookup,
+GitHub requires `admin:org` on classic
 or OAuth tokens, or read access to organization self-hosted runners on a
 fine-grained credential. Use the approved operator identity. Keep all
 operator credentials outside guests. Restrict
@@ -89,6 +91,6 @@ Only the extensions job on a first-attempt push to main can use this route.
 PRs, dispatches, release branches and retries remain on GitHub in local mode.
 For a single job, switch back to `native` as soon as it starts. Leave local
 enabled only with a supervisor that replaces each spent runner after cleanup
-and repeats admission checks. An offline runner can leave work queued. There is no automatic provider
-switch. Run `native`, cancel only the affected run and choose **Re-run all
+and repeats admission checks. An offline runner can leave work queued.
+There is no automatic provider switch. Run `native`, cancel only the affected run and choose **Re-run all
 jobs** to repeat preflight. Re-running failed jobs alone can reuse old outputs.
