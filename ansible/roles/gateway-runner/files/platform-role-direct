@@ -605,11 +605,39 @@ REEF_STAGE_ORDER = "reef-2779-stage"
 REEF_STAGE_STACK = "tofu/customers@box-cw42km"
 
 
+def reef_refresh(row, staged):
+    # Computed-only provider observations can change between reads. Never
+    # exempt identity, attachment, routing, access or billable configuration.
+    source = 'module.team_cloud["cw42km"].'
+    tunnel = {"status", "conns_active_at", "conns_inactive_at"}
+    allowed = {
+        source + "vultr_instance.gateway": {"kvm"},
+        source + "vultr_block_storage.worktrees": {"pending_charges"},
+        source + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway": tunnel,
+    }
+    if staged:
+        allowed.update({
+            'vultr_instance.reef_move["cw42km"]': {"kvm"},
+            'vultr_block_storage.reef_move["cw42km"]': {"pending_charges"},
+            "vultr_firewall_group.reef_move[0]": {"date_modified"},
+            'cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"]': tunnel,
+        })
+    addr, change = row.get("address"), row.get("change", {})
+    if (addr not in allowed or row.get("mode") != "managed" or row.get("previous_address")
+            or row.get("deposed") or change.get("actions") != ["update"]
+            or change.get("importing") is not None or change.get("after_unknown")):
+        return False
+    before, after = change["before"], change["after"]
+    return (bool(before.get("id")) and before.get("id") == after.get("id")
+            and {k: v for k, v in before.items() if k not in allowed[addr]}
+            == {k: v for k, v in after.items() if k not in allowed[addr]})
+
+
 def reef_stage_plan(plan, *, empty=False):
     """Permit only the reviewed staging additions. Never emit raw plan values."""
     if (plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes")
-            or plan.get("resource_drift") or any(row.get("actions") != ["no-op"]
-                                                 for row in plan.get("output_changes", {}).values())):
+            or any(not reef_refresh(row, empty) for row in plan.get("resource_drift", []))
+            or any(row.get("actions") != ["no-op"] for row in plan.get("output_changes", {}).values())):
         raise ValueError("Reef plan contains drift, deferred work or output changes")
     expected = {
         kind + '.reef_move["cw42km"]' for kind in (

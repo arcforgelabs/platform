@@ -87,7 +87,10 @@ sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 While reef-move.tf is present, the attended job accepts only ten additions.
 It records the plan digest and source in the private samuel-direct-reef-stage
 journal, checks the digest again, and records the start before the apply.
-A clean second plan closes reef-2779-stage. A missing end or failed apply
+A clean second plan binds both servers, addresses and work disks in the private
+receipt and closes reef-2779-stage. Only computed tunnel activity, instance
+console links, pending disk charges and the new firewall modification date
+can refresh on the named resources. A missing end or failed apply
 requires reconciliation under the box lock. Do not replay or clear the
 journal. Do not use this stage to transfer data, admit customer traffic or
 retire either host. Those changes require their own reviewed cuts.

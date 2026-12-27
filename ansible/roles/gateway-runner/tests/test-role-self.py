@@ -887,6 +887,21 @@ class RoleSelfTests(unittest.TestCase):
         listing = b"  # cloudflare_workers_kv.claws will be updated in-place\nPlan: 0 to add, 1 to change, 0 to destroy.\n"
         self.assertIn("resources=cloudflare_workers_kv.claws", direct.console_plan_tail(listing))
 
+    def test_reef_only_accepts_named_computed_refreshes(self):
+        direct = rs.load("reef_refresh", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        row = dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',
+                   change=dict(actions=["update"], before=dict(id="same", pending_charges=1),
+                               after=dict(id="same", pending_charges=2)))
+        self.assertTrue(direct.reef_refresh(row, False))
+        for key in ("id", "attached_to_instance", "size_gb", "region", "kvm"):
+            with mock.patch.dict(row["change"]["after"], {key: "other"}):
+                self.assertFalse(direct.reef_refresh(row, True))
+        row["address"] = 'vultr_block_storage.reef_move["cw42km"]'
+        self.assertFalse(direct.reef_refresh(row, False))
+        self.assertTrue(direct.reef_refresh(row, True))
+        row["address"] = 'vultr_block_storage.reef_move["other"]'
+        self.assertFalse(direct.reef_refresh(row, True))
+
     def test_reef_stage_protects_current_writer_and_checks_convergence(self):
         direct = rs.load("reef_plan", os.path.join(HERE, "..", "files", "platform-role-direct"))
         domain = "cw42km-02-build.arcforge.space"
@@ -946,6 +961,12 @@ class RoleSelfTests(unittest.TestCase):
         new, disk = proposed["vultr_instance"], proposed["vultr_block_storage"]
         new.update(main_ip="8.8.8.8", id="00000000-0000-4000-8000-000000000003")
         disk.update(id="00000000-0000-4000-8000-000000000004", attached_to_instance=new["id"])
+        health = dict(mode="managed", address='cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"]',
+                      change=dict(actions=["update"], before=dict(id="t", status="inactive"),
+                                  after=dict(id="t", status="healthy")))
+        plan["resource_drift"] = [health]
+        with mock.patch.dict(health["change"]["after"], dict(name="other")), self.assertRaises(ValueError):
+            direct.reef_handoff(plan)
         binding = direct.reef_handoff(plan)
         self.assertEqual(binding["new"], dict(server_id=new["id"], disk_id=disk["id"], public_ips=["8.8.8.8"]))
         for obj, mutation in ((new, dict(main_ip=old["main_ip"])), (new, dict(main_ip="127.0.0.1")),
