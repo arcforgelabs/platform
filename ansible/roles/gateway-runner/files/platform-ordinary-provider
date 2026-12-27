@@ -145,7 +145,7 @@ def native_probe(argv):
         raise ValueError("native SSH qualification command failed or timed out") from None
 
 
-CONSOLE_WORKER = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61"
+CONSOLE_WORKER = "93663ad8224d458da1fbf8caed5a05f48d11d077702deee6e985c27b94753584"
 
 
 def console_apply(argv):
@@ -163,6 +163,8 @@ def console_release(argv, source):
     digest = hashlib.sha256(worker.read_bytes()).hexdigest()
     if digest == "a7ce8f73ef4a3cb13ea8e5d6a03d11931f0aafa202a0d5290e9eceeafe2a199d":
         raise ValueError("retired Console checkout release")
+    if digest == "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61":
+        raise ValueError("retired Console image upload build")
     return digest == CONSOLE_WORKER
 
 

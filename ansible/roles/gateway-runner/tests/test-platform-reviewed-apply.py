@@ -1882,7 +1882,7 @@ class Console2766(unittest.TestCase):
         self.worker = resource('cloudflare_workers_script.console["console"]', worker,
                                dict(worker, content_sha256=self.hash))
         self.db = resource("cloudflare_d1_database.orders[0]", db, db)
-        self.worker["change"]["after"]["assets"]["asset_manifest_sha256"] = "aa0973df04817da65bb546154eb52d4f2b9f4abc8c960d4c33cc63ab9bb9152f"
+        self.worker["change"]["after"]["assets"]["asset_manifest_sha256"] = "50f174fef2c4d04c1c8b175b1cc01e892801a72580c8f152390a70c8feb5ee27"
         self.plan = plan(self.kv, self.worker, self.db)
         self.plan["variables"] = {"staff_preview_api": {"value": False}}
 
@@ -2069,6 +2069,10 @@ exit 0
             worker.parent.mkdir(parents=True)
             worker.write_bytes(b"development Worker")
             self.assertFalse(self.provider.console_release(argv, source))
+            with patch.object(self.provider.hashlib, "sha256") as digest:
+                digest.return_value.hexdigest.return_value = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61"
+                with self.assertRaisesRegex(ValueError, "retired Console image"):
+                    self.provider.console_release(argv, source)
             worker.write_bytes(b"reviewed Worker")
             with patch.object(self.provider, "CONSOLE_WORKER", hashlib.sha256(b"reviewed Worker").hexdigest()):
                 self.assertTrue(self.provider.console_release(argv, source))

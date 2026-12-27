@@ -1,0 +1,1 @@
+import{r as _}from"./general-BlGocWOb.js";var $=_;export{$ as component};

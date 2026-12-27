@@ -617,6 +617,9 @@ async function customerRoute(
       'send {body, requestId?}'
     )
     if ('image' in v) {
+      const on = filesOn(ctx)
+      if (!on || !(await takesFiles(on.db, on.desk, ticket)))
+        throw new HttpError(404, 'not found')
       if (!('requestId' in v) || typeof v.image !== 'string')
         throw new HttpError(400, 'Invalid attachment.')
       decodeImage(v.image)

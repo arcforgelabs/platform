@@ -39910,6 +39910,9 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       "send {body, requestId?}"
     );
     if ("image" in v2) {
+      const on = filesOn(ctx);
+      if (!on || !await takesFiles(on.db, on.desk, ticket))
+        throw new HttpError(404, "not found");
       if (!("requestId" in v2) || typeof v2.image !== "string")
         throw new HttpError(400, "Invalid attachment.");
       decodeImage(v2.image);

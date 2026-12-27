@@ -330,6 +330,20 @@ describe('support tickets, customer side', () => {
     expect(saved.data.ticket.title).toBe('Support request')
     expect(saved.data.messages).toHaveLength(1)
   })
+  it('blocks direct image uploads without using up the text reply key', async () => {
+    const made = await call(USER, 'POST', base, { body: 'Hello' })
+    const path = base + '/' + made.data.ticket.id
+    const payload = { body: 'Follow up', requestId: 'same-message-key' }
+    const image = 'data:image/webp;base64,' + btoa('RIFF0000WEBPxxxx')
+    expect(
+      (await call(USER, 'POST', path + '/messages', { ...payload, image }))
+        .status
+    ).toBe(404)
+    expect((await call(USER, 'POST', path + '/messages', payload)).status).toBe(
+      201
+    )
+    expect((await call(USER, 'GET', path)).data.messages).toHaveLength(2)
+  })
   it('replays the accepted reply without reopening the ticket or allowing changed input', async () => {
     const made = await call(USER, 'POST', base, { body: 'Hello' })
     const path = base + '/' + made.data.ticket.id

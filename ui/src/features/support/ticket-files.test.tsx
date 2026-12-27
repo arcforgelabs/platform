@@ -124,12 +124,10 @@ it('refuses a wrong type or size before it sends', async () => {
   expect(sent).toEqual([])
 })
 
-it('offers images only while files are off', async () => {
-  const { s, input } = await open(undefined, [])
+it('keeps the reply text-only when uploads are off', async () => {
+  const { s } = await open(undefined, [])
   await expect
-    .element(s.getByRole('button', { name: 'Attach image' }))
-    .toBeVisible()
-  expect(input().accept).toBe('image/png,image/jpeg,image/webp')
-  await userEvent.upload(input(), pdf())
-  await expect.element(s.getByText(/Choose a PNG, JPEG or WebP/)).toBeVisible()
+    .element(s.getByRole('button', { name: /Attach (image|file)/ }))
+    .not.toBeInTheDocument()
+  expect(document.querySelector('input[type="file"]')).toBeNull()
 })

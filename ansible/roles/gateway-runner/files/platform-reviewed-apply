@@ -732,7 +732,7 @@ def console_2766_plan(plan):
             if row.get("mode") != "managed" or body["actions"] != ["update"]:
                 raise Refused("expected Worker update")
             console_artifact_fields(body, plan.get("configuration"),
-                                    expected_hash="86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61")
+                                    expected_hash="93663ad8224d458da1fbf8caed5a05f48d11d077702deee6e985c27b94753584")
             worker = body["after"]
             # Cloudflare 5.29.0 manifest of the 234 live files, then 226 reviewed files.
             manifest = "04e6b84ba82d4ef3517614205af5d5b64b2ca7190675b15f72f920e5e50f2882"
@@ -745,7 +745,7 @@ def console_2766_plan(plan):
                 raise Refused("prior Console UI identity mismatch")
             if (worker.get("content_file") != "bundle/dist-worker/index.js"
                     or worker.get("assets", {}).get("directory") != "bundle/dist"
-                    or worker["assets"].get("asset_manifest_sha256") != "aa0973df04817da65bb546154eb52d4f2b9f4abc8c960d4c33cc63ab9bb9152f"
+                    or worker["assets"].get("asset_manifest_sha256") != "50f174fef2c4d04c1c8b175b1cc01e892801a72580c8f152390a70c8feb5ee27"
                     or profile_unknown(body.get("after_unknown", {}).get("assets", {}))
                     or profile_unknown(body.get("after_unknown", {}).get("content_sha256", False))):
                 raise Refused("Console UI or Worker artifact identity mismatch")

@@ -541,7 +541,11 @@ export function TicketBody({
                     onSent={jumpToLatest}
                     moveFocusRef={moveFocusRef}
                     key={live.id}
-                    allowImage={!staff && !!thread.data?.replyKeys}
+                    allowImage={
+                      !staff &&
+                      !!thread.data?.replyKeys &&
+                      !!thread.data?.fileMax
+                    }
                     fileMax={staff ? undefined : thread.data?.fileMax}
                     ticket={live}
                     staff={staff}

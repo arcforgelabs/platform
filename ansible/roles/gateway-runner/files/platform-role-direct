@@ -21,7 +21,7 @@ TARGET = "prod-forge-gateway"
 ACCOUNT = "samuel-direct"
 # The reviewed Worker names the #2766 cut. A squash commit cannot name itself,
 # so the operator names the installed commit and the order binds to it.
-CONSOLE_WORKER = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61"
+CONSOLE_WORKER = "93663ad8224d458da1fbf8caed5a05f48d11d077702deee6e985c27b94753584"
 CONSOLE_ORDER = "console-2766-release"
 CONSOLE_ISSUE = "https://github.com/arcforgelabs/platform/issues/2766"
 CONSOLE_ACCOUNT = "samuel-direct-console-release"
