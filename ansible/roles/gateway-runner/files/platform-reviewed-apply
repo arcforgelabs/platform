@@ -708,14 +708,56 @@ def console_listing_plan(plan, *, selected=False, full_checks=()):
     return kv, residual
 
 
+def console_2766_refresh(plan):
+    """Only provider-computed D1 statistics may follow the approved migrations."""
+    if plan.get("applyable") is False:
+        raise Refused("Console plan not applyable")
+    if outputs_change(plan):
+        raise Refused("Console output action")
+    rows = plan.get("resource_drift", [])
+    if not isinstance(rows, list):
+        raise Refused("unexpected drift or outputs")
+    address = "cloudflare_d1_database.orders[0]"
+    remaining = [r for r in rows if r.get("address") != address]
+    if remaining and not console_empty_tail_drift(dict(plan, resource_drift=remaining)):
+        raise Refused("Console Worker drift" if len(remaining) == 1 and
+                      remaining[0].get("address") == 'cloudflare_workers_script.console["console"]'
+                      else "unexpected drift or outputs")
+    matches = [r for r in rows if r.get("address") == address]
+    if not matches:
+        return ()
+    planned = [r for r in plan["resource_changes"] if r.get("address") == address]
+    if len(matches) != 1 or len(planned) != 1:
+        raise Refused("Console D1 drift")
+    row, target = matches[0], planned[0]
+    for item in (row, target):
+        if (item.get("mode") != "managed" or item.get("type") != "cloudflare_d1_database"
+                or item.get("previous_address") or item.get("deposed")
+                or item["change"].get("importing") is not None
+                or profile_unknown(item["change"].get("after_unknown", {}))):
+            raise Refused("Console D1 drift")
+    body, wanted = row["change"], target["change"]
+    left, right = body.get("before"), body.get("after")
+    if (body.get("actions") != ["update"] or wanted.get("actions") != ["no-op"]
+            or not isinstance(left, dict) or not isinstance(right, dict) or left.keys() != right.keys()
+            or right != wanted.get("before") or right != wanted.get("after")
+            or not right.get("id") or right.get("name") != "arcforge-console-orders"
+            or right.get("account_id") != WARP_ACCOUNT):
+        raise Refused("Console D1 drift")
+    changed = {k for k in right if right[k] != left[k] or type(right[k]) is not type(left[k])}
+    # cloudflare/cloudflare v5.29.0 d1_database/schema.go, computed only.
+    if (not changed or not changed <= {"file_size", "num_tables"}
+            or any(type(v[k]) is not int or v[k] < 0 for k in changed for v in (left, right))):
+        raise Refused("Console D1 configuration drift")
+    return tuple(sorted(changed))
+
+
 def console_2766_plan(plan):
     """Private comparison only. Never print plan values, addresses or diagnostics."""
     if plan.get("variables", {}).get("staff_preview_api", {}).get("value") is not False:
         raise Refused("Staff preview must remain off")
     (old, new, before, after, actions), _ = console_listing_plan(plan)
-    if (plan.get("resource_drift") and not console_empty_tail_drift(plan)
-            or plan.get("applyable") is False or outputs_change(plan)):
-        raise Refused("unexpected drift or outputs")
+    stats = console_2766_refresh(plan)
     if any(item.get("before") != item.get("after") or profile_unknown(item.get("after_unknown", False))
            for item in (plan.get("output_changes") or {}).values()):
         raise Refused("unknown outputs")
@@ -776,6 +818,7 @@ def console_2766_plan(plan):
             or any(bindings[name]["type"] != "secret_text" or not bindings[name].get("text")
                    for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"))):
         raise Refused("incompatible Worker bindings")
+    return stats
 
 
 def console_listing_expected(before, desired):

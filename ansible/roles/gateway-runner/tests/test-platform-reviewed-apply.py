@@ -1945,6 +1945,41 @@ class Console2766(unittest.TestCase):
         with self.assertRaises(ra.Refused):
             ra.console_2766_plan(self.plan)
 
+    def test_only_refreshed_d1_statistics_are_allowed(self):
+        for field in ("file_size", "num_tables"):
+            plan = copy.deepcopy(self.plan)
+            db = plan["resource_changes"][2]
+            for side in ("before", "after"):
+                db["change"][side][field] = 123
+            row = copy.deepcopy(db)
+            row["change"]["actions"] = ["update"]
+            row["change"]["before"][field] = 100
+            plan["resource_drift"] = [row]
+            self.assertEqual(ra.console_2766_plan(plan), (field,))
+            for change in (
+                lambda r: r.update(previous_address="other"),
+                lambda r: r.update(mode="data"),
+                lambda r: r["change"].update(after_unknown={"id": True}),
+                lambda r: r["change"].update(importing={}),
+                lambda r: r["change"]["before"].update(name="other"),
+                lambda r: r["change"]["before"].update(id="other"),
+                lambda r: r["change"]["before"].update(read_replication={}),
+                lambda r: r["change"]["after"].update({field: 124}),
+                lambda r: r["change"]["before"].update({field: False}),
+                lambda r: r["change"]["before"].update({field: -1}),
+                lambda r: r["change"]["before"].update({field: None}),
+            ):
+                bad = copy.deepcopy(plan)
+                change(bad["resource_drift"][0])
+                with self.assertRaises(ra.Refused):
+                    ra.console_2766_plan(bad)
+            for extra in (row, dict(row, address="other")):
+                with self.assertRaises(ra.Refused):
+                    ra.console_2766_plan(dict(plan, resource_drift=[row, extra]))
+            db["change"]["actions"] = ["update"]
+            with self.assertRaises(ra.Refused):
+                ra.console_2766_plan(plan)
+
     def test_private_refusal_labels(self):
         shell = (FILES / "platform-tofu").read_text()
         compare = shell[shell.index("console_2766_compare() {"):shell.index("\napply() {")]
@@ -2059,6 +2094,24 @@ exit 0
 """
             for requested, result in (("retained", 1), ("active", 0)):
                 self.assertEqual(subprocess.run(["bash", "-c", script, "bash", tmp, requested]).returncode, result)
+
+            original = "8b65491560ea8354372433e2e0e051b5222f0ac4"
+            fixture = """
+class installed_source:
+    def selected(self): return 'active'
+    def snapshot(self, sha): return sha
+    def verify_install(self, root, sha): return __file__.rsplit('/sbin/',1)[0]
+    def manifest(self, root, immutable):
+        files = { 'ansible/roles/gateway-runner/'+k: ['file',True,root] for k in
+          ['files/platform-reviewed-apply','files/platform-tofu','tests/test-platform-reviewed-apply.py'] }
+        files['customers/fixture'] = ['file',False,'same']
+        return files
+"""
+            for source, result in ((fixture, 0), (fixture.replace("'same'", "root"), 1),
+                                   (fixture.replace("True,root", "root=='active',root"), 1),
+                                   (fixture.replace("return __file__", "return 'wrong'"), 1)):
+                (root / "sbin/platform-role-self").write_text(source)
+                self.assertEqual(subprocess.run(["bash", "-c", script, "bash", tmp, original]).returncode, result)
 
     def test_native_scope_and_journal(self):
         argv = ["apply", "tofu/console", self.sha]

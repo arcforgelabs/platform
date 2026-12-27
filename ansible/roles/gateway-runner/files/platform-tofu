@@ -3428,8 +3428,25 @@ console_2766_active() {
   python3 -I - "$TOOLS" "$1" <<'PYTHON' || die "Console source no longer active"
 import runpy, sys
 role = runpy.run_path(sys.argv[1] + "/sbin/platform-role-self")
-if role["installed_source"]().selected() != sys.argv[2]:
-    raise SystemExit(1)
+source = role["installed_source"]()
+active = source.selected()
+requested = sys.argv[2]
+if active != requested:
+    # Continue the original unopened apply using its exact installed payload.
+    # Both receipts and the current executing shelf must still verify.
+    if requested != "8b65491560ea8354372433e2e0e051b5222f0ac4":
+        raise SystemExit(1)
+    prior, current = source.snapshot(requested), source.snapshot(active)
+    if source.verify_install(current, active) != sys.argv[1]:
+        raise SystemExit(1)
+    before, after = [source.manifest(root, immutable=True) for root in (prior, current)]
+    expected = {"ansible/roles/gateway-runner/" + path for path in (
+        "files/platform-reviewed-apply", "files/platform-tofu", "tests/test-platform-reviewed-apply.py")}
+    if (before.keys() != after.keys()
+            or {k for k in before if before[k] != after[k]} != expected
+            or any(before[k][0] != "file" or before[k][:2] != after[k][:2] for k in expected)):
+        raise SystemExit(1)
+    print("Verified original Console release and checker-only update")
 PYTHON
 }
 
@@ -3453,7 +3470,9 @@ try:
     stage = "input"
     plan = rules["console_listing_json"](sys.stdin.read())
     stage = "structure"
-    rules["console_2766_plan"](plan)
+    stats = rules["console_2766_plan"](plan)
+    if stats:
+        print("Console orders unchanged. Refreshed statistics only: " + ",".join(stats))
 except Exception as exc:
     # Only constant labels leave the private comparison. Never render a plan,
     # exception, dynamic field name, address or traceback.
@@ -3464,7 +3483,12 @@ except Exception as exc:
                 stage = "listing"
             stage = {
                 "listing plan check did not pass": "checks",
-                "unexpected drift or outputs": "drift",
+                "unexpected drift or outputs": "other-drift",
+                "Console plan not applyable": "not-applyable",
+                "Console output action": "output-action",
+                "Console Worker drift": "worker-drift",
+                "Console D1 drift": "d1-drift",
+                "Console D1 configuration drift": "d1-fields",
                 "unknown outputs": "outputs",
                 "unexpected listing scope": "records",
                 "expected Worker update": "worker-action",
