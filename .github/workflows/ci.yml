@@ -1711,7 +1711,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [setup, profiles, config, settings, internal, sandbox, beta]
+        part: [setup, profiles, config, settings, internal, sandbox, beta, octopool]
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
@@ -1764,8 +1764,9 @@ jobs:
     - name: Recommended setup passes the pinned OpenClaw release
       if: matrix.part == 'setup'
       run: PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-recommended-setup.sh
+    # This fixture uses sudo to create a root-owned directory. Keep it off the workstation.
     - name: Octopool first-install check predicts release, link and instructions without installing
-      if: matrix.part == 'setup'
+      if: matrix.part == 'octopool'
       run: PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-octopool-check.sh
     - name: Customer checks for profiles
       if: matrix.part == 'profiles'

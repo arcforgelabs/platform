@@ -98,7 +98,9 @@ the isolated group before each registration, runs one job per disposable VM
 and serves queued jobs sequentially. Keep it running until the queue drains.
 
 - Local jobs cover additional checks, services, edge, identity, customer
-  stacks, estate, extensions and the seven recommended setup cases.
+  stacks, estate, extensions and seven recommended setup cases.
+  In local mode the Octopool install fixture stays on GitHub because it uses sudo.
+  The separate cloud box still supports sudo and keeps its existing routing.
 - The UI build and browser cases can run locally. The worker cases use Docker.
 - Local role cases are contracts, reset, plans, snapshots and the three
   OpenBao cases. Install their system dependencies in the clean image.
