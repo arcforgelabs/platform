@@ -15,7 +15,7 @@ Rules (docs/box-exceptions.md lists the dated exceptions):
   BOX-FW-2   A Linode Cloud Firewall whose inbound policy is not DROP.
   BOX-FW-3   A Linode Cloud Firewall with an inbound rule.
   BOX-FW-4   A Vultr server with no firewall group from the same stack.
-  BOX-FW-5   A Vultr firewall rule (one opens a port to the internet).
+  BOX-FW-5   A Vultr rule other than the fixed no-port activation rule.
   BOX-FW-6   A Google Cloud server not on a subnetwork from the same stack
              (the project's "default" network allows SSH from the internet).
   BOX-FW-7   A Google Cloud firewall rule that allows ingress.
@@ -270,7 +270,16 @@ def check_stack(root: Path, stack: Stack, problems: list) -> None:
         check_template(where, tpl, problems)
         if not re.search(r"hook input[^;]*;\s*policy drop;", tpl.read_text(errors="replace")):
             problems.append(("BOX-FW-8", where, f"vultr_bare_metal_server.{name}: {tpl.name} has no host firewall input chain with policy drop"))
-    for name in stack.of_type("vultr_firewall_rule"):
+    # Vultr does not enforce empty groups. Match the entire no-port
+    # TEST-NET-1 activation rule. Never allow a stack-wide exemption.
+    for name, body in stack.of_type("vultr_firewall_rule").items():
+        if (stack.path.relative_to(root).as_posix() == "tofu/customers"
+                and name == "reef_move" and body.split() == [
+                    "count", "=", "length(local.reef_move)",
+                    "firewall_group_id", "=", "vultr_firewall_group.reef_move[0].id",
+                    "protocol", "=", '"icmp"', "ip_type", "=", '"v4"',
+                    "subnet", "=", '"192.0.2.1"', "subnet_size", "=", "32"]):
+            continue
         problems.append(("BOX-FW-5", where, f"vultr_firewall_rule.{name} opens a port"))
 
     subnets = stack.of_type("google_compute_subnetwork")
