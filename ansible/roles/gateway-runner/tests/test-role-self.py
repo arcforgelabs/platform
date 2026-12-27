@@ -1232,6 +1232,27 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(direct.main(["sure-personal", SHA, "sure-next"]), 2)
         journals.journal_entries.assert_called_with("samuel-direct-sure", strict=True)
 
+    def test_reef_prepare_requires_a_closed_consistent_record(self):
+        direct = rs.load("reef_prep", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        sha = "a" * 40
+        self.assertEqual(direct.parse_request(["reef-prepare", sha, "reef-2779-prepare"])[0], sha)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-prepare", sha, "other"])
+        base = dict(caller="samuel", source=sha, journal=direct.REEF_STAGE_ORDER, target=direct.REEF_STAGE_STACK,
+                    plan_sha256="b" * 64)
+        job = dict(base, job="reef-2779-create")
+        handoff = dict(old=dict(server_id="old", disk_id="1"), new=dict(server_id="new", disk_id="2"))
+        rows = [dict(base, event="open", order="https://github.com/arcforgelabs/platform/pull/2779"),
+                dict(job, event="start"), dict(job, event="end", exit=0, handoff=handoff),
+                dict(base, event="close", result="done")]
+        self.assertEqual(direct.reef_binding(rows), handoff)
+        for row, change in [(rows[2], dict(exit=1)), (rows[3], dict(source="c" * 40)),
+                            (handoff["new"], dict(disk_id="1")), (rows[1], dict(plan_sha256="c" * 64))]:
+            with mock.patch.dict(row, change), self.assertRaises(ValueError):
+                direct.reef_binding(rows)
+        with self.assertRaises(ValueError):
+            direct.reef_binding(rows[:-1])
+
     def test_reef_approval_check_stops_before_the_provider_job(self):
         direct = rs.load("direct_reef_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         operation = direct.REEF_CHECK
