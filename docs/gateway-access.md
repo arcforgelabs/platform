@@ -84,16 +84,9 @@ The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/
 sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
-While reef-move.tf is present, the attended job accepts only ten additions.
-It records the plan digest and source in the private samuel-direct-reef-stage
-journal, checks the digest again, and records the start before the apply.
-A clean second plan binds both servers, addresses and work disks in the private
-receipt and closes reef-2779-stage. Only computed tunnel activity, instance
-console links, pending disk charges and the new firewall modification date
-can refresh on the named resources. A missing end or failed apply
-requires reconciliation under the box lock. Do not replay or clear the
-journal. Do not use this stage to transfer data, admit customer traffic or
-retire either host. Those changes require their own reviewed cuts.
+The build instructions above apply only to the #2794 build commit.
+Never run a build with the later handoff source. The switch needs the
+closed build receipt and both exact server and disk identities.
 
 ### Prepare the empty Reef replacement
 
@@ -109,6 +102,36 @@ Check `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-prepare`.
 On an incomplete result, inspect the direct journal, host pins, generation
 key and storage under the box lock before a separately reviewed recovery.
 Do not replay a mint or accept a changed host key.
+
+### Transfer Reef once
+
+Only install this cut after #2794 prepared the second host. Compare the
+private order and the read-only box plan with this cut. Expect four changes
+and no additions or deletions. Verify the build connection, backup access,
+service status, disk space and quiet session window before starting.
+Keep the build and customer SSH names unchanged during this cut.
+
+1. Use the attended hardware session and fresh Staff approval for
+   `sudo -n /usr/local/sbin/platform-role-direct reef-copy FULL_SHA reef-2779-copy`.
+   This stops service on 01. The archive owner makes the work disk read-only
+   through reboot and verifies the final offsite copy. Require the stored
+   checksum, original server ID, knowledge, conversation and worktree evidence.
+   Keep all data and keys private. The replacement checks that exact copy
+   before activation. The build tunnel stays separate.
+2. On a capture error verify the original service, disk and hold after the
+   cancellation attempt. If restoration started, treat the replacement as
+   the only possible writer. Keep the old service off. Do not retry the
+   copy, thaw the old disk or revert traffic to the stale state.
+3. Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-copy`.
+   Only after success, run `sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA`.
+   Compare the saved plan with the reviewed three proxied service names and
+   matching ingress. Check the plan digest and fresh convergence receipt.
+4. Verify the public Access challenge, signed hooks, original conversations,
+   files, private RPC and a fresh backup. Reconnect dropped sessions. Keep
+   both servers and the hold through the separate inventory and retirement cut.
+   If any check fails, repair forward on 02. A return to 01 requires fencing
+   02 first and restoring its latest verified state and work disk together,
+   with all subsequent writes and job offsets reconciled.
 
 ### Console release #2766
 
