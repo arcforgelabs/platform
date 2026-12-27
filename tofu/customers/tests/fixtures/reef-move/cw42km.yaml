@@ -1,7 +1,7 @@
 form: 1
 id: cw42km
 login: arcforge
-support_email: "support@arcforge.au"
+support_email: "support@example.com"
 boxes:
   cw42km:
     agent_name: "Example"
