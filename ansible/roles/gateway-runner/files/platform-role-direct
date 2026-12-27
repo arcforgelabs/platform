@@ -668,7 +668,35 @@ def reef_stage_plan(plan, *, empty=False):
         raise ValueError("unexpected staging size, disk or route")
 
 
-def reef_stage_receipt(journals, action, sha, digest, status):
+def reef_handoff(plan):
+    """Bind the backup and copy job to the two observed servers and their own disks."""
+    reef_stage_plan(plan, empty=True)
+    rows = {r["address"]: r["change"]["after"] for r in plan["resource_changes"]
+            if r["mode"] == "managed"}
+    result, ids, ips = {}, set(), set()
+    for slot, suffix, cpu, instance, volume in (
+            ("old", "01", "vx1-m-2c-16g-120s", 'module.team_cloud["cw42km"].vultr_instance.gateway',
+             'module.team_cloud["cw42km"].vultr_block_storage.worktrees'),
+            ("new", "02", "vx1-g-2c-8g-120s", 'vultr_instance.reef_move["cw42km"]',
+             'vultr_block_storage.reef_move["cw42km"]')):
+        host, disk = rows[instance], rows[volume]
+        label = "prod-gw-cw42km-" + suffix
+        ip = ipaddress.IPv4Address(host["main_ip"])
+        for identity in (host["id"], disk["id"]):
+            if not re.fullmatch("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", identity) or identity in ids:
+                raise ValueError("unexpected Reef resource identity")
+            ids.add(identity)
+        if (ip in ips or not ip.is_global or ip.is_multicast or host["label"] != label
+                or host["hostname"] != label or host["plan"] != cpu or host["region"] != "syd"
+                or disk["label"] != label + "-worktrees" or disk["attached_to_instance"] != host["id"]
+                or disk["region"] != "syd" or disk["size_gb"] != 40 or disk["block_type"] != "high_perf"):
+            raise ValueError("unexpected Reef host or worktree attachment")
+        ips.add(ip)
+        result[slot] = dict(server_id=host["id"], disk_id=disk["id"], public_ips=[str(ip)])
+    return result
+
+
+def reef_stage_receipt(journals, action, sha, digest, status, handoff=None):
     """Called only under the box state lock. A recorded start is never repeated."""
     account = REEF_STAGE_ACCOUNT
     record = dict(journal=REEF_STAGE_ORDER, source=sha, target=REEF_STAGE_STACK,
@@ -699,7 +727,9 @@ def reef_stage_receipt(journals, action, sha, digest, status):
             or any(rows[-1].get(k) != v for k, v in job.items())):
         raise ValueError("reconcile the earlier Reef apply before retrying")
     result = "ten additions verified, empty follow-up plan" if status == 0 else "reconcile before retry"
-    journals.journal_append(account, dict(job, event="end", exit=status, tail=[result]), durable=True)
+    if status == 0 and (not handoff or set(handoff) != {"old", "new"}):
+        raise ValueError("missing Reef identity evidence")
+    journals.journal_append(account, dict(job, event="end", exit=status, tail=[result], handoff=handoff), durable=True)
     if status == 0:
         journals.journal_append(account, dict(record, event="close", result="done"), durable=True)
 

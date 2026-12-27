@@ -935,6 +935,25 @@ class RoleSelfTests(unittest.TestCase):
             row["change"]["actions"] = ["no-op"]
         direct.reef_stage_plan(plan, empty=True)
 
+        rows[0]["change"]["after"] = dict(label="prod-gw-cw42km-01", hostname="prod-gw-cw42km-01",
+                                          region="syd", plan="vx1-m-2c-16g-120s", main_ip="1.1.1.1",
+                                          id="00000000-0000-4000-8000-000000000001")
+        old = rows[0]["change"]["after"]
+        old_disk = dict(proposed["vultr_block_storage"], label=old["label"] + "-worktrees",
+                        attached_to_instance=old["id"], id="00000000-0000-4000-8000-000000000002")
+        rows.append(dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',
+                         change=dict(actions=["no-op"], after=old_disk)))
+        new, disk = proposed["vultr_instance"], proposed["vultr_block_storage"]
+        new.update(main_ip="8.8.8.8", id="00000000-0000-4000-8000-000000000003")
+        disk.update(id="00000000-0000-4000-8000-000000000004", attached_to_instance=new["id"])
+        binding = direct.reef_handoff(plan)
+        self.assertEqual(binding["new"], dict(server_id=new["id"], disk_id=disk["id"], public_ips=["8.8.8.8"]))
+        for obj, mutation in ((new, dict(main_ip=old["main_ip"])), (new, dict(main_ip="127.0.0.1")),
+                              (disk, dict(attached_to_instance=old["id"])), (disk, dict(id=old_disk["id"])),
+                              (old, dict(label="wrong")), (old_disk, dict(size_gb=41))):
+            with mock.patch.dict(obj, mutation), self.assertRaises(ValueError):
+                direct.reef_handoff(plan)
+
     def test_reef_stage_records_one_apply_and_refuses_replay(self):
         direct = rs.load("reef_receipt", os.path.join(HERE, "..", "files", "platform-role-direct"))
         journal = rs.load("reef_ledger", os.path.join(HERE, "..", "files", "platform-operator-command"))
@@ -943,7 +962,8 @@ class RoleSelfTests(unittest.TestCase):
                 journal.JOURNAL = Path(tmp)
                 (journal.JOURNAL / direct.REEF_STAGE_ACCOUNT).mkdir()
                 def record(action, digest="3" * 64):
-                    direct.reef_stage_receipt(journal, action, "1" * 40, digest, status)
+                    direct.reef_stage_receipt(journal, action, "1" * 40, digest, status,
+                                              {"old": {}, "new": {}} if action == "end" and not status else None)
                 record("review", "2" * 64)
                 record("review")
                 with self.assertRaises(ValueError):
