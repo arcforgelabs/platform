@@ -185,10 +185,17 @@ Grafana alert rule (label severity)
 ## Grafana Cloud spend
 
 Grafana Cloud Pro includes 10,000 metric series. Each 1,000 more cost US$6.50
-a month, billed on the 95th percentile of the month. Grafana Cloud has no
+a month. At one included sample per minute, the higher monthly 95th
+percentile of active series and samples per minute sets the bill. Grafana Cloud has no
 self-serve spend cap, so two guards stand in for one:
 
-- Alerts in `security.tf`. Two are high (email):
+- Alerts in `security.tf`. High alerts go to email.
+  "Grafana Cloud live usage near allowance" checks active series and the
+  15-minute average samples per minute against `var.series_budget` for
+  15 minutes. A missing feed also warns. Aim to stay below 9,000 on both.
+  "Grafana Cloud allowance exceeded" warns on any month-to-date overage
+  across products or missing overage data. It can persist after recovery.
+  The other email alerts are
   "Grafana Cloud series near allowance" (billed series over
   `var.series_budget`) and "Grafana Cloud overage growing" (the month's
   overage is over `var.overage_warn_usd` and rose more than US$1 in 6 hours).
@@ -203,7 +210,11 @@ self-serve spend cap, so two guards stand in for one:
 When one fires:
 
 1. Find the source: in Explore, `sort_desc(count by (job, host) ({collector="alloy"}))`
-   on `grafanacloud-prom`, and the billed numbers on `grafanacloud-usage`.
+   on `grafanacloud-prom`. Check `count_over_time(up[1h])` for extra scrapes.
+   On `grafanacloud-usage`, compare `grafanacloud_instance_active_series`
+   and `grafanacloud_instance_samples_per_second * 60` with the month's
+   `grafanacloud_org_metrics_billable_series`. Check the last 72 hours
+   and the next full invoice before counting savings.
 2. Cut it at the source in the Alloy files (a keep rule or a longer scrape
    interval), by pull request, then a security-agent role run.
 3. Adaptive Metrics recommendations are a second step, reviewed against the
