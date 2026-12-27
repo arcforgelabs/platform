@@ -2090,7 +2090,47 @@ def overlay_customers(code: str, data: str) -> None:
         shutil.copyfile(os.path.join(source, name), os.path.join(target, name))
 
 
+def reef_prepare_inputs(built, binding, run_env, rs):
+    import ipaddress
+    import shlex
+    old, new = binding["old"], binding["new"]
+    if (built["server_id"] != old["server_id"] or built["host"] != "prod-gw-cw42km-01"
+            or built["account"] != "cw42km" or built["public_ips"] != old["public_ips"]
+            or built["backup_bucket"] != "cw42km-gw-backups" or built.get("support_open") is not False
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", new["server_id"])
+            or new["server_id"] == old["server_id"] or new["public_ips"] == old["public_ips"]):
+        raise ValueError("inconsistent Reef generation")
+    ip, = new["public_ips"]
+    address = ipaddress.IPv4Address(ip)
+    if not address.is_global or address.is_multicast:
+        raise ValueError("invalid Reef backup address")
+    for suffix, target, identity in (("01", "cw42km-ssh.arcforge.space", old),
+                                     ("02", "cw42km-02-build.arcforge.space", new)):
+        options = shlex.split(ROBOFORGE_SSH_ARGS)
+        if suffix == "02":
+            # Same first-use policy as customer Ansible, on the fresh name only.
+            options[options.index("StrictHostKeyChecking=yes")] = "StrictHostKeyChecking=accept-new"
+        host = "prod-gw-cw42km-" + suffix
+        ssh = ["/usr/bin/ssh", *options, "-o", "UpdateHostKeys=no", "-T", "-i", DEPLOY_KEY,
+               "arcforge@" + target, "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id"]
+        if bounded_observation(ssh, run_env) != (host + "\n" + identity["server_id"] + "\n").encode():
+            raise ValueError("wrong Reef host")
+    backup_keys("cw42km", server=old["server_id"])
+    setup = rs.load("reef_order_setup", f"{TOOLS}/sbin/platform-order-setup")
+    setup.RS = rs  # standing() needs the installed role's bounded PATH
+    if not os.path.isfile(setup.BACKUP_MINTER_ENABLED):
+        raise ValueError("standing backup minter unavailable")
+    path = setup.BACKUP_ENV.format(box="cw42km").removesuffix(".env") + "-" + new["server_id"] + ".env"
+    if not os.path.lexists(path):
+        setup.standing("backup-key", "cw42km", "--server-id", new["server_id"], "--allow-ip", ip + "/32")
+    return backup_keys("cw42km", server=new["server_id"], required_generation=True)
+
+
 def main(argv: list[str]) -> int:
+    if (len(argv) == 3 and argv[:2] == ["reef-prepare", "cw42km"]
+            and re.fullmatch("[0-9a-f]{40}", argv[2]) and os.geteuid() == 0
+            and "SUDO_USER" not in os.environ and "SUDO_UID" not in os.environ):
+        return run_gateway(*argv)
     if argv == ["reef-rpc", "cw42km", "main"] and os.geteuid() == 0:
         import runpy
         timer = runpy.run_path(f"{TOOLS}/libexec/platform-runner/platform-reef-diagnostics")
@@ -2248,6 +2288,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                        and m not in ("update", "support"))
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     # restore takes a backup key; the device modes take the id that parse() checked.
+    prepare = (mode == "reef-prepare" and client == "cw42km" and not (maintenance or team or point or data)
+               and re.fullmatch("[0-9a-f]{40}", sha) and diagnostics is None)
+    if prepare:
+        modes = (*modes, "reef-prepare")
     archive_job = mode in ARCHIVE_MODES
     monitoring = (mode in MONITORING and client == "b2ka0z" and not (team or maintenance or data or point)
                   and re.fullmatch(r"[0-9a-f]{40}", sha))
@@ -2573,14 +2617,35 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
+            if prepare:
+                if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
+                        or account != client or login != "arcforge" or job is None):
+                    raise ValueError("unverified Reef source")
+                with open(os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway"), "rb") as tool_file:
+                    if tool_file.read() != INSTALLED_SOURCE:
+                        raise ValueError("unverified Reef runtime")
+                context = rs.load("reef_parent", f"{rs.LIBEXEC}/platform-job-context")
+                parent = context.process(os.getppid())
+                launcher = f"{TOOLS}/sbin/platform-role-direct"
+                if context.invocation(parent, launcher) != ["reef-prepare", sha, "reef-2779-prepare"]:
+                    raise ValueError("missing Reef approval owner")
+                direct = rs.load("reef_owner", launcher)
+                owner = direct.JournalOwner(rs, direct.trusted_file, direct.REEF_STAGE_ACCOUNT)
+                entries = owner.journal_owner().journal_entries(owner.account, strict=True)
+                active = entries.pop()
+                if (active["event"] != "start" or active["operation"] != mode or active["source"] != sha
+                        or active["journal"] != "reef-2779-prepare" or active["target"] != direct.TARGET):
+                    raise ValueError("missing Reef approval receipt")
+                binding = direct.reef_binding(entries)
+                reef_keys = reef_prepare_inputs(built, binding, ssh_env(outputs, env), rs)
             if login == "arcforge" and mode not in ("support", "archive-cancel"):
                 box_users = keycloak_box_users(account, client)
             secrets = {}
             if mode not in ("support", "users", "archive-cancel"):
-                keys = (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
+                keys = reef_keys if prepare else (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
                         if built.get("server_id") is not None or mode == "archive-restore" else backup_keys(client))
                 secrets = {"tunnel_token": tunnel_token(outputs, client), **keys,
-                           **customer_backup(client, initialize=mode != "check" and not archive_job),
+                           **customer_backup(client, initialize=mode != "check" and not archive_job and not prepare),
                            **router_key(client), **twilio_box(client)}
             if mode != "users" and account == "c235hc" and client == "b2ka0z":
                 host = ((outputs.get("host_secrets") or {}).get("value") or {}).get(client) or {}
@@ -2694,6 +2759,11 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":
             cmd += ["--check", "--diff"]
+        if prepare:
+            cmd += ["--tags", "preflight,base", "--extra-vars",
+                    json.dumps({"reef_build": True, "roboforge_server_id": binding["new"]["server_id"]})]
+            run_env["ANSIBLE_SSH_ARGS"] = "-o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none"
+            run_env["ANSIBLE_HOST_KEY_CHECKING"] = "true"
         if mode in MODE_TAGS and not (maintenance or team):
             cmd += ["--tags", MODE_TAGS[mode]]
         if mode in ("support", "archive-cancel"):

@@ -2665,6 +2665,40 @@ def load_tests(loader, tests, pattern):
     return tests
 
 
+class ReefBuild(unittest.TestCase):
+    def test_prepare_checks_both_hosts_before_mint_and_uses_only_new_ip(self):
+        old = dict(server_id="00000000-0000-4000-8000-000000000001", public_ips=["1.1.1.1"])
+        new = dict(server_id="00000000-0000-4000-8000-000000000002", public_ips=["8.8.8.8"])
+        built = dict(old, account="cw42km", host="prod-gw-cw42km-01", backup_bucket="cw42km-gw-backups",
+                     support_open=False)
+        binding = dict(old=old, new=new)
+        rs = mock.Mock()
+        rs.PATH = "/usr/bin:/bin"
+        setup = load("reef_order", os.path.join(FILES, "platform-order-setup"))
+        rs.load.return_value = setup
+        setup.BACKUP_ENV = "/test/{box}.env"
+        with mock.patch.object(pcg, "bounded_observation") as read, mock.patch.object(pcg, "backup_keys") as keys, (
+                mock.patch.object(os.path, "isfile", return_value=True)), mock.patch.object(
+                    os.path, "lexists", return_value=False), mock.patch.object(
+                    subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mint:
+            first = ("prod-gw-cw42km-01\n" + old["server_id"] + "\n").encode()
+            second = ("prod-gw-cw42km-02\n" + new["server_id"] + "\n").encode()
+            with mock.patch.dict(built, support_open=True), self.assertRaises(ValueError):
+                pcg.reef_prepare_inputs(built, binding, {}, rs)
+            read.assert_not_called()
+            read.side_effect = [first, first]
+            with self.assertRaises(ValueError):
+                pcg.reef_prepare_inputs(built, binding, {}, rs)
+            mint.assert_not_called()
+            read.side_effect = [first, second]
+            pcg.reef_prepare_inputs(built, binding, {}, rs)
+            mint.assert_called_once_with([setup.MINT, "backup-key", "cw42km", "--server-id", new["server_id"],
+                                          "--allow-ip", "8.8.8.8/32"], stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                         env={"PATH": rs.PATH, "LANG": "C.UTF-8"})
+            keys.assert_called_with("cw42km", server=new["server_id"], required_generation=True)
+
+
 class ProviderParentWiring(unittest.TestCase):
     def test_own_state_binding_uses_registered_provider_child(self):
         server = "12345678-1234-1234-1234-123456789abc"

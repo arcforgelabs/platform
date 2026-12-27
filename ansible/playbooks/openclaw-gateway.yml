@@ -23,6 +23,11 @@
 - name: OpenClaw Gateway for each customer
   hosts: customer_gateways
   gather_facts: true
+  pre_tasks:
+    - name: Check the Reef build identity before any role writes
+      ansible.builtin.import_tasks: tasks/roboforge-instance-check.yml
+      when: reef_build | default(false) | bool
+      tags: [always]
   roles:
     - openclaw-gateway
 
