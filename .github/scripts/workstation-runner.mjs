@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { createCipheriv, createPublicKey, publicEncrypt, randomBytes } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const { SLOT_ID: slot, OPERATION: op, PUBLIC_KEY: key } = process.env;
+const labels = ["self-hosted", "linux", "x64", "platform-workstation"];
+const group = "/runner-groups/16";
+const name = "platform-slot-" + slot;
+
+async function api(path, method = "GET", data) {
+  const res = await fetch("https://api.github.com/orgs/arcforgelabs/actions" + path, {
+    method,
+    redirect: "error",
+    headers: {
+      authorization: "Bearer " + process.env.RUNNER_APP_TOKEN,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+    },
+    body: data && JSON.stringify(data),
+  });
+  if (!res.ok) throw Error("Runner API status " + res.status + " for " + path);
+  if (res.status !== 204) return res.json();
+}
+
+async function run() {
+  assert.match(slot, /^[0-9a-f]{32}$/);
+  const g = await api(group);
+  assert(g.name === "platform-workstation-ci" && g.default === false && g.inherited === false);
+  assert(g.visibility === "selected" && g.allows_public_repositories === false);
+  assert(g.restricted_to_workflows === true);
+  assert.deepEqual(g.selected_workflows, ["arcforgelabs/platform/.github/workflows/ci.yml@refs/heads/main"]);
+  const repos = await api(group + "/repositories");
+  assert(repos.total_count === 1 && repos.repositories[0].id === 1409878220);
+  assert(repos.repositories[0].private === true);
+  const list = await api(group + "/runners");
+  if (op === "check") {
+    assert(list.total_count === 0);
+    return;
+  }
+  if (op === "register") {
+    assert(list.total_count === 0);
+    const publicKey = createPublicKey({ key: Buffer.from(key, "base64"), format: "der", type: "spki" });
+    assert(publicKey.asymmetricKeyType === "rsa" && publicKey.asymmetricKeyDetails.modulusLength === 3072);
+    const secret = randomBytes(32);
+    const wrapped = publicEncrypt({ key: publicKey, oaepHash: "sha256" }, secret);
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", secret, iv);
+    const result = await api("/runners/generate-jitconfig", "POST", {
+      name, labels, runner_group_id: 16, work_folder: "_work",
+    });
+    const ciphertext = Buffer.concat([cipher.update(result.encoded_jit_config, "utf8"), cipher.final()]);
+    const packet = [wrapped, iv, ciphertext, cipher.getAuthTag()].map(b => b.toString("base64"));
+    writeFileSync(join(process.env.RUNNER_TEMP, "registration.json"), JSON.stringify(packet),
+      { mode: 0o600, flag: "wx" });
+    return;
+  }
+  if (op === "remove" && list.total_count === 0) return;
+  assert(list.total_count === 1);
+  const r = list.runners[0];
+  assert(r.name === name && r.ephemeral === true && r.busy === false);
+  assert.deepEqual(r.labels.map(l => l.name.toLowerCase()).sort(), labels.sort());
+  if (op === "ready") {
+    assert(r.status === "online");
+    return;
+  }
+  assert(op === "remove" && r.status === "offline" && Number.isSafeInteger(r.id));
+  await api("/runners/" + r.id, "DELETE");
+  assert((await api(group + "/runners")).total_count === 0);
+}
+
+run().catch(err => {
+  console.error(err.message.startsWith("Runner API status ") ? err.message : "Workstation admission failed");
+  process.exitCode = 1;
+});

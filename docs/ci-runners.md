@@ -98,3 +98,27 @@ enabled only with a supervisor that replaces each spent runner after cleanup
 and repeats admission checks. An offline runner can leave work queued.
 There is no automatic provider switch. Run `native`, cancel only the affected run and choose **Re-run all
 jobs** to repeat preflight. Re-running failed jobs alone can reuse old outputs.
+
+### One-job registration from the workstation
+
+The [manual controller](../.github/workflows/workstation-runner.yml) runs
+only on GitHub-hosted Ubuntu. The private `arcforge-workstation-ci` App
+uses GitHub workload federation. Trust only this repository, the controller
+file on `main`, the `workflow_dispatch` event and `IAMSamuelRodda`. The App
+can manage runners across the organization. The controller operates only
+on group 16 and checks the group restrictions before issuing a registration.
+It has no stored App key. Revoke the federation policy to stop new grants.
+
+Use the workstation launcher from a trusted checkout. Before registration,
+check the repository rules above. Use a fresh random slot and a fresh
+3072-bit RSA key pair in memory for each job. The launcher sends only the
+public key. The controller returns an encrypted one-job registration in a
+one-day artifact. The App token stays on GitHub. Never print the registration
+or pass an operator credential to the guest.
+
+Use `python3 scripts/ci-runner.py local --slot SLOT` with the running slot ID
+to check readiness through the App when the CLI cannot read runner groups.
+The selector requires a successful, current manual check on main for that
+slot. A skipped job fails this check. Use `native` after assignment. Shut
+down and discard the VM before using the controller's `remove` operation
+for an abandoned offline slot. Never remove a busy runner.

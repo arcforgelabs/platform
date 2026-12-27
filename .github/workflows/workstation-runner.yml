@@ -1,0 +1,60 @@
+name: Workstation runner
+run-name: Workstation ${{ inputs.operation }} ${{ inputs.slot }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [check, register, ready, remove]
+        required: true
+      slot:
+        description: Random 32-character lowercase hex slot ID
+        type: string
+        required: true
+      public_key:
+        description: One-run RSA public key (base64 SPKI), required for registration
+        type: string
+        required: false
+permissions: {}
+concurrency:
+  group: platform-workstation-registration
+  cancel-in-progress: false
+jobs:
+  manage:
+    if: >-
+      github.repository_id == '1409878220' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.actor_id == '7961255' &&
+      github.actor == 'IAMSamuelRodda' && github.triggering_actor == github.actor &&
+      github.run_attempt == 1 && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/workstation-runner.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: Iv23livpgd1zLfXMmeVk
+          owner: arcforgelabs
+          permission-organization-self-hosted-runners: write
+      - name: Check the group and manage one disposable runner
+        env:
+          RUNNER_APP_TOKEN: ${{ steps.app.outputs.token }}
+          OPERATION: ${{ inputs.operation }}
+          SLOT_ID: ${{ inputs.slot }}
+          PUBLIC_KEY: ${{ inputs.public_key }}
+        run: node .github/scripts/workstation-runner.mjs
+      - if: inputs.operation == 'register'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sealed-registration
+          path: ${{ runner.temp }}/registration.json
+          if-no-files-found: error
+          retention-days: 1

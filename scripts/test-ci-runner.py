@@ -51,6 +51,31 @@ class Selector(unittest.TestCase):
             ci.switch("native", False)
             self.assertEqual(self.state[ci.RUNNER], "off")
 
+    def test_slot_requires_a_passing_job_on_current_main(self):
+        slot = "a" * 32
+        run = dict(status="completed", conclusion="success", run_attempt=1,
+                   path=".github/workflows/workstation-runner.yml",
+                   event="workflow_dispatch", actor={"id": 7961255},
+                   head_branch="main", display_title=f"Workstation ready {slot}", head_sha="new")
+        job = dict(name="manage", conclusion="skipped")
+        def read(path):
+            if path.endswith("/commits/main"):
+                return dict(sha="new")
+            if "/jobs?" in path:
+                return dict(total_count=1, jobs=[job])
+            return run
+
+        with patch.object(ci, "require_repository"), patch.object(ci, "read", read), patch.object(
+                ci, "gh", return_value='{"workflow_run_id":1}'):
+            with self.assertRaises(ValueError):
+                ci.require_local(slot)
+            job["conclusion"] = "success"
+            ci.require_local(slot)
+            for field, value in [("head_sha", "old"), ("run_attempt", 2), ("conclusion", "failure"),
+                                 ("display_title", "other"), ("actor", {"id": 2})]:
+                with patch.dict(run, {field:value}), self.assertRaises(ValueError):
+                    ci.require_local(slot)
+
     def test_workstation_admission(self):
         repo = dict(id=1, private=True, allow_forking=True, default_branch="main")
         branch = dict(protected=True)
