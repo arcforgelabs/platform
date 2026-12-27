@@ -406,6 +406,11 @@ def main(argv):
         admitted = native_admission(argv)  # recheck after source copy, immediately before effects
         with context.start(__file__, sha, source=dest, authority="installed") as job:
             env = dict(PATH=rs.PATH, HOME="/root", LANG="C.UTF-8")
+            if argv == ["apply", "tofu/customers@box-cw42km", sha] and os.path.isfile(
+                    os.path.join(dest, "tofu/customers/reef-move.tf")):
+                if admitted != "samuel":
+                    raise ValueError("Reef staging requires Samuel's hardware account")
+                env["SUDO_USER"] = admitted
             if console_release(argv, dest):
                 if admitted != "samuel":
                     raise ValueError("Console release requires Samuel's hardware account")

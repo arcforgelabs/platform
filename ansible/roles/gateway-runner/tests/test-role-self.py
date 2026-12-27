@@ -887,6 +887,78 @@ class RoleSelfTests(unittest.TestCase):
         listing = b"  # cloudflare_workers_kv.claws will be updated in-place\nPlan: 0 to add, 1 to change, 0 to destroy.\n"
         self.assertIn("resources=cloudflare_workers_kv.claws", direct.console_plan_tail(listing))
 
+    def test_reef_stage_protects_current_writer_and_checks_convergence(self):
+        direct = rs.load("reef_plan", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        domain = "cw42km-02-build.arcforge.space"
+        host = "prod-gw-cw42km-02"
+        proposed = {
+            "random_bytes": {},
+            "vultr_instance": dict(label=host, hostname=host, region="syd", backups="disabled",
+                                   plan="vx1-g-2c-8g-120s"),
+            "vultr_block_storage": dict(label=host + "-worktrees", region="syd", size_gb=40,
+                                        block_type="high_perf"),
+            "vultr_firewall_group": {},
+            "cloudflare_dns_record": dict(name=domain),
+            "cloudflare_zero_trust_access_policy": dict(decision="non_identity"),
+            "cloudflare_zero_trust_access_application": dict(domain=domain),
+            "cloudflare_zero_trust_tunnel_cloudflared": {},
+            "cloudflare_zero_trust_tunnel_cloudflared_config": dict(config={"ingress": [
+                dict(hostname=domain, service="ssh://localhost:2222"), dict(service="http_status:404")]}),
+        }
+        rows = [dict(mode="managed", address='module.team_cloud["cw42km"].vultr_instance.gateway',
+                     change=dict(actions=["no-op"]))]
+        for kind, value in proposed.items():
+            key = "[0]" if kind == "vultr_firewall_group" else '["cw42km"]'
+            rows.append(dict(mode="managed", address=kind + ".reef_move" + key,
+                             change=dict(actions=["create"], before=None, after=value)))
+        config = rows[-1]["change"]
+        config["after_unknown"] = {"tunnel_id": True}
+        plan = dict(resource_changes=rows)
+        direct.reef_stage_plan(plan)
+        for subject, changes in (
+                (config["after"], dict(tunnel_id="current-tunnel")),
+                (config, dict(after_unknown={})),
+                (plan, dict(resource_drift=[{}])),
+                (plan, dict(output_changes={"gateways": dict(actions=["update"])})),
+                (plan, dict(resource_changes=rows[:-1])),
+                (rows[0]["change"], dict(actions=["delete"])),
+                (proposed["vultr_instance"], dict(plan="another-size")),
+                (proposed["vultr_block_storage"], dict(size_gb=400)),
+                (proposed["cloudflare_zero_trust_tunnel_cloudflared_config"]["config"]["ingress"][0],
+                 dict(service="http://localhost:18789"))):
+            with mock.patch.dict(subject, changes), self.assertRaises(ValueError):
+                direct.reef_stage_plan(plan)
+        with self.assertRaises(ValueError):
+            direct.reef_stage_plan(plan, empty=True)
+        for row in rows:
+            row["change"]["actions"] = ["no-op"]
+        direct.reef_stage_plan(plan, empty=True)
+
+    def test_reef_stage_records_one_apply_and_refuses_replay(self):
+        direct = rs.load("reef_receipt", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        journal = rs.load("reef_ledger", os.path.join(HERE, "..", "files", "platform-operator-command"))
+        for status in (0, 1):
+            with tempfile.TemporaryDirectory() as tmp:
+                journal.JOURNAL = Path(tmp)
+                (journal.JOURNAL / direct.REEF_STAGE_ACCOUNT).mkdir()
+                def record(action, digest="3" * 64):
+                    direct.reef_stage_receipt(journal, action, "1" * 40, digest, status)
+                record("review", "2" * 64)
+                record("review")
+                with self.assertRaises(ValueError):
+                    record("start", "2" * 64)
+                record("start")
+                for action in ("review", "start", "end"):
+                    with self.assertRaises(ValueError):
+                        record(action, "4" * 64)
+                record("end")
+                with self.assertRaises(ValueError):
+                    record("start")
+                rows = journal.journal_entries(direct.REEF_STAGE_ACCOUNT, strict=True)
+                self.assertEqual([row["event"] for row in rows],
+                                 ["open", "review", "start", "end"] + ([] if status else ["close"]))
+                self.assertEqual(rows[3]["exit"], status)
+
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
         request = mock.Mock(argv=[direct.CONSOLE_PLAN[0], SHA, direct.CONSOLE_ORDER], sha=SHA)

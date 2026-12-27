@@ -600,6 +600,106 @@ def console_plan_tail(output):
             "resources=" + ",".join(sorted(resources)), "attributes=" + ",".join(sorted(attributes))]
 
 
+REEF_STAGE_ACCOUNT = "samuel-direct-reef-stage"
+REEF_STAGE_ORDER = "reef-2779-stage"
+REEF_STAGE_STACK = "tofu/customers@box-cw42km"
+
+
+def reef_stage_plan(plan, *, empty=False):
+    """Permit only the reviewed staging additions. Never emit raw plan values."""
+    if (plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes")
+            or plan.get("resource_drift") or any(row.get("actions") != ["no-op"]
+                                                 for row in plan.get("output_changes", {}).values())):
+        raise ValueError("Reef plan contains drift, deferred work or output changes")
+    expected = {
+        kind + '.reef_move["cw42km"]' for kind in (
+            "random_bytes", "cloudflare_zero_trust_tunnel_cloudflared",
+            "cloudflare_zero_trust_tunnel_cloudflared_config", "cloudflare_dns_record",
+            "cloudflare_zero_trust_access_application", "cloudflare_zero_trust_access_policy",
+            "vultr_instance", "vultr_block_storage")
+    } | {"vultr_firewall_group.reef_move[0]"}
+    changes, seen = {}, set()
+    for row in plan["resource_changes"]:
+        addr, change = row["address"], row["change"]
+        if (addr in seen or row.get("previous_address") or row.get("deposed")
+                or change.get("importing") is not None):
+            raise ValueError("unexpected resource identity")
+        seen.add(addr)
+        if row["mode"] == "data" and change["actions"] in (["read"], ["no-op"]):
+            continue
+        if row["mode"] != "managed":
+            raise ValueError("unknown resource mode")
+        if change["actions"] == ["no-op"]:
+            continue
+        if change["actions"] != ["create"] or change.get("before") is not None:
+            raise ValueError("not an additive staging plan")
+        if addr == 'cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]':
+            # The new ID is computed at creation. An existing ID could redirect live traffic.
+            if (change["after"].get("tunnel_id") is not None
+                    or change.get("after_unknown", {}).get("tunnel_id") is not True):
+                raise ValueError("staging requires a fresh tunnel")
+        changes[addr] = change["after"]
+    if 'module.team_cloud["cw42km"].vultr_instance.gateway' not in seen:
+        raise ValueError("existing instance missing")
+    if empty:
+        if changes or not expected.issubset(seen):
+            raise ValueError("Reef staging is incomplete")
+        return
+    if changes.keys() != expected:
+        raise ValueError("expected exactly nine staging resources")
+    host = changes['vultr_instance.reef_move["cw42km"]']
+    disk = changes['vultr_block_storage.reef_move["cw42km"]']
+    domain = "cw42km-02-build.arcforge.space"
+    name = "prod-gw-cw42km-02"
+    route = changes['cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]']
+    if (host["label"] != name or host["hostname"] != name or host["region"] != "syd"
+            or host["plan"] != "vx1-g-2c-8g-120s" or host["backups"] != "disabled"
+            or disk["region"] != "syd" or disk["label"] != name + "-worktrees"
+            or disk["size_gb"] != 40 or disk["block_type"] != "high_perf"
+            or changes['cloudflare_dns_record.reef_move["cw42km"]']["name"] != domain
+            or changes['cloudflare_zero_trust_access_application.reef_move["cw42km"]']["domain"] != domain
+            or changes['cloudflare_zero_trust_access_policy.reef_move["cw42km"]']["decision"] != "non_identity"
+            or [(r.get("hostname"), r["service"]) for r in route["config"]["ingress"]]
+            != [(domain, "ssh://localhost:2222"), (None, "http_status:404")]):
+        raise ValueError("unexpected staging size, disk or route")
+
+
+def reef_stage_receipt(journals, action, sha, digest, status):
+    """Called only under the box state lock. A recorded start is never repeated."""
+    account = REEF_STAGE_ACCOUNT
+    record = dict(journal=REEF_STAGE_ORDER, source=sha, target=REEF_STAGE_STACK,
+                  caller="samuel", plan_sha256=digest)
+    if not SHA.fullmatch(sha) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("invalid staging evidence")
+    rows = journals.journal_entries(account, strict=True)
+    order = "https://github.com/arcforgelabs/platform/pull/2779"
+    if action == "review" and not rows:
+        journals.journal_append(account, dict(record, event="open", order=order), durable=True)
+        return
+    if (not rows or rows[0].get("order") != order or
+            any(row.get(k) != v for row in rows for k, v in record.items() if k != "plan_sha256")):
+        raise ValueError("different Reef order")
+    job = dict(record, job="reef-2779-create", command="platform-tofu apply " + REEF_STAGE_STACK + " " + sha)
+    if rows[0].get("event") != "open":
+        raise ValueError("missing Reef order")
+    if action in ("review", "start") and all(r.get("event") == "review" for r in rows[1:]):
+        if action == "review":
+            journals.journal_append(account, dict(record, event="review"), durable=True)
+        else:
+            if rows[-1].get("plan_sha256") != digest:
+                raise ValueError("plan changed after review")
+            journals.journal_append(account, dict(job, event="start"), durable=True)
+        return
+    if (action != "end" or rows[-1].get("event") != "start"
+            or any(r.get("event") != "review" for r in rows[1:-1])
+            or any(rows[-1].get(k) != v for k, v in job.items())):
+        raise ValueError("reconcile the earlier Reef apply before retrying")
+    result = "nine additions verified, empty follow-up plan" if status == 0 else "reconcile before retry"
+    journals.journal_append(account, dict(job, event="end", exit=status, tail=[result]), durable=True)
+    if status == 0:
+        journals.journal_append(account, dict(record, event="close", result="done"), durable=True)
+
+
 def console_order(journals):
     """This order's rows. Earlier orders stay in the journal and must be complete."""
     private_journal(journals.journal_file(CONSOLE_ACCOUNT), trusted_file)
