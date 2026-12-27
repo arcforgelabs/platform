@@ -95,3 +95,11 @@ run "retired_bucket_stays_out_of_this_box" {
     error_message = "This box must not manage the retained c0test bucket."
   }
 }
+
+run "another_team_does_not_stage_a_replacement" {
+  command = plan
+  assert {
+    condition     = length(vultr_instance.reef_move) == 0 && length(cloudflare_dns_record.reef_move) == 0 && length(vultr_block_storage.reef_move) == 0
+    error_message = "The temporary host, build route and disk belong only to the named cloud box."
+  }
+}
