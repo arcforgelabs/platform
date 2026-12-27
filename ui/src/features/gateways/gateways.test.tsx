@@ -117,3 +117,47 @@ it('checks a recovered order without submitting it for payment', async () => {
     .element(screen.getByRole('button', { name: 'Accept quote' }))
     .toBeVisible()
 })
+
+it('quotes a new isolated machine on the chosen computer through the shared order control', async () => {
+  const computer = {
+    computerId: '6c708600-eaca-4ab7-a5c8-c9154a657b57',
+    generation: 3,
+    offerId: 'team',
+  }
+  const quote = vi.fn(async () => ({
+    orderId: 'order',
+    quoteRevision: '1',
+    amountMinor: 0,
+    recurringMinor: 0,
+    currency: 'AUD',
+    usageTerms: 'Local',
+    validUntil: Date.now() + 60000,
+  }))
+  const s = await render(
+    <CreateAgent
+      {...identity}
+      pending={null}
+      computers={[{ ...computer, label: 'Office PC' }]}
+      eligible={[host]}
+      source={{ kind: 'template', id: 'writer', revision: '1' }}
+      offerId='team'
+      quote={quote}
+      status={async () => 'unknown'}
+      accept={async () => 'accepted'}
+    />
+  )
+  await s
+    .getByRole('combobox')
+    .selectOptions(s.getByRole('option', { name: 'New gateway on Office PC' }))
+  await expect
+    .element(
+      s.getByText(
+        /2 vCPUs, 8 GiB of memory, a 120 GB system disk and a private 40 GB work disk/
+      )
+    )
+    .toBeVisible()
+  await s.getByRole('button', { name: 'Get quote' }).click()
+  expect(quote).toHaveBeenCalledWith(
+    expect.objectContaining({ placement: { kind: 'local', ...computer } })
+  )
+})

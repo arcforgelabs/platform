@@ -1,3 +1,5 @@
+import { type Placement, localKey, onComputer } from '../../gateway-placement'
+
 // Revision 1. Billing owns payment verification. This worker consumes only
 // its server-side verified order lookup, never webhook or return URL data.
 type Host = { computerId: string; gatewayId: string; generation: number }
@@ -8,12 +10,14 @@ type Selection = {
   actorId: string
   requestId: string
   source: { kind: 'template' | 'import'; id: string; revision: string }
-  placement: { kind: 'new'; offerId: string } | { kind: 'existing'; host: Host }
+  placement: Placement
 }
 type Quote = Selection & {
   orderId: string
   quoteRevision: string
   currency: string
+  recurringMinor?: number
+  usageTerms?: string
   amountMinor: number
   validUntil: number
 }
@@ -56,6 +60,15 @@ type Services = {
     host: Host | null,
     reservation?: Readonly<Job>
   ): Promise<boolean>
+  // Only an explicitly installed Host provider can reserve a new local VM.
+  // It checks the live enrollment, grant, available capacity and operation.
+  local?: {
+    allowed(request: Selection, reservation?: Readonly<Job>): Promise<boolean>
+    // Idempotent by jobId. Reserve a new box in the shared Gateway directory.
+    reserve(job: Readonly<Job>): Promise<string>
+    dispatch(job: Readonly<Job>): Promise<void>
+    inspect(job: Readonly<Job>): Promise<'absent' | 'pending' | 'failed' | Host>
+  }
   // Operation IDs are provider idempotency keys. An uncertain dispatch
   // can only be inspected by key, never blindly submitted a second time.
   dispatch(job: Readonly<Job>): Promise<void>
@@ -84,7 +97,11 @@ function selection(r: Selection) {
     r.source.id,
     r.source.revision,
     p.kind,
-    p.kind === 'new' ? p.offerId : hostKey(p.host),
+    p.kind === 'local'
+      ? [...localKey(p), p.draft?.name, p.draft?.grantRevision]
+      : p.kind === 'new'
+        ? p.offerId
+        : hostKey(p.host),
   ])
 }
 function binding(q: Quote) {
@@ -94,6 +111,8 @@ function binding(q: Quote) {
     q.quoteRevision,
     q.currency,
     q.amountMinor,
+    q.recurringMinor,
+    q.usageTerms,
     q.validUntil,
   ])
 }
@@ -110,6 +129,29 @@ function progress(j: Job) {
   }
 }
 
+// The same typed input consumed by tofu/modules/arc-forge-host. No arbitrary
+// commands, paths, seed data or sizing overrides travel with an order.
+export function hostBuildOrder(job: Readonly<Job>) {
+  const { placement, accountId } = job.quote
+  if (
+    job.state !== 'provisioning' ||
+    !job.operationId ||
+    !job.host ||
+    placement.kind !== 'local' ||
+    !onComputer(placement, job.host)
+  )
+    throw new Error('conflict')
+  localKey(placement)
+  return {
+    account_id: accountId,
+    box_id: job.host.gatewayId,
+    operation_id: job.operationId,
+    generation: placement.generation,
+    computer_id: placement.computerId,
+    offer_id: placement.offerId,
+  }
+}
+
 export function provisioning(enabled: boolean, services: Services) {
   const { billing } = services
   const transaction = services.transaction.bind(services)
@@ -119,6 +161,15 @@ export function provisioning(enabled: boolean, services: Services) {
     reservation?: Readonly<Job>
   ) {
     if (enabled !== true) throw new Error('unavailable')
+    if (r.placement.kind === 'local') {
+      localKey(r.placement)
+      if (
+        !services.local ||
+        (host && !onComputer(r.placement, host)) ||
+        !(await services.local.allowed(r, reservation))
+      )
+        throw new Error('denied')
+    }
     if (!(await services.allowed(r, host, reservation)))
       throw new Error('denied')
   }
@@ -257,6 +308,16 @@ export function provisioning(enabled: boolean, services: Services) {
         return next
       })
     }
+    if (job.state === 'accepted' && q.placement.kind === 'local') {
+      if (!services.local) throw new Error('denied')
+      const gatewayId = await services.local.reserve(job)
+      if (!/^b[0-9a-hjkmnp-tv-z]{5}$/.test(gatewayId))
+        throw new Error('conflict')
+      const { computerId, generation } = q.placement
+      const host = { computerId, gatewayId, generation }
+      await check(q, host, job)
+      return progress(await save({ state: 'provisioning', host }))
+    }
     if (job.state === 'accepted')
       return progress(
         await save({ state: job.host ? 'configuring' : 'provisioning' })
@@ -283,23 +344,30 @@ export function provisioning(enabled: boolean, services: Services) {
         })
       )
     }
+    const provider =
+      q.placement.kind === 'local' && job.state === 'provisioning'
+        ? services.local
+        : services
+    if (!provider) throw new Error('denied')
     if (!job.operationId) {
       const claimed = await save({ operationId: crypto.randomUUID() })
-      await services.dispatch(claimed)
+      await check(q, claimed.host, claimed)
+      await provider.dispatch(claimed)
       return progress(claimed)
     }
-    const result = await services.inspect(job)
+    const result = await provider.inspect(job)
     // Only authoritative absence permits redelivery under the SAME key.
     // Timeouts and eventually consistent misses must remain pending.
     if (result === 'absent') {
       await check(q, job.host, job)
-      await services.dispatch(job)
+      await provider.dispatch(job)
       return progress(job)
     }
     if (result === 'pending') return progress(job)
     if (result === 'failed') return progress(await save({ state: 'failed' }))
     if (
       !valid(result) ||
+      (q.placement.kind === 'local' && !onComputer(q.placement, result)) ||
       (job.host &&
         JSON.stringify(hostKey(result)) !== JSON.stringify(hostKey(job.host)))
     )

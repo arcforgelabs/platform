@@ -21,6 +21,7 @@ export type RouteContext = {
   data?: ConsoleData
   sharedUsage?: UsageReader
   connectorEnabled?: boolean
+  hostOrders?: import('./host-orders').HostOrders
   selfHosted?: Pilot[]
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace

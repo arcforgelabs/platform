@@ -37714,6 +37714,82 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ ok: true });
 }, "handleGrants");
 
+// gateway-placement.ts
+function localKey(p) {
+  if (!["team", "team-plus", "team-max"].includes(p.offerId) || typeof p.computerId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    p.computerId
+  ) || !Number.isSafeInteger(p.generation) || p.generation < 1)
+    throw new Error("invalid");
+  return [p.computerId, String(p.generation), p.offerId];
+}
+__name(localKey, "localKey");
+
+// worker/routes/host-orders.ts
+var handleHostOrders = /* @__PURE__ */ __name(async (request, ctx) => {
+  const match = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/host-orders$/.exec(
+    ctx.url.pathname
+  );
+  if (!match) return null;
+  const { dir, identity: identity3, hostOrders } = ctx;
+  if (!dir || !identity3.uid) return json({ error: "not found" }, 404);
+  const accountId = match[1];
+  await authorize(dir, identity3, accountId, "local-gateways.manage");
+  if (!hostOrders)
+    return request.method === "GET" ? json({ enabled: false }) : json({ error: "not found" }, 404);
+  const user = { actorId: identity3.uid, accountId };
+  if (request.method === "GET") {
+    const { grantRevision: grantRevision2, source: source2, computers, pending: pending2 } = await hostOrders.load(user);
+    return json({
+      enabled: true,
+      actorId: user.actorId,
+      grantRevision: grantRevision2,
+      source: source2,
+      computers,
+      pending: pending2
+    });
+  }
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const input2 = await request.json().catch(() => null);
+  const invalid2 = /* @__PURE__ */ __name(() => json({ error: "Invalid Host order." }, 400), "invalid");
+  if (!input2) return invalid2();
+  const { action: action3, orderId, revision } = input2;
+  if (action3 === "status" || action3 === "accept" || action3 === "acknowledge") {
+    if (typeof orderId !== "string" || !orderId || typeof revision !== "string" || !revision)
+      return invalid2();
+    if (action3 === "acknowledge") {
+      await hostOrders.acknowledge(user, orderId, revision);
+      return json({ ok: true });
+    }
+    return json(await hostOrders[action3](user, orderId, revision));
+  }
+  const { name, requestId, placement, grantRevision, source } = input2;
+  if (action3 !== "quote" || typeof name !== "string" || name.length > 40 || typeof requestId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(requestId) || !placement || typeof placement !== "object" || !("kind" in placement) || "draft" in placement || placement.kind !== "local")
+    return invalid2();
+  let key2;
+  try {
+    key2 = JSON.stringify(localKey(placement));
+  } catch {
+    return invalid2();
+  }
+  const current5 = await hostOrders.load(user);
+  const computer = current5.computers.find(
+    (c) => JSON.stringify(localKey({ ...c, kind: "local" })) === key2
+  );
+  if (!computer || current5.pending || current5.grantRevision !== grantRevision || !source || typeof source !== "object" || !("id" in source) || !("revision" in source) || source.id !== current5.source.id || source.revision !== current5.source.revision)
+    return json({ error: "Check this computer and reload the order." }, 409);
+  const { computerId, generation, offerId } = computer;
+  return json(
+    await hostOrders.quote(user, {
+      requestId,
+      placement: { kind: "local", computerId, generation, offerId },
+      name: name.trim(),
+      source: current5.source,
+      grantRevision
+    })
+  );
+}, "handleHostOrders");
+
 // worker/self-hosted.ts
 var ENROLLMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var SELF_HOSTED_REPORT = "/api/self-hosted/report";
@@ -42862,6 +42938,7 @@ var routes = [
   handleDevices,
   handleConnectorSettings,
   handleMeAccount,
+  handleHostOrders,
   handleLocalGateways,
   handleAppearance,
   handleAccountName,
@@ -43042,6 +43119,7 @@ async function routeApi(request, env, url, identity3, deps) {
     data,
     connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
     selfHosted: localRoutes(env),
+    hostOrders: env.ARC_FORGE_HOST,
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
@@ -43161,6 +43239,7 @@ async function builtIn(url, env, ctx, pilot) {
         staff,
         staffRole,
         pilotAccount: pilotId,
+        arcForgeHost: env.ARC_FORGE_HOST ? true : void 0,
         accountFeatures: pilotId && (pilot?.preferences || choices) ? {
           [pilotId]: {
             preferences: pilot?.preferences === true,

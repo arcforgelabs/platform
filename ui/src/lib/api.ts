@@ -10,6 +10,7 @@ export type Me = {
   // The person's Keycloak ID; absent in the demo.
   uid?: string
   pilotAccount?: string
+  arcForgeHost?: boolean
   accountsUrl: string | null
   // This sign-in used a second step. Null or absent: not known.
   secondStep?: boolean | null

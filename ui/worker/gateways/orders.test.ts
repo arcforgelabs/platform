@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { sandboxBilling } from '../billing/orders'
+import { hostOrders } from './host-orders'
 import { provisioning } from './provisioning'
 
 it('recovers an accepted shared-host order after a lost Billing response without resubmitting', async () => {
@@ -48,6 +49,21 @@ it('recovers an accepted shared-host order after a lost Billing response without
     inspect: async () => host,
     verify: async () => null,
   })
+  await expect(
+    billing.quote({
+      accountId,
+      actorId,
+      version: 1,
+      requestId: 'local',
+      source: { kind: 'template', id: 'template', revision: 'r1' },
+      placement: {
+        kind: 'local',
+        computerId: '6c708600-eaca-4ab7-a5c8-c9154a657b57',
+        generation: 1,
+        offerId: 'team',
+      },
+    })
+  ).rejects.toThrow('denied')
   const quote = await jobs.quote({
     accountId,
     actorId,
@@ -70,4 +86,121 @@ it('recovers an accepted shared-host order after a lost Billing response without
     state: 'configuring',
   })
   expect(calls).toBe(1)
+})
+
+it('reconciles two Host orders on one computer through Billing and Gateways', async () => {
+  const rows = new Map<string, unknown>()
+  const transaction: Parameters<
+    typeof sandboxBilling
+  >[2]['transaction'] = async (fn) =>
+    fn({
+      get: async <T>(key: string) => rows.get(key) as T | undefined,
+      put: async (k, v) => {
+        rows.set(k, structuredClone(v))
+      },
+    })
+  const user = { accountId: 'c00001', actorId: 'owner' }
+  const computer = {
+    computerId: crypto.randomUUID(),
+    generation: 1,
+    offerId: 'team',
+  }
+  const source = { kind: 'template', id: 'default', revision: '1' } as const
+  const billing = sandboxBilling(user.accountId, 'test:c00001:cus_a', {
+    transaction,
+    authorized: async () => true,
+    webhookSecret: crypto.randomUUID(),
+    price: async () => {
+      throw Error('VPS charge')
+    },
+    localTerms: async () => ({
+      priceId: 'host',
+      amountMinor: 0,
+      recurringMinor: 0,
+      currency: 'AUD',
+      usageTerms: 'Local compute',
+      validUntil: Date.now() + 60000,
+    }),
+    entitled: async () => true,
+    settledInvoice: async () => null,
+  })
+  let lost = true
+  const jobs = provisioning(true, {
+    transaction,
+    billing: {
+      ...billing,
+      accept: async (...args) => {
+        const q = await billing.accept(...args)
+        if (lost) throw Error('lost')
+        return q
+      },
+    },
+    allowed: async () => true,
+    local: {
+      allowed: async (r) =>
+        r.placement.kind === 'local' &&
+        r.placement.draft?.grantRevision === '1',
+      reserve: async (j) =>
+        j.quote.placement.kind === 'local' &&
+        j.quote.placement.draft?.name === 'Scout'
+          ? 'b00001'
+          : 'b00002',
+      dispatch: async () => {},
+      inspect: async (j) => j.host!,
+    },
+    dispatch: async () => {},
+    inspect: async (j) => j.host!,
+    verify: async (j) => ({
+      ...j.host!,
+      agentId: j.jobId,
+      upstreamAgentId: 'default',
+    }),
+  })
+  const service = hostOrders({
+    jobs,
+    transaction,
+    acceptance: billing.acceptance,
+    directory: async () => ({
+      computers: [{ ...computer, label: 'PC' }],
+      source,
+      grantRevision: '1',
+    }),
+  })
+  const ids = []
+  for (const name of ['Scout', 'Sage']) {
+    const input = {
+      source,
+      name,
+      requestId: crypto.randomUUID(),
+      placement: { ...computer, kind: 'local' as const },
+      grantRevision: '1',
+    }
+    const q = await service.quote(user, input)
+    await expect(
+      service.quote(user, { ...input, name: 'Changed' })
+    ).rejects.toThrow('conflict')
+    const accept = service.accept(user, q.orderId, q.quoteRevision)
+    if (lost) {
+      await expect(accept).rejects.toThrow('lost')
+      expect((await service.load(user)).pending?.name).toBe(name)
+      await expect(
+        service.status(
+          { ...user, actorId: 'other' },
+          q.orderId,
+          q.quoteRevision
+        )
+      ).rejects.toThrow('not_found')
+      expect(await service.status(user, q.orderId, q.quoteRevision)).toBe(
+        'accepted'
+      )
+      lost = false
+    } else expect(await accept).toBe('accepted')
+    expect((await service.load(user)).pending?.name).toBe(name)
+    await service.acknowledge(user, q.orderId, q.quoteRevision)
+    expect((await service.load(user)).pending).toBeNull()
+    const tick = () => jobs.advance(user.accountId, q.orderId)
+    for (let n = 0; n < 5; n++) await tick()
+    ids.push((await tick()).target?.gatewayId)
+  }
+  expect(ids).toEqual(['b00001', 'b00002'])
 })

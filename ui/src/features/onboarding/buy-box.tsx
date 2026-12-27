@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { COAST_PALETTE, paintCoast, type CoastOption } from './coast-plan-art'
 import { readPurchaseIntent, readPurchaseSelection } from './purchase-intent'
+import { AgentCard, PurchaseSteps, StartingPoint } from './purchase-steps'
 
 // A$ with cents only when there are cents: A$865, A$951.50.
 function aud(v: number) {
@@ -143,18 +144,7 @@ export function BuyBox({
           if (sku && !busy) void pay()
         }}
       >
-        <ol className='flex items-center gap-3 text-sm text-muted-foreground'>
-          {['Name', 'Plan', 'Pay'].map((label, i) => (
-            <li
-              key={label}
-              aria-current={i === Number(planning) ? 'step' : undefined}
-              className='flex items-center gap-3 aria-[current=step]:font-semibold aria-[current=step]:text-foreground'
-            >
-              {i > 0 && <span className='h-px w-8 bg-border' />}
-              {label}
-            </li>
-          ))}
-        </ol>
+        <PurchaseSteps step={Number(planning)} />
         {notConnected ? (
           <p className='text-sm text-muted-foreground'>
             Buying is not connected yet.
@@ -168,20 +158,8 @@ export function BuyBox({
         ) : (
           <>
             <div className='grid items-start gap-6 md:grid-cols-[minmax(15rem,1fr)_2fr]'>
-              <div className='space-y-5 rounded-xl border bg-card p-5'>
-                <div className='flex items-center gap-4'>
-                  <img
-                    src='/lobsterdex/actual.svg'
-                    className='size-14'
-                    alt=''
-                  />
-                  <div className='min-w-0'>
-                    <h2 className='truncate font-semibold'>
-                      {agentName.trim() || 'Default agent'}
-                    </h2>
-                    <p className='text-xs text-muted-foreground'>OpenClaw</p>
-                  </div>
-                </div>
+              <AgentCard agentName={agentName} setAgentName={setAgentName}>
+                {' '}
                 {!account && (
                   <div className='flex flex-col gap-2'>
                     {/* The business or team, not the person (25 Nov
@@ -197,44 +175,9 @@ export function BuyBox({
                     />
                   </div>
                 )}
-                <div className='flex flex-col gap-2'>
-                  <Label htmlFor='agent-name'>Agent name (optional)</Label>
-                  <Input
-                    id='agent-name'
-                    value={agentName}
-                    maxLength={40}
-                    aria-describedby='agent-name-hint'
-                    onChange={(e) => setAgentName(e.target.value)}
-                  />
-                  <p
-                    id='agent-name-hint'
-                    className='text-xs text-muted-foreground'
-                  >
-                    Leave blank to get an OpenClaw-themed name.
-                  </p>
-                </div>
-              </div>
+              </AgentCard>{' '}
               {!planning ? (
-                <div className='space-y-4'>
-                  <h2 className='text-lg font-medium'>
-                    Choose a starting point
-                  </h2>
-                  <div className='rounded-xl border border-primary bg-primary/5 p-5'>
-                    <div className='flex items-center justify-between font-medium'>
-                      Default agent
-                      <CheckIcon className='size-4 text-primary' />
-                    </div>
-                    <p className='mt-1 text-sm text-muted-foreground'>
-                      Start with the standard OpenClaw setup.
-                    </p>
-                  </div>
-
-                  <div className='flex justify-end'>
-                    <Button type='submit' disabled={!account && !name.trim()}>
-                      Choose a plan
-                    </Button>
-                  </div>
-                </div>
+                <StartingPoint disabled={!account && !name.trim()} />
               ) : (
                 <div className='space-y-4'>
                   <h2 className='text-lg font-medium'>Choose a plan</h2>
