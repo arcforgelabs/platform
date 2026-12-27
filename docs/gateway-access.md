@@ -95,6 +95,21 @@ requires reconciliation under the box lock. Do not replay or clear the
 journal. Do not use this stage to transfer data, admit customer traffic or
 retire either host. Those changes require their own reviewed cuts.
 
+### Prepare the empty Reef replacement
+
+After the verified stage, install the reviewed role with the new fixed sudo entry.
+Use the attended hardware session and fresh Staff approval for
+`sudo -n /usr/local/sbin/platform-role-direct reef-prepare FULL_SHA reef-2779-prepare`.
+The job checks both host identities through the build service and requires the
+original server to match current state. It mints a separate backup key scoped
+to the second server and runs only the storage and base setup there.
+The application, production tunnel and original writer stay unchanged.
+
+Check `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-prepare`.
+On an incomplete result, inspect the direct journal, host pins, generation
+key and storage under the box lock before a separately reviewed recovery.
+Do not replay a mint or accept a changed host key.
+
 ### Console release #2766
 
 Use the full installed main commit containing the reviewed 958ead5e Console

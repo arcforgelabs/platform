@@ -1065,10 +1065,10 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
-        binding = reef_binding(approval.ledger[1])
+        reef_binding(approval.ledger[1])
         approval.authorize(TARGET, sha)
         result = subprocess.run([customer, REEF_PREPARE, "cw42km", sha],
-                                input=json.dumps(binding).encode(), stdout=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, env={"PATH": role.PATH, "LANG": "C.UTF-8"},
                                 check=False).returncode
         approval.finish(result)

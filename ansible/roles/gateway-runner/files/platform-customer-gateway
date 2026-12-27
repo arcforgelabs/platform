@@ -2623,7 +2623,19 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 with open(os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway"), "rb") as tool_file:
                     if tool_file.read() != INSTALLED_SOURCE:
                         raise ValueError("unverified Reef runtime")
-                binding = json.loads(sys.stdin.buffer.read(4096))
+                context = rs.load("reef_parent", f"{rs.LIBEXEC}/platform-job-context")
+                parent = context.process(os.getppid())
+                launcher = f"{TOOLS}/sbin/platform-role-direct"
+                if context.invocation(parent, launcher) != ["reef-prepare", sha, "reef-2779-prepare"]:
+                    raise ValueError("missing Reef approval owner")
+                direct = rs.load("reef_owner", launcher)
+                owner = direct.JournalOwner(rs, direct.trusted_file, direct.REEF_STAGE_ACCOUNT)
+                entries = owner.journal_owner().journal_entries(owner.account, strict=True)
+                active = entries.pop()
+                if (active["event"] != "start" or active["operation"] != mode or active["source"] != sha
+                        or active["journal"] != "reef-2779-prepare" or active["target"] != direct.TARGET):
+                    raise ValueError("missing Reef approval receipt")
+                binding = direct.reef_binding(entries)
                 reef_keys = reef_prepare_inputs(built, binding, ssh_env(outputs, env), rs)
             if login == "arcforge" and mode not in ("support", "archive-cancel"):
                 box_users = keycloak_box_users(account, client)
