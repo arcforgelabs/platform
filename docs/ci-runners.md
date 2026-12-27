@@ -68,16 +68,20 @@ interrupted write. The command does not change budgets or cancel active runs.
 ### Workstation admission
 
 Keep local off until the workflow has landed and an isolated one-job runner
-is available. The selector checks the existing private repository and fork
-rules and requires access to read the organization group. For this lookup,
+is available. Platform can allow forks. Keep workflows from fork PRs disabled,
+the repository private and its default branch `main` protected. The cloud box
+still requires forks disabled. Its group and registration rules are unchanged.
+
+The selector must read the organization runner group. For this lookup,
 GitHub requires `admin:org` on classic
 or OAuth tokens, or read access to organization self-hosted runners on a
 fine-grained credential. Use the approved operator identity. Keep all
 operator credentials outside guests. Restrict
-`platform-ci` to this repository, exclude public repositories and allow only
-`arcforgelabs/platform/.github/workflows/ci.yml@refs/heads/main`. Check other
-users of that group before changing it. Require one online, idle, ephemeral
-Linux x64 runner with `self-hosted` and `platform-workstation`. Never add
+the dedicated `platform-workstation-ci` group to this repository, exclude public repositories and allow only
+`arcforgelabs/platform/.github/workflows/ci.yml@refs/heads/main`. GitHub applies
+this restriction outside the PR's copy of the workflow. Require exactly one
+online, idle, ephemeral runner with only the labels `self-hosted`, `linux`,
+`x64` and `platform-workstation`. Never add
 `arcforge-ci` to this runner. That label accepts other jobs including sudo.
 
 Labels cannot prove isolation. Before each registration, enforce the same
