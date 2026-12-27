@@ -159,9 +159,10 @@ function Setup({ account, name }: { account?: string; name?: string }) {
               <div className='flex-1'>
                 <h2 className='font-medium'>Use your computer</h2>
                 <p className='mt-1 text-sm text-muted-foreground'>
-                  Connect an existing Gateway to Agents. Each agent needs its
-                  own Linux user or container, private storage and connector
-                  key.
+                  Connect an existing Gateway to Agents. On a shared computer,
+                  give each Gateway its own Linux virtual machine or container
+                  with a separate network, private storage and connector key.
+                  Separate Linux users alone can still reach the same Gateway.
                 </p>
               </div>
             </div>

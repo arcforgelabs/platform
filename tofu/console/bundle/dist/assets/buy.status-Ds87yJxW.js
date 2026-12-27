@@ -1,1 +1,0 @@
-import{t as _}from"./jsx-runtime-B_0MciE7.js";import{t as $}from"./checkout-DiZZulxe.js";var ee=_(),te=()=>(0,ee.jsx)($,{statusPage:!0});export{te as component};

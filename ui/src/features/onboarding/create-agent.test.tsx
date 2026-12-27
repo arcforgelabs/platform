@@ -38,6 +38,9 @@ describe('Create an agent page', () => {
     const local = s.getByRole('button', { name: 'Local', exact: true })
     await local.click()
     await expect
+      .element(s.getByText(/Separate Linux users alone/))
+      .toHaveTextContent(/separate network, private storage and connector key/)
+    await expect
       .element(s.getByLabelText('Agent name (optional)'))
       .not.toBeVisible()
     await expect
