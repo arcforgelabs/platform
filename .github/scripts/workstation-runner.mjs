@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createCipheriv, createPublicKey, publicEncrypt, randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const { SLOT_ID: slot, OPERATION: op, PUBLIC_KEY: key } = process.env;
@@ -22,6 +22,36 @@ async function api(path, method = "GET", data) {
   });
   if (!res.ok) throw Error("Runner API status " + res.status + " for " + path);
   if (res.status !== 204) return res.json();
+}
+
+// The organization inventory does not reliably expose ephemeral. Require
+// proof of issuance by generate-jitconfig for this exact numeric runner ID.
+// Artifact names alone are untrusted. Check the producing run too.
+async function verifyIssuance(id) {
+  const root = "https://api.github.com/repos/arcforgelabs/platform/actions";
+  async function read(path) {
+    const res = await fetch(root + path, {
+      redirect: "error",
+      headers: { authorization: "Bearer " + process.env.RUN_METADATA_TOKEN },
+    });
+    assert(res.ok);
+    return res.json();
+  }
+  const artifactName = `sealed-registration-${slot}-${id}`;
+  const list = await read("/artifacts?name=" + artifactName);
+  assert(list.total_count === 1 && list.artifacts.length === 1);
+  const artifact = list.artifacts[0];
+  assert(artifact.name === artifactName && artifact.expired === false);
+  const runId = artifact.workflow_run.id;
+  assert(Number.isSafeInteger(runId) && runId > 0);
+  const run = await read("/runs/" + runId);
+  assert(run.id === runId && run.conclusion === "success" && run.run_attempt === 1);
+  assert(run.actor.id === 7961255 && run.event === "workflow_dispatch");
+  assert(run.workflow_id === 470280943);
+  // Intentionally fail closed across merges. Restart the slot on the new main
+  // so issuance and admission always use the exact same trusted code.
+  assert(run.head_branch === "main" && run.head_sha === process.env.GITHUB_SHA);
+  assert(run.display_title === "Workstation register " + slot);
 }
 
 async function run() {
@@ -50,6 +80,9 @@ async function run() {
     const result = await api("/runners/generate-jitconfig", "POST", {
       name, labels, runner_group_id: 16, work_folder: "_work",
     });
+    const id = result.runner.id;
+    assert(Number.isSafeInteger(id) && id > 0 && result.runner.name === name);
+    appendFileSync(process.env.GITHUB_OUTPUT, `artifact=sealed-registration-${slot}-${id}\n`);
     const ciphertext = Buffer.concat([cipher.update(result.encoded_jit_config, "utf8"), cipher.final()]);
     const packet = [wrapped, iv, ciphertext, cipher.getAuthTag()].map(b => b.toString("base64"));
     writeFileSync(join(process.env.RUNNER_TEMP, "registration.json"), JSON.stringify(packet),
@@ -67,11 +100,13 @@ async function run() {
   const actual = new Set(r.labels.map(l => l.name.toLowerCase()));
   const exact = actual.size === labels.length && labels.every(label => actual.has(label));
   const state = ["online", "offline"].includes(r.status) ? r.status : "unknown";
-  const oneJob = r.ephemeral === true || (r.ephemeral == null && entry.ephemeral === true);
-  console.log("Runner", r.id, state, "idle", r.busy === false, "one-job", oneJob, "labels match", exact);
+
+  console.log("Runner", r.id, state, "idle", r.busy === false, "labels match", exact);
   assert(r.busy === false && entry.busy !== true && exact);
   if (op === "ready") {
-    assert(oneJob && entry.ephemeral !== false && r.status === "online");
+    assert(r.status === "online" && entry.status === "online" && entry.busy === false);
+    await verifyIssuance(r.id);
+    console.log("Verified single-job issuance for runner", r.id);
     return;
   }
   // A never-connected registration can be missing its runtime metadata.
