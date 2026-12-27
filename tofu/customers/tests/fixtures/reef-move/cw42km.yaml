@@ -1,0 +1,12 @@
+form: 1
+id: cw42km
+login: arcforge
+support_email: "support@example.com"
+boxes:
+  cw42km:
+    agent_name: "Example"
+    order: "11111111-1111-4111-8111-111111111111"
+    build: "team-cloud"
+    plan: "vx1-m-2c-16g-120s"
+    hubspot: true
+    access: limited

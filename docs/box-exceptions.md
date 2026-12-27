@@ -19,6 +19,11 @@ and fails when a server:
 Tailscale SSH and the one-tag rule stay in `tofu/tailscale/test-policy.py`
 (`docs/ssh-exceptions.md`, `docs/tag-exceptions.md`).
 
+[Vultr requires a rule to start filtering](https://docs.vultr.com/products/network/firewall-groups/provisioning).
+For the Reef build host, BOX-FW-5 checks the entire activation rule. It opens
+no port and allows only ICMP from a single TEST-NET-1 documentation address.
+Any other rule still fails. Remove this match with the temporary build group.
+
 An exception needs a rule, a stack, a reason, a fix, an end date and a record.
 A row whose end date has passed fails the gate, and so does a row that no
 problem needs any more. Remove the row in the pull request that ends it.

@@ -214,6 +214,26 @@ resource "vultr_firewall_rule" "ssh" {
 """
         self.assertStops("BOX-FW-5", vultr=VULTR + rule)
 
+    def test_only_exact_non_routable_icmp_activation_rule(self):
+        rule = """
+resource "vultr_firewall_rule" "reef_move" {
+  count             = length(local.reef_move)
+  firewall_group_id = vultr_firewall_group.reef_move[0].id
+  protocol          = "icmp"
+  ip_type           = "v4"
+  subnet            = "192.0.2.1"
+  subnet_size       = 32
+}
+"""
+        path = "tofu/customers/reef-move.tf"
+        self.assertEqual(self.rules(self.repo(files={path: rule})), (set(), []))
+        self.assertStops("BOX-FW-5", vultr=VULTR + rule)
+        for changed in (rule.replace("icmp", "tcp"), rule.replace("32", "0"),
+                        rule.replace("192.0.2.1", "8.8.8.8"),
+                        rule.replace("32", '32\n  source = "cloudflare"'),
+                        rule + rule.replace("reef_move", "another")):
+            self.assertStops("BOX-FW-5", files={path: changed})
+
     # Ubuntu version
     def test_google_box_on_the_default_network(self):
         self.assertStops("BOX-FW-6", google=GOOGLE.replace("subnetwork = google_compute_subnetwork.box.id", 'network = "default"'))
