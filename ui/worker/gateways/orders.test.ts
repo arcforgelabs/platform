@@ -89,6 +89,7 @@ it('recovers an accepted shared-host order after a lost Billing response without
 })
 
 it('reconciles two Host orders on one computer through Billing and Gateways', async () => {
+  let beforeCommit: (() => Promise<void>) | undefined
   const rows = new Map<string, unknown>()
   const transaction: Parameters<
     typeof sandboxBilling
@@ -96,6 +97,13 @@ it('reconciles two Host orders on one computer through Billing and Gateways', as
     fn({
       get: async <T>(key: string) => rows.get(key) as T | undefined,
       put: async (k, v) => {
+        if (beforeCommit) {
+          const prior = rows.get(k)
+          const pause = beforeCommit
+          beforeCommit = undefined
+          await pause()
+          if (rows.get(k) !== prior) throw Error('write conflict')
+        }
         rows.set(k, structuredClone(v))
       },
     })
@@ -182,6 +190,35 @@ it('reconciles two Host orders on one computer through Billing and Gateways', as
       grantRevision: '1',
       name: 'Scout',
     })
+    const stalled = await service.quote(user, request())
+    let resume!: () => void
+    const paused = new Promise<void>((start) => {
+      beforeCommit = () =>
+        new Promise<void>((resolve) => {
+          resume = resolve
+          start()
+        })
+    })
+    const committing = billing.accept(
+      stalled.orderId,
+      user.actorId,
+      stalled.quoteRevision
+    )
+    await paused
+    clock.mockReturnValue(62000)
+    expect(
+      await billing.acceptance(
+        stalled.orderId,
+        user.actorId,
+        stalled.quoteRevision
+      )
+    ).toBe('expired-unaccepted')
+    resume()
+    await expect(committing).rejects.toThrow('write conflict')
+    clock.mockReturnValue(1000)
+    await expect(
+      billing.accept(stalled.orderId, user.actorId, stalled.quoteRevision)
+    ).rejects.toThrow('expired')
     const revoked = await service.quote(user, request())
     enrolled = false
     await expect(
@@ -211,11 +248,19 @@ it('reconciles two Host orders on one computer through Billing and Gateways', as
     await expect(
       service.accept(user, race.orderId, race.quoteRevision)
     ).rejects.toThrow('lost')
+    enrolled = false
     clock.mockReturnValue(130000)
     release()
     expect(await read).toBe('accepted')
     expect((await service.load(user)).pending?.name).toBe('Scout')
+    expect(await service.status(user, race.orderId, race.quoteRevision)).toBe(
+      'accepted'
+    )
+    await expect(jobs.advance(user.accountId, race.orderId)).rejects.toThrow(
+      'denied'
+    )
     await service.acknowledge(user, race.orderId, race.quoteRevision)
+    enrolled = true
   } finally {
     clock.mockRestore()
   }

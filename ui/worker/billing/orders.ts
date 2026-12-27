@@ -32,6 +32,7 @@ type Snapshot = {
   priceId: string
   customer: string
   acceptedAt: number | null
+  expired?: true
 }
 
 // Access supplies durable, serializable transactions before integration.
@@ -216,7 +217,7 @@ export function sandboxBilling(
         throw new Error('conflict')
       if (saved.acceptedAt === null) {
         const now = Date.now()
-        if (now >= quote.validUntil) throw new Error('expired')
+        if (saved.expired || now >= quote.validUntil) throw new Error('expired')
         await tx.put(orderKey(orderId), { ...saved, acceptedAt: now })
       }
       return quote
@@ -527,9 +528,12 @@ export function sandboxBilling(
       )
         throw new Error('denied')
       if (snapshot.acceptedAt !== null) return 'accepted' as const
-      return snapshot.quote.validUntil <= now
-        ? ('expired-unaccepted' as const)
-        : ('unknown' as const)
+      if (snapshot.expired) return 'expired-unaccepted' as const
+      if (snapshot.quote.validUntil > now) return 'unknown' as const
+      // Write the same row as accept so a serializable store cannot commit
+      // both decisions when a pre-deadline acceptance is still in flight.
+      await tx.put(orderKey(orderId), { ...snapshot, expired: true })
+      return 'expired-unaccepted' as const
     })
   }
   return { quote, accept, acceptance, receive, verified, recordFulfilment }
