@@ -68,7 +68,10 @@ interrupted write. The command does not change budgets or cancel active runs.
 
 Keep local off until the workflow has landed and an isolated one-job runner
 is available. The selector checks the existing private repository and fork
-rules and requires access to read the organization group. Restrict
+rules and requires access to read the organization group. For this lookup, GitHub requires `admin:org` on classic
+or OAuth tokens, or read access to organization self-hosted runners on a
+fine-grained credential. Use the approved operator identity. Keep all
+operator credentials outside guests. Restrict
 `platform-ci` to this repository, exclude public repositories and allow only
 `arcforgelabs/platform/.github/workflows/ci.yml@refs/heads/main`. Check other
 users of that group before changing it. Require one online, idle, ephemeral
@@ -84,6 +87,8 @@ timeout or failure. An offline image check alone does not admit a runner.
 
 Only the extensions job on a first-attempt push to main can use this route.
 PRs, dispatches, release branches and retries remain on GitHub in local mode.
-An offline runner can leave work queued. There is no automatic provider
+For a single job, switch back to `native` as soon as it starts. Leave local
+enabled only with a supervisor that replaces each spent runner after cleanup
+and repeats admission checks. An offline runner can leave work queued. There is no automatic provider
 switch. Run `native`, cancel only the affected run and choose **Re-run all
 jobs** to repeat preflight. Re-running failed jobs alone can reuse old outputs.

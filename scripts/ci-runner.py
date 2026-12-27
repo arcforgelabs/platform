@@ -25,10 +25,12 @@ def read(path):
 def settings():
     values = {}
     for scope in ("organization-variables", "variables"):
-        data = read(f"{API}/actions/{scope}?per_page=100")
-        if data["total_count"] != len(data["variables"]):
+        pages = json.loads(gh("api", "--paginate", "--slurp",
+                              f"{API}/actions/{scope}?per_page=100"))
+        variables = [v for page in pages for v in page["variables"]]
+        if not pages or len(variables) != pages[0]["total_count"]:
             raise ValueError("Incomplete variable list")
-        values.update({v["name"]: v["value"] for v in data["variables"]
+        values.update({v["name"]: v["value"] for v in variables
                        if v["name"] in (BOX, RUNNER)})
     return values.get(BOX, "off"), values.get(RUNNER, "off")
 

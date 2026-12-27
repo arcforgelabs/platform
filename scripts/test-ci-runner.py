@@ -11,6 +11,17 @@ ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 
 
+class Settings(unittest.TestCase):
+    def test_repository_override_on_later_page(self):
+        pages = ['[{"total_count":1,"variables":[{"name":"PLATFORM_CI_RUNNER","value":"boat"}]}]',
+                 '[{"total_count":2,"variables":[{"name":"OTHER","value":"off"}]},'
+                 '{"total_count":2,"variables":[{"name":"PLATFORM_CI_RUNNER","value":"off"}]}]']
+        with patch.object(ci, "gh", side_effect=pages) as api:
+            self.assertEqual(ci.settings(), ("off", "off"))
+            for call in api.call_args_list:
+                self.assertIn("--paginate", call.args)
+
+
 class Selector(unittest.TestCase):
     def setUp(self):
         self.state = {ci.BOX: "off", ci.RUNNER: "off"}
