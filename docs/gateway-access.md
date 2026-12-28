@@ -85,11 +85,11 @@ sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
 The saved apply targets only the replacement work disk and its dependencies.
-The existing work disk has a separate refresh-only observation before approval
-and after creation. Never apply the observation. Compare both old IDs, disk
-attachment, size, region and the old module state. Only the established console
-link, pending charges and tunnel activity fields may refresh. Unknown differences
-stop this operation. Staff SSH enrollment remains separate.
+The wrapper reads the original instance and work disk by their exact state IDs
+at Vultr before approval and after creation. Compare both IDs, names, plan,
+network address, firewall, disk attachment, size, type, region and original
+module state. Fail closed on unavailable or mismatched evidence. No list,
+redirect, provider write or separate credential. Staff SSH enrollment stays separate.
 
 If the saved-plan JSON renderer fails, require the same encrypted file's native
 display and structured events. Check exactly ten additions and no edits, deletes
