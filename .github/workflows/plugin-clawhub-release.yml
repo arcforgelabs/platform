@@ -1,7 +1,7 @@
 # Validate with the official reusable workflow; publish allowed plugins only after
 # a configured reviewer approves this same run's exact version and tarball digest.
 name: Plugin ClawHub Release
-run-name: "plugin-clawhub-release.yml [${{ inputs.plugin }}] ${{ inputs.dry_run && 'validation' || 'publish' }}"
+run-name: "plugin-clawhub-release.yml [${{ inputs.plugin }}] ${{ inputs.resume != '' && 'status' || inputs.dry_run && 'validation' || 'publish' }}"
 
 on:
   workflow_dispatch:
@@ -11,6 +11,11 @@ on:
         required: true
         type: choice
         options: [artifact-review, deputy, fergus, field, hubspot, local-browser, model-instructions, xero]
+      resume:
+        description: Read an existing VERSION@ATTEMPT_ID without uploading (leave dry_run enabled)
+        required: false
+        default: ''
+        type: string
       dry_run:
         description: Validate the ClawPack and the publish without publishing
         required: false
@@ -25,7 +30,7 @@ concurrency:
 
 jobs:
   test:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.resume == ''
     # Runs the plugin's own npm code. It never sees the deny-list key.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -178,11 +183,13 @@ jobs:
   release-preflight:
     needs: [pack, validate, attest-artifact-review]
     if: >-
-      ${{ !cancelled() && needs.pack.result == 'success' && needs.validate.result == 'success'
-          && !inputs.dry_run && github.ref == 'refs/heads/main'
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (
+          (inputs.resume != '' && inputs.dry_run) ||
+          (inputs.resume == '' && needs.pack.result == 'success' && needs.validate.result == 'success'
+          && !inputs.dry_run
           && ((inputs.plugin == 'artifact-review' && needs.attest-artifact-review.result == 'success')
               || (contains(fromJSON('["fergus","hubspot","local-browser","model-instructions","xero"]'), inputs.plugin)
-                  && needs.attest-artifact-review.result == 'skipped')) }}
+                  && needs.attest-artifact-review.result == 'skipped')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -191,6 +198,12 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+    - name: Check status request before approval
+      if: inputs.resume != ''
+      env:
+        PLUGIN: ${{ inputs.plugin }}
+        RESUME: ${{ inputs.resume }}
+      run: python3 -I scripts/plugin-release/release.py request --plugin "$PLUGIN" --resume="$RESUME"
     - name: Mint repository-only Barnacle metadata-read token
       id: preflight-token
       # Requests existing grants; it cannot add them. No fallback.
@@ -220,10 +233,11 @@ jobs:
     # Optional attestation skips propagate through GitHub's implicit success() check.
     if: >-
       ${{ !cancelled() && needs.release-preflight.result == 'success'
-          && !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser","model-instructions","xero"]'), inputs.plugin)
+          && ((inputs.resume == '' && !inputs.dry_run) || (inputs.resume != '' && inputs.dry_run))
+          && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser","model-instructions","xero"]'), inputs.plugin)
           && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 150
     environment:
       name: clawhub-release
       url: https://github.com/arcforgelabs/platform/actions/runs/${{ github.run_id }}
@@ -234,25 +248,31 @@ jobs:
       with:
         persist-credentials: false
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      if: inputs.resume == ''
       with:
         name: clawpack-${{ inputs.plugin }}
         path: ${{ runner.temp }}/clawpack
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.3.1
+      if: inputs.resume == ''
       with:
         bun-version: 1.4.4
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: inputs.resume == ''
       with:
         node-version: 24.22.1
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      if: inputs.resume == ''
       with:
         repository: openclaw/clawhub
         ref: 9eff61d0da2252e143016651fe5846134e4e6149
         path: clawhub-source
         persist-credentials: false
     - name: Install pinned official CLI before exposing the token
+      if: inputs.resume == ''
       working-directory: clawhub-source
       run: bun install --frozen-lockfile
     - name: Build the pinned ClawHub Node CLI before exposing the token
+      if: inputs.resume == ''
       working-directory: clawhub-source
       run: bun run --cwd packages/clawhub build
     - name: Mint repository-only Barnacle metadata-read token
@@ -279,13 +299,15 @@ jobs:
         GH_TOKEN: ${{ steps.preflight-token.outputs.token }}
       run: python3 -I scripts/plugin-release/release.py preflight
     - name: Verify approved bytes and package metadata (no repack)
+      if: inputs.resume == ''
       env:
         PLUGIN: ${{ inputs.plugin }}
       run: python3 -I scripts/plugin-release/release.py verify --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN"
-    - name: Upload approved ClawPack and wait for definitive publication
+    - name: Upload approved ClawPack once or read existing status
       # The only step that receives the ClawHub token. No package install,
       # pack, inspector, lifecycle scripts or plugin imports in this step.
       env:
+        RESUME: ${{ inputs.resume }}
         CLAWHUB_RELEASE_TOKEN: ${{ secrets.CLAWHUB_RELEASE_TOKEN }}
         PLUGIN: ${{ inputs.plugin }}
       shell: bash
@@ -301,6 +323,9 @@ jobs:
           *) echo "::error::plugin not allowed for publication"; exit 1 ;;
         esac
         [ -n "$CLAWHUB_RELEASE_TOKEN" ] || { echo "::error::missing protected environment token"; exit 1; }
+        if [ -n "$RESUME" ]; then
+          exec python3 -I scripts/plugin-release/release.py status --plugin "$PLUGIN" --resume="$RESUME"
+        fi
         config="$RUNNER_TEMP/clawhub-release-config.json"
         trap 'rm -f -- "$config"' EXIT
         umask 077
@@ -322,8 +347,10 @@ jobs:
           --source-repo "$GITHUB_REPOSITORY" --source-commit "$GITHUB_SHA" \
           --source-ref "$GITHUB_REF" --source-path "$source_path" \
           --manual-override-reason "A configured release reviewer approved this run's exact $PLUGIN version and tarball SHA-256" \
-          --wait --wait-timeout 1800 --json > "$RUNNER_TEMP/package-publish.json"
+          --json > "$RUNNER_TEMP/package-submit.json"
+        python3 -I scripts/plugin-release/release.py follow --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN"
     - name: Record definitive non-secret publication receipt
+      if: inputs.resume == ''
       env:
         PLUGIN: ${{ inputs.plugin }}
       run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN" --publication "$RUNNER_TEMP/package-publish.json"
@@ -334,6 +361,7 @@ jobs:
         path: |
           ${{ runner.temp }}/clawpack/approval.json
           ${{ runner.temp }}/clawpack/publication-receipt.json
+          ${{ runner.temp }}/attempt.json
           ${{ runner.temp }}/package-publish.json
         if-no-files-found: error
         retention-days: 90

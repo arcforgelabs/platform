@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import re
 import tarfile
+import time
+from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -190,13 +192,122 @@ def protection(get=github_get):
     require(get(path) == env, 'environment changed during preflight')
 
 
+def attempt_key(name, version, attempt):
+    require(isinstance(version, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.+-]+)?', version),
+            'invalid attempt version')
+    require(isinstance(attempt, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', attempt),
+            'missing or invalid attempt ID')
+    return dict(name=name, version=version, attemptId=attempt)
+
+
+def fetch_attempt(attempt, token):
+    request = Request('https://clawhub.ai/api/v1/publish/attempts/' + attempt,
+                      headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json'})
+    try:
+        with build_opener(ProxyHandler({}), NoRedirect).open(request, timeout=20) as response:
+            return json.loads(response.read(1024 * 1024), object_pairs_hook=unique)
+    except HTTPError as error:
+        if error.code not in (408, 429) and not 500 <= error.code < 600:
+            raise ValueError(f'ClawHub status refused (HTTP {error.code})') from None
+    except (OSError, HTTPException):
+        pass
+    return None  # Only retry a transient read failure, never the upload.
+
+
+def report(record):
+    line = json.dumps(record, sort_keys=True)
+    print(line, flush=True)
+    with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+        summary.write('    ' + line + '\n\n')
+
+
+def observe(key, token, submission=None):
+    path = Path(os.environ['RUNNER_TEMP']) / 'attempt.json'
+    previous = None
+
+    def checkpoint(record):
+        nonlocal previous
+        if previous != record:
+            tmp = path.with_suffix('.tmp')
+            tmp.write_text(json.dumps(record) + '\n')
+            tmp.replace(path)
+            report(record)
+            previous = record
+
+    checkpoint(key)
+    deadline = time.monotonic() + (7200 if submission else 120)
+    delay = 5
+    while time.monotonic() < deadline:
+        data = fetch_attempt(key['attemptId'], token)
+        if data is not None:
+            require(all(data.get(k) == v for k, v in key.items()), 'attempt identity mismatch')
+            require(data.get('releaseId') and (not submission or
+                    data['releaseId'] == submission['releaseId']), 'release identity mismatch')
+            state = data['status']
+            publication = data['publicationStatus']
+            terminal = state in ('blocked', 'failed', 'expired', 'finalized')
+            expected = 'published' if state == 'finalized' else state if terminal else 'pending'
+            require((terminal or state in ('pending_checks', 'ready_to_finalize', 'finalizing'))
+                    and publication == expected and data['terminal'] is terminal, 'invalid publication state')
+            checks = {k: data['checks'][k]['status'] for k in ('trufflehog', 'clawscan')}
+            require(all(v in ('pending', 'clean', 'blocked', 'failed') for v in checks.values()),
+                    'invalid scan status')
+            record = dict(key, status=state, publicationStatus=publication, checks=checks)
+            # For plugins the registry can fingerprint the unpacked files.
+            # Keep the separately verified approval.tarball_sha256 intact.
+            if 'artifactSha256' in data:
+                digest = data['artifactSha256']
+                require(isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest),
+                        'invalid registry digest')
+                record['artifactSha256'] = digest
+            checkpoint(record)
+            require(publication in ('pending', 'published'), 'ClawHub stopped publication')
+            if not submission:
+                return  # Explicit status dispatch is a snapshot, never a release receipt.
+            if publication == 'published':
+                require(all(v == 'clean' for v in checks.values()), 'unconfirmed checks')
+                result = dict(submission, status='published', publicationStatus=publication)
+                if 'artifactSha256' in record:
+                    result['artifactSha256'] = record['artifactSha256']
+                return result
+        else:
+            print('Temporary ClawHub status error, retrying the same attempt', flush=True)
+        time.sleep(max(0, min(delay, deadline - time.monotonic())))
+        delay = min(delay * 2, 60)
+    raise ValueError('Publication unconfirmed. Use dry_run with resume=' +
+                     key['version'] + '@' + key['attemptId'] + ' to check it. Do not upload again.')
+
+
+def follow(current):
+    temp = Path(os.environ['RUNNER_TEMP'])
+    result = read_json(temp / 'package-submit.json')
+    require(result.get('name') == current['name'] and result.get('version') == current['version']
+            and result.get('commit') == current['source'] and result.get('releaseId'),
+            'submitted package identity mismatch')
+    if result.get('publicationStatus') != 'published':
+        require(result.get('publicationStatus') == 'pending', 'unknown submission status')
+        key = attempt_key(current['name'], current['version'], result.get('attemptId'))
+        result = observe(key, read_json(os.environ['CLAWHUB_CONFIG_PATH'])['token'], result)
+    (temp / 'package-publish.json').write_text(json.dumps(result) + '\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['prepare', 'verify', 'preflight', 'receipt'])
+    parser.add_argument('mode', choices=['prepare', 'verify', 'preflight', 'receipt', 'follow', 'request', 'status'])
     parser.add_argument('--root', type=Path)
     parser.add_argument('--plugin')
     parser.add_argument('--publication', type=Path)
+    parser.add_argument('--resume')
     args = parser.parse_args()
+    if args.mode in ('request', 'status'):
+        identity()
+        version, _, attempt = args.resume.partition('@')
+        key = attempt_key(PACKAGE_NAMES[args.plugin], version, attempt)
+        if args.mode == 'request':
+            report(key)
+        else:
+            observe(key, os.environ['CLAWHUB_RELEASE_TOKEN'])
+        return
     if args.mode == 'preflight':
         identity()
         protection()
@@ -211,6 +322,8 @@ def main():
                           json.dumps(current, indent=2) + '\n')
     else:
         require(read_json(receipt) == current, 'approval identity or tarball changed')
+        if args.mode == 'follow':
+            follow(current)
         if args.mode == 'receipt':
             published = read_json(args.publication)
             require(published.get('publicationStatus') == 'published' and

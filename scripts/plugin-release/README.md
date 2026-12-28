@@ -79,6 +79,21 @@ The workflow’s entire SHA-256 is pinned by `PROOF_SOURCES` in
 `platform-public-guard`; any workflow change needs that owner hash refreshed
 and fresh review. The other two proof-source hashes are unchanged.
 
+## Pending publications
+
+The release job submits once and saves the attempt ID in its log, summary and
+`attempt.json` in the publication artifact. It follows the same authenticated
+attempt for up to two hours, retrying transient reads with backoff. Only
+confirmed publication can produce a receipt. A blocked, failed or expired
+attempt stops the job. Inspect the checks before deciding how to proceed.
+
+If the job stops while pending, dispatch Plugin ClawHub Release on main with
+the same plugin, leave `dry_run` enabled and set `resume` to
+`VERSION@ATTEMPT_ID`. Approve the protected status read. This takes one
+snapshot without building or uploading. Check `publicationStatus` in the
+summary. A successful read can still show pending. Do not rerun the original
+upload. An empty `resume` retains the usual validation and release modes.
+
 ## Focused offline proof
 
 ```sh
