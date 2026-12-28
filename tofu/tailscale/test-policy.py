@@ -135,6 +135,26 @@ class PolicyTests(unittest.TestCase):
                    if "tag:deploy-lane" in grant["dst"] or "*" in grant["dst"]]
         self.assertEqual(inbound, [])
 
+    def test_recovery_witness_has_one_private_proof_route(self) -> None:
+        rules = policy()
+        tag = "tag:recovery-2059-witness"
+        staff = "tag:staff-keycloak"
+        route = {"src": [tag], "dst": [staff], "ip": ["tcp:9446"]}
+        self.assertEqual(rules["tagOwners"][tag], ["autogroup:owner"])
+        self.assertFalse(any(tag in owners for owners in rules["tagOwners"].values()))
+        grants = rules["grants"]
+        self.assertEqual([g for g in grants if {tag, "*"}.intersection(g["src"])], [route])
+        self.assertFalse(any({tag, "*"}.intersection(g["dst"]) for g in grants))
+        # Reject broader ranges as well as a duplicate grant to the proof port.
+        for grant in grants:
+            if staff in grant["dst"] and grant != route:
+                for rule in grant["ip"]:
+                    if rule.startswith(("udp:", "icmp:")):
+                        continue
+                    self.assertRegex(rule, r"^tcp:[0-9]+(-[0-9]+)?$")
+                    ports = [int(p) for p in rule[4:].split("-")]
+                    self.assertFalse(ports[0] <= 9446 <= ports[-1])
+
     def test_writer_signers_only_reach_openbao_and_the_private_job_exchange(self) -> None:
         rules = policy()
         tag = "tag:writer-signers"
