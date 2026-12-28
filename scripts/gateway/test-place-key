@@ -1043,6 +1043,14 @@ class PlaceKeyTests(unittest.TestCase):
         entry = {"account": "chqdyg", "owner": "owner@example.net"}
         value = json.dumps({pairing: entry}, separators=(",", ":"))
         target = "apply/console.env"
+        with unittest.mock.patch.object(pk, "require_local_owner_slot", side_effect=PermissionError):
+            for cmd in ([target, field], ["--remove", target, field], ["--copy", "plan/console.env", target, field]):
+                with self.assertRaises(PermissionError):
+                    pk.main(cmd, stdin=value, secrets=self.dir)
+        with self.assertRaises(SystemExit):
+            pk.check_openbao_name(target, field)
+        with self.assertRaises(SystemExit):
+            pk.place_env(self.dir, target, field, value, True)
         self.assertTrue(pk.infrastructure_slot(target, field))
         for path in ("plan/console.env", target):
             pk.check_name(path, field)

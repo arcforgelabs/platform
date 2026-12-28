@@ -881,6 +881,8 @@ def direct_openbao(argv, stdin):
 
 
 def check_openbao_name(target, name):
+    if name == "TF_VAR_local_gateways":
+        die("the Local fixture requires the private Console file slot")
     if target == STAFF_RUNNER and name == "RUNNER_SERVICE":
         return
     if target == STAFF_PREVIEW and name == "TF_VAR_gateway_ssh_public_key":
@@ -1079,7 +1081,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if argv[:1] == ["--remove"]:
         if len(argv) != 3:
             die(__doc__.split("\n\n")[1])
-        if argv[2] in (SSH_SUPPORT_MEMBERS, *CHATWOOT_BRIDGE_FIELDS):
+        if argv[2] in (SSH_SUPPORT_MEMBERS, "TF_VAR_local_gateways", *CHATWOOT_BRIDGE_FIELDS):
             check_name(argv[1], argv[2])
             require_local_owner_slot()
         action = remove_env(secrets, argv[1], argv[2])
@@ -1105,7 +1107,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     args = [a for a in argv if a != "--replace"]
     if not args or len(args) > 2:
         die(__doc__.split("\n\n")[1])
-    if len(args) == 2 and args[1] in CHATWOOT_BRIDGE_FIELDS:
+    if len(args) == 2 and args[1] in ("TF_VAR_local_gateways", *CHATWOOT_BRIDGE_FIELDS):
         check_name(args[0], args[1])
     if infrastructure_slot(args[0], args[1] if len(args) == 2 else None):
         require_local_owner_slot()
