@@ -20,7 +20,7 @@ Tailscale SSH and the one-tag rule stay in `tofu/tailscale/test-policy.py`
 (`docs/ssh-exceptions.md`, `docs/tag-exceptions.md`).
 
 [Vultr requires a rule to start filtering](https://docs.vultr.com/products/network/firewall-groups/provisioning).
-For the Reef build host, BOX-FW-5 checks the entire activation rule. It opens
+For Reef and the #2755 first host, BOX-FW-5 checks each complete activation rule. It opens
 no port and allows only ICMP from a single TEST-NET-1 documentation address.
 Any other rule still fails. Remove this match with the temporary build group.
 

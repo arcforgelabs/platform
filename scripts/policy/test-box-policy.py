@@ -225,6 +225,12 @@ resource "vultr_firewall_rule" "reef_move" {
   subnet_size       = 32
 }
 """
+        stage = rule.replace("reef_move", "staff_stage")
+        stage_path = "tofu/customers/staff-stage.tf"
+        self.assertEqual(self.rules(self.repo(files={stage_path: stage})), (set(), []))
+        for changed in (stage.replace("icmp", "tcp"), stage.replace("32", "0"),
+                        stage.replace("local.staff_stage", "local.reef_move")):
+            self.assertStops("BOX-FW-5", files={stage_path: changed})
         path = "tofu/customers/reef-move.tf"
         self.assertEqual(self.rules(self.repo(files={path: rule})), (set(), []))
         self.assertStops("BOX-FW-5", vultr=VULTR + rule)

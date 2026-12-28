@@ -274,9 +274,9 @@ def check_stack(root: Path, stack: Stack, problems: list) -> None:
     # TEST-NET-1 activation rule. Never allow a stack-wide exemption.
     for name, body in stack.of_type("vultr_firewall_rule").items():
         if (stack.path.relative_to(root).as_posix() == "tofu/customers"
-                and name == "reef_move" and body.split() == [
-                    "count", "=", "length(local.reef_move)",
-                    "firewall_group_id", "=", "vultr_firewall_group.reef_move[0].id",
+                and name in ("reef_move", "staff_stage") and body.split() == [
+                    "count", "=", f"length(local.{name})",
+                    "firewall_group_id", "=", f"vultr_firewall_group.{name}[0].id",
                     "protocol", "=", '"icmp"', "ip_type", "=", '"v4"',
                     "subnet", "=", '"192.0.2.1"', "subnet_size", "=", "32"]):
             continue
