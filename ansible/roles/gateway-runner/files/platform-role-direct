@@ -694,6 +694,10 @@ def reef_connection_display(lines, ip):
 
 def reef_disk_instant(value):
     """Compare explicit offsets without rounding away fractional seconds."""
+    if isinstance(value, str):
+        value = re.sub(r"([+-][0-9]{2})([0-9]{2})\Z", r"\1:\2", value)
+        if value.endswith(" UTC"):
+            value = value[:-4] + "Z"
     stamp = re.fullmatch(
         r"([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?"
         r"(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", value if isinstance(value, str) else "")
@@ -701,6 +705,40 @@ def reef_disk_instant(value):
         raise ValueError("unknown disk time")
     return (datetime.fromisoformat(stamp[1] + stamp[3].replace("Z", "+00:00")).astimezone(timezone.utc),
             (stamp[2] or "").rstrip("0"))
+
+
+def reef_disk_clock(before, after, live):
+    """Match only the original disk's computed display, never infer a timezone."""
+    prior, current = before.get("date_created"), after["date_created"]
+    plain = r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}"
+
+    def shape(value):
+        if value is None or value == "":
+            return "absent"
+        if not isinstance(value, str):
+            return "invalid"
+        if re.fullmatch(plain, value):
+            return "wall-clock"
+        if re.fullmatch(plain + r"(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:?[0-9]{2}| UTC)", value):
+            return "offset"
+        return "unrecognized"
+
+    left, right = shape(prior), shape(current)
+    print("Reef 01 disk date formats:", left, "to", right, file=sys.stderr)
+    if "wall-clock" in (left, right):
+        # Require one explicit UTC reference and *exactly* the same calendar
+        # fields. A bare time is never shifted to fit another timezone.
+        mount = before.get("mount_id")
+        if (not isinstance(mount, str) or not mount.strip() or mount != after.get("mount_id")
+                or mount != live.get("mount_id")):
+            print("Reef 01 mount identity unverified. Compare the original disk receipt.", file=sys.stderr)
+            return False
+        bare, reference = (prior, current) if left == "wall-clock" else (current, prior)
+        if not isinstance(reference, str) or not reference.endswith(("Z", "+00:00", "+0000", " UTC")):
+            return False
+        return reef_disk_instant(bare + "Z") == reef_disk_instant(reference)
+    stamp = reef_disk_instant(current)
+    return left == "absent" or reef_disk_instant(prior) == stamp
 
 
 def reef_refresh(row, staged, replacement_ip=None, observed_host=None):
@@ -766,9 +804,7 @@ def reef_refresh(row, staged, replacement_ip=None, observed_host=None):
                     print("Reef 01 disk differs from Vultr. Recheck identity and creation date.", file=sys.stderr)
                     return False
                 try:
-                    current = reef_disk_instant(after["date_created"])
-                    if before.get("date_created") not in ("", None) and (
-                            reef_disk_instant(before["date_created"]) != current):
+                    if not reef_disk_clock(before, after, live):
                         print("Reef 01 disk creation instant changed. Check the disk receipt.", file=sys.stderr)
                         return False
                 except (ValueError, OverflowError):

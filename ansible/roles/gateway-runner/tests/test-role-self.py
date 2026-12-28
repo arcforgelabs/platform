@@ -1364,6 +1364,24 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                 provider.return_value = dict(after, **{field: "different"})
                 self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
 
+    def test_reef_wall_clock_requires_same_mount_and_explicit_utc_reference(self):
+        direct = rs.load("reef_clock", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        before = dict(date_created="2026-01-01 12:13:14", mount_id="verified-mount")
+        for suffix in ("Z", "+00:00", "+0000", " UTC", ".000Z"):
+            after = dict(before, date_created="2026-01-01T12:13:14" + suffix)
+            self.assertTrue(direct.reef_disk_clock(before, after, after))
+            self.assertTrue(direct.reef_disk_clock(after, before, before))
+        for stamp in ("2026-01-01T12:13:15Z", "2026-01-01T12:13:14.000000001Z",
+                      "2026-01-01T12:13:14+01:00", "2026-01-01T12:13:14-00:00", before["date_created"]):
+            self.assertFalse(direct.reef_disk_clock(before, dict(after, date_created=stamp), after))
+        for mount in ("", "other", None):
+            for index in range(3):
+                inputs = [dict(before), dict(after), dict(after)]
+                inputs[index]["mount_id"] = mount
+                self.assertFalse(direct.reef_disk_clock(*inputs))
+        with self.assertRaises(ValueError):
+            direct.reef_disk_instant("2026-01-01T12:13:14-0000")
+
     def test_reef_reconciliation_only_closes_the_one_failed_postcheck(self):
         direct = rs.load("reef_reconcile", os.path.join(HERE, "..", "files", "platform-role-direct"))
         journal = rs.load("reef_log", os.path.join(HERE, "..", "files", "platform-operator-command"))
