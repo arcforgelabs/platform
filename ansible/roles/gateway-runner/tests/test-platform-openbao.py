@@ -277,6 +277,52 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["env"], dict(PATH="/usr/bin:/bin", LANG="C.UTF-8"))
         self.assertEqual(run.call_args.kwargs["pass_fds"], (12,))
 
+    def test_workspace_admission_is_separate(self):
+        forced = load("workspace_forced", os.path.join(FILES, "platform-operator-command"))
+        claim = load("workspace_claim", os.path.join(FILES, "platform-go-claim"))
+        for action in ("workspace-install", "workspace-withdraw"):
+            args = [action, SHA, "a"*64]
+            self.assertEqual(po.parse(args), (action, SHA))
+            for bad in (args[:2], [action, "main", args[2]], args + ["extra"]):
+                with self.assertRaises(SystemExit):
+                    po.parse(bad)
+            with mock.patch.object(claim, "forced_routes", return_value=forced):
+                wire = claim.owner_wire("platform-openbao", args)
+            self.assertEqual(wire, "2847 openbao-" + " ".join(args))
+            self.assertTrue(forced.needs_go(forced.route(wire)))
+            for form in (wire, "sitting - - | " + wire):
+                for account in ("arc-operator", "roboforge-operator"):
+                    self.assertFalse(forced.admitted(forced.commands(form), account))
+            with mock.patch.object(po.os, "geteuid", return_value=0), mock.patch.dict(os.environ, SUDO_USER="samuel"), mock.patch.object(po.os, "isatty", return_value=True):
+                with self.assertRaises(SystemExit):
+                    po.main(args)
+
+    def test_workspace_claim_before_launch(self):
+        for action in ("workspace-install", "workspace-withdraw"):
+            args = [action, SHA, "a"*64]
+            rs, work = self.fake_role_self()
+            rs.host_lock = mock.Mock(side_effect=[10, 11])
+            rs.operation_requires_go.return_value = False
+            rs.resolve = mock.Mock(side_effect=[SHA, SHA])
+            rs.not_older = mock.Mock()
+            rs.PATH = "/usr/bin:/bin"
+            with (self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run,
+                  mock.patch.object(po.os, "isatty", return_value=False),
+                  mock.patch.dict(os.environ, SUDO_USER="samuel")):
+                rs.require_owner_go.side_effect = rs.Refused("not authorized")
+                self.assertEqual(po.main(args), 1)
+                rs.require_owner_go.assert_called_once_with("platform-openbao", args)
+                rs.host_lock.assert_not_called()
+                run.assert_not_called()
+                rs.require_owner_go.reset_mock()
+                rs.require_owner_go.side_effect = None
+                run.return_value.returncode = 0
+                self.assertEqual(po.main(args), 0)
+                rs.require_owner_go.assert_called_once_with("platform-openbao", args)
+                self.assertEqual(run.call_args.args[0][-1], "--" + action)
+                self.assertEqual(run.call_args.kwargs["env"]["WORKSPACE_DIGEST"], args[-1])
+                self.assertEqual(run.call_args.kwargs["pass_fds"], (10,))
+
     def test_first_retirement_is_bound_and_complete(self):
         rs = mock.Mock()
         digest = "b"*64

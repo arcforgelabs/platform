@@ -33,12 +33,31 @@ case "$#:$*" in
   1:--gateway-role-only) mode=gateway_role ;;
   1:--runner-github-only) mode=runner_github ;;
   1:--runner-first) mode=runner_first ;;
+  1:--workspace-install) mode=workspace; workspace_action=install ;;
+  1:--workspace-withdraw) mode=workspace; workspace_action=withdraw ;;
   1:--drill-token-mint) mode=mint ;;
   1:--drill-token-revoke) mode=revoke ;;
   1:--revoke-stray-root) mode=strayroot ;;
   *) die "use staff-setup.sh with no arguments, or a fixed gateway-role, runner-github, runner-first, drill-token or revoke-stray-root operation" ;;
 esac
 [ ! -t 0 ] || die "pipe the recovery key on stdin (scripts/openbao/staff-ceremony.sh); never type it"
+workspace_step() {
+  printf '%s' "$workspace_envelope" | python3 -I -B -c '
+import sys
+sys.path.insert(0, "scripts/openbao/workspace")
+import attended
+attended.main(sys.argv[1], sys.argv[2])' "$1" "$workspace_action" >/dev/null 2>&1
+}
+if [ "$mode" = workspace ]; then
+  need_root
+  [ -z "${BAO_ADDR:-}${BAO_TOKEN:-}${OPENBAO_RECOVERY_ADDR:-}${OPENBAO_RECOVERY_SSH:-}" ] ||
+    die "unexpected Workspace environment"
+  [ "$OPENBAO_HOST" = prod-forge-openbao ] || die "unexpected owner host"
+  BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
+  [ "$BAO_ADDR" = https://prod-forge-openbao.tail652898.ts.net:8200 ] || die "wrong cluster endpoint"
+  IFS= read -r -n 32769 workspace_envelope || die "missing private Workspace order"
+  [ "${#workspace_envelope}" -le 32768 ] || die "oversize Workspace order"
+fi
 pilot_step() {
   printf '%s' "$pilot_plan" | python3 -I -B -c '
 import sys
@@ -72,7 +91,7 @@ elif [ "$mode" = runner_github ]; then
 elif [ "$mode" = runner_first ]; then
   bash "$REPO/scripts/openbao/configure-staff.sh" --check
   bash "$REPO/scripts/openbao/configure-runner-github.sh" --check
-elif [ "$mode" = strayroot ]; then
+elif [[ "$mode" = strayroot || "$mode" = workspace ]]; then
   :
 else
   . "$REPO/scripts/openbao/drill-token.sh"
@@ -89,7 +108,7 @@ if [ "$mode" = strayroot ] && [ -z "${BAO_ADDR:-}" ]; then
 fi
 export BAO_ADDR
 unset BAO_TOKEN
-if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = runner_first || "$mode" = strayroot ]]; then
+if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = runner_first || "$mode" = workspace || "$mode" = strayroot ]]; then
   RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
   RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
   recovery_ssh_args=(-o BatchMode=yes)
@@ -191,6 +210,10 @@ trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if [ "$mode" = workspace ]; then
+  workspace_step reserve || die "Workspace reservation refused"
+  exec </dev/null >/dev/null 2>&1
+fi
 if [ "$mode" = runner_first ]; then
   pilot_step reserve || die "first grant reservation refused; reconcile before any recovery"
   # Keep a broken SSH output pipe from interrupting revocation. The parent
@@ -227,6 +250,9 @@ elif [ "$mode" = gateway_role ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --gateway-role-only
 elif [ "$mode" = runner_github ]; then
   bash "$REPO/scripts/openbao/configure-runner-github.sh"
+elif [ "$mode" = workspace ]; then
+  workspace_step apply || die "Workspace uncertain. Reconcile, never replay."
+  unset workspace_envelope
 elif [ "$mode" = runner_first ]; then
   pilot_step install || die "first grant uncertain; reconcile the reservation and audit"
 elif [ "$mode" = strayroot ]; then
@@ -245,6 +271,8 @@ elif [ "$mode" = gateway_role ]; then
   say "root token revoked; dedicated gateway approval rule set up"
 elif [ "$mode" = runner_github ]; then
   say "root token revoked; GitHub runner JWT mount verified"
+elif [ "$mode" = workspace ]; then
+  say "Workspace owner session revoked. Verify independently."
 elif [ "$mode" = runner_first ]; then
   pilot_step finish || die "first grant receipt incomplete; reconcile independently"
   say "first grant configured; self-revocation and denied lookup confirmed; verify independently before use"
