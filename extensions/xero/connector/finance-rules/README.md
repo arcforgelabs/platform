@@ -46,7 +46,7 @@ or run targeted live checks before mutation.
 
 Ready candidates also produce a `batch_plan`. The plan groups candidates by
 object type, splits them into bounded chunks, estimates apply API call count,
-and records that each batch still requires the dry-run/audit report as preflight
+and records that each batch still requires the command dry-run report as preflight
 evidence. Use `--max-batch-size` to lower the bound for conservative runs.
 
 The template also includes a generic `conventions` block. It is not a private

@@ -174,7 +174,7 @@ Deliverables:
   URL retrieval and triggering Xero invoice email: `xero documents action
   invoice`.
 - `[prototype]` Apply-capable document, reference, and API pre-work helpers
-  require `--preflight-report` from a matching dry-run/audit report by default,
+  require `--preflight-report` from a matching command dry-run report by default,
   with an explicit `--confirm-apply-without-preflight` operator override.
 - `[planned]` Broader typed helpers for other specialized document actions.
 

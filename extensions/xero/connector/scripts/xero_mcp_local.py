@@ -1381,7 +1381,7 @@ def classify_mutation_safety(official_tools: list[str]) -> dict[str, Any]:
         "items": items,
         "policy": {
             "official_mcp_full_power": False,
-            "recommended_write_route": "Use xero-workflows or CLI helpers with dry-run/audit preflight reports for accounting mutations.",
+            "recommended_write_route": "Use xero-workflows or CLI helpers with matching command preflight reports for accounting mutations.",
             "reason": "The upstream inventory includes mutations. Only reviewed reads register with the official MCP backend.",
         },
     }

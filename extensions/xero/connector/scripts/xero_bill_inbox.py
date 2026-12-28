@@ -15,9 +15,11 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import xero_finance_rules
 
@@ -33,10 +35,18 @@ CAVEATS = [
 INBOX_STATUSES = ("DRAFT", "SUBMITTED")
 DEFAULT_INBOX_STATUSES = ("DRAFT",)
 DEFAULT_MAX_RENDER_PAGES = 4
+MAX_PDF_BYTES = 32 * 1024 * 1024
+MAX_STREAM_BYTES = 4 * 1024 * 1024
+MAX_INFLATED_BYTES = 16 * 1024 * 1024
+MAX_PDF_STREAMS = 2048
+MAX_TEXT_BYTES = 2 * 1024 * 1024
 JPEG_SOI = b"\xff\xd8\xff"
 JPEG_EOI = b"\xff\xd9"
-STREAM_RE = re.compile(rb"stream\r?\n(.*?)\r?\nendstream", re.DOTALL)
-TJ_RE = re.compile(r"\((?:\\.|[^\\)])*\)\s*Tj")
+STREAM_RE = re.compile(rb"stream\r?\n")
+END_STREAM_RE = re.compile(rb"\r?\nendstream")
+LITERAL_DELIMITER = re.compile(rb"[()\\]")
+SHOW_TEXT = re.compile(rb"\s*Tj")
+MAX_LITERAL_BYTES = 64 * 1024
 PDF_ESCAPE_RE = re.compile(r"\\([nrtbf()\\]|[0-7]{1,3})")
 
 
@@ -263,14 +273,23 @@ def extract_attachment(path: Path, out_dir: Path, *, max_pages: int = DEFAULT_MA
     if suffix != ".pdf" and mime != "application/pdf":
         result["extract_method"] = "binary"
         return result
-    text, method = _pdf_text(path)
+    if path.stat().st_size > MAX_PDF_BYTES:
+        raise BillInboxError("PDF input exceeds 32 MiB.")
+    max_pages = max(1, min(max_pages, 16))
+    try:
+        text, method = _pdf_text(path)
+    except BillInboxError as exc:
+        # Scanned bills may contain large image streams. Discard all text,
+        # but allow independent, bounded page extraction for human review.
+        result["extract_error"] = str(exc)
+        text, method = None, None
     images, image_method = _pdf_images(path, out_dir, max_pages=max_pages)
     result["extracted_text"] = text
     result["page_images"] = [str(image) for image in images]
     result["extract_method"] = "+".join(item for item in (method, image_method) if item) or "pdf"
-    if not text and not images:
+    if not text and not images and not result["extract_error"]:
         result["extract_error"] = (
-            "No text or page images extracted. Install poppler-utils (pdftotext/pdftoppm) "
+            "No text or page images extracted. Use Poppler on a system with process limits "
             "for scanned PDFs, or open the downloaded file."
         )
     return result
@@ -340,28 +359,84 @@ def _guess_mime(path: Path) -> str:
     }.get(suffix, "application/octet-stream")
 
 
+def _pdf_bytes(path: Path) -> bytes:
+    with path.open("rb") as source:
+        data = source.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        raise BillInboxError("PDF input exceeds 32 MiB.")
+    return data
+
+
+def _poppler(command: list[str]) -> bytes | None:
+    # A timeout alone does not bound memory or captured stdout. Use the
+    # bounded Python reader when process resource limits are unavailable.
+    try:
+        import resource
+    except ImportError:
+        return None
+    if not hasattr(resource, "RLIMIT_AS") or threading.active_count() != 1:
+        return None
+
+    # The bill CLI is single-threaded. Apply limits only in its child,
+    # before executing Poppler. Never raise a stricter inherited limit.
+    def limit_child() -> None:
+        for category, cap in ((resource.RLIMIT_AS, 512 * 1024 * 1024),
+                              (resource.RLIMIT_FSIZE, 16 * 1024 * 1024)):
+            soft, hard = resource.getrlimit(category)
+            limit = min([cap] + [n for n in (soft, hard) if n != resource.RLIM_INFINITY])
+            resource.setrlimit(category, (limit, limit))
+
+    with tempfile.TemporaryFile() as output:
+        try:
+            result = subprocess.run(
+                command, preexec_fn=limit_child,
+                stdout=output, stderr=subprocess.DEVNULL, timeout=30, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode:
+            return None
+        output.seek(0)
+        data = output.read(MAX_TEXT_BYTES + 1)
+        if len(data) > MAX_TEXT_BYTES:
+            raise BillInboxError("PDF text exceeds the extraction limit.")
+        return data
+
+
 def _pdf_text(path: Path) -> tuple[str | None, str | None]:
     pdftotext = shutil.which("pdftotext")
     if pdftotext:
-        try:
-            completed = subprocess.run(
-                [pdftotext, "-layout", "-enc", "UTF-8", str(path), "-"],
-                check=False,
-                capture_output=True,
-                timeout=30,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            completed = None
-        if completed is not None and completed.returncode == 0:
-            text = completed.stdout.decode("utf-8", errors="replace").strip()
+        output = _poppler([pdftotext, "-layout", "-enc", "UTF-8", str(path), "-"])
+        if output:
+            text = output.decode("utf-8", errors="replace").strip()
             if text:
                 return text, "pdftotext"
-    raw = path.read_bytes()
+    raw = _pdf_bytes(path)
     harvested: list[str] = []
-    for body in STREAM_RE.findall(raw):
-        payload = _maybe_inflate(body)
-        harvested.extend(_tj_strings(payload))
-    harvested.extend(_tj_strings(raw))
+    remaining = MAX_INFLATED_BYTES
+    text_left = MAX_TEXT_BYTES
+
+    def collect(data: bytes) -> None:
+        nonlocal text_left
+        for value in _tj_strings(data):
+            text_left -= len(value) + 1
+            if text_left < 0 or len(harvested) >= 50000:
+                raise BillInboxError("PDF text exceeds the extraction limit.")
+            harvested.append(value)
+
+    offset = count = 0
+    while match := STREAM_RE.search(raw, offset):
+        end = END_STREAM_RE.search(raw, match.end())
+        if not end:
+            break
+        offset = end.end()
+        count += 1
+        if count > MAX_PDF_STREAMS:
+            raise BillInboxError("Too many PDF streams.")
+        payload = _maybe_inflate(raw[match.end():end.start()], min(MAX_STREAM_BYTES, remaining))
+        remaining -= len(payload)
+        collect(payload)
+    collect(raw)
     # Preserve order, drop empties and duplicates that come from scanning both
     # inflated streams and the raw file.
     seen: set[str] = set()
@@ -379,20 +454,12 @@ def _pdf_images(path: Path, out_dir: Path, *, max_pages: int) -> tuple[list[Path
     pdftoppm = shutil.which("pdftoppm")
     if pdftoppm:
         prefix = out_dir / "page"
-        try:
-            completed = subprocess.run(
-                [pdftoppm, "-png", "-f", "1", "-l", str(max(1, max_pages)), str(path), str(prefix)],
-                check=False,
-                capture_output=True,
-                timeout=60,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            completed = None
-        if completed is not None and completed.returncode == 0:
+        if _poppler([pdftoppm, "-png", "-scale-to", "2048", "-f", "1", "-l",
+                     str(max_pages), str(path), str(prefix)]) is not None:
             images = sorted(out_dir.glob("page*.png"))[:max_pages]
             if images:
                 return images, "pdftoppm"
-    jpegs = _extract_embedded_jpegs(path.read_bytes(), out_dir, limit=max_pages)
+    jpegs = _extract_embedded_jpegs(_pdf_bytes(path), out_dir, limit=max_pages)
     if jpegs:
         return jpegs, "embedded-jpeg"
     return [], None
@@ -417,30 +484,48 @@ def _extract_embedded_jpegs(data: bytes, out_dir: Path, *, limit: int) -> list[P
     return images
 
 
-def _maybe_inflate(body: bytes) -> bytes:
+def _maybe_inflate(body: bytes, limit: int) -> bytes:
     for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
         try:
-            return zlib.decompress(body, wbits)
+            reader = zlib.decompressobj(wbits)
+            # max_length=0 means unlimited. Always ask for one sentinel byte.
+            data = reader.decompress(body, max_length=limit + 1)
+            if len(data) > limit or reader.unconsumed_tail:
+                raise BillInboxError("PDF stream exceeds the decompression limit.")
+            if reader.eof:
+                return data
         except zlib.error:
             continue
+    if len(body) > limit:
+        raise BillInboxError("PDF stream exceeds the extraction limit.")
     return body
 
 
-def _tj_strings(payload: bytes) -> list[str]:
-    try:
-        text = payload.decode("latin-1")
-    except Exception:
-        return []
-    found: list[str] = []
-    for match in TJ_RE.finditer(text):
-        inner = match.group(0)
-        inner = inner.rsplit("Tj", 1)[0].strip()
-        if inner.startswith("(") and inner.endswith(")"):
-            inner = inner[1:-1]
-        decoded = _unescape_pdf(inner).strip()
-        if decoded:
-            found.append(decoded)
-    return found
+def _tj_strings(payload: bytes) -> Iterator[str]:
+    # Search bytes without building a regex backtracking stack for the
+    # whole literal. Decode only a bounded string followed by a text operator.
+    offset = 0
+    while (opening := payload.find(b"(", offset)) >= 0:
+        start = offset = opening + 1
+        stop = min(len(payload), start + MAX_LITERAL_BYTES + 1)
+        while True:
+            marker = LITERAL_DELIMITER.search(payload, offset, stop)
+            if marker is None:
+                if stop < len(payload):
+                    raise BillInboxError("PDF literal exceeds the extraction limit.")
+                return
+            offset = marker.end()
+            if marker[0] == b"\\":
+                offset += 1
+            elif marker[0] == b"(":
+                start = offset
+                stop = min(len(payload), start + MAX_LITERAL_BYTES + 1)
+            else:
+                if SHOW_TEXT.match(payload, offset):
+                    decoded = _unescape_pdf(payload[start:marker.start()].decode("latin-1")).strip()
+                    if decoded:
+                        yield decoded
+                break
 
 
 def _unescape_pdf(value: str) -> str:

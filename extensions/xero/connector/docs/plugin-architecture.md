@@ -136,7 +136,7 @@ The official backend registers only reviewed reads. The aggregator also
 filters cached tools. `xero-mcp-local surface` inventories upstream source
 files, including unregistered writes. It emits a
 `mutation_safety` inventory that lists official mutating tools and points agents
-to local `xero-workflows`/CLI alternatives that require dry-run or audit
+to local `xero-workflows`/CLI alternatives that require matching dry-run
 preflight reports.
 
 ## Finance Rules Layer
