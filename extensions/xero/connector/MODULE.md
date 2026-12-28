@@ -7,10 +7,9 @@ Last updated: 2026-06-07.
 ## Intent
 
 Provide a reusable Xero plugin across MCP, CLI, and agent harnesses. The core
-plugin should let users authorize their own Xero account without creating a
+plugin should let users authorize their own Xero account through their own
 developer app, then expose Xero's official MCP/API surface with local token
-refresh, rate-limit guardrails, finance-rule helpers, and optional CDP
-reconciliation finalization.
+refresh, rate-limit guardrails, finance-rule helpers, and manual reconciliation guidance.
 
 ## Users
 
@@ -25,7 +24,6 @@ reconciliation finalization.
 - Local refresh-token state and active tenant selection.
 - Accounting object requests for contacts, invoices, accounts, bank transactions, expenses, and reports.
 - Finance-rule files for naming conventions, mappings, dedup, and audit output.
-- Optional user-provided logged-in browser/CDP endpoint for reconciliation.
 - Official Xero docs for current behavior.
 
 ## Outputs
@@ -34,8 +32,6 @@ reconciliation finalization.
 - Local auth status, tenant status, and rate-limit status.
 - Dry-run and apply audit reports.
 - MCP tool surface.
-- Optional CDP reconciliation actions against an already authenticated browser
-  session.
 
 ## Included Assets
 
@@ -43,8 +39,7 @@ reconciliation finalization.
 - Plugin package: `extensions/xero`.
 - Local CLI/MCP wrapper: `extensions/xero/connector/cli`, `extensions/xero/connector/mcp`.
 - Finance rules: `extensions/xero/connector/finance-rules`.
-- Reconciliation companion: `extensions/xero/connector/reconciliation`.
-- Docs: plugin architecture, API/CDP map, implementation plan, source migration
+- Docs: plugin architecture, implementation plan, source migration
   notes, and official documentation freshness manifest.
 - Prototype MCP: copied Python source at `components/mcp/xero`.
 
@@ -52,7 +47,7 @@ reconciliation finalization.
 
 | Harness | Status | Notes |
 | --- | --- | --- |
-| Codex | `prototype` | Repo-local plugin package with MCP + CLI + optional CDP finalizer exists. |
+| Codex | `prototype` | Repo-local plugin package with MCP + CLI exists. |
 | Claude Desktop | `prototype` | `xero-mcp-local print-config --harness claude-desktop` emits local wrapper config. |
 | OpenClaw | `prototype` | Reusable CLI/MCP surfaces exist; live tenant proof remains pending. |
 | Claude Code | `prototype-source` | Existing Python MCP source was built for Claude Code and remains prior art. |
@@ -68,8 +63,7 @@ Never print access tokens, refresh tokens, `BW_SESSION`, client secrets, MFA
 codes, cookies, browser profile data, or authorization headers.
 
 The core Xero plugin must not package login automation, MFA retrieval,
-credential entry, or Cloudflare/security-control bypass behavior. It may attach
-to a CDP endpoint only after the user has already authenticated the browser.
+credential entry, or Cloudflare/security-control bypass behavior.
 
 Register only reviewed official reads. Route writes through preflight workflows.
 
@@ -108,12 +102,6 @@ Register only reviewed official reads. Route writes through preflight workflows.
   and Codex, and a dated official-docs freshness manifest exist.
 - `[prototype]` Repo-local Codex plugin scaffold exists at `extensions/xero` with
   `.codex-plugin/plugin.json`, `.mcp.json`, and plugin skill shim.
-- `[prototype]` CDP reconciliation companion exists and refuses to run
-  without an explicit user-provided endpoint. It can inspect targets, capture
-  visible statement-line text, dry-run expected matches, and execute
-  explicit-plan row-scoped apply clicks plus explicit match-dialog
-  search/select/confirm actions gated by `--confirm-apply`. Live Xero selector
-  proof remains planned.
 
 ## Smoke Test
 
@@ -142,10 +130,8 @@ extensions/xero/connector/mcp/xero-mcp-local surface --strict
 extensions/xero/connector/mcp/xero-mcp-local protocol-smoke --strict
 extensions/xero/connector/mcp/xero-mcp-local print-config --harness claude-desktop
 extensions/xero/scripts/install-xero-plugin --target generic --dry-run
-extensions/xero/connector/reconciliation/xero-reconcile apply --help
 extensions/xero/connector/mcp/xero-mcp-local --cache "$(mktemp -d)" prepare
 python3 /home/samuel/.codex-accounts/shared/skills/.system/plugin-creator/scripts/validate_plugin.py extensions/xero
-extensions/xero/connector/reconciliation/xero-reconcile status
 ```
 
 ## Open Questions
@@ -155,4 +141,4 @@ extensions/xero/connector/reconciliation/xero-reconcile status
 - `[question]` Should the official MCP wrapper remain a runtime patcher or move
   to a maintained source fork once live validation stabilizes?
 - `[question]` Which live tenant and demo records should be used for the first
-  read-only OAuth/MCP smoke and controlled Reconcile-tab proof?
+  read-only OAuth/MCP smoke?

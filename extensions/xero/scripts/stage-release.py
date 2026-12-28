@@ -20,10 +20,9 @@ FORBIDDEN_DOCS = {
     "implementation-plan.md",
     "plugin-architecture.md",
     "HANDOVER.md",
-    "bankrec-live-dom-2026-06-08.md",
     "limits.md",
 }
-PUBLIC_DOCS = {"install.md", "oauth-mfa.md", "api-vs-cdp-map.md"}
+PUBLIC_DOCS = {"install.md", "oauth-mfa.md"}
 # Leak guard: customer names live only in the keyed-hash deny list
 # (scripts/public-guard/denylist.py), never in this file. Former customers stay
 # listed there. A plain marker here is for a path, never a name.
@@ -46,6 +45,10 @@ def copy_connector(dest: Path):
         rel = source.relative_to(CONNECTOR)
         if any(part in {"tests", "profile-pack", "__pycache__", ".pytest_cache"} for part in rel.parts):
             continue
+        if rel.parts[0] == "reconciliation" or source.name == "xero_reconciliation.py":
+            if source.is_dir():
+                continue
+            raise ValueError(f"Retired browser component cannot ship: {rel}")
         if source.is_file() and (
             source.name in FORBIDDEN_DOCS
             or source.suffix in {".pyc"}

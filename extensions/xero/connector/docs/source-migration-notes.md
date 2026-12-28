@@ -57,9 +57,7 @@ Recommended target shape:
   checks, snapshots, dry-runs, and diagnostics.
 - `extensions/xero/connector/finance-rules/`: reusable rule schema and generic mapping,
   dedup, and report helpers.
-- `extensions/xero/connector/reconciliation/`: optional CDP finalizer that attaches to an
-  already authenticated browser session.
-- `extensions/xero/connector/docs/`: plugin architecture, API/CDP map, auth setup, rate
+- `extensions/xero/connector/docs/`: plugin architecture, auth setup, rate
   limits, support boundary, and migration notes.
 - `components/skills/xero/`: generic agent skill component pointing at
   the connector tools.

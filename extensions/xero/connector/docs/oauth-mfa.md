@@ -138,8 +138,7 @@ The core plugin must not package:
 - Cloudflare or security-control bypass.
 - Browser cookie/profile transfer.
 
-Those concerns remain outside the Xero plugin. The reconciliation extension may
-only use a browser/CDP session the user has already logged into.
+Those concerns remain outside the Xero plugin.
 
 ## Official References
 

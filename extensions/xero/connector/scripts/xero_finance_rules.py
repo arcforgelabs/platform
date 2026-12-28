@@ -182,7 +182,7 @@ def default_rules_template() -> dict[str, Any]:
                 "unmapped_tax",
             ],
             "evidence": {"attach_before_authorise": True, "history_note_on_apply": True},
-            "reconciliation": {"api_prework_first": True, "cdp_apply_requires_explicit_plan": True},
+            "reconciliation": {"api_prework_first": True, "browser_review_required": True},
         },
     }
 

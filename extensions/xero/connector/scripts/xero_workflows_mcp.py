@@ -5,7 +5,7 @@ The official Xero MCP wrapper (xero-official) remains the source for official
 Xero API tools. This companion (xero-workflows) exposes repo-local workflow
 helpers that are intentionally not in the official package: dry-run-first
 document/reference/pre-work helpers, finance-rule checks, snapshots, audit
-checks, unentered-bill inbox review, and CDP-gated reconciliation.
+checks and unentered-bill inbox review.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ import xero_version
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = MODULE_ROOT.parents[2]
 XERO_CLI = MODULE_ROOT / "cli" / "xero"
-XERO_RECONCILE = MODULE_ROOT / "reconciliation" / "xero-reconcile"
 SERVER_NAME = "xero-workflows"
 SERVER_VERSION = xero_version.release_version()
 
@@ -419,7 +418,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Read-only. Return content_csv inline (4 MiB limit) for a normalized Profit & Loss-by-tracking-category CSV "
             "(one row per account/tracking option) for a period, with a per-segment income/cost/net "
-            "reconciliation against Xero's own P&L. Replaces the CDP/browser P&L export. Uses the "
+            "reconciliation against Xero's own P&L. Uses the "
             "official Accounting Reports API (trackingCategoryID); requires accounting.reports.profitandloss.read."
         ),
         "inputSchema": object_schema(
@@ -445,7 +444,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Read-only. Return content_csv inline (4 MiB limit) for normalized account-transaction rows for a period from the "
             "Xero general-ledger /Journals endpoint, signed by P&L direction (revenue positive, costs "
-            "negative). This is the reconciling, non-CDP source for Account Transactions. "
+            "negative). This is the API source for Account Transactions. "
             "Requires the accounting.journals.read scope, which is ONLY available on Xero connections "
             "created before 29 April 2026 (broad-scope). Granular-scope connections (created on/after "
             "29 April 2026) cannot use this endpoint — Xero returns invalid_scope / HTTP 401. "
@@ -527,24 +526,6 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
-    {
-        "name": "xero_reconcile_cdp",
-        "description": "Use an explicit already-authenticated CDP session to inspect/capture/dry-run/apply Reconcile-tab actions.",
-        "inputSchema": object_schema(
-            {
-                "action": enum_schema(["inspect", "capture-lines", "dry-run", "apply"]),
-                "cdp_endpoint": {"type": "string"},
-                "target_id": {"type": "string"},
-                "expected": {"type": ["array", "object"]},
-                "statement_lines": {"type": ["array", "object"]},
-                "plan": {"type": ["array", "object"]},
-                "confirm_apply": {"type": "boolean", "default": False},
-                "timeout": {"type": "integer", "minimum": 1, "maximum": 60, "default": 10},
-            },
-            required=["action", "cdp_endpoint"],
-        ),
-        "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False},
-    },
 ]
 
 
@@ -617,11 +598,6 @@ def run_command(command: list[str]) -> dict[str, Any]:
 def xero_cli_base(args: argparse.Namespace | None = None) -> list[str]:
     path = getattr(args, "xero_cli", None) if args is not None else None
     return [str(Path(path).expanduser().resolve() if path else XERO_CLI)]
-
-
-def xero_reconcile_base(args: argparse.Namespace | None = None) -> list[str]:
-    path = getattr(args, "xero_reconcile", None) if args is not None else None
-    return [str(Path(path).expanduser().resolve() if path else XERO_RECONCILE)]
 
 
 TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
@@ -981,27 +957,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         add_optional(command, "--exported-at", arguments.get("exported_at"))
         return command
 
-    if name == "xero_reconcile_cdp":
-        action = arguments["action"]
-        command = xero_reconcile_base(args) + [action, "--cdp-endpoint", str(arguments["cdp_endpoint"])]
-        # Only capture-lines and apply accept --target-id/--timeout; inspect and
-        # dry-run reject unknown args (argparse exit 2), so gate per action.
-        if action in ("capture-lines", "apply"):
-            add_optional(command, "--target-id", arguments.get("target_id"))
-            add_optional(command, "--timeout", arguments.get("timeout"))
-        if action == "dry-run":
-            if arguments.get("expected") is None or arguments.get("statement_lines") is None:
-                raise XeroPluginMcpError("xero_reconcile_cdp dry-run requires expected and statement_lines.")
-            command.extend(["--expected", str(write_json_temp(temp, "expected.json", arguments["expected"]))])
-            command.extend(["--statement-lines", str(write_json_temp(temp, "statement-lines.json", arguments["statement_lines"]))])
-        elif action == "apply":
-            if arguments.get("plan") is None:
-                raise XeroPluginMcpError("xero_reconcile_cdp apply requires plan.")
-            command.extend(["--plan", str(write_json_temp(temp, "apply-plan.json", arguments["plan"]))])
-            if arguments.get("confirm_apply"):
-                command.append("--confirm-apply")
-        return command
-
     raise XeroPluginMcpError(f"Unknown tool: {name}")
 
 
@@ -1130,7 +1085,6 @@ def command_self_test(args: argparse.Namespace) -> int:
     required = {
         "xero_prework_create",
         "xero_audit_dry_run",
-        "xero_reconcile_cdp",
         "xero_reference_upsert",
         "xero_budgets_list",
         "xero_budgets_get",
@@ -1154,7 +1108,6 @@ def command_self_test(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="xero-workflows-mcp", description="Arc Forge xero-workflows companion MCP server")
     parser.add_argument("--xero-cli", default=str(XERO_CLI), help="Path to local xero CLI")
-    parser.add_argument("--xero-reconcile", default=str(XERO_RECONCILE), help="Path to local reconciliation CLI")
     sub = parser.add_subparsers(dest="command", required=True)
     run_cmd = sub.add_parser("run", help="Run MCP companion server over stdio")
     run_cmd.set_defaults(func=serve_stdio)

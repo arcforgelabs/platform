@@ -35,6 +35,13 @@ class ToolPolicyTests(unittest.TestCase):
                     assert mcp._handle(msg)["error"]["code"] == -32601
                 request.assert_not_called()
 
+    def test_browser_reconciliation_is_guidance_only(self):
+        retired = "xero_reconcile_cdp"
+        self.assertNotIn(retired, {tool["name"] for tool in workflows.tool_catalog()})
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(workflows.XeroPluginMcpError, "Unknown tool"):
+                workflows.build_cli_command(retired, {"action": "apply"}, Path(temp))
+
     def test_preview_and_apply_are_separate_capabilities(self):
         cases = [
             ("xero_documents_create", {"kind": "bill", "payload": {}}),

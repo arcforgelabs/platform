@@ -21,14 +21,7 @@ extensions/xero/connector/cli/xero smoke organisation
 Confirm the returned tenant name is the intended legal entity. If the configured
 token selects another organisation, do not write with it. Stop and ask the
 operator: the connection holds one organisation, and only an operator changes
-it (`xero tenants use <tenant-id>`). Otherwise use an explicitly handed-off
-authenticated browser tab for the intended organisation.
-
-Before a browser write:
-
-- connect only to an explicitly handed-off authenticated browser session;
-- confirm the Xero organisation in both the page title and visible shell;
-- recheck it after redirects from legacy URLs into `/app/...` routes.
+it (`xero tenants use <tenant-id>`). The operator should check the organisation in Xero before editing manually.
 
 Never infer the tenant from a customer name, screenshot content, or a healthy
 OAuth token.
@@ -63,34 +56,6 @@ Consequences:
 - Delete only artifacts verified to be drafts with no payments.
 - Invoice-number gaps can result from created/deleted drafts; never renumber a
   different invoice merely to close a gap.
-
-## Stable automation hooks
-
-Prefer Xero's `data-automationid` attributes over generated element IDs. The
-following hooks were present in the current invoice editor:
-
-| Purpose | `data-automationid` |
-|---|---|
-| Contact search | `contacts-picker-search-field--input` |
-| Contact result | `contacts-picker-search-result-option` |
-| Issue date | `InvoiceDateInput--input` |
-| Due date | `DueDateInput--input` |
-| Invoice number | `invoice-number-input--input` |
-| Reference | `reference-input--input` |
-| Line row | `InvoiceTable--line-item-grid--row` |
-| Item | `InvoiceTable--line-item-grid--inventory--search-field--input` |
-| Description | `InvoiceTable--line-item-grid--description--input` |
-| Quantity | `InvoiceTable--line-item-grid--quantity--input` |
-| Unit amount | `InvoiceTable--line-item-grid--unitAmount--input` |
-| Account | `InvoiceTable--line-item-grid--account--search-field--input` |
-| Tax rate | `InvoiceTable--line-item-grid--taxRate--search-field--input` |
-| Line amount | `InvoiceTable--line-item-grid--lineAmount--input` |
-| Save and close | `SaveAndCloseButton-save-and-close` |
-| Invoice options | `kebab-options-button` |
-
-Generated `id` values are not stable. Text and automation hooks must still be
-checked against the current DOM before use; abort if the expected structure has
-changed.
 
 ## Repairing incorrect drafts
 

@@ -61,7 +61,7 @@ Deliverables:
 - `[prototype]` Add `xero-mcp-local protocol-smoke` stdio initialize/tools-list
   check without invoking Xero API tools.
 - `[prototype]` Add `xero-workflows-mcp` companion server for local
-  dry-run/audit/pre-work/reference/CDP workflow tools that are intentionally
+  dry-run/audit/pre-work/reference workflow tools that are intentionally
   outside the official package.
 - `[planned]` Decide whether to keep runtime patching or maintain a source fork
   once upstream auth extension points are clearer.
@@ -142,7 +142,7 @@ Deliverables:
 
 - `[prototype]` Rule file format for source-to-Xero mappings.
 - `[prototype]` Generic bookkeeping convention template for draft-first document
-  defaults, evidence expectations, API-prework-before-CDP reconciliation, and
+  defaults, evidence expectations, manual reconciliation, and
   review rules that can be extended in private local rules.
 - `[prototype]` Reference/contact/item parser and mapping CLI helpers.
 - `[prototype]` Snapshot-backed dedup checks for invoice, bill, payment, and
@@ -213,57 +213,9 @@ Validation:
   prove no full invoice sweep is needed before draft writes.
 - Dry-run report can explain each proposed write without touching Xero.
 
-## Phase 5: `xero-reconciliation`
-
-Goal: keep browser automation limited to Reconcile tab gaps.
-
-Deliverables:
-
-- `[prototype]` CDP-gated companion CLI that accepts only an explicit already
-  authenticated browser endpoint.
-- `[prototype]` Dry-run/preflight report shape for expected API-created objects.
-- `[prototype]` Inspect the supplied CDP endpoint's target list and identify
-  Xero/Reconcile candidate tabs without reading page storage or DOM.
-- `[prototype]` Capture visible text from an already-open page target and parse
-  statement-line candidates without clicking or reading cookies/storage.
-- `[prototype]` Parse saved visible statement-line text/JSON snapshots and match
-  them against expected API-created records in dry-run reports.
-- `[prototype]` Generate review-only suggested apply plans for exact
-  reference+amount matches; apply still requires an explicit plan and
-  `--confirm-apply`.
-- `[prototype]` Discover pending bank-account Reconcile tab line candidates
-  from visible text.
-- `[prototype]` Explicit-plan apply command for row-scoped
-  `accept-suggestion`/`match-existing`/`open-match-dialog` clicks, gated by
-  `--confirm-apply`.
-- `[prototype]` Multi-step match action language for transaction search,
-  selection, and confirmation when a row-local button is not enough.
-- `[planned]` Refine selectors against live Xero markup for higher-quality row
-  segmentation.
-- `[planned]` Live proof of the multi-step match action language against Xero
-  Reconcile-tab markup.
-- `[prototype]` Installation/boundary docs for Claude Desktop/Codex local
-  browser use.
-
-Validation:
-
-- `[prototype]` Script refuses to run without explicit CDP endpoint.
-- `[prototype]` Script does not request or store login credentials.
-- `[prototype]` Dry-run/preflight report redacts CDP query strings and records
-  expected matches without connecting.
-- `[prototype]` Inspection tests prove CDP target URLs and debugger URLs are
-  redacted and no session query strings are written.
-- `[prototype]` Dry-run can match expected records against saved statement-line
-  snapshots.
-- `[prototype]` Capture command can enumerate pending live DOM statement-line
-  candidates from visible text without browser storage/cookie access.
-- `[prototype]` Apply command requires explicit endpoint, explicit action plan,
-  `--confirm-apply`, and writes a redacted audit report.
-- `[planned]` Apply can reconcile a controlled known match in a test/demo tenant.
-
 ## Phase 6: `xero-plugin`
 
-Goal: package the core and optional reconciliation companion for local agents.
+Goal: package the core and Xero skill for local agents.
 
 Deliverables:
 
@@ -273,7 +225,6 @@ Deliverables:
 - `[prototype]` Plugin install script via `extensions/xero/scripts/install-xero-plugin`.
 - `[prototype]` Docs for OAuth/MFA/user login, Xero scopes, rate limits,
   workflow playbooks, and install/MCP config.
-- `[prototype]` Docs for safe local CDP usage in the reconciliation extension.
 - `[prototype]` Migration notes from existing Python MCP source.
 
 Validation:
@@ -282,8 +233,6 @@ Validation:
 - `[prototype]` No-network validation proves all supported harness config
   snippets resolve to repo-local wrapper commands without developer credentials.
 - `[planned]` MCP works in at least one live target harness after user OAuth.
-- Optional reconciliation dependency can be installed separately.
-- `[prototype]` Docs clearly separate API core from CDP finalizer.
 
 ## First Code Slice
 

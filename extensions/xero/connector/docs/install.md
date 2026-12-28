@@ -133,9 +133,9 @@ The single public `xero` MCP server is an aggregator that proxies two backends
 [Shared MCP Service](#shared-mcp-service)):
 
 - `xero-official`: the patched official Xero MCP package.
-- `xero-workflows`: local finance-rule, audit, document action, API
-  pre-work, and CDP-reconciliation helper tools that delegate to
-  `extensions/xero/connector/cli/xero` and `extensions/xero/connector/reconciliation/xero-reconcile`.
+- `xero-workflows`: local finance-rule, audit, document action
+  and API pre-work helper tools that delegate to
+  `extensions/xero/connector/cli/xero`.
 
 The runtime MCP config points at repo-local wrapper commands and local token/rate
 state. It should not include `XERO_CLIENT_ID`, `XERO_CLIENT_SECRET`,
@@ -329,11 +329,11 @@ rate-limit status.
 `validate-xero` runs the no-network connector gate: unit tests, installer
 syntax, doctor, OAuth app-config, rate/lock status, finance-rule template
 validation, MCP wrapper checks, MCP protocol smoke, plugin validation,
-reconciliation status, architecture coverage, and official-doc freshness. It
+architecture coverage, and official-doc freshness. It
 does not start OAuth, automate browser login, or call Xero APIs. Its top-level
 `readiness` object separates local package readiness from auth/tenant readiness,
 and its `architecture_coverage` object proves the core, MCP, governor,
-finance-rules, API map, reconciliation, plugin, and official-doc surfaces are
+finance-rules, API map, plugin, and official-doc surfaces are
 present.
 Before OAuth is configured, the nested `doctor` payload can report
 `auth_ok: false`; that is expected for the no-network gate as long as required
@@ -355,15 +355,6 @@ never starts OAuth or login itself.
 extensions/xero/connector/scripts/validate-xero --live-api
 ```
 
-For an already-authenticated browser with a Xero Reconcile tab open:
-
-```bash
-extensions/xero/connector/scripts/validate-xero \
-  --live-api \
-  --cdp-endpoint ws://127.0.0.1:9222/devtools/browser/<id> \
-  --expected ./expected-reconciliation.json
-```
-
 Use `xero-smoke` directly only when you want just the smoke artifact without the
 full validator envelope:
 
@@ -371,29 +362,10 @@ full validator envelope:
 extensions/xero/connector/cli/xero-smoke --live-api
 ```
 
-For an already-authenticated browser with a Xero Reconcile tab open:
-
-```bash
-extensions/xero/connector/cli/xero-smoke \
-  --live-api \
-  --cdp-endpoint ws://127.0.0.1:9222/devtools/browser/<id> \
-  --expected ./expected-reconciliation.json
-```
-
 The report is written under
 `~/.config/arc-forge-tools/xero/smoke/` by default and includes local readiness,
 MCP wrapper checks, live read-only CLI API smoke results, a live read-only MCP
-tool call through `xero-mcp-local live-smoke`, and optional CDP
-inspection/capture artifacts. The MCP live smoke invokes
+tool call through `xero-mcp-local live-smoke`. The MCP live smoke invokes
 `list-organisation-details` by default, so it proves the patched official MCP
 server can obtain a fresh access token from the local token provider and use the
 selected tenant.
-
-## Reconciliation Extension
-
-The core install does not package login automation, MFA handling, Cloudflare
-bypass, or browser-session acquisition. The future reconciliation extension may
-attach to a user-provided already-authenticated CDP session for Reconcile-tab
-finalization only. Live CDP capture/apply uses the optional Python
-`websockets` package; `xero-reconcile status` reports whether that dependency is
-available. Snapshot-based dry-run reports do not require it.

@@ -8,6 +8,17 @@ adapter. It supports cashflow, profit and loss, aged receivables/payables,
 tenant checks, and dry-run finance workflows. Writes require a matching
 command preview and operator confirmation.
 
+## Upgrading to 2026.12.4
+
+Bank reconciliation is now guidance only. The Xero skill explains how to
+review statement lines in the browser. This plugin no longer controls a
+browser or exposes a reconciliation command. Recording a payment through
+the API does not clear a bank statement line.
+
+Remove obsolete reconciliation grants and restart the Gateway and any
+separately managed Xero service. Check a fresh agent session after the
+upgrade. If you configured an external connector, update it too.
+
 ## Upgrading to 2026.12.3
 
 Run a fresh preview with the target organisation connected. Use its complete
@@ -152,8 +163,7 @@ For each of `xero_documents_create`, `xero_documents_update`, `xero_documents_ac
 and append `_preview` for simulation only. A preview can save local audit
 evidence. It rejects apply arguments. The unsuffixed workflow can post changes
 with `apply: true` and a preflight report. Obtain operator confirmation first.
-Reconciliation, payroll, exports and local rules require separate grants.
-Do not grant the combined reconciliation tool for read-only access.
+Payroll, exports and local rules require separate grants.
 
 These examples limit tool calls through OpenClaw. They do not change OAuth
 scopes or isolate the shared localhost service. Keep shell, direct HTTP,

@@ -1,6 +1,6 @@
 ---
 name: xero
-description: "Use Xero for cashflow, P&L, unentered bills, aged receivables/payables, tenant checks, and finance preflight; never write without a matching preview."
+description: "Use Xero for cashflow, P&L, unentered bills, aged receivables/payables, tenant checks, finance preflight and manual bank reconciliation guidance. Require a matching preview before writes."
 ---
 
 # Use Xero
@@ -59,6 +59,32 @@ report inline. The MCP exports return CSV text in `stdout_json.content_csv`
 up to 4 MiB. Narrow the period for larger results. Never pass output paths
 or storage directories to agent tools.
 
+## Bank reconciliation in the browser
+
+Final statement matching is browser-only in this integration. Explain these
+steps to the user. Leave the browser and the final decision to them. Do not
+automate the Xero interface or request a browser connection.
+
+1. Confirm the organisation, bank account, currency and statement period.
+   In Xero, open **Accounting → Bank accounts** and choose **Reconcile**
+   for that account.
+2. Compare the money in or out, amount, payee, date and reference on the
+   statement line with the transaction and its supporting evidence.
+3. If Xero suggests the right entry, check it before selecting **OK**.
+   Otherwise use **Find & Match**. For a combined payment, check that the
+   selected entries add up to the statement amount. Never create a second
+   payment for an invoice or bill already marked paid.
+4. For money moving between the organisation’s own accounts, check for an
+   existing transfer before using **Transfer**. Use **Create** only for a
+   genuinely new transaction with confirmed account and tax details.
+5. Leave uncertain matches, fees or unexplained differences for review.
+   Check the reconciled entries and compare the closing statement balance
+   with the bank statement for the same date.
+
+Use permitted API reads to explain likely matches. Distinguish a proposed
+match from a confirmed one. An API payment record alone provides no proof
+that the statement line has cleared. See [Xero’s reconciliation guide](https://central.xero.com/0/article/Reconcile-your-bank-account).
+
 ## Operating rules
 
 - Respect the agent's tool grants. Use the matching `_preview` tool for
@@ -68,11 +94,5 @@ or storage directories to agent tools.
 - Before any write, run the exact command preview and attach its single-use
   report within 30 minutes. A general audit report cannot authorise a write.
 - State the tenant and reporting period in the result.
-- Reconciliation browser work requires an explicitly supplied,
-  already-authenticated CDP endpoint; never harvest sessions or bypass MFA.
 - Keep tenant IDs, credentials, profile packs, and organisation-specific
   mappings outside this public package.
-
-Generic implementation references live in the bundled connector's README and
-architecture/API-vs-CDP documentation. They are operational background, not a
-customer runbook.

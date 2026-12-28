@@ -30,11 +30,9 @@ MCP_MODULE_PATH = ROOT / "extensions" / "xero" / "connector" / "scripts" / "xero
 PLUGIN_MCP_MODULE_PATH = ROOT / "extensions" / "xero" / "connector" / "scripts" / "xero_workflows_mcp.py"
 RULES_MODULE_PATH = ROOT / "extensions" / "xero" / "connector" / "scripts" / "xero_finance_rules.py"
 LOCK_MODULE_PATH = ROOT / "extensions" / "xero" / "connector" / "scripts" / "xero_operation_lock.py"
-RECON_MODULE_PATH = ROOT / "extensions" / "xero" / "connector" / "scripts" / "xero_reconciliation.py"
 SMOKE_MODULE_PATH = ROOT / "extensions" / "xero" / "connector" / "scripts" / "xero_smoke.py"
 VALIDATE_MODULE_PATH = ROOT / "extensions" / "xero" / "connector" / "scripts" / "validate-xero"
 CLI = ROOT / "extensions" / "xero" / "connector" / "cli" / "xero"
-RECON_CLI = ROOT / "extensions" / "xero" / "connector" / "reconciliation" / "xero-reconcile"
 SMOKE_CLI = ROOT / "extensions" / "xero" / "connector" / "cli" / "xero-smoke"
 INSTALLER = ROOT / "extensions" / "xero" / "scripts" / "install-xero-plugin"
 sys.path.insert(0, str(MODULE_PATH.parent))
@@ -78,12 +76,6 @@ assert lock_spec and lock_spec.loader
 xero_operation_lock = importlib.util.module_from_spec(lock_spec)
 sys.modules["xero_operation_lock"] = xero_operation_lock
 lock_spec.loader.exec_module(xero_operation_lock)
-
-recon_spec = importlib.util.spec_from_file_location("xero_reconciliation", RECON_MODULE_PATH)
-assert recon_spec and recon_spec.loader
-xero_reconciliation = importlib.util.module_from_spec(recon_spec)
-sys.modules["xero_reconciliation"] = xero_reconciliation
-recon_spec.loader.exec_module(xero_reconciliation)
 
 smoke_spec = importlib.util.spec_from_file_location("xero_smoke", SMOKE_MODULE_PATH)
 assert smoke_spec and smoke_spec.loader
@@ -1691,7 +1683,7 @@ def test_finance_rules_template_includes_generic_bookkeeping_conventions() -> No
     assert "non_draft_document_status" in conventions["review_required"]
     assert "unmapped_contact" in conventions["review_required"]
     assert conventions["evidence"]["history_note_on_apply"] is True
-    assert conventions["reconciliation"]["cdp_apply_requires_explicit_plan"] is True
+    assert conventions["reconciliation"]["browser_review_required"] is True
 
 
 def test_finance_rules_upsert_mapping_cli_creates_and_updates() -> None:
@@ -3905,7 +3897,7 @@ def test_plugin_mcp_catalog_and_protocol_handlers() -> None:
     assert "xero_prework_create" in names
     assert "xero_audit_dry_run" in names
     assert "xero_documents_action" in names
-    assert "xero_reconcile_cdp" in names
+    assert "xero_reconcile_cdp" not in names
     assert "xero_evidence_attachments" in names
     assert "xero_evidence_audit" in names
     assert "xero_bills_inbox" in names
@@ -3926,7 +3918,7 @@ def test_plugin_mcp_catalog_and_protocol_handlers() -> None:
 def test_plugin_mcp_builds_cli_commands_with_temp_payloads() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         temp = Path(temp_dir)
-        args = type("Args", (), {"xero_cli": str(CLI), "xero_reconcile": str(RECON_CLI)})()
+        args = type("Args", (), {"xero_cli": str(CLI)})()
         command = xero_workflows_mcp.build_cli_command(
             "xero_prework_create",
             {"kind": "batch-payment", "payload": {"Reference": "BP-1"}, "apply": False},
@@ -3947,21 +3939,6 @@ def test_plugin_mcp_builds_cli_commands_with_temp_payloads() -> None:
         )
         assert dry_run_command[:3] == [str(CLI), "audit", "dry-run"]
         assert dry_run_command[dry_run_command.index("--max-batch-size") + 1] == "3"
-
-        apply_command = xero_workflows_mcp.build_cli_command(
-            "xero_reconcile_cdp",
-            {
-                "action": "apply",
-                "cdp_endpoint": "ws://127.0.0.1:9222/devtools/browser/abc",
-                "plan": [{"statement_line_id": "line-1", "action": "accept-suggestion"}],
-                "confirm_apply": True,
-            },
-            temp,
-            args,
-        )
-        assert apply_command[:2] == [str(RECON_CLI), "apply"]
-        assert "--confirm-apply" in apply_command
-        assert "--plan" in apply_command
 
         rules_command = xero_workflows_mcp.build_cli_command(
             "xero_rules",
@@ -4124,652 +4101,6 @@ def test_command_bills_inbox_lists_draft_accpay() -> None:
         assert outputs[0]["bills"][0]["xero_ocr_untrusted"] is True
 
 
-def test_reconciliation_refuses_without_explicit_cdp_endpoint() -> None:
-    result = subprocess.run(
-        [str(RECON_CLI), "dry-run"],
-        cwd=ROOT,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
-    )
-    assert result.returncode != 0
-    assert "--cdp-endpoint" in result.stderr
-
-
-def test_reconciliation_inspect_summarizes_cdp_targets_without_session_data() -> None:
-    endpoint = "ws://127.0.0.1:9222/devtools/browser/abc?token=secret"
-    assert xero_reconciliation.cdp_http_base(endpoint) == "http://127.0.0.1:9222"
-    targets = [
-        {
-            "id": "target-1",
-            "type": "page",
-            "title": "Reconcile - Xero",
-            "url": "https://go.xero.com/Bank/ViewReconciliation.aspx?bankAccountID=secret",
-            "webSocketDebuggerUrl": "ws://127.0.0.1/devtools/page/target-1?token=secret",
-        },
-        {
-            "id": "target-2",
-            "type": "page",
-            "title": "Docs",
-            "url": "https://example.test/?token=secret",
-        },
-    ]
-    report = xero_reconciliation.build_inspect_report(endpoint=endpoint, targets=targets)
-    assert report["connected"] is True
-    assert report["cdp_endpoint"] == "ws://127.0.0.1:9222/devtools/browser/abc"
-    assert report["target_count"] == 2
-    assert report["xero_target_count"] == 1
-    assert report["reconcile_candidate_count"] == 1
-    first = report["targets"][0]
-    assert first["xero"] is True
-    assert first["reconcile_candidate"] is True
-    assert first["url"] == "https://go.xero.com/Bank/ViewReconciliation.aspx"
-    assert "token=secret" not in json.dumps(report)
-    assert "webSocketDebuggerUrl" not in json.dumps(report)
-
-
-def test_reconciliation_inspect_command_uses_cdp_target_list() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        out_path = Path(temp_dir) / "inspect.json"
-        outputs: list[dict[str, object]] = []
-        original_fetch = xero_reconciliation.fetch_cdp_targets
-        original_write_json = xero_reconciliation.write_json
-
-        def fake_fetch(endpoint: str) -> list[dict[str, object]]:
-            assert endpoint == "http://127.0.0.1:9222"
-            return [
-                {
-                    "id": "target-1",
-                    "type": "page",
-                    "title": "Xero Bank Account Reconciliation",
-                    "url": "https://go.xero.com/Bank/Reconcile?session=secret",
-                }
-            ]
-
-        try:
-            xero_reconciliation.fetch_cdp_targets = fake_fetch
-            xero_reconciliation.write_json = lambda payload: outputs.append(payload)
-            args = type("Args", (), {"cdp_endpoint": "http://127.0.0.1:9222", "out": str(out_path)})()
-            assert xero_reconciliation.command_inspect(args) == 0
-        finally:
-            xero_reconciliation.fetch_cdp_targets = original_fetch
-            xero_reconciliation.write_json = original_write_json
-
-        assert outputs[0]["ok"] is True
-        assert outputs[0]["summary"]["reconcile_candidate_count"] == 1
-        report = json.loads(out_path.read_text(encoding="utf-8"))
-        assert report["targets"][0]["url"] == "https://go.xero.com/Bank/Reconcile"
-        assert "session=secret" not in out_path.read_text(encoding="utf-8")
-
-
-def test_reconciliation_statement_text_extraction_and_matching() -> None:
-    raw = """
-    BANK-FEE-1
-    Bank fee
-    $12.34
-
-    Stripe payout
-    PAYOUT-2
-    250.00
-    """
-    lines = [
-        {
-            **line,
-            "statement_line_id": "11111111-1111-1111-1111-111111111111",
-        }
-        for line in xero_reconciliation.extract_statement_lines_from_text(raw)
-    ]
-    assert len(lines) == 2
-    assert lines[0]["amount"] == 12.34
-    matches = xero_reconciliation.match_expected_to_statement_lines(
-        [
-            {"expected_reference": "BANK-FEE-1", "expected_amount": 12.34},
-            {"expected_reference": "MISSING", "expected_amount": 99.99},
-            {"expected_reference": "PAYOUT-2", "expected_amount": 251.00},
-        ],
-        lines,
-    )
-    assert matches[0]["status"] == "matched"
-    assert matches[0]["best_match"]["confidence"] == 100
-    assert matches[1]["status"] == "missing"
-    assert matches[2]["status"] == "review"
-    assert matches[2]["best_match"]["reasons"] == ["reference"]
-
-
-def test_reconciliation_dry_run_suggests_explicit_apply_plan_for_exact_matches() -> None:
-    raw = """
-    Stripe payout
-    INV-123
-    250.00
-
-    Partial match
-    INV-124
-    100.00
-    """
-    lines = xero_reconciliation.extract_statement_lines_from_text(raw)
-    lines[0]["statement_line_id"] = "11111111-1111-1111-1111-111111111111"
-    expected = [
-        {"expected_reference": "INV-123", "expected_amount": 250.00, "transaction_text": "INV-123"},
-        {"expected_reference": "INV-124", "expected_amount": 101.00, "transaction_text": "INV-124"},
-    ]
-    report = xero_reconciliation.build_dry_run_report(
-        endpoint="ws://127.0.0.1:9222/devtools/browser/abc?token=secret",
-        expected=expected,
-        statement_lines=lines,
-    )
-    plan = report["suggested_apply_plan"]
-    assert plan == []
-    assert report["suggested_apply_plan_summary"] == {
-        "action_count": 0,
-        "candidate_count": 0,
-        "requires_review": False,
-        "apply_requires_confirm_apply": True,
-    }
-    assert report["matches"][1]["status"] == "review"
-
-
-def test_reconciliation_loads_statement_lines_json_shape() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        path = Path(temp_dir) / "lines.json"
-        path.write_text(
-            json.dumps({"statement_lines": [{"statement_line": "Bank fee BANK-FEE-1", "amount": "12.34"}]}),
-            encoding="utf-8",
-        )
-        lines = xero_reconciliation.load_statement_lines(str(path), None)
-        assert lines == [{"index": 1, "text": "Bank fee BANK-FEE-1", "amount": 12.34, "source": "snapshot"}]
-
-
-def test_reconciliation_capture_lines_uses_existing_cdp_page_target() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        out_path = Path(temp_dir) / "capture.json"
-        outputs: list[dict[str, object]] = []
-        original_fetch = xero_reconciliation.fetch_cdp_targets
-        original_capture = xero_reconciliation.capture_visible_text
-        original_write_json = xero_reconciliation.write_json
-
-        def fake_fetch(endpoint: str) -> list[dict[str, object]]:
-            assert endpoint == "http://127.0.0.1:9222"
-            return [
-                {
-                    "id": "target-1",
-                    "type": "page",
-                    "title": "Xero Bank Account Reconciliation",
-                    "url": "https://go.xero.com/Bank/Reconcile?session=secret",
-                    "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/target-1?token=secret",
-                }
-            ]
-
-        def fake_capture(websocket_url: str, *, timeout_seconds: int) -> str:
-            assert websocket_url == "ws://127.0.0.1:9222/devtools/page/target-1?token=secret"
-            assert timeout_seconds == 7
-            return "Bank fee BANK-FEE-1 $12.34\n\nPayout PAYOUT-2 250.00"
-
-        try:
-            xero_reconciliation.fetch_cdp_targets = fake_fetch
-            xero_reconciliation.capture_visible_text = fake_capture
-            xero_reconciliation.write_json = lambda payload: outputs.append(payload)
-            args = type(
-                "Args",
-                (),
-                {
-                    "cdp_endpoint": "http://127.0.0.1:9222",
-                    "target_id": None,
-                    "timeout": 7,
-                    "out": str(out_path),
-                    "recon_dir": None,
-                },
-            )()
-            assert xero_reconciliation.command_capture_lines(args) == 0
-        finally:
-            xero_reconciliation.fetch_cdp_targets = original_fetch
-            xero_reconciliation.capture_visible_text = original_capture
-            xero_reconciliation.write_json = original_write_json
-
-        assert outputs[0]["ok"] is True
-        assert outputs[0]["summary"]["statement_line_count"] == 2
-        report_text = out_path.read_text(encoding="utf-8")
-        assert "session=secret" not in report_text
-        assert "token=secret" not in report_text
-        report = json.loads(report_text)
-        assert report["mode"] == "cdp-capture-lines"
-        assert report["statement_lines"][0]["amount"] == 12.34
-        assert report["target"]["url"] == "https://go.xero.com/Bank/Reconcile"
-        assert report["cookies_access"] is False
-        assert report["storage_access"] is False
-
-
-def test_reconciliation_target_websocket_accepts_page_endpoint_directly() -> None:
-    endpoint = "ws://127.0.0.1:9222/devtools/page/target-1?token=secret"
-    websocket_url, target = xero_reconciliation.target_websocket_url(endpoint)
-    assert websocket_url == endpoint
-    assert target is None
-
-
-def test_reconciliation_status_reports_optional_cdp_dependency() -> None:
-    original_find_spec = xero_reconciliation.importlib.util.find_spec
-    original_write_json = xero_reconciliation.write_json
-    original_node_playwright_available = xero_reconciliation.node_playwright_available
-    original_apply_engine = xero_reconciliation.APPLY_ENGINE
-    outputs: list[dict[str, object]] = []
-
-    try:
-        xero_reconciliation.importlib.util.find_spec = lambda name: object() if name == "websockets" else None
-        xero_reconciliation.node_playwright_available = lambda: True
-        xero_reconciliation.APPLY_ENGINE = type("ExistingApplyEngine", (), {"is_file": lambda self: True})()
-        xero_reconciliation.write_json = lambda payload: outputs.append(payload)
-        args = type("Args", (), {"recon_dir": None})()
-        assert xero_reconciliation.command_status(args) == 0
-    finally:
-        xero_reconciliation.importlib.util.find_spec = original_find_spec
-        xero_reconciliation.node_playwright_available = original_node_playwright_available
-        xero_reconciliation.APPLY_ENGINE = original_apply_engine
-        xero_reconciliation.write_json = original_write_json
-
-    payload = outputs[0]
-    assert payload["core_install_required"] is False
-    assert payload["optional_dependencies"]["websockets"] is True
-    assert payload["optional_dependencies"]["install_hint"] is None
-    assert payload["live_cdp_ready"] is True
-    assert payload["login_automation"] is False
-    assert payload["credential_collection"] is False
-
-
-def test_reconciliation_dry_run_writes_preflight_without_connecting() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        base = Path(temp_dir)
-        expected_path = base / "expected.json"
-        statement_lines_path = base / "statement-lines.json"
-        out_path = base / "dry-run.json"
-        expected_path.write_text(
-            json.dumps(
-                [
-                    {
-                        "statement_line": "Bank fee",
-                        "expected_reference": "BANK-FEE-1",
-                        "expected_amount": 12.34,
-                    }
-                ]
-            ),
-            encoding="utf-8",
-        )
-        statement_lines_path.write_text(
-            json.dumps(
-                {
-                    "statement_lines": [
-                        {
-                            "statement_line_id": "22222222-2222-2222-2222-222222222222",
-                            "text": "Bank fee BANK-FEE-1 $12.34",
-                            "amount": 12.34,
-                        }
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-        endpoint = "ws://127.0.0.1:9222/devtools/browser/abc?token=secret"
-        result = subprocess.run(
-            [
-                str(RECON_CLI),
-                "dry-run",
-                "--cdp-endpoint",
-                endpoint,
-                "--expected",
-                str(expected_path),
-                "--statement-lines",
-                str(statement_lines_path),
-                "--out",
-                str(out_path),
-            ],
-            cwd=ROOT,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
-        assert result.returncode == 0, result.stderr
-        summary = json.loads(result.stdout)
-        assert summary["summary"]["expected_count"] == 1
-        assert summary["summary"]["statement_line_count"] == 1
-        assert summary["summary"]["matches"]["matched"] == 1
-        assert summary["summary"]["suggested_apply_plan"]["action_count"] == 0
-        report = json.loads(out_path.read_text(encoding="utf-8"))
-        assert report["connected"] is False
-        assert report["requires_user_authenticated_browser"] is True
-        assert report["login_automation"] is False
-        assert "token=secret" not in report["cdp_endpoint"]
-        assert report["expected"][0]["expected_reference"] == "BANK-FEE-1"
-        assert report["matches"][0]["status"] == "matched"
-        assert report["statement_lines"][0]["amount"] == 12.34
-        assert report["suggested_apply_plan"] == []
-
-
-def test_reconciliation_apply_plan_requires_explicit_action_anchors() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        plan_path = Path(temp_dir) / "plan.json"
-        plan_path.write_text(
-            json.dumps(
-                {
-                    "actions": [
-                        {
-                            "action": "accept-suggestion",
-                            "statement_line": "Bank fee BANK-FEE-1 $12.34",
-                            "expected_amount": "12.34",
-                        }
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-        actions = xero_reconciliation.load_apply_plan(str(plan_path))
-        assert actions == [
-            {
-                "index": 1,
-                "action": "accept-suggestion",
-                "line_text": "Bank fee BANK-FEE-1 $12.34",
-                "reference": "",
-                "amount": 12.34,
-                "button_text": None,
-            }
-        ]
-        bad_path = Path(temp_dir) / "bad-plan.json"
-        bad_path.write_text(json.dumps([{"action": "guess"}]), encoding="utf-8")
-        try:
-            xero_reconciliation.load_apply_plan(str(bad_path))
-        except xero_reconciliation.ReconciliationError as exc:
-            assert "unsupported action" in str(exc)
-        else:
-            raise AssertionError("invalid apply action should fail")
-
-
-def test_reconciliation_apply_plan_accepts_explicit_match_dialog_steps() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        plan_path = Path(temp_dir) / "plan.json"
-        plan_path.write_text(
-            json.dumps(
-                {
-                    "plan": [
-                        {
-                            "action": "open-match-dialog",
-                            "line_text": "Stripe payout STRIPE-123 $100.00",
-                            "action_anchor": "Find & Match",
-                        },
-                        {
-                            "action": "search-transaction",
-                            "search_text": "INV-123",
-                            "input_placeholder": "Search by name or reference",
-                            "dialog_text": "Find & Match",
-                        },
-                        {
-                            "action": "select-transaction",
-                            "transaction_text": "INV-123",
-                            "amount": "100.00",
-                            "dialog_text": "Find & Match",
-                        },
-                        {
-                            "action": "confirm-match",
-                            "action_anchor": "Reconcile",
-                            "dialog_text": "Find & Match",
-                        },
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-        actions = xero_reconciliation.load_apply_plan(str(plan_path))
-        assert [item["action"] for item in actions] == [
-            "open-match-dialog",
-            "search-transaction",
-            "select-transaction",
-            "confirm-match",
-        ]
-        assert actions[0]["button_text"] == "Find & Match"
-        assert actions[1]["search_text"] == "INV-123"
-        assert actions[1]["input_label"] == "Search by name or reference"
-        assert actions[2]["transaction_text"] == "INV-123"
-        assert actions[3]["button_text"] == "Reconcile"
-
-        bad_search = Path(temp_dir) / "bad-search.json"
-        bad_search.write_text(json.dumps([{"action": "search-transaction"}]), encoding="utf-8")
-        try:
-            xero_reconciliation.load_apply_plan(str(bad_search))
-        except xero_reconciliation.ReconciliationError as exc:
-            assert "search_text" in str(exc)
-        else:
-            raise AssertionError("search-transaction without search text should fail")
-
-        bad_confirm = Path(temp_dir) / "bad-confirm.json"
-        bad_confirm.write_text(json.dumps([{"action": "confirm-match"}]), encoding="utf-8")
-        try:
-            xero_reconciliation.load_apply_plan(str(bad_confirm))
-        except xero_reconciliation.ReconciliationError as exc:
-            assert "button_text" in str(exc)
-        else:
-            raise AssertionError("confirm-match without a button anchor should fail")
-
-
-def test_reconciliation_apply_without_confirm_runs_playwright_dry_run() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        plan_path = Path(temp_dir) / "plan.json"
-        plan_path.write_text(
-            json.dumps(
-                [
-                    {
-                        "statement_line_id": "33333333-3333-3333-3333-333333333333",
-                        "action": "match",
-                        "amount": 12.34,
-                        "match_text": "BANK-FEE-1",
-                    }
-                ]
-            ),
-            encoding="utf-8",
-        )
-        outputs: list[dict[str, object]] = []
-        original_run = xero_reconciliation.run_playwright_apply_engine
-        original_write_json = xero_reconciliation.write_json
-
-        def fake_run(*, endpoint: str, target_id: str | None, plan: list[dict[str, object]], confirm_apply: bool, timeout_seconds: int, apply_batch: bool = False, max_apply_lines: int | None = None) -> dict[str, object]:
-            assert confirm_apply is False
-            assert plan[0]["action"] == "match"
-            return {"ok": True, "summary": {"dry_run": True, "line_count": 1}, "results": []}
-
-        try:
-            xero_reconciliation.run_playwright_apply_engine = fake_run
-            xero_reconciliation.write_json = lambda payload: outputs.append(payload)
-            args = type(
-                "Args",
-                (),
-                {
-                    "cdp_endpoint": "http://127.0.0.1:9222",
-                    "plan": str(plan_path),
-                    "confirm_apply": False,
-                    "target_id": None,
-                    "timeout": 10,
-                    "out": None,
-                    "recon_dir": temp_dir,
-                },
-            )()
-            assert xero_reconciliation.command_apply(args) == 0
-        finally:
-            xero_reconciliation.run_playwright_apply_engine = original_run
-            xero_reconciliation.write_json = original_write_json
-
-        assert outputs[0]["dry_run"] is True
-        assert outputs[0]["summary"]["dry_run"] is True
-
-
-def test_reconciliation_confirmed_apply_refuses_multiple_lines() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        plan_path = Path(temp_dir) / "plan.json"
-        plan_path.write_text(
-            json.dumps(
-                [
-                    {
-                        "statement_line_id": "33333333-3333-3333-3333-333333333333",
-                        "action": "match",
-                        "amount": 12.34,
-                        "match_text": "BANK-FEE-1",
-                    },
-                    {
-                        "statement_line_id": "44444444-4444-4444-4444-444444444444",
-                        "action": "match",
-                        "amount": 56.78,
-                        "match_text": "BANK-FEE-2",
-                    },
-                ]
-            ),
-            encoding="utf-8",
-        )
-        args = type(
-            "Args",
-            (),
-            {
-                "cdp_endpoint": "http://127.0.0.1:9222",
-                "plan": str(plan_path),
-                "confirm_apply": True,
-                "target_id": None,
-                "timeout": 10,
-                "out": None,
-                "recon_dir": temp_dir,
-            },
-        )()
-        try:
-            xero_reconciliation.command_apply(args)
-        except xero_reconciliation.ReconciliationError as exc:
-            assert "exactly one line" in str(exc)
-        else:
-            raise AssertionError("confirmed apply should reject multi-line plans")
-
-
-def test_reconciliation_apply_executes_explicit_plan_and_writes_audit_report() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        base = Path(temp_dir)
-        plan_path = base / "plan.json"
-        out_path = base / "apply.json"
-        plan_path.write_text(
-            json.dumps(
-                [
-                    {
-                        "statement_line_id": "33333333-3333-3333-3333-333333333333",
-                        "action": "match",
-                        "amount": "12.34",
-                        "match_text": "BANK-FEE-1",
-                    }
-                ]
-            ),
-            encoding="utf-8",
-        )
-        outputs: list[dict[str, object]] = []
-        original_run = xero_reconciliation.run_playwright_apply_engine
-        original_write_json = xero_reconciliation.write_json
-
-        def fake_run(*, endpoint: str, target_id: str | None, plan: list[dict[str, object]], confirm_apply: bool, timeout_seconds: int, apply_batch: bool = False, max_apply_lines: int | None = None) -> dict[str, object]:
-            assert endpoint == "ws://127.0.0.1:9222/devtools/browser/abc?token=secret"
-            assert target_id == "target-1"
-            assert timeout_seconds == 5
-            assert confirm_apply is True
-            assert plan[0]["action"] == "match"
-            return {
-                "ok": True,
-                "mode": "apply",
-                "summary": {"line_count": 1, "applied_count": 1, "dry_run": False},
-                "results": [{"index": 1, "action": "match", "applied": True}],
-            }
-
-        try:
-            xero_reconciliation.run_playwright_apply_engine = fake_run
-            xero_reconciliation.write_json = lambda payload: outputs.append(payload)
-            args = type(
-                "Args",
-                (),
-                {
-                    "cdp_endpoint": "ws://127.0.0.1:9222/devtools/browser/abc?token=secret",
-                    "plan": str(plan_path),
-                    "confirm_apply": True,
-                    "target_id": "target-1",
-                    "timeout": 5,
-                    "out": str(out_path),
-                    "recon_dir": None,
-                },
-            )()
-            assert xero_reconciliation.command_apply(args) == 0
-        finally:
-            xero_reconciliation.run_playwright_apply_engine = original_run
-            xero_reconciliation.write_json = original_write_json
-
-        assert outputs[0]["ok"] is True
-        assert outputs[0]["summary"]["applied_count"] == 1
-        report_text = out_path.read_text(encoding="utf-8")
-        assert "token=secret" not in report_text
-        assert "session=secret" not in report_text
-        report = json.loads(report_text)
-        assert report["mode"] == "playwright-apply"
-        assert report["storage_access"] is False
-        assert report["cookies_access"] is False
-
-
-def test_reconciliation_apply_persists_failed_playwright_report() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        base = Path(temp_dir)
-        plan_path = base / "plan.json"
-        out_path = base / "apply-failed.json"
-        plan_path.write_text(
-            json.dumps(
-                [
-                    {
-                        "statement_line_id": "33333333-3333-3333-3333-333333333333",
-                        "action": "match",
-                        "amount": "12.34",
-                        "match_text": "BANK-FEE-1",
-                    }
-                ]
-            ),
-            encoding="utf-8",
-        )
-        outputs: list[dict[str, object]] = []
-        original_run = xero_reconciliation.run_playwright_apply_engine
-        original_write_json = xero_reconciliation.write_json
-
-        def fake_run(*, endpoint: str, target_id: str | None, plan: list[dict[str, object]], confirm_apply: bool, timeout_seconds: int, apply_batch: bool = False, max_apply_lines: int | None = None) -> dict[str, object]:
-            return {
-                "ok": False,
-                "error": "Match guard failed at http://127.0.0.1:9222/json/list?token=secret for BANK-FEE-1.",
-                "engine_stderr": "connect ws://127.0.0.1:9222/devtools/browser/abc?token=secret#frag failed",
-                "summary": {"line_count": 1, "applied_count": 0, "dry_run": True},
-                "results": [],
-            }
-
-        try:
-            xero_reconciliation.run_playwright_apply_engine = fake_run
-            xero_reconciliation.write_json = lambda payload: outputs.append(payload)
-            args = type(
-                "Args",
-                (),
-                {
-                    "cdp_endpoint": "http://127.0.0.1:9222",
-                    "plan": str(plan_path),
-                    "confirm_apply": False,
-                    "target_id": None,
-                    "timeout": 5,
-                    "out": str(out_path),
-                    "recon_dir": None,
-                },
-            )()
-            assert xero_reconciliation.command_apply(args) == 2
-        finally:
-            xero_reconciliation.run_playwright_apply_engine = original_run
-            xero_reconciliation.write_json = original_write_json
-
-        assert outputs[0]["ok"] is False
-        report_text = out_path.read_text(encoding="utf-8")
-        assert "token=secret" not in report_text
-        assert "#frag" not in report_text
-        report = json.loads(report_text)
-        assert report["ok"] is False
-        assert report["mode"] == "playwright-dry-run"
-        assert report["result"]["error"].startswith("Match guard failed")
-
-
 def test_smoke_runner_local_plan_records_required_steps() -> None:
     calls: list[tuple[str, list[str], bool]] = []
     original_run_command = xero_smoke.run_command
@@ -4796,9 +4127,6 @@ def test_smoke_runner_local_plan_records_required_steps() -> None:
                 "live_api": False,
                 "prepare": False,
                 "accounts_limit": 5,
-                "cdp_endpoint": None,
-                "target_id": None,
-                "expected": None,
                 "out_dir": None,
             },
         )()
@@ -4854,7 +4182,6 @@ def test_validate_xero_readiness_separates_local_and_auth_state() -> None:
                 },
             },
             {"name": "mcp_protocol_smoke", "stdout_json": {"ok": True}},
-            {"name": "reconciliation_status", "stdout_json": {"ok": True, "live_cdp_ready": True}},
         ],
     }
 
@@ -4868,7 +4195,6 @@ def test_validate_xero_readiness_separates_local_and_auth_state() -> None:
     assert readiness["mcp_protocol_ready"] is True
     assert readiness["rate_governor_status_ready"] is True
     assert readiness["operation_lock_ready"] is True
-    assert readiness["live_cdp_ready"] is True
     assert readiness["next_steps"] == [
         "Run `xero auth configure-app --client-id <id>` with your own Xero app's client ID, or set `ARC_FORGE_XERO_CLIENT_ID`.",
         "Run `xero auth login`, complete Xero login/MFA/consent in the browser, then select a tenant.",
@@ -4924,17 +4250,6 @@ def test_validate_xero_architecture_coverage_maps_target_surfaces() -> None:
                     },
                 },
             },
-            {
-                "name": "reconciliation_status",
-                "stdout_json": {
-                    "ok": True,
-                    "requires_cdp_endpoint": True,
-                    "login_automation": False,
-                    "credential_collection": False,
-                    "implemented": ["dry-run-preflight", "dry-run-suggested-apply-plan", "playwright-widget-apply-engine"],
-                    "apply_actions": ["accept-suggestion", "create", "match", "transfer"],
-                },
-            },
             {"name": "plugin_validate", "stdout_json": {"ok": True}},
         ],
     }
@@ -4969,7 +4284,6 @@ def test_validate_xero_architecture_coverage_maps_target_surfaces() -> None:
         "mcp",
         "mcp-write-safety",
         "plugin",
-        "reconciliation",
         "single-connection",
         "write-safety",
     }
@@ -5017,15 +4331,6 @@ def test_validate_xero_live_api_delegates_to_smoke_runner_explicitly() -> None:
             payload = {"ok": True, "required_present": ["xero_audit_dry_run", "xero_prework_create", "xero_reference_upsert"]}
         elif name == "mcp_surface":
             payload = {"categories": {category: {"ok": True} for category in xero_validate.REQUIRED_API_CATEGORIES}}
-        elif name == "reconciliation_status":
-            payload = {
-                "ok": True,
-                "live_cdp_ready": True,
-                "requires_cdp_endpoint": True,
-                "login_automation": False,
-                "credential_collection": False,
-                "apply_actions": ["accept-suggestion", "match-existing", "confirm-match"],
-            }
         elif name == "xero_smoke_live":
             payload = {"ok": True, "summary": {"failed_required": 0}}
         return {
@@ -5048,9 +4353,6 @@ def test_validate_xero_live_api_delegates_to_smoke_runner_explicitly() -> None:
                 "prepare": False,
                 "live_api": True,
                 "accounts_limit": 2,
-                "cdp_endpoint": "ws://127.0.0.1:9222/devtools/browser/abc",
-                "target_id": "target-1",
-                "expected": "/tmp/expected-recon.json",
                 "out_dir": "/tmp/xero-smoke",
             },
         )()
@@ -5060,17 +4362,13 @@ def test_validate_xero_live_api_delegates_to_smoke_runner_explicitly() -> None:
 
     commands = {name: command for name, command, _required in calls}
     assert report["live_api"] is True
-    assert report["cdp"] is True
     assert report["readiness"]["live_smoke_ready"] is True
     assert report["summary"]["live_validation_pending"] is False
     assert commands["xero_smoke_live"][:3] == [str(SMOKE_CLI), "--live-api", "--accounts-limit"]
-    assert "--cdp-endpoint" in commands["xero_smoke_live"]
-    assert "--target-id" in commands["xero_smoke_live"]
-    assert "--expected" in commands["xero_smoke_live"]
     assert "--out-dir" in commands["xero_smoke_live"]
 
 
-def test_smoke_runner_live_api_and_cdp_plan_is_explicit() -> None:
+def test_smoke_runner_live_api_plan_is_explicit() -> None:
     calls: list[tuple[str, list[str], bool]] = []
     original_run_command = xero_smoke.run_command
     original_smoke_dir = xero_smoke.smoke_dir
@@ -5099,9 +4397,6 @@ def test_smoke_runner_live_api_and_cdp_plan_is_explicit() -> None:
                     "live_api": True,
                     "prepare": True,
                     "accounts_limit": 3,
-                    "cdp_endpoint": "ws://127.0.0.1:9222/devtools/browser/abc",
-                    "target_id": "target-1",
-                    "expected": str(Path(temp_dir) / "expected.json"),
                     "out_dir": temp_dir,
                 },
             )()
@@ -5120,11 +4415,6 @@ def test_smoke_runner_live_api_and_cdp_plan_is_explicit() -> None:
     assert commands["smoke_accounts"][-1] == "3"
     assert "mcp_live_organisation" in names
     assert commands["mcp_live_organisation"][-2:] == ["live-smoke", "--strict"]
-    assert "reconcile_inspect" in names
-    assert "reconcile_capture_lines" in names
-    assert "--target-id" in commands["reconcile_capture_lines"]
-    assert "reconcile_dry_run" in names
-    assert "--statement-lines" in commands["reconcile_dry_run"]
 
 
 def test_evidence_xero_object_iso_date_parses_both_formats() -> None:
@@ -5937,25 +5227,11 @@ if __name__ == "__main__":
     test_plugin_mcp_catalog_and_protocol_handlers()
     test_plugin_mcp_builds_cli_commands_with_temp_payloads()
     test_command_bills_inbox_lists_draft_accpay()
-    test_reconciliation_refuses_without_explicit_cdp_endpoint()
-    test_reconciliation_inspect_summarizes_cdp_targets_without_session_data()
-    test_reconciliation_inspect_command_uses_cdp_target_list()
-    test_reconciliation_statement_text_extraction_and_matching()
-    test_reconciliation_loads_statement_lines_json_shape()
-    test_reconciliation_capture_lines_uses_existing_cdp_page_target()
-    test_reconciliation_target_websocket_accepts_page_endpoint_directly()
-    test_reconciliation_status_reports_optional_cdp_dependency()
-    test_reconciliation_dry_run_writes_preflight_without_connecting()
-    test_reconciliation_apply_plan_requires_explicit_action_anchors()
-    test_reconciliation_apply_plan_accepts_explicit_match_dialog_steps()
-    test_reconciliation_apply_without_confirm_runs_playwright_dry_run()
-    test_reconciliation_confirmed_apply_refuses_multiple_lines()
-    test_reconciliation_apply_executes_explicit_plan_and_writes_audit_report()
     test_smoke_runner_local_plan_records_required_steps()
     test_validate_xero_readiness_separates_local_and_auth_state()
     test_validate_xero_architecture_coverage_maps_target_surfaces()
     test_validate_xero_live_api_delegates_to_smoke_runner_explicitly()
-    test_smoke_runner_live_api_and_cdp_plan_is_explicit()
+    test_smoke_runner_live_api_plan_is_explicit()
     test_evidence_xero_object_iso_date_parses_both_formats()
     test_xero_iso_date_from_value_handles_ms_and_iso()
     test_org_lock_date_parses_ms_format_and_picks_later()

@@ -51,7 +51,7 @@
     },
     "reconciliation": {
       "api_prework_first": true,
-      "cdp_apply_requires_explicit_plan": true
+      "browser_review_required": true
     }
   }
 }
