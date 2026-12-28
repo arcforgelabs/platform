@@ -84,7 +84,12 @@ The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/
 sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
-The build instructions above apply only to the #2794 build commit.
+This build replaces the failed #2794 plan. It uses the same staging source,
+with fixed targets for the original and replacement work disks and their
+dependencies. Both hosts and disks must be present after the build. The
+pending staff SSH pilot stays outside this operation. Require exactly ten
+additions and zero changes or deletes, then an empty plan for those same
+targets. This does not show that the full customer stack is clean.
 Never run a build with the later handoff source. The switch needs the
 closed build receipt and both exact server and disk identities.
 
@@ -105,7 +110,8 @@ Do not replay a mint or accept a changed host key.
 
 ### Transfer Reef once
 
-Only install this cut after #2794 prepared the second host. Compare the
+This build does not admit the copy command. Install a separately reviewed
+transfer cut only after preparing the second host. Compare the
 private order and the read-only box plan with this cut. Expect four changes
 and no additions or deletions. Verify the build connection, backup access,
 service status, disk space and quiet session window before starting.

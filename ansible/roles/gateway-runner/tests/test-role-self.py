@@ -923,6 +923,8 @@ class RoleSelfTests(unittest.TestCase):
         }
         rows = [dict(mode="managed", address='module.team_cloud["cw42km"].vultr_instance.gateway',
                      change=dict(actions=["no-op"]))]
+        rows.append(dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',
+                         change=dict(actions=["no-op"])))
         for kind, value in proposed.items():
             key = "[0]" if kind.startswith("vultr_firewall_") else '["cw42km"]'
             rows.append(dict(mode="managed", address=kind + ".reef_move" + key,
@@ -937,6 +939,7 @@ class RoleSelfTests(unittest.TestCase):
                 (plan, dict(resource_drift=[{}])),
                 (plan, dict(output_changes={"gateways": dict(actions=["update"])})),
                 (plan, dict(resource_changes=rows[:-1])),
+                (plan, dict(resource_changes=rows[:1] + rows[2:])),
                 (rows[0]["change"], dict(actions=["delete"])),
                 (proposed["vultr_instance"], dict(plan="another-size")),
                 (proposed["vultr_block_storage"], dict(size_gb=400)),
@@ -956,8 +959,7 @@ class RoleSelfTests(unittest.TestCase):
         old = rows[0]["change"]["after"]
         old_disk = dict(proposed["vultr_block_storage"], label=old["label"] + "-worktrees",
                         attached_to_instance=old["id"], id="00000000-0000-4000-8000-000000000002")
-        rows.append(dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',
-                         change=dict(actions=["no-op"], after=old_disk)))
+        rows[1]["change"]["after"] = old_disk
         new, disk = proposed["vultr_instance"], proposed["vultr_block_storage"]
         new.update(main_ip="8.8.8.8", id="00000000-0000-4000-8000-000000000003")
         disk.update(id="00000000-0000-4000-8000-000000000004", attached_to_instance=new["id"])

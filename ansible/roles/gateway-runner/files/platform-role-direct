@@ -679,8 +679,9 @@ def reef_stage_plan(plan, *, empty=False):
                     or change.get("after_unknown", {}).get("tunnel_id") is not True):
                 raise ValueError("staging requires a fresh tunnel")
         changes[addr] = change["after"]
-    if 'module.team_cloud["cw42km"].vultr_instance.gateway' not in seen:
-        raise ValueError("existing instance missing")
+    if not {'module.team_cloud["cw42km"].vultr_instance.gateway',
+            'module.team_cloud["cw42km"].vultr_block_storage.worktrees'}.issubset(seen):
+        raise ValueError("existing instance or disk missing")
     if empty:
         if changes or not expected.issubset(seen):
             raise ValueError("Reef staging is incomplete")
@@ -766,7 +767,7 @@ def reef_stage_receipt(journals, action, sha, digest, status, handoff=None):
             or any(r.get("event") != "review" for r in rows[1:-1])
             or any(rows[-1].get(k) != v for k, v in job.items())):
         raise ValueError("reconcile the earlier Reef apply before retrying")
-    result = "ten additions verified, empty follow-up plan" if status == 0 else "reconcile before retry"
+    result = "ten additions verified, empty scoped follow-up plan" if status == 0 else "reconcile before retry"
     if status == 0 and (not handoff or set(handoff) != {"old", "new"}):
         raise ValueError("missing Reef identity evidence")
     journals.journal_append(account, dict(job, event="end", exit=status, tail=[result], handoff=handoff), durable=True)
