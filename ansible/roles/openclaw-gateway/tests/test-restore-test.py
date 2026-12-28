@@ -42,6 +42,9 @@ FAKE = textwrap.dedent("""\
         if os.path.isfile(worktrees) and not os.environ.get("FAKE_OMIT_WORKTREES"):
             shutil.copyfile(worktrees, offsite_worktrees)
         if "--json" in a:
+            if os.environ.get("FAKE_BAD_RECEIPT"):
+                print(os.environ["FAKE_BAD_RECEIPT"])
+                sys.exit(0)
             print(json.dumps({"verified": True, "location": {
                 "namespace": a[a.index("--namespace") + 1], "name": "offsite",
                 "key": "20261117T060000Z-a1b2c3d4.tar.gz", "storedBytes": 500,
@@ -180,7 +183,7 @@ class Fixture(unittest.TestCase):
             rc = rt.main(["--namespace", "prod-gw-c0test-01", "--port", "19789"])
         return rc, out[-1]
 
-    def restore(self, point="20261117T060000Z-a1b2c3d4.tar.gz"):
+    def restore(self, point="20261116T060000Z-d4c3b2a1.tar.gz"):
         out = []
         with mock.patch("builtins.print", lambda line: out.append(json.loads(line))):
             rc = rt.main(["--namespace", "prod-gw-c0test-01", "--port", "19789", "--point", point, "--switch"])
@@ -196,14 +199,25 @@ class Fixture(unittest.TestCase):
 
 
 class RestoreGateTests(Fixture):
+    def test_bad_upload_receipt_stops_before_restore(self):
+        for receipt in ("[]", '{"verified":true,"location":"other"}', json.dumps({
+                "verified": True, "location": {"name": "offsite", "namespace": "other",
+                                               "storedBytes": 500, "key": "20261117T060000Z-a1b2c3d4.tar.gz"}})):
+            with self.subTest(receipt=receipt), mock.patch.dict(os.environ, FAKE_BAD_RECEIPT=receipt):
+                rc, result = self.gate()
+                self.assertEqual((rc, result["result"]), (1, "failed"))
+                self.assertIn("verified key", result["reason"])
+                with open(os.path.join(self.seen, "calls")) as f:
+                    self.assertNotIn("backup restore", f.read())
+
     def test_a_fresh_backup_restores_and_answers_as_a_quiet_throwaway_gateway_then_is_removed(self):
         rc, result = self.gate()
         self.assertEqual((rc, result["result"]), (0, "ok"), result)
         self.assertEqual((result["assets"], result["agents"]), (2, 1))
         with open(os.path.join(self.seen, "calls")) as f:
             calls = f.read().splitlines()
-        self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01")
-        self.assertEqual(calls[1], "backup restore --from offsite --namespace prod-gw-c0test-01 latest")
+        self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01 --json")
+        self.assertEqual(calls[1], "backup restore --from offsite --namespace prod-gw-c0test-01 20261117T060000Z-a1b2c3d4.tar.gz")
         with open(os.path.join(self.seen, "gateway.json")) as f:
             gw = json.load(f)
         state = gw["env"]["OPENCLAW_STATE_DIR"]
@@ -705,11 +719,11 @@ class RestoreSwitchTests(Fixture):
 
     def test_a_checked_restore_goes_live_with_its_own_paths_and_the_old_folder_kept(self):
         rc, result = self.restore()
-        self.assertEqual((rc, result["result"], result["switched"]), (0, "ok", "20261117T060000Z-a1b2c3d4.tar.gz"))
+        self.assertEqual((rc, result["result"], result["switched"]), (0, "ok", "20261116T060000Z-d4c3b2a1.tar.gz"))
         calls = self.calls()
         # The safety backup first, then the named key, never latest.
-        self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01")
-        self.assertEqual(calls[1], "backup restore --from offsite --namespace prod-gw-c0test-01 20261117T060000Z-a1b2c3d4.tar.gz")
+        self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01 --json")
+        self.assertEqual(calls[1], "backup restore --from offsite --namespace prod-gw-c0test-01 20261116T060000Z-d4c3b2a1.tar.gz")
         self.assertEqual(calls[2:], ["gateway stop", "doctor --fix --non-interactive", "gateway start"])
         live = self.live()
         # The live config has the live paths back, and the widget port it was built with.
@@ -775,7 +789,7 @@ class ImportTests(Fixture):
         self.assertEqual((result["plugins"], result["channels"]), (["voice-call"], ["telegram"]))
         self.assertNotIn("not-shown", json.dumps(result))
         calls = self.calls()
-        self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01")
+        self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01 --json")
         self.assertEqual(calls[1], f"backup verify {self.archive}")
         self.assertTrue(calls[2].startswith(f"backup restore {self.archive} --target {self.home}/.openclaw-restore-"))
         self.assertEqual(calls[3:], ["gateway stop", "doctor --fix --non-interactive", "gateway start"])
