@@ -11,7 +11,7 @@ Backup and restore read agent data as the OpenClaw user. The Archive role
 freezes and thaws the exact worktree mount as root, between service-user steps.
 
 1. `openclaw backup create --verify --to offsite --namespace <host>`: a fresh, verified archive in R2.
-2. `openclaw backup restore --from offsite --namespace <host> latest --target <fresh folder>`.
+2. `openclaw backup restore --from offsite --namespace <host> <key from step 1> --target <fresh folder>`.
 3. A throwaway Gateway on the same host, from the restored state only (upstream "Multiple
    gateways": own state dir, own config, own loopback port). Channels, automations, the Gmail
    watcher and the browser control server are off, so it sends nothing and runs no job.
@@ -879,6 +879,19 @@ def valid_archive_intent(saved: dict, namespace: str) -> bool:
             and type(saved.get("was_active")) is bool)
 
 
+def verified_upload(backup: dict, namespace: str) -> tuple[str, int]:
+    location = backup.get("location") if isinstance(backup, dict) else None
+    if not isinstance(location, dict):
+        raise Failed("offsite backup did not report a verified key")
+    point = location.get("key")
+    stored = location.get("storedBytes")
+    if (location.get("namespace") != namespace or location.get("name") != "offsite"
+            or type(stored) is not int or stored <= 0
+            or not isinstance(point, str) or not POINT.fullmatch(point) or backup.get("verified") is not True):
+        raise Failed("offsite backup did not report a verified key in the requested namespace")
+    return point, stored
+
+
 def capture_archive(namespace: str, cli: list) -> dict:
     custody = Path(HOME) / ".arcforge"
     receipt = custody / f"{namespace}.json"
@@ -914,13 +927,7 @@ def capture_archive(namespace: str, cli: list) -> dict:
     with capture_worktree_payload(namespace):
         backup = json.loads(run(["backup", "create", "--to", "offsite", "--namespace", namespace,
                                  "--verify", "--json"], cli=cli, timeout=3600))
-    location = backup.get("location") or {}
-    point = location.get("key")
-    stored = location.get("storedBytes")
-    if (location.get("namespace") != namespace or location.get("name") != "offsite"
-            or type(stored) is not int or stored <= 0
-            or not isinstance(point, str) or not POINT.fullmatch(point) or backup.get("verified") is not True):
-        raise Failed("offsite backup did not report a verified key in the archive namespace")
+    point, stored = verified_upload(backup, namespace)
     if any(row.get("reason") == "vanished" for row in backup.get("skipped", [])):
         raise Failed("files disappeared during the final archive capture")
     result = inspect_point(namespace, point, cli, portable=True, compare_live=True)
@@ -1154,9 +1161,13 @@ def main(argv: list) -> int:
     target = tempfile.mkdtemp(prefix=PREFIX, dir=HOME)
     gateway = None
     try:
-        run(["backup", "create", "--verify", "--to", "offsite", "--namespace", a.namespace], cli=cli)
+        upload = json.loads(run(["backup", "create", "--verify", "--to", "offsite", "--namespace", a.namespace,
+                                 "--json"], cli=cli))
+        fresh, _ = verified_upload(upload, a.namespace)
         if archive is None:
-            run(["backup", "restore", "--from", "offsite", "--namespace", a.namespace, a.point, "--target", target], cli=cli)
+            point = fresh if a.point == "latest" else a.point
+            run(["backup", "restore", "--from", "offsite", "--namespace", a.namespace, point, "--target", target],
+                cli=cli)
         else:
             run(["backup", "verify", archive], cli=cli)
             run(["backup", "restore", archive, "--target", target], cli=cli)
