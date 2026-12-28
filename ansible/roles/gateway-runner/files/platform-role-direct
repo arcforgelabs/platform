@@ -162,6 +162,10 @@ GRAFANA_WRITE = "grafana-key-dates"
 GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
 REEF_WRITE = "reef-support-apply"
 REEF_CHECK = "reef-support-approval-check"
+SENDER = "sender-2059"
+SENDER_ORDER = "sender-2059-once"
+SENDER_READ = "sender-2059-after"
+SENDER_ACCOUNT = "samuel-direct-sender-2059"
 REEF_PREPARE = "reef-prepare"
 REEF_COPY = "reef-copy"
 REEF_NAMESPACE = "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
@@ -189,12 +193,18 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
+    SENDER_READ: ("#2059 Check only the five original sender exits", SENDER_READ),
+    SENDER: ("#2059 Run one temporary reporter on all five main OpenBao hosts and verify removal", SENDER),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
     ROBOFORGE_RECOVERY: ("Approve the Robo Forge backup drill", ROBOFORGE_RECOVERY),
 }
 
 
 def parse_request(argv):
+    if argv and argv[0] == SENDER_READ and (len(argv) != 3 or argv[-1] != SENDER_READ):
+        raise ValueError("wrong sender readback order")
+    if argv and argv[0] == SENDER and (len(argv) != 3 or argv[-1] != SENDER_ORDER):
+        raise ValueError("wrong sender order")
     if argv and argv[0] == REEF_COPY and argv[-1] != "reef-2779-copy":
         raise ValueError("wrong Reef copy journal")
     if argv and argv[0] == REEF_PREPARE and argv[-1] != "reef-2779-prepare":
@@ -412,6 +422,10 @@ class Approval(JournalOwner):
         if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
                 ["status", "reef-2779-prepare"], ["status", "reef-2779-copy"]):
             self.account = REEF_STAGE_ACCOUNT
+        if self.mode == SENDER or argv == ["status", SENDER_ORDER]:
+            self.account = SENDER_ACCOUNT
+        if self.mode == SENDER_READ or argv == ["status", SENDER_READ]:
+            self.account = SENDER_ACCOUNT + "-after"
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
@@ -570,6 +584,8 @@ class Approval(JournalOwner):
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
+        if self.account in (SENDER_ACCOUNT, SENDER_ACCOUNT + "-after"):
+            status["reports"] = [e["report"] for e in entries if e["event"] == "report"]
         if self.journal == ROBOFORGE_JOURNAL:
             for entry in entries:
                 if entry.get("sealed_config") and entry["expires_at"] > time.time():
@@ -1345,6 +1361,53 @@ def copy_reef(approval, customer, binding):
     return 0
 
 
+def sender_once(approval, launcher):
+    """The launcher's existing native admission and Staff journal own this single use."""
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    role.host_lock("openbao")
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    if (SHELVES.parent / "current").resolve(strict=True) != shelf:
+        raise ValueError("sender launcher changed")
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("unexpected sender repository")
+    github = approval.load("sender_github", shelf / "libexec/platform-runner/platform-github-token")
+    token = github.installation_token({"contents": "read"})
+    role.resolve(github.github, repo, token, sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    selected = role.installed_source()
+    if selected.selected() != sha:
+        raise ValueError("sender requires the active source")
+    snapshot = Path(selected.snapshot(sha))
+    if Path(selected.verify_install(snapshot, sha)) != shelf:
+        raise ValueError("sender requires verified tools")
+    source = snapshot / "ansible/roles/gateway-runner/files"
+    lib = shelf / "libexec/platform-runner"
+    sender, reporter = lib / "sender2059.py", lib / "reporter2059.py"
+    for live in (launcher, sender, reporter, shelf / "sbin/platform-ordinary-provider"):
+        if approval.trusted(live).read_bytes() != approval.trusted(source / live.name).read_bytes():
+            raise ValueError("sender release mismatch")
+    module = approval.load("sender_gateway", sender)
+    host = approval.load("sender_host", reporter)
+    program = approval.trusted(reporter).read_text(encoding="ascii")
+    approval.qualify(github.github, repo, token)
+    if approval.mode == SENDER_READ:
+        original = JournalOwner(role, approval.trusted, SENDER_ACCOUNT)
+        rows = original.journal_owner().journal_entries(SENDER_ACCOUNT, strict=True)
+        if not rows or any(row["event"] == "end" for row in rows):
+            raise ValueError("no incomplete sender run")
+    approval.authorize(TARGET, sha)
+    journals, who = approval.approved
+    def retain(row):
+        journals.journal_append(approval.account, dict(who, event="report", report=row), durable=True)
+    if approval.mode == SENDER_READ:
+        result = module.reconcile(host, program, sha, retain, rows)
+    else:
+        result = module.run(host, program, sha, retain)
+    approval.finish(result)
+    return result
+
+
 def prepare_reef(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     customer = shelf / "sbin/platform-customer-gateway"
@@ -1462,6 +1525,8 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
+    if approval.mode in (SENDER, SENDER_READ):
+        return sender_once(approval, launcher)
     if argv[0] in (REEF_PREPARE, REEF_COPY):
         return prepare_reef(approval, launcher)
     if argv[0] == ROBOFORGE_RECOVERY:
