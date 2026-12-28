@@ -77,6 +77,7 @@ class Restore(unittest.TestCase):
         approval.role.host_lock.assert_not_called()
 
     def test_read_grant(self):
+        recipient = "age1"+"x"*58
         descriptor = "test/offsite/source"
         restore = stage["restore_config"]
         for failed in (False, True):
@@ -88,18 +89,52 @@ class Restore(unittest.TestCase):
             with patch.dict(restore.__globals__, SOURCE_BINDING=hashlib.sha256(descriptor.encode()).hexdigest()):
                 if failed:
                     with self.assertRaises(ValueError):
-                        restore(mint,descriptor,"test",send)
+                        restore(mint,descriptor,recipient,send)
                 else:
-                    restore(mint,descriptor,"test",send)
+                    restore(mint,descriptor,recipient,send)
             parent.request.assert_called_with("DELETE","user/tokens/"+"a"*32)
             body = child.request.call_args.args[2]
-            self.assertEqual(body["objects"],["offsite/openclaw-storage.json","offsite/backups/source/"+stage["POINT"]])
+            self.assertEqual(body["objects"],["offsite/stage-2835/"+recipient+".age"])
             self.assertEqual(body["permission"],"object-read-only")
             self.assertEqual(body["ttlSeconds"],5400)
             child.close.assert_called_once()
             parent.close.assert_called_once()
         with self.assertRaises(ValueError):
             restore(None,"other","test",None)
+
+    def test_sealed_object(self):
+        import tarfile
+        from types import SimpleNamespace
+        code = stage["REMOTE"].split("def fetch(",1)[1].split("def restore():",1)[0]
+        scope = dict(globals(),env={})
+        exec("def fetch("+code,scope)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            archive = root/"sample.tar.gz"
+            (root/"sample").write_text("sample message")
+            with tarfile.open(archive,"w:gz") as bundle:
+                bundle.add(root/"sample","history")
+            with self.assertRaises(ValueError):
+                scope["unpack"](archive,root/"blocked")
+            self.assertFalse((root/"blocked").exists())
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            code = code.replace(code.split('hexdigest() != "')[1].split('"')[0],digest)
+            exec("def fetch("+code,scope)
+            scope["unpack"](archive,root/"verified")
+            self.assertEqual((root/"verified/history").read_text(),"sample message")
+            settings = dict(accountId="f"*32, bucket="test", prefix="private/export",
+                            accessKeyId="fixture-id",secretAccessKey="fixture-password",
+                            sessionToken="fixture-session")
+            request = {"object":"stage-2835/sample.age","settings":settings}
+            with patch("subprocess.run",return_value=SimpleNamespace(stdout=b"200")) as curl:
+                scope["fetch"](request,root/"output")
+                argv = curl.call_args.args[0]
+                self.assertTrue(argv[-1].endswith("/test/private/export/stage-2835/sample.age"))
+                self.assertNotIn("fixture-",str(argv))
+                self.assertIn(b"fixture-session",curl.call_args.kwargs["input"])
+                curl.return_value.stdout = b"403"
+                with self.assertRaises(ValueError):
+                    scope["fetch"](request,root/"output")
 
     def test_inventory(self):
         with tempfile.TemporaryDirectory() as d:

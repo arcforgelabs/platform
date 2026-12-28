@@ -16,7 +16,7 @@ HOST = "prod-gw-brtnrg-01"
 BUILD = "brtnrg-01-build.arcforge.space"
 ORDER = "stage-2835-restore"
 SOURCE_BINDING = "3431a4b2dc8a14ced6b5592b774c5efbc816b668fe8477e03237f03fe03699c3"
-POINT = "20261228T110618Z-ea9bf691.tar.gz"
+POINT = "20261228T143326Z-0730a84b.tar.gz"
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 
 
@@ -94,7 +94,7 @@ def verify_live(state, meta):
 
 
 def read_private():
-    """Read one source description and phrase only at the foreground controlling tty."""
+    """Read one source description only at the foreground controlling tty."""
     with open("/dev/tty", "r", encoding="utf-8") as tty, open("/dev/tty", "w", encoding="utf-8") as display:
         fd = tty.fileno()
         if os.tcgetpgrp(fd) != os.getpgrp():
@@ -108,21 +108,20 @@ def read_private():
             descriptor = tty.readline(512).rstrip("\n")
             if hashlib.sha256(descriptor.encode()).hexdigest() != SOURCE_BINDING:
                 raise ValueError("source mismatch")
-            print("\nBackup passphrase (hidden): ", end="", file=display, flush=True)
-            phrase = tty.readline(1025)
-            if not phrase.endswith("\n") or not 12 <= len(phrase.rstrip("\n")) <= 1023:
-                raise ValueError("invalid secret input")
-            return descriptor, phrase[:-1]
+            return descriptor
         finally:
             termios.tcsetattr(fd, termios.TCSAFLUSH, before)
             print("", file=display)
 
 
-def restore_config(mint, descriptor, phrase, send):
+def restore_config(mint, descriptor, recipient, send):
     if hashlib.sha256(descriptor.encode()).hexdigest() != SOURCE_BINDING:
         raise ValueError("source mismatch")
     bucket, rest = descriptor.split("/", 1)
-    prefix, namespace = rest.rsplit("/", 1)
+    prefix, _ = rest.rsplit("/", 1)
+    if not re.fullmatch("age1[a-z0-9]{58}",recipient):
+        raise ValueError("invalid receiver")
+    key = "stage-2835/"+recipient+".age"
     minter = mint.Api(mint.minter_from_openbao(), owner="user")
     parent_id = None
     try:
@@ -139,16 +138,15 @@ def restore_config(mint, descriptor, phrase, send):
             access = api.request("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
                 "bucket": bucket, "parentAccessKeyId": parent_id, "ttlSeconds": 5400,
                 "permission": "object-read-only",
-                "objects": [f"{prefix}/openclaw-storage.json", f"{prefix}/backups/{namespace}/{POINT}"],
+                "objects": [prefix+"/"+key],
             })["result"]
         finally:
             api.close()
         settings = {k: access[k] for k in ("accessKeyId", "secretAccessKey", "sessionToken")}
         if not all(isinstance(v, str) and v for v in settings.values()):
             raise ValueError("missing temporary credential")
-        return send({"point": POINT, "namespace": namespace, "location": {
-            "provider": "r2", "settings": dict(settings, accountId=mint.ACCOUNT_ID, bucket=bucket, prefix=prefix),
-            "encryption": {"passphrase": phrase}}})
+        return send({"object":key, "settings":dict(settings, accountId=mint.ACCOUNT_ID,
+                                                       bucket=bucket, prefix=prefix)})
     finally:
         try:
             if parent_id:
@@ -157,7 +155,7 @@ def restore_config(mint, descriptor, phrase, send):
             minter.close()
 # No startup, plugin execution from a restored workspace, or routing change.
 # Work runs as a new locked account, outside any service home. The account has
-# no inherited credentials. The private config is on tmpfs only.
+# no inherited credentials. The receiver identity is on tmpfs only.
 REMOTE = r'''
 import json, os, shutil, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
@@ -165,48 +163,76 @@ from pathlib import Path
 os.umask(0o077)
 home = Path("/var/lib/stage-2835")
 os.chdir(home)
-env = {"HOME": str(home), "PATH": str(home/"node/bin")+":/usr/bin:/bin",
-       "LANG": "C.UTF-8", "OPENCLAW_STATE_DIR": str(home/"empty"),
-       "OPENCLAW_NO_RESPAWN":"1"}
+env = {"HOME":str(home), "PATH":"/usr/bin:/bin", "LANG":"C.UTF-8"}
 
 def run(*args, timeout=1200):
     subprocess.run(args, env=env, check=True, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
 
+def fetch(request, output):
+    """Only the temporary object reader reaches curl, via stdin."""
+    import re
+    settings = request["settings"]
+    if not re.fullmatch("[a-f0-9]{32}", settings["accountId"]):
+        raise ValueError()
+    if not re.fullmatch("[a-z0-9-]+",settings["bucket"]) or not re.fullmatch("[a-z0-9/-]+",settings["prefix"]):
+        raise ValueError()
+    user, password, session = (settings[k] for k in ("accessKeyId","secretAccessKey","sessionToken"))
+    if not all(re.fullmatch(r"[A-Za-z0-9+/._=-]+", v) for v in (user,password,session)):
+        raise ValueError()
+    config = f'user = "{user}:{password}"\nheader = "x-amz-security-token: {session}"\n'
+    base = "https://"+settings["accountId"]+".r2.cloudflarestorage.com/"
+    url = base+settings["bucket"]+"/"+settings["prefix"]+"/"+request["object"]
+    result = subprocess.run(["/usr/bin/curl","-q","-s","--aws-sigv4","aws:amz:auto:s3",
+        "--proto","=https","--connect-timeout","20","--max-time","1800","--max-filesize",
+        str(16*1024**3),"--config","-","-w","%{http_code}","-o",str(output),url],
+        env=env,input=config.encode(),capture_output=True,timeout=1830,check=True)
+    if result.stdout != b"200":
+        raise ValueError()
+
+
+def unpack(archive, target):
+    import hashlib, tarfile
+    with archive.open("rb") as stream:
+        if hashlib.file_digest(stream,"sha256").hexdigest() != "d6fba118aa59892f3f3a0f01b4bcf84fc682a75a6d2a2e1e74d25ad18fe68c2f":
+            raise ValueError()
+    target.mkdir()
+    with tarfile.open(archive, "r:gz") as bundle:
+        bundle.extractall(target, filter="data")
+
+
 def restore():
-    import hashlib, urllib.request
+    import hashlib, urllib.request, tarfile, re
     if shutil.disk_usage(home).free < 40*1024**3:
         raise ValueError()
-    with urllib.request.urlopen("https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz", timeout=90) as res:
-        data = res.read(60*1024**2)
-    if hashlib.sha256(data).hexdigest() != "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17":
+    with urllib.request.urlopen("https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz", timeout=90) as res:
+        data = res.read(32*1024**2)
+    if hashlib.sha256(data).hexdigest() != "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10":
         raise ValueError()
-    Path("node.tar.xz").write_bytes(data)
-    import tarfile
-    with tarfile.open("node.tar.xz","r:xz") as archive:
-        archive.extractall(filter="data")
-    Path("node-v24.24.0-linux-x64").rename("node")
-    with urllib.request.urlopen("https://registry.npmjs.org/openclaw/-/openclaw-2026.12.22.tgz", timeout=180) as res:
-        data = res.read(200*1024**2)
-    import base64
-    if base64.b64encode(hashlib.sha512(data).digest()).decode() != "0+pVs8TrJSu71pg67jUviOOdWxeH0xTDGMsbyHKlQU0jDCX06H72HBbStnDwg3S32qEqd5UWjB/bbuHIV0oc1g==":
-        raise ValueError()
-    Path("cli.tgz").write_bytes(data)
-    del data
-    run("npm","install","--prefix",str(home/"cli"),"--ignore-scripts","--no-audit","--no-fund","./cli.tgz")
-    cli = str(home/"cli/node_modules/.bin/openclaw")
-    Path("empty").mkdir()
-    run(cli, "backup", "restore", "--help")
-    print("ready",flush=True)
-    request = json.loads(sys.stdin.buffer.readline(65536))
+    Path("age.tgz").write_bytes(data)
+    with tarfile.open("age.tgz","r:gz") as tools:
+        tools.extractall(members=[tools.getmember(n) for n in ("age/age","age/age-keygen")],filter="data")
+    run("/usr/bin/curl","--version")
     with tempfile.TemporaryDirectory(dir="/dev/shm") as scratch:
-        config = Path(scratch)/"settings.json"
-        config.write_text(json.dumps({"storage":{"locations":{"offsite":request["location"]}}}))
-        env["OPENCLAW_CONFIG_PATH"] = str(config)
-        run(cli,"backup","restore","--from","offsite","--namespace",request["namespace"],
-            request["point"],"--target",str(home/"offline"),timeout=4200)
-    print("restored",flush=True)
+        identity = str(Path(scratch)/"receiver")
+        run("./age/age-keygen","-o",identity)
+        recipient = subprocess.check_output(["./age/age-keygen","-y",identity],
+            stdin=subprocess.DEVNULL,env=env,timeout=10).decode().strip()
+        if not re.fullmatch("age1[a-z0-9]{58}",recipient):
+            raise ValueError()
+        print(recipient,flush=True)
+        request = json.loads(sys.stdin.buffer.readline(65536))
+        expected = "stage-2835/"+recipient+".age"
+        if request["object"] != expected:
+            raise ValueError()
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
+            encrypted, archive = Path(tmp)/"bundle.age", Path(tmp)/"bundle.tar.gz"
+            fetch(request, encrypted)
+            print("received",flush=True)
+            run("./age/age","-d","-i",identity,"-o",str(archive),str(encrypted))
+            unpack(archive,home/"offline")
     inspect(home/"offline")
+
 
 def count(path, names):
     if path.stat().st_size == 0 or not path.is_file():
@@ -248,7 +274,7 @@ def inspect(target):
         r'(find . -printf "%y %p %l\0" | sort -z; find . -type f -print0 | sort -z | xargs -0 -r sha256sum -z) | sha256sum'],
         cwd=target,env={"PATH":"/usr/bin:/bin","LC_ALL":"C"},capture_output=True,
         timeout=1000,check=True).stdout.split()[0].decode("ascii")
-    if digest != "a05054ef97317d21797977e262032b75418edf59c8699e2ff3a037766664e2bb":
+    if digest != "a312d6fdcb47b9dcd8ba87b9d0b3b9b2f343ec032e5f95e31c87b26f659e26c4":
         raise ValueError()
     manifest, = target.glob("*/manifest.json")
     assets=json.loads(manifest.read_text())["assets"]
@@ -329,14 +355,14 @@ def receive(peer, limit, seconds):
     raise ValueError("unexpected response")
 
 
-def transfer(peer, mint, descriptor, phrase):
+def transfer(peer, mint, descriptor, recipient):
     def send(config):
         peer.stdin.write(json.dumps(config).encode()+b"\n")
         peer.stdin.close()
-        if receive(peer, 64, 4300) != b"restored":
+        if receive(peer, 64, 4300) != b"received":
             raise ValueError("restore incomplete")
-    restore_config(mint, descriptor, phrase, send)
-    numbers = json.loads(receive(peer, 512, 1200))
+    restore_config(mint, descriptor, recipient, send)
+    numbers = json.loads(receive(peer, 512, 2700))
     if (peer.wait(timeout=60) != 0 or not isinstance(numbers, list) or len(numbers) != 14
             or any(type(n) is not int or n < 1 or n > 10**10 for n in numbers)):
         raise ValueError("restore needs reconciliation")
@@ -372,7 +398,7 @@ def execute(approval, launcher):
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
     print("Restore",POINT,"only to",HOST,"under a locked offline account. No switch.",flush=True)
-    descriptor, phrase = read_private()
+    descriptor = read_private()
     with tempfile.TemporaryDirectory(prefix="stage-2835-", dir="/run") as dest:
         source.checkout(sha, dest)
         approval.authorize("prod-forge-gateway",sha)
@@ -389,12 +415,22 @@ def execute(approval, launcher):
             mint = approval.load("stage_mint",shelf/"sbin/mint-token")
             peer = start_peer(customer,meta,customer.ssh_env(meta,env))
             try:
-                if receive(peer,64,1800) != b"ready":
-                    raise ValueError("host unavailable")
+                recipient = receive(peer,80,300).decode("ascii")
+                if not re.fullmatch("age1[a-z0-9]{58}", recipient):
+                    raise ValueError("no receiver")
+                print("Public recipient on",HOST,recipient,flush=True)
+                # Issue the reader only once the operator confirms the upload.
+                import select
+                with open("/dev/tty", "r", encoding="ascii") as tty:
+                    print("After the sealed upload, confirm its public recipient:",flush=True)
+                    if (not select.select([tty],[],[],2400)[0]
+                            or os.tcgetpgrp(tty.fileno()) != os.getpgrp()
+                            or tty.readline(80) != recipient+"\n"):
+                        raise ValueError("upload not confirmed")
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:
                     raise ValueError("lost admission")
-                transfer(peer,mint,descriptor,phrase)
+                transfer(peer,mint,descriptor,recipient)
             finally:
                 if peer.poll() is None:
                     peer.kill()
