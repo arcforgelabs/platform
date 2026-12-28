@@ -132,9 +132,9 @@ power, then add governor and audit tooling around it. Permission pruning is not
 part of the MVP, but capability boundaries must still be documented because Xero
 scopes and accounting side effects are real.
 
-Official MCP write tools remain visible for full-power compatibility. They are
-rate-governed by the wrapper, but they do not enforce local finance-rule
-preflight by themselves. `xero-mcp-local surface` therefore emits a
+The official backend registers only reviewed reads. The aggregator also
+filters cached tools. `xero-mcp-local surface` inventories upstream source
+files, including unregistered writes. It emits a
 `mutation_safety` inventory that lists official mutating tools and points agents
 to local `xero-workflows`/CLI alternatives that require dry-run or audit
 preflight reports.

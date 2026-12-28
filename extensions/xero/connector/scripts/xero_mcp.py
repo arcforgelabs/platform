@@ -12,7 +12,7 @@ clearly-named backends:
                     via extensions/xero/connector/mcp/xero-workflows-mcp.
 
 Tool names are flat and unprefixed:
-  • official tools: list-invoices, list-contacts, create-invoice, etc.
+  • official tools: list-invoices, list-contacts and other reviewed reads.
   • companion tools: xero_local_status, xero_rules, xero_snapshots, etc.
 
 Use the `xero_backends` tool to see which tool comes from which backend, with
@@ -33,6 +33,7 @@ from typing import Any
 
 import xero_single_connection
 import xero_version
+from xero_tool_policy import OFFICIAL_READ_TOOLS
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -457,8 +458,12 @@ _refusal: str | None = None
 def _listed_tools(backend: Backend) -> list[dict[str, Any]]:
     """The backend's live tools when it has them, else its cached catalogue."""
     if backend.serves_tools():
-        return backend.tools
-    return [] if backend._closing else _catalog.tools(backend.label)
+        tools = backend.tools
+    else:
+        tools = [] if backend._closing else _catalog.tools(backend.label)
+    if backend.label == "xero-official":
+        return [tool for tool in tools if tool.get("name") in OFFICIAL_READ_TOOLS]
+    return tools
 
 
 def _rebuild_tool_index() -> None:
@@ -579,8 +584,8 @@ def _call_xero_backends() -> dict[str, Any]:
                 lines.append(f"    package: {xero_version.official_package_spec()} (upstream)")
             if b.restarts:
                 lines.append(f"    restarts: {b.restarts}")
-            lines.append(f"    tools ({len(b.tools)}):")
-            for t in b.tools:
+            lines.append(f"    tools ({len(_listed_tools(b))}):")
+            for t in _listed_tools(b):
                 lines.append(f"      - {t.get('name', '?')}")
         elif b.status == "error":
             lines.append(f"    error:   {b.error_message}")
@@ -882,7 +887,7 @@ def health_payload() -> dict[str, Any]:
         {
             "label": b.label,
             "status": b.status,
-            "tools": len(b.tools),
+            "tools": len(_listed_tools(b)),
             "catalog": "live" if b.serves_tools() else ("cache" if _listed_tools(b) else "none"),
             "restarts": b.restarts,
             "pid": b._child.pid if b.is_alive() and b._child else None,

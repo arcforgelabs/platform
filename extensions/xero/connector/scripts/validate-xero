@@ -82,7 +82,7 @@ ARCHITECTURE_REQUIREMENTS: list[dict[str, Any]] = [
     {
         "id": "write_preflight_enforcement",
         "area": "write-safety",
-        "description": "Apply-capable local write helpers require a dry-run/audit preflight report or explicit operator override.",
+        "description": "MCP accounting writes require preflight. Only the operator CLI supports an explicit override.",
         "paths": [
             "extensions/xero/connector/scripts/xero_core.py",
             "extensions/xero/connector/scripts/xero_workflows_mcp.py",
@@ -502,7 +502,8 @@ def build_architecture_coverage(report: dict[str, Any]) -> dict[str, Any]:
                 [
                     '"preflight_report": {"type": "string"}',
                     "--preflight-report",
-                    "--confirm-apply-without-preflight",
+                    "Apply requires a preflight report.",
+                    "Preview tools cannot apply changes.",
                 ],
             )
             and file_contains(
@@ -540,7 +541,7 @@ def build_architecture_coverage(report: dict[str, Any]) -> dict[str, Any]:
                 for item in mutation_safety.get("items", [])
                 if isinstance(item, dict)
             )
-            and mutation_safety.get("policy", {}).get("official_mcp_full_power") is True
+            and mutation_safety.get("policy", {}).get("official_mcp_full_power") is False
             and file_contains(
                 "extensions/xero/connector/scripts/xero_mcp_local.py",
                 ["def classify_mutation_safety", "LOCAL_PREFLIGHT_ALTERNATIVES"],

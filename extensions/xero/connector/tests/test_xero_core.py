@@ -3786,7 +3786,7 @@ def test_mcp_surface_inventory_maps_official_and_local_companion_coverage() -> N
         assert safety["items"][0]["local_preflight_alternatives"] == ["xero prework create payment --preflight-report <report>"]
         assert safety["items"][1]["tool"] == "create-tracking-options"
         assert safety["items"][1]["local_preflight_alternatives"] == ["xero reference upsert tracking-option --preflight-report <report>"]
-        assert safety["policy"]["official_mcp_full_power"] is True
+        assert safety["policy"]["official_mcp_full_power"] is False
         assert report["ok"] is True
 
 
@@ -3820,7 +3820,7 @@ def test_mcp_protocol_helpers_extract_tools_and_required_names() -> None:
     assert names == ["create-invoice", "list-contacts"]
     required = xero_mcp_local.protocol_required_tools()
     assert "list-contacts" in required
-    assert "create-invoice" in required
+    assert "create-invoice" not in required
     assert "create-batch-payment" not in required
 
 
@@ -4876,7 +4876,7 @@ def test_validate_xero_architecture_coverage_maps_target_surfaces() -> None:
                                 "local_preflight_alternatives": ["xero reference upsert tracking-option --preflight-report <report>"],
                             },
                         ],
-                        "policy": {"official_mcp_full_power": True},
+                        "policy": {"official_mcp_full_power": False},
                     },
                 },
             },

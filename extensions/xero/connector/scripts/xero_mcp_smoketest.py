@@ -125,7 +125,7 @@ def main() -> int:
 
             # Check for an official tool
             official_candidates = {"list-invoices", "list-contacts", "list-organisation-details",
-                                   "list-accounts", "create-invoice"}
+                                   "list-accounts"}
             found_official = [n for n in tool_names if n in official_candidates]
             has_official = bool(found_official)
 

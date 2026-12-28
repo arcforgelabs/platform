@@ -241,7 +241,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "xero_documents_create",
-        "description": "Dry-run or create an invoice, bill, quote, or credit note; apply requires preflight evidence or override.",
+        "description": "Dry-run or create an invoice, bill, quote, or credit note; apply requires a preflight report.",
         "inputSchema": object_schema(
             {
                 "kind": enum_schema(["bill", "credit-note", "invoice", "quote"]),
@@ -250,7 +250,6 @@ TOOLS: list[dict[str, Any]] = [
                 "actor": {"type": "string"},
                 "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
-                "confirm_apply_without_preflight": {"type": "boolean", "default": False},
             },
             required=["kind", "payload"],
         ),
@@ -258,7 +257,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "xero_documents_update",
-        "description": "Dry-run or update document payload/status; apply requires preflight evidence or override.",
+        "description": "Dry-run or update document payload/status; apply requires a preflight report.",
         "inputSchema": object_schema(
             {
                 "kind": enum_schema(["bill", "credit-note", "invoice", "quote"]),
@@ -269,7 +268,6 @@ TOOLS: list[dict[str, Any]] = [
                 "actor": {"type": "string"},
                 "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
-                "confirm_apply_without_preflight": {"type": "boolean", "default": False},
             },
             required=["kind"],
         ),
@@ -277,7 +275,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "xero_documents_action",
-        "description": "Dry-run or run a sales-invoice action; apply requires preflight evidence or override.",
+        "description": "Dry-run or run a sales-invoice action; apply requires a preflight report.",
         "inputSchema": object_schema(
             {
                 "kind": enum_schema(["invoice"]),
@@ -287,7 +285,6 @@ TOOLS: list[dict[str, Any]] = [
                 "actor": {"type": "string"},
                 "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
-                "confirm_apply_without_preflight": {"type": "boolean", "default": False},
             },
             required=["kind", "action", "identifier"],
         ),
@@ -295,7 +292,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "xero_reference_upsert",
-        "description": "Dry-run or upsert Xero reference data; apply requires preflight evidence or override.",
+        "description": "Dry-run or upsert Xero reference data; apply requires a preflight report.",
         "inputSchema": object_schema(
             {
                 "kind": enum_schema(["account", "contact", "item", "tracking-category", "tracking-option"]),
@@ -305,7 +302,6 @@ TOOLS: list[dict[str, Any]] = [
                 "actor": {"type": "string"},
                 "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
-                "confirm_apply_without_preflight": {"type": "boolean", "default": False},
             },
             required=["kind", "payload"],
         ),
@@ -313,7 +309,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "xero_prework_create",
-        "description": "Dry-run or create reconciliation API pre-work; apply requires preflight evidence or override.",
+        "description": "Dry-run or create reconciliation API pre-work; apply requires a preflight report.",
         "inputSchema": object_schema(
             {
                 "kind": enum_schema(["bank-transaction", "bank-transfer", "batch-payment", "manual-journal", "payment"]),
@@ -322,7 +318,6 @@ TOOLS: list[dict[str, Any]] = [
                 "actor": {"type": "string"},
                 "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
-                "confirm_apply_without_preflight": {"type": "boolean", "default": False},
             },
             required=["kind", "payload"],
         ),
@@ -578,8 +573,28 @@ def utc_seconds() -> int:
     return int(time.time())
 
 
+# Tool policies select names, not argument values. Give preview-only agents
+# a separate capability that cannot be promoted to apply by changing the input.
+WRITE_TOOLS = {
+    tool["name"]: tool for tool in TOOLS
+    if "apply" in tool["inputSchema"]["properties"]
+}
+PREVIEWS = {name + "_preview": name for name in WRITE_TOOLS}
+
+
 def tool_catalog() -> list[dict[str, Any]]:
-    return TOOLS
+    previews = []
+    for name, original in PREVIEWS.items():
+        tool = WRITE_TOOLS[original]
+        schema = tool["inputSchema"]
+        properties = {k: v for k, v in schema["properties"].items() if k not in {"apply", "preflight_report"}}
+        previews.append({
+            "name": name,
+            "description": "Preview only. Cannot apply changes to Xero. " + tool["description"].split(";")[0].replace("Dry-run or ", "Simulate: "),
+            "inputSchema": {**schema, "properties": properties},
+            "annotations": {"destructiveHint": False, "openWorldHint": True},
+        })
+    return TOOLS + previews
 
 
 def write_json_temp(temp: Path, name: str, payload: Any) -> Path:
@@ -631,6 +646,25 @@ def xero_reconcile_base(args: argparse.Namespace | None = None) -> list[str]:
 
 
 def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: argparse.Namespace | None = None) -> list[str]:
+    original = PREVIEWS.get(name, name)
+    if original in WRITE_TOOLS:
+        properties = WRITE_TOOLS[original]["inputSchema"]["properties"]
+        if set(arguments) - properties.keys():
+            raise XeroPluginMcpError("Unsupported workflow arguments.")
+        if name in PREVIEWS and {"apply", "preflight_report"} & arguments.keys():
+            raise XeroPluginMcpError("Preview tools cannot apply changes.")
+        for key, value in arguments.items():
+            spec = properties[key]
+            if "enum" in spec and value not in spec["enum"]:
+                raise XeroPluginMcpError(f"Invalid {key}.")
+            if spec["type"] == "string" and (not isinstance(value, str) or value.startswith("-")):
+                raise XeroPluginMcpError(f"Invalid {key}.")
+        if not isinstance(arguments.get("apply", False), bool):
+            raise XeroPluginMcpError("apply must be a boolean.")
+        if arguments.get("apply") and not arguments.get("preflight_report", "").strip():
+            raise XeroPluginMcpError("Apply requires a preflight report.")
+        name = original
+
     if name == "xero_local_status":
         check = arguments["check"]
         if check == "doctor":
@@ -780,8 +814,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         if arguments.get("apply"):
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
-        if arguments.get("confirm_apply_without_preflight"):
-            command.append("--confirm-apply-without-preflight")
         add_optional(command, "--actor", arguments.get("actor"))
         add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
@@ -796,8 +828,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         if arguments.get("apply"):
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
-        if arguments.get("confirm_apply_without_preflight"):
-            command.append("--confirm-apply-without-preflight")
         add_optional(command, "--actor", arguments.get("actor"))
         add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
@@ -808,8 +838,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         if arguments.get("apply"):
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
-        if arguments.get("confirm_apply_without_preflight"):
-            command.append("--confirm-apply-without-preflight")
         add_optional(command, "--actor", arguments.get("actor"))
         add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
@@ -821,8 +849,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         if arguments.get("apply"):
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
-        if arguments.get("confirm_apply_without_preflight"):
-            command.append("--confirm-apply-without-preflight")
         add_optional(command, "--actor", arguments.get("actor"))
         add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
@@ -833,8 +859,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         if arguments.get("apply"):
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
-        if arguments.get("confirm_apply_without_preflight"):
-            command.append("--confirm-apply-without-preflight")
         add_optional(command, "--actor", arguments.get("actor"))
         add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command

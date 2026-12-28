@@ -9,6 +9,9 @@ where Xero's public API does not expose the user's intended workflow.
 
 ## API-Owned Work
 
+This map describes upstream capabilities. The plugin registers reviewed
+official reads only. Use the separate local workflows for mutations.
+
 | Area | API/MCP responsibility | Notes |
 | --- | --- | --- |
 | Contacts | list, get, create, update, group membership reads; `xero reference upsert contact` / `xero_reference_upsert` | Prefer `ContactID` once resolved; contact names may not remain unique. Contact `TaxNumber` is API-owned even if the upstream official MCP `create-contact`/`update-contact` schema omits a tax/ABN field. |

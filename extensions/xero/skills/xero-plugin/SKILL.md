@@ -59,6 +59,9 @@ report inline. Neither tool takes a host path; do not ask for one.
 
 ## Operating rules
 
+- Respect the agent's tool grants. Use the matching `_preview` tool for
+  simulation when available. If a tool is unavailable, stop that action.
+  Do not work around a missing grant through the CLI, browser or localhost.
 - Prefer read-only reports and exports for financial questions.
 - Before any write, run the relevant dry-run/audit and attach its preflight
   report; never use a bare apply path.
