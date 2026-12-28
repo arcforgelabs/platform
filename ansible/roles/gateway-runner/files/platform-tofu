@@ -3460,8 +3460,11 @@ try:
         print(json.dumps(owner["reef_handoff"](plan)))
     else:
         owner["reef_stage_plan"](plan)
-except Exception:
-    sys.exit("Reef saved plan differs from the reviewed stage")
+except Exception as error:
+    # Only a line number from the installed checker, never provider text.
+    import traceback
+    lines = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == sys.argv[1]]
+    sys.exit("Reef saved plan refused at check " + (str(lines[-1]) if lines else "input"))
 ' "$TOOLS/sbin/platform-role-direct" "$1"
 }
 
