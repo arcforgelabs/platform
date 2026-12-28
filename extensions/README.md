@@ -17,7 +17,7 @@ package with its own lockfile, tests and `openclaw.plugin.json`.
 | [`field`](field/README.md) | `@arcforgelabs/openclaw-field` | `arcforgelabs-field` | Field MCP connector, OAuth |
 | [`hubspot`](hubspot/README.md) | `@arcforgelabs/openclaw-hubspot` | `arcforgelabs-hubspot` | HubSpot tools (`hs_*`) |
 | [`local-browser`](local-browser/README.md) | `@arcforgelabs/openclaw-robo-local-browser` | `arcforgelabs-robo-local-browser` | Inspect, click, and type in a visible Linux desktop browser tab |
-| [`model-instructions`](model-instructions/README.md) | `@arcforgelabs/openclaw-model-instructions` | `model-instructions` | Local Ollama provider and model guidance |
+| [`model-instructions`](model-instructions/README.md) | `@arcforgelabs/model-notes` | `model-instructions` | Local Ollama provider and model guidance |
 | [`xero`](xero/README.md) | `@arcforgelabs/openclaw-xero` | `arcforgelabs-xero` | Xero MCP and CLI; each customer uses their own Xero app |
 
 Moved from `arcforgelabs/tools` `extensions/` at 61337db on 11 November 2026
@@ -58,7 +58,7 @@ on main. Keep **dry_run=true** for validation (the default).
    stage step only. It runs no npm build or plugin code with the key.
    It packs once and saves the tarball and approval receipt.
 4. The pinned official reusable workflow always validates with dry_run=true.
-5. Fergus, HubSpot, Artifact Review, Model Instructions, and Linux Desktop Browser use the official pinned
+5. Fergus, HubSpot, Artifact Review, Model Notes, and Linux Desktop Browser use the official pinned
    CLI and the protected `clawhub-release` environment.
 
 For a real release, set dry_run=false. Before approving the environment job,

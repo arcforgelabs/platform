@@ -99,7 +99,7 @@ class Artifact(unittest.TestCase):
 
     def test_model_instructions_release(self):
         plugin = 'model-instructions'
-        self.pack(name='@arcforgelabs/openclaw-model-instructions', version='0.1.0')
+        self.pack(name='@arcforgelabs/model-notes', version='0.1.0')
         self.run_mode('prepare', plugin=plugin)
         receipt = json.loads((self.root / 'approval.json').read_text())
         self.assertEqual(receipt['source_path'], 'extensions/model-instructions')

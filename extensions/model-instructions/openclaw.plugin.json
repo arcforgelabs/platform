@@ -1,6 +1,6 @@
 {
   "id": "model-instructions",
-  "name": "Model Instructions",
+  "name": "Model Notes",
   "description": "Local provider and model guidance for an explicitly selected agent.",
   "configSchema": {
     "type": "object",

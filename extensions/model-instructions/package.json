@@ -1,5 +1,5 @@
 {
-  "name": "@arcforgelabs/openclaw-model-instructions",
+  "name": "@arcforgelabs/model-notes",
   "description": "Add local Ollama provider and model instructions for a selected OpenClaw agent.",
   "version": "0.1.0",
   "type": "module",
