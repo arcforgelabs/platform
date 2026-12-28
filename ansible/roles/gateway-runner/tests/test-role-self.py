@@ -887,6 +887,21 @@ class RoleSelfTests(unittest.TestCase):
         listing = b"  # cloudflare_workers_kv.claws will be updated in-place\nPlan: 0 to add, 1 to change, 0 to destroy.\n"
         self.assertIn("resources=cloudflare_workers_kv.claws", direct.console_plan_tail(listing))
 
+    def test_reef_refresh_known_collection_masks(self):
+        direct = rs.load("reef_masks", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        old = dict(id="same", kvm="old", tags=["customer", "env:prod"], block_devices=[], features=[{"a": 1}])
+        new = dict(old, kvm="new")
+        mask = dict(tags=[False, False], block_devices=[], features=[{}])
+        row = dict(mode="managed", address='module.team_cloud["cw42km"].vultr_instance.gateway',
+                   change=dict(actions=["update"], before=old, after=new, after_unknown=mask))
+        self.assertTrue(direct.reef_refresh(row, False))
+        for invalid in ({"tags": [False, True]}, {"tags": [False]}, {"tags": [0, 0]},
+                        {"features": [{"a": True}]}, {"extra": False}, {"id": None}):
+            with mock.patch.dict(mask, invalid):
+                self.assertFalse(direct.reef_refresh(row, False))
+        with mock.patch.dict(new, tags=["customer", "changed"]):
+            self.assertFalse(direct.reef_refresh(row, False))
+
     def test_reef_only_accepts_named_computed_refreshes(self):
         direct = rs.load("reef_refresh", os.path.join(HERE, "..", "files", "platform-role-direct"))
         row = dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',

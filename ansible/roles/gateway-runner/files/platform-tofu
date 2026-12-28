@@ -3457,8 +3457,11 @@ try:
     owner = runpy.run_path(sys.argv[1])
     plan = json.load(sys.stdin)
     print(json.dumps(owner["reef_switch_plan"](plan, empty=sys.argv[2] == "after")))
-except Exception:
-    sys.exit("Reef saved plan differs from the reviewed switch")
+except Exception as error:
+    # Only a line number from the installed checker, never provider text.
+    import traceback
+    lines = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == sys.argv[1]]
+    sys.exit("Reef saved plan refused at check " + (str(lines[-1]) if lines else "input"))
 ' "$TOOLS/sbin/platform-role-direct" "$1"
 }
 
