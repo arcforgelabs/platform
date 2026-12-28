@@ -3512,7 +3512,8 @@ try:
     if phase == "reconcile":
         guard["check_encrypted_plan"]((folder / "reef-refresh").read_bytes())
         replacement, equivalent = rules["reef_replacement"](state)
-        computed = rules["reef_computed"]((folder / "reef-observed").read_text(), equivalent)
+        computed = rules["reef_computed"]((folder / "reef-observed").read_text(), equivalent,
+                                          replacement["public_ips"][0])
     if view == "json":
         data = json.loads((folder / "reef.json").read_bytes())
         result = rules["reef_handoff" if phase != "before" else "reef_stage_plan"](data, original=original)

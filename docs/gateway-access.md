@@ -91,6 +91,9 @@ Vultr. For native events, compare any drift with a separate refresh-only
 display of the named computed fields. The disk may also report its attached
 host label or IP for the first time if the state and both live reads prove
 the same attachment and the displayed value matches. Never log values.
+The new build tunnel may gain computed connections only when every origin IP
+matches the verified public address of 02. Reject changes to any other
+connection fields outside the pinned provider schema, access or routing.
 Neither file can be applied. Keep
 the failed end record. Append one reconciliation close only for the exact
 original source, order and digest. On mismatch keep 01 serving and inspect
