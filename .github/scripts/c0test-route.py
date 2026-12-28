@@ -47,6 +47,10 @@ def requested(run):
     if not current:
         return "pending"
     for job in current:
+        # A failed preflight cannot start a native build. Do not wait out
+        # the dispatcher deadline when cancellation wins the race.
+        if job["name"] == "preflight" and job["conclusion"] in ("failure", "cancelled", "skipped"):
+            return False
         if job["name"] == "native-build (a)" and job["status"] in ("queued", "in_progress", "waiting"):
             return True
         if job["name"].startswith("native-build") and job["conclusion"] == "skipped":

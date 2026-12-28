@@ -4,6 +4,12 @@ name: Native Boat
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
+    # Optional acceleration only. Keep pushes broad for last-green selection.
+    # CI still builds both copies on GitHub if no Boat peer is available.
+    paths:
+      - '.github/**'
+      - 'scripts/c0test-package/**'
+      - 'scripts/c0test-native/**'
   push:
     branches: [main, 'release/*']
 permissions:
@@ -13,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   request:
-    if: github.event_name == 'push' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)
+    if: vars.PLATFORM_NATIVE_BOAT != 'off' && (github.event_name == 'push' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-slim
     timeout-minutes: 9
     permissions:
