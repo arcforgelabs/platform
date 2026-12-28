@@ -181,7 +181,7 @@ jobs:
       ${{ !cancelled() && needs.pack.result == 'success' && needs.validate.result == 'success'
           && !inputs.dry_run && github.ref == 'refs/heads/main'
           && ((inputs.plugin == 'artifact-review' && needs.attest-artifact-review.result == 'success')
-              || (contains(fromJSON('["fergus","hubspot","local-browser","model-instructions"]'), inputs.plugin)
+              || (contains(fromJSON('["fergus","hubspot","local-browser","model-instructions","xero"]'), inputs.plugin)
                   && needs.attest-artifact-review.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -220,7 +220,7 @@ jobs:
     # Optional attestation skips propagate through GitHub's implicit success() check.
     if: >-
       ${{ !cancelled() && needs.release-preflight.result == 'success'
-          && !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser","model-instructions"]'), inputs.plugin)
+          && !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser","model-instructions","xero"]'), inputs.plugin)
           && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -296,6 +296,7 @@ jobs:
           hubspot) source_path=extensions/hubspot ;;
           artifact-review) source_path=extensions/artifact-review ;;
           model-instructions) source_path=extensions/model-instructions ;;
+          xero) source_path=extensions/xero ;;
           local-browser) source_path=extensions/local-browser ;;
           *) echo "::error::plugin not allowed for publication"; exit 1 ;;
         esac

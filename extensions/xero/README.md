@@ -39,6 +39,23 @@ local protected store. Only a successful token exchange plus an organisation
 API check proves the connection. Do not put tokens, tenant IDs or populated
 profile packs in this package.
 
+## Xero API compatibility
+
+Use HTTPS for a Gateway redirect. For local testing, Xero accepts
+`http://localhost`, not a numeric loopback redirect. The connector uses
+[granular scopes](https://developer.xero.com/documentation/guides/oauth2/scopes).
+If your app still uses broad accounting scopes, reauthorize with granular
+scopes before 13 September 2027.
+
+The CLI and official MCP server default to the free app's 1,000 calls per
+organisation per day. For a paid app, set `ARC_FORGE_XERO_DAY_LIMIT=5000`
+in both environments and restart the service. Xero's Remote MCP and API
+[share this allowance](https://developer.xero.com/documentation/best-practices/api-call-efficiencies/rate-limits/).
+
+Submit sales invoices and bills separately, with a preflight report for
+each batch. If Xero reports a daily invoice email limit, retry after reset.
+The plugin does not queue email. See the [Xero changelog](https://developer.xero.com/changelog).
+
 ## One connection, one organisation
 
 Each installation holds one Xero connection and acts only on its pinned

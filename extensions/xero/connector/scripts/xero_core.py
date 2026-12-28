@@ -238,7 +238,7 @@ DEFAULT_SHARED_RATE_LIMIT_PATH = Path.home() / ".config" / "arc-forge-tools" / "
 DEFAULT_RATE_UNBLOCK_PATH = Path.home() / ".config" / "arc-forge-tools" / "xero" / "rate-limit-unblock.json"
 CLI_RATE_LIMITS = {
     "max_per_minute": 55,
-    "day_limit": 5000,
+    "day_limit": int(os.environ.get("ARC_FORGE_XERO_DAY_LIMIT") or 1000),
     "app_minute_limit": 10000,
     "minute_window_seconds": 60,
 }
@@ -1483,6 +1483,17 @@ def http_json(request: urllib.request.Request) -> Any:
             return parse_json(raw) or {}
         except urllib.error.HTTPError as exc:
             observe_cli_rate_headers(request, exc.headers, exc.code)
+            # Xero's daily invoice email quota is separate from API call limits.
+            # A quota rejection has no Retry-After. Never loop on an email send.
+            if (exc.code == 429 and request.get_method() == "POST"
+                    and re.fullmatch(r"/api.xro/2[.]0/Invoices/[^/]+/Email", urllib.parse.urlsplit(request.full_url).path)
+                    and not header_lookup(exc.headers, "retry-after")
+                    and str(header_lookup(exc.headers, "x-rate-limit-problem") or "").lower() in {"", "invoice-email"}):
+                exc.close()
+                raise XeroCliError(
+                    "Invoice email delayed (HTTP 429). No resend was scheduled. "
+                    "Try again after the daily email limit resets."
+                ) from exc
             delay = rate_limit_retry_delay(exc, attempt)
             if delay is not None and attempt + 1 < HTTP_RETRY_ATTEMPTS:
                 attempt += 1
@@ -3558,7 +3569,22 @@ def apply_document_defaults(records: list[Any], defaults: dict[str, Any]) -> lis
     return output
 
 
+def validate_invoice_types(kind: str, payload: Any) -> None:
+    if kind not in {"invoice", "bill"}:
+        return
+    expected = document_config(kind)["default_fields"]["Type"]
+    records = payload.get("Invoices", [payload]) if isinstance(payload, dict) else payload
+    if not isinstance(records, list):
+        raise XeroCliError("Invoices must be an array.")
+    for record in records:
+        if not isinstance(record, dict) or record.get("Type", expected) != expected:
+            raise XeroCliError(
+                f"Expected {expected} for {kind}. Send sales invoices and bills in separate requests."
+            )
+
+
 def wrap_document_payload(kind: str, payload: Any) -> dict[str, Any]:
+    validate_invoice_types(kind, payload)
     config = document_config(kind)
     root_key = str(config["root_key"])
     defaults = config.get("default_fields") if isinstance(config.get("default_fields"), dict) else {}
@@ -3574,6 +3600,7 @@ def wrap_document_payload(kind: str, payload: Any) -> dict[str, Any]:
 
 
 def wrap_document_update_payload(kind: str, payload: Any) -> dict[str, Any]:
+    validate_invoice_types(kind, payload)
     config = document_config(kind)
     root_key = str(config["root_key"])
     if isinstance(payload, dict) and isinstance(payload.get(root_key), list):

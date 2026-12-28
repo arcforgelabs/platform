@@ -5,7 +5,7 @@ manual Xero usage or other integrations.
 
 ## Published Limits
 
-Verified against Xero Developer documentation on 2026-06-07.
+Verified against Xero Developer documentation on 2026-12-28.
 
 Xero documents these main limits:
 
@@ -16,10 +16,9 @@ Xero documents these main limits:
 - App-wide minute limit: 10000 calls per minute.
 
 Treat the published limits as ceilings, not operating targets. The connector's
-default `ARC_FORGE_XERO_DAY_LIMIT=5000` assumes the Arc Forge OAuth app is not
-on the Starter tier. If the app is on Starter, set
-`ARC_FORGE_XERO_DAY_LIMIT=1000` before live use or package that lower limit in
-the deployment environment.
+default `ARC_FORGE_XERO_DAY_LIMIT=1000` fits a free Xero app. For a paid app,
+set `ARC_FORGE_XERO_DAY_LIMIT=5000` in both the CLI and service environments.
+Calls through Xero's remote MCP service share the API quota.
 
 ## Local Guardrails
 
@@ -28,7 +27,7 @@ defaults:
 
 - `ARC_FORGE_XERO_MAX_CONCURRENT=4`
 - `ARC_FORGE_XERO_MAX_PER_MINUTE=55`
-- `ARC_FORGE_XERO_DAY_LIMIT=5000`
+- `ARC_FORGE_XERO_DAY_LIMIT=1000`
 - `ARC_FORGE_XERO_APP_MINUTE_LIMIT=10000`
 - `ARC_FORGE_XERO_MAX_RETRY_SLEEP_MS=60000`
 

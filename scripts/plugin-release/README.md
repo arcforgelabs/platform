@@ -49,7 +49,7 @@ The optional [gateway placement tool](../../docs/operations/fergus-release-token
 uses the same fixed destination after a reviewed installation. It is not a
 prerequisite for manual placement. Never run both writers. Retain all existing
 placement intents and receipts; do not reset them for this change.
-Fergus, Artifact Review, and Linux Desktop Browser have enabled upload paths.
+Fergus, HubSpot, Artifact Review, Linux Desktop Browser, Model Instructions and Xero have enabled upload paths.
 Each package keeps its own build proof and exact-run approval.
 
 For Artifact Review, a release run must record signed GitHub build provenance
