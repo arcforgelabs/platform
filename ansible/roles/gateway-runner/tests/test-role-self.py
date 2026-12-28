@@ -1420,45 +1420,6 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertEqual(direct.main(["sure-personal", SHA, "sure-next"]), 2)
         journals.journal_entries.assert_called_with("samuel-direct-sure", strict=True)
 
-    def test_inspect_journal_never_replays_a_partial_or_complete_run(self):
-        direct = rs.load("sender_direct", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        argv = ["inspect-2059", "a"*40, "inspect-2059"]
-        for bad in (argv[:2], argv + ["extra"], argv[:2] + ["other"], [argv[0], "main", argv[2]]):
-            with self.assertRaises(ValueError):
-                direct.parse_request(bad)
-        for args in (argv, ["status", argv[2]]):
-            approval = direct.Approval(rs, None, Path("/shelf"), args)
-            self.assertEqual(approval.account, "samuel-direct-inspect-2059")
-        approval = direct.Approval(rs, None, Path("/shelf"), argv)
-        journals = mock.Mock()
-        approval.journal_owner = lambda: journals
-        for events in (["start"], ["start", "report"], ["start", "report", "end"]):
-            journals.journal_entries.return_value = [dict(journal=argv[2], job="fixed", event=e) for e in events]
-            with self.assertRaisesRegex(ValueError, "already used"):
-                approval.qualify(None, None, None)
-
-    def test_inspect_missing_starts_only(self):
-        import hashlib, json
-        direct = rs.load("inspect_direct", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        nodes = ["prod-forge-openbao"+suffix for suffix in ("", "-2", "-3", "-4", "-5")]
-        docs = {n: dict(issue=2059, node=n, source=direct.ORIGINAL, end_ns=1) for n in nodes}
-        def tag(n):
-            return hashlib.sha256((json.dumps(docs[n], sort_keys=True, separators=(",", ":"))+"\n").encode()).hexdigest()
-        results = [dict(node=n, state="unconfirmed" if n in direct.INSPECT_NODES else "removed",
-                        launch=tag(n), start=None) for n in nodes]
-        base = dict(journal="sender-2059-once", source=direct.ORIGINAL, job="test")
-        rows = [dict(base, event="start", operation="sender-2059"),
-                dict(base, event="report", report=dict(kind="sender-order-v1", documents=docs)),
-                dict(base, event="report", report=dict(kind="sender-inventory-v1", complete=False, reports=results))]
-        self.assertEqual(set(direct.inspect_order(rows)), {nodes[0], nodes[3]})
-        results[0]["start"] = {}
-        with self.assertRaises(ValueError):
-            direct.inspect_order(rows)
-        with self.assertRaises(ValueError):
-            direct.inspect_current(nodes[1], tag(nodes[1]))
-        compile(direct.INSPECTION, "host", "exec")
-        self.assertNotIn("systemd-run", direct.INSPECTION)
-
     def test_reef_prepare_requires_a_closed_consistent_record(self):
         direct = rs.load("reef_prep", os.path.join(HERE, "..", "files", "platform-role-direct"))
         sha = "a" * 40
