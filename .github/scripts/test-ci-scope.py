@@ -471,7 +471,8 @@ class RealWorkflow(unittest.TestCase):
             (["scripts/pr-lib/github.mjs"], ["contracts"]),
             (["scripts/support-lab/lab"], []),
             ([role + "files/platform-role-direct", role + "tests/test-role-self.py"],
-             base[:5] + shelf),
+             base[:5] + ["tool-shelf-list"]),
+            ([role + "files/platform-role-direct", role + "tasks/shelf.yml"], base + shelf),
             ([role + "tests/test-role-self.py"], base[:5]),
             ([role + "tests/test-tool-shelf.py"], base + shelf),
             ([role + "templates/sudoers-operators.j2"], base + shelf),
@@ -502,6 +503,11 @@ class RealWorkflow(unittest.TestCase):
         ui = ["worker-1", "worker-2", "worker-3", "browser", "build"]
         setup = ["setup", "profiles", "config", "settings", "internal", "sandbox", "beta", "octopool"]
         for paths, key, expected, full in [
+            (["ui/src/features/claws/index.tsx"], "ui", ["browser", "build"], ui),
+            (["ui/src/components/mascots.json"], "ui", ui, ui),
+            (["tofu/customers/main.tf"], "customer", ["profiles", "config"], setup),
+            (["tofu/customers/main.tf", "ansible/roles/openclaw-gateway/defaults/main.yml"],
+             "customer", setup, setup),
             ([css], "ui", ["browser", "build"], ui),
             ([css, "ui/worker/access.ts"], "ui", ui, ui),
             ([customer + "memory-scope.py"], "customer", ["setup", "sandbox"], setup),

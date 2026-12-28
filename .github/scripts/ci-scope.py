@@ -598,9 +598,18 @@ def matrix_parts(lane, globs, diff, all_parts):
     for path in diff:
         if not any(p.match(path) for p in patterns):
             continue
-        if lane == "checks-ui" and path.startswith("ui/src/styles/") and path.endswith(".css"):
+        if lane == "checks-ui" and (
+                (path.startswith("ui/src/styles/") and path.endswith(".css")) or
+                (path.startswith(("ui/src/features/", "ui/src/components/")) and path.endswith(".tsx"))):
+            # The worker imports shared JSON assets. Never narrow those or shared .ts files.
             needed.update(("browser", "build"))
         elif lane == "checks-customers-recommended-setup":
+            # Only deploy-lane, team-profile and team-layout consume the
+            # infrastructure sources. This does not filter the OpenTofu jobs.
+            if path.startswith(("tofu/customers/", "tofu/modules/", "tofu/bootstrap/",
+                                "tofu/maintenance-gateway/", "scripts/customers/")):
+                needed.update(("profiles", "config"))
+                continue
             parts = {part for part, tests in CUSTOMER_TESTS.items() for test in tests
                      if path == "ansible/roles/openclaw-gateway/tests/test-" + test}
             if not parts:
@@ -611,10 +620,10 @@ def matrix_parts(lane, globs, diff, all_parts):
     return tuple(p for p in all_parts if p in needed) or all_parts
 
 
-def role_matrix(selected, reuse, keys, needed=None, commits=()):
+def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHELF_PARTS):
     parts = [p for p in BASE_PARTS if needed is None or p in needed]
     if "roles-tool-shelf" in selected:
-        parts.extend(SHELF_PARTS)
+        parts.extend(shelf_parts)
     if "roles-openbao" in selected:
         parts.extend(BAO_PARTS)
     elif needed and "openbao-runner" in needed:
@@ -708,14 +717,21 @@ def main():
         keys = role_keys(scopes, files or tracked(), whole_tree=selector_edit)
         allow = reuse_on and (not every or selector_edit)
         needed = affected_roles(None if every else diff, scopes)
-        # Shelf tests read the role implementation and the shelf suite itself,
-        # not independent gateway test cases. Never narrow on unknown files.
+        shelf_parts = SHELF_PARTS
         if not every and WORKFLOW not in diff and "roles-tool-shelf" in selected:
             shelf = [regex(g) for g in scopes["roles-tool-shelf"]]
             touched = {f for f in diff if any(p.match(f) for p in shelf)}
-            if touched and all(f in GATEWAY_INPUTS and "/tests/" in f for f in touched):
-                selected.remove("roles-tool-shelf")
-        pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else ()) if selected & ROLE_LANES else []
+            # The two installation suites generate their own synthetic tools.
+            # ShelfList reads the real files. Give it a separate receipt so it
+            # cannot certify any of the three full shards on a later push.
+            if touched and all(f in GATEWAY_INPUTS for f in touched):
+                if all("/tests/" in f for f in touched):
+                    selected.remove("roles-tool-shelf")
+                else:
+                    shelf_parts = ("tool-shelf-list",)
+                    keys["tool-shelf-list"] = keys["tool-shelf-1"]
+        pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else (),
+                              shelf_parts) if selected & ROLE_LANES else []
         if pending:
             selected.add("checks-roles")
         else:

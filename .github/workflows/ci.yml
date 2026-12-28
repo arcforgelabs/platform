@@ -1354,8 +1354,11 @@ jobs:
         python3 -I scripts/gateway/test-replacement-build-owner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
         python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
+    - name: Check real tool sources and callers on implementation-only edits
+      if: matrix.part == 'tool-shelf-list'
+      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py ShelfList
     - name: Get the previous reviewed checkout for the offline shelf upgrade test
-      if: startsWith(matrix.part, 'tool-shelf-')
+      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: aba85749b4943efe44e22c89d4331be5f578fefd
@@ -1367,10 +1370,10 @@ jobs:
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
       # Each runner takes a disjoint slice of every unittest class.
-      if: startsWith(matrix.part, 'tool-shelf-')
+      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list'
       env:
         SHELF_PART: ${{ matrix.part }}
-      run: sudo env "PATH=$PATH" ANSIBLE_PIPELINING=true PLATFORM_TEST_NO_SKIP=1 "SHELF_PART=$SHELF_PART" python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
+      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 "SHELF_PART=$SHELF_PART" python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       if: matrix.part == 'guards'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
@@ -1597,9 +1600,11 @@ jobs:
         version="$(apt-cache policy "$package" | awk '/Candidate:/ {print $2}')"
         digest="$(apt-cache show "$package=$version" | awk '/^SHA256:/ {print $2; exit}')"
         [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-        echo "package=$package" >> "$GITHUB_OUTPUT"
-        echo "digest=$digest" >> "$GITHUB_OUTPUT"
-        echo "version=$version" >> "$GITHUB_OUTPUT"
+        {
+          echo "package=$package"
+          echo "digest=$digest"
+          echo "version=$version"
+        } >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: matrix.part == 'snapshots'
       id: promtool-cache
