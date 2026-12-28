@@ -15,9 +15,104 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// Onboarding: a new person's account is made on purchase of a box.
-describe('First box (a person with no account)', () => {
-  it('asks for a plan and an account name, no agent name, then opens the same-origin durable order', async () => {
+describe('First sign-in', () => {
+  it('creates only an organisation and waits for live membership before agent setup', async () => {
+    const writes: unknown[] = []
+    const other = { id: 'c22222', name: 'Unrelated', role: 'owner' }
+    let accepted = false
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/me')
+        return Response.json({
+          ...base,
+          accounts: accepted
+            ? [other, { id: 'c7k2mq', name: 'Acme', role: 'owner' }]
+            : [other],
+        })
+      if (init?.method !== 'POST') return Response.json(products)
+      writes.push([url, JSON.parse(String(init.body))])
+      return Response.json(
+        { id: 'c7k2mq', name: 'Acme', pending: true },
+        { status: 201 }
+      )
+    })
+    const s = await renderRoute('/', {
+      usage: demoUsage,
+      claws: [],
+      me: { ...base, accounts: [] },
+    })
+    const create = s.getByRole('button', { name: 'Create organisation' })
+    await expect.element(create).toBeDisabled()
+    await expect.element(s.getByText(/Choose a plan/)).not.toBeInTheDocument()
+    await s.getByLabelText('Organisation name').fill(' Acme ')
+    await create.click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Check your email' }))
+      .toBeVisible()
+    await expect.element(s.getByText('Acme', { exact: true })).toBeVisible()
+    const check = s.getByRole('button', { name: 'I accepted the invitation' })
+    await check.click()
+    await expect
+      .element(s.getByText(/can’t see your organisation/))
+      .toBeVisible()
+    accepted = true
+    await check.click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Create an agent' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Local', exact: true }))
+      .toBeVisible()
+    expect(s.router.state.location.search).toMatchObject({ account: 'c7k2mq' })
+    expect(writes).toEqual([['/api/accounts', { name: 'Acme' }]])
+  })
+
+  it('keeps the email step after reload when the invited role is not Owner', async () => {
+    const s = await renderRoute(
+      '/create-agent?account=c7k2mq&invitation=c7k2mq',
+      {
+        claws: [],
+        me: {
+          ...base,
+          accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'member' }],
+        },
+      }
+    )
+    await expect
+      .element(s.getByRole('heading', { name: 'Check your email' }))
+      .toBeVisible()
+    expect(
+      s.getByRole('button', { name: 'Create organisation' }).elements()
+    ).toHaveLength(0)
+  })
+
+  it('holds an unclear invitation result without offering another write', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ pending: false }))
+    const s = await renderRoute('/create-agent', {
+      claws: [],
+      me: { ...base, accounts: [] },
+    })
+    await s.getByLabelText('Organisation name').fill('Acme')
+    await s.getByRole('button', { name: 'Create organisation' }).click()
+    await expect
+      .element(s.getByRole('alert'))
+      .toHaveTextContent(/Check for an invitation/)
+    expect(
+      s.getByRole('button', { name: 'I accepted the invitation' }).elements()
+    ).toHaveLength(0)
+    expect(
+      s.getByRole('button', { name: 'Create organisation' }).elements()
+    ).toHaveLength(0)
+  })
+
+  it('resumes a previous first purchase with its original request', async () => {
+    const request = '0b0e7d3c-1111-4222-8333-444455556667'
+    sessionStorage.setItem(
+      'purchase-intent',
+      JSON.stringify({
+        selection: JSON.stringify([null, 'personal', 'Acme']),
+        request,
+      })
+    )
     const sent: unknown[] = []
     vi.stubGlobal(
       'fetch',
@@ -44,11 +139,6 @@ describe('First box (a person with no account)', () => {
       .element(s.getByRole('heading', { name: 'Name your account' }))
       .not.toBeInTheDocument()
     expect(s.router.state.location.pathname).toBe('/create-agent')
-    const pay = s.getByRole('button', { name: 'Choose a plan' })
-    await expect.element(pay).toBeDisabled()
-    await s.getByLabelText('Organisation name').fill('Acme')
-    await pay.click()
-    await s.getByRole('radio', { name: 'Personal' }).click()
     await s.getByRole('button', { name: 'Continue to payment' }).click()
     await vi.waitFor(() =>
       expect(s.router.state.location.pathname).toBe(
@@ -61,7 +151,7 @@ describe('First box (a person with no account)', () => {
         body: {
           sku: 'personal',
           account_name: 'Acme',
-          request_id: expect.any(String),
+          request_id: request,
         },
       },
     ])
@@ -117,9 +207,7 @@ describe('First box (a person with no account)', () => {
       me: { ...base, accounts: [] },
     })
     await s.getByLabelText('Organisation name').fill('Acme')
-    await s.getByRole('button', { name: 'Choose a plan' }).click()
-    await s.getByRole('radio', { name: 'Personal' }).click()
-    await s.getByRole('button', { name: 'Continue to payment' }).click()
+    await s.getByRole('button', { name: 'Create organisation' }).click()
     await expect
       .element(s.getByRole('alert'))
       .toHaveTextContent('You own 5 accounts, the most allowed')

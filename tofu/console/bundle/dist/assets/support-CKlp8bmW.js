@@ -1,0 +1,1 @@
+import{u as _}from"./page-Co3CCQ8a.js";var $=_;export{$ as component};

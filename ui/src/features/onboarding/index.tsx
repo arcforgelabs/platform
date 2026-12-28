@@ -37,9 +37,8 @@ export function FirstOrder({ order }: { order: string }) {
   )
 }
 
-// A person with no account yet sees their first box to buy (Stripe returns
-// them with ?order=<id>). An account is made on purchase of a box, never on
-// its own. A person who came by an invite already has one.
+// Show first-time setup only after the directory confirms no memberships.
+// Payment returns and invitations can arrive before this tab refreshes.
 export function AccountGate({ children }: { children: React.ReactNode }) {
   const { data: accounts } = useAccounts()
   const pathname = useLocation({ select: (l) => l.pathname })
