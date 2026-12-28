@@ -1703,7 +1703,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [desktop, phone]
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || github.run_attempt == 1 && needs.preflight.outputs.boat || github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -1713,7 +1713,7 @@ jobs:
       KC_ADMIN_PASSWORD: local-test-only
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat != ''
       name: Add yq and shellcheck on Boat, by checksum
       working-directory: /tmp
       run: |
@@ -1889,14 +1889,14 @@ jobs:
       fail-fast: false
       matrix:
         part: [events, infrastructure]
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.boat || github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || github.run_attempt == 1 && needs.preflight.outputs.boat || github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
       GRAFANA_KEY_FPR: B53AE77BADB630A683046005963FA27710458545
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: needs.preflight.outputs.boat != ''
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat != ''
       name: Add yq and shellcheck on Boat, by checksum
       working-directory: /tmp
       run: |
