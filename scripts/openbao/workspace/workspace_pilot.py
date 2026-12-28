@@ -11,7 +11,8 @@ ROOT = "auth/" + MOUNT
 ROLE = ROOT + "/role/workspace-check"
 ENABLE = "sys/auth/" + MOUNT
 LABEL = "Workspace login check #2847"
-GROUP = "openbao-pilot@arcforge.au"
+TENANT = "arcforge.au"
+SERVICE_DOMAIN = "iam.gserviceaccount.com"
 ISSUER = "https://accounts.google.com"
 
 
@@ -20,10 +21,13 @@ def require(ok):
         raise ValueError("Workspace pilot mismatch. Stop and reconcile #2847.")
 
 
-def plan(client, subject, reader):
+def plan(client, subject, reader, group):
     require(re.fullmatch(r"[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com", client))
     require(re.fullmatch(r"[0-9]{10,32}", subject))
-    require(reader == "openbao-reader@arcforge.au")
+    for address in (reader, group):
+        require(re.fullmatch(r"[a-z][a-z0-9-]{2,62}", address.partition("@")[0]))
+        require(address.partition("@")[2] == TENANT)
+    require(reader != group)
     config = dict(
         oidc_discovery_url=ISSUER, bound_issuer=ISSUER,
         jwt_supported_algs=["RS256"], oidc_client_id=client,
@@ -34,7 +38,7 @@ def plan(client, subject, reader):
     role = dict(
         role_type="oidc", user_claim="sub", groups_claim="groups",
         bound_audiences=[client], bound_claims_type="string",
-        bound_claims=dict(hd="arcforge.au", sub=subject, groups=[GROUP]),
+        bound_claims=dict(hd=TENANT, sub=subject, groups=[group]),
         allowed_redirect_uris=["http://localhost:8250/oidc/callback"],
         oidc_scopes=["email"], token_no_default_policy=True,
         token_ttl=300, token_max_ttl=300, token_explicit_max_ttl=300,
@@ -59,15 +63,16 @@ def current(api):
     return entry["accessor"], entry["uuid"]
 
 
-def install(api, reservation, *, client, subject, reader, secret, account, account_email):
-    config, role = plan(client, subject, reader)
-    require(secret and account_email.endswith(".iam.gserviceaccount.com"))
-    match(account, {"type": "service_account", "client_email": account_email,
+def install(api, reservation, *, client, subject, reader, group, secret, account, account_email):
+    config, role = plan(client, subject, reader, group)
+    require(secret and re.fullmatch(r"[a-z][a-z0-9-]+@[a-z][a-z0-9-]+\." + re.escape(SERVICE_DOMAIN), account_email))
+    require(account.get("type") == "service_account")
+    match(account, {"client_email": account_email,
                     "token_uri": "https://oauth2.googleapis.com/token"})
     require(account.get("private_key") and account.get("private_key_id"))
     before = api.read("sys/auth")
     require("jwt-staff/" in before and MOUNT + "/" not in before)
-    reservation.begin(MOUNT, client, subject, account_email)
+    reservation.begin(MOUNT, client, subject, reader, group, account_email, account["private_key_id"])
     api.write(ENABLE, {"type": "jwt", "description": LABEL,
                        "config": {"default_lease_ttl": "5m", "max_lease_ttl": "5m"}})
     identity = current(api)

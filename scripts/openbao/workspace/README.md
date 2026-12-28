@@ -10,9 +10,10 @@ Limit reads to sys/auth and the pilot config and role, plus listing pilot roles.
 Allow writes only to sys/auth/oidc-workspace, its config and workspace-check role.
 Limit deletion to that mount. No policy, alias or existing mount writes.
 
-The owner journal must bind the reviewed client, Google subject, reader, service
+The owner journal must bind the reviewed client, Google subject, reader, direct group, service
 account and its key ID to a single attempt. Verify the original Google credentials
-before entry. Persist begin before creation and record_mount before configuration.
+before entry. Reject any mismatch with these independent pins in begin
+before the first write. Persist begin before creation and record_mount before configuration.
 Keep the exclusive lock through readback. After any error, stop and reconcile
 the journal and server audit before another attempt. If creation lacks a receipt,
 require independent ownership evidence before any removal. A label is insufficient.
@@ -21,7 +22,7 @@ Use the internal Google web client with only http://localhost:8250/oidc/callback
 Permit only admin.directory.group.readonly and admin.directory.user.readonly
 for the directory service. Confirm the dedicated reader exists with minimal
 directory rights before issuance. Never substitute the super administrator.
-Check direct membership in openbao-pilot@arcforge.au and verify group identity
+Check direct membership in the pinned pilot group and verify group identity
 before opening the window. No existing aliases, mapped policies or nested groups.
 
 Check Google sign-in from the installed CLI without storing its token. Verify
