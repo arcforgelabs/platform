@@ -39,7 +39,7 @@ export function eligible(provider, data, id) {
 
 export default {
   id: 'model-instructions',
-  name: 'Model Instructions',
+  name: 'Model Notes',
   register(api) {
     api.on('before_prompt_build', (_event, ctx) => {
       const current = api.runtime.config.current()

@@ -1,4 +1,4 @@
-# Model Instructions
+# Model Notes
 
 Add instructions for one agent using local Ollama. The provider default comes first. An exact model rule follows it. Switching models recalculates both rules on every turn. Earlier replies can still influence a model. Test changes in fresh chats.
 

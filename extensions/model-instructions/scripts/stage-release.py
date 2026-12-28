@@ -29,7 +29,7 @@ def stage(output):
 
     package = json.loads(payload['package.json'])
     manifest = json.loads(payload['openclaw.plugin.json'])
-    if (package['name'] != '@arcforgelabs/openclaw-model-instructions'
+    if (package['name'] != '@arcforgelabs/model-notes'
             or manifest['id'] != 'model-instructions'
             or package['version'] != manifest['version']
             or package['openclaw']['extensions'] != ['./index.mjs']
