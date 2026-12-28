@@ -3487,6 +3487,13 @@ reef_build_readback() {
   else
     reef_view_kind=events
     echo "Reef JSON renderer failed. Checking native events and encrypted plan display." >&2
+    if grep -Eqi 'unsupported attribute|schema version|decode resource|schema for' "$tmp/reef-show.log"; then
+      echo "Reef renderer: provider schema mismatch. Review before switch preview." >&2
+    elif grep -Eqi 'marshal|serializ|encode' "$tmp/reef-show.log"; then
+      echo "Reef renderer: encoding failure. Verify switch preview compatibility." >&2
+    elif grep -Eqi 'decrypt|encryption' "$tmp/reef-show.log"; then
+      echo "Reef renderer: encrypted plan unreadable. Verify workspace selection." >&2
+    fi
   fi
   trusted "$LIBEXEC/platform-reef-plan-check" || return 1
   tofu show -no-color -plan="$plan" >"$tmp/reef.display" 2>"$tmp/reef-show.log" ||

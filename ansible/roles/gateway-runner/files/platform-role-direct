@@ -818,6 +818,10 @@ def reef_replacement(state, pair=None, read=reef_vultr):
     labels = {"attached_to_instance_ip": host["main_ip"], "attached_to_instance_label": host["label"]}
     equivalent = {key: value for key, value in labels.items()
                   if actual["block"].get(key) == value and disk.get(key) in (None, "", value)}
+    # Computed monthly transfer allowance, in GB, accrues hourly on VX1.
+    # Bind both ends to observed records, never a requested configuration.
+    if "allowed_bandwidth" in actual["instance"]:
+        equivalent["allowed_bandwidth"] = (host.get("allowed_bandwidth"), actual["instance"]["allowed_bandwidth"])
     return expected, equivalent
 
 
@@ -1410,6 +1414,20 @@ def reef_reconcile(journals, sha, digest, pair):
     journals.journal_append(REEF_STAGE_ACCOUNT, close, durable=True)
 
 
+def reef_allowance(raw, observed):
+    """Only a numeric readout matching state and the live 5120 GB plan."""
+    if not observed:
+        reef_stop("refresh")
+    prior, live = observed
+    if (type(prior) not in (Decimal, int) or type(live) is not int
+            or not 0 <= prior <= 5120 or not 0 <= live <= 5120
+            or not re.fullmatch(r"[0-9]+(?:[.][0-9]+)? -> [0-9]+(?:[.][0-9]+)?", raw)
+            or tuple(map(Decimal, raw.split(" -> "))) != (prior, live)):
+        print("Reef bandwidth differs from state, Vultr or the plan cap. Recheck the read.", file=sys.stderr)
+        reef_stop("refresh")
+    print("Reef 02 computed bandwidth matches Vultr within the plan cap.", file=sys.stderr)
+
+
 def reef_computed(display, equivalent=None, replacement_ip=None):
     """Identify the exact fields from a separate refresh-only display. Never apply it."""
     allowed = {
@@ -1454,6 +1472,10 @@ def reef_computed(display, equivalent=None, replacement_ip=None):
                 if field[2] != "[" or line.lstrip().startswith("-"):
                     reef_stop("tunnel")
                 reef_connection_display(lines, replacement_ip)
+            elif current == 'vultr_instance.reef_move["cw42km"]' and field[1] == "allowed_bandwidth":
+                if not line.lstrip().startswith("~"):
+                    reef_stop("refresh")
+                reef_allowance(field[2], (equivalent or {}).get("allowed_bandwidth"))
             elif field[1] not in allowed[current]:
                 key = field[1]
                 expected = (equivalent or {}).get(key)
