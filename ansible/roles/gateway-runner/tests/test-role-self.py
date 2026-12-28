@@ -1107,6 +1107,27 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             snapshot.write_text(json.dumps(dict(completed, serial=1)))
             parsed, _ = guard.state_fingerprint(snapshot)
         self.assertEqual(direct.reef_view(refreshed, "No changes.", parsed, empty=True), binding)
+        addr = 'vultr_instance.reef_move["cw42km"]'
+        display = ('  # ' + addr + ' has changed\n  ~ resource "vultr_instance" "reef_move" {\n'
+                   '      ~ kvm = "old" -> "new"\n    }')
+        computed = direct.reef_computed(display)
+        drift = dict(type="resource_drift", change=dict(action="update", resource=dict(addr=addr)))
+        observed = [*refreshed[:-1], drift, refreshed[-1]]
+        self.assertEqual(direct.reef_view(observed, "No changes.", parsed, empty=True, computed=computed), binding)
+        for changed in (display.replace("kvm", "main_ip"), display.replace("kvm", "plan"),
+                        display.replace("new", "(known after apply)"), display + "\n  + other = 1"):
+            with self.assertRaises(ValueError):
+                direct.reef_computed(changed)
+        for invalid in (set(), {"other"}):
+            with self.assertRaises(ValueError):
+                direct.reef_view(observed, "No changes.", parsed, empty=True, computed=invalid)
+        with mock.patch.dict(drift["change"], action="delete"), self.assertRaises(ValueError):
+            direct.reef_view(observed, "No changes.", parsed, empty=True, computed=computed)
+        with mock.patch.dict(new, firewall_group_id="group"):
+            direct.reef_replacement(completed, binding, lambda kind, identity: new if kind == "instance" else disk)
+            with self.assertRaises(ValueError):
+                direct.reef_replacement(completed, binding, lambda kind, identity: dict(new, main_ip="8.8.4.4"))
+
         instance = next(r["instances"][0] for r in parsed["resources"] if r["type"] == "vultr_firewall_group")
         from decimal import Decimal
         for invalid in (Decimal("0.5"), Decimal("-1"), True, None, Decimal("1e100")):
@@ -1173,6 +1194,28 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     self.assertEqual(direct.copy_reef(approval, "tool", {"old": {"server_id": "source"}}), 0)
                     approval.finish.assert_called_once_with(0)
                 self.assertEqual([call.args[0][1] for call in invoke.call_args_list], expected)
+
+    def test_reef_reconciliation_only_closes_the_one_failed_postcheck(self):
+        direct = rs.load("reef_reconcile", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        journal = rs.load("reef_log", os.path.join(HERE, "..", "files", "platform-operator-command"))
+        pair = dict(old=dict(server_id="a", disk_id="b"), new=dict(server_id="c", disk_id="d"))
+        with tempfile.TemporaryDirectory() as tmp:
+            journal.JOURNAL = Path(tmp)
+            (journal.JOURNAL / direct.REEF_STAGE_ACCOUNT).mkdir()
+            for event in ("review", "start", "end"):
+                direct.reef_stage_receipt(journal, event, direct.REEF_CREATE_SOURCE, direct.REEF_CREATE_DIGEST, 1)
+            rows = journal.journal_entries(direct.REEF_STAGE_ACCOUNT, strict=True)
+            with self.assertRaises(ValueError):
+                direct.reef_binding(rows)
+            direct.reef_reconcile(journal, "a" * 40, "b" * 64, pair)
+            closed = journal.journal_entries(direct.REEF_STAGE_ACCOUNT, strict=True)
+            self.assertEqual(rows, closed[:-1])
+            self.assertEqual(direct.reef_binding(closed), pair)
+            for key, value in (("source", "b" * 40), ("plan_sha256", "d" * 64), ("exit", 0)):
+                with mock.patch.dict(closed[-2], {key: value}), self.assertRaises(ValueError):
+                    direct.reef_binding(closed)
+            with self.assertRaises(ValueError):
+                direct.reef_reconcile(journal, "a" * 40, "b" * 64, pair)
 
     def test_reef_stage_records_one_apply_and_refuses_replay(self):
         direct = rs.load("reef_receipt", os.path.join(HERE, "..", "files", "platform-role-direct"))

@@ -84,18 +84,14 @@ The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/
 sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
-The saved apply targets only the replacement work disk and its dependencies.
-The wrapper reads the original instance and work disk by their exact state IDs
-at Vultr before approval and after creation. Compare both IDs, names, plan,
-network address, firewall, disk attachment, size, type, region and original
-module state. Fail closed on unavailable or mismatched evidence. No list,
-redirect, provider write or separate credential. Staff SSH enrollment stays separate.
-
-If the saved-plan JSON renderer fails, require the same encrypted file's native
-display and structured events. Check exactly ten additions and no edits, deletes
-or output changes. A rejected JSON check never falls back. The second scoped
-plan must be empty. Require both verified server and volume pairs before
-preparation. On uncertain completion reconcile the journal before retrying.
+This version only reconciles the #2807 rental. The attended command above
+returns before any apply. It requires an empty replacement plan, checks the
+unchanged state fingerprint and compares both server and volume pairs at
+Vultr. For native events, compare any drift with a separate refresh-only
+display of the named computed fields. Neither file can be applied. Keep
+the failed end record. Append one reconciliation close only for the exact
+original source, order and digest. On mismatch keep 01 serving and inspect
+the records. Never repeat the rental.
 
 ### Prepare the empty Reef replacement
 
