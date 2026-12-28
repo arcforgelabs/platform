@@ -691,13 +691,27 @@ def reef_stop(reason):
     raise ValueError("Reef plan refused")
 
 
-def reef_original(events, display, initial, state):
-    """Verify the original in an independent read-only plan. Never apply it."""
+def reef_vultr(kind, identity):
+    """Read one bound Vultr object without following redirects or printing responses."""
+    import http.client
+    collection = {"instance": "instances", "block": "blocks"}[kind]
+    connection = http.client.HTTPSConnection("api.vultr.com", timeout=15)
+    try:
+        connection.request("GET", f"/v2/{collection}/{identity}",
+                           headers={"Authorization": "Bearer " + os.environ["TF_VAR_vultr_api_key"]})
+        response = connection.getresponse()
+        if response.status != 200:
+            print("Reef read failed:", kind, response.status, file=sys.stderr)
+            reef_stop("identity")
+        return json.loads(response.read(1048576))[kind]
+    finally:
+        connection.close()
+
+
+def reef_original(initial, state, read=reef_vultr):
+    """Verify only the original pair against live provider data, never apply to it."""
     prefix = 'module.team_cloud["cw42km"].'
     host, disk = prefix + "vultr_instance.gateway", prefix + "vultr_block_storage.worktrees"
-    fields = {host: {"kvm"}, disk: {"pending_charges"},
-              prefix + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway":
-                  {"conns_active_at", "conns_inactive_at", "status"}}
     if state["lineage"] != initial["lineage"] or state["version"] != 4:
         reef_stop("identity")
 
@@ -714,74 +728,12 @@ def reef_original(events, display, initial, state):
     source = records(initial)
     if records(state) != source:
         reef_stop("conflict")
-    refreshed, drift, summary = {}, set(), None
-    stream = iter(events)
-    version = next(stream)
-    if (version["type"], version["tofu"], version["ui"]) != ("version", "1.13.1", "1.2"):
-        reef_stop("unknown")
-    for row in stream:
-        kind = row["type"]
-        if kind == "refresh_complete":
-            hook = row["hook"]
-            addr = hook["resource"]["addr"]
-            if addr in refreshed:
-                reef_stop("identity")
-            refreshed[addr] = hook.get("id_value")
-        elif kind == "resource_drift":
-            change = row["change"]
-            addr = change["resource"]["addr"]
-            if addr not in fields or change["action"] != "update" or addr in drift:
-                reef_stop("refresh")
-            drift.add(addr)
-        elif kind == "diagnostic":
-            warning = row["diagnostic"]
-            if warning["severity"] != "warning" or warning["summary"] != "Resource targeting is in effect":
-                reef_stop("unknown")
-        elif kind in ("apply_start", "apply_progress", "apply_complete"):
-            hook = row["hook"]
-            if hook["action"] != "read" or not hook["resource"]["addr"].startswith("data."):
-                reef_stop("scope")
-        elif kind == "change_summary" and summary is None:
-            summary = row["changes"]
-        elif kind == "outputs":
-            if any(v["action"] != "noop" for v in row["outputs"].values()):
-                reef_stop("outputs")
-        elif kind not in {"refresh_start", "refresh_progress"}:
-            reef_stop("unknown")
-    if summary != {"operation": "plan", "add": 0, "change": 0, "remove": 0, "import": 0, "forget": 0}:
-        reef_stop("conflict")
-
-    observed, current = {}, None
-    for line in display.splitlines():
-        if line.startswith("  # "):
-            title = re.fullmatch(r"  # (\S+) has changed", line)
-            if not title or current or title[1] not in drift or title[1] in observed:
-                reef_stop("refresh")
-            current = title[1]
-            observed[current] = set()
-        elif current and line == "    }":
-            current = None
-        elif current and line.startswith("  ~ resource "):
-            continue
-        elif re.match(r"^\s*[+~!-]", line):
-            field = re.fullmatch(r"      [~+-] ([a-z_]+)\s+= (.+)", line)
-            if not current or not field or field[1] not in fields[current]:
-                label = field[1] if field and field[1] in {
-                    "plan", "status", "attached_to_instance", "features", "tags", "os", "date_modified",
-                    "power_status", "server_status", "kvm", "pending_charges", "main_ip", "id"} else "other"
-                print("Reef original differs at", label, file=sys.stderr)
-                reef_stop("refresh")
-            if field[1] in observed[current] or "(known after apply)" in field[2]:
-                reef_stop("unknown")
-            observed[current].add(field[1])
-    if current or set(observed) != drift or not all(observed.values()) or not drift.issubset(refreshed):
-        reef_stop("refresh")
     original = {}
     for addr in (host, disk):
         instance, = source[addr]["instances"]
         attrs = instance["attributes"]
         if ("deposed" in instance or instance.get("status") == "tainted" or "index_key" in instance
-                or not attrs.get("id") or attrs["id"] != refreshed.get(addr)):
+                or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", attrs["id"])):
             reef_stop("identity")
         original[addr] = attrs
     server, volume = original[host], original[disk]
@@ -791,8 +743,17 @@ def reef_original(events, display, initial, state):
             or volume["block_type"] != "high_perf" or volume["attached_to_instance"] != server["id"]
             or volume["label"] != name + "-worktrees"):
         reef_stop("identity")
-    print("Reef 01 verified read-only. Computed fields:",
-          ",".join(sorted(set().union(*observed.values()))) or "unchanged", file=sys.stderr)
+    if server["id"] == volume["id"] or not server.get("main_ip") or not server.get("firewall_group_id"):
+        reef_stop("identity")
+    for kind, expected, fields in (
+            ("instance", server, ("hostname", "plan", "main_ip", "firewall_group_id")),
+            ("block", volume, ("attached_to_instance", "size_gb", "block_type"))):
+        actual = read(kind, expected["id"])
+        for field in ("id", "label", "region", *fields):
+            if actual.get(field) != expected[field]:
+                print("Reef original differs:", kind, field, file=sys.stderr)
+                reef_stop("identity")
+    print("Reef 01 verified read-only at Vultr, including firewall and work disk.", file=sys.stderr)
     return original
 
 

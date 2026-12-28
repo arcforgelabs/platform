@@ -84,7 +84,7 @@ The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/
 sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
-The isolated build is in #2804. Do not run this transfer version to
+The isolated build is in #2805. Do not run this transfer version to
 create a server. It requires the completed build and preparation records.
 Require a full verified switch preview before copying any data.
 

@@ -3777,8 +3777,16 @@ PY
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 || die "Reef promotion plan unavailable"
     reef_digest="$(sha256sum <"$tmp/tfplan")"
     reef_digest="${reef_digest%% *}"
-    tofu show -json -plan="$tmp/tfplan" >"$tmp/archive-plan.json" 2>"$tmp/reef-show.log" ||
+    if ! tofu show -json -plan="$tmp/tfplan" >"$tmp/archive-plan.json" 2>"$tmp/reef-show.log"; then
+      if grep -Eqi 'unsupported attribute|schema version|decode resource|schema for' "$tmp/reef-show.log"; then
+        echo "Reef preview: provider schema and saved resource differ. Compare provider versions." >&2
+      elif grep -Eqi 'marshal|serializ|encode' "$tmp/reef-show.log"; then
+        echo "Reef preview: JSON encoding failed. Inspect saved-plan compatibility." >&2
+      elif grep -Eqi 'decrypt|encryption' "$tmp/reef-show.log"; then
+        echo "Reef preview: encrypted plan unavailable. Verify the selected plan and workspace." >&2
+      fi
       die "Reef switch JSON unavailable. Keep the original service online before copy."
+    fi
     reef_stage_check before <"$tmp/archive-plan.json" >"$tmp/reef-binding" || die "Reef promotion refused"
     archive_plan_gate reef-switch-reject "$tmp/tfplan" "$reef_digest" || die "Reef switch archive check failed"
     verified="$(reef_stage_record review "$sha" "$reef_digest" 0)" || die "Reef journal unavailable or requires reconciliation"
