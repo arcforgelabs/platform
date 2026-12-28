@@ -1101,6 +1101,17 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             completed["resources"].append(resource)
             refreshed.append(dict(type="refresh_complete", hook=dict(resource=dict(addr=addr), id_value=value.get("id"))))
         refreshed.append(dict(type="change_summary", changes=dict(events[-1]["changes"], add=0)))
+        guard = rs.load("reef_state_guard", os.path.join(HERE, "..", "files", "platform-reef-plan-check"))
+        with tempfile.TemporaryDirectory() as folder:
+            snapshot = Path(folder) / "state"
+            snapshot.write_text(json.dumps(dict(completed, serial=1)))
+            parsed, _ = guard.state_fingerprint(snapshot)
+        self.assertEqual(direct.reef_view(refreshed, "No changes.", parsed, empty=True), binding)
+        instance = next(r["instances"][0] for r in parsed["resources"] if r["type"] == "vultr_firewall_group")
+        from decimal import Decimal
+        for invalid in (Decimal("0.5"), Decimal("-1"), True, None, Decimal("1e100")):
+            with mock.patch.dict(instance, index_key=invalid), self.assertRaises(ValueError):
+                direct.reef_view(refreshed, "No changes.", parsed, empty=True)
         self.assertEqual(direct.reef_view(refreshed, "No changes.", completed, empty=True), binding)
         with mock.patch.dict(refreshed[1]["hook"], id_value="mismatch"), self.assertRaises(ValueError):
             direct.reef_view(refreshed, "No changes.", completed, empty=True)
