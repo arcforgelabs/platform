@@ -177,6 +177,8 @@ ARC_JOURNAL = "arc-drill-cb30197b"
 ARC_RECIPIENT = "cb30197bad4efcc2ae3821278788a5a14455ce9d72b4e346d98a7a427badde6a"
 ARC_BUCKET = "b2ka0z-gw-backups"
 ARC_NAMESPACE = "prod-gw-b2ka0z-01"
+STAGE_RESTORE = "stage-restore"
+STAGE_JOURNAL = "stage-2835-restore"
 LOCAL_HANDOFF = "first-reply-handoff"
 LOCAL_JOURNAL = "first-reply-2819-delivery"
 LOCAL_PAIRING = "45150245-bc56-4729-8cc9-e25e0173f701"
@@ -199,6 +201,7 @@ MODES = {
     "console-d1-0041-reconcile": ("Read back Console D1 migrations through 0041", "console-d1-0041-reconcile"),
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
+    STAGE_RESTORE: ("Restore one encrypted archive offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
     ARC_RECOVERY: ("Restore latest Arc backup in isolated Ubuntu", ARC_RECOVERY),
@@ -207,6 +210,8 @@ MODES = {
 
 
 def parse_request(argv):
+    if argv and argv[0] == STAGE_RESTORE and (len(argv) != 3 or argv[-1] != STAGE_JOURNAL):
+        raise ValueError("wrong isolated restore journal")
     if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
         raise ValueError("wrong Local delivery journal")
     if argv and argv[0] == REEF_COPY and argv[-1] != "reef-2779-copy":
@@ -424,6 +429,8 @@ class Approval(JournalOwner):
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
+        if self.mode == STAGE_RESTORE or argv == ["status", STAGE_JOURNAL]:
+            self.account = "samuel-direct-stage-2835"
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
@@ -2078,6 +2085,9 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
+    if argv[0] == STAGE_RESTORE:
+        module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
+        return module.execute(approval, launcher)
     if argv[0] == LOCAL_HANDOFF:
         return local_handoff(approval, launcher)
     if argv[0] in CONSOLE_PLAN:

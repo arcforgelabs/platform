@@ -275,6 +275,7 @@
     - /var/lib/platform-operator-journal/samuel-direct-sure
     - /var/lib/platform-operator-journal/samuel-direct-first-reply
     - /var/lib/platform-operator-journal/samuel-direct-roboforge
+    - /var/lib/platform-operator-journal/samuel-direct-stage-2835
     - /var/lib/platform-operator-journal/samuel-direct-arc-drill
   when: inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | bool
 
