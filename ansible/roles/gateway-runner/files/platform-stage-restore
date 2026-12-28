@@ -1,0 +1,424 @@
+#!/usr/bin/python3 -I
+"""One attended offline restore. No customer service start or routing changes."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import termios
+from datetime import datetime, timezone
+
+HOST = "prod-gw-brtnrg-01"
+BUILD = "brtnrg-01-build.arcforge.space"
+ORDER = "stage-2835-restore"
+SOURCE_BINDING = "3431a4b2dc8a14ced6b5592b774c5efbc816b668fe8477e03237f03fe03699c3"
+POINT = "20261228T110618Z-ea9bf691.tar.gz"
+UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+
+
+def binding(state):
+    """Emit only the setup identity. Never expose raw state or first-boot data."""
+    root = state["values"]["root_module"]
+    resources = root["resources"]
+    names = {"vultr_instance", "vultr_block_storage", "vultr_firewall_rule", "vultr_firewall_group",
+             "cloudflare_dns_record", "cloudflare_zero_trust_access_application",
+             "cloudflare_zero_trust_access_policy", "cloudflare_zero_trust_tunnel_cloudflared",
+             "cloudflare_zero_trust_tunnel_cloudflared_config", "random_bytes"}
+    rows = [r for r in resources if r["mode"] == "managed"]
+    if root.get("child_modules") or len(rows) != len(names) or {r["type"] for r in rows} != names:
+        raise ValueError("unexpected stage inventory")
+    for r in rows:
+        index = 0 if r["type"].startswith("vultr_firewall_") else "brtnrg"
+        if r["name"] != "staff_stage" or r["index"] != index:
+            raise ValueError("unexpected stage address")
+    by = {r["type"]: r["values"] for r in rows}
+    vm, disk = by["vultr_instance"], by["vultr_block_storage"]
+    tunnel = by["cloudflare_zero_trust_tunnel_cloudflared"]
+    route = by["cloudflare_zero_trust_tunnel_cloudflared_config"]
+    ingress = route["config"]["ingress"]
+    app = by["cloudflare_zero_trust_access_application"]
+    policy = by["cloudflare_zero_trust_access_policy"]
+    dns = by["cloudflare_dns_record"]
+    fw = by["vultr_firewall_group"]["id"]
+    rule = by["vultr_firewall_rule"]
+    if (not UUID.fullmatch(fw) or vm["firewall_group_id"] != fw or rule["firewall_group_id"] != fw
+            or rule["protocol"] != "icmp" or rule["ip_type"] != "v4"
+            or rule["subnet"] != "192.0.2.1" or rule["subnet_size"] != 32 or vm["enable_ipv6"] is not False
+            or not UUID.fullmatch(vm["id"]) or not vm["id"].startswith("b6c82748-6611-4e04-")
+            or not UUID.fullmatch(disk["id"]) or not disk["id"].startswith("b3fa140a-")
+            or vm["hostname"] != HOST or vm["label"] != HOST or vm["region"] != "syd"
+            or vm["plan"] != "vx1-g-2c-8g-120s" or disk["attached_to_instance"] != vm["id"]
+            or disk["label"] != HOST + "-worktrees" or disk["size_gb"] != 40
+            or disk["block_type"] != "high_perf" or disk["region"] != "syd"
+            or dns["name"] != BUILD or dns["proxied"] is not True
+            or dns["content"] != tunnel["id"] + ".cfargotunnel.com"
+            or app["domain"] != BUILD or len(app["policies"]) != 1
+            or app["policies"][0]["id"] != policy["id"] or policy["decision"] != "non_identity"
+            or len(policy["include"]) != 1 or route["tunnel_id"] != tunnel["id"]
+            or [item["service"] for item in ingress] != ["ssh://localhost:2222", "http_status:404"]
+            or ingress[0]["hostname"] != BUILD):
+        raise ValueError("stage identity changed")
+    return {"server": vm["id"], "volume": disk["id"],
+            "token_id": policy["include"][0]["service_token"]["token_id"]}
+
+
+def verify_live(state, meta):
+    """Compare both complete state identities with independent provider reads."""
+    import http.client
+    rows = state["values"]["root_module"]["resources"]
+    for kind, path, fields in (
+        ("instance", "instances", ("hostname","firewall_group_id","main_ip","plan")),
+        ("block", "blocks", ("attached_to_instance","size_gb","block_type")),
+    ):
+        resource = "vultr_instance" if kind == "instance" else "vultr_block_storage"
+        expected, = [r["values"] for r in rows if r["mode"] == "managed" and r["type"] == resource]
+        identity = meta["server" if kind == "instance" else "volume"]
+        conn = http.client.HTTPSConnection("api.vultr.com",timeout=20)
+        try:
+            conn.request("GET",f"/v2/{path}/{identity}",headers={
+                "Authorization":"Bearer "+os.environ["TF_VAR_vultr_api_key"]})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise ValueError("provider read incomplete")
+            live = json.loads(response.read(1048576))[kind]
+        finally:
+            conn.close()
+        if any(live[k] != expected[k] for k in ("id","label","region",*fields)):
+            raise ValueError("provider binding changed")
+        if kind == "instance" and live.get("power_status") != "running":
+            raise ValueError("target offline")
+
+
+def read_private():
+    """Read one source description and phrase only at the foreground controlling tty."""
+    with open("/dev/tty", "r", encoding="utf-8") as tty, open("/dev/tty", "w", encoding="utf-8") as display:
+        fd = tty.fileno()
+        if os.tcgetpgrp(fd) != os.getpgrp():
+            raise ValueError("not foreground")
+        before = termios.tcgetattr(fd)
+        hidden = termios.tcgetattr(fd)
+        hidden[3] &= ~(termios.ECHO | termios.ECHONL)
+        try:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
+            print("Private source (bucket/prefix/namespace): ", end="", file=display, flush=True)
+            descriptor = tty.readline(512).rstrip("\n")
+            if hashlib.sha256(descriptor.encode()).hexdigest() != SOURCE_BINDING:
+                raise ValueError("source mismatch")
+            print("\nBackup passphrase (hidden): ", end="", file=display, flush=True)
+            phrase = tty.readline(1025)
+            if not phrase.endswith("\n") or not 12 <= len(phrase.rstrip("\n")) <= 1023:
+                raise ValueError("invalid secret input")
+            return descriptor, phrase[:-1]
+        finally:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, before)
+            print("", file=display)
+
+
+def restore_config(mint, descriptor, phrase, send):
+    if hashlib.sha256(descriptor.encode()).hexdigest() != SOURCE_BINDING:
+        raise ValueError("source mismatch")
+    bucket, rest = descriptor.split("/", 1)
+    prefix, namespace = rest.rsplit("/", 1)
+    minter = mint.Api(mint.minter_from_openbao(), owner="user")
+    parent_id = None
+    try:
+        groups = minter.request("GET", "user/tokens/permission_groups")["result"]
+        policy = mint.token_body(ORDER, groups, ["Workers R2 Storage Bucket Item Read"], [bucket],
+                                 [], mint.parse_ttl("4h", datetime.now(timezone.utc)), mint.ACCOUNT_ID,
+                                 any_ip=True)
+        parent = minter.request("POST", "user/tokens", policy)["result"]
+        if not re.fullmatch(r"[0-9a-f]{32}", parent["id"]):
+            raise ValueError("reader was not issued")
+        parent_id = parent["id"]
+        api = mint.Api(parent["value"], owner="user")
+        try:
+            access = api.request("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
+                "bucket": bucket, "parentAccessKeyId": parent_id, "ttlSeconds": 5400,
+                "permission": "object-read-only",
+                "objects": [f"{prefix}/openclaw-storage.json", f"{prefix}/backups/{namespace}/{POINT}"],
+            })["result"]
+        finally:
+            api.close()
+        settings = {k: access[k] for k in ("accessKeyId", "secretAccessKey", "sessionToken")}
+        if not all(isinstance(v, str) and v for v in settings.values()):
+            raise ValueError("missing temporary credential")
+        return send({"point": POINT, "namespace": namespace, "location": {
+            "provider": "r2", "settings": dict(settings, accountId=mint.ACCOUNT_ID, bucket=bucket, prefix=prefix),
+            "encryption": {"passphrase": phrase}}})
+    finally:
+        try:
+            if parent_id:
+                minter.request("DELETE", f"user/tokens/{parent_id}")
+        finally:
+            minter.close()
+# No startup, plugin execution from a restored workspace, or routing change.
+# Work runs as a new locked account, outside any service home. The account has
+# no inherited credentials. The private config is on tmpfs only.
+REMOTE = r'''
+import json, os, shutil, sqlite3, subprocess, sys, tempfile
+from pathlib import Path
+
+os.umask(0o077)
+home = Path("/var/lib/stage-2835")
+os.chdir(home)
+env = {"HOME": str(home), "PATH": str(home/"node/bin")+":/usr/bin:/bin",
+       "LANG": "C.UTF-8", "OPENCLAW_STATE_DIR": str(home/"empty"),
+       "OPENCLAW_NO_RESPAWN":"1"}
+
+def run(*args, timeout=1200):
+    subprocess.run(args, env=env, check=True, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+
+def restore():
+    import hashlib, urllib.request
+    if shutil.disk_usage(home).free < 40*1024**3:
+        raise ValueError()
+    with urllib.request.urlopen("https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz", timeout=90) as res:
+        data = res.read(60*1024**2)
+    if hashlib.sha256(data).hexdigest() != "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17":
+        raise ValueError()
+    Path("node.tar.xz").write_bytes(data)
+    import tarfile
+    with tarfile.open("node.tar.xz","r:xz") as archive:
+        archive.extractall(filter="data")
+    Path("node-v24.24.0-linux-x64").rename("node")
+    with urllib.request.urlopen("https://registry.npmjs.org/openclaw/-/openclaw-2026.12.22.tgz", timeout=180) as res:
+        data = res.read(200*1024**2)
+    import base64
+    if base64.b64encode(hashlib.sha512(data).digest()).decode() != "0+pVs8TrJSu71pg67jUviOOdWxeH0xTDGMsbyHKlQU0jDCX06H72HBbStnDwg3S32qEqd5UWjB/bbuHIV0oc1g==":
+        raise ValueError()
+    Path("cli.tgz").write_bytes(data)
+    del data
+    run("npm","install","--prefix",str(home/"cli"),"--ignore-scripts","--no-audit","--no-fund","./cli.tgz")
+    cli = str(home/"cli/node_modules/.bin/openclaw")
+    Path("empty").mkdir()
+    run(cli, "backup", "restore", "--help")
+    print("ready",flush=True)
+    request = json.loads(sys.stdin.buffer.readline(65536))
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as scratch:
+        config = Path(scratch)/"settings.json"
+        config.write_text(json.dumps({"storage":{"locations":{"offsite":request["location"]}}}))
+        env["OPENCLAW_CONFIG_PATH"] = str(config)
+        run(cli,"backup","restore","--from","offsite","--namespace",request["namespace"],
+            request["point"],"--target",str(home/"offline"),timeout=4200)
+    print("restored",flush=True)
+    inspect(home/"offline")
+
+def count(path, names):
+    if path.stat().st_size == 0 or not path.is_file():
+        raise ValueError()
+    from contextlib import closing
+    import shutil, tempfile
+    # Keep the archive pristine. Recover pending writes on a disposable
+    # copy, including WAL and rollback journals. SQLite rebuilds its SHM.
+    with tempfile.TemporaryDirectory(dir=home) as tmp:
+        db = Path(tmp)/"copy.sqlite"
+        shutil.copyfile(path, db)
+        for suffix in ("-wal", "-journal"):
+            side = Path(str(path)+suffix)
+            if side.is_file():
+                shutil.copyfile(side, str(db)+suffix)
+        with closing(sqlite3.connect(db)) as connection:
+            connection.execute("pragma trusted_schema=OFF")
+            if connection.execute("pragma quick_check").fetchall()!=[("ok",)]:
+                raise ValueError()
+            return [connection.execute("select count(*) from "+t).fetchone()[0] for t in names]
+
+def inspect(target):
+    import stat
+    def stop(error):
+        raise error
+    if target.is_symlink() or not target.is_dir():
+        raise ValueError()
+    for folder, dirs, files in os.walk(target,onerror=stop):
+        for name in dirs+files:
+            p=Path(folder)/name
+            info=p.lstat()
+            if p.is_symlink() and p.resolve().is_relative_to(target):
+                continue
+            if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+                raise ValueError()
+    # Same inventory as the private source restore. Hash every regular
+    # file and its relative name before opening any database.
+    digest = subprocess.run(["/bin/bash","-eo","pipefail","-c",
+        r'(find . -printf "%y %p %l\0" | sort -z; find . -type f -print0 | sort -z | xargs -0 -r sha256sum -z) | sha256sum'],
+        cwd=target,env={"PATH":"/usr/bin:/bin","LC_ALL":"C"},capture_output=True,
+        timeout=1000,check=True).stdout.split()[0].decode("ascii")
+    if digest != "a05054ef97317d21797977e262032b75418edf59c8699e2ff3a037766664e2bb":
+        raise ValueError()
+    manifest, = target.glob("*/manifest.json")
+    assets=json.loads(manifest.read_text())["assets"]
+    asset, = [a for a in assets if a["kind"]=="state"]
+    root=(target/asset["archivePath"]).resolve(strict=True)
+    if root==target or not root.is_relative_to(target) or not root.is_dir():
+        raise ValueError()
+    agents = list((root/"agents").glob("*/agent/openclaw-agent.sqlite"))
+    agent, = [db for db in agents if (db.parent/"codex-home/thread_history_1.sqlite").is_file()]
+    for db in agents:
+        if db != agent:
+            count(db,[])
+    store=agent.parent
+    lcm=count(root/"lcm.db",["conversations","messages","summaries"])
+    history=count(agent,["transcript_events","session_transcript_archives",
+                         "session_transcript_cold_archives","memory_index_chunks"])
+    count(store/"codex-home/thread_history_1.sqlite",[])
+    count(root/"state/openclaw.sqlite",[])
+    stores = list((root/"knowledge/stores").glob("*/state.sqlite"))
+    if not stores or not (root/"workspace-main/MEMORY.md").is_file():
+        raise ValueError()
+    for db in stores:
+        count(db,[])
+        if not (db.parent/"vault").is_dir():
+            raise ValueError()
+    trees = [root/"workspace-main/memory",store.parent/"sessions",store/"codex-home/sessions",
+             root/"media",root/"projects",root/"knowledge"]
+    files = [sum(p.is_file() for p in folder.rglob("*")) for folder in trees]
+    if not all(files) or not all(lcm+history):
+        raise ValueError()
+    print(json.dumps(lcm+history+files+[len(assets)]),flush=True)
+
+if __name__ == "__main__":
+    restore()
+'''
+
+def start_peer(customer, meta, env):
+    # First-use policy matches the ordinary build runner, for this unique
+    # setup hostname only. Subsequent connections require the persisted pin.
+    opts = shlex.split(customer.ROBOFORGE_SSH_ARGS)
+    base = ["/usr/bin/ssh", *opts, "-o", "UpdateHostKeys=no", "-T",
+            "-i", customer.DEPLOY_KEY, "arcforge@" + BUILD]
+    initial = base.copy()
+    initial[initial.index("StrictHostKeyChecking=yes")] = "StrictHostKeyChecking=accept-new"
+    check = "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id"
+    if customer.bounded_observation(initial+[check], env) != (HOST+"\n"+meta["server"]+"\n").encode():
+        raise ValueError("wrong build host")
+    # No arbitrary shell input. The only interpolated ID was checked against
+    # the box state, then constrained to canonical UUID syntax.
+    setup = """set -eu
+test "$(/usr/bin/hostnamectl --static)" = prod-gw-brtnrg-01
+test "$(/usr/bin/cloud-init query instance_id)" = """ + shlex.quote(meta["server"]) + """
+/usr/bin/cloud-init status --wait >/dev/null
+test ! -e /var/lib/stage-2835
+test ! -e /home/deploy
+test ! -e /home/openclaw
+if /usr/bin/getent passwd stage2835 >/dev/null; then exit 1; fi
+sudo -n /usr/sbin/useradd --system --user-group --home-dir /var/lib/stage-2835 --no-create-home --shell /usr/sbin/nologin stage2835
+sudo -n /usr/bin/install -d -m 0700 -o stage2835 -g stage2835 /var/lib/stage-2835
+exec sudo -n -u stage2835 /usr/bin/python3 -I -c """ + shlex.quote(REMOTE)
+    return subprocess.Popen(base+[setup], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+
+def receive(peer, limit, seconds):
+    import select
+    import time
+    deadline = time.monotonic() + seconds
+    data = bytearray()
+    while len(data) < limit:
+        if not select.select([peer.stdout], [], [], max(0, deadline-time.monotonic()))[0]:
+            raise ValueError("restore timed out")
+        b = os.read(peer.stdout.fileno(), 1)
+        if not b:
+            raise ValueError("restore transport closed")
+        if b == b"\n":
+            return bytes(data)
+        data.extend(b)
+    raise ValueError("unexpected response")
+
+
+def transfer(peer, mint, descriptor, phrase):
+    def send(config):
+        peer.stdin.write(json.dumps(config).encode()+b"\n")
+        peer.stdin.close()
+        if receive(peer, 64, 4300) != b"restored":
+            raise ValueError("restore incomplete")
+    restore_config(mint, descriptor, phrase, send)
+    numbers = json.loads(receive(peer, 512, 1200))
+    if (peer.wait(timeout=60) != 0 or not isinstance(numbers, list) or len(numbers) != 14
+            or any(type(n) is not int or n < 1 or n > 10**10 for n in numbers)):
+        raise ValueError("restore needs reconciliation")
+    print("Offline only. Counts for comparison, not permission to switch:", *numbers, flush=True)
+
+
+def execute(approval, launcher):
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    if (approval.argv != ["stage-restore", sha, ORDER] or approval.account != "samuel-direct-stage-2835"
+            or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.tar\.gz", POINT)):
+        raise ValueError("wrong restore job")
+    role.host_lock("customers@box-brtnrg")
+    role.host_lock(role.TOOLS_LOCK)
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    source = role.installed_source()
+    if (shelf.parent.parent / "current").resolve(strict=True) != shelf or source.selected() != sha:
+        raise ValueError("restore needs the active source")
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("wrong repository")
+    lib = shelf/"libexec/platform-runner"
+    github = approval.load("stage_github", lib/"platform-github-token")
+    token = github.installation_token({"contents":"read"})
+    role.resolve(github.github, repo, token, sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    snapshot = Path(source.snapshot(sha))
+    for live in (launcher, lib/"platform-stage-restore", lib/"platform-job-context",
+                 shelf/"sbin/platform-ordinary-provider", shelf/"sbin/platform-tofu",
+                 shelf/"sbin/platform-customer-gateway", shelf/"sbin/mint-token"):
+        relative = ("scripts/cloudflare/mint-token" if live.name == "mint-token" else
+                    "ansible/roles/gateway-runner/files/" + live.name)
+        if approval.trusted(live).read_bytes() != approval.trusted(snapshot/relative).read_bytes():
+            raise ValueError("restore tool version mismatch")
+    approval.qualify(github.github,repo,token)
+    print("Restore",POINT,"only to",HOST,"under a locked offline account. No switch.",flush=True)
+    descriptor, phrase = read_private()
+    with tempfile.TemporaryDirectory(prefix="stage-2835-", dir="/run") as dest:
+        source.checkout(sha, dest)
+        approval.authorize("prod-forge-gateway",sha)
+        try:
+            env = {"PATH":role.PATH,"HOME":"/root","LANG":"C.UTF-8"}
+            context = approval.load("stage_context",lib/"platform-job-context")
+            with context.start(str(launcher),sha,source=dest,authority="installed") as job:
+                result = job.run([str(shelf/"sbin/platform-tofu"),"staff-stage-inputs"],cwd=dest,env=env,
+                                 stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+                if result.returncode:
+                    raise ValueError("binding failed")
+            meta = json.loads(result.stdout)
+            customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
+            mint = approval.load("stage_mint",shelf/"sbin/mint-token")
+            peer = start_peer(customer,meta,customer.ssh_env(meta,env))
+            try:
+                if receive(peer,64,1800) != b"ready":
+                    raise ValueError("host unavailable")
+                native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
+                if approval.admitted_session(native) != approval.session:
+                    raise ValueError("lost admission")
+                transfer(peer,mint,descriptor,phrase)
+            finally:
+                if peer.poll() is None:
+                    peer.kill()
+                    peer.wait()
+        except Exception:
+            print("Offline stage incomplete. Reconcile the account, archive and reader. Do not retry.")
+            return 1
+        approval.finish(0)
+        return 0
+
+
+if __name__ == "__main__":
+    try:
+        state = json.load(sys.stdin)
+        result = binding(state)
+        verify_live(state, result)
+        token = json.loads(Path(sys.argv[1]).read_bytes())
+        data, = [r["values"] for r in state["values"]["root_module"]["resources"]
+                 if r["mode"] == "data" and r["type"] == "cloudflare_zero_trust_access_service_tokens"
+                 and r["name"] == "shared"]
+        item, = [r for r in data["result"] if r["id"] == result["token_id"]]
+        if item["client_id"] != token["client_id"] or item["enabled"] is not True:
+            raise ValueError()
+        result["build_service_token"] = {"value":token}
+        print(json.dumps(result))
+    except Exception:
+        sys.exit("stage input mismatch")

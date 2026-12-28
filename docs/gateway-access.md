@@ -2128,3 +2128,36 @@ It admits only the reviewed official `git`/`git-man` repair on the pinned instan
 It grants no remote shell or generic support-root membership.
 See [the fixed action runbook](support-access.md#one-fixed-c235hc-git-repair-source-only)
 for installation, exact wires, honest notice failures and no-replay handling.
+
+## One offline restore for the Staff stage in #2835
+
+After a full role installation, use the approved workstation launcher in a
+private foreground terminal. The named operator alone can run
+`sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA stage-2835-restore`.
+Use the active 40-character commit with passing CI. Supply the private source
+descriptor and backup passphrase directly at the two hidden prompts. Never
+put these in arguments, scripts, transcripts or chat. Check the destination
+and archive before Staff approval. The SSH touch is separate.
+
+Only the fixed box state and its live provider identities qualify. The setup
+host key uses first contact on the dedicated build route followed by strict
+pinning. A locked staging account extracts the verified archive under
+`/var/lib/stage-2835/offline`. The read grant covers the storage manifest and
+one archive for 90 minutes. The gateway deletes the four-hour bucket reader
+after extraction, including on handled transfer failure. No new durable
+credential is created.
+
+Compare the complete file and link digest and the database checks before
+accepting the receipt. The counts cover conversations, messages, summaries,
+events, archives, cold archives, memory chunks, memory files, agent sessions,
+CLI sessions, media, projects, knowledge files and assets, in order.
+A successful stage leaves all services and routing unchanged. A final sync
+and separate activation are required while the original continues receiving writes.
+
+If the connection breaks or a check fails, read
+`sudo -n /usr/local/sbin/platform-role-direct status stage-2835-restore`.
+Treat a started journal as consumed. Reconcile the host pin, user, staging
+directory, temporary settings and any remaining reader with the platform
+owner. Confirm revocation or expiry. Keep the original running and preserve
+the evidence. A new attempt requires a reviewed journal and fresh approval.
+Remove this permission in the next role cleanup after reconciliation.
