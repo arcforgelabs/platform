@@ -168,6 +168,8 @@ The dispatch leaves the provider settings alone. Reruns stay hosted.
 
 Use this only after a GitHub billing stop or for an operator test. When
 Blacksmith has been separately approved and selected, the same dispatch uses
-Blacksmith for preflight and its usual eligible jobs. A quota error never
+Blacksmith for preflight, eligible jobs, markers, reporting and the gate.
+First attempts on same-repository PRs and pushes use that selection too.
+Native packaging and the firewall test still require GitHub. A quota error never
 authorizes a purchase. Hosted-only checks and the required gate can remain
 blocked while GitHub has no allowance. A partial run cannot certify a change.
