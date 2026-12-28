@@ -57,7 +57,7 @@ Reverting the catalog stops selection of a bad version. It does not
 downgrade an installed package. Restore a compatible package and its data
 together through an approved recovery job if a rollback is needed.
 
-## Agent maintenance on fresh isolated customer installations
+## Agent maintenance on isolated customer installations
 
 The initial configuration loads agent-maintenance from a root-owned directory.
 The agent can call agent_maintenance with action status, install or repair. Install and repair take a plugin ID. For example, request
@@ -78,3 +78,34 @@ context engine. If a call fails, inspect status before retrying. A write can
 have succeeded before verification failed. Disable agent-maintenance in
 plugins.entries to withdraw this tool. Repeat role runs on configured boxes
 do not opt them in.
+
+## Review installed plugin updates in chat
+
+On a gateway with agent-maintenance enabled, ask for plugin updates. The
+agent calls `agent_maintenance` with action `check_updates`. It cannot approve
+an update. Gateway administrators and authenticated channel owners can also
+run `/pluginupdates` directly. Send the following as separate chat messages.
+
+1. Run `/pluginupdates review <installed-id>` to check one installed package.
+2. Read the source, publisher, version change, pin, integrity and permission
+   notes. The update will pin the selected release. An incomplete permission
+   preview never grants additional capabilities.
+3. Send the displayed `/pluginupdates approve <plan-id>` or
+   `/pluginupdates cancel <plan-id>` from the same account and conversation.
+   A new review replaces the prior plan. Plans expire after five minutes,
+   a gateway reload or one use. Recheck after a change or an interrupted call.
+
+The gateway uses the installed registry and native dry run for npm and
+ClawHub packages. A pinned community ClawHub package may report current
+even when a newer stable release exists. In that case the review checks the
+publisher's release tag for an explicit pin replacement. The native installer
+still enforces plugin identity, integrity, API compatibility, install policy and
+capability consent. Bundled plugins follow core. Ambiguous owners, unknown
+registries and local paths require operator review. The managed fleet catalog
+and the older install and repair pins do not select chat updates.
+
+The role refreshes code at the existing managed path on isolated customer
+gateways. It preserves removed paths and disabled entries. No terminal,
+elevated execution, sandbox exception or additional mount is required.
+Check the gateway log for approval and outcome. Follow the recovery steps
+above for an unverified write or pending activation.

@@ -1,3 +1,4 @@
+import {updateCommand} from '../files/agent-maintenance/command.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import plugin,{maintain} from '../files/agent-maintenance/index.mjs'
@@ -75,13 +76,13 @@ test('changed registry artifact and concurrent calls stop before install',async(
 })
 test('tool does not return CLI output on failure',async()=>{
  let tool
- plugin.register({registerTool:t=>{tool=t}})
+ plugin.register({registerCommand:()=>{},registerTool:t=>{tool=t}})
  assert.equal((await tool.execute('id',{action:'unknown'})).details.ok,false)
 })
 test('tool is discoverable through the manifest',async()=>{
  const {readFileSync}=await import('node:fs')
  const m=JSON.parse(readFileSync(new URL('../files/agent-maintenance/openclaw.plugin.json',import.meta.url)))
- plugin.register({registerTool:t=>assert.ok(m.contracts.tools.includes(t.name))})
+ plugin.register({registerCommand:()=>{},registerTool:t=>assert.ok(m.contracts.tools.includes(t.name))})
 })
 
 test('missing files are distinguished from a healthy pinned receipt',async()=>{
@@ -89,4 +90,135 @@ test('missing files are distinguished from a healthy pinned receipt',async()=>{
  f.registry.current.plugins=[]
  const status=await f.invoke({action:'status'})
  assert.equal(status.packages[0].state,'missing files')
+})
+
+const xero='arcforgelabs-xero', other='orbit-notes'
+const hubName='@arcforgelabs/openclaw-xero'
+const digest='5206fd110304ca4898b7a5db49b5fffc21d945dcf8b2039609696ff89892e42c'
+const sri='sha512-'+Buffer.alloc(64,5).toString('base64')
+function chat() {
+  const ctx={channel:'webchat',sessionKey:'agent:main:owner',senderId:'owner',
+    gatewayClientScopes:['operator.admin'],isAuthorizedSender:true,
+    config:{agents:{defaults:{sandbox:{mode:'all'}}},tools:{exec:{host:'sandbox'},elevated:{enabled:false}}}}
+  const records={
+    [xero]:{source:'clawhub',clawhubPackage:hubName,clawhubFamily:'code-plugin',clawhubUrl:'https://clawhub.ai',
+      version:'2026.12.3',spec:'clawhub:'+hubName+'@2026.12.3',integrity:'previous'},
+    [other]:{source:'npm',resolvedName:'@orbit/notes',spec:'@orbit/notes',resolvedVersion:'1.1.0',version:'1.1.0',integrity:'previous'},
+    local:{source:'path'}
+  }
+  const plugins=[{pluginId:xero,packageVersion:'2026.12.3',packageName:hubName,enabled:true},
+    {pluginId:other,packageVersion:'1.1.0',packageName:'@orbit/notes',enabled:false}]
+  const state={time:0,digest,target:'1.2.0',installs:[],logs:[],records,plugins}
+  const get=async url=>{
+    if(url.endsWith('/versions/2026.12.5'))return {package:{name:hubName,family:'code-plugin'},
+      version:{version:'2026.12.5',artifact:{sha256:state.digest},verification:{scanStatus:'clean'}}}
+    if(url.endsWith('openclaw-xero'))return {owner:{handle:'arcforgelabs'},package:{name:hubName,runtimeId:xero,tags:{latest:'2026.12.5'}}}
+    if(url==='https://registry.npmjs.org/%40orbit%2Fnotes/'+state.target)
+      return {name:'@orbit/notes',version:state.target,dist:{integrity:sri}}
+    throw Error('unexpected URL')
+  }
+  const run=async args=>{
+    if(args[0]==='--version')return 'OpenClaw 2026.12.22 (4c846a0)'
+    if(args[0]==='update')return {update:{},activeRun:state.activeRun}
+    if(args[1]==='registry')return {current:{installRecords:records,plugins}}
+    if(args[1]==='update') {
+      assert.deepEqual(args,['plugins','update',args[2],'--dry-run'])
+      if(state.hint)return state.hint
+      return args[2]===xero?'arcforgelabs-xero is up to date (2026.12.3).':
+        'Would update orbit-notes: '+records[other].version+' -> '+state.target+'.'
+    }
+    if(args[2]==='plugins.install') {
+      const request=JSON.parse(args.at(-1))
+      state.installs.push(request)
+      return state.failure ?? {ok:true,plugin:{id:request.expectedPluginId},restartRequired:state.restart}
+    }
+    if(args[1]==='inspect')return args[2]===other?
+      {plugin:{id:other,enabled:false},install:{...records[other],spec:state.stale?'@orbit/notes':'@orbit/notes@'+state.target,version:state.target,resolvedVersion:state.target,integrity:sri}}:
+      {plugin:{id:xero,enabled:true},install:{...records[xero],spec:'clawhub:'+hubName+'@2026.12.5',version:'2026.12.5',integrity:'sha256-Ugb9EQMEykiYt6XbSbX//CHZRdz4sgOWCWlv+JiS5Cw='}}
+    if(args[2]==='plugins.list')return {plugins:[
+      {id:xero,version:'2026.12.5',enabled:true,runtime:{state:'active'}},
+      {id:other,version:state.target,enabled:false,runtime:{state:'disabled'}}]}
+    throw Error('unexpected operation')
+  }
+  const cmd=updateCommand({run,get,log:line=>state.logs.push(JSON.parse(line)),now:()=>state.time,exclusive:f=>f()})
+  const send=async (args,changes={})=>(await cmd.handler({...ctx,...changes,args})).text
+  const review=async id=>(await send('review '+id)).match(/approve ([a-f0-9-]{36})/)[1]
+  return Object.assign(state,{send,review})
+}
+
+test('discover existing pins and independent releases, update only the selected package',async()=>{
+  const f=chat()
+  const list=await f.send('')
+  assert.match(list,/2026.12.3 → 2026.12.5/)
+  assert.match(list,/local.*operator review/)
+  assert.match(list,/orbit-notes/)
+  assert.equal(f.installs.length,0)
+  const key=await f.review(xero)
+  assert.match(await f.send('approve '+key),/installed and active/)
+  await f.send('approve '+key)
+  assert.deepEqual(f.installs,[{mode:'update',source:'clawhub',packageName:hubName,version:'2026.12.5',
+    expectedIntegrity:'sha256-Ugb9EQMEykiYt6XbSbX//CHZRdz4sgOWCWlv+JiS5Cw=',expectedPluginId:xero,enable:false}])
+  assert.match(f.logs[0].actor,/owner/)
+  f.target='1.3.0'
+  assert.match(await f.send('approve '+await f.review(other)),/still disabled/)
+  assert.deepEqual(f.installs[1],{source:'npm',mode:'update',spec:'@orbit/notes@1.3.0',expectedPluginId:other,
+    enable:false,expectedIntegrity:sri,pin:true})
+})
+
+test('approval is local to a gateway, administrator and session and never a tool input',async()=>{
+  const f=chat()
+  const args='approve '+await f.review(other)
+  for(const change of [{senderId:'guest'},{sessionKey:'different'},{isAuthorizedSender:false},{gatewayClientScopes:['operator.write']}])
+    await f.send(args,change)
+  assert.match(await chat().send(args),/fresh review/)
+  await f.send(args+' --force')
+  await assert.rejects(maintain({action:'approve',plan:args}))
+  assert.equal(f.installs.length,0)
+})
+
+test('cancel, timeout, contention and stale approval never invoke the installer',async()=>{
+  for(const change of [f=>{f.time+=300000},f=>{f.digest='f'.repeat(64)},f=>{f.activeRun={}},
+    f=>{f.records[xero].acceptedSurfaceHash='changed'},f=>{f.plugins[0].enabled=false},
+    (f,key)=>f.send('cancel '+key)]) {
+    const f=chat()
+    const key=await f.review(xero)
+    await change(f,key)
+    await f.send('approve '+key)
+    await f.send('approve '+key)
+    assert.equal(f.installs.length,0)
+  }
+})
+
+test('report consent and pending activation without automatic retry or restart',async()=>{
+  const f=chat()
+  f.failure={ok:false,error:{details:{capabilityConsentCode:'PLUGIN_CAPABILITY_CONSENT_REQUIRED'}}}
+  assert.match(await f.send('approve '+await f.review(xero)),/separate capability review/)
+  assert.equal(f.installs.length,1)
+  f.failure=undefined
+  f.restart=true
+  assert.match(await f.send('approve '+await f.review(xero)),/Activation pending/)
+})
+
+test('pinned prereleases follow SemVer precedence and the selected update channel',async()=>{
+  const f=chat()
+  const current='1.2.0-beta.2'
+  Object.assign(f.records[other],{version:current,resolvedVersion:current,spec:'@orbit/notes@'+current})
+  f.plugins[1].packageVersion=current
+  assert.match(await f.send('review '+other),/approve /)
+  f.target='1.2.0-beta.10'
+  assert.doesNotMatch(await f.send('review '+other),/approve /)
+  const beta={config:{update:{channel:'beta'}}}
+  assert.match(await f.send('review '+other,beta),/approve /)
+  f.target='1.2.0-beta.1'
+  assert.doesNotMatch(await f.send('review '+other,beta),/approve /)
+})
+
+test('verify the saved selector even if the release and receipt integrity match',async()=>{
+  const f=chat()
+  f.records[other].spec='@orbit/notes@1.1.0'
+  f.target='1.3.0+build.7'
+  f.hint='orbit-notes is pinned to @orbit/notes@1.1.0 (installed 1.1.0); registry latest resolves to 1.3.0+build.7. Replace the pin.'
+  f.stale=true
+  assert.match(await f.send('approve '+await f.review(other)),/before retrying/)
+  assert.equal(f.installs[0].spec,'@orbit/notes@1.3.0+build.7')
 })

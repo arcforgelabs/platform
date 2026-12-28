@@ -116,13 +116,15 @@
   ansible.builtin.set_fact:
     openclaw_gateway_config_want: "{{ openclaw_gateway_box_settings.config }}"
 
-# Only provision an isolated customer's first configuration. Subsequent role
-# runs must not re-enable a plugin disabled or removed by the operator.
+# Refresh installed maintenance code on reruns without restoring a removed
+# path, changing the allowlist or enabling a disabled plugin.
 - name: Provision the approved agent maintenance tool
   when:
     - openclaw_gateway_profile == 'customer'
     - openclaw_gateway_isolated | default(false) | bool
-    - openclaw_gateway_first_setup | bool
+    - >-
+      openclaw_gateway_first_setup | bool or
+      '/opt/arcforge-agent-maintenance' in (openclaw_gateway_config_want.plugins.load.paths | default([]))
   block:
     - name: Install the reviewed maintenance tool outside the agent workspace
       ansible.builtin.copy:
@@ -146,7 +148,9 @@
         allowed: "{{ openclaw_gateway_config_want.plugins.allow | default([]) }}"
         want: "{{ openclaw_gateway_config_want }}"
         paths: "{{ want.plugins.load.paths | default([]) }}"
-      when: "'agent-maintenance' not in (openclaw_gateway_config_want.plugins.entries | default({}))"
+      when:
+        - openclaw_gateway_first_setup | bool
+        - "'agent-maintenance' not in (openclaw_gateway_config_want.plugins.entries | default({}))"
 
 # The receipt: each enforced setting this run puts back. Other settings the
 # box changed are not listed and not touched.

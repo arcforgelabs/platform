@@ -1,3 +1,5 @@
+import {updateCommand} from './command.mjs'
+import {updates} from './updates.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 
@@ -52,13 +54,17 @@ async function verifyRelease(p) {
             data.version?.artifact?.sha256!==p.digest) blocked()
 }
 let busy=false
+async function exclusive(fn) {
+  if (busy) blocked()
+  busy=true
+  try { return await fn() } finally { busy=false }
+}
 export async function maintain(input, run=cli, verify=verifyRelease) {
   const {action,plugin}=input
   if (busy || !actions.includes(action) || Object.keys(input).some(k=>!['action','plugin'].includes(k))) blocked()
   const targeted=['install','repair'].includes(action)
   if(targeted ? !ids.includes(plugin) : plugin!==undefined) blocked()
-  busy=true
-  try {
+  return exclusive(async()=>{
     const read=()=>run(['plugins','registry','--json'])
     const before=await read()
     if(!before?.current?.installRecords || !Array.isArray(before.current.plugins)) blocked()
@@ -109,19 +115,24 @@ export async function maintain(input, run=cli, verify=verifyRelease) {
        after.plugin.status==='error' || (rowsBefore.length && after.plugin.enabled!==rowsBefore[0].enabled)) blocked()
     return {plugin,version:p.version,changed:true,enabled:after.plugin.enabled,
       restartRequired:response.restartRequired, generation:response.runtime?.generation}
-  } finally {busy=false}
+  })
 }
 export default {
   id:'agent-maintenance', name:'Approved plugin maintenance',
   register(api) {
+    api.registerCommand(updateCommand({run:cli,exclusive,log:message=>api.logger.info(message)}))
     api.registerTool({
       name:'agent_maintenance',
-      description:'Check approved packages, install a missing approved plugin, or repair its files and registry through an exact-version reinstall. Use status first. Omit plugin for status.',
+      description:'Use check_updates without a plugin to list installed updates. Tell the user to run /pluginupdates review <id> in chat. Never submit approval commands. For fixed maintenance packages, install a missing approved plugin, or repair its files and registry through an exact-version reinstall. Use status first. Omit plugin for status.',
       parameters:{type:'object',additionalProperties:false,required:['action'],
-        properties:{action:{type:'string',enum:actions},plugin:{type:'string',enum:ids}}},
+        properties:{action:{type:'string',enum:[...actions,'check_updates']},plugin:{type:'string',enum:ids}}},
       async execute(_id,input) {
         let details
-        try { details=await maintain(input) }
+        try {
+          if (input.action==='check_updates' && Object.keys(input).length===1) {
+            details={packages:await updates(cli,undefined,api.config?.update?.channel)}
+          } else details=await maintain(input)
+        }
         catch { details={ok:false,message:'Could not verify maintenance. Check status before retrying. No automatic permission changes.'} }
         return {details,content:[{type:'text',text:JSON.stringify(details)}]}
       }
