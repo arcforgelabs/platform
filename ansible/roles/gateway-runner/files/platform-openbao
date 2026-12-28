@@ -294,6 +294,35 @@ def first_retired(rs, approved):
     return False
 
 
+def workspace_receipt(approval):
+    """Only a complete, root-owned receipt for this exact installation."""
+    import json
+    directory = os.open(os.path.join(WORK, "workspace-2847"),
+                        os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory)
+        if info.st_uid or info.st_mode & 0o077:
+            raise ValueError("private receipt required")
+
+        def read(name):
+            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+            with os.fdopen(fd, "rb") as stream:
+                s = os.fstat(fd)
+                if (not stat.S_ISREG(s.st_mode) or s.st_uid or s.st_mode & 0o077
+                        or s.st_nlink != 1 or not 0 < s.st_size <= 256):
+                    raise ValueError("private receipt required")
+                return json.load(stream)
+
+        value = read("rollback")
+        if (read("begun") != approval or read("configured") != approval
+                or type(value) is not list or len(value) != 2 or value[0] != approval
+                or type(value[1]) is not str or not re.fullmatch("[0-9a-f]{64}", value[1])):
+            raise ValueError("receipt mismatch")
+        return value[1]
+    finally:
+        os.close(directory)
+
+
 def first_approval(rs, argv):
     import base64
     pickup = rs.load("first_pickup", rs.LIBEXEC + "/platform-device-pickup")
@@ -376,6 +405,13 @@ def main(argv: list[str]) -> int:
                                          "WORKSPACE_SOURCE": sha, "WORKSPACE_DIGEST": argv[2]},
                                     pass_fds=(openbao_lock,), stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL)
+            if step == "workspace-install" and result.returncode == 0:
+                try:
+                    identity = workspace_receipt(argv[2])
+                except (OSError, ValueError, TypeError, RecursionError):
+                    print("Workspace receipt unavailable. Reconcile without retry.", file=sys.stderr)
+                    return 1
+                print("Workspace rollback identity " + identity, file=sys.stderr)
             print("Workspace operation finished. Verify audit and session closure independently."
                   if result.returncode == 0 else "Workspace uncertain. Reconcile before any further operation.",
                   file=sys.stderr)

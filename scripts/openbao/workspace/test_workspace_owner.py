@@ -41,7 +41,8 @@ class OwnerCheck(unittest.TestCase):
             self.record.begin("fixed")
         self.record.record_mount(self.identity)
         self.record.configured(self.identity)
-        self.assertEqual({p.name for p in self.path.iterdir()}, {"begun", "mount", "configured"})
+        self.assertEqual({p.name for p in self.path.iterdir()}, {"begun", "mount", "rollback", "configured"})
+        self.record._check("rollback", [w.digest(self.order), w.digest(self.identity)])
         self.assertTrue(all(b"accessor" not in p.read_bytes() for p in self.path.iterdir()))
 
     def test_partial_install_withdrawal(self):

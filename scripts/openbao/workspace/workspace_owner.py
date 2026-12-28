@@ -118,9 +118,11 @@ class Journal:
     def record_mount(self, identity):
         self._check("begun", digest(self.order))
         self._save("mount", digest([digest(self.order), identity]))
+        self._save("rollback", [digest(self.order), digest(identity)])
 
     def configured(self, identity):
         self._check("mount", digest([digest(self.order), identity]))
+        self._check("rollback", [digest(self.order), digest(identity)])
         self._save("configured", digest(self.order))
 
     def authorize_removal(self, identity):
