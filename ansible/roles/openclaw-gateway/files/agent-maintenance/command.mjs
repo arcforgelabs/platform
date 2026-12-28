@@ -16,7 +16,14 @@ function identity(ctx) {
   if (!ctx.isAuthorizedSender || !authorized || !ctx.senderId || !ctx.channel || !ctx.sessionKey)
     throw Error('Missing installation authority')
   ctx.assertOwnerCurrent?.()
-  return JSON.stringify([ctx.senderId, ctx.channel, ctx.accountId, ctx.sessionKey, ctx.messageThreadId])
+  return JSON.stringify([
+    ctx.senderId,
+    ctx.channel,
+    ctx.accountId,
+    ctx.sessionKey,
+    ctx.messageThreadId,
+    ctx.from,
+  ])
 }
 
 function describe(p) {
@@ -112,7 +119,6 @@ export function updateCommand({ run, get, exclusive, log, now = Date.now }) {
           }),
         )
       for (const [key, plan] of plans) if (plan.expiry <= now()) plans.delete(key)
-      let applying
       try {
         if (!args) {
           const rows = await updates(run, get, channel)
@@ -147,7 +153,26 @@ export function updateCommand({ run, get, exclusive, log, now = Date.now }) {
           audit(p, 'cancelled')
           return { text: 'Update cancelled.' }
         }
-        return await exclusive(async () => {
+        // OpenClaw must retire the old plugin registry during installation.
+        // Finish this command before awaiting that reload. Keep the maintenance
+        // lock until verification finishes, including across an early reply.
+        const reply = Promise.withResolvers()
+        // Only use routing metadata supplied by the command dispatcher.
+        // chat.inject updates WebChat history but cannot deliver channel messages.
+        const { sessionKey, channel: origin, accountId, from, messageThreadId } = ctx
+        const web = origin === 'webchat'
+        if (!web && !from) return { text: 'Cannot confirm the reply destination. ' + repeat }
+        const destination = web
+          ? { sessionKey }
+          : {
+              channel: origin,
+              accountId,
+              to: from,
+              sessionKey,
+              idempotencyKey: randomUUID(),
+              threadId: messageThreadId == null ? undefined : String(messageThreadId),
+            }
+        exclusive(async () => {
           const status = await run(['update', 'status', '--json', '--timeout', '10'])
           if (!status?.update || status.activeRun || status.runStatusPending || status.runStatusError)
             return { text: 'Cannot confirm an idle gateway. ' + repeat }
@@ -155,14 +180,32 @@ export function updateCommand({ run, get, exclusive, log, now = Date.now }) {
           if (!isDeepStrictEqual(current, p) || now() >= expiry || identity(ctx) !== actor)
             return { text: repeat }
           audit(p, 'approved')
-          applying = p
-          const text = await apply(run, p)
+          reply.resolve({
+            text:
+              'Approved ' +
+              p.id +
+              ' ' +
+              p.target +
+              '. Updating now. Check /pluginupdates if no result arrives.',
+          })
+          const text = await apply(run, p).catch(() => recovery)
           audit(p, text)
-          return { text }
-        })
+          try {
+            await run([
+              'gateway',
+              'call',
+              web ? 'chat.inject' : 'send',
+              '--json',
+              '--params',
+              JSON.stringify({ ...destination, message: text }),
+            ])
+          } catch {
+            audit(p, 'result delivery failed')
+          }
+        }).then(reply.resolve, reply.reject)
+        return await reply.promise
       } catch {
-        if (applying) audit(applying, 'unverified')
-        return { text: applying ? recovery : 'Could not verify this update. ' + repeat }
+        return { text: 'Could not verify this update. ' + repeat }
       }
     },
   }

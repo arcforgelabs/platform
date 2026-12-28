@@ -95,6 +95,11 @@ run `/pluginupdates` directly. Send the following as separate chat messages.
    A new review replaces the prior plan. Plans expire after five minutes,
    a gateway reload or one use. Recheck after a change or an interrupted call.
 
+Approval returns before the installer finishes so OpenClaw can reload the
+active plugin registry. Wait for the follow-up result in the same chat.
+If it does not arrive, check the installed version before trying again.
+The gateway logs the outcome and any failure to deliver it.
+
 The gateway uses the installed registry and native dry run for npm and
 ClawHub packages. A pinned community ClawHub package may report current
 even when a newer stable release exists. In that case the review checks the
