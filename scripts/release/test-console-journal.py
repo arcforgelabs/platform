@@ -111,6 +111,61 @@ class Delivery(unittest.TestCase):
             self.assertFalse(self.store.prepare_once(self.order))
             self.auth.release(self.attempt, "8"*64, self.sign)
 
+    def test_signed_failure_only_allows_a_fresh_linked_repair(self):
+        route.prepare(self.engine, self.order)
+        self.engine.apply_saved.return_value = 1
+        original = self.order
+        probe = self.engine.independent_readback.return_value
+        failed = replace(probe, state_after=original.state, artifacts=original.prior,
+                         version=original.baseline_version, traffic={original.baseline_version: 100})
+        self.engine.independent_readback.return_value = failed
+        self.assertEqual("held", route.apply(self.engine, original))
+        with self.assertRaisesRegex(route.Refused, "unverified failure"):
+            route.handoff_failure(self.engine, original)
+        self.engine.independent_readback.return_value = replace(
+            failed, evidence=dict(failed.evidence, failure="6"*64))
+        self.reopen()
+        self.assertEqual("repair-required", route.handoff_failure(self.engine, original))
+        self.engine.apply_saved.assert_called_once()
+        with self.auth.transaction() as (db, _):
+            self.assertEqual(db.execute("SELECT verified, length(failed) FROM console_orders").fetchone(),
+                             (None, 64))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "repair pending"):
+            with self.auth.exclusive(self.args[1]):
+                self.fail("restore bypassed repair")
+        fresh = replace(original, deploy="repair", run=77, confirmation="7"*64, plan="8"*64,
+                        desired=replace(original.desired, source="9"*40), recovery_of=original.scope)
+        for change in (dict(recovery_of=None), dict(recovery_of="3"*64), dict(desired=original.desired),
+                       dict(state="e"*64), dict(baseline_version=probe.version)):
+            self.reserve(replace(fresh, **change))
+            with self.assertRaisesRegex(ValueError, "journal refused"):
+                self.store.prepare_once(self.order)
+            self.auth.release(self.attempt, "8"*64, self.sign)
+        self.reserve(fresh)
+        self.assertTrue(self.store.prepare_once(self.order))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.consume_and_start(self.order, self.key_id)
+        self.assertFalse(self.store.started(self.key_id))
+        self.grant = replace(self.grant, receipt="f"*64)
+        self.assertTrue(self.store.consume_and_start(self.order, self.key_id))
+
+    def test_failure_signature_cannot_override_a_later_hold(self):
+        route.prepare(self.engine, self.order)
+        self.assertTrue(self.store.consume_and_start(self.order, self.key_id))
+        self.store.observe(self.key_id, "held", "0"*64)
+        probe = self.engine.independent_readback.return_value
+        self.engine.independent_readback.return_value = replace(
+            probe, artifacts=self.order.prior, evidence=dict(probe.evidence, failure="6"*64))
+        def race(challenge):
+            self.store.observe(self.key_id, "held", "9"*64)
+            return self.sign(challenge)
+        self.store.auditor = race
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "observation required"):
+            route.handoff_failure(self.engine, self.order)
+        self.reopen()
+        self.assertTrue(self.store.started(self.key_id))
+        self.engine.apply_saved.assert_not_called()
+
     def test_later_hold_blocks_in_flight_release(self):
         route.prepare(self.engine, self.order)
         def race(challenge):
