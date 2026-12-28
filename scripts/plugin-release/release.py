@@ -22,6 +22,7 @@ PACKAGE_NAMES = {
     "field": "@arcforgelabs/openclaw-field",
     "hubspot": "@arcforgelabs/openclaw-hubspot",
     "local-browser": "@arcforgelabs/openclaw-robo-local-browser",
+    "model-instructions": "@arcforgelabs/openclaw-model-instructions",
     "xero": "@arcforgelabs/openclaw-xero",
 }
 

@@ -1,0 +1,48 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import plugin from './index.mjs'
+import {discover} from './picker.mjs'
+const provider='workstation', agentId='test', model='sample:Q4'
+const data={api:'ollama',baseUrl:'http://localhost:11434',models:[model,'next','removed','private:cloud'].map(id=>({id}))}
+const providers={workstation:data,openrouter:data,remote:{...data,baseUrl:'https://example.org'},other:{...data,api:'other'}}
+const profiles=[{provider,instructions:'common'},{provider,model,instructions:'extra'}]
+let hook
+plugin.register({config:{models:{providers}},pluginConfig:{agentId,profiles},on(name,fn){assert.equal(name,'before_prompt_build');hook=fn}})
+const run=(modelId=model,modelProviderId=provider,id=agentId)=>hook({},{agentId:id,modelProviderId,modelId})?.appendSystemContext
+test('discovery intersects live and configured models',async()=>{
+ let count=0
+ const out=await discover(providers,async(url,opts)=>{
+   count++
+   assert.equal(url.href,'http://127.0.0.1:11434/api/tags')
+   assert.equal(opts.redirect,'error')
+   return {ok:true,json:async()=>({models:[{name:model},{name:'extra'},{name:'private:cloud'},{name:'next',remote_host:'cloud'}]})}
+ })
+ assert.equal(count,1)
+ assert.deepEqual(out,[{provider},{provider,model}])
+})
+test('offline hides choices',async()=>assert.deepEqual(await discover(providers,async()=>{throw Error()}),[]))
+test('model switch recalculates guidance',()=>{
+ assert.equal(run(),'common\n\nextra')
+ assert.equal(run('next'),'common')
+ assert.equal(run(),'common\n\nextra')
+})
+test('no cross-agent or cross-provider context',()=>{
+ for(const other of ['openrouter','remote','other','unknown'])assert.equal(run(model,other),undefined)
+ assert.equal(run(model,provider,'someone'),undefined)
+})
+test('no unknown or cloud model',()=>{for(const m of ['','sample:q4','private:cloud']) assert.equal(run(m),undefined)})
+test('duplicate rules fail closed',()=>{profiles.push(profiles[0]);try{assert.equal(run(),undefined)}finally{profiles.pop()}})
+test('skip remote and deceptive endpoints',async()=>{
+ for (const baseUrl of ['http://127.0.0.1@invalid.example','http://user:pass@localhost','http://localhost/api','https://localhost','http://localhost?debug=1']) {
+  let called=false
+  assert.deepEqual(await discover({local:{...data,baseUrl}},async()=>{called=true}),[])
+  assert.equal(called,false)
+ }
+})
+test('ignore conversation text and remove profiles',()=>{
+ const poison={get messages(){throw Error('read messages')},get prompt(){throw Error('read prompt')}}
+ const ctx={agentId,modelProviderId:provider,modelId:model}
+ assert.equal(hook(poison,ctx).appendSystemContext,'common\n\nextra')
+ const removed=profiles.splice(0)
+ try{assert.equal(hook(poison,ctx),undefined)}finally{profiles.push(...removed)}
+})
